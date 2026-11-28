@@ -345,7 +345,7 @@ def build_owned(session, directory, source, device, environment, head):
                     profile=dict(opt_level='0', debuginfo=0, debug_assertions=True,
                                  overflow_checks=True, test=False),
                     sdk=[dict(name='herdr-uikit', url='https://github.com/shin1ohno/herdr-uikit',
-                              revision='9517f2e90b50b45c94425cb49dcde4c114880f7d'),
+                              revision='1ca5d364905800144432b09d0ffa670e3adb7da2'),
                          dict(name='herdr-ssh', url='https://github.com/shin1ohno/herdr-gpui',
                               revision='c5d57dd395a11d3888fcd4cbddc03bd03fc5cb83')])
     return session.build_install(directory, source, device,
