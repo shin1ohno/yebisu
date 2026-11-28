@@ -165,15 +165,27 @@ impl Smoke {
         }
     }
 
-    /// The pager-only band's height: above a docked software keyboard,
-    /// where the keyboard limits space and one pane shows at a time.
+    /// Whether a docked software keyboard limits space so that one pane
+    /// shows at a time: it is docked and its own bar has the keys.
+    pub(in crate::shell) fn pager_keyboard_now(
+        &self,
+        size: Size,
+        ime: &gpui::Edges<gpui::Pixels>,
+    ) -> bool {
+        fit::software_keyboard_docked(size, ime)
+            && self.key_surface(size, ime) == key_band::bar::Surface::Bar
+    }
+
+    /// The pager-only band's height: above such a keyboard
+    /// (`pager_keyboard_now`), and only with two or more panes to page
+    /// through; with one the terminal keeps the band's 52 pt (owner
+    /// decision 2026-11-29).
     pub(in crate::shell) fn pager_band_now(
         &self,
         size: Size,
         ime: &gpui::Edges<gpui::Pixels>,
     ) -> f32 {
-        let docked = fit::software_keyboard_docked(size, ime);
-        if docked && self.key_surface(size, ime) == key_band::bar::Surface::Bar {
+        if self.pager_keyboard_now(size, ime) && self.pager_has_pages() {
             key_band::PAGER_HEIGHT
         } else {
             0.0
