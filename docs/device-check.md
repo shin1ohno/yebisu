@@ -934,6 +934,21 @@ source and the paths, not of real IME behavior.
 | D17 | Disconnect a host, then tap its result | The panel stays and shows "This space is no longer available." |
 
 
+## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
+
+A split keyboard is full width and Undocked, a little above the screen's bottom edge (11 pt in
+the iPad mini Simulator). herdr-uikit gives a full-width Undocked keyboard within 32 pt of the
+bottom edge its overlap as the bottom inset, so the terminal ends above it; a keyboard moved up
+leaves the terminal as it is. The Simulator forces a split only through a private call in its
+own build (split-inset-check.py, testKeyboardSplitInset); a device's split frame is unmeasured.
+
+| # | Action | Expected |
+|---|---|---|
+| I1 | Portrait: tap the terminal, then split the keyboard | The terminal's last line and the prompt are above the keyboard halves, not between them; the pager band shows with two panes |
+| I2 | Drag the split keyboard up | The terminal keeps its size; the lines under the keyboard stay hidden, the last line stays visible |
+| I3 | Join the halves while the keyboard is still at the bottom (undocked) | The terminal's last line stays above the keyboard |
+| I4 | Landscape: split the keyboard | No "Window too small"; the prompt is above the keyboard |
+
 ## #229 — terminal keys on the keyboard's own bar (owner, physical iPad)
 
 The keys (ctrl, alt, esc, tab, `` ` `` ^ \ [ ] < >, the arrows, ⌘, and a … menu with Paste,

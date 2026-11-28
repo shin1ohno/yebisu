@@ -87,6 +87,12 @@ impl Smoke {
                         // Simulator QA: a stalled main thread leaves a gap.
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         crate::qa_ax::input::heartbeat(&this.observation, this.ticks);
+                        // Simulator QA (#277): split the keyboard on request.
+                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                        crate::split_keyboard_qa::tick(
+                            &this.observation,
+                            this.shell.fit.keyboard_placement,
+                        );
                         if this.smoke_mode {
                             cx.notify();
                         }
