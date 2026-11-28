@@ -146,7 +146,7 @@ fn insets(keyboard: f32, left: f32) -> WindowInsets {
 #[test]
 fn keys_show_on_the_bar_or_the_band_by_keyboard_state() {
     use bar::{Placement as P, Surface as S, surface};
-    // (placement, docked inset, hardware, native field) -> surface
+    // (placement, docked inset, hardware, native field) -> surface, unsplit
     for (placement, docked, hardware, native, expected) in [
         (P::Docked, true, false, false, S::Bar),
         (P::Undocked, false, false, false, S::Bar),
@@ -163,10 +163,27 @@ fn keys_show_on_the_bar_or_the_band_by_keyboard_state() {
         (P::Floating, false, false, true, S::None),
     ] {
         assert_eq!(
-            surface(placement, docked, hardware, native),
+            surface(placement, docked, false, hardware, native),
             expected,
             "{placement:?} docked={docked} hardware={hardware} native={native}"
         );
+    }
+    // A split bar (#276) puts the keys on the band whatever the frame said:
+    // a forced split stays Docked, a device's is Undocked or briefly Hidden.
+    for (placement, docked) in [
+        (P::Docked, true),
+        (P::Undocked, false),
+        (P::Hidden, false),
+        (P::Hidden, true),
+    ] {
+        assert_eq!(
+            surface(placement, docked, true, false, false),
+            S::Band,
+            "split {placement:?} docked={docked}"
+        );
+        // Still nothing with a hardware keyboard or a native field.
+        assert_eq!(surface(placement, docked, true, true, false), S::None);
+        assert_eq!(surface(placement, docked, true, false, true), S::None);
     }
 }
 

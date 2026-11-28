@@ -63,6 +63,10 @@ pub(crate) struct FitState {
     /// Where herdr-uikit last put the software keyboard, read at the start
     /// of each frame (`sync_keyboard_keys`); tests set it.
     pub(crate) keyboard_placement: key_band::bar::Placement,
+    /// Whether UIKit draws the keyboard's shortcuts bar split (#276,
+    /// herdr-uikit `keyboard_bar_split`), read with the placement; tests set
+    /// it.
+    pub(crate) keyboard_split: bool,
     #[cfg(test)]
     pub(crate) hardware_keyboard_attached: bool,
     /// Tests move the fit clock ahead without waiting.

@@ -939,15 +939,31 @@ source and the paths, not of real IME behavior.
 The keys (ctrl, alt, esc, tab, `` ` `` ^ \ [ ] < >, the arrows, ⌘, and a … menu with Paste,
 the Herdr prefix, | ~ / - and Hide keyboard) are on the software keyboard's shortcuts bar. A
 floating keyboard has no such bar, so the in-app band shows the same keys at the window's
-bottom. The Simulator covers docked, floating and hardware-only (keyboard-bar-check.py); it
-cannot make a split keyboard (herdr-uikit docs/keyboard-bar.md).
+bottom. The Simulator covers docked, floating and hardware-only (keyboard-bar-check.py). K1
+and K2 are replaced by S1-S5 below (#276): a split keyboard's keys are on the in-app band.
 
 | # | Action | Expected |
 |---|---|---|
-| K1 | Split the keyboard, then tap ctrl on the bar and c | The keys are on the halves' bars; the terminal receives Control-C, and the latch clears |
-| K2 | Split keyboard: alt, then x; the … menu's Paste | Alt-x arrives; Paste pastes |
+| K1 | (Split keyboard: see #276 S1-S5 below) | |
+| K2 | (Split keyboard: see #276 S1-S5 below) | |
 | K3 | Docked keyboard with two panes | The keys are on the keyboard's bar, the pager band above the keyboard switches panes, no 76 pt key band |
 | K4 | Float the keyboard; tap the band's ctrl, then c on the floating keyboard | The band is at the window's bottom; Control-C arrives |
 | K5 | Magic Keyboard attached, no software keyboard | No yebisu keys on the minimized bar, no band |
 | K6 | ⌘ on the bar, then t | The same as a hardware ⌘T (a new tab, or the terminal under Shortcut priority Terminal) |
 | K7 | Japanese kana input: compose, then tap esc and an arrow on the bar | The composition is not disturbed by the bar's presence; the keys reach the terminal after the commit |
+
+## #276 — a split keyboard's keys on the in-app band (owner, physical iPad mini)
+
+UIKit squeezes the shortcuts bar of a split keyboard over its left half until the keys overlap,
+so yebisu empties the bar and shows the in-app band (the floating keyboard's keys) instead.
+herdr-uikit tells the split from where UIKit draws an invisible item on the bar
+(`keyboard_bar_split`). The Simulator forces a split only through a private call in its own
+build (keyboard-bar-check.py, testKeyboardBarSplit); a device's split may report other frames.
+
+| # | Action | Expected |
+|---|---|---|
+| S1 | Settings → General → Keyboard → Split Keyboard on. Tap the terminal, then spread the keyboard apart with two fingers | Within about half a second the keyboard's top row shows no yebisu keys; the in-app band with ctrl, alt, esc… is visible and not under the keyboard halves |
+| S2 | Split keyboard: the band's ctrl, then c on the left half; alt, then x; the band's Paste | Control-C arrives and the latch clears; Alt-x arrives; Paste pastes |
+| S3 | Split keyboard: the terminal's last line | Not hidden under the halves |
+| S4 | Join the halves again (two fingers together) | The keys return to the keyboard's bar; the band shows only the pager |
+| S5 | Docked and floating keyboards, as K3 and K4 | Unchanged |

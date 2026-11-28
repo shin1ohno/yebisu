@@ -5,8 +5,11 @@
 //! UIKit shows the bar's items on a docked keyboard and not on a floating
 //! one (measured on the iPadOS 27.2 Simulator; herdr-uikit
 //! `docs/keyboard-bar.md`). So a floating keyboard gets the in-app band
-//! (`render_band`) with the same keys. A hardware keyboard alone shows
-//! neither: the bar is emptied, so its minimized bar has no yebisu keys.
+//! (`render_band`) with the same keys. A split keyboard does show the bar,
+//! but UIKit squeezes all its groups over the left half until the keys
+//! overlap (#276), so it gets the band too, and the bar is emptied. A
+//! hardware keyboard alone shows neither: the bar is emptied, so its
+//! minimized bar has no yebisu keys.
 
 use super::keys::{self, Key};
 use gpui::Modifiers;
@@ -30,21 +33,29 @@ pub(crate) enum Surface {
     None,
     /// The keyboard's own shortcuts bar.
     Bar,
-    /// The in-app band, as the keyboard shows no bar (floating).
+    /// The in-app band, as the keyboard shows no bar (floating) or a split
+    /// one whose keys would overlap.
     Band,
 }
 
 /// The surface for a keyboard at `placement` whose bottom inset says a
-/// software keyboard is `docked` (`fit::key_band_height`'s test), with a
-/// `hardware` keyboard attached or a `native_field` owning the keyboard.
+/// software keyboard is `docked` (`fit::key_band_height`'s test), whose bar
+/// UIKit draws `split` (herdr-uikit `keyboard_bar_split`), with a `hardware`
+/// keyboard attached or a `native_field` owning the keyboard.
 pub(crate) fn surface(
     placement: Placement,
     docked: bool,
+    split: bool,
     hardware: bool,
     native_field: bool,
 ) -> Surface {
     if hardware || native_field {
         return Surface::None;
+    }
+    // A split bar is drawn, so the keyboard is up whatever the frame says
+    // (a device's split keyboard reports Undocked, or Hidden for a moment).
+    if split {
+        return Surface::Band;
     }
     match placement {
         Placement::Floating => Surface::Band,
@@ -72,7 +83,8 @@ pub(crate) struct Model {
     pub(crate) menu: Vec<Button>,
 }
 
-/// The bar for a software keyboard (`show`), with `latch` drawn selected.
+/// The bar for a software keyboard (`show`; not on a split keyboard, whose
+/// keys are on the band), with `latch` drawn selected.
 pub(crate) fn model(show: bool, latch: Modifiers) -> Model {
     if !show {
         return Model::default();

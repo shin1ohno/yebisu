@@ -4,7 +4,7 @@
 use super::tests::{float_keyboard, install, received, set_insets, wait_for_terminal};
 use super::*;
 use crate::mock_peer;
-use gpui::{ClipboardItem, TestAppContext, VisualTestContext, size};
+use gpui::{ClipboardItem, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 
 fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
@@ -200,4 +200,84 @@ fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppCont
     // A hardware keyboard alone shows no keys: the latch is spent.
     set_insets(&view, cx, 498., true);
     assert!(!view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+}
+
+/// herdr-uikit says the keyboard's bar is split (#276), or no longer.
+fn split_keyboard(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, split: bool) {
+    view.update(cx, |app, cx| {
+        app.shell.fit.keyboard_split = split;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn bar_buttons(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |app, _| {
+        app.keyboard_bar_model().map_or(0, |model| {
+            model
+                .leading
+                .iter()
+                .chain(&model.trailing)
+                .flatten()
+                .count()
+                + model.menu.len()
+        })
+    })
+}
+
+#[gpui::test]
+fn a_split_keyboard_gets_the_band_and_an_empty_bar(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    // Docked first: the keys are on the bar, the band shows only the pager.
+    assert!(bar_buttons(&view, cx) > 0);
+    assert!(cx.debug_bounds("shell-key-band").is_none());
+    assert!(cx.debug_bounds("shell-pager-band").is_some());
+
+    // Split (forced splits keep the docked inset): the band above the
+    // keyboard has the keys, and the bar has none, so UIKit draws no keys
+    // over the left half.
+    split_keyboard(&view, cx, true);
+    assert_eq!(
+        view.update_in(cx, |app, window, _| app.key_surface_now(window)),
+        bar::Surface::Band
+    );
+    assert_eq!(bar_buttons(&view, cx), 0);
+    let band = cx
+        .debug_bounds("shell-key-band")
+        .unwrap_or_else(|| panic!("no band on a split keyboard"));
+    assert_eq!(band.size.width, px(1376.));
+    assert_eq!(band.bottom(), px(1032. - 498.));
+    assert!(cx.debug_bounds("shell-pager-band").is_none());
+    // The band's ctrl then a software letter sends Control-C.
+    let ctrl = cx
+        .debug_bounds("key-band-ctrl")
+        .unwrap_or_else(|| panic!("no band ctrl"));
+    cx.simulate_click(ctrl.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    cx.simulate_input("c");
+    assert_eq!(received(&replies), down(ClientKeyCode::Char('c'), 2));
+
+    // Merged again: back to the bar and the pager band.
+    split_keyboard(&view, cx, false);
+    assert_eq!(
+        view.update_in(cx, |app, window, _| app.key_surface_now(window)),
+        bar::Surface::Bar
+    );
+    assert!(bar_buttons(&view, cx) > 0);
+    assert!(cx.debug_bounds("shell-key-band").is_none());
+    assert!(cx.debug_bounds("shell-pager-band").is_some());
+}
+
+#[gpui::test]
+fn a_hardware_keyboard_on_a_split_bar_still_shows_no_keys(cx: &mut TestAppContext) {
+    let (view, cx, _replies) = docked_terminal(cx);
+    set_insets(&view, cx, 498., true);
+    split_keyboard(&view, cx, true);
+    assert_eq!(
+        view.update_in(cx, |app, window, _| app.key_surface_now(window)),
+        bar::Surface::None
+    );
+    assert_eq!(bar_buttons(&view, cx), 0);
+    assert!(cx.debug_bounds("shell-key-band").is_none());
 }

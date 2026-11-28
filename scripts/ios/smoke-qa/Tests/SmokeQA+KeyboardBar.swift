@@ -171,7 +171,10 @@ extension SmokeQA {
             var merge = Self.keyboardBarEnvironment
             merge["YEBISU_QA_SPLIT_KEYBOARD"] = "merge"
             try? self.launchKeyboard(app, qa, merge, "teardown merge")
-            _ = try? qa.waitState("teardown: merged", timeout: 10) { self.split($0) != true }
+            // The merge runs 1.5 s after the keyboard spans the screen; the split outlives a
+            // relaunch, so the next test would start on a split keyboard.
+            sleep(3)
+            _ = try? qa.waitState("teardown: merged", timeout: 10) { self.split($0) == false }
         }
         try launchKeyboard(app, qa, environment, "split")
         dockKeyboard(app, qa, "split")
@@ -199,8 +202,11 @@ extension SmokeQA {
         // Merged again: the bar's keys come back and the band shows only the pager.
         environment["YEBISU_QA_SPLIT_KEYBOARD"] = "merge"
         try launchKeyboard(app, qa, environment, "merge")
+        // The split outlives the relaunch (run 11); the merge comes 1.5 s after the keyboard
+        // spans the screen, and the bar keys come back after it.
+        sleep(3)
         let merged = try qa.waitState("merge: keys on the keyboard bar", timeout: 15) {
-            self.split($0) != true && self.surface($0) == "bar" && self.placement($0) == "docked"
+            self.split($0) == false && self.surface($0) == "bar" && self.placement($0) == "docked"
                 && self.items($0) > 0
         }
         joined = true

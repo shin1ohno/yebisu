@@ -24,6 +24,7 @@ impl Smoke {
         bar::surface(
             self.shell.fit.keyboard_placement,
             crate::shell::fit::software_keyboard_docked(size, ime),
+            self.shell.fit.keyboard_split,
             self.hardware_keyboard_attached(),
             self.native_field_open(),
         )
@@ -49,22 +50,26 @@ impl Smoke {
 
     /// Reads where the keyboard is and puts the keys on its bar. Runs at
     /// the start of every frame; herdr-uikit draws a frame when the
-    /// keyboard's placement changes, and the bar only changes with a latch
-    /// or a hardware keyboard.
+    /// keyboard's placement or its bar's split changes, and the bar only
+    /// changes with a latch, a split, or a hardware keyboard.
     pub(crate) fn sync_keyboard_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "ios")]
         {
-            self.shell.fit.keyboard_placement =
-                placement(herdr_uikit::keyboard_placement(window.window_handle()));
+            let handle = window.window_handle();
+            self.shell.fit.keyboard_placement = placement(herdr_uikit::keyboard_placement(handle));
+            self.shell.fit.keyboard_split = herdr_uikit::keyboard_bar_split(handle);
             if self.shell.frame.key_bar.reader.is_none() {
                 self.shell.frame.key_bar.reader = start_reader(window, cx);
             }
             #[cfg(target_abi = "sim")]
             super::qa_split::force(self.shell.fit.keyboard_placement, window, cx);
         }
-        // A hardware keyboard alone shows no bar keys. A native field (the
-        // search panel's, the rename field) has a bar of its own.
-        let model = bar::model(!self.hardware_keyboard_attached(), self.drawn_latch());
+        // A hardware keyboard alone shows no bar keys. A split keyboard's
+        // keys are on the band (#276): its bar would squeeze them together.
+        // A native field (the search panel's, the rename field) has a bar of
+        // its own.
+        let show = !self.hardware_keyboard_attached() && !self.shell.fit.keyboard_split;
+        let model = bar::model(show, self.drawn_latch());
         if self.shell.frame.key_bar.last.as_ref() == Some(&model) {
             return;
         }
@@ -88,7 +93,7 @@ impl Smoke {
     }
 
     /// qa.state's `key_bar`: where the keys show, the keyboard's placement,
-    /// the drawn latch and the bar's button count.
+    /// whether its bar is split, the drawn latch and the bar's button count.
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(crate) fn qa_key_bar_field(&self, window: &Window) -> serde_json::Value {
         let surface = match self.key_surface_now(window) {
@@ -127,6 +132,7 @@ impl Smoke {
         serde_json::json!({
             "surface": surface,
             "placement": placement,
+            "split": self.shell.fit.keyboard_split,
             "latch": latch,
             "items": items,
             "sample": sample,
