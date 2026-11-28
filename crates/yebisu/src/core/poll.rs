@@ -120,7 +120,16 @@ pub(super) fn record_discovery_at(
     // no socket, or nothing listening, in two successful polls in a row. A
     // server that did not answer in time (`unknown`) is neither: its row and
     // file stay.
+    //
+    // A space with no saved layout whose server is absent is only the state
+    // directory a stopped server leaves (`discover.py` lists every one): it
+    // is no row from the first poll, as there is no file to wait before
+    // deleting (#280). It comes back once a server answers there.
+    let saved = store::sessions(root, host)?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
     let mut gone = Vec::new();
+    let mut leftover = BTreeSet::new();
     let mut absent = BTreeSet::new();
     for row in rows
         .iter()
@@ -129,14 +138,16 @@ pub(super) fn record_discovery_at(
         if !listed.contains(&row.name) {
             gone.push(row.name.clone());
         } else if !names_only && !unknown.contains(&row.name) {
-            if discovery.unanswered.contains(&row.name) {
+            if !saved.contains(&row.name) {
+                leftover.insert(row.name.clone());
+            } else if discovery.unanswered.contains(&row.name) {
                 gone.push(row.name.clone());
             }
             absent.insert(row.name.clone());
         }
     }
     discovery.unanswered = absent;
-    rows.retain(|row| !gone.contains(&row.name));
+    rows.retain(|row| !gone.contains(&row.name) && !leftover.contains(&row.name));
     let vacant = rows
         .iter()
         .filter(|row| {

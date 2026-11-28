@@ -25,6 +25,8 @@ pub(crate) mod herdr_doc_sync;
 mod herdr_doc_tests;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod live_core_tests;
 mod named_close;
