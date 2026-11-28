@@ -84,11 +84,15 @@ Later moves, oldest first:
   drawing view's keyboard guide now follows undocked keyboards; the bottom
   inset policy is unchanged) and the Simulator-only
   `keyboard_placement_sample`.
+- The split keyboard (#276) moved it to PR 42's branch commit
+  6ca5656e18c21143e9face1b1bda5c583a7eca62, a descendant of e93bffd (PR 15's
+  native-edit-observer Simulator test, after 8339e13): `keyboard_bar_split`
+  and the shortcuts bar's sentinel item.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to 8339e13. A later bump appends its move to this list.
+identical from 99d7928 to 6ca5656. A later bump appends its move to this list.
 
-The current pin is herdr-uikit 8339e132e004a05119e4fddf4fb637b997e4cdcb.
+The current pin is herdr-uikit 6ca5656e18c21143e9face1b1bda5c583a7eca62.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.
