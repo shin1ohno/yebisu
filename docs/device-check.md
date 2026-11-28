@@ -951,3 +951,4 @@ cannot make a split keyboard (herdr-uikit docs/keyboard-bar.md).
 | K5 | Magic Keyboard attached, no software keyboard | No yebisu keys on the minimized bar, no band |
 | K6 | ⌘ on the bar, then t | The same as a hardware ⌘T (a new tab, or the terminal under Shortcut priority Terminal) |
 | K7 | Japanese kana input: compose, then tap esc and an arrow on the bar | The composition is not disturbed by the bar's presence; the keys reach the terminal after the commit |
+| K8 | Docked keyboard in a tab with one pane (#283) | No empty band between the status bar and the keyboard; the status bar sits right above the keyboard. Split the pane and the pager band (Pane 1 of 2) appears above the keyboard |
