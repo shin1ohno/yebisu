@@ -86,8 +86,25 @@ impl Smoke {
     pub(in crate::shell) fn pager_available_at(&self, window: &Window) -> bool {
         let viewport = window.viewport_size();
         let size = crate::layout::Size::new(viewport.width.into(), viewport.height.into());
+        // The keyboard, not the band: with one pane there is no band, yet a
+        // split made while the keyboard is up still shows one pane at a time.
         self.compact_window_at(window)
-            || self.pager_band_now(size, &self.platform_insets(window).ime) > 0.0
+            || self.pager_keyboard_now(size, &self.platform_insets(window).ime)
+    }
+
+    /// Whether the focused tab has two or more panes to page through. The
+    /// pager band above a docked keyboard is drawn only then (owner decision
+    /// 2026-11-29): one pane would leave it an empty 52 pt strip. It reads
+    /// the latest snapshot alone, not `pager`'s gates (popup, input modal,
+    /// a frame not yet coherent), so the band, and the terminal's height
+    /// with it, do not flicker while those come and go.
+    pub(in crate::shell) fn pager_has_pages(&self) -> bool {
+        self.terminal
+            .live
+            .snapshot
+            .as_deref()
+            .and_then(Panes::from_snapshot)
+            .is_some_and(|panes| panes.ids.len() >= 2)
     }
 
     pub(super) fn pager(&self) -> Option<Pager> {
