@@ -214,16 +214,17 @@ fn a_docked_keyboard_in_a_short_window_gets_the_bar_and_every_other_the_row() {
             false,
             Some(L::Row),
         ),
-        // The row alone at the screen's bottom (Docked, no keyboard inset):
-        // the row stays, so the layout cannot flip back and forth.
+        // A docked keyboard whose inset is still animating up from zero:
+        // the placement decides, so no row comes and goes meanwhile.
         (
             P::Docked,
             false,
             MINI_LANDSCAPE,
             Some(L::Row),
             false,
-            Some(L::Row),
+            Some(L::Bar),
         ),
+        (P::Docked, false, MINI_LANDSCAPE, None, false, Some(L::Bar)),
         // No keyboard yet: the inset decides, else the last layout stays.
         (
             P::Hidden,
@@ -408,6 +409,45 @@ fn the_bar_draws_the_latch_and_is_empty_for_a_hardware_keyboard() {
         assert_eq!(model.selected(), ["ctrl", "cmd"], "{layout:?}");
     }
     assert_eq!(bar::model(None, latch), bar::Model::default());
+}
+
+/// A short window's switch from the bar to the row waits `ROW_SETTLE` for
+/// its placement to stay (turning an iPad mini passes a moment of
+/// Floating); every other switch is at once.
+#[test]
+fn the_switch_from_the_bar_to_the_row_waits_for_the_placement_to_settle() {
+    use bar::{Layout as L, ROW_SETTLE, settle};
+    let start = Instant::now();
+    let later = |ms: u64| start + Duration::from_millis(ms);
+    // Bar to row: shown later, once the placement stayed.
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), None, start),
+        (Some(L::Bar), Some(start))
+    );
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), Some(start), later(100)),
+        (Some(L::Bar), Some(start))
+    );
+    let due = start + ROW_SETTLE;
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), Some(start), due),
+        (Some(L::Row), None)
+    );
+    // The moment passed: the bar again, and the wait is forgotten.
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Bar), Some(start), later(100)),
+        (Some(L::Bar), None)
+    );
+    // Every other switch at once.
+    assert_eq!(
+        settle(Some(L::Row), Some(L::Bar), None, start),
+        (Some(L::Bar), None)
+    );
+    assert_eq!(
+        settle(None, Some(L::Row), None, start),
+        (Some(L::Row), None)
+    );
+    assert_eq!(settle(Some(L::Bar), None, Some(start), start), (None, None));
 }
 
 /// Presses the row's (or the bar's) key `name` as herdr-uikit's press

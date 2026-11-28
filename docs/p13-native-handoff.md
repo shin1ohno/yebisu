@@ -85,16 +85,16 @@ Later moves, oldest first:
   inset policy is unchanged) and the Simulator-only
   `keyboard_placement_sample`.
 
-- The keys' layout D (#276) moved it to 4c422cd8b7d223fda0e308d7740d7ffc17eda758
+- The keys' layout D (#276) moved it to 9517f2e90b50b45c94425cb49dcde4c114880f7d
   (herdr-uikit PR 44), a descendant of c2134db (PR 43, #277's split
   keyboard inset) and of 8339e13: the accessory row
   (`set_keyboard_accessory`), the flick arrow key, in-place updates of the
   shortcuts bar, and the Simulator-only `text_input_language`.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to 4c422cd. A later bump appends its move to this list.
+identical from 99d7928 to 9517f2e. A later bump appends its move to this list.
 
-The current pin is herdr-uikit 4c422cd8b7d223fda0e308d7740d7ffc17eda758.
+The current pin is herdr-uikit 9517f2e90b50b45c94425cb49dcde4c114880f7d.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.

@@ -70,11 +70,16 @@ pub(crate) const BAR_WINDOW_MAX_HEIGHT: f32 = 800.0;
 /// The layout for a keyboard at `placement` whose inset says a software
 /// keyboard is `docked`, in a window `height` points tall; `None` for a
 /// `hardware` keyboard alone. A docked keyboard in a short window gets the
-/// bar; every other keyboard the row. While no keyboard shows, the last
-/// layout stays (`previous`; the bar in a short window before any), so a
-/// keyboard rising where it was finds its keys already in place and UIKit
-/// does not reload its input views. The keyboard's language never changes
-/// the layout, so the keys do not move while typing.
+/// bar; every other keyboard the row. A `Docked` placement decides alone:
+/// its inset animates up from zero with the keyboard, and the row chosen
+/// for that moment would be installed and taken away during the keyboard's
+/// animation, after which the bar took no touches (Simulator runs r04, r09,
+/// r12). herdr-uikit reports the accessory row alone at the screen's bottom
+/// (a floating keyboard's frame) as not `Docked`. While no keyboard shows,
+/// the inset decides, else the last layout stays (`previous`; the bar in a
+/// short window before any), so a keyboard rising where it was finds its
+/// keys already in place. The keyboard's language never changes the layout,
+/// so the keys do not move while typing.
 pub(crate) fn layout(
     placement: Placement,
     docked: bool,
@@ -89,12 +94,40 @@ pub(crate) fn layout(
         return Some(Layout::Row);
     }
     Some(match placement {
-        Placement::Docked | Placement::Hidden if docked => Layout::Bar,
+        Placement::Docked => Layout::Bar,
+        Placement::Hidden if docked => Layout::Bar,
         Placement::Hidden => previous.unwrap_or(Layout::Bar),
-        // Also a Docked placement whose inset is no docked software keyboard
-        // (the row alone at the screen's bottom): the row stays.
-        Placement::Docked | Placement::Undocked | Placement::Floating => Layout::Row,
+        Placement::Undocked | Placement::Floating => Layout::Row,
     })
+}
+
+/// How long a switch from the bar to the row waits for the placement that
+/// asks for it to stay. Turning an iPad mini with the keyboard up passes a
+/// moment of `Floating` (Simulator run r15); a row shown then and taken
+/// away again left the shortcuts bar empty. A switch to the bar, or with no
+/// bar shown, is at once, so a docked keyboard in a short window never shows
+/// the row and leaves the terminal under its minimum.
+pub(crate) const ROW_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The layout to show now when the last frame showed `shown` and this one
+/// asks for `wanted`, first asked for at `since`; and when a switch from
+/// the bar to the row is waiting, since when. That switch waits
+/// `ROW_SETTLE`; every other one is at once.
+pub(crate) fn settle(
+    shown: Option<Layout>,
+    wanted: Option<Layout>,
+    since: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> (Option<Layout>, Option<std::time::Instant>) {
+    if shown != Some(Layout::Bar) || wanted != Some(Layout::Row) {
+        return (wanted, None);
+    }
+    let since = since.unwrap_or(now);
+    if now.saturating_duration_since(since) >= ROW_SETTLE {
+        (wanted, None)
+    } else {
+        (shown, Some(since))
+    }
 }
 
 /// One key button: its key, item id and latch state.

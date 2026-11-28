@@ -19,6 +19,14 @@ pub(crate) struct BarSync {
     layout: Option<Layout>,
     /// Presses the row and the bar delivered (qa.state).
     presses: u64,
+    /// Since when a switch from the bar to the row has waited
+    /// (`bar::settle`), and the timer that draws a frame when it is due.
+    row_since: Option<std::time::Instant>,
+    row_timer: Option<gpui::Task<()>>,
+    /// The last layout changes, oldest first, with the placement, the
+    /// docked inset and the window height that chose them (qa.state).
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    changes: std::collections::VecDeque<String>,
     #[cfg(target_os = "ios")]
     reader: Option<gpui::Task<()>>,
 }
@@ -87,11 +95,49 @@ impl Smoke {
         // the text input's row and bar stay set for when it comes back.
         let viewport = window.viewport_size();
         let size = Size::new(viewport.width.into(), viewport.height.into());
-        let layout = self.key_layout(
+        let wanted = self.key_layout(
             size,
             &self.platform_insets(window).ime,
             self.shell.frame.key_bar.layout,
         );
+        let (layout, since) = bar::settle(
+            self.shell.frame.key_bar.layout,
+            wanted,
+            self.shell.frame.key_bar.row_since,
+            std::time::Instant::now(),
+        );
+        self.shell.frame.key_bar.row_since = since;
+        if since.is_none() {
+            self.shell.frame.key_bar.row_timer = None;
+        } else if self.shell.frame.key_bar.row_timer.is_none() {
+            // A frame when the wait is over, as no keyboard change may come.
+            self.shell.frame.key_bar.row_timer = Some(cx.spawn(async |weak, cx| {
+                cx.background_executor().timer(bar::ROW_SETTLE).await;
+                weak.update(cx, |this, cx| {
+                    this.shell.frame.key_bar.row_timer = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        if layout != self.shell.frame.key_bar.layout {
+            let change = format!(
+                "{:?}/{}/{}->{:?}",
+                self.shell.fit.keyboard_placement,
+                crate::shell::fit::software_keyboard_docked(
+                    size,
+                    &self.platform_insets(window).ime
+                ),
+                size.height,
+                layout,
+            );
+            let changes = &mut self.shell.frame.key_bar.changes;
+            changes.push_back(change);
+            while changes.len() > 8 {
+                changes.pop_front();
+            }
+        }
         self.shell.frame.key_bar.layout = layout.or(self.shell.frame.key_bar.layout);
         let model = bar::model(layout, self.drawn_latch());
         if self.shell.frame.key_bar.last.as_ref() == Some(&model) {
@@ -192,6 +238,7 @@ impl Smoke {
             "marked": composition.marked.is_some(),
             "language": language,
             "presses": self.shell.frame.key_bar.presses,
+            "changes": self.shell.frame.key_bar.changes,
             "destination": self.terminal.input.destination.is_some(),
             "focused": self.terminal_focus.is_focused(window),
         })
