@@ -442,9 +442,10 @@ extension SmokeQA {
                 // The Simulator-only split (#277): docked 2 s, split 10 s, unsplit 6 s, docked again.
                 var environment = Self.keyboardBarEnvironment
                 environment["YEBISU_QA_SPLIT_INSET"] = "1"
+                // No pinch to dock here: the split comes 2 s after a docked keyboard, and a pinch
+                // would spend its 10 s (run r23).
                 try launchKeyboard(app, qa, environment, "split")
-                dockKeyboard(app, qa, "split")
-                try qa.waitState("split: the keyboard is undocked", timeout: 15) { self.placement($0) == "undocked" }
+                try qa.waitState("split: the keyboard is undocked", timeout: 20) { self.placement($0) == "undocked" }
                 sleep(1)
                 report(qa, "\(shotPrefix)-split")
                 checkKeys(app, qa, "split", layout: "row")
