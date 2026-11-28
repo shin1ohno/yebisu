@@ -954,6 +954,7 @@ cannot make a split keyboard (herdr-uikit docs/keyboard-bar.md).
 | K5 | Magic Keyboard attached, no software keyboard | No yebisu keys on the minimized bar, no band |
 | K6 | ⌘ on the bar, then t | The same as a hardware ⌘T (a new tab, or the terminal under Shortcut priority Terminal) |
 | K7 | Japanese kana input: compose, then tap esc and an arrow on the bar | The composition is not disturbed by the bar's presence; the keys reach the terminal after the commit |
+| K8 | Docked keyboard in a tab with one pane (#283) | No empty band between the status bar and the keyboard; the status bar sits right above the keyboard. Split the pane and the pager band (Pane 1 of 2) appears above the keyboard |
 
 ## #276 — keys layout D (owner, physical iPad)
 
@@ -969,11 +970,11 @@ approximation of hardware-only (`keyboard-bar-check.py`); it proves no device be
 
 | # | Action | Expected |
 |---|---|---|
-| D1 | iPad mini portrait, docked English keyboard | The row of 15 keys above the keyboard, all the same width, none overlapping or cut; ctrl reads "ctrl", unlike ^ |
-| D2 | Japanese (romaji or kana): type a word, with and without candidates showing | The candidates stay in the keyboard's own top row, the row above them; tapping esc and flicking the arrow key leaves the composition as it was; after the commit, esc and the arrows reach the terminal |
-| D3 | iPad mini landscape, docked keyboard, English then Japanese | The seven-item bar (ctrl ⌥ ⎋ ⇥, the arrow key, ⌘, …) with the symbols at the top of …; with Japanese the terminal still shows (no Window too small) |
-| D4 | Split the keyboard (Settings → General → Keyboard → Split Keyboard, then spread it) | The row spans the screen above both halves; the terminal's last line and the status bar are above the row; ctrl then c sends Control-C |
-| D5 | Float the keyboard (pinch it) | The row is at the screen's bottom; the status bar and the terminal end above it; ctrl then c sends Control-C |
-| D6 | The arrow key: tap each side; flick from the centre out of each side; hold an arrow; lift in the centre | Each tap and flick sends one arrow of that side; a hold repeats after about half a second and faster farther out; lifting in the centre sends nothing |
-| D7 | Attach a Magic Keyboard, then detach it, also once while composing Japanese | Attached: no yebisu keys (no row, no bar items); detached: the row (or the bar) returns; the composition survives the switch |
-| D8 | Rotate the iPad mini with the keyboard up, both ways | Portrait has the row, landscape the bar; never both, never neither |
+| LD1 | iPad mini portrait, docked English keyboard | The row of 15 keys above the keyboard, all the same width, none overlapping or cut; ctrl reads "ctrl", unlike ^ |
+| LD2 | Japanese (romaji or kana): type a word, with and without candidates showing | The candidates stay in the keyboard's own top row, the row above them; tapping esc and flicking the arrow key leaves the composition as it was; after the commit, esc and the arrows reach the terminal |
+| LD3 | iPad mini landscape, docked keyboard, English then Japanese | The seven-item bar (ctrl ⌥ ⎋ ⇥, the arrow key, ⌘, …) with the symbols at the top of …; with Japanese the terminal still shows (no Window too small) |
+| LD4 | Split the keyboard (Settings → General → Keyboard → Split Keyboard, then spread it) | The row spans the screen above both halves; the terminal's last line and the status bar are above the row; ctrl then c sends Control-C |
+| LD5 | Float the keyboard (pinch it) | The row is at the screen's bottom; the status bar and the terminal end above it; ctrl then c sends Control-C |
+| LD6 | The arrow key: tap each side; flick from the centre out of each side; hold an arrow; lift in the centre | Each tap and flick sends one arrow of that side; a hold repeats after about half a second and faster farther out; lifting in the centre sends nothing |
+| LD7 | Attach a Magic Keyboard, then detach it, also once while composing Japanese | Attached: no yebisu keys (no row, no bar items); detached: the row (or the bar) returns; the composition survives the switch |
+| LD8 | Rotate the iPad mini with the keyboard up, both ways | Portrait has the row, landscape the bar; never both, never neither |

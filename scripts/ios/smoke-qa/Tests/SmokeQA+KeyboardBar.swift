@@ -417,7 +417,7 @@ extension SmokeQA {
                 dockKeyboard(app, qa, "redock")
         
             case "rotate":
-                // An iPad mini turned with the keyboard up (device check D8): portrait has the row,
+                // An iPad mini turned with the keyboard up (device check LD8): portrait has the row,
                 // landscape the bar, and each takes presses after the switch; the switch is where
                 // a reloaded accessory once left the bar taking no touches (runs r04, r09).
                 try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "rotate", orientation: .portrait)
