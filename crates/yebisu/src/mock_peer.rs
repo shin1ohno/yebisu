@@ -4,6 +4,7 @@ use sheprd_client::{
     protocol::{endpoint::*, *},
 };
 use std::time::Duration;
+mod resize;
 pub(crate) mod split;
 pub(crate) const SNAPSHOT: &str = include_str!("../fixtures/endpoint-snapshot-v1.json");
 const WELCOME: &str = include_str!("../fixtures/endpoint-welcome-v1.json");
@@ -463,7 +464,7 @@ fn serve(
         }
     }
 }
-/// The frame at `cols` x `rows`, its cells kept where they fit.
+/// The frame at `cols` x `rows`, its cells kept where they fit, its cursor on it.
 fn resize_frame(frame: &mut FrameData, cols: u16, rows: u16) {
     let old = frame.clone();
     frame.width = cols;
@@ -483,6 +484,7 @@ fn resize_frame(frame: &mut FrameData, cols: u16, rows: u16) {
                 old.cells[usize::from(y) * usize::from(old.width) + usize::from(x)].clone();
         }
     }
+    resize::keep_cursor(frame);
 }
 pub(crate) fn connect() -> crate::Result<Client> {
     connect_burst(1)

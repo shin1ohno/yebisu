@@ -1,19 +1,24 @@
-//! Each frame: where the terminal keys show, and the keyboard bar's buttons
-//! (#229). The bar's presses arrive on herdr-uikit's stream and press the
-//! same keys as the in-app band.
+//! Each frame: whether the terminal keys show, where (#276 layout D: the
+//! accessory row or the narrowed shortcuts bar), and their buttons. The row's
+//! and the bar's presses arrive on herdr-uikit's stream and press the same
+//! keys as the compact row's taps.
 
 use super::{
     Action,
-    bar::{self, Surface},
+    bar::{self, Layout, Surface},
     keys,
 };
 use crate::{app::Smoke, layout::Size};
 use gpui::{Context, Edges, Modifiers, Pixels, Window};
 
-/// What the last frame put on the keyboard bar, and the press reader.
+/// What the last frame put on the row and the bar, and the press reader.
 #[derive(Debug, Default)]
 pub(crate) struct BarSync {
     last: Option<bar::Model>,
+    /// The last layout chosen, kept while no keyboard shows (`bar::layout`).
+    layout: Option<Layout>,
+    /// Presses the row and the bar delivered (qa.state).
+    presses: u64,
     #[cfg(target_os = "ios")]
     reader: Option<gpui::Task<()>>,
 }
@@ -47,10 +52,27 @@ impl Smoke {
         }
     }
 
-    /// Reads where the keyboard is and puts the keys on its bar. Runs at
-    /// the start of every frame; herdr-uikit draws a frame when the
-    /// keyboard's placement changes, and the bar only changes with a latch
-    /// or a hardware keyboard.
+    /// The keys' layout for a window of `size` with keyboard insets `ime`,
+    /// after `previous` (`bar::layout`).
+    pub(in crate::shell) fn key_layout(
+        &self,
+        size: Size,
+        ime: &Edges<Pixels>,
+        previous: Option<Layout>,
+    ) -> Option<Layout> {
+        bar::layout(
+            self.shell.fit.keyboard_placement,
+            crate::shell::fit::software_keyboard_docked(size, ime),
+            size.height,
+            previous,
+            self.hardware_keyboard_attached(),
+        )
+    }
+
+    /// Reads where the keyboard is and puts the keys on its accessory row or
+    /// its bar. Runs at the start of every frame; herdr-uikit draws a frame
+    /// when the keyboard's placement changes, and the keys only change with
+    /// a latch, the layout or a hardware keyboard.
     pub(crate) fn sync_keyboard_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "ios")]
         {
@@ -60,14 +82,27 @@ impl Smoke {
                 self.shell.frame.key_bar.reader = start_reader(window, cx);
             }
         }
-        // A hardware keyboard alone shows no bar keys. A native field (the
-        // search panel's, the rename field) has a bar of its own.
-        let model = bar::model(!self.hardware_keyboard_attached(), self.drawn_latch());
+        // A hardware keyboard alone shows no keys. A native field (the search
+        // panel's, the rename field) is first responder with its own bar, so
+        // the text input's row and bar stay set for when it comes back.
+        let viewport = window.viewport_size();
+        let size = Size::new(viewport.width.into(), viewport.height.into());
+        let layout = self.key_layout(
+            size,
+            &self.platform_insets(window).ime,
+            self.shell.frame.key_bar.layout,
+        );
+        self.shell.frame.key_bar.layout = layout.or(self.shell.frame.key_bar.layout);
+        let model = bar::model(layout, self.drawn_latch());
         if self.shell.frame.key_bar.last.as_ref() == Some(&model) {
             return;
         }
         #[cfg(target_os = "ios")]
-        herdr_uikit::set_keyboard_bar(window.window_handle(), &bar::uikit_bar(&model));
+        {
+            let handle = window.window_handle();
+            herdr_uikit::set_keyboard_bar(handle, &bar::uikit_bar(&model));
+            herdr_uikit::set_keyboard_accessory(handle, &bar::uikit_row(&model));
+        }
         #[cfg(not(target_os = "ios"))]
         let _ = (&window, &cx);
         self.shell.frame.key_bar.last = Some(model);
@@ -75,24 +110,37 @@ impl Smoke {
 
     /// A press of the keyboard bar's item `id`.
     pub(crate) fn press_bar_key(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell.frame.key_bar.presses += 1;
         if let Some(key) = keys::by_id(id) {
             self.press_key_band(key.action, window, cx);
         }
     }
 
-    /// The bar's last buttons (tests and qa.state).
+    /// The row's and the bar's last buttons (tests and qa.state).
     pub(crate) fn keyboard_bar_model(&self) -> Option<&bar::Model> {
         self.shell.frame.key_bar.last.as_ref()
     }
 
-    /// qa.state's `key_bar`: where the keys show, the keyboard's placement,
-    /// the drawn latch and the bar's button count.
+    /// qa.state's `key_bar`: whether the keys show, their layout (`row` or
+    /// `bar`), the keyboard's placement, the drawn latch, the item count
+    /// (the row's or the bar's) and the … menu's entry count; for #276's
+    /// Simulator check also the bottom inset, the terminal's and the status
+    /// bar's rectangles in window points (the terminal null while Window too
+    /// small shows), the terminal's composition (its text, and whether it is
+    /// marked), the text input's language, the presses the row and the bar
+    /// delivered, and whether the terminal has an input destination and
+    /// focus (a press needs both).
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(crate) fn qa_key_bar_field(&self, window: &Window) -> serde_json::Value {
         let surface = match self.key_surface_now(window) {
             Surface::None => "none",
             Surface::Bar => "bar",
-            Surface::Band => "band",
+        };
+        let model = self.keyboard_bar_model();
+        let layout = match model.and_then(|model| model.layout) {
+            Some(Layout::Row) => Some("row"),
+            Some(Layout::Bar) => Some("bar"),
+            None => None,
         };
         let placement = match self.shell.fit.keyboard_placement {
             bar::Placement::Hidden => "hidden",
@@ -109,25 +157,43 @@ impl Smoke {
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
         .collect();
-        let items = self.keyboard_bar_model().map_or(0, |model| {
+        let items = model.map_or(0, |model| model.items().count());
+        let menu = model.map_or(0, |model| {
             model
-                .leading
-                .iter()
-                .chain(&model.trailing)
-                .flatten()
-                .count()
-                + model.menu.len()
+                .items()
+                .map(|item| match item {
+                    bar::Item::More(entries) => entries.len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
         });
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
-        let sample = herdr_uikit::keyboard_placement_sample(window.window_handle());
+        let (sample, language) = (
+            herdr_uikit::keyboard_placement_sample(window.window_handle()),
+            herdr_uikit::text_input_language(window.window_handle()),
+        );
         #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-        let sample: Option<String> = None;
+        let (sample, language): (Option<String>, Option<String>) = (None, None);
+        let frame = self.frame_layout(window);
+        let rect = |rect: crate::layout::Rect| [rect.x, rect.y, rect.width, rect.height];
+        let composition = &self.terminal.input.composition;
         serde_json::json!({
             "surface": surface,
+            "layout": layout,
             "placement": placement,
             "latch": latch,
             "items": items,
+            "menu": menu,
             "sample": sample,
+            "inset": f32::from(self.platform_insets(window).ime.bottom),
+            "terminal": frame.terminal.rect().map(rect),
+            "status_bar": rect(frame.status_bar),
+            "composition": composition.text,
+            "marked": composition.marked.is_some(),
+            "language": language,
+            "presses": self.shell.frame.key_bar.presses,
+            "destination": self.terminal.input.destination.is_some(),
+            "focused": self.terminal_focus.is_focused(window),
         })
     }
 }
