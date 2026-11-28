@@ -190,17 +190,66 @@ fn a_docked_keyboard_in_a_short_window_gets_the_bar_and_every_other_the_row() {
         (P::Docked, true, MINI_PORTRAIT, None, false, Some(L::Row)),
         (P::Docked, true, ELEVEN_LANDSCAPE, None, false, Some(L::Row)),
         // Floating, split or moved up: the row, also in a short window.
-        (P::Floating, false, MINI_LANDSCAPE, Some(L::Bar), false, Some(L::Row)),
-        (P::Undocked, false, MINI_LANDSCAPE, Some(L::Bar), false, Some(L::Row)),
-        (P::Undocked, true, MINI_LANDSCAPE, Some(L::Bar), false, Some(L::Row)),
+        (
+            P::Floating,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        (
+            P::Undocked,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        (
+            P::Undocked,
+            true,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
         // The row alone at the screen's bottom (Docked, no keyboard inset):
         // the row stays, so the layout cannot flip back and forth.
-        (P::Docked, false, MINI_LANDSCAPE, Some(L::Row), false, Some(L::Row)),
+        (
+            P::Docked,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Row),
+        ),
         // No keyboard yet: the inset decides, else the last layout stays.
-        (P::Hidden, true, MINI_LANDSCAPE, Some(L::Row), false, Some(L::Bar)),
-        (P::Hidden, false, MINI_LANDSCAPE, Some(L::Row), false, Some(L::Row)),
+        (
+            P::Hidden,
+            true,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Bar),
+        ),
+        (
+            P::Hidden,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Row),
+        ),
         (P::Hidden, false, MINI_LANDSCAPE, None, false, Some(L::Bar)),
-        (P::Hidden, false, MINI_PORTRAIT, Some(L::Bar), false, Some(L::Row)),
+        (
+            P::Hidden,
+            false,
+            MINI_PORTRAIT,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
         // A hardware keyboard alone.
         (P::Docked, true, MINI_LANDSCAPE, Some(L::Bar), true, None),
         (P::Hidden, false, MINI_PORTRAIT, Some(L::Row), true, None),
@@ -244,7 +293,9 @@ fn menu_names(items: &[bar::Item]) -> Vec<&'static str> {
     items
         .iter()
         .find_map(|item| match item {
-            bar::Item::More(entries) => Some(entries.iter().map(|button| button.key.name).collect()),
+            bar::Item::More(entries) => {
+                Some(entries.iter().map(|button| button.key.name).collect())
+            }
             _ => None,
         })
         .unwrap_or_default()
@@ -468,7 +519,10 @@ fn a_docked_keyboard_gets_the_pager_band_and_a_floating_one_the_keys(cx: &mut Te
         assert!(cx.debug_bounds("shell-status-software-keyboard").is_some());
         assert!(cx.debug_bounds("shell-status-shortcuts").is_none());
         let model = view.read_with(cx, |app, _| app.keyboard_bar_model().cloned());
-        assert_eq!(model.as_ref().and_then(|model| model.layout), Some(bar::Layout::Row));
+        assert_eq!(
+            model.as_ref().and_then(|model| model.layout),
+            Some(bar::Layout::Row)
+        );
         assert_eq!(model.map(|model| model.row.len()), Some(15));
         let terminal = cx
             .debug_bounds("shell-terminal")
@@ -508,14 +562,23 @@ fn a_docked_keyboard_gets_the_pager_band_and_a_floating_one_the_keys(cx: &mut Te
         // A floating keyboard limits no space: every pane shows, as before.
         assert!(!view.update_in(cx, |app, window, _| app.pager_available_at(window)));
         let model = view.read_with(cx, |app, _| app.keyboard_bar_model().cloned());
-        assert_eq!(model.as_ref().and_then(|model| model.layout), Some(bar::Layout::Row));
+        assert_eq!(
+            model.as_ref().and_then(|model| model.layout),
+            Some(bar::Layout::Row)
+        );
         assert_eq!(model.map(|model| model.row.len()), Some(15));
         let terminal = cx
             .debug_bounds("shell-terminal")
             .unwrap_or_else(|| panic!("terminal"));
         let status = view.update_in(cx, |app, window, _| app.frame_layout(window).status_bar);
-        assert!(status.bottom() <= height - ROW_INSET, "status bar under the row");
-        assert!(terminal.bottom() <= px(status.y), "terminal under the status bar");
+        assert!(
+            status.bottom() <= height - ROW_INSET,
+            "status bar under the row"
+        );
+        assert!(
+            terminal.bottom() <= px(status.y),
+            "terminal under the status bar"
+        );
         assert_eq!(terminal.size.width, starting.size.width);
         assert_eq!(starting.size.height - terminal.size.height, px(ROW_INSET));
         let with_row = view
@@ -581,10 +644,7 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
         view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
     });
     cx.run_until_parked();
-    for (name, code) in [
-        ("esc", ClientKeyCode::Esc),
-        ("tab", ClientKeyCode::Tab),
-    ] {
+    for (name, code) in [("esc", ClientKeyCode::Esc), ("tab", ClientKeyCode::Tab)] {
         press_row_key(&view, cx, name);
         assert_eq!(received(&replies), down(code, 0), "{name}");
     }
@@ -610,7 +670,12 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(received(&replies), down(code, 0), "arrow {id}");
     }
-    for (name, text) in [("pipe", "|"), ("tilde", "~"), ("slash", "/"), ("minus", "-")] {
+    for (name, text) in [
+        ("pipe", "|"),
+        ("tilde", "~"),
+        ("slash", "/"),
+        ("minus", "-"),
+    ] {
         press_row_key(&view, cx, name);
         assert_eq!(received(&replies), commit(text).event, "{name}");
     }
