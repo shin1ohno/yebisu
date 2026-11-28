@@ -41,6 +41,8 @@ pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
 mod running;
+#[cfg(test)]
+mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
