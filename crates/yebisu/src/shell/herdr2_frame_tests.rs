@@ -19,6 +19,8 @@ mod names;
 mod offline_rows;
 #[path = "herdr2_frame_tests/panes.rs"]
 mod panes_tests;
+#[path = "herdr2_frame_tests/reconnect_rows.rs"]
+mod reconnect_rows;
 #[path = "herdr2_frame_tests/session.rs"]
 mod session;
 #[path = "herdr2_frame_tests/sidebar.rs"]
