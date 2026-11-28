@@ -156,7 +156,12 @@ fn reconnect_after_a_lost_link_lists_the_hosts_herdr2_spaces(cx: &mut TestAppCon
         this.select_host(HOST);
         this.connect_core_using(cx, move |_| Ok(first));
     });
-    wait(&view, cx, "the first connection lists default", connected_rows);
+    wait(
+        &view,
+        cx,
+        "the first connection lists default",
+        connected_rows,
+    );
     view.update(cx, |this, _| this.select_host_kind(HOST, HerdrKind::Herdr1));
     probe.close.store(true, Ordering::Release);
     wait(&view, cx, "the hidden Herdr 2 link ends", |this| {
@@ -181,7 +186,12 @@ fn reconnect_after_a_lost_link_lists_the_hosts_herdr2_spaces(cx: &mut TestAppCon
             .get(HOST)
             .is_some_and(|view| view.live.connected)
     });
-    wait(&view, cx, "the reconnected host lists default", connected_rows);
+    wait(
+        &view,
+        cx,
+        "the reconnected host lists default",
+        connected_rows,
+    );
 }
 
 /// A Herdr 2 view stopped on purpose is not dialed by Reconnect: leaving its
@@ -205,6 +215,9 @@ fn reconnect_leaves_a_herdr2_view_stopped_by_leaving_its_host(cx: &mut TestAppCo
         this.reconnect_from_chrome(cx);
         let hidden = &this.board.hidden_core[HOST];
         assert!(hidden.core.is_none(), "Reconnect dialed the stopped view");
-        assert!(hidden.core_test_backend.is_some(), "a dial took the backend");
+        assert!(
+            hidden.core_test_backend.is_some(),
+            "a dial took the backend"
+        );
     });
 }
