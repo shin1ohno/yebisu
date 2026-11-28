@@ -2,11 +2,13 @@
 """#229: run SmokeQA+KeyboardBar.swift on HERDR_IOS_SIMULATOR and keep its evidence.
 
 Builds the Simulator app, installs it, runs testKeyboardBarStates (docked bar, the … menu,
-floating band, redock) and testKeyboardBarHardwareOnly (the negative control), then writes
-into --out: xctest.stdout/stderr, the KBAR lines (kbar.txt), the screenshots
-(kbar-<step>.png) and summary.json. Exits with xcodebuild's status. A split keyboard is an
-owner device check (herdr-uikit docs/keyboard-bar.md). Simulator results do not prove real IME
-or hardware keyboard behaviour (AGENTS.md).
+floating band, redock), testKeyboardBarHardwareOnly (the negative control) and
+testKeyboardBarSplit (#276: a split forced in the Simulator build shows the keys on the band,
+none on the bar; merging brings the bar back), then writes into --out: xctest.stdout/stderr,
+the KBAR lines (kbar.txt), the screenshots (kbar-<step>.png) and summary.json. Exits with
+xcodebuild's status. A device's split keyboard stays an owner device check (herdr-uikit
+docs/keyboard-bar.md). Simulator results do not prove real IME or hardware keyboard behaviour
+(AGENTS.md).
 """
 import argparse
 import json
@@ -16,7 +18,7 @@ import shutil
 import subprocess
 import sys
 
-TESTS = ('testKeyboardBarStates', 'testKeyboardBarHardwareOnly')
+TESTS = ('testKeyboardBarStates', 'testKeyboardBarHardwareOnly', 'testKeyboardBarSplit')
 
 
 def run(*command, **kwargs):

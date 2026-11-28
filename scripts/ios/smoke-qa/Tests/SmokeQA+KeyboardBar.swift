@@ -5,10 +5,12 @@ import XCTest
 // the in-app band shows only the pane pager. Floating, UIKit draws no bar items, so the in-app
 // band shows the same keys at the window's bottom (its ctrl key is marked qa.keyband.ctrl).
 // Every step is confirmed by qa.state: `key_bar` (surface, placement, latch, item count) and
-// `peer.keys` (the mock peer's last key presses, `Char('c')/2` for Control-C). A split keyboard
-// cannot be made from XCUITest (herdr-uikit docs/keyboard-bar.md): an owner device check.
-// keyboard-bar-check.py runs this test and keeps the screenshots. Simulator results do not
-// prove real IME or hardware keyboard behaviour (AGENTS.md).
+// `peer.keys` (the mock peer's last key presses, `Char('c')/2` for Control-C). XCUITest cannot
+// split the keyboard (herdr-uikit docs/keyboard-bar.md), so testKeyboardBarSplit (#276) asks the
+// Simulator build to (YEBISU_QA_SPLIT_KEYBOARD, key_band/qa_split.rs, private API compiled for the
+// Simulator only); a device's split stays an owner device check. keyboard-bar-check.py runs these
+// tests and keeps the screenshots. Simulator results do not prove real IME or hardware keyboard
+// behaviour (AGENTS.md).
 extension SmokeQA {
     private static let keyboardBarEnvironment = [
         "YEBISU_TERMINAL_QA": "1",
@@ -147,6 +149,66 @@ extension SmokeQA {
         try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "redock")
         dockKeyboard(app, qa, "redock")
         report(qa, "redocked")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private func split(_ state: QAState) -> Bool? { keyBar(state)["split"] as? Bool }
+
+    /// #276: on a split keyboard UIKit squeezes the bar's items over the left half until they
+    /// overlap, so the keys move to the in-app band and the bar has none. The Simulator build
+    /// splits the keyboard 1.5 s after it docks (without animation, so the frame and the bottom
+    /// inset stay docked); a launch asking for `merge` joins it again.
+    func testKeyboardBarSplit() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
+        let qa = QAAx(app)
+        var environment = Self.keyboardBarEnvironment
+        environment["YEBISU_QA_SPLIT_KEYBOARD"] = "split"
+        // A failed step must not leave the Simulator's keyboard split for the next test.
+        var joined = false
+        addTeardownBlock {
+            if joined { return }
+            var merge = Self.keyboardBarEnvironment
+            merge["YEBISU_QA_SPLIT_KEYBOARD"] = "merge"
+            try? self.launchKeyboard(app, qa, merge, "teardown merge")
+            _ = try? qa.waitState("teardown: merged", timeout: 10) { self.split($0) != true }
+        }
+        try launchKeyboard(app, qa, environment, "split")
+        dockKeyboard(app, qa, "split")
+
+        // Split: the band has the keys and the bar none (qa.state `key_bar.split` says why).
+        let onBand = try qa.waitState("split: keys on the in-app band", timeout: 15) {
+            self.surface($0) == "band" && self.items($0) == 0
+        }
+        print("KBAR split split=\(self.split(onBand).map(String.init) ?? "-") items=\(items(onBand)) placement=\(placement(onBand))")
+        XCTAssertEqual(self.split(onBand), true, "split: herdr-uikit reports the split bar")
+        report(qa, "split")
+        let onBar = app.descendants(matching: .any).matching(identifier: "key-bar-ctrl").firstMatch
+        print("KBAR split key-bar-ctrl exists=\(onBar.exists)")
+        XCTAssertFalse(onBar.exists, "split: no ctrl on the keyboard's bar")
+        try qa.press(QAIds.keyBandCtrl, effect: 5, what: "split: the band's ctrl latched") {
+            self.latch($0) == ["ctrl"]
+        }
+        report(qa, "split-latched")
+        softwareLetter(app, "c")
+        try qa.waitState("split: ctrl then c sends Control-C", timeout: 10) {
+            self.peerKeys($0).last == "Char('c')/2" && self.latch($0).isEmpty
+        }
+        report(qa, "split-sent")
+
+        // Merged again: the bar's keys come back and the band shows only the pager.
+        environment["YEBISU_QA_SPLIT_KEYBOARD"] = "merge"
+        try launchKeyboard(app, qa, environment, "merge")
+        let merged = try qa.waitState("merge: keys on the keyboard bar", timeout: 15) {
+            self.split($0) != true && self.surface($0) == "bar" && self.placement($0) == "docked"
+                && self.items($0) > 0
+        }
+        joined = true
+        print("KBAR merged items=\(items(merged))")
+        report(qa, "merged")
+        tapBar(app, "key-bar-ctrl", label: "Control", "merged")
+        try qa.waitState("merged: the bar's ctrl latched", timeout: 5) { self.latch($0) == ["ctrl"] }
+        report(qa, "merged-latched")
         XCTAssertEqual(app.state, .runningForeground)
     }
 

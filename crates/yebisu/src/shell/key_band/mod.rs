@@ -18,6 +18,9 @@ pub(crate) mod bar;
 mod hardware;
 pub(crate) mod keys;
 pub(crate) mod sync;
+// Simulator QA only: a forced split keyboard (#276), never in a device build.
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+mod qa_split;
 #[cfg(not(test))]
 pub(super) use hardware::hardware_keyboard_attached;
 pub(crate) use keys::Action;

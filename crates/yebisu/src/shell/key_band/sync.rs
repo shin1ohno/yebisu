@@ -59,6 +59,8 @@ impl Smoke {
             if self.shell.frame.key_bar.reader.is_none() {
                 self.shell.frame.key_bar.reader = start_reader(window, cx);
             }
+            #[cfg(target_abi = "sim")]
+            super::qa_split::force(self.shell.fit.keyboard_placement, window, cx);
         }
         // A hardware keyboard alone shows no bar keys. A native field (the
         // search panel's, the rename field) has a bar of its own.
