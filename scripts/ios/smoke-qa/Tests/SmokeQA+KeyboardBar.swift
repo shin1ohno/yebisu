@@ -147,10 +147,10 @@ extension SmokeQA {
     }
 
     private func launchKeyboard(_ app: XCUIApplication, _ qa: QAAx, _ environment: [String: String],
-                                _ step: String) throws {
+                                _ step: String, orientation launchOrientation: UIDeviceOrientation? = nil) throws {
         app.terminate()
         app.launchEnvironment = environment
-        XCUIDevice.shared.orientation = orientation
+        XCUIDevice.shared.orientation = launchOrientation ?? orientation
         app.launch()
         try waitTerminal(qa, "\(step): the wire-peer terminal is connected")
         // Near the terminal's top right: a keyboard left floating by the last launch sits over
@@ -364,75 +364,103 @@ extension SmokeQA {
         let docked = dockedLayout(app)
         print("KBAR states=\(states) orientation=\(shotPrefix) docked layout=\(docked)")
 
-        if states.contains("en") {
-            switchLanguage(app, qa, "en")
-            report(qa, "\(shotPrefix)-en")
-            checkKeys(app, qa, "en", layout: docked)
-            check("en: ctrl then c") { try controlC(app, qa, "en") }
-            check("en: the arrow key") { try flickArrows(app, qa, "en") }
-            // The … menu: Paste, the Herdr prefix, | ~ / - (and on the bar the symbols, Hide).
-            check("menu") {
-                let inputs = (try qa.waitState("menu: peer inputs", timeout: 5) { _ in true }).peerInputs
-                tapBar(app, "key-bar-more", label: "More keys", "menu")
-                let pipe = barButton(app, "key-bar-pipe", label: "Vertical bar")
-                let opened = pipe.waitForExistence(timeout: 5)
-                print("KBAR menu pipe exists=\(opened)")
-                save("kbar-\(shotPrefix)-menu")
-                XCTAssertTrue(opened, "menu: the … menu lists Vertical bar")
-                if opened { pipe.tap() }
-                try qa.waitState("menu: Vertical bar reaches the peer", timeout: 10) { $0.peerInputs > inputs }
+        // The states in the order asked for (a launch after a turned one is a case of its own).
+        for state in states {
+            switch state {
+            case "en":
+                switchLanguage(app, qa, "en")
+                report(qa, "\(shotPrefix)-en")
+                checkKeys(app, qa, "en", layout: docked)
+                check("en: ctrl then c") { try controlC(app, qa, "en") }
+                check("en: the arrow key") { try flickArrows(app, qa, "en") }
+                // The … menu: Paste, the Herdr prefix, | ~ / - (and on the bar the symbols, Hide).
+                check("menu") {
+                    let inputs = (try qa.waitState("menu: peer inputs", timeout: 5) { _ in true }).peerInputs
+                    tapBar(app, "key-bar-more", label: "More keys", "menu")
+                    let pipe = barButton(app, "key-bar-pipe", label: "Vertical bar")
+                    let opened = pipe.waitForExistence(timeout: 5)
+                    print("KBAR menu pipe exists=\(opened)")
+                    save("kbar-\(shotPrefix)-menu")
+                    XCTAssertTrue(opened, "menu: the … menu lists Vertical bar")
+                    if opened { pipe.tap() }
+                    try qa.waitState("menu: Vertical bar reaches the peer", timeout: 10) { $0.peerInputs > inputs }
+                }
+        
+            case "ja":
+                switchLanguage(app, qa, "ja")
+                report(qa, "\(shotPrefix)-ja-empty")
+                checkKeys(app, qa, "ja", layout: docked)
+                check("ja: the arrow key") { try flickArrows(app, qa, "ja") }
+                check("ja: the composition") { try composeAcrossKeys(app, qa, "ja") }
+                switchLanguage(app, qa, "en")
+                report(qa, "\(shotPrefix)-en2")
+                checkKeys(app, qa, "en2", layout: docked)
+                check("en2: ctrl then c") { try controlC(app, qa, "en2") }
+                check("en2: the arrow key") { try flickArrows(app, qa, "en2") }
+        
+            case "float":
+                app.keyboards.firstMatch.pinch(withScale: 0.4, velocity: -1.5)
+                sleep(2)
+                check("floating: the keyboard floats") {
+                    try qa.waitState("floating: the keyboard floats", timeout: 10) { self.placement($0) == "floating" }
+                }
+                report(qa, "\(shotPrefix)-float")
+                checkKeys(app, qa, "floating", layout: "row")
+                if let row = rowFrame(app) {
+                    let screen = app.windows.firstMatch.frame
+                    XCTAssertLessThanOrEqual(abs(row.maxY - screen.maxY), 1, "floating: the row is at the screen's bottom")
+                }
+                check("floating: ctrl then c") { try controlC(app, qa, "floating") }
+                check("floating: the arrow key") { try flickArrows(app, qa, "floating") }
+                // Leave the Simulator's keyboard docked for the next test.
+                try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "redock")
+                dockKeyboard(app, qa, "redock")
+        
+            case "rotate":
+                // An iPad mini turned with the keyboard up (device check D8): portrait has the row,
+                // landscape the bar, and each takes presses after the switch; the switch is where
+                // a reloaded accessory once left the bar taking no touches (runs r04, r09).
+                try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "rotate", orientation: .portrait)
+                dockKeyboard(app, qa, "rotate")
+                checkKeys(app, qa, "rotate portrait", layout: "row")
+                XCUIDevice.shared.orientation = .landscapeLeft
+                sleep(2)
+                report(qa, "\(shotPrefix)-rotate-landscape")
+                checkKeys(app, qa, "rotate landscape", layout: dockedLayout(app))
+                check("rotate landscape: ctrl then c") { try controlC(app, qa, "rotate landscape") }
+                check("rotate landscape: the arrow key") { try flickArrows(app, qa, "rotate landscape") }
+                XCUIDevice.shared.orientation = .portrait
+                sleep(2)
+                report(qa, "\(shotPrefix)-rotate-portrait")
+                checkKeys(app, qa, "rotate back", layout: dockedLayout(app))
+                check("rotate back: ctrl then c") { try controlC(app, qa, "rotate back") }
+                XCUIDevice.shared.orientation = orientation
+        
+            case "split":
+                // The Simulator-only split (#277): docked 2 s, split 10 s, unsplit 6 s, docked again.
+                var environment = Self.keyboardBarEnvironment
+                environment["YEBISU_QA_SPLIT_INSET"] = "1"
+                try launchKeyboard(app, qa, environment, "split")
+                dockKeyboard(app, qa, "split")
+                try qa.waitState("split: the keyboard is undocked", timeout: 15) { self.placement($0) == "undocked" }
+                sleep(1)
+                report(qa, "\(shotPrefix)-split")
+                checkKeys(app, qa, "split", layout: "row")
+                let keyboard = app.keyboards.firstMatch
+                if let status = rect(qa.read(), "status_bar"), keyboard.exists {
+                    XCTAssertLessThanOrEqual(status.maxY, keyboard.frame.minY + 0.5, "split: the keyboard leaves the status bar uncovered")
+                }
+                check("split: ctrl then c") { try controlC(app, qa, "split") }
+                _ = try? qa.waitState("split: docked again", timeout: 25) { self.placement($0) == "docked" }
+                dockKeyboard(app, qa, "split redock")
+        
+            case "relaunch":
+                // A launch in this orientation right after the device was turned the other way.
+                try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "relaunch")
+                dockKeyboard(app, qa, "relaunch")
+            default:
+                XCTFail("unknown state \(state)")
             }
-        }
-
-        if states.contains("ja") {
-            switchLanguage(app, qa, "ja")
-            report(qa, "\(shotPrefix)-ja-empty")
-            checkKeys(app, qa, "ja", layout: docked)
-            check("ja: the arrow key") { try flickArrows(app, qa, "ja") }
-            check("ja: the composition") { try composeAcrossKeys(app, qa, "ja") }
-            switchLanguage(app, qa, "en")
-            report(qa, "\(shotPrefix)-en2")
-            checkKeys(app, qa, "en2", layout: docked)
-            check("en2: ctrl then c") { try controlC(app, qa, "en2") }
-            check("en2: the arrow key") { try flickArrows(app, qa, "en2") }
-        }
-
-        if states.contains("float") {
-            app.keyboards.firstMatch.pinch(withScale: 0.4, velocity: -1.5)
-            sleep(2)
-            check("floating: the keyboard floats") {
-                try qa.waitState("floating: the keyboard floats", timeout: 10) { self.placement($0) == "floating" }
-            }
-            report(qa, "\(shotPrefix)-float")
-            checkKeys(app, qa, "floating", layout: "row")
-            if let row = rowFrame(app) {
-                let screen = app.windows.firstMatch.frame
-                XCTAssertLessThanOrEqual(abs(row.maxY - screen.maxY), 1, "floating: the row is at the screen's bottom")
-            }
-            check("floating: ctrl then c") { try controlC(app, qa, "floating") }
-            check("floating: the arrow key") { try flickArrows(app, qa, "floating") }
-            // Leave the Simulator's keyboard docked for the next test.
-            try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "redock")
-            dockKeyboard(app, qa, "redock")
-        }
-
-        if states.contains("split") {
-            // The Simulator-only split (#277): docked 2 s, split 10 s, unsplit 6 s, docked again.
-            var environment = Self.keyboardBarEnvironment
-            environment["YEBISU_QA_SPLIT_INSET"] = "1"
-            try launchKeyboard(app, qa, environment, "split")
-            dockKeyboard(app, qa, "split")
-            try qa.waitState("split: the keyboard is undocked", timeout: 15) { self.placement($0) == "undocked" }
-            sleep(1)
-            report(qa, "\(shotPrefix)-split")
-            checkKeys(app, qa, "split", layout: "row")
-            let keyboard = app.keyboards.firstMatch
-            if let status = rect(qa.read(), "status_bar"), keyboard.exists {
-                XCTAssertLessThanOrEqual(status.maxY, keyboard.frame.minY + 0.5, "split: the keyboard leaves the status bar uncovered")
-            }
-            check("split: ctrl then c") { try controlC(app, qa, "split") }
-            _ = try? qa.waitState("split: docked again", timeout: 25) { self.placement($0) == "docked" }
-            dockKeyboard(app, qa, "split redock")
         }
         report(qa, "\(shotPrefix)-redocked")
         XCTAssertEqual(app.state, .runningForeground)
