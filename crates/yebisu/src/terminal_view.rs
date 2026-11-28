@@ -122,6 +122,7 @@ impl Smoke {
                 self.start_herdr1_connection(host, cx);
             }
         }
+        self.redial_ended_hidden_cores(cx);
     }
     pub(crate) fn start_host_connection(&mut self, target: String, cx: &mut Context<Self>) {
         if self.terminal.core_mode && self.terminal.reconnect.target == target {
