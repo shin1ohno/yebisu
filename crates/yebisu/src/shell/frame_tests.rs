@@ -163,3 +163,62 @@ fn forced_rail_refuses_the_sidebar_toggles_with_a_reason(cx: &mut gpui::TestAppC
         assert!(this.actions.board_hidden, "Command-B chose the rail");
     });
 }
+
+/// #277: herdr-uikit gives a full-width undocked keyboard near the screen's
+/// bottom edge (split, or just unsplit) a bottom inset from its top edge
+/// down. On the iPad mini (A20 Pro) Simulator in portrait (756 x 1158 pt) a
+/// split keyboard's frame is (0, 811, 756, 336), so `ime.bottom` is 347 pt.
+/// The terminal, its status bar and the pager band then end at or above the
+/// keyboard's top edge, so the prompt line stays visible.
+#[gpui::test]
+fn a_split_keyboards_inset_keeps_the_terminal_above_it(cx: &mut gpui::TestAppContext) {
+    use gpui::{Edges, WindowInsets, px};
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let window = Size::new(756.0, 1158.0);
+    let keyboard_top = 811.0;
+    let with = |ime_bottom: f32| WindowInsets {
+        ime: Edges {
+            bottom: px(ime_bottom),
+            ..Edges::default()
+        },
+        safe_area: Edges {
+            bottom: px(20.0),
+            ..Edges::default()
+        },
+        ..WindowInsets::default()
+    };
+    view.read_with(cx, |this, _| {
+        let layout = |ime_bottom| {
+            this.layout_for(window, &with(ime_bottom), ControlsReach::default(), false)
+        };
+        let split = layout(1158.0 - keyboard_top);
+        let terminal = split
+            .terminal
+            .rect()
+            .unwrap_or_else(|| panic!("the terminal fits above a split keyboard"));
+        assert!(
+            terminal.bottom() <= keyboard_top,
+            "the terminal ends at {} under the split keyboard's top {keyboard_top}",
+            terminal.bottom()
+        );
+        assert!(
+            split.status_bar.bottom() <= keyboard_top,
+            "the status bar ends at {}",
+            split.status_bar.bottom()
+        );
+        if let Some(band) = split.key_band {
+            assert!(
+                band.bottom() <= keyboard_top,
+                "the pager band ends at {band:?}"
+            );
+        }
+        assert!(terminal.height >= layout::TERMINAL_MIN_HEIGHT);
+        // Control: with only the safe area, as before #277, the terminal runs
+        // under the keyboard.
+        let before = layout(20.0)
+            .terminal
+            .rect()
+            .unwrap_or_else(|| panic!("the terminal fits"));
+        assert!(before.bottom() > keyboard_top, "{before:?}");
+    });
+}

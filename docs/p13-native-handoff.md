@@ -84,17 +84,21 @@ Later moves, oldest first:
   drawing view's keyboard guide now follows undocked keyboards; the bottom
   inset policy is unchanged) and the Simulator-only
   `keyboard_placement_sample`.
-
-- The keys' layout D (#276) moved it to 1ca5d364905800144432b09d0ffa670e3adb7da2
-  (herdr-uikit PR 44), a descendant of c2134db (PR 43, #277's split
-  keyboard inset) and of 8339e13: the accessory row
+- The split keyboard's inset (#277) moved it to the PR 43 merge commit
+  c2134db689466a444df38d3e83c6a3219efcc004, a descendant of 8339e13: a
+  full-width undocked keyboard near the screen's bottom edge takes a bottom
+  inset (`keyboard_inset.rs`). It also brings PR 15, a Simulator test of
+  `native_edit_observer`.
+- The keys' layout D (#276) moved it to the PR 44 merge commit
+  fb02990b3b0cbd32936e58565e3ea3ce4bf429f8, a descendant of c2134db (PR 43,
+  #277's split keyboard inset) and of 8339e13: the accessory row
   (`set_keyboard_accessory`), the flick arrow key, in-place updates of the
   shortcuts bar, and the Simulator-only `text_input_language`.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to 1ca5d36. A later bump appends its move to this list.
+identical from 99d7928 to fb02990. A later bump appends its move to this list.
 
-The current pin is herdr-uikit 1ca5d364905800144432b09d0ffa670e3adb7da2.
+The current pin is herdr-uikit fb02990b3b0cbd32936e58565e3ea3ce4bf429f8.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.
