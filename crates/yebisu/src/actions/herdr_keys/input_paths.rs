@@ -5,7 +5,7 @@
 use crate::{app::Smoke, core::Session, mock_peer, shell::HerdrKind};
 use gpui::{
     Bounds, Entity, EntityInputHandler, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, TestAppContext, VisualTestContext, WindowInsets, point, px, size,
+    TestAppContext, VisualTestContext, WindowInsets, point, px, size,
 };
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::sync::mpsc::Receiver;
@@ -112,8 +112,9 @@ fn herdr1(
 }
 
 fn software_keyboard(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
-    // A floating software keyboard: its keys are the in-app band's (#229),
-    // which these tests tap; the keyboard bar presses the same keys.
+    // A floating software keyboard: its keys are on the accessory row
+    // (#276 layout D), whose presses these tests send as herdr-uikit's
+    // stream does (`press_row_key`).
     view.update(cx, |this, cx| {
         this.shell.fit.insets = Some(WindowInsets::default());
         this.shell.fit.hardware_keyboard_attached = false;
@@ -171,11 +172,16 @@ fn typed(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     cx.run_until_parked();
 }
 
-fn tap(cx: &mut VisualTestContext, id: &'static str) {
-    let bounds = cx
-        .debug_bounds(id)
-        .unwrap_or_else(|| panic!("{id} is absent"));
-    cx.simulate_click(bounds.center(), Modifiers::default());
+/// Presses the accessory row's key `name` as herdr-uikit's press stream
+/// does.
+fn press_row_key(view: &Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
+    use crate::shell::key_band::keys;
+    let index = keys::ALL
+        .iter()
+        .position(|key| key.name == name)
+        .unwrap_or_else(|| panic!("no key {name}"));
+    let id = keys::id(index);
+    view.update_in(cx, |this, window, cx| this.press_bar_key(id, window, cx));
     cx.run_until_parked();
 }
 
@@ -184,7 +190,7 @@ const QUIET: Duration = Duration::from_millis(500);
 #[gpui::test]
 fn key_band_control_latch_and_software_letters_create_a_tab(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, true);
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     typed(&view, cx, "c");
     assert_eq!(receive(&receipts, QUIET), new_tab());
@@ -217,9 +223,9 @@ fn hardware_prefix_then_hardware_letter_creates_a_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn key_band_prefix_twice_sends_one_control_a(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, true);
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     // The replay ended the prefix: c is typing again.
     typed(&view, cx, "c");
@@ -251,7 +257,7 @@ fn typed_prefix_twice_sends_one_control_a(cx: &mut TestAppContext) {
 fn ipad_style_sends_control_a_from_every_path(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, false);
     press(&view, cx, "ctrl-a");
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     typed(&view, cx, "c");
     assert_eq!(
@@ -274,9 +280,9 @@ fn key_band_keys_complete_a_prefix(cx: &mut TestAppContext) {
             "[keys]\nprefix = 'ctrl+a'\nnew_tab = 'prefix+tab'",
         );
     });
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
-    tap(cx, "key-band-tab");
+    press_row_key(&view, cx, "tab");
     assert_eq!(receive(&receipts, QUIET), new_tab());
 }
 
@@ -285,10 +291,10 @@ fn the_default_prefix_applies_while_the_host_keys_load(cx: &mut TestAppContext) 
     let (view, cx, receipts) = herdr1(cx, true);
     // A reconnect drops the loaded keys; no read result has arrived yet.
     view.update(cx, |this, _| this.actions.host_keys = Default::default());
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     typed(&view, cx, "c");
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "b");
     typed(&view, cx, "c");
     assert_eq!(
@@ -355,7 +361,7 @@ fn herdr2_creates_a_tab_from_the_key_band_and_typed_letters(cx: &mut TestAppCont
     software_keyboard(&view, cx);
     focus(&view, cx, true);
     wait_for_tabs(&view, cx, 1);
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     typed(&view, cx, "c");
     wait_for_tabs(&view, cx, 2);
@@ -384,7 +390,7 @@ fn terminal_priority_with_command_as_control_keeps_herdr_chords(cx: &mut TestApp
     wait_until(&view, cx, "the first tab.create did not finish", |this| {
         this.terminal.navigating.is_none()
     });
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     typed(&view, cx, "a");
     typed(&view, cx, "c");
     assert_eq!(
@@ -636,7 +642,7 @@ fn a_chord_failure_reason_ends_with_typing_actions_and_reconnects(cx: &mut TestA
     gone(&view, cx, "IME composition");
 
     fail_chord(&view, cx, "key band key");
-    tap(cx, "key-band-esc");
+    press_row_key(&view, cx, "esc");
     gone(&view, cx, "key band key");
 
     fail_chord(&view, cx, "tab row, palette or menu action");

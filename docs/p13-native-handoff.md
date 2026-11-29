@@ -89,11 +89,22 @@ Later moves, oldest first:
   full-width undocked keyboard near the screen's bottom edge takes a bottom
   inset (`keyboard_inset.rs`). It also brings PR 15, a Simulator test of
   `native_edit_observer`.
+- The keys' layout D (#276) moved it to the PR 44 merge commit
+  fb02990b3b0cbd32936e58565e3ea3ce4bf429f8, a descendant of c2134db (PR 43,
+  #277's split keyboard inset) and of 8339e13: the accessory row
+  (`set_keyboard_accessory`), the flick arrow key, in-place updates of the
+  shortcuts bar, and the Simulator-only `text_input_language`.
+- The split keyboard in landscape (#276) moved it to the PR 45 merge commit
+  f35dbb54440d2441bdeb28ad8f6b993908c6a7bf, a descendant of fb02990: a
+  full-width undocked keyboard within 120 pt of the screen's bottom edge,
+  not 32 pt, takes the bottom inset (`keyboard_inset.rs`
+  `NEAR_BOTTOM_GAP`), so the iPad mini's landscape split, 89 pt above the
+  edge in the Simulator, does.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to c2134db. A later bump appends its move to this list.
+identical from 99d7928 to f35dbb5. A later bump appends its move to this list.
 
-The current pin is herdr-uikit c2134db689466a444df38d3e83c6a3219efcc004.
+The current pin is herdr-uikit f35dbb54440d2441bdeb28ad8f6b993908c6a7bf.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.

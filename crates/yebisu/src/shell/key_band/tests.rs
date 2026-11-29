@@ -146,11 +146,13 @@ fn insets(keyboard: f32, left: f32) -> WindowInsets {
 #[test]
 fn keys_show_on_the_bar_or_the_band_by_keyboard_state() {
     use bar::{Placement as P, Surface as S, surface};
-    // (placement, docked inset, hardware, native field) -> surface
+    // (placement, docked inset, hardware, native field) -> surface. Every
+    // software keyboard has its keys on itself (#276 layout D): the row or
+    // the bar, a floating one included.
     for (placement, docked, hardware, native, expected) in [
         (P::Docked, true, false, false, S::Bar),
         (P::Undocked, false, false, false, S::Bar),
-        (P::Floating, false, false, false, S::Band),
+        (P::Floating, false, false, false, S::Bar),
         // The inset can be up before the first frame notification is read.
         (P::Hidden, true, false, false, S::Bar),
         (P::Hidden, false, false, false, S::None),
@@ -166,6 +168,97 @@ fn keys_show_on_the_bar_or_the_band_by_keyboard_state() {
             surface(placement, docked, hardware, native),
             expected,
             "{placement:?} docked={docked} hardware={hardware} native={native}"
+        );
+    }
+}
+
+/// #276 layout D (owner 2026-11-29): the accessory row, except a docked
+/// keyboard in a window under 800 pt tall gets the narrowed bar; a hidden
+/// keyboard keeps the last layout; a hardware keyboard alone gets neither.
+#[test]
+fn a_docked_keyboard_in_a_short_window_gets_the_bar_and_every_other_the_row() {
+    use bar::{Layout as L, Placement as P, layout};
+    const MINI_LANDSCAPE: f32 = 756.;
+    const MINI_PORTRAIT: f32 = 1158.;
+    const ELEVEN_LANDSCAPE: f32 = 834.;
+    // (placement, docked inset, height, previous, hardware) -> layout
+    for (placement, docked, height, previous, hardware, expected) in [
+        (P::Docked, true, MINI_LANDSCAPE, None, false, Some(L::Bar)),
+        (P::Docked, true, 744., Some(L::Row), false, Some(L::Bar)),
+        (P::Docked, true, 799.5, None, false, Some(L::Bar)),
+        (P::Docked, true, 800., None, false, Some(L::Row)),
+        (P::Docked, true, MINI_PORTRAIT, None, false, Some(L::Row)),
+        (P::Docked, true, ELEVEN_LANDSCAPE, None, false, Some(L::Row)),
+        // Floating, split or moved up: the row, also in a short window.
+        (
+            P::Floating,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        (
+            P::Undocked,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        (
+            P::Undocked,
+            true,
+            MINI_LANDSCAPE,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        // A docked keyboard whose inset is still animating up from zero:
+        // the placement decides, so no row comes and goes meanwhile.
+        (
+            P::Docked,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Bar),
+        ),
+        (P::Docked, false, MINI_LANDSCAPE, None, false, Some(L::Bar)),
+        // No keyboard yet: the inset decides, else the last layout stays.
+        (
+            P::Hidden,
+            true,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Bar),
+        ),
+        (
+            P::Hidden,
+            false,
+            MINI_LANDSCAPE,
+            Some(L::Row),
+            false,
+            Some(L::Row),
+        ),
+        (P::Hidden, false, MINI_LANDSCAPE, None, false, Some(L::Bar)),
+        (
+            P::Hidden,
+            false,
+            MINI_PORTRAIT,
+            Some(L::Bar),
+            false,
+            Some(L::Row),
+        ),
+        // A hardware keyboard alone.
+        (P::Docked, true, MINI_LANDSCAPE, Some(L::Bar), true, None),
+        (P::Hidden, false, MINI_PORTRAIT, Some(L::Row), true, None),
+    ] {
+        assert_eq!(
+            layout(placement, docked, height, previous, hardware),
+            expected,
+            "{placement:?} docked={docked} {height} after {previous:?} hardware={hardware}"
         );
     }
 }
@@ -188,54 +281,120 @@ fn only_a_full_width_docked_software_keyboard_counts_as_docked() {
     }
 }
 
+/// An item's name: a key's, `arrows` or `more`.
+fn item_name(item: &bar::Item) -> &'static str {
+    match item {
+        bar::Item::Key(button) => button.key.name,
+        bar::Item::Arrows(_) => keys::ARROWS_NAME,
+        bar::Item::More(_) => keys::MORE_NAME,
+    }
+}
+
+fn menu_names(items: &[bar::Item]) -> Vec<&'static str> {
+    items
+        .iter()
+        .find_map(|item| match item {
+            bar::Item::More(entries) => {
+                Some(entries.iter().map(|button| button.key.name).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// #276 layout D: the row is ctrl alt esc tab ` ^ \ [ ] < >, the arrow key,
+/// ⌘ ⋯ and Hide; the bar is ctrl ⌥ ⎋ ⇥ | the arrow key, ⌘ and … with the
+/// symbols at the top of its menu. Every key is somewhere on each, once, and
+/// each id finds its key again.
 #[test]
 fn the_bar_is_blink_with_alt_and_a_menu() {
-    let names = |groups: &[Vec<bar::Button>]| -> Vec<Vec<&str>> {
-        groups
-            .iter()
-            .map(|group| group.iter().map(|button| button.key.name).collect())
-            .collect()
-    };
-    let model = bar::model(true, Modifiers::default());
+    let row = bar::model(Some(bar::Layout::Row), Modifiers::default());
+    assert_eq!(row.layout, Some(bar::Layout::Row));
+    assert!(row.leading.is_empty() && row.trailing.is_empty());
+    let names: Vec<_> = row.row.iter().map(item_name).collect();
     assert_eq!(
-        names(&model.leading),
+        names,
         [
-            vec!["ctrl", "alt"],
-            vec![
-                "esc",
-                "tab",
-                "backtick",
-                "caret",
-                "backslash",
-                "bracket-left",
-                "bracket-right",
-                "less",
-                "greater"
-            ],
+            "ctrl",
+            "alt",
+            "esc",
+            "tab",
+            "backtick",
+            "caret",
+            "backslash",
+            "bracket-left",
+            "bracket-right",
+            "less",
+            "greater",
+            "arrows",
+            "cmd",
+            "more",
+            "hide"
         ]
     );
     assert_eq!(
-        names(&model.trailing),
-        [vec!["left", "up", "down", "right"], vec!["cmd"]]
+        menu_names(&row.row),
+        ["paste", "prefix", "pipe", "tilde", "slash", "minus"]
     );
-    let menu: Vec<_> = model.menu.iter().map(|button| button.key.name).collect();
+
+    let narrow = bar::model(Some(bar::Layout::Bar), Modifiers::default());
+    assert_eq!(narrow.layout, Some(bar::Layout::Bar));
+    assert!(narrow.row.is_empty());
+    let groups = |groups: &[Vec<bar::Item>]| -> Vec<Vec<&str>> {
+        groups
+            .iter()
+            .map(|group| group.iter().map(item_name).collect())
+            .collect()
+    };
+    assert_eq!(groups(&narrow.leading), [vec!["ctrl", "alt", "esc", "tab"]]);
     assert_eq!(
-        menu,
-        ["paste", "prefix", "pipe", "tilde", "slash", "minus", "hide"]
+        groups(&narrow.trailing),
+        [vec!["arrows"], vec!["cmd"], vec!["more"]]
     );
-    // Every key once, and each id finds its key again.
-    let all: Vec<_> = model
-        .leading
-        .iter()
-        .chain(&model.trailing)
-        .flatten()
-        .chain(&model.menu)
-        .collect();
-    assert_eq!(all.len(), keys::ALL.len());
-    for button in all {
-        assert_eq!(keys::by_id(button.id), Some(button.key));
-        assert!(!button.selected);
+    assert_eq!(narrow.items().count(), 7);
+    let bar_items: Vec<_> = narrow.items().cloned().collect();
+    assert_eq!(
+        menu_names(&bar_items),
+        [
+            "backtick",
+            "caret",
+            "backslash",
+            "bracket-left",
+            "bracket-right",
+            "less",
+            "greater",
+            "paste",
+            "prefix",
+            "pipe",
+            "tilde",
+            "slash",
+            "minus",
+            "hide"
+        ]
+    );
+
+    for model in [row, narrow] {
+        let mut all: Vec<&bar::Button> = Vec::new();
+        for item in model.items() {
+            match item {
+                bar::Item::Key(button) => all.push(button),
+                bar::Item::Arrows(arrows) => {
+                    let names: Vec<_> = arrows.iter().map(|button| button.key.name).collect();
+                    assert_eq!(names, ["up", "down", "left", "right"]);
+                    all.extend(arrows);
+                }
+                bar::Item::More(entries) => all.extend(entries),
+            }
+        }
+        assert_eq!(all.len(), keys::ALL.len(), "{:?}", model.layout);
+        for button in all {
+            assert_eq!(keys::by_id(button.id), Some(button.key));
+            assert!(!button.selected);
+        }
     }
+    // ctrl is the word on every surface, so it never reads as ^.
+    assert_eq!(keys::ALL[0].symbol, None);
+    assert_eq!(keys::ALL[0].label, "ctrl");
 }
 
 #[test]
@@ -245,17 +404,62 @@ fn the_bar_draws_the_latch_and_is_empty_for_a_hardware_keyboard() {
         platform: true,
         ..Modifiers::default()
     };
-    let model = bar::model(true, latch);
-    let selected: Vec<_> = model
-        .leading
+    for layout in [bar::Layout::Row, bar::Layout::Bar] {
+        let model = bar::model(Some(layout), latch);
+        assert_eq!(model.selected(), ["ctrl", "cmd"], "{layout:?}");
+    }
+    assert_eq!(bar::model(None, latch), bar::Model::default());
+}
+
+/// A short window's switch from the bar to the row waits `ROW_SETTLE` for
+/// its placement to stay (turning an iPad mini passes a moment of
+/// Floating); every other switch is at once.
+#[test]
+fn the_switch_from_the_bar_to_the_row_waits_for_the_placement_to_settle() {
+    use bar::{Layout as L, ROW_SETTLE, settle};
+    let start = Instant::now();
+    let later = |ms: u64| start + Duration::from_millis(ms);
+    // Bar to row: shown later, once the placement stayed.
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), None, start),
+        (Some(L::Bar), Some(start))
+    );
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), Some(start), later(100)),
+        (Some(L::Bar), Some(start))
+    );
+    let due = start + ROW_SETTLE;
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Row), Some(start), due),
+        (Some(L::Row), None)
+    );
+    // The moment passed: the bar again, and the wait is forgotten.
+    assert_eq!(
+        settle(Some(L::Bar), Some(L::Bar), Some(start), later(100)),
+        (Some(L::Bar), None)
+    );
+    // Every other switch at once.
+    assert_eq!(
+        settle(Some(L::Row), Some(L::Bar), None, start),
+        (Some(L::Bar), None)
+    );
+    assert_eq!(
+        settle(None, Some(L::Row), None, start),
+        (Some(L::Row), None)
+    );
+    assert_eq!(settle(Some(L::Bar), None, Some(start), start), (None, None));
+}
+
+/// Presses the row's (or the bar's) key `name` as herdr-uikit's press
+/// stream does.
+pub(crate) fn press_row_key(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
+    let index = keys::ALL
         .iter()
-        .chain(&model.trailing)
-        .flatten()
-        .filter(|button| button.selected)
-        .map(|button| button.key.name)
-        .collect();
-    assert_eq!(selected, ["ctrl", "cmd"]);
-    assert_eq!(bar::model(false, latch), bar::Model::default());
+        .position(|key| key.name == name)
+        .unwrap_or_else(|| panic!("no key {name}"));
+    let id = keys::id(index);
+    view.update_in(cx, |app, window, cx| app.press_bar_key(id, window, cx));
+    cx.run_until_parked();
 }
 
 pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
@@ -302,10 +506,15 @@ pub(super) fn set_insets(
     cx.run_until_parked();
 }
 
-/// A floating software keyboard: no bottom inset, and the in-app band.
+/// The accessory row's height, the bottom inset herdr-uikit gives a window
+/// whose row sits at the screen's bottom below a floating keyboard.
+pub(crate) const ROW_INSET: f32 = 48.;
+
+/// A floating software keyboard: its keys on the accessory row at the
+/// window's bottom, which takes `ROW_INSET`.
 pub(crate) fn float_keyboard(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |app, cx| {
-        app.shell.fit.insets = Some(insets(0., 0.));
+        app.shell.fit.insets = Some(insets(ROW_INSET, 0.));
         app.shell.fit.hardware_keyboard_attached = false;
         app.shell.fit.keyboard_placement = bar::Placement::Floating;
         cx.notify();
@@ -333,8 +542,9 @@ fn a_docked_keyboard_gets_the_pager_band_and_a_floating_one_the_keys(cx: &mut Te
         assert!(cx.debug_bounds("shell-key-band").is_none());
         assert!(cx.debug_bounds("shell-status-shortcuts").is_some());
 
-        // Docked: the keys are on the keyboard's own bar; above the
-        // keyboard only the thin pager band, and one pane shows at a time.
+        // Docked: the keys are on the keyboard's accessory row (a window
+        // this tall); above the keyboard only the thin pager band, and one
+        // pane shows at a time.
         set_insets(&view, cx, keyboard, false);
         wait_for_terminal(&view, cx);
         assert!(
@@ -348,6 +558,12 @@ fn a_docked_keyboard_gets_the_pager_band_and_a_floating_one_the_keys(cx: &mut Te
         assert_eq!(pager.bottom(), px(height - keyboard));
         assert!(cx.debug_bounds("shell-status-software-keyboard").is_some());
         assert!(cx.debug_bounds("shell-status-shortcuts").is_none());
+        let model = view.read_with(cx, |app, _| app.keyboard_bar_model().cloned());
+        assert_eq!(
+            model.as_ref().and_then(|model| model.layout),
+            Some(bar::Layout::Row)
+        );
+        assert_eq!(model.map(|model| model.row.len()), Some(15));
         let terminal = cx
             .debug_bounds("shell-terminal")
             .unwrap_or_else(|| panic!("terminal"));
@@ -375,33 +591,45 @@ fn a_docked_keyboard_gets_the_pager_band_and_a_floating_one_the_keys(cx: &mut Te
             assert_eq!(layout.status_bar.bottom(), height - keyboard - PAGER_HEIGHT);
         });
 
-        // Floating: the keyboard has no bar, so the band sits on the
-        // window's bottom edge and the terminal keeps its width.
+        // Floating (#276 layout D): the keys are on the accessory row, which
+        // UIKit puts at the screen's bottom; it takes its height as the
+        // bottom inset, so the status bar and the terminal end above it and
+        // the terminal keeps its width. No in-app band.
         float_keyboard(&view, cx);
         wait_for_terminal(&view, cx);
         assert!(cx.debug_bounds("shell-pager-band").is_none());
+        assert!(cx.debug_bounds("shell-key-band").is_none(), "floating band");
         // A floating keyboard limits no space: every pane shows, as before.
         assert!(!view.update_in(cx, |app, window, _| app.pager_available_at(window)));
-        let band = cx
-            .debug_bounds("shell-key-band")
-            .unwrap_or_else(|| panic!("missing band"));
+        let model = view.read_with(cx, |app, _| app.keyboard_bar_model().cloned());
+        assert_eq!(
+            model.as_ref().and_then(|model| model.layout),
+            Some(bar::Layout::Row)
+        );
+        assert_eq!(model.map(|model| model.row.len()), Some(15));
         let terminal = cx
             .debug_bounds("shell-terminal")
             .unwrap_or_else(|| panic!("terminal"));
-        assert_eq!(band.left(), px(0.));
-        assert_eq!(band.size, size(px(width), px(76.)));
-        assert_eq!(band.bottom(), px(height));
+        let status = view.update_in(cx, |app, window, _| app.frame_layout(window).status_bar);
+        assert!(
+            status.bottom() <= height - ROW_INSET,
+            "status bar under the row"
+        );
+        assert!(
+            terminal.bottom() <= px(status.y),
+            "terminal under the status bar"
+        );
         assert_eq!(terminal.size.width, starting.size.width);
-        assert_eq!(starting.size.height - terminal.size.height, px(76.));
-        let with_band = view
+        assert_eq!(starting.size.height - terminal.size.height, px(ROW_INSET));
+        let with_row = view
             .update(cx, |app, _| app.terminal.size)
-            .unwrap_or_else(|| panic!("size with band"))
+            .unwrap_or_else(|| panic!("size with the row"))
             .surface_size;
-        assert_eq!(with_band.cols, bare_size.cols);
-        assert!(with_band.rows < bare_size.rows);
+        assert_eq!(with_row.cols, bare_size.cols);
+        assert!(with_row.rows < bare_size.rows);
         assert!(cx.debug_bounds("shell-status-software-keyboard").is_some());
 
-        // A hardware keyboard alone: no band, no bar keys.
+        // A hardware keyboard alone: no band, no row or bar keys.
         set_insets(&view, cx, keyboard, true);
         assert!(cx.debug_bounds("shell-key-band").is_none());
         assert!(cx.debug_bounds("shell-pager-band").is_none());
@@ -439,6 +667,9 @@ pub(super) fn received(replies: &std::sync::mpsc::Receiver<ClientMessage>) -> Cl
     }
 }
 
+/// The keys' presses (the accessory row's, as herdr-uikit's stream delivers
+/// them, with the arrow key's four ids) reach the current peer as semantic
+/// input, and the latches apply.
 #[gpui::test]
 fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -453,40 +684,55 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
         view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
     });
     cx.run_until_parked();
-    for (id, code) in [
-        ("key-band-esc", ClientKeyCode::Esc),
-        ("key-band-tab", ClientKeyCode::Tab),
-        ("key-band-left", ClientKeyCode::Left),
-        ("key-band-up", ClientKeyCode::Up),
-        ("key-band-down", ClientKeyCode::Down),
-        ("key-band-right", ClientKeyCode::Right),
-    ] {
-        tap(cx, id);
-        assert_eq!(received(&replies), down(code, 0), "{id}");
+    for (name, code) in [("esc", ClientKeyCode::Esc), ("tab", ClientKeyCode::Tab)] {
+        press_row_key(&view, cx, name);
+        assert_eq!(received(&replies), down(code, 0), "{name}");
     }
-    for (id, text) in [
-        ("key-band-pipe", "|"),
-        ("key-band-tilde", "~"),
-        ("key-band-slash", "/"),
-        ("key-band-minus", "-"),
-    ] {
-        tap(cx, id);
-        assert_eq!(received(&replies), commit(text).event, "{id}");
+    // The arrow key's ids, as the row's model gives them.
+    let arrows = view.read_with(cx, |app, _| {
+        app.keyboard_bar_model().and_then(|model| {
+            model.items().find_map(|item| match item {
+                bar::Item::Arrows(arrows) => Some(arrows.map(|button| button.id)),
+                _ => None,
+            })
+        })
+    });
+    let Some(arrows) = arrows else {
+        panic!("the row has no arrow key");
+    };
+    for (id, code) in arrows.into_iter().zip([
+        ClientKeyCode::Up,
+        ClientKeyCode::Down,
+        ClientKeyCode::Left,
+        ClientKeyCode::Right,
+    ]) {
+        view.update_in(cx, |app, window, cx| app.press_bar_key(id, window, cx));
+        cx.run_until_parked();
+        assert_eq!(received(&replies), down(code, 0), "arrow {id}");
     }
-    tap(cx, "key-band-ctrl");
-    tap(cx, "key-band-alt");
-    tap(cx, "key-band-slash");
+    for (name, text) in [
+        ("pipe", "|"),
+        ("tilde", "~"),
+        ("slash", "/"),
+        ("minus", "-"),
+    ] {
+        press_row_key(&view, cx, name);
+        assert_eq!(received(&replies), commit(text).event, "{name}");
+    }
+    press_row_key(&view, cx, "ctrl");
+    press_row_key(&view, cx, "alt");
+    press_row_key(&view, cx, "slash");
     assert_eq!(received(&replies), down(ClientKeyCode::Char('/'), 6));
-    tap(cx, "key-band-minus");
+    press_row_key(&view, cx, "minus");
     assert_eq!(received(&replies), commit("-").event);
 
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     cx.simulate_input("c");
     assert_eq!(received(&replies), down(ClientKeyCode::Char('c'), 2));
     cx.simulate_input("a");
     assert_eq!(received(&replies), commit("a").event);
 
-    tap(cx, "key-band-ctrl");
+    press_row_key(&view, cx, "ctrl");
     cx.update(|window, app| {
         view.update(app, |app, cx| {
             app.replace_text_in_range(None, "\n", window, cx);
@@ -497,17 +743,17 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     assert_eq!(received(&replies), commit("a").event);
 
     cx.write_to_clipboard(ClipboardItem::new_string("key band paste".into()));
-    tap(cx, "key-band-paste");
+    press_row_key(&view, cx, "paste");
     cx.run_until_parked();
     assert_eq!(
         received(&replies),
         ClientPaneInputEvent::Paste("key band paste".into())
     );
 
-    tap(cx, "key-band-alt");
+    press_row_key(&view, cx, "alt");
     assert!(view.update(cx, |app, _| app.shell.frame.key_band.is_armed()));
     let window = record_dismissals(cx);
-    tap(cx, "key-band-hide");
+    press_row_key(&view, cx, "hide");
     assert_dismissals(cx, &[window]);
     assert!(!view.update(cx, |app, _| app.shell.frame.key_band.is_armed()));
 }
@@ -528,19 +774,28 @@ fn hide_dismisses_the_keyboard_over_add_host(cx: &mut TestAppContext) {
     });
 }
 
+/// The compact row's Hide (the GPUI row a compact window draws; regular
+/// windows have the keys on UIKit's row, above every sheet) is drawn over a
+/// sheet's scrim and dismisses the keyboard, while the other keys wait.
 fn hide_over_sheet(
     cx: &mut TestAppContext,
     overlay: &'static str,
     open: impl FnOnce(&mut Smoke, &mut Window, &mut Context<Smoke>),
 ) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.simulate_resize(size(px(1376.), px(1032.)));
+    cx.simulate_resize(size(px(320.), px(834.)));
     let (client, _) = mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("{error}"));
     view.update(cx, |app, _| install(app, client));
     wait_for_terminal(&view, cx);
     let window = record_dismissals(cx);
-    cx.update(|window, app| view.update(app, |app, cx| open(app, window, cx)));
     float_keyboard(&view, cx);
+    // Scroll the overflowing row to its end, where Hide is.
+    let row = cx
+        .debug_bounds("key-band-esc")
+        .unwrap_or_else(|| panic!("the compact row is absent"));
+    swipe(cx, row.center(), -2000., 0.);
+    cx.update(|window, app| view.update(app, |app, cx| open(app, window, cx)));
+    cx.run_until_parked();
     let scrim = cx
         .debug_bounds(overlay)
         .unwrap_or_else(|| panic!("{overlay} is absent"));

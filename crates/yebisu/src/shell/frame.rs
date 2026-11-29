@@ -148,18 +148,18 @@ impl Smoke {
         )
     }
 
-    /// The in-app band's height now (#229): the full key band for a
-    /// keyboard that shows no shortcuts bar (a floating one), and the thin
-    /// pager-only band above a docked software keyboard, whose bar has the
-    /// keys (owner, 2026-11-26). None while a native field (the search
-    /// panel's or the rename field) owns the keyboard.
+    /// The in-app band's height now: the thin pager-only band above a
+    /// docked software keyboard (owner, 2026-11-26). The keys are on the
+    /// keyboard's accessory row or its bar (#276 layout D), which take the
+    /// keyboard's bottom inset; no keyboard gets an in-app key band. None
+    /// while a native field (the search panel's or the rename field) owns
+    /// the keyboard.
     pub(in crate::shell) fn key_band_now(
         &self,
         size: Size,
         ime: &gpui::Edges<gpui::Pixels>,
     ) -> f32 {
         match self.key_surface(size, ime) {
-            key_band::bar::Surface::Band => key_band::HEIGHT,
             key_band::bar::Surface::Bar => self.pager_band_now(size, ime),
             key_band::bar::Surface::None => 0.0,
         }
@@ -284,12 +284,10 @@ impl Smoke {
         let band = self.key_band_now(size, &platform.ime);
         if band <= 0.0 {
             layout::compute(&input)
-        } else if self.key_surface(size, &platform.ime) == key_band::bar::Surface::Bar {
-            // The pager band above a docked keyboard gives way to the
-            // terminal's minimum (#265); the full key band never does.
-            layout::compute_with_pager_band(&input, band)
         } else {
-            layout::compute_with_key_band(&input, band)
+            // The pager band above a docked keyboard gives way to the
+            // terminal's minimum (#265).
+            layout::compute_with_pager_band(&input, band)
         }
     }
 
@@ -413,12 +411,8 @@ impl Smoke {
             .child(columns)
             .children(dock)
             .when_some(layout.key_band, |frame, band| {
-                if self.key_surface_now(window) == key_band::bar::Surface::Band {
-                    frame.child(key_band::render_band(self, band.height, cx))
-                } else {
-                    let pager = self.render_pane_pager(cx);
-                    frame.child(key_band::render_pager_band(band.height, pager))
-                }
+                let pager = self.render_pane_pager(cx);
+                frame.child(key_band::render_pager_band(band.height, pager))
             })
             .into_any_element()
     }

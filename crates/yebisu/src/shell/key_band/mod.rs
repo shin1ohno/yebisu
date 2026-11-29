@@ -1,6 +1,8 @@
-//! The terminal keys over the software keyboard (#229). The keyboard's own
-//! shortcuts bar shows them (`bar`); a keyboard without one (a floating
-//! keyboard) gets the in-app band drawn here instead (canvas v20, R33).
+//! The terminal keys over the software keyboard (#229, #276 layout D). The
+//! keyboard's accessory row or its narrowed shortcuts bar shows them
+//! (`bar`); a compact window draws them in its own scrolling row
+//! (`render_key_row`, canvas v20, R33). Above a docked keyboard the thin
+//! pager band shows the pane pager (`render_pager_band`).
 
 use crate::{
     app::Smoke,
@@ -24,7 +26,6 @@ pub(crate) use keys::Action;
 use keys::Key;
 
 // KeyBand.dc.html:188–206. Compact.dc.html's key row uses the same controls.
-pub(super) const HEIGHT: f32 = 76.0;
 /// The pager-only band above a docked keyboard: the pager's 44 pt touch
 /// row and 4 pt above and below.
 pub(super) const PAGER_HEIGHT: f32 = 52.0;
@@ -121,16 +122,8 @@ pub(crate) fn render_key_row(
         .into_any_element()
 }
 
-/// The key band, for a keyboard without a shortcuts bar (floating). No
-/// pager: one pane at a time is only for a docked keyboard.
-pub(super) fn render_band(app: &Smoke, height: f32, cx: &mut Context<Smoke>) -> AnyElement {
-    band_frame("shell-key-band", height)
-        .child(render_key_row(app, Some(div().into_any_element()), cx))
-        .into_any_element()
-}
-
 /// The thin band above a docked keyboard: the pane pager only, as the
-/// keyboard's own bar has the keys (#229, owner 2026-11-26).
+/// keyboard's accessory row or bar has the keys (#229, owner 2026-11-26).
 pub(super) fn render_pager_band(height: f32, pager: Option<AnyElement>) -> AnyElement {
     band_frame("shell-pager-band", height)
         .justify_center()
@@ -154,8 +147,9 @@ fn band_frame(id: &'static str, height: f32) -> Stateful<Div> {
         .bg(rgb(color::SURFACE))
 }
 
-/// The band's first group holds the bar's keys; the second, the … menu's.
-const BAR_KEYS: usize = keys::ALL.len() - keys::MENU.len();
+/// The compact row's first group holds the row's keys; the second, the
+/// menus'.
+const BAR_KEYS: usize = keys::MENU_START;
 
 fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context<Smoke>) -> Div {
     div()

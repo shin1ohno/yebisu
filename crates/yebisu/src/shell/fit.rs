@@ -160,8 +160,9 @@ pub(crate) fn too_small(fit: TerminalFit) -> Option<TooSmall> {
 /// along the bottom edge across the whole window width counts; a floating
 /// keyboard returns 0, so it never resizes the terminal. herdr-uikit reports
 /// a full-width undocked keyboard as docked here only while it sits near the
-/// screen's bottom edge (split, or just unsplit: its `ime.bottom` runs from
-/// the keyboard's top edge down, #277); one moved up reports no inset.
+/// screen's bottom edge, within 120 pt (split, or just unsplit: its
+/// `ime.bottom` runs from the keyboard's top edge down, #277, #276); one
+/// moved up farther reports no inset.
 pub(crate) fn docked_keyboard_height(window: Size, keyboard: Option<Rect>) -> f32 {
     let Some(keyboard) = keyboard else {
         return 0.0;

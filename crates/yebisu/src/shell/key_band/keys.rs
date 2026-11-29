@@ -1,7 +1,10 @@
-//! The terminal keys over the software keyboard (#229): Blink's shortcuts
-//! bar with alt added, and a … menu for the rest. One list serves the
-//! keyboard's own bar (`bar`) and the in-app band drawn where the keyboard
-//! has no bar (a floating keyboard).
+//! The terminal keys over the software keyboard (#229, #276 layout D): one
+//! list of keys, and where each surface puts them. The accessory row has
+//! every key but the … menu's, the four arrows as one flick arrow key; the
+//! shortcuts bar, narrowed to seven items for a docked keyboard in a short
+//! window, keeps ctrl, alt, esc, tab, the arrow key and ⌘, and moves the
+//! symbols to the top of its … menu. Compact windows draw every key in their
+//! own scrolling row (`band_order`).
 
 /// What a key does. Control, Alt and Command latch for the next key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,12 +22,14 @@ pub(crate) enum Action {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Key {
-    /// The stable name: the QA identifier is `key-band-<name>` and the bar
-    /// item's id is the key's index in `ALL`.
+    /// The stable name: the QA identifier is `key-band-<name>` on the
+    /// compact row and `key-bar-<name>` on the accessory row and the bar;
+    /// the row's and the bar's item id is the key's index in `ALL`.
     pub(crate) name: &'static str,
-    /// The in-app band's label.
+    /// The label of the compact row's and the accessory row's key.
     pub(crate) label: &'static str,
-    /// The keyboard bar's SF Symbol; `None` shows `label`.
+    /// The shortcuts bar's SF Symbol; `None` shows `label`. ctrl has none,
+    /// so it never reads as ^.
     pub(crate) symbol: Option<&'static str>,
     pub(crate) accessibility_label: &'static str,
     pub(crate) action: Action,
@@ -48,7 +53,7 @@ const fn key(
 
 /// Every key once. Groups below index into this list.
 pub(crate) const ALL: [Key; 23] = [
-    key("ctrl", "ctrl", Some("control"), "Control", Action::Control),
+    key("ctrl", "ctrl", None, "Control", Action::Control),
     key("alt", "alt", Some("option"), "Alt", Action::Alt),
     key(
         "esc",
@@ -133,15 +138,55 @@ pub(crate) const ALL: [Key; 23] = [
     ),
 ];
 
-/// The bar's leading groups (Blink: the modifiers, then the symbols).
-pub(crate) const LEADING: [&[usize]; 2] = [&[0, 1], &[2, 3, 4, 5, 6, 7, 8, 9, 10]];
-/// The bar's trailing groups: the arrows, then ⌘.
-pub(crate) const TRAILING: [&[usize]; 2] = [&[11, 12, 13, 14], &[15]];
-/// The … menu at the bar's trailing end.
-pub(crate) const MENU: [usize; 7] = [16, 17, 18, 19, 20, 21, 22];
+/// One place on the accessory row or the shortcuts bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// The key `ALL[index]`.
+    Key(usize),
+    /// The flick arrow key: `ARROWS`' four keys in one.
+    Arrows,
+    /// The … menu.
+    More,
+}
 
-/// The … button's QA identifier and label.
+use Slot::{Arrows, Key as K, More};
+
+/// The accessory row, left to right (#276 layout D, owner 2026-11-29): ctrl
+/// alt esc tab ` ^ \ [ ] < >, the arrow key, ⌘, ⋯ and Hide.
+pub(crate) const ROW: [Slot; 15] = [
+    K(0),
+    K(1),
+    K(2),
+    K(3),
+    K(4),
+    K(5),
+    K(6),
+    K(7),
+    K(8),
+    K(9),
+    K(10),
+    Arrows,
+    K(15),
+    More,
+    K(22),
+];
+/// The row's ⋯ menu: Paste, the Herdr prefix and | ~ / -.
+pub(crate) const ROW_MENU: [usize; 6] = [16, 17, 18, 19, 20, 21];
+/// The narrowed shortcuts bar's leading group: ctrl ⌥ ⎋ ⇥.
+pub(crate) const BAR_LEADING: [&[Slot]; 1] = [&[K(0), K(1), K(2), K(3)]];
+/// The bar's trailing groups: the arrow key, ⌘ and ….
+pub(crate) const BAR_TRAILING: [&[Slot]; 3] = [&[Arrows], &[K(15)], &[More]];
+/// The bar's … menu: the symbols first, then the row's menu and Hide.
+pub(crate) const BAR_MENU: [usize; 14] = [4, 5, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20, 21, 22];
+/// The arrow key's keys: up, down, left and right.
+pub(crate) const ARROWS: [usize; 4] = [12, 13, 11, 14];
+/// The arrow key's QA identifier and label.
+pub(crate) const ARROWS_NAME: &str = "arrows";
+pub(crate) const ARROWS_LABEL: &str = "Arrow keys";
+
+/// The … button's QA identifier, row label, bar symbol and label.
 pub(crate) const MORE_NAME: &str = "more";
+pub(crate) const MORE_TITLE: &str = "⋯";
 pub(crate) const MORE_SYMBOL: &str = "ellipsis.circle";
 pub(crate) const MORE_LABEL: &str = "More keys";
 
@@ -155,13 +200,10 @@ pub(crate) fn id(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
-/// The in-app band's keys in order: the bar's, then the menu's inline (the
-/// band has room to scroll, and no menu of its own).
+/// Where the compact row's second group, the keys of the menus, starts.
+pub(crate) const MENU_START: usize = 16;
+
+/// The compact row's keys in order: every key, the menus' last.
 pub(crate) fn band_order() -> impl Iterator<Item = &'static Key> {
-    LEADING
-        .iter()
-        .chain(TRAILING.iter())
-        .flat_map(|group| group.iter())
-        .chain(MENU.iter())
-        .filter_map(|&index| ALL.get(index))
+    ALL.iter()
 }

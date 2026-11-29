@@ -1,6 +1,6 @@
-//! The keyboard bar's keys (#229): with a docked software keyboard there is
-//! no in-app band, and the bar's presses (herdr-uikit's stream, here called
-//! directly) latch and type as the band's taps do.
+//! The keys on the keyboard (#229, #276 layout D): with a software keyboard
+//! there is no in-app key band, and the accessory row's and the bar's
+//! presses (herdr-uikit's stream, here called directly) latch and type.
 use super::tests::{float_keyboard, install, received, set_insets, wait_for_terminal};
 use super::*;
 use crate::mock_peer;
@@ -38,16 +38,7 @@ fn press(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
 fn selected(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<&'static str> {
     view.read_with(cx, |app, _| {
         app.keyboard_bar_model()
-            .map(|model| {
-                model
-                    .leading
-                    .iter()
-                    .chain(&model.trailing)
-                    .flatten()
-                    .filter(|button| button.selected)
-                    .map(|button| button.key.name)
-                    .collect()
-            })
+            .map(bar::Model::selected)
             .unwrap_or_default()
     })
 }
@@ -194,7 +185,7 @@ fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppCont
     let (view, cx, _replies) = docked_terminal(cx);
     press(&view, cx, "alt");
     assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
-    // Floating keeps it (the band shows the same keys).
+    // Floating keeps it (the row shows the same keys).
     float_keyboard(&view, cx);
     assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
     // A hardware keyboard alone shows no keys: the latch is spent.

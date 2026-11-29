@@ -5,7 +5,7 @@
 //! with one the terminal keeps its 52 pt (owner decision 2026-11-29).
 use super::{
     PAGER_HEIGHT, bar,
-    tests::{install, set_insets, wait_for_terminal},
+    tests::{ROW_INSET, install, set_insets, wait_for_terminal},
 };
 use crate::{
     app::Smoke,
@@ -69,7 +69,8 @@ fn layout(
     let (bottom, hardware, placement) = match keyboard {
         Keyboard::Docked(inset) => (inset, false, bar::Placement::Docked),
         Keyboard::Hardware(inset) => (inset, true, bar::Placement::Docked),
-        Keyboard::Floating => (0., false, bar::Placement::Floating),
+        // The accessory row at the screen's bottom takes its height.
+        Keyboard::Floating => (ROW_INSET, false, bar::Placement::Floating),
         Keyboard::None => (0., false, bar::Placement::Hidden),
     };
     app.shell.fit.hardware_keyboard_attached = hardware;
@@ -176,13 +177,15 @@ fn the_pager_band_gives_way_only_to_the_terminal_minimum(cx: &mut TestAppContext
             None,
             Some(744. - 387. - CHROME),
         ),
+        // #276 layout D: no in-app key band; the accessory row below the
+        // floating keyboard takes its height.
         (
             "iPad mini landscape, floating keyboard",
             1133.,
             744.,
             Keyboard::Floating,
-            Some(Rect::new(0., 744. - super::HEIGHT, 1133., super::HEIGHT)),
-            Some(744. - super::HEIGHT - CHROME),
+            None,
+            Some(744. - ROW_INSET - CHROME),
         ),
         (
             "Mac",
@@ -205,9 +208,9 @@ fn the_pager_band_gives_way_only_to_the_terminal_minimum(cx: &mut TestAppContext
 /// The same decision on screen: with room (portrait) the pager band shows;
 /// at the issue's size (landscape) the terminal draws with the keyboard up
 /// and neither the pager band nor Window too small. The frames are read right
-/// after the keyboard rises: the private peer's cursor is on row 15
-/// (`mock_peer.rs`), below the 13 rows of 234 pt, so it drops the link once
-/// it reads the smaller size.
+/// after the keyboard rises. (The private peer's cursor is on row 15; a
+/// resize to the 13 rows of 234 pt moves it onto the last row,
+/// `mock_peer/resize.rs`, so the link stays.)
 #[gpui::test]
 fn ipad_mini_landscape_draws_the_terminal_over_a_docked_keyboard(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -237,7 +240,7 @@ fn ipad_mini_landscape_draws_the_terminal_over_a_docked_keyboard(cx: &mut TestAp
 
 /// #283: with one pane in the focused tab there is nothing to page through,
 /// so no window has the pager band and the terminal keeps its 52 pt; the
-/// full key band over a floating keyboard and the layouts without a band are
+/// accessory row's inset under a floating keyboard and the layouts without a band are
 /// as with two panes. The same windows as the two-pane table above.
 #[gpui::test]
 fn one_pane_has_no_pager_band_and_the_terminal_keeps_its_height(cx: &mut TestAppContext) {
@@ -314,8 +317,8 @@ fn one_pane_has_no_pager_band_and_the_terminal_keeps_its_height(cx: &mut TestApp
             1133.,
             744.,
             Keyboard::Floating,
-            Some(Rect::new(0., 744. - super::HEIGHT, 1133., super::HEIGHT)),
-            Some(744. - super::HEIGHT - CHROME),
+            None,
+            Some(744. - ROW_INSET - CHROME),
         ),
         (
             "Mac",

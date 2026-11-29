@@ -936,20 +936,24 @@ source and the paths, not of real IME behavior.
 
 ## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
 
-A split keyboard is full width and Undocked, a little above the screen's bottom edge (11 pt in
-the iPad mini Simulator). herdr-uikit gives a full-width Undocked keyboard within 32 pt of the
-bottom edge its overlap as the bottom inset, so the terminal ends above it; a keyboard moved up
-leaves the terminal as it is. The Simulator forces a split only through a private call in its
+A split keyboard is full width and Undocked, a little above the screen's bottom edge (in the
+iPad mini Simulator 11 pt in portrait, 89 pt in landscape, #276). herdr-uikit gives a full-width
+Undocked keyboard within 120 pt of the bottom edge its overlap as the bottom inset, so the
+terminal ends above it; a keyboard moved up farther (260 pt in the Simulator) leaves the terminal
+as it is. The Simulator forces a split only through a private call in its
 own build (split-inset-check.py, testKeyboardSplitInset); a device's split frame is unmeasured.
 
 | # | Action | Expected |
 |---|---|---|
 | I1 | Portrait: tap the terminal, then split the keyboard | The terminal's last line and the prompt are above the keyboard halves, not between them; the pager band shows with two panes |
-| I2 | Drag the split keyboard up | The terminal keeps its size; the lines under the keyboard stay hidden, the last line stays visible |
+| I2 | Drag the split keyboard well up (more than about 120 pt) | The terminal keeps its size; the lines under the keyboard stay hidden, the last line stays visible |
 | I3 | Join the halves while the keyboard is still at the bottom (undocked) | The terminal's last line stays above the keyboard |
 | I4 | Landscape: split the keyboard | No "Window too small"; the prompt is above the keyboard |
 
 ## #229 — terminal keys on the keyboard's own bar (owner, physical iPad)
+
+#276 layout D changed where these keys show; see the next section. K1–K7 still apply to the
+keys wherever they are.
 
 The keys (ctrl, alt, esc, tab, `` ` `` ^ \ [ ] < >, the arrows, ⌘, and a … menu with Paste,
 the Herdr prefix, | ~ / - and Hide keyboard) are on the software keyboard's shortcuts bar. A
@@ -967,3 +971,26 @@ cannot make a split keyboard (herdr-uikit docs/keyboard-bar.md).
 | K6 | ⌘ on the bar, then t | The same as a hardware ⌘T (a new tab, or the terminal under Shortcut priority Terminal) |
 | K7 | Japanese kana input: compose, then tap esc and an arrow on the bar | The composition is not disturbed by the bar's presence; the keys reach the terminal after the commit |
 | K8 | Docked keyboard in a tab with one pane (#283) | No empty band between the status bar and the keyboard; the status bar sits right above the keyboard. Split the pane and the pager band (Pane 1 of 2) appears above the keyboard |
+
+## #276 — keys layout D (owner, physical iPad)
+
+Normally the keys are a full-width row of 15 equal keys above the keyboard (the text input's
+`inputAccessoryView`): ctrl alt esc tab `` ` `` ^ \ [ ] < >, one arrow key, ⌘, ⋯ (Paste, the
+Herdr prefix, | ~ / -) and ⌄ (Hide keyboard). A docked keyboard in a window under 800 pt tall
+(an iPad mini in landscape) has the keyboard's shortcuts bar narrowed to ctrl ⌥ ⎋ ⇥ | the arrow
+key ⌘ … instead, the symbols at the top of its … menu. The arrow key sends the arrow of the
+side the finger is on (when it lands and while it moves), nothing from its centre, on release;
+held about 0.5 s it repeats, faster the farther the finger is from the key. The Simulator
+covers docked English and Japanese, floating, a split forced through a private API, and an
+approximation of hardware-only (`keyboard-bar-check.py`); it proves no device behaviour.
+
+| # | Action | Expected |
+|---|---|---|
+| LD1 | iPad mini portrait, docked English keyboard | The row of 15 keys above the keyboard, all the same width, none overlapping or cut; ctrl reads "ctrl", unlike ^ |
+| LD2 | Japanese (romaji or kana): type a word, with and without candidates showing | The candidates stay in the keyboard's own top row, the row above them; tapping esc and flicking the arrow key leaves the composition as it was; after the commit, esc and the arrows reach the terminal |
+| LD3 | iPad mini landscape, docked keyboard, English then Japanese | The seven-item bar (ctrl ⌥ ⎋ ⇥, the arrow key, ⌘, …) with the symbols at the top of …; with Japanese the terminal still shows (no Window too small) |
+| LD4 | Split the keyboard (Settings → General → Keyboard → Split Keyboard, then spread it), in portrait and in landscape | The row spans the screen above both halves; the terminal's last line and the status bar are above the row, also in landscape, where the Simulator's split sits 89 pt above the bottom edge; ctrl then c sends Control-C |
+| LD5 | Float the keyboard (pinch it) | The row is at the screen's bottom; the status bar and the terminal end above it; ctrl then c sends Control-C |
+| LD6 | The arrow key: tap each side; flick from the centre out of each side; hold an arrow; lift in the centre | Each tap and flick sends one arrow of that side; a hold repeats after about half a second and faster farther out; lifting in the centre sends nothing |
+| LD7 | Attach a Magic Keyboard, then detach it, also once while composing Japanese | Attached: no yebisu keys (no row, no bar items); detached: the row (or the bar) returns; the composition survives the switch |
+| LD8 | Rotate the iPad mini with the keyboard up, both ways | Portrait has the row, landscape the bar; never both, never neither |
