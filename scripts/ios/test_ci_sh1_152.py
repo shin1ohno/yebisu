@@ -142,7 +142,8 @@ UNRELATED = {
     "forwards": "outside the checks: port forwards (issue 140), polled from app.rs and paused from reconnect.rs; no edit-menu check starts one",
     "front_layer": "outside the checks: P12 front layer, called from app.rs",
     "handoff_qa": "YEBISU_HANDOFF_QA is set only by testSH154CoreImage (SmokeQA.swift:532), which none of the four checks runs",
-    "host_settings_availability": "referenced only by p15_settings_view and host_settings tests",
+    "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
+                     "no edit-menu check opens that page or reads a host file",
     "hosts": "outside the checks: host list, called from terminal_view.rs",
     "input_indicator": "#139: tells the SDK the cursor cell moved (invalidate_character_coordinates); decides no "
                        "selection, edit or menu. Its call site is in terminal_view.rs, which the pattern matches",
@@ -167,6 +168,7 @@ UNRELATED = {
                          "which only testKeyboardSplitInset (SmokeQA+SplitInset.swift) sets; no edit-menu check runs it",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
+    "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
 }
 

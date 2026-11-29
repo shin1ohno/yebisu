@@ -142,7 +142,10 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             Ok(Reply::Scanned(target, scan, fingerprints))
         }
         Job::Trust(target, key, name) => {
-            ssh::trust_host_key(&key).map_err(map)?;
+            let trusted = ssh::trust_host_key(&key);
+            // A failed write may still have changed the pins.
+            crate::host_settings::authority::owner().bump_trust();
+            trusted.map_err(map)?;
             let store = store()?;
             // Failure is displayed even when pins were saved but the target was not.
             store.save_with_name(&target, name.as_deref())?;

@@ -62,6 +62,9 @@ gpui = { workspace = true, features = ["test-support"] }
 # The fork emulator, already built through sheprd-core-client: the pin test
 # in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
 sheprd-terminal.workspace = true
+# A software P-256 key for the P15 reader's tests and receiving fixtures; the
+# version and features herdr-ssh's own tests build.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]
 herdr-uikit = { workspace = true, features = ["test-support"] }

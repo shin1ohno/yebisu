@@ -24,7 +24,7 @@ write acceptance. Never add save, CAS, reload or remote editing.
 ## Historical model entry points (superseded by integrated candidate and plan 2)
 
 1. Register `mod host_settings; mod theme_picker;` in the consumer root, add the pinned
-   `toml` dependency consistent with the harness, map model errors into crate Error.
+   `toml` dependency, map model errors into crate Error.
 2. Keep one Model for the view lifetime. On host switch/disconnect cancel the worker
    and invalidate state BEFORE checking/resolving the next path. Missing path uses
    `Error::UnknownPath`; do not leave an old host visible if `ConfigPath::new` fails.
@@ -53,17 +53,14 @@ write acceptance. Never add save, CAS, reload or remote editing.
 
 ## Validation and remaining gates
 
-The exact modules have separate Rust tests in `host_settings/tests.rs` and
-`theme_picker/tests.rs`. Their isolated manifest is
-`crates/yebisu/src/host_settings/harness/Cargo.toml`; it has no GPUI dependency.
-Run only with controller-approved Mac scope through the existing guarded recipe.
-No standalone harness pass establishes app registration, UI, transport or device QA.
-The source-only Python check verifies fixture TOML, baseline preservation and a
-negative write-vocabulary mutation; it does not execute Rust or prove outbound IO.
+`host_settings/` is part of the app crate now; its model, command, parser, exit,
+collector, service and display tests run in `cargo test` (the isolated harness
+crate is gone). The remote read, its receiving fixtures and their limits are in
+`REMOTE-READ.md`. The source-only Python check (`check.py`) verifies fixture
+TOML and a negative write-vocabulary mutation; it executes no Rust.
 
-The admitted plan is `security-plan-2.md`; taskfc78cac79b124149 gave plan-only PASS. The original
-`security-plan.md` is preserved after REQUEST_CHANGES. A plan PASS and actual T2
-receiving IO proof are separate; neither is claimed here. No network implementation.
-Remaining full P15 gates: controlled two-host actual outbound no-write evidence,
-symlink/TOCTOU handling, credential/trust isolation, exact-head guarded native
-check/lint-ios/test, reviewer approval, actual local theme persistence and owner QA.
+`security-plan-2.md` is the admitted plan (task fc78cac79b124149 gave plan-only
+PASS). A plan PASS, the private-receiver run, native execution and the owner's
+device are separate evidence. Remaining gates: the owner's path and reader
+approval entry on the iPad, a real read on the owner's host with the physical
+key, exact-head review, and owner QA.
