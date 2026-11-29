@@ -385,7 +385,7 @@ extension SmokeQA {
                     if opened { pipe.tap() }
                     try qa.waitState("menu: Vertical bar reaches the peer", timeout: 10) { $0.peerInputs > inputs }
                 }
-        
+
             case "ja":
                 switchLanguage(app, qa, "ja")
                 report(qa, "\(shotPrefix)-ja-empty")
@@ -397,7 +397,7 @@ extension SmokeQA {
                 checkKeys(app, qa, "en2", layout: docked)
                 check("en2: ctrl then c") { try controlC(app, qa, "en2") }
                 check("en2: the arrow key") { try flickArrows(app, qa, "en2") }
-        
+
             case "float":
                 app.keyboards.firstMatch.pinch(withScale: 0.4, velocity: -1.5)
                 sleep(2)
@@ -415,7 +415,7 @@ extension SmokeQA {
                 // Leave the Simulator's keyboard docked for the next test.
                 try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "redock")
                 dockKeyboard(app, qa, "redock")
-        
+
             case "rotate":
                 // Optional, not in the default states: an iPad mini turned with the keyboard up
                 // (device check LD8). Portrait has the row, landscape the bar, and each should take
@@ -437,7 +437,7 @@ extension SmokeQA {
                 checkKeys(app, qa, "rotate back", layout: dockedLayout(app))
                 check("rotate back: ctrl then c") { try controlC(app, qa, "rotate back") }
                 XCUIDevice.shared.orientation = orientation
-        
+
             case "split":
                 // The Simulator-only split (#277): docked 2 s, split 10 s, unsplit 6 s, docked again.
                 var environment = Self.keyboardBarEnvironment
@@ -454,9 +454,19 @@ extension SmokeQA {
                     XCTAssertLessThanOrEqual(status.maxY, keyboard.frame.minY + 0.5, "split: the keyboard leaves the status bar uncovered")
                 }
                 check("split: ctrl then c") { try controlC(app, qa, "split") }
-                _ = try? qa.waitState("split: docked again", timeout: 25) { self.placement($0) == "docked" }
+                // Logs each sample on the way back (unsplit, then docked) for herdr-uikit's
+                // NEAR_BOTTOM_GAP; nothing is asserted on them.
+                var seen = Set<String>()
+                _ = try? qa.waitState("split: docked again", timeout: 25) { state in
+                    let sample = self.keyBar(state)["sample"] as? String ?? ""
+                    let inset = self.keyBar(state)["inset"].map { "\($0)" } ?? "-"
+                    if seen.insert(sample).inserted {
+                        print("KBAR split then placement=\(self.placement(state)) inset=\(inset) sample=\(sample)")
+                    }
+                    return self.placement(state) == "docked"
+                }
                 dockKeyboard(app, qa, "split redock")
-        
+
             case "relaunch":
                 // A launch in this orientation right after the device was turned the other way.
                 try launchKeyboard(app, qa, Self.keyboardBarEnvironment, "relaunch")
