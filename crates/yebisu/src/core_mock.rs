@@ -1,6 +1,7 @@
 //! Private socketpair peer speaking the pinned core framing and hello protocol.
 pub(crate) mod agent_menu;
 pub(crate) mod doc;
+pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
@@ -24,6 +25,7 @@ use std::{
 pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
+    history: history::Store,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -40,6 +42,7 @@ impl Default for Host {
         Self {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
+            history: history::Store::default(),
         }
     }
 }
@@ -134,6 +137,7 @@ impl Host {
     ) -> crate::Result<(CoreBackend, Receipts)> {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
+        let history = self.history.connect();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -196,6 +200,13 @@ impl Host {
                         {
                             server.write_all(&encode(channel, Kind::Data, b".")?)?;
                         }
+                        for (terminal, bytes) in history.drain() {
+                            for (channel, attached) in &channels {
+                                if *attached == terminal {
+                                    server.write_all(&encode(*channel, Kind::Data, &bytes)?)?;
+                                }
+                            }
+                        }
                         if probe.end.swap(false, std::sync::atomic::Ordering::AcqRel) {
                             for channel in channels.keys() {
                                 server.write_all(&encode(
@@ -246,6 +257,8 @@ impl Host {
                     if frame.channel != 0 {
                         if frame.kind == Kind::Close {
                             subscriptions.remove(&frame.channel);
+                            // A detached channel gets no more live output.
+                            channels.remove(&frame.channel);
                         }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
@@ -447,7 +460,15 @@ impl Host {
                     };
                     let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
                     server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
-                    if let Some(channel) = channel {
+                    let paint = channel.and_then(|channel| {
+                        let terminal = channels.get(&channel)?;
+                        Some((channel, history.attach(terminal, &request["params"])?))
+                    });
+                    if let Some((channel, pieces)) = paint {
+                        for piece in pieces {
+                            server.write_all(&encode(channel, Kind::Data, &piece)?)?;
+                        }
+                    } else if let Some(channel) = channel {
                         let sh1_152 = cfg!(target_abi = "sim")
                             && std::env::var_os("YEBISU_SH1_152_CASE").is_some();
                         let modes = format!(
@@ -485,7 +506,7 @@ impl Host {
         });
         #[cfg(test)]
         let client = transport::Guarded::new(client, gate.unwrap_or_default());
-        Ok((CoreBackend::new(Core::over(client)?, 10000), receive))
+        Ok((crate::core::history::backend(Core::over(client)?), receive))
     }
 }
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -588,11 +609,17 @@ pub(crate) fn named(
     let host = Host {
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
+        history: history::Store::default(),
     };
     host.with_paste(false, probe)
 }
 #[cfg(test)]
 impl Host {
+    /// The opt-in server-history fixture (`core_mock/history.rs`).
+    pub(crate) fn history(&self) -> &history::Store {
+        &self.history
+    }
+
     /// The host's documents, for tests to change and read.
     pub(crate) fn doc(&self) -> &doc::Store {
         &self.doc
