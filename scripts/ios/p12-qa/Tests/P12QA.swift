@@ -423,7 +423,7 @@ final class P12QA: XCTestCase {
                 openNote = "; not tapped again: " + why + (unsettled.isEmpty ? "" : " (" + unsettled + ")")
             }
         }
-        let hittable = available && !item.frame.isEmpty && item.isHittable
+        var hittable = available && !item.frame.isEmpty && item.isHittable
         // The current-focus menu stays a screenshot: it is the only visual proof of
         // the rebuilt menu after the stale rejection.
         if observeOnly { screenshot("p12-menu-" + caseName) }
@@ -440,8 +440,11 @@ final class P12QA: XCTestCase {
             return
         }
         if !expectDisabled {
-            if !hittable { scrollMenu(to: item, title: title, caseName: caseName) }
-            XCTAssertTrue(item.isHittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
+            if !hittable {
+                scrollMenu(to: item, title: title, caseName: caseName)
+                hittable = item.isHittable
+            }
+            XCTAssertTrue(hittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
         }
         if observeOnly {
             events.append(["kind": "current-native-menu", "case": "focus", "enabled": item.isEnabled,
