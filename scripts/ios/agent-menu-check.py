@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SH1-347: run SmokeQA+AgentMenu.swift and judge what the receiving side got.
 
-Builds the Simulator app, installs it on HERDR_IOS_SIMULATOR, runs testAgentMenuHerdr1 (S1) and
+Builds the Simulator app with test-support (S1 reads qa.state.rename), installs it on HERDR_IOS_SIMULATOR, runs testAgentMenuHerdr1 (S1) and
 testAgentMenuHerdr2 (S2; each judges its steps from qa.state), stops the app and only then reads
 its receipts: the Herdr 1 wire peer's Documents/p4-peer.jsonl and the mock core's
 Documents/agent-menu-core.jsonl (YEBISU_AGENT_MENU_QA). Pass: the tests' printed receipts are
@@ -121,7 +121,9 @@ def main():
     os.chdir(root)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    app = run('bash', 'scripts/ios/bundle.sh', '--package', 'yebisu', '--bin', 'yebisu', capture_output=True)
+    # test-support: S1 reads qa.state.rename, which only that build publishes (shell/rename/qa.rs).
+    app = run('bash', 'scripts/ios/bundle.sh', '--package', 'yebisu', '--bin', 'yebisu', '--features', 'test-support',
+              capture_output=True)
     print(app.stderr[-4000:], flush=True)
     app_path = app.stdout.strip().splitlines()[-1]
     resolved = subprocess.check_output(['bash', '-c', 'source scripts/ios/lib.sh; ios_sim_boot "$HERDR_IOS_SIMULATOR"'], text=True)
