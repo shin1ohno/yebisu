@@ -142,7 +142,7 @@ extension SmokeQA {
         let image = try XCTUnwrap(shot.image.cgImage)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.customWords = ["Unavailable", "File path unavailable"]
+        request.customWords = [host, stale, "Unavailable", "File path unavailable"]
         try VNImageRequestHandler(cgImage: image).perform([request])
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         let text = lines.joined(separator: "\n")
@@ -153,8 +153,8 @@ extension SmokeQA {
         XCTAssertEqual(painted.string("settings_host_line"), hostLine, "Current host must be painted")
         XCTAssertNotEqual(painted.string("settings_host_line"), "Host: " + stale,
                           "Old host must not occupy the settings view")
-        XCTAssertTrue(text.contains("File path unavailable"), "No invented remote path")
-        XCTAssertTrue(text.contains("Unavailable"), "Read authority is unavailable")
-        XCTAssertTrue(text.contains("daemon-effective state unverified"))
+        XCTAssertTrue(text.contains("File path unavailable"), "No invented remote path; OCR: \(lines)")
+        XCTAssertTrue(text.contains("Unavailable"), "Read authority is unavailable; OCR: \(lines)")
+        XCTAssertTrue(text.contains("daemon-effective state unverified"), "OCR: \(lines)")
     }
 }

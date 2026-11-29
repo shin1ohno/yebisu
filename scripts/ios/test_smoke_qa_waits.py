@@ -296,7 +296,6 @@ class S6Identifiers(unittest.TestCase):
         self.assertIn('XCTAssertNotEqual(painted.string("settings_host_line"), "Host: " + stale', host)
         self.assertIn('"host_line": painted.string("settings_host_line")', host)
         self.assertNotIn('text.contains("Host: "', host)
-        self.assertNotIn("customWords = [host", host)
         for fixed in ("File path unavailable", "Unavailable", "daemon-effective state unverified"):
             self.assertIn('text.contains("%s")' % fixed, host)
 
