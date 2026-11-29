@@ -6,7 +6,7 @@ use super::{
     authority::{Owner, ReaderProfile, Retained},
     collector::{Connector, SshConnector, collect},
     command::{command, command_with},
-    receiving_support::{Peer, Tree, enabled, hex, oracle},
+    receiving_support::{self, Peer, Tree, counted_key, enabled, hex, oracle},
     service::{Service, Status},
     test_support::{leaked_owner, selection, software_key},
 };
@@ -28,8 +28,15 @@ struct Rig {
 }
 
 fn rig(name: &str, seed: u8) -> Result<Rig, String> {
-    let key = software_key(seed);
-    let peer = Peer::start(name, &key)?;
+    rig_keyed(name, counted_key(seed, Duration::ZERO)?)
+}
+
+fn rig_keyed(
+    name: &str,
+    (key, signer): (herdr_ssh::ClientKey, receiving_support::SignerCount),
+) -> Result<Rig, String> {
+    let mut peer = Peer::start(name, &key)?;
+    peer.signer = Some(signer);
     let owner = leaked_owner();
     owner.retain(Retained {
         host: peer.host.clone(),
@@ -544,3 +551,6 @@ fn two_peers_a_switch_mid_read_and_a_missing_or_unauthorized_key() -> Result<(),
     assert_eq!(b.peer.count("exec"), seen);
     Ok(())
 }
+
+#[path = "receiving_trace_tests.rs"]
+mod trace;
