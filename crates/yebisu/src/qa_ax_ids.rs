@@ -370,6 +370,40 @@ pub(crate) const P12_RESET: &str = "qa.p12.reset";
     )
 )]
 pub(crate) const P12_FINISH: &str = "qa.p12.finish";
+/// The modal fixture panel's controls (`YEBISU_P12_QA=modal`): open and close
+/// Settings, open and close Find, each over the real OS menu.
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_SETTINGS: &str = "qa.p12.modal-settings";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_SETTINGS_AFTER: &str = "qa.p12.modal-settings-after";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_FIND: &str = "qa.p12.modal-find";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_FIND_AFTER: &str = "qa.p12.modal-find-after";
 /// An empty strip at the foot of P12's fixture panel: no handler, and the
 /// panel stops the touch, so a tap there changes nothing in the app. P12
 /// taps it to close an open OS menu (it replaced a fixed window point).
@@ -469,6 +503,14 @@ pub(crate) const HOSTS_EDIT_DELETE: &str = "qa.hosts.edit-delete";
 pub(crate) const HOSTS_DELETE_CONFIRM: &str = "qa.hosts.delete-confirm";
 pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
+/// An AGENTS row menu's Open and Pin/Unpin (SH1-347,
+/// shell/sidebar/agent_menu.rs), the Herdr 2 mock's agent row (t2 under
+/// YEBISU_CORE_QA) and the AGENTS heading, which the agent-menu QA presses
+/// to dismiss a menu.
+pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
+pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
+pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
+pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";

@@ -224,6 +224,51 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
         })
         .collect()
 }
+/// Terminal priority over Command-held control: no iPad ⌘ shortcut or OS menu
+/// row runs then (the keys belong to the terminal).
+pub(crate) fn command_priority_masked(terminal: &TerminalView, state: &Actions) -> bool {
+    state.terminal_priority && terminal.input.options.command_control
+}
+
+fn mask_catalog(terminal: &TerminalView, masked: bool) -> Vec<Action> {
+    let mut rows = catalog(terminal);
+    for row in &mut rows {
+        row.available &= !masked;
+    }
+    rows
+}
+
+/// The catalog with the entry-point policy applied: the same rows the OS menu
+/// shows and the execution gate checks. Without terminal focus, or with
+/// terminal priority over Command-held control, no catalog command runs, so
+/// none is available.
+pub(crate) fn catalog_effective(
+    terminal: &TerminalView,
+    state: &Actions,
+    focused: bool,
+) -> Vec<Action> {
+    mask_catalog(
+        terminal,
+        !focused || command_priority_masked(terminal, state),
+    )
+}
+
+/// Whether a displayed shortcut is masked by terminal priority. A Herdr prefix
+/// chord holds no ⌘ and `run_shortcut` (terminal_controls.rs) never applies the
+/// priority mask to it (L57), so with the prefix style on only focus masks it.
+pub(crate) fn key_path_masked(terminal: &TerminalView, state: &Actions) -> bool {
+    !state.herdr_prefix && command_priority_masked(terminal, state)
+}
+
+/// The catalog as the keys Settings displays can run it: the Herdr chords with
+/// the prefix style, the iPad ⌘ shortcuts without it.
+pub(crate) fn catalog_for_keys(
+    terminal: &TerminalView,
+    state: &Actions,
+    focused: bool,
+) -> Vec<Action> {
+    mask_catalog(terminal, !focused || key_path_masked(terminal, state))
+}
 fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(

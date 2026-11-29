@@ -129,9 +129,6 @@ pub(crate) struct SpaceEntry {
     pub(crate) needs_you: bool,
     pub(crate) error_tag: bool,
     pub(crate) detail: String,
-    /// The icon of the agent the second line names; none for No agent
-    /// (canvas v27 SidebarMixed).
-    pub(crate) icon: Option<AgentIcon>,
     pub(crate) current: bool,
 }
 
@@ -178,7 +175,6 @@ fn space_entry_with_reason(
             .filter(|b| !b.trim().is_empty() && !b.starts_with('~')),
         HerdrKind::Herdr2 => None,
     };
-    let icon = agents.first().map(|lead| lead.icon);
     let (dot, detail) = match agents.first() {
         None => (SidebarStatus::NoStatus, "No agent".to_owned()),
         Some(lead) => {
@@ -202,7 +198,6 @@ fn space_entry_with_reason(
         needs_you: agents.iter().any(|a| a.status == SidebarStatus::NeedsYou),
         error_tag: agents.iter().any(|a| a.status == SidebarStatus::Error),
         detail,
-        icon,
         current: input.current,
     }
 }

@@ -73,34 +73,59 @@ fn available(terminal: &TerminalView, actions: &actions::Actions, command: Comma
         .any(|row| row.info.command == command && row.available)
 }
 
-// The Settings page is not mounted yet (P11), so this compares the menu rows
-// with the shared catalog API only; it is not evidence about Settings.
+// The Settings Keyboard page (`settings_pages::keyboard::shortcut_rows`) and the
+// OS menu list the same catalog: the same labels, shortcuts and, for every
+// combination of connection, terminal priority and Command-as-Control, the
+// same availability. Settings shows the terminal it returns to, so it is
+// compared with the menu built for a focused terminal.
 #[test]
-fn menu_rows_match_catalog_labels_shortcuts_and_availability() {
+fn menu_rows_match_settings_keyboard_labels_shortcuts_and_availability() {
     let mut t = terminal();
-    let a = actions::Actions::default();
+    let mut a = actions::Actions::default();
     let mut menus = NativeMenus::default();
-    for focused in [true, false] {
-        for connected in [true, false] {
-            t.live.connected = connected;
-            menus.refresh(&t, &a, focused);
-            let settings = catalog_rows(&t, &a, focused);
-            assert_eq!(settings.len(), menus.rows.len());
-            for (row, (name, label, enabled)) in settings.iter().zip(&menus.rows) {
-                assert_eq!(row.info.name, name);
-                assert_eq!(menu_label(row, &t, &a), *label);
-                assert_eq!(row.available, *enabled);
-                assert_eq!(row.shortcuts, row.info.default_shortcuts());
-                assert!(!matches!(name.as_str(), "copy" | "paste" | "new_window"));
-                if row.info.command == Command::SplitRight {
-                    assert!(!row.shortcuts.is_empty());
-                    assert!(label.contains(&glyphs(default_shortcut(Command::SplitRight))));
-                }
-                if row.info.command == Command::ToggleSidebar {
-                    assert_eq!(*enabled, focused);
-                }
+    for (priority, control, connected) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        a.terminal_priority = priority;
+        t.input.options.command_control = control;
+        t.live.connected = connected;
+        menus.refresh(&t, &a, true);
+        let settings = crate::settings_pages::keyboard::shortcut_rows(&t, &a);
+        let catalog = menu_catalog(&t, &menus);
+        assert_eq!(catalog.len(), menus.rows.len());
+        for (row, (name, label, enabled)) in catalog.iter().zip(&menus.rows) {
+            let page = settings
+                .iter()
+                .find(|page| page.label == row.label)
+                .unwrap_or_else(|| panic!("Settings lacks {name}"));
+            let case =
+                format!("{name} priority={priority} control={control} connected={connected}");
+            assert_eq!(page.available, *enabled, "availability {case}");
+            assert_eq!(page.shortcuts, row.shortcuts, "shortcuts {case}");
+            assert_eq!(menu_label(row, &t, &a), *label, "label {case}");
+            assert!(!matches!(name.as_str(), "copy" | "paste" | "new_window"));
+            if row.info.command == Command::SplitRight {
+                assert!(!row.shortcuts.is_empty());
+                assert!(label.contains(&glyphs(default_shortcut(Command::SplitRight))));
+                // The reverse of the masked case: priority over Command-held
+                // control makes Settings and the menu both say unavailable.
+                assert_eq!(
+                    page.available,
+                    connected && !(priority && control),
+                    "Split Right {case}"
+                );
             }
         }
+        // A menu built for an unfocused terminal disables every row, and
+        // `catalog_rows` agrees with what the menu lists.
+        menus.refresh(&t, &a, false);
+        assert!(menus.rows.iter().all(|(_, _, enabled)| !enabled));
+        assert!(catalog_rows(&t, &a, false).iter().all(|row| !row.available));
     }
 }
 

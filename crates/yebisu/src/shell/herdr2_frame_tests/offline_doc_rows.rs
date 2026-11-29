@@ -775,8 +775,7 @@ fn offline_doc_forgets_cached_agent_activity() {
             .iter()
             .all(|space| space.dot == SidebarStatus::NoStatus
                 && !space.needs_you
-                && !space.error_tag
-                && space.icon.is_none())
+                && !space.error_tag)
     );
     assert!(
         entry

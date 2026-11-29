@@ -11,6 +11,13 @@ where they disagree with this page, this page wins.
   and `just test` passed (Rust 289 passed, 2 ignored). The native collector
   `scripts/ios/p11-observer-check.py` ran its four XCTest cases (Text, Drawing, Modal,
   Disabled) with 0 failures and recorded observed controls for all four.
+- The collector's SDK identity is read from `Cargo.lock` (`locked_sdk` in
+  `scripts/ios/p11-observer-oracle.py`), not from a constant. Before this change it named
+  herdr-uikit `1e9f609` while the lock pins `f35dbb5`, so a lease and the artifact binding would
+  have recorded an SDK the build did not use. `test_p11_observer_oracle.py` pins the lock/`Cargo.toml`
+  agreement. The mini run above predates this change; no native run exists yet at a head that
+  contains it. A run needs a controller lease for that exact head (`consumer_head`,
+  `sdk_head` = the locked herdr-uikit revision, `device`, `exclusive`, `checkout`, `run_root`).
 - The collector always exits non-zero and writes `acceptance.json` with `accepted:false`.
   That is by design: collected controls are evidence, not acceptance. Full native acceptance
   stays closed; it is not a pass, and nothing here claims a device or Keychain result.

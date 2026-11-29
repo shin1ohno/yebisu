@@ -13,6 +13,11 @@ enum QAIds {
     static let sidebarSpaceCloseCancel = "qa.sidebar.space-close-cancel"
     static let sidebarCurrentAgent = "qa.sidebar.current-agent"
     static let sidebarAgentRename = "qa.sidebar.agent-rename"
+    // SH1-347: the AGENTS row menu's Open and Pin, the Herdr 2 mock's agent row, the AGENTS heading.
+    static let sidebarAgentOpen = "qa.sidebar.agent-open"
+    static let sidebarAgentPin = "qa.sidebar.agent-pin"
+    static let sidebarCoreAgent = "qa.sidebar.core-agent"
+    static let sidebarAgentsHeading = "qa.sidebar.agents-heading"
     static let railCurrentSpace = "qa.rail.current-space"
     static let railMenuRename = "qa.rail.menu-rename"
     static let tabMenuRename = "qa.tab.menu-rename"

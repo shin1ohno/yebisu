@@ -1,5 +1,6 @@
 //! Agent-kind icons: the fork's identity table, the embedded files, and the
-//! sidebar AGENTS row, space row and rail row that draw them.
+//! sidebar AGENTS row and rail row that draw them, and the space row that
+//! does not.
 use super::*;
 use crate::{
     app::Smoke,
@@ -8,9 +9,10 @@ use crate::{
         HerdrKind,
         herdr2_frame::{CoreStatus, session::catalog_content},
         sidebar::{
-            SidebarState,
+            SPACE_ROW_HEIGHT, SidebarState,
             model::{SpaceInput, snapshot_content, space_entry},
         },
+        style::metric,
     },
 };
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
@@ -142,15 +144,11 @@ fn a_generic_daemon_identity_falls_back_to_the_display_name() {
 }
 
 #[test]
-fn herdr1_rows_and_spaces_carry_the_agent_icon() {
+fn herdr1_agent_rows_carry_the_agent_icon_and_space_rows_keep_their_detail() {
     let state = SidebarState::default();
     let (spaces, lines) = snapshot_content("pro-dev", &fixture(), &state);
     assert_eq!(lines[0].row.icon, AgentIcon::Claude);
-    assert_eq!(
-        spaces[0].icon,
-        Some(AgentIcon::Claude),
-        "the agent the row names"
-    );
+    assert!(spaces[0].detail.contains(" · "), "{}", spaces[0].detail);
     let empty = space_entry(
         HerdrKind::Herdr1,
         SpaceInput {
@@ -163,7 +161,6 @@ fn herdr1_rows_and_spaces_carry_the_agent_icon() {
         &[],
     );
     assert_eq!(empty.detail, "No agent");
-    assert_eq!(empty.icon, None, "canvas v27 draws no icon for No agent");
 }
 
 fn core_status(address: &str, app: &str) -> CoreStatus {
@@ -181,7 +178,7 @@ fn core_status(address: &str, app: &str) -> CoreStatus {
 }
 
 #[test]
-fn herdr2_rows_take_the_icon_from_the_status_app() {
+fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
     // Status.app as Claude Code 2.1.330 and Codex 0.167.0 report it on
     // pro-dev's Herdr 2 (2026-11-23), and a program that names nothing.
     let statuses = vec![
@@ -220,7 +217,7 @@ fn herdr2_rows_take_the_icon_from_the_status_app() {
             ("t3", AgentIcon::Generic)
         ]
     );
-    assert_eq!(spaces[0].icon, Some(AgentIcon::Claude));
+    assert_eq!(spaces[0].detail, "agent t1 · Working");
 }
 
 /// Herdr's other names (herdrdev/herdr e8d7d97, src/detect/mod.rs:198-228).
@@ -330,23 +327,60 @@ fn the_agents_row_draws_the_icon_before_the_name(cx: &mut TestAppContext) {
     );
 }
 
+/// Nothing named `<row>-agent-icon-<label>` is drawn for any agent kind, and
+/// the summary line starts at the detail indent where the icon used to sit.
+fn assert_space_row_without_icon(cx: &mut VisualTestContext, row: &str) {
+    for icon in AgentIcon::ALL {
+        let selector = format!("{row}-agent-icon-{}", icon.label());
+        assert!(drawn(cx, &selector).is_none(), "{selector} was drawn");
+    }
+    let row_bounds = bounds(cx, row);
+    let detail = bounds(cx, &format!("{row}-detail"));
+    assert_eq!(
+        detail.origin.x - row_bounds.origin.x,
+        px(metric::SPACE_INDENT + metric::DETAIL_INDENT),
+        "the summary text starts where the icon was"
+    );
+    assert_eq!(row_bounds.size.height, px(SPACE_ROW_HEIGHT));
+}
+
 #[gpui::test]
-fn the_space_row_draws_the_icon_of_the_agent_it_names(cx: &mut TestAppContext) {
+fn the_hosts_space_row_draws_no_agent_icon(cx: &mut TestAppContext) {
     let (_, cx) = show(cx);
-    let row = "sidebar-space-pro-dev-w1";
-    assert_icon_before(
-        cx,
-        row,
-        &format!("{row}-agent-icon-claude"),
-        &format!("{row}-detail"),
-        SPACE,
+    assert_space_row_without_icon(cx, "sidebar-space-pro-dev-w1");
+    let agent = "sidebar-agent-pro-dev-w1:p1";
+    assert!(
+        drawn(cx, &format!("{agent}-agent-icon-claude")).is_some(),
+        "the AGENTS row keeps its icon"
+    );
+}
+
+#[gpui::test]
+fn the_compact_sidebar_space_row_draws_no_agent_icon(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(340.), px(1000.)));
+    view.update(cx, |this, cx| {
+        this.select_host("pro-dev");
+        this.terminal.live.connected = true;
+        this.terminal.live.snapshot = Some(Arc::new(fixture()));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let menu = bounds(cx, "shell-compact-menu");
+    cx.simulate_click(menu.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(drawn(cx, "shell-compact-sidebar").is_some(), "panel open");
+    assert!(drawn(cx, "sidebar-host-pro-dev").is_some(), "host row");
+    assert_space_row_without_icon(cx, "sidebar-space-pro-dev-w1");
+    assert!(
+        drawn(cx, "sidebar-agent-pro-dev-w1:p1-agent-icon-claude").is_some(),
+        "the AGENTS row keeps its icon"
     );
 }
 
 #[test]
 fn the_canvas_sizes_and_ink() {
     assert_eq!(AGENTS, Place { size: 14., gap: 5. });
-    assert_eq!(SPACE, Place { size: 13., gap: 5. });
     assert_eq!(RAIL, Place { size: 12., gap: 4. });
     assert_eq!(INK, 0xacb2bb);
 }

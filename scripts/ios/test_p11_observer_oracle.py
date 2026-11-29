@@ -79,4 +79,27 @@ class ObserverOracle(unittest.TestCase):
         for field,value in [('workers',1),('preparing',True),('phase',99)]:
             r,_=fixture();next(x for x in r if x['kind']=='p11-peer-barrier')[field]=value
             with self.assertRaisesRegex(ValueError,'barrier'):o.validate(r,modal=True)
+
+class LockedSdk(unittest.TestCase):
+    def test_follows_cargo_lock(self):
+        rev='ab'*20
+        with __import__('tempfile').TemporaryDirectory() as directory:
+            lock=Path(directory)/'Cargo.lock'
+            lock.write_text('name = "herdr-uikit"\nversion = "0.1.0"\nsource = "git+https://example.test/herdr-uikit?rev=%s#%s"\n'%(rev,rev))
+            self.assertEqual(o.locked_sdk(lock),rev)
+            lock.write_text('name = "other"\n')
+            with self.assertRaises(ValueError):o.locked_sdk(lock)
+
+    def test_two_pins_are_rejected(self):
+        pin='name = "herdr-uikit"\nversion = "0.1.0"\nsource = "git+https://example.test/herdr-uikit?rev=%s#%s"\n'
+        with __import__('tempfile').TemporaryDirectory() as directory:
+            lock=Path(directory)/'Cargo.lock'
+            lock.write_text(pin%('ab'*20,'ab'*20)+'\n[[package]]\n'+pin%('cd'*20,'cd'*20))
+            with self.assertRaisesRegex(ValueError,'exactly one'):o.locked_sdk(lock)
+
+    def test_repository_pin_is_current(self):
+        pinned=(Path(__file__).resolve().parents[2]/'Cargo.toml').read_text()
+        self.assertIn('rev = "%s"'%o.SDK,pinned)
+
+
 if __name__=='__main__':unittest.main()

@@ -240,12 +240,20 @@ impl Render for Smoke {
             .into_any_element();
         if self.settings_modal {
             let sheet = self.render_settings_sheet(window, cx);
+            // The P12 modal fixture's panel stays above the sheet, so the
+            // step that closes Settings and the tap that closes the OS menu
+            // remain reachable (native_menus_qa.rs).
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
+            let panel = self.p12_modal_panel(cx);
+            #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
+            let panel: Option<AnyElement> = None;
             return div()
                 .relative()
                 .size_full()
                 .text_size(root_text)
                 .child(screen)
                 .child(sheet)
+                .children(panel)
                 .into_any_element();
         }
         let Some(error) = self.settings_error.as_ref() else {

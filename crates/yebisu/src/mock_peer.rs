@@ -4,8 +4,12 @@ use sheprd_client::{
     protocol::{endpoint::*, *},
 };
 use std::time::Duration;
+mod kind;
 mod resize;
 pub(crate) mod split;
+use kind::client_message_kind;
+#[cfg(test)]
+use kind::message_kind;
 pub(crate) const SNAPSHOT: &str = include_str!("../fixtures/endpoint-snapshot-v1.json");
 const WELCOME: &str = include_str!("../fixtures/endpoint-welcome-v1.json");
 pub(crate) fn surface(revision: u64) -> PaneSurfaceFrame {
@@ -133,6 +137,13 @@ fn serve(
         && let Some(methods) = welcome["methods"].as_array_mut()
     {
         methods.push("pane.scroll".into());
+    }
+    // The P12 modal fixture opens Find over the OS menu (native_menus_qa.rs).
+    if p12_observing()
+        && std::env::var_os("YEBISU_P12_QA").is_some_and(|mode| mode == "modal")
+        && let Some(methods) = welcome["methods"].as_array_mut()
+    {
+        methods.push("pane.copy_search".into());
     }
     welcome["capabilities"] = serde_json::json!(["surface_interest", "presentation_effects_fence"]);
     let welcome = welcome.to_string();
@@ -774,31 +785,6 @@ pub(crate) fn connect_fault(fault: &'static str) -> crate::Result<Client> {
 const P12_HELD_REQUESTS: u32 = 2;
 fn p12_observing() -> bool {
     cfg!(all(target_os = "ios", target_abi = "sim")) && std::env::var_os("YEBISU_P12_QA").is_some()
-}
-/// The variant name of a client message for the P12 trace. The message is
-/// untrusted daemon data, so only serde's externally tagged variant name is
-/// kept, and only when it is a plain identifier.
-fn client_message_kind(message: &ClientMessage) -> String {
-    serde_json::to_value(message).map_or_else(|_| UNCLASSIFIED.to_owned(), message_kind)
-}
-const UNCLASSIFIED: &str = "unclassified";
-/// The variant name in a serialized message: a unit variant's string, or the
-/// one key of a data variant's object.
-fn message_kind(value: serde_json::Value) -> String {
-    let name = match value {
-        serde_json::Value::String(name) => Some(name),
-        serde_json::Value::Object(object) if object.len() == 1 => object.keys().next().cloned(),
-        _ => None,
-    };
-    name.filter(|name| {
-        let mut chars = name.chars();
-        name.len() <= 64
-            && chars
-                .next()
-                .is_some_and(|first| first.is_ascii_alphabetic())
-            && chars.all(|rest| rest.is_ascii_alphanumeric())
-    })
-    .unwrap_or_else(|| UNCLASSIFIED.to_owned())
 }
 fn record(
     message: &ClientMessage,

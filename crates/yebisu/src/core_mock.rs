@@ -1,4 +1,5 @@
 //! Private socketpair peer speaking the pinned core framing and hello protocol.
+pub(crate) mod agent_menu;
 pub(crate) mod doc;
 pub(crate) mod paste;
 #[cfg(test)]
@@ -299,6 +300,18 @@ impl Host {
                         continue;
                     }
                     let request: Value = serde_json::from_slice(&frame.payload)?;
+                    agent_menu::record(
+                        request["method"].as_str().unwrap_or_default(),
+                        &request["params"],
+                        (request["method"] == "terminal.attach").then(|| {
+                            let id = request["params"]["terminal"].as_str().unwrap_or("t1");
+                            namespace
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .iter()
+                                .any(|known| known == id)
+                        }),
+                    );
                     let mut channel = None;
                     let terminal = |id: &str| {
                         let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"screen":"","cols":80,"rows":24});
