@@ -260,6 +260,7 @@ final class P12QA: XCTestCase {
         app.launchEnvironment["YEBISU_TERMINAL_QA"] = "1"
         app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
         app.launchEnvironment["YEBISU_P12_QA"] = "modal"
+        app.launchEnvironment["YEBISU_SCROLL_QA"] = "1"  // frames list their pane, which Find's scope needs
         app.launchEnvironment["YEBISU_QA_AX"] = "1"
         XCUIDevice.shared.orientation = .portrait
         launchOnce()
