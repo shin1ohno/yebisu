@@ -374,7 +374,7 @@ fn scroll_metrics(
             .surface
             .as_ref()
             .and_then(|surface| surface.panes.first())
-            .and_then(|pane| pane.scroll.clone())
+            .and_then(|pane| pane.scroll)
             .unwrap_or_else(|| panic!("the pane published no scroll position"))
     })
 }
@@ -409,7 +409,7 @@ fn a_tab_return_asks_the_server_for_history_and_publishes_the_replayed_tail(
     let local = scroll_metrics(&view, cx);
     assert_eq!(
         local.max_offset_from_bottom,
-        12_000 - u64::from(local.viewport_rows),
+        12_000 - local.viewport_rows,
         "every printed line is local history"
     );
 
