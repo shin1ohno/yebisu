@@ -196,3 +196,52 @@ fn sidebar_draws_one_list_for_herdr1_and_herdr2(cx: &mut TestAppContext) {
         assert!(Arc::ptr_eq(&link, &this.board.hidden["pro-dev"].link.inbox));
     });
 }
+
+/// The summary line of a Herdr 2 space row draws no agent-kind icon, whatever
+/// program the lead terminal runs, and starts where the icon used to sit; the
+/// AGENTS row of the same terminal keeps its icon.
+#[gpui::test]
+fn herdr2_space_row_draws_no_agent_icon_for_any_program(tcx: &mut TestAppContext) {
+    use crate::shell::{
+        sidebar::{SPACE_ROW_HEIGHT, agent_icon::AgentIcon},
+        style::metric,
+    };
+    for (app, icon) in [
+        ("claude-code", AgentIcon::Claude),
+        ("codex", AgentIcon::Codex),
+        ("agy", AgentIcon::Antigravity),
+    ] {
+        let (view, cx) = frame(tcx);
+        let status = serde_json::from_value(serde_json::json!({
+            "app": app,
+            "state": "working",
+            "title": "agent t1",
+        }))
+        .unwrap_or_else(|e| panic!("wire status {app}: {e}"));
+        let statuses = vec![CoreStatus {
+            address: "t1".into(),
+            status: Some(status),
+        }];
+        show(&view, cx, Some(statuses));
+        let row = "sidebar-core-space-pro-dev-default";
+        let space = cx
+            .debug_bounds(row)
+            .unwrap_or_else(|| panic!("{app}: space row"));
+        for other in AgentIcon::ALL {
+            let selector: &'static str = format!("{row}-agent-icon-{}", other.label()).leak();
+            assert!(cx.debug_bounds(selector).is_none(), "{app}: {selector}");
+        }
+        let detail = cx
+            .debug_bounds("sidebar-core-space-pro-dev-default-detail")
+            .unwrap_or_else(|| panic!("{app}: summary line"));
+        assert_eq!(
+            detail.origin.x - space.origin.x,
+            px(metric::SPACE_INDENT + metric::DETAIL_INDENT),
+            "{app}: the text starts where the icon was"
+        );
+        assert_eq!(space.size.height, px(SPACE_ROW_HEIGHT), "{app}");
+        let agent: &'static str =
+            format!("sidebar-core-agent-pro-dev-t1-agent-icon-{}", icon.label()).leak();
+        assert!(cx.debug_bounds(agent).is_some(), "{app}: {agent}");
+    }
+}

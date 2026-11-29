@@ -370,6 +370,40 @@ pub(crate) const P12_RESET: &str = "qa.p12.reset";
     )
 )]
 pub(crate) const P12_FINISH: &str = "qa.p12.finish";
+/// The modal fixture panel's controls (`YEBISU_P12_QA=modal`): open and close
+/// Settings, open and close Find, each over the real OS menu.
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_SETTINGS: &str = "qa.p12.modal-settings";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_SETTINGS_AFTER: &str = "qa.p12.modal-settings-after";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_FIND: &str = "qa.p12.modal-find";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    allow(
+        dead_code,
+        reason = "the P12 fixture panel is built only in a Simulator build"
+    )
+)]
+pub(crate) const P12_MODAL_FIND_AFTER: &str = "qa.p12.modal-find-after";
 /// An empty strip at the foot of P12's fixture panel: no handler, and the
 /// panel stops the touch, so a tap there changes nothing in the app. P12
 /// taps it to close an open OS menu (it replaced a fixed window point).

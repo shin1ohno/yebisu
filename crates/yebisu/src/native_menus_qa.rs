@@ -25,6 +25,17 @@ const FIXTURES: [(&str, &str); 13] = [
     ("P12 Reset", "reset"),
     ("P12 Finish", "finish"),
 ];
+/// The modal fixture (`YEBISU_P12_QA=modal`, scripts/ios/p12-qa testModalMenus):
+/// the steps open and close the two modals over the OS menu. The step is also
+/// the case the menu pick that follows it is recorded under; Finish sends the
+/// one FIFO fence that proves no request or input was still in flight.
+const MODAL_FIXTURES: [(&str, &str); 5] = [
+    ("P12 Settings Open", "modal-settings"),
+    ("P12 Settings Closed", "modal-settings-after"),
+    ("P12 Find Open", "modal-find"),
+    ("P12 Find Closed", "modal-find-after"),
+    ("P12 Finish", "finish"),
+];
 /// The QA label of the panel's empty strip (`ids::P12_EMPTY`); it paints nothing.
 const EMPTY: &str = "P12 empty space";
 
@@ -46,6 +57,10 @@ fn fixture_mark(step: &str, label: &'static str) -> Option<AnyElement> {
         "capability" => crate::qa_ax::mark(ids::P12_CAPABILITY, label),
         "reset" => crate::qa_ax::mark(ids::P12_RESET, label),
         "finish" => crate::qa_ax::mark(ids::P12_FINISH, label),
+        "modal-settings" => crate::qa_ax::mark(ids::P12_MODAL_SETTINGS, label),
+        "modal-settings-after" => crate::qa_ax::mark(ids::P12_MODAL_SETTINGS_AFTER, label),
+        "modal-find" => crate::qa_ax::mark(ids::P12_MODAL_FIND, label),
+        "modal-find-after" => crate::qa_ax::mark(ids::P12_MODAL_FIND_AFTER, label),
         _ => None,
     }
 }
@@ -71,7 +86,21 @@ pub(crate) struct MenuQa {
 }
 impl Smoke {
     pub(crate) fn p12_qa_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        std::env::var_os("YEBISU_P12_QA")?;
+        self.p12_panel(cx, false)
+    }
+    /// The modal fixture's panel drawn above the Settings sheet; the panel
+    /// under the screen is not drawn while the sheet is open, so each control
+    /// exists once.
+    pub(crate) fn p12_modal_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.p12_panel(cx, true)
+    }
+    fn p12_panel(&self, cx: &mut Context<Self>, over_sheet: bool) -> Option<AnyElement> {
+        let mode = std::env::var_os("YEBISU_P12_QA")?;
+        let modal = mode == "modal";
+        if over_sheet != (modal && self.settings_modal) {
+            return None;
+        }
+        let fixtures: &[(&str, &str)] = if modal { &MODAL_FIXTURES } else { &FIXTURES };
         let pending = self.terminal.navigating.is_some();
         // qa.state `p12` (UI test redesign S5): what the panel shows ("P12
         // Pending" / "P12 Idle" from the same `pending`) and the setup steps
@@ -79,7 +108,8 @@ impl Smoke {
         // off the screen or the app's record file.
         crate::qa_ax::report("p12", || {
             serde_json::json!({"pending":pending,"case":self.p12_qa.case,
-                "mutated":self.p12_qa.mutated,"setup":self.p12_qa.setup_ends})
+                "mutated":self.p12_qa.mutated,"setup":self.p12_qa.setup_ends,
+                "settings":self.settings_modal,"find":self.find.is_some()})
         });
         Some(
             div()
@@ -99,7 +129,7 @@ impl Smoke {
                 .bg(rgb(0x3b4252))
                 .text_color(rgb(0xeceff4))
                 .child(if pending { "P12 Pending" } else { "P12 Idle" })
-                .children(FIXTURES.into_iter().map(|(label, case)| {
+                .children(fixtures.iter().copied().map(|(label, case)| {
                     div()
                         .id(label)
                         .p_1()
@@ -179,7 +209,11 @@ impl Smoke {
         }
         self.p12_qa.freeze = false;
         self.p12_qa.deadline = None;
-        self.terminal_focus.focus(window, cx);
+        // An open Settings sheet or Find bar owns the focus; the modal steps
+        // close them through their own paths, which return it.
+        if !self.input_modal() && self.find.is_none() {
+            self.terminal_focus.focus(window, cx);
+        }
     }
     fn p12_prepare(&mut self, case: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let before = [self.actions.board_hidden, self.actions.palette];
@@ -222,6 +256,11 @@ impl Smoke {
                 serde_json::json!({"kind":"p12-finish","enqueued":matches!(result,Some(Ok(_))),
                     "reason":match &result { None => "no_handle", Some(Err(_)) => "send_error", Some(Ok(_)) => "queued" }}),
             );
+        } else if matches!(
+            case,
+            "modal-settings" | "modal-settings-after" | "modal-find" | "modal-find-after"
+        ) {
+            self.p12_prepare_modal(case, window, cx);
         } else {
             self.p12_restore(window, cx);
             self.p12_qa.case = case;
@@ -256,6 +295,50 @@ impl Smoke {
             "state":self.p12_state(window)}));
         *self.p12_qa.setup_ends.entry(case).or_default() += 1;
         cx.notify();
+    }
+    /// The modal steps (`YEBISU_P12_QA=modal`): open or close Settings or Find
+    /// through the entry points a tap or the shortcut uses, then rebuild the OS
+    /// menu from the resulting focus. The step is the case the next menu pick is
+    /// recorded under; the record carries what the menu and the Settings
+    /// Keyboard page must both say about the catalog in this state.
+    fn p12_prepare_modal(
+        &mut self,
+        case: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match case {
+            "modal-settings" => self.begin_settings_modal(window, cx),
+            "modal-settings-after" => self.end_settings_modal(window, cx),
+            "modal-find" => self.open_find(window, cx),
+            _ => self.close_find(window, cx),
+        }
+        self.p12_qa.case = case;
+        self.p12_qa.mutated = false;
+        if self.p12_qa.pane_baseline.is_none() {
+            self.p12_qa.pane_baseline =
+                crate::board::snapshot(&self.terminal.live).and_then(|s| s.focused_pane_id.clone());
+        }
+        self.install_native_menus(window, cx);
+        self.p12_note_menu_step(window, "prepare");
+        let focused = self.terminal_focus.is_focused(window) && window.is_window_active();
+        let menu = crate::native_menus::catalog_rows(&self.terminal, &self.actions, focused);
+        self.observation.record(serde_json::json!({"kind":"p12-prepare","case":case,
+            "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,
+            "palette":self.actions.palette,"negative":false,"modal":true,
+            "find_gate":{"open":self.terminal.open,"core_mode":self.terminal.core_mode,
+                "core":self.terminal.core.is_some(),"suspended":self.terminal.reconnect.suspended,
+                "navigating":self.terminal.navigating.is_some(),
+                "capable":crate::find::adapter::capable(&self.terminal.live),
+                "scope":crate::find::adapter::scope(&self.terminal.live,
+                    &self.terminal.reconnect.target,self.terminal.link.generation).is_some()},
+            "connected":self.terminal.live.connected,"state":self.p12_state(window),
+            "catalog":crate::actions::catalog(&self.terminal).iter()
+                .map(|a|serde_json::json!({"name":a.info.name,"label":a.label,"enabled":a.available}))
+                .collect::<Vec<_>>(),
+            "menu":menu.iter()
+                .map(|a|serde_json::json!({"name":a.info.name,"label":a.label,"enabled":a.available}))
+                .collect::<Vec<_>>()}));
     }
     pub(crate) fn p12_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.p12_qa.deadline.is_some_and(|d| Instant::now() >= d) {
@@ -315,6 +398,7 @@ impl Smoke {
                 == Some(self.p12_qa.pane_baseline.as_deref().unwrap_or("w1:p1")),
             "split_capability":self.terminal.live.methods.iter().any(|m|m == "pane.split"),
             "sidebar":self.actions.board_hidden,"palette":self.actions.palette,
+            "settings_modal":self.settings_modal,"find":self.find.is_some(),
         })
     }
     pub(crate) fn p12_menu_begin(

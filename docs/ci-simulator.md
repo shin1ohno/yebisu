@@ -642,8 +642,8 @@ reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`),
   `YEBISU_AGENT_MENU_QA`, `core_mock/agent_menu.rs`) must hold exactly one known `terminal.attach` of
   t2, at least one of t1 (the launch's, so an empty record fails), no attach of an unknown
   terminal and no `terminal.run` or `terminal.kill`. Each test prints `AGENT MENU receipt {json}`
-  at its start and end; a missing or broken receipt, a broken record line, a second Open or a
-  missing screenshot attachment fails (`scripts/ios/test_agent_menu_check.py`).
+  at its start and end; a missing or broken receipt, a broken line in either record, a second
+  Open or a missing screenshot attachment fails (`scripts/ios/test_agent_menu_check.py`).
 - A secondary click the app never counted (`agent_menu_secondary` unchanged) is sent once more and
   logged as `QA-RESEND`; a click that reached the app but opened no menu fails at once.
 - Not shown here: a real trackpad's two-finger tap and two-finger click, and a hardware

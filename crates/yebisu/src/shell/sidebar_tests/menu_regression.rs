@@ -10,7 +10,7 @@ use gpui::{
     Entity, Modifiers, MouseButton, TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 
-fn space_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn space_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |this, _| {
         this.shell
             .sidebar
@@ -23,7 +23,7 @@ fn space_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String
     })
 }
 
-fn space_entries(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+pub(super) fn space_entries(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |this, _| {
         format!(
             "{:?}",
@@ -32,7 +32,7 @@ fn space_entries(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     })
 }
 
-fn close_space_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn close_space_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, cx| {
         this.shell.sidebar.long_press = None;
         cx.notify();

@@ -124,37 +124,48 @@ extension SmokeQA {
                    "time": Date().timeIntervalSince1970])
     }
 
-    /// The one screenshot text check the UI tests keep (owner decision: screenshot checks stay
-    /// where the text is the subject, ui-test-redesign-decision.json): the host settings block
-    /// must show the current host, never the old one, and the fail-closed texts. qa.state first
-    /// confirms the app has that host selected (before S6: sleep(2)).
+    /// The settings host block. The host line is proved by qa.state, not by reading pixels: the
+    /// page paints "Host: <host>" and reports that same text as `settings_host_line` while it
+    /// renders (p15_settings_view.rs), so the wait below fails when the page shows another host
+    /// (OCR read "qa-beta" as "ga-beta"). The three fail-closed texts under it are asserted from
+    /// the `settings_host_texts` receipt too; the screenshot is read by Vision only to record its
+    /// lines as evidence (owner decision 2026-11-29), and nothing asserts them.
     private func p15Host(_ qa: QAAx, _ host: String, stale: String, stage: String,
                          ui: inout [[String: Any]]) throws {
         // This proves rendered current-host/Unavailable projection only. There is
         // no settings read request whose stale response could be injected yet.
-        try qa.waitState("the Theme page shows host \(host)") {
+        let hostLine = "Host: " + host
+        let painted = try qa.waitState("the Theme page paints '\(hostLine)'") {
             $0.string("host") == host && $0.string("settings_page") == "appearance"
+                && $0.string("settings_host_line") == hostLine
+                && ($0.raw["settings_host_texts"] as? [String])?.isEmpty == false
         }
+        // The fail-closed texts are proved the same way: the page reports what it painted as
+        // `settings_host_texts`. The Simulator's Vision reads this screen unreliably on some
+        // hosts ("hile settings onlv, daemon-ettective state unveritied"), so the screenshot
+        // is read once and recorded as evidence beside the screenshot, not asserted.
+        let texts = painted.raw["settings_host_texts"] as? [String] ?? []
+        let lines = try ocrLines(host: host, stale: stale)
+        ui.append(["kind": "host-screen", "stage": stage, "host": host, "stale": stale,
+                   "host_line": painted.string("settings_host_line") ?? "",
+                   "host_texts": texts, "lines": lines, "time": Date().timeIntervalSince1970])
+        save("p15-" + stage)
+        XCTAssertEqual(painted.string("settings_host_line"), hostLine, "Current host must be painted")
+        XCTAssertNotEqual(painted.string("settings_host_line"), "Host: " + stale,
+                          "Old host must not occupy the settings view")
+        let paintedTexts = texts.joined(separator: "\n")
+        XCTAssertTrue(paintedTexts.contains("File path unavailable"), "No invented remote path: \(texts)")
+        XCTAssertTrue(paintedTexts.contains("Unavailable"), "Read authority is unavailable: \(texts)")
+        XCTAssertTrue(paintedTexts.contains("daemon-effective state unverified"), "Unverified note: \(texts)")
+    }
+
+    private func ocrLines(host: String, stale: String) throws -> [String] {
         let shot = XCUIScreen.main.screenshot()
         let image = try XCTUnwrap(shot.image.cgImage)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.customWords = [host, stale, "Unavailable", "File path unavailable"]
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        let text = lines.joined(separator: "\n")
-        ui.append(["kind": "host-screen", "stage": stage, "host": host,
-                   "stale": stale, "lines": lines, "time": Date().timeIntervalSince1970])
-        // What the OCR read, kept beside the screenshot so a bad reading can be told from a wrong screen.
-        let read = XCTAttachment(string: text)
-        read.name = "p15-ocr-" + stage
-        read.lifetime = .keepAlways
-        add(read)
-        save("p15-" + stage)
-        XCTAssertTrue(text.contains("Host: " + host), "Current host must be visible")
-        XCTAssertFalse(text.contains("Host: " + stale), "Old host must not occupy the settings view")
-        XCTAssertTrue(text.contains("File path unavailable"), "No invented remote path")
-        XCTAssertTrue(text.contains("Unavailable"), "Read authority is unavailable")
-        XCTAssertTrue(text.contains("daemon-effective state unverified"))
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 }

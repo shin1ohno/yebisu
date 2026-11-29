@@ -91,3 +91,24 @@ fn appearance_page_routes_to_real_theme_handler_and_current_host_status(cx: &mut
     }
     std::fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
 }
+
+/// The line the Simulator test reads back from qa.state (`settings_host_line`) is this text.
+#[test]
+fn host_line_names_exactly_the_selected_host() {
+    use crate::p15_settings_view::host_line;
+    assert_eq!(host_line("qa-beta"), "Host: qa-beta");
+    assert_eq!(host_line("qa-alpha"), "Host: qa-alpha");
+    assert_ne!(host_line("qa-beta"), host_line("qa-alpha"));
+    assert_eq!(host_line(""), "No selected host");
+}
+
+/// The fail-closed lines the Simulator test reads back (`settings_host_texts`) keep the words the
+/// oracle requires: the connected qa-alpha/qa-beta peers show an "Unavailable" message.
+#[test]
+fn fail_closed_lines_keep_the_required_words() {
+    use crate::p15_settings_view::{PATH_LINE, STATE_NOTE};
+    assert!(PATH_LINE.contains("File path unavailable"));
+    assert!(STATE_NOTE.contains("daemon-effective state unverified"));
+    let message = crate::host_settings::availability::Availability::CredentialUnavailable.message();
+    assert!(message.contains("Unavailable"), "{message}");
+}

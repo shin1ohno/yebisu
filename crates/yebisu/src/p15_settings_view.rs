@@ -110,6 +110,19 @@ impl Smoke {
 
     pub(crate) fn render_p15_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let (target, shown) = self.host_settings_status();
+        let host_line = host_line(&target);
+        // The line as painted, for the Simulator test (qa.state `settings_host_line`).
+        crate::qa_ax::report("settings_host_line", || host_line.clone().into());
+        // The texts under it, exactly as painted (qa.state `settings_host_texts`).
+        crate::qa_ax::report("settings_host_texts", || {
+            serde_json::json!(
+                std::iter::once(shown.path.as_str())
+                    .chain(std::iter::once(shown.status.as_str()))
+                    .chain(shown.detail.as_deref())
+                    .chain(std::iter::once(STATE_NOTE))
+                    .collect::<Vec<_>>()
+            )
+        });
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
             content = content.children(SUPPORTED.iter().copied().map(|palette| {
@@ -144,11 +157,7 @@ impl Smoke {
         }
         content
             .child("Host settings · read-only")
-            .child(if target.is_empty() {
-                "No selected host".to_owned()
-            } else {
-                format!("Host: {target}")
-            })
+            .child(host_line)
             .child(shown.path)
             .child(
                 div()
@@ -157,7 +166,7 @@ impl Smoke {
                     .child(shown.status),
             )
             .children(shown.detail)
-            .child("File settings only; daemon-effective state unverified")
+            .child(STATE_NOTE)
             .into_any_element()
     }
 }
@@ -192,6 +201,19 @@ fn settings_root() -> Option<std::path::PathBuf> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
+}
+
+/// The fail-closed lines under the host line.
+pub(crate) const PATH_LINE: &str = "File path unavailable";
+pub(crate) const STATE_NOTE: &str = "File settings only; daemon-effective state unverified";
+
+/// The settings page's host line for the selected host `target`.
+pub(crate) fn host_line(target: &str) -> String {
+    if target.is_empty() {
+        "No selected host".to_owned()
+    } else {
+        format!("Host: {target}")
+    }
 }
 
 /// The palette choice's QA accessibility mark (UI test redesign S6), labelled

@@ -105,14 +105,9 @@ pub(crate) fn catalog_rows(
     actions: &actions::Actions,
     focused: bool,
 ) -> Vec<actions::Action> {
-    actions::catalog(terminal)
+    actions::catalog_effective(terminal, actions, focused)
         .into_iter()
         .filter(in_os_menu)
-        .map(|mut row| {
-            row.available &=
-                focused && !(actions.terminal_priority && terminal.input.options.command_control);
-            row
-        })
         .collect()
 }
 

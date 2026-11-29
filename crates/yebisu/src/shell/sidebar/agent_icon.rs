@@ -1,5 +1,5 @@
-//! Agent-kind marks before agent names in the sidebar, its space rows and the
-//! rail. The table follows the fork's `AgentIcon::from_identity`
+//! Agent-kind marks before agent names in the sidebar's AGENTS rows and the
+//! rail; the HOSTS space rows draw none. The table follows the fork's `AgentIcon::from_identity`
 //! (herdr-gpui crates/sheprd-gpui/src/icons.rs:34), keyed on Herdr's canonical
 //! `agent_label` identity. The SVGs are copied unchanged into `assets/icons/`
 //! and embedded in the binary, as the notification sounds are; assets/icons/README.md
@@ -9,8 +9,8 @@ use gpui::{Div, div, prelude::*, px, rgb, svg};
 use sheprd_client::protocol::ClientShellAgent;
 
 /// Sizes and gaps from canvas v27 (Main.dc.html, Rail.dc.html, SidebarMixed.dc.html):
-/// AGENTS rows 14 pt, the space row's second line 13 pt, the rail 12 pt, with
-/// 5 pt before the name (4 pt in the rail).
+/// AGENTS rows 14 pt and the rail 12 pt, with 5 pt before the name (4 pt in
+/// the rail).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     pub(crate) size: f32,
@@ -18,7 +18,6 @@ pub(crate) struct Place {
 }
 
 pub(crate) const AGENTS: Place = Place { size: 14., gap: 5. };
-pub(crate) const SPACE: Place = Place { size: 13., gap: 5. };
 pub(crate) const RAIL: Place = Place { size: 12., gap: 4. };
 /// The canvas ink for every agent icon, #acb2bb (the secondary text color).
 pub(crate) const INK: u32 = color::MUTED;

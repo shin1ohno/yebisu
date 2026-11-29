@@ -21,7 +21,7 @@ pub(crate) fn display(
     selected_path: Option<&str>,
 ) -> Display {
     let path = selected_path.map_or_else(
-        || "File path unavailable".to_owned(),
+        || crate::p15_settings_view::PATH_LINE.to_owned(),
         |path| format!("File: {path}"),
     );
     let (text, detail) = text(connected, host, live_generation, status);

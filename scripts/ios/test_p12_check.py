@@ -301,7 +301,7 @@ class P12QASourceTests(unittest.TestCase):
         rust = (HERE.parents[1] / "crates/yebisu/src/native_menus_qa.rs").read_text()
         table = re.search(r"const FIXTURES: \[\(&str, &str\); 13\] = \[(.*?)\];", rust, re.S).group(1)
         rows = re.findall(r'\("P12 (\w+)", "(\w+)"\)', table)
-        self.assertEqual([step for _, step in rows], re.findall(r'\("(\w+)", "qa\.p12\.\w+"\)', SWIFT),
+        self.assertEqual([step for _, step in rows], re.findall(r'\("(\w+)", "qa\.p12\.\w+"\)', SWIFT.split("private static let modalControls")[0]),
                          "the panel order is the test's order")
         self.assertTrue(all(label.lower() == step for label, step in rows))
         for _, step in rows:
@@ -424,6 +424,28 @@ class P12QASourceTests(unittest.TestCase):
         self.assertLess(rust.index("if self.auto_zoom_would_discard_input() {"), guard)
         self.assertLess(guard, rust.index("let Some(request) = herdr1_zoom_request("))
         self.assertIn('if cfg!(all(target_os = "ios", target_abi = "sim"))', rust[guard - 120:guard])
+
+    def test_the_modal_test_ends_with_the_fifo_fence_before_the_app_stops(self):
+        """Review F2: testModalMenus presses Finish (the same fence step as the main pass, which waits until
+        the fence reached the peer in qa.state) before its final screenshot, so a request or input still in
+        flight reaches the peer file before p12-check.py stops the app."""
+        method = body(SWIFT, "func testModalMenus()")
+        self.assertLess(method.index("for (modal, open, after) in"), method.index('try fixture("finish")'))
+        self.assertLess(method.index('try fixture("finish")'), method.index('screenshot("p12-modal-finished")'))
+        self.assertIn('("finish", "qa.p12.finish")', SWIFT[SWIFT.index("modalControls"):])
+        rust = code((HERE.parents[1] / "crates/yebisu/src/native_menus_qa.rs").read_text())
+        self.assertIn('("P12 Find Closed", "modal-find-after"),\n    ("P12 Finish", "finish"),\n];', rust)
+
+    def test_the_final_verdict_counts_the_modal_pass_resends_and_retries(self):
+        """Review F5: modal_pass returns its resends, checks them against its logged retries and the
+        verdict's resends is the main and the modal pass together."""
+        source = code((HERE / "p12-check.py").read_text())
+        modal = source[source.index("def modal_pass("):source.index("def main(")]
+        self.assertIn('resends = resend_budget.record("p12-check-modal", tested.stdout)', modal)
+        self.assertIn('detail["retries"]', modal)
+        self.assertIn('"resends": len(resends)', modal)
+        self.assertIn("resends=len(resends) + modal_resends", source)
+        self.assertIn("modal_resends=modal_resends", source)
 
 
 if __name__ == "__main__":
