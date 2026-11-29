@@ -73,16 +73,12 @@ fn failure(error: &Error) -> &'static str {
             "The file is not valid settings TOML"
         }
         Error::PermissionDenied => "The file is not readable by this login",
-        Error::UnsafePath | Error::Symlink | Error::NotRegular => {
-            "The path is not a plain file reachable without links"
-        }
+        Error::UnsafePath => "The path is not a plain file reachable without links",
         Error::Timeout => "The read took longer than 20 seconds",
         Error::Cancelled => "The read was cancelled",
         Error::ChangedDuringRead => "The file changed while it was read",
         Error::Transport => "The connection to the host failed",
-        Error::ProtocolError | Error::UnknownReaderFailure => {
-            "The reader returned an unexpected result"
-        }
+        Error::Protocol | Error::UnknownReaderFailure => "The reader returned an unexpected result",
         other => Availability::of(other).message(),
     }
 }

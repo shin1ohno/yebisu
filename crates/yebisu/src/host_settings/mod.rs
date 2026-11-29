@@ -35,8 +35,6 @@ pub(crate) enum Error {
     InvalidField,
     PermissionDenied,
     Transport,
-    Symlink,
-    NotRegular,
     Timeout,
     Cancelled,
     Exhausted,
@@ -52,7 +50,7 @@ pub(crate) enum Error {
     UnsupportedReader,
     ChangedDuringRead,
     /// An exit or body combination the reader never produces.
-    ProtocolError,
+    Protocol,
     UnknownReaderFailure,
 }
 

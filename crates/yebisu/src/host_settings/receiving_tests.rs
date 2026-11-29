@@ -126,7 +126,7 @@ fn fixtures(rig: &Rig) -> Result<(), String> {
     write(rig, "over-cap.toml", &over)?;
     write(rig, "broken.toml", b"broken = [")?;
     write(rig, "denied.toml", b"x = 1")?;
-    fs::set_permissions(files.join("denied.toml"), fs::Permissions::from_mode(0))
+    fs::set_permissions(files.join("denied.toml"), fs::Permissions::from_mode(0o000))
         .map_err(|error| error.to_string())?;
     fs::create_dir(files.join("real-dir")).map_err(|error| error.to_string())?;
     write(

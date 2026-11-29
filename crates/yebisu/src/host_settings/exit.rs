@@ -20,7 +20,7 @@ pub(super) fn classify(exit: &TunnelExit) -> Exit {
         TunnelExit::Remote {
             exit_status: None,
             stderr_tail: _,
-        } => Exit::Failed(Error::ProtocolError),
+        } => Exit::Failed(Error::Protocol),
         TunnelExit::Ssh(Failure::Cancelled) => Exit::Failed(Error::Cancelled),
         TunnelExit::Ssh(_) => Exit::Failed(Error::Transport),
     }
@@ -37,7 +37,7 @@ fn by_status(status: u32) -> Exit {
         44 => Exit::Failed(Error::ChangedDuringRead),
         45 => Exit::Failed(Error::TooLarge),
         46 => Exit::Failed(Error::UnknownReaderFailure),
-        _ => Exit::Failed(Error::ProtocolError),
+        _ => Exit::Failed(Error::Protocol),
     }
 }
 
