@@ -15,7 +15,13 @@ Settings Keyboard page (`settings_pages::keyboard::shortcut_rows`, which shows
 the terminal it returns to, so with focus) both read it, so the page and the
 menu cannot disagree: `native_menus::tests::menu_rows_match_settings_keyboard_*`
 compares them over connection, priority and Command-as-Control, and two source
-mutations (`settings-availability`, `effective-mask`) must fail it. Local
+mutations (`settings-availability`, `effective-mask`) must fail it. The page
+follows the key path it displays: a Herdr prefix chord holds no ⌘ and
+`run_shortcut` never applies the priority mask to it (L57), so with the prefix
+style `actions::catalog_for_keys` masks by focus alone (`key_path_masked`),
+while the OS menu keeps `catalog_effective`. The mutations `prefix-bypass`,
+`help-row-mask` (the "Keyboard shortcuts" row's own mask), `menu-focus` and
+`keys-focus` (each focus condition alone) must fail their named tests. Local
 sidebar/palette commands work offline; remote commands additionally require
 connection, compatible version, no suspension or pending navigation, a snapshot
 target, and the method capability. RPC execution also revalidates the inbox
@@ -65,7 +71,12 @@ points a tap or the shortcut uses (it stays above the Settings sheet); only OS
 menu picks execute commands. With a modal open, Springboard lists Toggle Sidebar
 as a disabled button, the app's receiver is never called and the peer sees no
 request or input; after the modal closes the same pick runs once in the pane,
-link generation and input target it began in. This does not drive the sidebar's
+link generation and input target it began in. The pass ends with the Finish
+step's FIFO fence, which must reach the peer before the app is stopped, and
+`validate_modal_wire` rejects any request or terminal input across the whole
+pass except that one fence (a late delivery outside a pick window included); the
+modal pass's resends and retries are counted in the verdict (`modal_resends`,
+`resends`). This does not drive the sidebar's
 native search panel (a presented UIKit controller that XCTest cannot query).
 Independent review is a controller gate; this worker cannot create reviewers.
 
