@@ -88,3 +88,60 @@ fn terminal_priority_over_command_control_marks_every_command_unavailable() {
         }
     }
 }
+
+/// A Herdr prefix chord holds no ⌘: `run_shortcut` runs it under terminal
+/// priority with Command as Control (L57), so Settings must not call it
+/// unavailable, and the OS menu rows stay masked.
+#[test]
+fn herdr_prefix_chords_stay_available_under_priority_with_command_control() {
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    terminal.live.connected = true;
+    let mut actions = Actions::default();
+    actions.herdr_prefix = true;
+    for (priority, control) in [(false, false), (true, false), (false, true), (true, true)] {
+        actions.terminal_priority = priority;
+        terminal.input.options.command_control = control;
+        let unmasked = actions::catalog_for_keys(&terminal, &actions, true);
+        let rows = shortcut_rows(&terminal, &actions);
+        assert!(
+            rows.iter()
+                .any(|row| row.label == "Keyboard shortcuts" && row.available),
+            "help chord priority={priority} control={control}"
+        );
+        for row in &unmasked {
+            let page = rows
+                .iter()
+                .find(|page| page.label == row.label)
+                .unwrap_or_else(|| panic!("missing {}", row.label));
+            assert_eq!(page.available, catalog_availability(&terminal, row));
+        }
+        // The mask is the only thing under test, so something stays available.
+        assert!(
+            unmasked.iter().any(|row| row.available),
+            "priority={priority} control={control}"
+        );
+        // The OS menu has no chord to run: priority still masks every row.
+        let menu_masked = priority && control;
+        assert!(
+            actions::catalog_effective(&terminal, &actions, true)
+                .iter()
+                .all(|row| !menu_masked || !row.available)
+        );
+    }
+    // Focus is the one condition left for a chord; the page assumes it.
+    assert!(
+        actions::catalog_for_keys(&terminal, &actions, false)
+            .iter()
+            .all(|row| !row.available)
+    );
+}
+
+fn catalog_availability(terminal: &TerminalView, row: &actions::Action) -> bool {
+    actions::catalog(terminal)
+        .iter()
+        .find(|catalog| catalog.label == row.label)
+        .is_some_and(|catalog| catalog.available)
+}
