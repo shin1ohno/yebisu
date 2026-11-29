@@ -293,8 +293,12 @@ final class P12QA: XCTestCase {
                 (modal == "settings" ? state.isNull("sheet") : self.p12(state)?["find"] as? Bool == false)
                     && identity(state) == identity(scope)
             }
+            // Closing a modal hands the keyboard back to the terminal (what its owner sees); the keyboard
+            // covers the lower rows of the tall OS menu, Toggle Sidebar among them, so it is hidden with
+            // its own key before the pick.
             events.append(["kind": "modal-scope", "when": "after-" + modal, "identity": identity(closed),
-                           "time": Date().timeIntervalSince1970])
+                           "keyboard": closed.keyboard, "time": Date().timeIntervalSince1970])
+            try qa.hideKeyboard("P12 modal \(modal) closed")
             try choose("Toggle Sidebar", caseName: after, negative: false)
         }
         screenshot("p12-modal-finished")
