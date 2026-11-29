@@ -469,6 +469,14 @@ pub(crate) const HOSTS_EDIT_DELETE: &str = "qa.hosts.edit-delete";
 pub(crate) const HOSTS_DELETE_CONFIRM: &str = "qa.hosts.delete-confirm";
 pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
+/// An AGENTS row menu's Open and Pin/Unpin (SH1-347,
+/// shell/sidebar/agent_menu.rs), the Herdr 2 mock's agent row (t2 under
+/// YEBISU_CORE_QA) and the AGENTS heading, which the agent-menu QA presses
+/// to dismiss a menu.
+pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
+pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
+pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
+pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";

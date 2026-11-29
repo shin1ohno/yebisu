@@ -618,6 +618,37 @@ and `Documents/p4-peer.jsonl`, copied once the app was terminated.
 - CI matches these files in the `edit-menu` path filter but does not run the check (owner
   decision Q2); `just ios-search` runs it locally.
 
+### AGENTS row menu (`scripts/ios/agent-menu-check.py`)
+
+`scripts/ios/agent-menu-check.py` (SH1-347) builds the Simulator app, runs
+`SmokeQA/testAgentMenuHerdr1` (S1) and `SmokeQA/testAgentMenuHerdr2` (S2) from
+`SmokeQA+AgentMenu.swift`, terminates the app and only then reads its receipts. Run it through
+`just guarded python3 scripts/ios/agent-menu-check.py --out <dir> --label <head>`; it writes
+`summary.json`, the peer and core logs, the xcresult and the screenshots into `<dir>`.
+
+- S1 (Herdr 1 wire peer, the rename suite's launch): the focused pane's agent row
+  (`qa.sidebar.current-agent`) opens its menu by a long press and by `rightClick()`, listing
+  `open`, `pin`, `rename` (`qa.state.agent_menu.items`); Pin Agent and Unpin Agent
+  (`qa.sidebar.agent-pin`) switch the item, Rename… (`qa.sidebar.agent-rename`) opens the field over
+  the agent row (`qa.state.rename.anchor == "AgentRow"`), and Open (`qa.sidebar.agent-open`) closes
+  the menu with `agent_menu_open == 1`.
+- S2 (`YEBISU_CORE_QA=1`, `YEBISU_CORE_DOC_QA=two-spaces`, `YEBISU_AGENT_MENU_QA=1`): t2's agent row
+  (`qa.sidebar.core-agent`; only t2 reports a status, `core_mock.rs` `qa_status`) opens a menu with
+  `open` only by both inputs; Open moves `qa.state.pane` from t1 to t2. A press on
+  `qa.sidebar.agents-heading` dismisses a menu.
+- Receiving side: the wire peer's `Documents/p4-peer.jsonl` must hold exactly one `pane.focus`, for
+  S1's pane; the core's `Documents/agent-menu-core.jsonl` (written only by a Simulator build with
+  `YEBISU_AGENT_MENU_QA`, `core_mock/agent_menu.rs`) must hold exactly one known `terminal.attach` of
+  t2, at least one of t1 (the launch's, so an empty record fails), no attach of an unknown
+  terminal and no `terminal.run` or `terminal.kill`. Each test prints `AGENT MENU receipt {json}`
+  at its start and end; a missing or broken receipt, a broken record line, a second Open or a
+  missing screenshot attachment fails (`scripts/ios/test_agent_menu_check.py`).
+- A secondary click the app never counted (`agent_menu_secondary` unchanged) is sent once more and
+  logged as `QA-RESEND`; a click that reached the app but opened no menu fails at once.
+- Not shown here: a real trackpad's two-finger tap and two-finger click, and a hardware
+  keyboard's Control-click. The owner's device checks cover them. CI does not run this check; run
+  it before a PR that changes the AGENTS row's menu or its inputs.
+
 ### P12 receipts, retries and negative controls
 
 (2026-11-18: P12 reliability PR; jobs 134018333353, 134059155142 and 134160368350. Updated for
