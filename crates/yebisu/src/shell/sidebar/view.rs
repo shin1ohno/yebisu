@@ -547,6 +547,8 @@ impl Smoke {
         };
         let id = format!("{prefix}-{host}-{}", space.id);
         let detail_id = format!("{id}-detail");
+        let dot_id = format!("{id}-dot");
+        let tabs_id = format!("{id}-tabs");
         div()
             .id(gpui::ElementId::Name(id.clone().into()))
             .debug_selector(move || id.clone())
@@ -579,13 +581,18 @@ impl Smoke {
                     .items_center()
                     .gap(px(metric::INLINE_GAP))
                     .min_w_0()
-                    .child(Dot::filled(space.dot.dot_color()).draw())
+                    .child(
+                        Dot::filled(space.dot.dot_color())
+                            .draw()
+                            .debug_selector(move || dot_id),
+                    )
                     .child(self.space_name(row, cx))
                     .child(
                         div()
                             .flex_none()
                             .text_size(px(text::SMALL))
                             .text_color(rgb(color::MUTED))
+                            .debug_selector(move || tabs_id)
                             .child(space.tab_count()),
                     )
                     .children(tags),
@@ -596,11 +603,7 @@ impl Smoke {
                     .items_center()
                     .min_w_0()
                     .pl(px(metric::DETAIL_INDENT))
-                    .child(
-                        second_line(space.detail.clone())
-                            .debug_selector(move || detail_id)
-                            .flex_1(),
-                    ),
+                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id)),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.

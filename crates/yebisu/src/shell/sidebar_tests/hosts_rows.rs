@@ -3,13 +3,128 @@
 //! host row, space rows with dot, name, tab count and summary, and the space
 //! row's tap and menu.
 use super::{
-    agent_menu::{click, long_press, middle},
+    agent_menu::{click, control, long_press, menu, middle},
     menu_regression::{close_space_menu, space_entries, space_menu},
 };
-use crate::shell::{search::tests::terminal_at, sidebar::SPACE_ROW_HEIGHT, style::metric};
-use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, TestAppContext, TouchPhase, VisualTestContext, px,
+use crate::shell::{
+    search::tests::terminal_at,
+    sidebar::SPACE_ROW_HEIGHT,
+    style::{color, metric, text, weight},
 };
+use gpui::{
+    Bounds, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, TextRun, TouchPhase,
+    VisualTestContext, px, rgb,
+};
+
+/// What one space row of the Herdr 1 peer draws: its name, its tab count,
+/// its summary line and the colour of its status dot.
+struct Row {
+    id: &'static str,
+    name: &'static str,
+    tabs: &'static str,
+    detail: &'static str,
+    dot: u32,
+    bold: bool,
+}
+
+const ROWS: [Row; 2] = [
+    Row {
+        id: "w1",
+        name: "repo",
+        tabs: "1 tab",
+        detail: "shell · waiting · main",
+        dot: color::RED,
+        bold: true,
+    },
+    Row {
+        id: "w2",
+        name: "second",
+        tabs: "1 tab",
+        detail: "shell · waiting · main",
+        dot: color::RED,
+        bold: false,
+    },
+];
+
+/// The width `text` takes at `size`, shaped the way the row's text is.
+fn text_width(cx: &mut VisualTestContext, text: &str, size: f32, bold: bool) -> Pixels {
+    cx.update(|window, _| {
+        let mut font = window.text_style().font();
+        if bold {
+            font.weight = weight::BOLD;
+        }
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text.to_owned().into(), px(size), &[run], None)
+            .width
+    })
+}
+
+fn assert_width(cx: &mut VisualTestContext, selector: String, text: &str, size: f32, bold: bool) {
+    let drawn = cx
+        .debug_bounds(selector.clone().leak())
+        .unwrap_or_else(|| panic!("{selector} is not painted"));
+    let expected = text_width(cx, text, size, bold);
+    assert!(
+        (f32::from(drawn.size.width) - f32::from(expected)).abs() < 1.0,
+        "{selector}: {text:?} is {expected:?} wide, the element {:?}",
+        drawn.size.width
+    );
+}
+
+/// The row draws its status dot in `dot`, its name, its tab count and its
+/// summary line as text of the width the strings take.
+fn assert_row_content(cx: &mut VisualTestContext, row: &Row) {
+    let id = row.id;
+    let dot = bounds(cx, format!("sidebar-space-A-{id}-dot").leak());
+    assert_eq!(dot.size, gpui::size(px(metric::DOT), px(metric::DOT)));
+    let painted = cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let at = dot
+            .origin
+            .map(|value| window.pixel_snap(value).scale(scale));
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds.origin == at)
+            .map(|quad| quad.background)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        painted.contains(&rgb(row.dot).into()),
+        "{id}: the dot is not painted in {:#08x}: {painted:?}",
+        row.dot
+    );
+    assert_width(
+        cx,
+        format!("sidebar-space-name-A-{id}"),
+        row.name,
+        text::NAME,
+        row.bold,
+    );
+    assert_width(
+        cx,
+        format!("sidebar-space-A-{id}-tabs"),
+        row.tabs,
+        text::SMALL,
+        false,
+    );
+    assert_width(
+        cx,
+        format!("sidebar-space-A-{id}-detail"),
+        row.detail,
+        text::SECONDARY,
+        false,
+    );
+}
 
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
@@ -70,6 +185,10 @@ fn rows_keep_layout_and_gestures(cx: &mut TestAppContext, width: f32) {
         "sidebar-space-A-w2-detail",
     );
 
+    for row in &ROWS {
+        assert_row_content(cx, row);
+    }
+
     // The row's menu opens by a long press, a secondary click and a
     // Control-click, with the same items each time.
     let at = middle(cx, "sidebar-space-A-w2");
@@ -80,6 +199,15 @@ fn rows_keep_layout_and_gestures(cx: &mut TestAppContext, width: f32) {
     click(cx, at, MouseButton::Right, Modifiers::none());
     assert_eq!(space_menu(&view, cx).as_deref(), Some("w2"), "secondary");
     assert_eq!(space_entries(&view, cx), before, "secondary");
+    close_space_menu(&view, cx);
+    click(cx, at, MouseButton::Left, control());
+    assert_eq!(
+        space_menu(&view, cx).as_deref(),
+        Some("w2"),
+        "Control-click"
+    );
+    assert_eq!(space_entries(&view, cx), before, "Control-click");
+    assert!(menu(&view, cx).is_null(), "Control-click: no agent menu");
     close_space_menu(&view, cx);
     view.read_with(cx, |this, _| assert!(this.terminal.navigating.is_none()));
 
