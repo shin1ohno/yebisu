@@ -298,6 +298,79 @@ fn write_rename_create_and_second_exec_mutants_fail_the_same_oracle() -> Result<
     oracle(&rig.peer, &before, &expected)
 }
 
+/// The leaf open of the shipped reader; the write-open mutant flips only it.
+const LEAF_OPEN: &str = "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK";
+
+#[test]
+#[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
+fn a_write_open_and_attempts_that_change_nothing_fail_the_same_oracle() -> Result<(), String> {
+    if !enabled() {
+        return Err(GATE.into());
+    }
+    // First the shipped reader, as the app runs it: it passes the oracle and
+    // its trace holds the read-only leaf open. A reader edited on disk to
+    // open the leaf O_RDWR fails right here, on the oracle's own verdict.
+    let shipped = rig("trace-shipped", 16)?;
+    fixtures(&shipped)?;
+    let path = shipped.path("ok.toml");
+    let before = shipped.peer.snapshot()?;
+    let expected = vec![shipped.expected(&path)?];
+    assert_eq!(shipped.read(&path)?, parsed(Some(true)));
+    oracle(&shipped.peer, &before, &expected)?;
+    let opens = shipped
+        .peer
+        .records()
+        .iter()
+        .filter(|record| record["event"] == "audit" && record["name"] == "open")
+        .count();
+    assert!(opens > 0, "the trace recorded no open");
+    let reader = super::command::READER;
+    assert!(
+        reader.contains(LEAF_OPEN),
+        "the reader changed; update the mutant"
+    );
+    let mutants: [(&str, String, &str); 3] = [
+        (
+            "leaf opened O_RDWR",
+            reader.replace(LEAF_OPEN, "os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK"),
+            "write-capable open",
+        ),
+        (
+            "rename onto itself",
+            mutated(reader, "os.rename(path, path)"),
+            "forbidden operation",
+        ),
+        (
+            "signal 0 to the parent, a reload probe",
+            mutated(reader, "os.kill(os.getppid(), 0)"),
+            "forbidden operation",
+        ),
+    ];
+    for (index, (name, program, reason)) in mutants.into_iter().enumerate() {
+        let rig = rig(&format!("trace-{index}"), 15)?;
+        fixtures(&rig)?;
+        let path = rig.path("ok.toml");
+        let before = rig.peer.snapshot()?;
+        let expected = vec![hex(
+            &command_with(&program, &config_path(&path)?).map_err(debug)?
+        )];
+        // The mutant still returns the file and leaves every byte and inode
+        // as it was: only the receiver's trace of the attempt can fail it.
+        assert_eq!(
+            run_program(&rig, &program, &path).map_err(|error| format!("{name}: {error:?}"))?,
+            Some(b"[experimental]\npane_history = true\n".to_vec()),
+            "{name}"
+        );
+        assert_eq!(rig.peer.snapshot()?, before, "{name}: the tree changed");
+        let verdict = oracle(&rig.peer, &before, &expected);
+        assert!(
+            verdict.as_ref().is_err_and(|text| text.contains(reason)),
+            "{name}: the oracle said {verdict:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
 fn a_receiver_that_misbehaves_cannot_extend_the_bounds_or_leak_text() -> Result<(), String> {

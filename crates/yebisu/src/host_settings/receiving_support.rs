@@ -220,9 +220,28 @@ fn walk(path: &Path, relative: &Path, tree: &mut Tree) -> Result<(), String> {
     Ok(())
 }
 
+/// The audit events the unmutated reader raises (recorder.py); every other
+/// event is an attempt the reader must never make, whatever its outcome.
+const ALLOWED_AUDIT: [&str; 3] = ["compile", "exec", "import"];
+
+/// One audit record of a traced run: a read-only open or an allowed event.
+fn audited(record: &serde_json::Value) -> Result<(), String> {
+    match record["name"].as_str() {
+        Some("open") if record["write"] == false => Ok(()),
+        Some("open") => Err(format!(
+            "a write-capable open was attempted: flags={} mode={}",
+            record["flags"], record["mode"]
+        )),
+        Some(name) if ALLOWED_AUDIT.contains(&name) => Ok(()),
+        name => Err(format!("a forbidden operation was attempted: {name:?}")),
+    }
+}
+
 /// What the receiving side saw, judged against what was allowed: `expected`
-/// exec requests with exactly these command bytes, no stdin bytes, and an
-/// unchanged tree (no create, write, rename, chmod, delete, even of equal bytes).
+/// exec requests with exactly these command bytes, no stdin bytes, an
+/// unchanged tree (no create, write, rename, chmod, delete, even of equal
+/// bytes), every run traced, and in the trace only read-only opens and the
+/// reader's own events: open flags and attempts that changed nothing count.
 pub(crate) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<(), String> {
     let after = peer.snapshot()?;
     if &after != before {
@@ -241,9 +260,27 @@ pub(crate) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<
             expected.len()
         ));
     }
+    // Runs are serialized (one worker), so a run's audit records sit between
+    // its "run" and its "end".
+    let mut traced: Option<usize> = None;
     for record in peer.records() {
-        if record["event"] == "stdin_eof" && record["bytes"] != 0 {
-            return Err("the client sent stdin bytes".into());
+        match record["event"].as_str() {
+            Some("stdin_eof") if record["bytes"] != 0 => {
+                return Err("the client sent stdin bytes".into());
+            }
+            Some("run") if record["traced"] != true => {
+                return Err("a command ran outside the open-flag trace".into());
+            }
+            Some("run") => traced = Some(0),
+            Some("audit") => {
+                audited(&record)?;
+                traced = traced.map(|count| count + 1);
+            }
+            Some("end") if traced == Some(0) => {
+                return Err("a traced run recorded no audit events".into());
+            }
+            Some("end") => traced = None,
+            _ => {}
         }
     }
     Ok(())

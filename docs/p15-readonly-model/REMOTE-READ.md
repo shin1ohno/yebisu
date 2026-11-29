@@ -10,10 +10,10 @@ Herdr and herdr-core are unchanged.
 | Piece | File | Rule it holds |
 |---|---|---|
 | Dial that keeps a copy of the key and pins | `core/dial.rs` | Revisions are snapshotted before pins and key are read; the signer logs nothing; an exhausted owner falls back to the SDK's plain dial and reads nothing. |
-| Owner of authority, revisions, selection | `host_settings/authority.rs` | One lock, one coherent snapshot. Trust, key replacement and host deletion bump a revision and drop the copy. Counter overflow fails closed. `Debug` prints generations only. |
-| Reader exit table | `host_settings/exit.rs` | 0 present, 40 missing, 41-46 fixed errors, 126/127 UnsupportedReader, everything else ProtocolError. The stderr tail is never bound. |
+| Owner of authority, revisions, selection | `host_settings/authority.rs` | One lock, one coherent snapshot. Trust, key replacement and host deletion bump a revision and drop the copy. That change, a disconnect, a new bind and every selection change also set the cancel flag of the read in flight, which the service arms under the same lock right before dispatch. Counter overflow fails closed. `Debug` prints generations only. |
+| Reader exit table | `host_settings/exit.rs` | 0 present, 40 with an empty body missing (with bytes: ProtocolError), 41-46 fixed errors, 126/127 UnsupportedReader, everything else ProtocolError. The stderr tail is never bound. |
 | Bounded collector | `host_settings/collector.rs` | 64 KiB total, rejected before append; 50 ms slices; EOF is not success; total deadline includes queue time; the channel always ends with `stop` and the SDK's teardown receipt. |
-| Service | `host_settings/service.rs` | One worker, one pending slot, one result, no retry. Owner compared again before dispatch and before publish. An unproven teardown quarantines the process: no further exec. |
+| Service | `host_settings/service.rs` | One worker, one pending slot, one result, no retry. Owner compared again before dispatch and before publish. An unproven teardown quarantines the process: the queued request is dropped and the worker never dispatches while quarantined. |
 | Page text | `host_settings/display.rs` | Fixed strings; a reply for another host or generation is not shown. |
 | Owner-entered path | `hosts/settings_file.rs` | `yebisu-host-settings-files.json`: absolute plain path and the owner's approval of the one reader profile, per saved host. Nothing is discovered. |
 | Tunnel end | `tunnel_end.rs`, `core.rs` | A core link's tunnel ends with `Tunnel::stop` then `wait_teardown`; only `core_teardown_complete` / `core_teardown_unproven` are recorded. |
@@ -28,7 +28,11 @@ request" and sends nothing.
 SSH client against private, non-root `sshd` receivers started by
 `receiving_support.rs` with a software key (no Keychain, no real host). The
 receiver is `scripts/p15-receiving/recorder.py`, the `ForceCommand`: it records
-the accepted command bytes, stdin bytes, times and how the channel ended.
+the accepted command bytes, stdin bytes, times and how the channel ended. A
+command in the adapter's one shape runs as the same `/usr/bin/python3 -I -S -B`
+under a Python audit hook installed before the reader starts; the recorder
+appends every audit event, with the flags of each `open` and whether they could
+write.
 
 ```
 P15_RECEIVING=1 just guarded cargo test --package yebisu -- host_settings --include-ignored --test-threads=1
@@ -43,12 +47,16 @@ Observed per case: the exec count and exact command bytes, an unchanged tree of
 the peer's files and a sentinel directory outside them (bytes, inode, mode,
 mtime and ctime), the result the page would show. Mutants that write identical
 bytes, rename away and back, create a file outside the tree, or run a second
-exec make the same oracle fail; the unmutated reader passes it again.
+exec make the same oracle fail; the unmutated reader passes it again. The
+oracle also refuses an untraced run, a write-capable open (`O_WRONLY`, `O_RDWR`,
+`O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`) and every audit event outside the
+reader's own (`compile`, `exec`, `import`, read-only `open`). Mutants that open
+the leaf `O_RDWR`, rename the file onto itself or send signal 0 to the parent
+change no byte or inode and still fail it.
 
-Not observed on this Mac: the reader's `open(2)` flags (no `strace`/`dtruss`
-without root), a Linux peer, a real Herdr host. Open flags are argued from the
-reader source and from the no-follow and file-type negatives that fail when the
-flags are wrong. The SDK's receipt covers the local SSH work only; the remote
+Not observed on this Mac: a kernel syscall trace (no `strace`/`dtruss` without
+root; the audit hook sees the reader's Python calls, not the interpreter's own C
+calls), a Linux peer, a real Herdr host. The SDK's receipt covers the local SSH work only; the remote
 program's end is what the receiver records, and sshd does not stop a session's
 program when its channel closes, so a cancelled read's program ends when it next
 writes.

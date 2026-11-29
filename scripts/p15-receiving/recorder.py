@@ -7,12 +7,25 @@ bytes sshd accepted (hex), the stdin bytes that arrived, how the channel ended
 (exit, or the signal that cut it) and the times. It then runs the command with
 /bin/sh -c and no stdin, so the client's own program is what touches the files.
 
+A command in the adapter's one shape (`exec /usr/bin/python3 -I -S -B -c
+'<program>' '<argument>'`, literal words and single-quoted strings only, so sh
+would run exactly that argv) is run as that same interpreter and flags, with a
+Python audit hook installed before the program starts. Every audit event the
+program raises is appended as an "audit" record: for "open" the flags and
+whether they could write (O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_EXCL,
+or a w/a/x/+ mode). That is how the oracle sees open flags and write, create,
+rename, delete, chmod, exec and signal attempts that leave the files unchanged.
+It is an in-process trace of the program's Python calls, not a kernel syscall
+trace (that needs root here). Any other command is recorded as untraced and run
+with /bin/sh -c; the oracle refuses an untraced run.
+
 <peer>/mode.txt makes the receiver misbehave on purpose, for the deadline and
 EOF cases: slow:<seconds>, stderr-flood, stdout-flood, eof-first (stdout closes,
 the exit never comes), hang. Anything else runs the command at once.
 """
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -21,6 +34,30 @@ import time
 
 PEER = sys.argv[1]
 CHILD = None
+INTERPRETER = ["/usr/bin/python3", "-I", "-S", "-B", "-c"]
+WRITE_FLAGS = (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND |
+               os.O_EXCL)
+# Runs inside the traced interpreter. The hook only formats and os.write()s,
+# which raise no audit event of their own.
+TRACER = """
+import os, sys
+fd = int(sys.argv[1])
+program = sys.argv[2]
+def hook(name, args):
+    try:
+        flags = mode = ''
+        if name == 'open':
+            if len(args) > 2 and isinstance(args[2], int):
+                flags = str(args[2])
+            if len(args) > 1 and isinstance(args[1], str):
+                mode = args[1]
+        os.write(fd, ('%s\\t%s\\t%s\\n' % (name, flags, mode)).encode())
+    except Exception:
+        os.write(fd, b'hook-failure\\t\\t\\n')
+sys.addaudithook(hook)
+sys.argv = ['-c'] + sys.argv[3:]
+exec(compile(program, '<string>', 'exec'), {'__name__': '__main__'})
+"""
 
 
 def log(record):
@@ -87,7 +124,64 @@ elif mode == "eof-first":
 elif mode == "hang":
     time.sleep(60)
 
-CHILD = subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL)
-status = CHILD.wait()
+
+
+def quote(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def reader_argv(text):
+    """The program and argument of a command in the adapter's shape, or None."""
+    try:
+        words = shlex.split(text, posix=True)
+    except ValueError:
+        return None
+    if len(words) != 8 or words[:6] != ["exec"] + INTERPRETER:
+        return None
+    program, argument = words[6], words[7]
+    if "exec /usr/bin/python3 -I -S -B -c %s %s" % (quote(program),
+                                                    quote(argument)) != text:
+        return None
+    return program, argument
+
+
+def audit_record(line):
+    name, _, rest = line.partition("\t")
+    flags, _, mode = rest.partition("\t")
+    record = {"event": "audit", "name": name}
+    if name == "open":
+        number = int(flags) if flags.isdigit() else None
+        record["flags"] = number
+        record["mode"] = mode
+        record["write"] = (number is None and not mode) or bool(
+            (number or 0) & WRITE_FLAGS) or any(c in mode for c in "wax+")
+    return record
+
+
+def follow(read_end):
+    pending = b""
+    with os.fdopen(read_end, "rb") as stream:
+        for chunk in iter(lambda: stream.read1(4096), b""):
+            pending += chunk
+            *lines, pending = pending.split(b"\n")
+            for line in lines:
+                log(audit_record(line.decode(errors="replace")))
+
+
+argv = reader_argv(command)
+if argv is None:
+    log({"event": "run", "traced": False})
+    CHILD = subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL)
+    status = CHILD.wait()
+else:
+    read_end, write_end = os.pipe()
+    tracer = threading.Thread(target=follow, args=(read_end,))
+    tracer.start()
+    log({"event": "run", "traced": True})
+    CHILD = subprocess.Popen(INTERPRETER + [TRACER, str(write_end)] + list(argv),
+                             stdin=subprocess.DEVNULL, pass_fds=(write_end,))
+    os.close(write_end)
+    status = CHILD.wait()
+    tracer.join(5)
 log({"event": "end", "status": status})
 sys.exit(status)
