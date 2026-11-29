@@ -520,7 +520,7 @@ pub(crate) fn connect_offline_qa(host: &str) -> crate::Result<CoreBackend> {
         .map(|(backend, _)| backend)
 }
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-pub(crate) fn offline_qa_receipts() -> serde_json::Value {
+pub(crate) fn offline_qa_receipts() -> Value {
     let peers = offline_peers();
     let receipts = peers
         .iter()

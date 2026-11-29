@@ -361,7 +361,7 @@ impl Smoke {
             self.shell.sidebar.pins.borrow().index(id, boot)
         });
         let agents = filter::filter_lines(agents, query);
-        let rows = with_forwards(merge(&hosts, &self.setup), &self.forwards)
+        let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
             .into_iter()
             .filter(|row| match row {
                 ListRow::Host(_) => true,
