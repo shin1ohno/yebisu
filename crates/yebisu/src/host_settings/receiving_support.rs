@@ -196,6 +196,17 @@ impl Peer {
         Ok(peer)
     }
 
+    /// The receiving sshd's pid; it runs with `-D`, so it never forks away.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Waits for a daemon a test has killed and collects its exit status, so
+    /// no zombie is left and its pid has no process any more.
+    pub(crate) fn reap(&mut self) -> Result<(), String> {
+        self.child.wait().map(drop).map_err(text)
+    }
+
     pub(crate) fn files(&self) -> PathBuf {
         self.dir.join("files")
     }
@@ -253,13 +264,22 @@ impl Peer {
             };
             tree.insert(format!("{DAEMON}{name}"), state);
         }
+        // The process state from ps, not only that the pid exists: kill -0
+        // still succeeds on a killed, unreaped daemon (a zombie, state Z),
+        // and an exited, reaped one has no ps entry at all.
         let pid = self.child.id().to_string();
-        let alive = Command::new("/bin/kill")
-            .args(["-0", &pid])
+        let ps = Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid])
             .stderr(Stdio::null())
-            .status()
-            .map_err(text)?
-            .success();
+            .output()
+            .map_err(text)?;
+        let state = String::from_utf8_lossy(&ps.stdout);
+        let alive = ps.status.success()
+            && state
+                .trim()
+                .chars()
+                .next()
+                .is_some_and(|state| state != 'Z');
         tree.insert(
             format!("{DAEMON}process"),
             format!("pid={pid} alive={alive}"),
@@ -376,6 +396,11 @@ fn audited(record: &serde_json::Value) -> Result<(), String> {
 /// ends, with only read-only opens and the reader's own events in its trace.
 pub(crate) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<(), String> {
     let after = peer.snapshot()?;
+    // A daemon that has died is rejected even when it was dead before too.
+    match after.get(&format!("{DAEMON}process")) {
+        Some(process) if process.ends_with(" alive=true") => {}
+        process => return Err(format!("the receiving daemon is not running: {process:?}")),
+    }
     let changed: Vec<&String> = before
         .keys()
         .chain(after.keys())

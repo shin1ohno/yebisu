@@ -1,5 +1,5 @@
 //! The receiver oracle against missing evidence, concurrent channels and a
-//! reloaded daemon (review SH1-385 N1 and the rest of R4). Each case first
+//! reloaded or dead daemon (reviews SH1-385 N1 and R4, SH1-390 N2). Each case first
 //! shows the same oracle passing the complete record of a real read.
 use super::*;
 
@@ -199,4 +199,69 @@ fn two_signatures_in_flight_at_once_fail_the_oracle() -> Result<(), String> {
         "the oracle said {verdict:?}"
     );
     Ok(())
+}
+
+/// The `ps` state of `pid` (`Z` for a zombie), or None when no process has it.
+fn process_state(pid: u32) -> Result<Option<String>, String> {
+    let ps = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let state = String::from_utf8_lossy(&ps.stdout).trim().to_owned();
+    Ok((ps.status.success() && !state.is_empty()).then_some(state))
+}
+
+/// The oracle on a dead daemon, compared first with a snapshot taken after the
+/// death (so no before/after difference shows it), then with the live `before`.
+fn dead_daemon_fails(
+    rig: &Rig,
+    before: &Tree,
+    expected: &[String],
+    name: &str,
+) -> Result<(), String> {
+    let dead = rig.peer.snapshot()?;
+    for (against, snapshot) in [("a dead snapshot", &dead), ("the live snapshot", before)] {
+        let verdict = oracle(&rig.peer, snapshot, expected);
+        assert!(
+            verdict
+                .as_ref()
+                .is_err_and(|text| text.contains("the receiving daemon is not running")),
+            "{name}, against {against}: the oracle said {verdict:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
+fn a_receiving_daemon_that_exited_or_is_a_zombie_fails_the_oracle() -> Result<(), String> {
+    if !enabled() {
+        return Err(GATE.into());
+    }
+    let (mut rig, before, expected) = read_once("daemon-dead", 46)?;
+    let pid = rig.peer.pid();
+    let killed = Command::new("/bin/kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .map_err(|e| e.to_string())?;
+    assert!(killed.success(), "SIGKILL to the receiving sshd failed");
+    // Unreaped, the killed daemon stays a zombie, and kill -0 still succeeds.
+    let until = Instant::now() + Duration::from_secs(10);
+    while !process_state(pid)?.is_some_and(|state| state.starts_with('Z')) {
+        assert!(
+            Instant::now() < until,
+            "the killed sshd never became a zombie"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let present = Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .map_err(|e| e.to_string())?;
+    assert!(present.success(), "kill -0 no longer finds the zombie");
+    dead_daemon_fails(&rig, &before, &expected, "a zombie daemon")?;
+    // Reaped, the daemon has exited and its pid has no process at all.
+    rig.peer.reap()?;
+    assert_eq!(process_state(pid)?, None);
+    dead_daemon_fails(&rig, &before, &expected, "an exited daemon")
 }

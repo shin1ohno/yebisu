@@ -58,12 +58,13 @@ or missing its run, fails.
 
 The oracle also reads the receiving `sshd`'s own VERBOSE log and files: one
 accepted key and one session per exec, never two sessions open at once and none
-open at the end, the same process with no reload (`Received SIGHUP`), and
+open at the end, the same process still running by its `ps` state (a zombie or
+an exited daemon fails), with no reload (`Received SIGHUP`), and
 unchanged `sshd_config`, host key, `authorized_keys` and pid file. Signing is
 not visible to the receiver, so the client's key counts its own signatures: at
 most one in flight and as many as the daemon accepted. Two overlapping channels,
-two overlapping signatures and a reader that sends SIGHUP to the daemon each
-fail it.
+two overlapping signatures, a reader that sends SIGHUP to the daemon and a
+daemon killed after the read each fail it.
 
 Not observed on this Mac: a kernel syscall trace (no `strace`/`dtruss` without
 root; the audit hook sees the reader's Python calls, not the interpreter's own C
