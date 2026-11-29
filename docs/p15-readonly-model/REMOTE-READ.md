@@ -34,6 +34,11 @@ the accepted command bytes, stdin bytes, times and how the channel ended.
 P15_RECEIVING=1 just guarded cargo test --package yebisu -- host_settings --include-ignored --test-threads=1
 ```
 
+`p15_settings_view::receiving_tests` is the same against the page: it opens
+Settings and the Appearance page by clicks, with a retained key for peer A, and
+reads A's file; then the owner connects to peer B, and the page never shows A's
+value for B and ends showing B's own.
+
 Observed per case: the exec count and exact command bytes, an unchanged tree of
 the peer's files and a sentinel directory outside them (bytes, inode, mode,
 mtime and ctime), the result the page would show. Mutants that write identical

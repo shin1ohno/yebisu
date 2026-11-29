@@ -19,11 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const HOST: &str = "tester@127.0.0.1:2222";
-pub(super) const PATH: &str = "/home/tester/.config/herdr/config.toml";
-pub(super) const TOML: &[u8] = b"[experimental]\npane_history = true\n";
+pub(crate) const HOST: &str = "tester@127.0.0.1:2222";
+pub(crate) const PATH: &str = "/home/tester/.config/herdr/config.toml";
+pub(crate) const TOML: &[u8] = b"[experimental]\npane_history = true\n";
 
-pub(super) fn software_key(seed: u8) -> ClientKey {
+pub(crate) fn software_key(seed: u8) -> ClientKey {
     let signing = SigningKey::from_slice(&[seed; 32]).unwrap_or_else(|e| panic!("{e}"));
     let public = signing
         .verifying_key()
@@ -37,11 +37,11 @@ pub(super) fn software_key(seed: u8) -> ClientKey {
     .unwrap_or_else(|e| panic!("{e}"))
 }
 
-pub(super) fn target() -> Target {
+pub(crate) fn target() -> Target {
     Target::parse(HOST).unwrap_or_else(|e| panic!("{e}"))
 }
 
-pub(super) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
+pub(crate) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
     Retained {
         host: host.to_owned(),
         target: target(),
@@ -52,11 +52,11 @@ pub(super) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
     }
 }
 
-pub(super) fn leaked_owner() -> &'static Owner {
+pub(crate) fn leaked_owner() -> &'static Owner {
     Box::leak(Box::new(Owner::default()))
 }
 
-pub(super) fn selection(host: &str, path: Option<&str>, approved: bool) -> Selection {
+pub(crate) fn selection(host: &str, path: Option<&str>, approved: bool) -> Selection {
     Selection {
         host: host.to_owned(),
         path: path.map(str::to_owned),
@@ -65,7 +65,7 @@ pub(super) fn selection(host: &str, path: Option<&str>, approved: bool) -> Selec
 }
 
 /// An owner holding a bound authority of generation 5 and a selected file.
-pub(super) fn ready_owner() -> &'static Owner {
+pub(crate) fn ready_owner() -> &'static Owner {
     let owner = leaked_owner();
     owner.retain(retained(HOST, 0, 0));
     assert!(owner.bind(HOST, 5));
@@ -76,7 +76,7 @@ pub(super) fn ready_owner() -> &'static Owner {
 }
 
 #[derive(Clone)]
-pub(super) enum Event {
+pub(crate) enum Event {
     Data(Vec<u8>),
     Idle,
     Eof,
@@ -86,13 +86,13 @@ pub(super) enum Event {
 /// Blocks `end()` until released, so a test can change the owner between the
 /// end of one read and the dispatch of the next.
 #[derive(Default)]
-pub(super) struct Gate {
+pub(crate) struct Gate {
     open: Mutex<bool>,
     changed: Condvar,
 }
 
 impl Gate {
-    pub(super) fn release(&self) {
+    pub(crate) fn release(&self) {
         *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.changed.notify_all();
     }
@@ -107,21 +107,21 @@ impl Gate {
     }
 }
 
-pub(super) struct FakeChannel {
-    pub(super) events: VecDeque<Event>,
+pub(crate) struct FakeChannel {
+    pub(crate) events: VecDeque<Event>,
     /// After the events: `Idle` forever when true, else `Eof`.
-    pub(super) idle_forever: bool,
-    pub(super) exit: Option<TunnelExit>,
-    pub(super) end_complete: bool,
-    pub(super) end_gate: Option<Arc<Gate>>,
-    pub(super) reading: Arc<AtomicBool>,
-    pub(super) wants: Arc<Mutex<Vec<usize>>>,
-    pub(super) input_closed: Arc<AtomicBool>,
-    pub(super) ended: Arc<AtomicUsize>,
+    pub(crate) idle_forever: bool,
+    pub(crate) exit: Option<TunnelExit>,
+    pub(crate) end_complete: bool,
+    pub(crate) end_gate: Option<Arc<Gate>>,
+    pub(crate) reading: Arc<AtomicBool>,
+    pub(crate) wants: Arc<Mutex<Vec<usize>>>,
+    pub(crate) input_closed: Arc<AtomicBool>,
+    pub(crate) ended: Arc<AtomicUsize>,
 }
 
 impl FakeChannel {
-    pub(super) fn exits(status: Option<u32>, body: &[u8]) -> Self {
+    pub(crate) fn exits(status: Option<u32>, body: &[u8]) -> Self {
         let mut events = VecDeque::new();
         for chunk in body.chunks(4096) {
             events.push_back(Event::Data(chunk.to_vec()));
@@ -142,7 +142,7 @@ impl FakeChannel {
             ended: Arc::default(),
         }
     }
-    pub(super) fn stalled() -> Self {
+    pub(crate) fn stalled() -> Self {
         let mut channel = Self::exits(Some(0), b"");
         channel.events.clear();
         channel.idle_forever = true;
@@ -197,14 +197,14 @@ impl Channel for FakeChannel {
 }
 
 #[derive(Default)]
-pub(super) struct FakeConnector {
-    pub(super) queue: Mutex<VecDeque<FakeChannel>>,
-    pub(super) opens: Arc<AtomicUsize>,
-    pub(super) commands: Arc<Mutex<Vec<String>>>,
+pub(crate) struct FakeConnector {
+    pub(crate) queue: Mutex<VecDeque<FakeChannel>>,
+    pub(crate) opens: Arc<AtomicUsize>,
+    pub(crate) commands: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeConnector {
-    pub(super) fn with(channels: Vec<FakeChannel>) -> Arc<Self> {
+    pub(crate) fn with(channels: Vec<FakeChannel>) -> Arc<Self> {
         let connector = Self::default();
         *connector
             .queue
@@ -212,7 +212,7 @@ impl FakeConnector {
             .unwrap_or_else(PoisonError::into_inner) = channels.into();
         Arc::new(connector)
     }
-    pub(super) fn opens(&self) -> usize {
+    pub(crate) fn opens(&self) -> usize {
         self.opens.load(Ordering::Acquire)
     }
 }
@@ -233,12 +233,12 @@ impl Connector for FakeConnector {
     }
 }
 
-pub(super) fn service(owner: &'static Owner, connector: &Arc<FakeConnector>) -> Service {
+pub(crate) fn service(owner: &'static Owner, connector: &Arc<FakeConnector>) -> Service {
     Service::new(owner, connector.clone())
 }
 
 /// Polls `service` until `done` holds; fails after five seconds.
-pub(super) fn wait(service: &Service, done: impl Fn(&Status) -> bool) -> Status {
+pub(crate) fn wait(service: &Service, done: impl Fn(&Status) -> bool) -> Status {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
         let status = service.status(Instant::now());
@@ -250,7 +250,7 @@ pub(super) fn wait(service: &Service, done: impl Fn(&Status) -> bool) -> Status 
     }
 }
 
-pub(super) fn wait_for(condition: impl Fn() -> bool) {
+pub(crate) fn wait_for(condition: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(5);
     while !condition() {
         assert!(Instant::now() < until, "timed out");

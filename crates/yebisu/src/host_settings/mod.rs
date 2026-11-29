@@ -10,12 +10,12 @@ pub(crate) mod display;
 mod exit;
 mod parser;
 #[cfg(test)]
-mod receiving_support;
+pub(crate) mod receiving_support;
 #[cfg(test)]
 mod receiving_tests;
 pub(crate) mod service;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 

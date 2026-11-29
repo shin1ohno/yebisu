@@ -18,7 +18,7 @@ use std::{
 const SSHD: &str = "/usr/sbin/sshd";
 const KEYGEN: &str = "/usr/bin/ssh-keygen";
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     std::env::var_os("P15_RECEIVING").is_some()
 }
 
@@ -26,12 +26,12 @@ fn text<E: std::fmt::Display>(error: E) -> String {
     error.to_string()
 }
 
-pub(super) struct Peer {
-    pub(super) dir: PathBuf,
+pub(crate) struct Peer {
+    pub(crate) dir: PathBuf,
     child: Child,
-    pub(super) host: String,
-    pub(super) target: Target,
-    pub(super) pins: Pins,
+    pub(crate) host: String,
+    pub(crate) target: Target,
+    pub(crate) pins: Pins,
 }
 
 impl Drop for Peer {
@@ -42,7 +42,7 @@ impl Drop for Peer {
 }
 
 impl Peer {
-    pub(super) fn start(name: &str, key: &ClientKey) -> Result<Self, String> {
+    pub(crate) fn start(name: &str, key: &ClientKey) -> Result<Self, String> {
         let dir = std::env::temp_dir().join(format!("p15-receiving-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for sub in ["files", "outside"] {
@@ -131,16 +131,16 @@ impl Peer {
         Ok(peer)
     }
 
-    pub(super) fn files(&self) -> PathBuf {
+    pub(crate) fn files(&self) -> PathBuf {
         self.dir.join("files")
     }
 
-    pub(super) fn set_mode(&self, mode: &str) -> Result<(), String> {
+    pub(crate) fn set_mode(&self, mode: &str) -> Result<(), String> {
         fs::write(self.dir.join("mode.txt"), mode).map_err(text)
     }
 
     /// Every record the receiver wrote, in order.
-    pub(super) fn records(&self) -> Vec<serde_json::Value> {
+    pub(crate) fn records(&self) -> Vec<serde_json::Value> {
         fs::read_to_string(self.dir.join("exec.jsonl"))
             .unwrap_or_default()
             .lines()
@@ -148,7 +148,7 @@ impl Peer {
             .collect()
     }
 
-    pub(super) fn execs(&self) -> Vec<String> {
+    pub(crate) fn execs(&self) -> Vec<String> {
         self.records()
             .iter()
             .filter(|record| record["event"] == "exec")
@@ -156,14 +156,14 @@ impl Peer {
             .collect()
     }
 
-    pub(super) fn count(&self, event: &str) -> usize {
+    pub(crate) fn count(&self, event: &str) -> usize {
         self.records()
             .iter()
             .filter(|record| record["event"] == event)
             .count()
     }
 
-    pub(super) fn snapshot(&self) -> Result<Tree, String> {
+    pub(crate) fn snapshot(&self) -> Result<Tree, String> {
         let mut tree = Tree::new();
         for sub in ["files", "outside"] {
             walk(&self.dir.join(sub), Path::new(sub), &mut tree)?;
@@ -172,7 +172,7 @@ impl Peer {
     }
 }
 
-pub(super) type Tree = BTreeMap<String, String>;
+pub(crate) type Tree = BTreeMap<String, String>;
 
 /// Bytes, inode, times and mode of every entry, never following a link.
 fn walk(path: &Path, relative: &Path, tree: &mut Tree) -> Result<(), String> {
@@ -223,7 +223,7 @@ fn walk(path: &Path, relative: &Path, tree: &mut Tree) -> Result<(), String> {
 /// What the receiving side saw, judged against what was allowed: `expected`
 /// exec requests with exactly these command bytes, no stdin bytes, and an
 /// unchanged tree (no create, write, rename, chmod, delete, even of equal bytes).
-pub(super) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<(), String> {
+pub(crate) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<(), String> {
     let after = peer.snapshot()?;
     if &after != before {
         let changed: Vec<&String> = before
@@ -249,6 +249,6 @@ pub(super) fn oracle(peer: &Peer, before: &Tree, expected: &[String]) -> Result<
     Ok(())
 }
 
-pub(super) fn hex(command: &str) -> String {
+pub(crate) fn hex(command: &str) -> String {
     command.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
