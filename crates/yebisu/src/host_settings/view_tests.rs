@@ -63,16 +63,27 @@ fn appearance_page_routes_to_real_theme_handler_and_current_host_status(cx: &mut
         ("fixture-b", true),
         ("fixture-b", false),
     ] {
+        // Selecting a host reads for it as opening the page does.
         view.update(cx, |this, cx| {
             this.terminal.reconnect.target = target.into();
             this.terminal.live.connected = connected;
+            this.begin_host_settings_read(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            let (shown, display) = this.host_settings_status();
+            assert_eq!(shown, target);
+            // No connection of this process retained a key: the host page says so.
             assert_eq!(
-                this.host_settings_status(),
-                (
-                    target.to_owned(),
-                    crate::host_settings_availability::current(connected)
-                )
+                display.status,
+                if connected {
+                    crate::host_settings::availability::Availability::CredentialUnavailable
+                } else {
+                    crate::host_settings::availability::Availability::Disconnected
+                }
+                .message()
             );
+            assert_eq!(display.path, "File path unavailable");
             cx.notify();
         });
         cx.run_until_parked();

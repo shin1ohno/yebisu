@@ -1,6 +1,7 @@
 //! Container-local endpoint persistence; host fingerprints are always read from pins.
 mod delete;
 mod display;
+mod settings_file;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;

@@ -187,8 +187,7 @@ mod edit_menu_qa_scenes;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa_sh1_152;
 #[cfg(any(target_os = "ios", test))]
-#[path = "host_settings/availability.rs"]
-mod host_settings_availability;
+mod host_settings;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native_menus_qa;
 #[cfg(any(target_os = "ios", test))]
@@ -197,6 +196,8 @@ mod p15_settings_view;
 mod qa_ax;
 #[cfg(any(target_os = "ios", test))]
 mod theme_picker;
+#[cfg(any(target_os = "ios", test))]
+mod tunnel_end;
 
 #[cfg(test)]
 mod discard_recovery_tests;

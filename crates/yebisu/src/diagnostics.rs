@@ -62,6 +62,9 @@ const CODES: &[&str] = &[
     "herdr2_launch_default_none",
     "herdr2_launch_default_failed",
     "herdr2_launch_default_tap",
+    // How a Herdr 2 link's tunnel ended locally (the SDK's teardown receipt).
+    "core_teardown_complete",
+    "core_teardown_unproven",
     "panic",
 ];
 /// `herdr_uikit::DIAGNOSTIC_CODES`, repeated here because the host build of

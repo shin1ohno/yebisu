@@ -380,7 +380,13 @@ impl TerminalView {
             target,
             generation,
             self.link.inbox.clone(),
-            move || connect(&host, &name),
+            move || {
+                let backend = connect(&host, &name)?;
+                // The dial left a copy of its key and pins; this connection's
+                // generation is the only one it may be read under.
+                crate::host_settings::authority::owner().bind(&host, generation);
+                Ok(backend)
+            },
             root,
             column,
             discovery,
