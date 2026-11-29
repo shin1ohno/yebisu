@@ -63,6 +63,7 @@ fn open_session(
                     name: name.into(),
                     focus: None,
                     expected_core_id: None,
+                    initial_doc_selection: None,
                 },
                 generation,
                 this.terminal.link.inbox.clone(),

@@ -182,6 +182,7 @@ fn a_stop_error_survives_a_screen_refresh_until_the_user_acts() {
             name: "s2".into(),
             focus: None,
             expected_core_id: None,
+            initial_doc_selection: None,
         },
         1,
         inbox.clone(),

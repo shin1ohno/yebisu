@@ -177,3 +177,16 @@ The opt-in real-core test checks the end reasons and the removals:
   appends it to `spaces`.
 - Whether the official app shows a terminal without labels that the tree names.
   This matters for the migration of the iPad's saved tabs.
+
+## Disconnected document spaces
+
+A disconnected Herdr 2 host keeps the last fully received document spaces in
+its sidebar, in document order with their last known names and tab counts. The
+rows say `Not connected`; they do not report cached agents as active. A local
+`default` row is shown only while the cached document has local-only tabs.
+
+Tapping a retained document row reconnects to that host and reads its document
+again before attaching a terminal. If the document is unavailable, unreadable,
+or no longer contains that space (or the local tabs no longer exist), the tap
+fails without opening a different space. Use Reconnect to refresh the catalog;
+a later successful read replaces the last-known rows, including removed spaces.

@@ -50,6 +50,20 @@ struct State {
     held: bool,
     /// `doc.set`s waiting now.
     waiting: usize,
+    #[cfg(test)]
+    doc_get_held: bool,
+    #[cfg(test)]
+    doc_get_claimed: bool,
+    #[cfg(test)]
+    doc_get_deadline: Option<std::time::Instant>,
+    #[cfg(test)]
+    doc_get_waiting: usize,
+    #[cfg(test)]
+    doc_get_released: usize,
+    #[cfg(test)]
+    methods: Vec<String>,
+    #[cfg(test)]
+    attachments: Vec<String>,
     /// How `terminal.get` answers for an address, in place of the default.
     get_answers: BTreeMap<String, Get>,
     /// Every `terminal.get` received: its address.
@@ -114,6 +128,16 @@ impl Store {
     /// The answer to a document method, or `None` for any other method.
     /// `Err` is the JSON-RPC error object.
     pub(crate) fn call(&self, method: &str, params: &Value) -> Option<Result<Value, Value>> {
+        #[cfg(test)]
+        {
+            let mut state = self.lock();
+            state.methods.push(method.to_owned());
+            if method == "terminal.attach" {
+                state
+                    .attachments
+                    .push(params["terminal"].as_str().unwrap_or_default().to_owned());
+            }
+        }
         let name = params["name"].as_str().unwrap_or_default().to_owned();
         match method {
             "doc.get" => {
@@ -143,6 +167,11 @@ impl Store {
             }
             _ => None,
         }
+    }
+
+    #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+    pub(crate) fn set_qa_doc(&self, value: Value) {
+        self.write(APP, value, false);
     }
 
     /// The terminals `herdr-app` names, in the document's order.
@@ -314,6 +343,77 @@ impl Store {
 /// Test hooks: other apps, lost events, and what the mock received.
 #[cfg(test)]
 impl Store {
+    pub(crate) fn defer_doc_get(&self) -> bool {
+        let mut state = self.lock();
+        if !state.doc_get_held || state.doc_get_claimed {
+            return false;
+        }
+        state.doc_get_claimed = true;
+        state.doc_get_waiting += 1;
+        state.doc_get_deadline = Some(std::time::Instant::now() + Duration::from_secs(15));
+        state.methods.push("doc.get".into());
+        self.0.1.notify_all();
+        true
+    }
+
+    pub(crate) fn deferred_doc_get_ready(&self) -> bool {
+        let state = self.lock();
+        let timed_out = state
+            .doc_get_deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline);
+        if state.doc_get_held && !timed_out {
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn finish_deferred_doc_get(&self) {
+        let mut state = self.lock();
+        state.doc_get_waiting = state.doc_get_waiting.saturating_sub(1);
+        state.doc_get_deadline = None;
+        self.0.1.notify_all();
+    }
+
+    pub(crate) fn wait_for_doc_get_release(&self) -> bool {
+        let state = self.lock();
+        let (state, _) = self
+            .0
+            .1
+            .wait_timeout_while(state, HOLD_LIMIT, |state| state.doc_get_released == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.doc_get_released > 0
+    }
+
+    pub(crate) fn attachments(&self) -> Vec<String> {
+        self.lock().attachments.clone()
+    }
+
+    pub(crate) fn methods(&self) -> Vec<String> {
+        self.lock().methods.clone()
+    }
+
+    pub(crate) fn hold_doc_get(&self) {
+        let mut state = self.lock();
+        state.doc_get_held = true;
+        state.doc_get_claimed = false;
+        state.doc_get_released = 0;
+    }
+    pub(crate) fn release_doc_get(&self) {
+        let mut state = self.lock();
+        state.doc_get_held = false;
+        state.doc_get_released += 1;
+        self.0.1.notify_all();
+    }
+    pub(crate) fn wait_for_doc_get(&self) -> bool {
+        let state = self.lock();
+        let (state, _) = self
+            .0
+            .1
+            .wait_timeout_while(state, HOLD_LIMIT, |state| state.doc_get_waiting == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.doc_get_waiting != 0
+    }
+
     /// Another app writes `herdr-app`, with its event.
     pub(crate) fn set_external(&self, value: Value) -> u64 {
         self.write(APP, value, true)
@@ -412,6 +512,90 @@ fn record(receipt: &Value) {
             .open(path)
         {
             let _ = crate::observation::write_jsonl_line(&mut file, receipt);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod startup_probe {
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Condvar, Mutex, OnceLock, PoisonError},
+        time::Duration,
+    };
+    #[derive(Default)]
+    struct State {
+        entered: bool,
+        released: bool,
+    }
+    pub(crate) struct Gate {
+        state: Mutex<State>,
+        changed: Condvar,
+        hold: bool,
+    }
+    type Registry = Mutex<BTreeMap<(String, &'static str), Arc<Gate>>>;
+    fn registry() -> &'static Registry {
+        static REGISTRY: OnceLock<Registry> = OnceLock::new();
+        REGISTRY.get_or_init(Default::default)
+    }
+    pub(crate) fn install(host: &str, phase: &'static str, hold: bool) -> Arc<Gate> {
+        let gate = Arc::new(Gate {
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            hold,
+        });
+        registry()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((host.to_owned(), phase), gate.clone());
+        gate
+    }
+    pub(crate) fn remove(host: &str, phase: &'static str) {
+        registry()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(host.to_owned(), phase));
+    }
+    pub(crate) fn pause(host: &str, phase: &'static str) {
+        let gate = registry()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(host.to_owned(), phase))
+            .cloned();
+        if let Some(gate) = gate {
+            let mut state = gate.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.entered = true;
+            gate.changed.notify_all();
+            if gate.hold {
+                drop(
+                    gate.changed
+                        .wait_timeout_while(state, Duration::from_secs(10), |s| !s.released)
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
+        }
+    }
+    impl Gate {
+        pub(crate) fn wait(&self) -> bool {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let (state, _) = self
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(5), |s| !s.entered)
+                .unwrap_or_else(PoisonError::into_inner);
+            state.entered
+        }
+        pub(crate) fn entered(&self) -> bool {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entered
+        }
+        pub(crate) fn release(&self) {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .released = true;
+            self.changed.notify_all();
         }
     }
 }

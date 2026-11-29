@@ -15,6 +15,8 @@ mod doc_rows;
 mod entry;
 #[path = "herdr2_frame_tests/names.rs"]
 mod names;
+#[path = "herdr2_frame_tests/offline_doc_rows.rs"]
+mod offline_doc_rows;
 #[path = "herdr2_frame_tests/offline_rows.rs"]
 mod offline_rows;
 #[path = "herdr2_frame_tests/panes.rs"]

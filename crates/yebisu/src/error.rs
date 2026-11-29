@@ -10,6 +10,12 @@ pub enum Error {
     Backend(#[from] sheprd_backend::Error),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
+    #[error("Invalid document space selection")]
+    CoreDocSelectionInvalid,
+    #[error("Document layout unavailable; use Reconnect to refresh")]
+    CoreDocSelectionUnavailable,
+    #[error("Document space no longer available; use Reconnect to refresh")]
+    CoreDocSelectionGone,
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
     #[error("app log HOME is unavailable")]
