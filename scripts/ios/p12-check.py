@@ -73,6 +73,43 @@ def negative_control(directory, fault, tested, ui, screenshots, identity):
     print(json.dumps(verdict), flush=True)
 
 
+def modal_pass(run, device, documents, directory, project):
+    """M3: P12QA.testModalMenus, a second launch of the installed app with the modal fixture
+    (YEBISU_P12_QA=modal). Settings and Find are opened and closed over the real OS menu; the oracle
+    (`validate_modal`) judges the menu's listing, the app's receiver and the scope before and after.
+    The first launch's files were copied out already; the second launch starts from none."""
+    for name in ("p0-smoke.jsonl", "p4-peer.jsonl"):
+        (documents / name).unlink(missing_ok=True)
+    modal = directory / "modal"
+    modal.mkdir()
+    result_path = directory / "modal.xcresult"
+    try:
+        tested = run("xctest-modal", ["xcodebuild", "test", "-project", str(project / "P12Oracle.xcodeproj"),
+            "-scheme", "P12Oracle", "-destination", "id=" + device, "-derivedDataPath", str(directory / "xcode-derived"),
+            "-resultBundlePath", str(result_path), "CODE_SIGNING_ALLOWED=NO",
+            "-only-testing:P12Oracle/P12QA/testModalMenus"], guarded=True, check=False, env=xctest_env())
+    finally:
+        terminate(device)
+    for source, target in [("p0-smoke.jsonl", "app.jsonl"), ("p4-peer.jsonl", "peer.jsonl")]:
+        if (documents / source).exists():
+            shutil.copyfile(documents / source, modal / target)
+    export = modal / "attachments"
+    run("attachments-modal", ["xcrun", "xcresulttool", "export", "attachments", "--path", str(result_path), "--output-path", str(export)])
+    shots, ui = set(), None
+    for test in json.loads((export / "manifest.json").read_text()):
+        for attachment in test["attachments"]:
+            name = attachment["suggestedHumanReadableName"]
+            data = (export / attachment["exportedFileName"]).read_bytes()
+            if name.startswith("p12-ui-events"):
+                ui = json.loads(data)
+            shots.update(oracle.modal_screenshot_names(name, data))
+    resend_budget.record("p12-check-modal", tested.stdout)
+    tested.check_returncode()
+    oracle.require(ui is not None, "modal XCTest UI event attachment missing")
+    detail = oracle.validate_modal(live_jsonl.read_records(modal / "app.jsonl"), live_jsonl.read_records(modal / "peer.jsonl"), ui, shots)
+    return {"status": "pass", **detail}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -95,7 +132,7 @@ def main():
     def run(label, command, guarded=False, check=True, env=None):
         if guarded:
             command = ["python3", "scripts/guarded.py", *command]
-        if label == "xctest":
+        if label.startswith("xctest"):
             # Issue #142 stage 4 (class D): once more when xcodebuild found no device and ran no test.
             result = sim_ready.run_test(command, lambda: subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env))
         else:
@@ -199,6 +236,10 @@ def main():
     messages = live_jsonl.read_records(directory / "peer.jsonl")
     verdict = oracle.validate(records, messages, ui, screenshots)
     oracle.validate_faults(fault, ui)
+    if fault:
+        verdict["p11_p13_modal_integration"] = "not run: a fault is injected into the main test"
+    else:
+        verdict["p11_p13_modal_integration"] = modal_pass(run, device, documents, directory, project)
     logged = sum(len(entries) for entries in verdict["retries"].values())
     oracle.require(len(resends) == logged, f"QA-RESEND lines ({len(resends)}) and the verdict's retries ({logged}) disagree")
     verdict.update(head=head, device=device, screenshot_count=len(screenshots), fault=fault, resends=len(resends),

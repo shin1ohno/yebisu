@@ -160,6 +160,123 @@ def validate(records, messages, ui, screenshots):
             "retries": retries, "hold_queries": hold_queries(ui), "input_receipts": input_receipts(records)}
 
 
+# M3: Settings and Find open over the real OS menu (P12QA.testModalMenus, YEBISU_P12_QA=modal). The
+# four cases are the fixture steps, in the order the test runs them; each is followed by one OS menu
+# visit for Toggle Sidebar. Under a modal the item is listed and disabled and the app's receiver is
+# never called; after the modal is closed the same pick runs once, in the scope the modal began in.
+MODAL_CASES = ["modal-settings", "modal-settings-after", "modal-find", "modal-find-after"]
+MODAL_OPEN = ("modal-settings", "modal-find")
+MODAL_LABEL = "Toggle Sidebar"
+
+
+def modal_hierarchy_evidence(name, data):
+    """Evidence tokens of a modal case's Springboard hierarchy: `<key>` when Toggle Sidebar is listed as a
+    button, `<key>-disabled` when every listing is marked Disabled, `<key>-enabled` when none is."""
+    if is_image(data):
+        return set()
+    for case in MODAL_CASES:
+        key = hierarchy_key(case)
+        if not attachment_named(name, key):
+            continue
+        sections = data.decode("utf-8", "replace").split("\nSPRINGBOARD\n", 1)
+        if len(sections) != 2:
+            return set()
+        label = re.escape(MODAL_LABEL)
+        items = re.findall(rf"Button, [^\n]*label: '{label}(?:[\u3000,][^']*)?'([^\n]*)", sections[1])
+        if not items:
+            return set()
+        disabled = ["Disabled" in flags for flags in items]
+        return {key, *([key + "-disabled"] if all(disabled) else []), *([key + "-enabled"] if not any(disabled) else [])}
+    return set()
+
+
+def modal_screenshot_names(name, data):
+    """Evidence names one exported attachment of the modal pass proves: screenshots and menu hierarchies."""
+    if not is_image(data):
+        return modal_hierarchy_evidence(name, data)
+    expected = ["p12-modal-finished", *[f"p12-after-{case}" for case in MODAL_CASES]]
+    return {item for item in expected if attachment_named(name, item)}
+
+
+def validate_modal(records, messages, ui, screenshots):
+    """The modal pass of the P12 check (M3). Returns the verdict's `p11_p13_modal_integration` detail."""
+    picks = [r for r in ui if r.get("kind") == "os-menu-pick"]
+    require([r.get("case") for r in picks] == MODAL_CASES, "modal OS menu cases missing/duplicated")
+    controls = [r for r in ui if r.get("kind") == "fixture-control"]
+    require([r.get("step") for r in controls] == MODAL_CASES, "modal fixture steps missing/duplicated")
+    for retry in (r for r in ui if r.get("kind") == "fixture-retry"):
+        require(isinstance(retry.get("reason"), str) and retry["reason"] and retry.get("step") in MODAL_CASES,
+                "modal fixture retry without a logged reason")
+    validate_fixture_taps(records, ui)
+    validate_menu_retries(records, ui)
+    for record in (r for r in ui if r.get("kind") == "reveal-result"):
+        require(record.get("revealed") is True, f"menu bar not revealed (class B) in case {record.get('case')}")
+    require([r.get("case") for r in ui if r.get("kind") == "menu-close"] == MODAL_CASES, "modal menu close records missing")
+    require(all(r.get("closed") is True for r in ui if r.get("kind") == "menu-close"), "OS menu left open in a modal case")
+    prepares = [r for r in records if r.get("kind") == "p12-prepare"]
+    require([r.get("case") for r in prepares] == MODAL_CASES, "modal app prepare cases missing/duplicated")
+    receivers = [r for r in records if r.get("kind") == "p12-menu-receiver"]
+    require([r.get("case") for r in receivers] == [c for c in MODAL_CASES if c not in MODAL_OPEN],
+            "the app's receiver ran under a modal or not exactly once after it")
+    entries = [r for r in records if r.get("kind") == "p12-menu-entry"]
+    require(len(entries) == len(receivers), "entry/receipt cardinality mismatch")
+    windows = sorted(controls + picks, key=lambda r: r["started"])
+    require(all(a["started"] < a["ended"] <= b["started"] for a, b in zip(windows, windows[1:])), "GUI windows overlap")
+    ingress = [m for m in messages if m.get("kind") == "p12-peer-ingress"]
+    outcome = {}
+    for case, pick, prepare in zip(MODAL_CASES, picks, prepares):
+        control = next(c for c in controls if c["step"] == case)
+        require(control["ended"] < pick["started"], "pick preceded setup")
+        state = prepare["state"]
+        require(pick.get("command") == MODAL_LABEL and pick.get("buttonLabel", "").split("\u3000")[0].split(",")[0] == MODAL_LABEL,
+                "wrong native command label")
+        require(pick.get("owner") in ["com.apple.springboard", "com.shin1ohno.yebisu"], "wrong native owner")
+        require(f"p12-after-{case}" in screenshots, f"real screenshot missing in case {case}")
+        require(hierarchy_key(case) in screenshots, f"Springboard AX hierarchy item missing in case {case}")
+        require(state["scene_active"] and state["connected"] and state["inbox_connected"] and state["handle_present"]
+                and state["original_host"] and state["original_pane"], f"invalid prepared scope in case {case}")
+        require(not any(m for m in ingress if inside(m, pick) and ("request_method" in m["message"] or "input" in m["message"])),
+                f"a pick in case {case} reached the peer as a request or terminal input")
+        menu = {row["label"]: row["enabled"] for row in prepare["menu"]}
+        raw = {row["label"]: row["enabled"] for row in prepare["catalog"]}
+        names = [row["name"] for row in prepare["catalog"] if row["label"] == MODAL_LABEL]
+        require(MODAL_LABEL in menu and MODAL_LABEL in raw and len(names) == 1, "Toggle Sidebar is not in the catalog")
+        if case in MODAL_OPEN:
+            require(state["settings_modal"] is (case == "modal-settings") and state["find"] is (case == "modal-find"),
+                    f"the modal was not open when the menu was built in case {case}")
+            require(state["focused"] is False, f"the terminal kept focus under the modal in case {case}")
+            require(menu and not any(menu.values()), f"a menu row stayed enabled under the modal in case {case}")
+            require(raw[MODAL_LABEL] is True, f"positive control: the raw catalog must still offer Toggle Sidebar in case {case}")
+            require(pick.get("enabled") is False and pick.get("tapped") is False, f"the item was tapped or enabled under the modal in case {case}")
+            require(hierarchy_key(case) + "-disabled" in screenshots, f"Springboard did not mark the item disabled in case {case}")
+            require(not [r for r in receivers if r.get("case") == case] and not [r for r in entries if r.get("case") == case],
+                    f"the app received a command under the modal in case {case}")
+            outcome[case] = "native_disabled_no_consumer_dispatch"
+        else:
+            require(state["settings_modal"] is False and state["find"] is False and state["focused"] is True,
+                    f"the modal or an invalid focus remained after closing in case {case}")
+            require(menu[MODAL_LABEL] is True, f"Toggle Sidebar disabled after the modal closed in case {case}")
+            require(pick.get("enabled") is True and pick.get("tapped") is True, f"the item was not tapped after closing in case {case}")
+            require(hierarchy_key(case) + "-enabled" in screenshots, f"Springboard did not mark the item enabled in case {case}")
+            received = [r for r in receivers if r.get("case") == case]
+            require(len(received) == 1 and received[0].get("accepted") is True, f"the pick did not dispatch exactly once in case {case}")
+            result = received[0]
+            require(inside(result, pick) and result["name"] == names[0] and result["guard"] == "command_gate",
+                    f"wrong receiver in case {case}")
+            before = [prepare["sidebar"], prepare["palette"]]
+            require(result["before"] == before and result["after"] == [not before[0], before[1]],
+                    f"the sidebar did not toggle exactly once in case {case}")
+            require(result["state"]["generation"] == state["generation"] and result["state"]["original_pane"],
+                    f"the pick ran in another scope in case {case}")
+            outcome[case] = "consumer_accepted_once_after_modal"
+    scopes = [r for r in ui if r.get("kind") == "modal-scope"]
+    require([r.get("when") for r in scopes] == ["before", "after-settings", "after-find"], "modal scope records missing")
+    require(all(len(r["identity"]) == 3 and all(r["identity"]) for r in scopes), "modal scope record without pane, generation and input pane")
+    require(scopes[0]["identity"] == scopes[1]["identity"] == scopes[2]["identity"], "a modal changed the pane, link generation or input target")
+    require("p12-modal-finished" in screenshots, "final modal screenshot missing")
+    return {"settings": "pass", "find": "pass", "scope": scopes[0]["identity"], "cases": outcome}
+
+
 def input_receipts(records):
     """How many herdr-uikit input receipts of each kind the app recorded (issue #142 stage 2).
     Reported, not judged: it shows the receipts reached the app's file."""

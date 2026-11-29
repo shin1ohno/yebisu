@@ -55,8 +55,10 @@ fn hint_settings_lists_full_host_labels_and_local_keys_in_both_styles() {
 
 #[test]
 fn terminal_priority_over_command_control_marks_every_command_unavailable() {
-    let mut terminal = TerminalView::default();
-    terminal.open = true;
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
     terminal.live.connected = true;
     let mut actions = Actions::default();
     for (priority, control) in [(false, false), (true, false), (false, true), (true, true)] {

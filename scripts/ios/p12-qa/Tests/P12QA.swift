@@ -89,6 +89,12 @@ final class P12QA: XCTestCase {
         ("current", "qa.p12.current"), ("capability", "qa.p12.capability"), ("reset", "qa.p12.reset"),
         ("finish", "qa.p12.finish"),
     ]
+    /// The modal fixture panel (`YEBISU_P12_QA=modal`, testModalMenus): the step that opens or closes
+    /// Settings or Find, which is also the case the OS menu pick that follows is recorded under.
+    private static let modalControls: [(step: String, id: String)] = [
+        ("modal-settings", "qa.p12.modal-settings"), ("modal-settings-after", "qa.p12.modal-settings-after"),
+        ("modal-find", "qa.p12.modal-find"), ("modal-find-after", "qa.p12.modal-find-after"),
+    ]
     /// The empty strip at the foot of the fixture panel: GPUI space with no handler, where a tap
     /// closes an open OS menu and changes nothing in the app.
     private static let emptySpace = "qa.p12.empty"
@@ -241,6 +247,61 @@ final class P12QA: XCTestCase {
                        "os": ProcessInfo.processInfo.operatingSystemVersionString])
     }
 
+    /// M3 (SH1-179): Settings and Find keep their scope and a valid focus around the real OS menu. With
+    /// each modal open, Toggle Sidebar is listed and marked disabled in Springboard's menu, and nothing
+    /// reaches the app's receiver; once the modal is closed the same menu's pick runs exactly once, on
+    /// the same host, pane and link generation as before the modal. Settings and Find are opened and
+    /// closed by the fixture panel's own steps (the entry points a tap or a shortcut uses), so the
+    /// panel stays above the Settings sheet; only the OS menu picks execute commands.
+    /// p12-check.py judges it with p12-oracle.py `validate_modal`.
+    func testModalMenus() throws {
+        continueAfterFailure = false
+        app.terminate()
+        app.launchEnvironment["YEBISU_TERMINAL_QA"] = "1"
+        app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
+        app.launchEnvironment["YEBISU_P12_QA"] = "modal"
+        app.launchEnvironment["YEBISU_QA_AX"] = "1"
+        XCUIDevice.shared.orientation = .portrait
+        launchOnce()
+        do {
+            try qa.waitState("the P12 modal fixture is up: the terminal is connected and the panel idle", timeout: 60) {
+                $0.string("screen") == "terminal" && $0.bool("connected") == true && self.pending($0) == false
+            }
+        } catch {
+            XCTFail("P12 qa.state never showed the connected terminal and the idle modal panel: \(error)")
+            throw error
+        }
+        try windowForTheMenuBar()
+        try locateFixtures(Self.modalControls)
+        try touchReady()
+        let scope = try qa.waitState("the scope before any modal", timeout: Self.receiptTimeout) { _ in true }
+        let identity = { (state: QAState) -> [String] in
+            [String(describing: state.raw["pane"] ?? ""), String(describing: state.raw["generation"] ?? ""),
+             String(describing: state.raw["input_pane"] ?? "")]
+        }
+        events.append(["kind": "modal-scope", "when": "before", "identity": identity(scope),
+                       "time": Date().timeIntervalSince1970])
+        for (modal, open, after) in [("settings", "modal-settings", "modal-settings-after"),
+                                     ("find", "modal-find", "modal-find-after")] {
+            try fixture(open)
+            try qa.waitState("\(modal) is open", timeout: Self.receiptTimeout) { state in
+                modal == "settings" ? state.string("sheet") == "settings" : self.p12(state)?["find"] as? Bool == true
+            }
+            try choose("Toggle Sidebar", caseName: open, negative: true, expectDisabled: true)
+            try fixture(after)
+            let closed = try qa.waitState("\(modal) is closed and the terminal scope is the one before it", timeout: 10) { state in
+                (modal == "settings" ? state.isNull("sheet") : self.p12(state)?["find"] as? Bool == false)
+                    && identity(state) == identity(scope)
+            }
+            events.append(["kind": "modal-scope", "when": "after-" + modal, "identity": identity(closed),
+                           "time": Date().timeIntervalSince1970])
+            try choose("Toggle Sidebar", caseName: after, negative: false)
+        }
+        screenshot("p12-modal-finished")
+        events.append(["kind": "scope", "osMenu": true, "modal": true, "commandHoldExercised": false,
+                       "os": ProcessInfo.processInfo.operatingSystemVersionString])
+    }
+
     /// Issue #143 S9 for scripts/ios/rename-check.py (`--suite menus`, an app built with
     /// `test-support`): the OS menu bar's Rename Tab (application menu) and Space › Rename Space —
     /// <name> each open the rename field over its own anchor. rename-check.py judges that from the
@@ -305,8 +366,10 @@ final class P12QA: XCTestCase {
 
     /// `menu` is the OS menu bar's menu to open: "yebisu" (the application menu, which holds the
     /// Terminal menu's items) or another top-level menu such as "Space" (issue #143 S9).
+    /// `expectDisabled` is for a modal case (testModalMenus): the item must be listed and marked
+    /// disabled, it is not tapped, and the OS menu is closed on the fixture panel's empty strip.
     private func choose(_ title: String, caseName: String, negative: Bool, observeOnly: Bool = false,
-                        menu: String = "yebisu") throws {
+                        menu: String = "yebisu", expectDisabled: Bool = false) throws {
         // Recorded before the swipe so a reveal that fails can say which
         // precondition was missing (L17 class B), not only that the bar is absent.
         recordRevealPrecondition(caseName)
@@ -366,13 +429,19 @@ final class P12QA: XCTestCase {
         if observeOnly { screenshot("p12-menu-" + caseName) }
         springboardHierarchy("p12-menu-" + caseName)
         if !observeOnly { screenshotOnFailure("p12-menu-" + caseName, hittable) }
-        if !available {
+        if expectDisabled {
+            XCTAssertTrue(item.exists && !item.isEnabled,
+                          "Native command must be listed and disabled: '\(title)' in case \(caseName), exists=\(item.exists), enabled=\(item.isEnabled)")
+        }
+        if !available && !(expectDisabled && item.exists) {
             let exists = item.exists
             let enabled = exists && item.isEnabled
             XCTFail("Native command availability wait expired: '\(title)' in case \(caseName), exists=\(exists), enabled=\(enabled)" + openNote)
             return
         }
-        XCTAssertTrue(hittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
+        if !expectDisabled {
+            XCTAssertTrue(hittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
+        }
         if observeOnly {
             events.append(["kind": "current-native-menu", "case": "focus", "enabled": item.isEnabled,
                            "owner": "com.apple.springboard", "buttonLabel": item.label,
@@ -707,7 +776,8 @@ final class P12QA: XCTestCase {
     }
 
     private func fixtureId(_ step: String) throws -> String {
-        try XCTUnwrap(Self.fixtureControls.first { $0.step == step }?.id, "no fixture control for step \(step)")
+        try XCTUnwrap((Self.fixtureControls + Self.modalControls).first { $0.step == step }?.id,
+                      "no fixture control for step \(step)")
     }
 
     /// Finds every fixture control by identifier before the first held request, so a missing one
@@ -717,15 +787,16 @@ final class P12QA: XCTestCase {
     /// that misses its control is caught by qa.state as before. Reading them here, once, keeps app
     /// queries out of the time between the first OS menu and the holds (PR 84: reading them right
     /// before the Remote case went with 2 lost Springboard taps in 9 runs, main 0 in 3).
-    private func locateFixtures() throws {
+    private func locateFixtures(_ controls: [(step: String, id: String)]? = nil) throws {
         let started = Date().timeIntervalSince1970
         var missing: [String] = []
         appOrigin = app.frame.origin
-        for control in Self.fixtureControls {
+        let controls = controls ?? Self.fixtureControls
+        for control in controls {
             do { heldFrames[control.id] = try qa.find(control.id, timeout: 10).frame } catch { missing.append("\(control.id) (\(error))") }
         }
         if missing.isEmpty {
-            events.append(["kind": "fixture-located", "count": Self.fixtureControls.count,
+            events.append(["kind": "fixture-located", "count": controls.count,
                            "started": started, "ended": Date().timeIntervalSince1970])
             return
         }
