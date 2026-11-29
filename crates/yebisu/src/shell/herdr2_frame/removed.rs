@@ -58,6 +58,7 @@ impl Smoke {
                     name: next.name.clone(),
                     focus: None,
                     expected_core_id: next.core_id.clone(),
+                    initial_doc_selection: None,
                 },
                 cx,
             )

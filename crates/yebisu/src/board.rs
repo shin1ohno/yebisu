@@ -239,6 +239,7 @@ impl Smoke {
                     .get_mut(&self.terminal.reconnect.target)
             };
             if let Some(previous) = previous_core {
+                previous.note_listed();
                 previous.reconnect.core_session_on_return = None;
                 previous.core.take();
                 previous.link.reset();

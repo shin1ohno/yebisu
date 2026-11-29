@@ -375,6 +375,10 @@ impl Smoke {
                 }
             })
             .collect();
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        if crate::offline_doc_qa::enabled() {
+            crate::offline_doc_qa::observe(&hosts, &rows);
+        }
         SidebarRows {
             hosts,
             rows,
@@ -541,6 +545,22 @@ impl Smoke {
         let id = format!("{prefix}-{host}-{}", space.id);
         let icon_row = id.clone();
         let detail_id = format!("{id}-detail");
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        let fixture_mark = if crate::offline_doc_qa::enabled() && host == "qa-alpha" {
+            match space.id.as_str() {
+                "default\0sp00000000000000000000000000000015" => crate::qa_ax::mark(
+                    crate::qa_ax::ids::OFFLINE_DOC_SPACE_FIRST,
+                    "First document space",
+                ),
+                "default\0sp00000000000000000000000000000016" => crate::qa_ax::mark(
+                    crate::qa_ax::ids::OFFLINE_DOC_SPACE_SECOND,
+                    "Second document space",
+                ),
+                _ => None,
+            }
+        } else {
+            None
+        };
         div()
             .id(gpui::ElementId::Name(id.clone().into()))
             .debug_selector(move || id.clone())
@@ -601,6 +621,27 @@ impl Smoke {
                             .debug_selector(move || detail_id)
                             .flex_1(),
                     ),
+            )
+            .when(
+                cfg!(all(
+                    target_os = "ios",
+                    target_abi = "sim",
+                    feature = "test-support"
+                )),
+                |row| {
+                    #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+                    {
+                        row.children(fixture_mark)
+                    }
+                    #[cfg(not(all(
+                        target_os = "ios",
+                        target_abi = "sim",
+                        feature = "test-support"
+                    )))]
+                    {
+                        row
+                    }
+                },
             )
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.
