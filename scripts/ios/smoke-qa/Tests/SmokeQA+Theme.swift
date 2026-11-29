@@ -127,8 +127,9 @@ extension SmokeQA {
     /// The settings host block. The host line is proved by qa.state, not by reading pixels: the
     /// page paints "Host: <host>" and reports that same text as `settings_host_line` while it
     /// renders (p15_settings_view.rs), so the wait below fails when the page shows another host
-    /// (OCR read "qa-beta" as "ga-beta"). The one screenshot text check the UI tests keep
-    /// (owner decision: ui-test-redesign-decision.json) is now only the fail-closed texts.
+    /// (OCR read "qa-beta" as "ga-beta"). The three fail-closed texts under it are asserted from
+    /// the `settings_host_texts` receipt too; the screenshot is read by Vision only to record its
+    /// lines as evidence (owner decision 2026-11-29), and nothing asserts them.
     private func p15Host(_ qa: QAAx, _ host: String, stale: String, stage: String,
                          ui: inout [[String: Any]]) throws {
         // This proves rendered current-host/Unavailable projection only. There is
