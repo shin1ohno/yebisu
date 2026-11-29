@@ -131,3 +131,41 @@ fn a_missing_exit_with_a_body_is_a_protocol_error_not_missing() {
         Err(Error::Protocol)
     );
 }
+
+/// The reviewed contract, written out: 64 KiB of raw body and not one byte more.
+/// Fixtures here never derive from `MAX_BYTES`, so changing it fails this test.
+const CONTRACT_BYTES: usize = 65_536;
+
+#[test]
+fn the_cap_is_the_reviewed_64_kib_contract_not_whatever_max_bytes_says() {
+    assert_eq!(MAX_BYTES, CONTRACT_BYTES);
+    let at_cap = vec![b'a'; CONTRACT_BYTES];
+    assert_eq!(
+        run(
+            &mut FakeChannel::exits(Some(0), &at_cap),
+            Duration::from_secs(5)
+        ),
+        Ok(Some(at_cap.clone()))
+    );
+    let over = vec![b'a'; CONTRACT_BYTES + 1];
+    assert_eq!(
+        run(
+            &mut FakeChannel::exits(Some(0), &over),
+            Duration::from_secs(5)
+        ),
+        Err(Error::TooLarge)
+    );
+    assert!(matches!(
+        crate::host_settings::parse(Some(&over)),
+        crate::host_settings::FileState::Failed(Error::TooLarge)
+    ));
+    // The reader on the host keeps the same contract independently.
+    let reader = crate::host_settings::command::READER;
+    for text in [
+        "while len(body) <= 65536:",
+        "min(4096, 65537 - len(body))",
+        "if len(body) > 65536:",
+    ] {
+        assert!(reader.contains(text), "the reader lost {text:?}");
+    }
+}
