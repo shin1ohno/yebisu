@@ -6,10 +6,13 @@ use super::{
     agent_menu::{click, control, long_press, menu, middle},
     menu_regression::{close_space_menu, space_entries, space_menu},
 };
-use crate::shell::{
-    search::tests::terminal_at,
-    sidebar::SPACE_ROW_HEIGHT,
-    style::{color, metric, text, weight},
+use crate::{
+    board::Target,
+    shell::{
+        search::tests::{terminal_at, wait},
+        sidebar::SPACE_ROW_HEIGHT,
+        style::{color, metric, text, weight},
+    },
 };
 use gpui::{
     Bounds, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, TextRun, TouchPhase,
@@ -167,6 +170,16 @@ fn assert_space_row(
 fn rows_keep_layout_and_gestures(cx: &mut TestAppContext, width: f32) {
     let compact = width < 352.;
     let (view, _receipts, cx) = terminal_at(cx, "A", width);
+    // The peer's focused tab has more than one pane. At 340 pt the column
+    // shows one, so the first frame sends the automatic Zoom, and
+    // `navigating` holds that command until the peer's answer is read. Wait
+    // for it, so the gestures below start with no navigation pending.
+    wait(
+        &view,
+        cx,
+        "the peer did not answer the automatic Zoom",
+        |this| this.terminal.navigating.is_none(),
+    );
     open_list(cx, compact);
     let host = bounds(cx, "sidebar-host-A");
     let w1 = bounds(cx, "sidebar-space-A-w1");
@@ -214,7 +227,12 @@ fn rows_keep_layout_and_gestures(cx: &mut TestAppContext, width: f32) {
     // A tap moves to the row.
     click(cx, at, MouseButton::Left, Modifiers::none());
     view.read_with(cx, |this, _| {
-        assert!(this.terminal.navigating.is_some(), "a tap moves to w2");
+        let target = this.terminal.navigating.as_ref().map(|n| &n.target);
+        assert_eq!(
+            target,
+            Some(&Target::Space("w2".into())),
+            "a tap moves to w2"
+        );
     });
 }
 
