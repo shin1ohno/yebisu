@@ -100,7 +100,22 @@ class AgentMenuCheckTests(unittest.TestCase):
 
     def test_a_test_that_did_not_run_or_failed_fails(self):
         self.assertEqual(self.failed(self.judge(shots=CHECK.SHOTS[:1])), ['ran-agent-menu-h2'])
+        self.assertEqual(self.failed(self.judge(shots=CHECK.SHOTS[1:])), ['ran-agent-menu-h1'])
         self.assertEqual(self.failed(self.judge(exit_code=65)), ['xcodebuild'])
+
+    def test_an_open_before_the_menu_fails(self):
+        # The start receipt already counts an Open, so the end's one Open is not the menu's pick.
+        for step, verdict in (('h1-start', 'herdr1-open-once'), ('h2-start', 'herdr2-open-once')):
+            with self.subTest(step=step):
+                early = [dict(r, open=1) if r['step'] == step else r for r in RECEIPTS]
+                self.assertEqual(self.failed(self.judge(out=stdout(*early))), [verdict])
+
+    def test_an_unknown_t2_attach_fails(self):
+        core = [attach('t1'), attach('t2', known=False)]
+        self.assertEqual(self.failed(self.judge(core=core)), ['herdr2-attach-t2', 'herdr2-no-stray'])
+
+    def test_a_repeated_receipt_fails(self):
+        self.assertEqual(self.failed(self.judge(out=stdout(RECEIPTS[0], *RECEIPTS))), ['receipts-whole'])
 
 
 if __name__ == '__main__':
