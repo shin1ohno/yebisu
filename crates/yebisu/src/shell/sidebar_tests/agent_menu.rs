@@ -389,9 +389,16 @@ fn only_the_menu_inputs_open_it(cx: &mut TestAppContext) {
         long_press(cx, at, phase);
         assert!(menu(&view, cx).is_null(), "{phase:?}");
     }
-    let outside = gpui::point(at.x, px(2.));
-    long_press(cx, outside, TouchPhase::Started);
-    assert!(menu(&view, cx).is_null(), "a press outside the row");
+    // A press outside every row (the sidebar header, the terminal) opens no
+    // menu of any kind: each row's layer answers only inside its row.
+    for outside in [gpui::point(at.x, px(2.)), gpui::point(px(900.), px(500.))] {
+        long_press(cx, outside, TouchPhase::Started);
+        view.read_with(cx, |this, _| {
+            assert!(this.qa_agent_menu_field().is_null(), "{outside:?}");
+            assert!(this.shell.sidebar.long_press.is_none(), "{outside:?}");
+            assert!(this.shell.rename.tab_menu.is_none(), "{outside:?}");
+        });
+    }
     let requests = h1_received(&view, &receipts, cx);
     // The Control+Shift click is a plain tap: one focus of the agent's pane.
     assert_eq!(
