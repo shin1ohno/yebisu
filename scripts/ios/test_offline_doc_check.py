@@ -9,7 +9,7 @@ spec.loader.exec_module(module)
 
 
 def state(host="qa-alpha", kind="Herdr2", offline=False, receipts=None):
-    return {"peer": {"inputs": []}, "offline_doc": {
+    return {"peer": {"inputs": 0, "keys": [], "pastes": []}, "offline_doc": {
         "selected_host": host, "selected_kind": kind, "selected_document": module.IDS[1].split("\0")[1], "surface_terminal": "t30",
         "rows": {"spaces": [{"host": "qa-alpha", "id": ident, "name": name, "tabs": tabs, "detail": "Not connected" if offline else "No agent", "current": False} for ident, name, tabs in zip(module.IDS, ["Build", "beta"], [2, 1])]},
         "receipts": receipts if receipts is not None else [[], []],
@@ -46,16 +46,38 @@ class OfflineDocOracleTests(unittest.TestCase):
         sample[3]["offline_doc"]["receipts"][1] = copy.deepcopy(sample[3]["offline_doc"]["receipts"][0])
         with self.assertRaises(ValueError): module.validate("herdr2", *sample)
 
+    def herdr1_sample(self):
+        sample = self.sample()
+        sample[1]["offline_doc"]["selected_kind"] = "Herdr1"
+        sample[3]["offline_doc"]["receipts"] = [[['t30', list(b'offline-doc-marker-herdr1')]], []]
+        return sample
+
+    def test_accepts_herdr1_peer_state(self):
+        module.validate("herdr1", *self.herdr1_sample())
+
     def test_rejects_missing_peer_or_inputs(self):
         for index in (2, 3):
-            for key in ("peer", "inputs"):
-                sample = self.sample()
-                sample[1]["offline_doc"]["selected_kind"] = "Herdr1"
-                sample[3]["offline_doc"]["receipts"] = [[['t30', list(b'offline-doc-marker-herdr1')]], []]
-                if key == "peer":
-                    del sample[index]["peer"]
-                else:
-                    del sample[index]["peer"]["inputs"]
+            for key in ("peer", "inputs", "keys", "pastes"):
+                with self.subTest(index=index, missing=key):
+                    sample = self.herdr1_sample()
+                    if key == "peer":
+                        del sample[index]["peer"]
+                    else:
+                        del sample[index]["peer"][key]
+                    with self.assertRaises(ValueError): module.validate("herdr1", *sample)
+            for key, value in (("peer", []), ("inputs", True), ("inputs", False),
+                               ("inputs", []), ("keys", 0), ("pastes", 0)):
+                with self.subTest(index=index, key=key, value=value):
+                    sample = self.herdr1_sample()
+                    if key == "peer":
+                        sample[index]["peer"] = value
+                    else:
+                        sample[index]["peer"][key] = value
+                    with self.assertRaises(ValueError): module.validate("herdr1", *sample)
+        for key, value in (("inputs", 1), ("keys", ["key"]), ("pastes", ["paste"])):
+            with self.subTest(changed=key):
+                sample = self.herdr1_sample()
+                sample[3]["peer"][key] = value
                 with self.assertRaises(ValueError): module.validate("herdr1", *sample)
 
     def test_rejects_invalid_state_fields(self):

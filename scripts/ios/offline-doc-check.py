@@ -64,9 +64,16 @@ def validate(beta, before, away, reopened, received):
         raise ValueError("wrong receiving terminal or duplicate marker")
     if beta == "herdr1":
         peers = [state.get("peer") for state in (reopened, received)]
-        if any(not isinstance(peer, dict) or not isinstance(peer.get("inputs"), list) for peer in peers):
-            raise ValueError("missing Herdr 1 peer inputs")
-        if peers[0]["inputs"] != peers[1]["inputs"]:
+        if any(
+            not isinstance(peer, dict)
+            or not isinstance(peer.get("inputs"), int)
+            or isinstance(peer.get("inputs"), bool)
+            or not isinstance(peer.get("keys"), list)
+            or not isinstance(peer.get("pastes"), list)
+            for peer in peers
+        ):
+            raise ValueError("invalid Herdr 1 peer state")
+        if any(peers[0][key] != peers[1][key] for key in ("inputs", "keys", "pastes")):
             raise ValueError("Herdr 1 received input after reopening alpha")
 
 
