@@ -5,6 +5,8 @@ use super::*;
 mod agent_menu;
 #[path = "sidebar_tests/agent_menu_gates.rs"]
 mod agent_menu_gates;
+#[path = "sidebar_tests/agent_menu_propagation.rs"]
+mod agent_menu_propagation;
 #[path = "sidebar_tests/forward.rs"]
 mod forward;
 #[path = "sidebar_tests/identity.rs"]
