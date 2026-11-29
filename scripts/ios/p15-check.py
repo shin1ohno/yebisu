@@ -317,11 +317,12 @@ def validate_ui_wire(records, messages, ui):
         raise ValueError("actual current-host screen sequence missing")
     for screen in hosts:
         text = "\n".join(screen.get("lines", []))
-        if ("Host: " + screen["host"] not in text or
-                "Host: " + screen["stale"] in text or
-                not all(value in text for value in ["File path unavailable", "Unavailable",
-                                                    "daemon-effective state unverified"])):
-            raise ValueError("stale host or fabricated available settings screen")
+        # The host line is the page's own paint receipt (qa.state settings_host_line), not OCR.
+        if screen.get("host_line") != "Host: " + screen["host"]:
+            raise ValueError("stale host: the settings page painted " + repr(screen.get("host_line")))
+        if not all(value in text for value in ["File path unavailable", "Unavailable",
+                                               "daemon-effective state unverified"]):
+            raise ValueError("fabricated available settings screen")
         # Require the renderer's most recent selected host, not a stale frame from
         # earlier in the run, and a nearby paint from the same modal.
         paints = [r for r in records if r.get("kind") == "terminal"

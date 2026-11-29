@@ -77,7 +77,8 @@ class InstalledUIWireOracle(unittest.TestCase):
                 ("alpha", "qa-alpha", "qa-beta"), ("beta", "qa-beta", "qa-alpha"),
                 ("relaunch-host", "qa-alpha", "qa-beta")]):
             ui.append(dict(kind="host-screen", stage=stage, host=host, stale=stale,
-                           time=index + 1.5, lines=["Host: " + host, "File path unavailable",
+                           host_line="Host: " + host,
+                           time=index + 1.5, lines=["File path unavailable",
                            "Unavailable", "File settings only; daemon-effective state unverified"]))
             records.append(dict(kind="terminal", time=index + 1, host=host, settings_modal=True))
         messages = [{"ClientShellPaneInput": {"pane_id": "w1:p1", "events": [
@@ -89,12 +90,37 @@ class InstalledUIWireOracle(unittest.TestCase):
 
     def test_stale_host_negative(self):
         records, messages, ui = self.fixture()
-        ui[7]["lines"][0] = "Host: qa-alpha"
+        ui[7]["host_line"] = "Host: qa-alpha"
         with self.assertRaisesRegex(ValueError, "stale host"):
             p15.validate_ui_wire(records, messages, ui)
         records, messages, ui = self.fixture()
         records[1]["host"] = "qa-alpha"
         with self.assertRaisesRegex(ValueError, "current renderer"):
+            p15.validate_ui_wire(records, messages, ui)
+
+    def test_host_line_must_be_the_painted_current_host(self):
+        """The app shows another host, or no receipt: the oracle fails (not OCR text)."""
+        for index, stage_host in [(6, "qa-beta"), (7, "qa-alpha"), (8, "qa-beta"), (7, "")]:
+            records, messages, ui = self.fixture()
+            ui[index]["host_line"] = "Host: " + stage_host if stage_host else "No selected host"
+            with self.subTest(index=index, shows=stage_host), self.assertRaisesRegex(ValueError, "stale host"):
+                p15.validate_ui_wire(records, messages, ui)
+        records, messages, ui = self.fixture()
+        del ui[7]["host_line"]
+        with self.assertRaisesRegex(ValueError, "stale host"):
+            p15.validate_ui_wire(records, messages, ui)
+
+    def test_ocr_text_does_not_stand_in_for_the_host_receipt(self):
+        records, messages, ui = self.fixture()
+        ui[7]["host_line"] = "Host: qa-alpha"
+        ui[7]["lines"].insert(0, "Host: qa-beta")
+        with self.assertRaisesRegex(ValueError, "stale host"):
+            p15.validate_ui_wire(records, messages, ui)
+
+    def test_unavailable_texts_are_still_read_from_the_screen(self):
+        records, messages, ui = self.fixture()
+        ui[7]["lines"] = ["Host: qa-beta"]
+        with self.assertRaisesRegex(ValueError, "fabricated available"):
             p15.validate_ui_wire(records, messages, ui)
 
     def test_wire_leak_and_missing_positive_negative(self):

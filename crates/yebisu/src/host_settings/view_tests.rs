@@ -80,3 +80,13 @@ fn appearance_page_routes_to_real_theme_handler_and_current_host_status(cx: &mut
     }
     std::fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
 }
+
+/// The line the Simulator test reads back from qa.state (`settings_host_line`) is this text.
+#[test]
+fn host_line_names_exactly_the_selected_host() {
+    use crate::p15_settings_view::host_line;
+    assert_eq!(host_line("qa-beta"), "Host: qa-beta");
+    assert_eq!(host_line("qa-alpha"), "Host: qa-alpha");
+    assert_ne!(host_line("qa-beta"), host_line("qa-alpha"));
+    assert_eq!(host_line(""), "No selected host");
+}

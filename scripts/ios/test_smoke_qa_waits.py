@@ -287,6 +287,19 @@ class S6Identifiers(unittest.TestCase):
                 with self.subTest(file=path.name, function=match.group(1)):
                     self.assertEqual(len(names), len(set(names)), names)
 
+    def test_p15_host_line_is_proved_by_qa_state_not_ocr(self):
+        """OCR read "Host: qa-beta" as "Host: ga-beta" on two hosts; the host line is the page's
+        own paint receipt (qa.state settings_host_line) and the recognized text is not asked for it."""
+        host = "\n".join(statements(body(self.source, "private func p15Host(")))
+        self.assertIn('$0.string("settings_host_line") == hostLine', host)
+        self.assertIn('XCTAssertEqual(painted.string("settings_host_line"), hostLine', host)
+        self.assertIn('XCTAssertNotEqual(painted.string("settings_host_line"), "Host: " + stale', host)
+        self.assertIn('"host_line": painted.string("settings_host_line")', host)
+        self.assertNotIn('text.contains("Host: "', host)
+        self.assertNotIn("customWords = [host", host)
+        for fixed in ("File path unavailable", "Unavailable", "daemon-effective state unverified"):
+            self.assertIn('text.contains("%s")' % fixed, host)
+
     def test_vision_is_left_only_for_the_p15_host_text(self):
         """The owner decision keeps screenshot checks where the text is the subject: P15's host
         block. No other UI test imports Vision."""
