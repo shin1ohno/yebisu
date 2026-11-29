@@ -10,6 +10,11 @@ mod ended;
 mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
+#[cfg(test)]
+mod initial_selection_doc_sync_tests;
+#[cfg(test)]
+mod initial_selection_tests;
+mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
@@ -216,11 +221,18 @@ impl SessionInfo {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum InitialDocSelection {
+    Space(String),
+    Local,
+}
+
 pub(crate) struct SessionTarget {
     pub(crate) host: String,
     pub(crate) name: String,
     pub(crate) focus: Option<String>,
     pub(crate) expected_core_id: Option<String>,
+    pub(crate) initial_doc_selection: Option<InitialDocSelection>,
 }
 
 type SessionList = Arc<Mutex<SessionLists>>;
@@ -353,6 +365,7 @@ impl Session {
                 name: "default".into(),
                 focus: None,
                 expected_core_id: None,
+                initial_doc_selection: None,
             },
             (generation, inbox),
             connect,
@@ -380,6 +393,7 @@ impl Session {
                 name: "default".into(),
                 focus: None,
                 expected_core_id: None,
+                initial_doc_selection: None,
             },
             (generation, inbox),
             connect,
@@ -399,16 +413,17 @@ impl Session {
         column: crate::shell::single_pane::Mailbox,
         discovery: Discovery,
     ) -> crate::Result<Self> {
+        let mut doc = herdr_doc_sync::DocPlan::default();
+        if target.initial_doc_selection.is_some() {
+            doc.source = herdr_doc_sync::DocSource::Core;
+        }
         Self::start_worker(
             target,
             (generation, inbox),
             connect,
             root,
             column,
-            (
-                status::PollPlan::default(),
-                herdr_doc_sync::DocPlan::default(),
-            ),
+            (status::PollPlan::default(), doc),
             discovery,
         )
     }
@@ -454,8 +469,21 @@ impl Session {
                     // Hello may finish after this connection was retired. Never spawn,
                     // attach or persist a terminal for that obsolete completion.
                     if stopped.load(Ordering::Acquire) {
+                        backend.core().disconnect();
                         return Ok(());
                     }
+                    if target
+                        .expected_core_id
+                        .as_ref()
+                        .is_some_and(|id| id != &backend.core().hello().core.id)
+                    {
+                        backend.core().disconnect();
+                        return Err(crate::Error::Ssh(
+                            "Herdr 2 session changed; tap its refreshed row".into(),
+                        ));
+                    }
+                    let writes_ready =
+                        Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
                     crate::diagnostics::record("herdr2_connected");
                     // Its own thread, never the worker loop below. Dropped
                     // (stopped, joined within status::JOIN_BOUND) when the
@@ -483,7 +511,7 @@ impl Session {
                             (&backend, &target.host),
                             mailbox.clone(),
                             shared.clone(),
-                            stopped.clone(),
+                            (stopped.clone(), writes_ready.clone()),
                         )
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 document reader"))
                         .ok()
@@ -516,7 +544,7 @@ impl Session {
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
-                        (&stopped, &worker_epoch, &column),
+                        (&stopped, &worker_epoch, &column, &writes_ready),
                         (receive, doc),
                         root,
                     )

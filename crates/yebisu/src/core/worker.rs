@@ -33,7 +33,7 @@ pub(super) fn run(
     target: SessionTarget,
     generation: u64,
     outputs: (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    controls: (&AtomicBool, &AtomicU64, &Mailbox),
+    controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool),
     (commands, doc_io): (Receiver<Queued>, Option<(DocMailbox, DocWriter)>),
     root: Option<PathBuf>,
 ) -> crate::Result<()> {
@@ -42,22 +42,15 @@ pub(super) fn run(
         name,
         focus,
         expected_core_id,
+        initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
     let (doc_mailbox, doc_writer) = doc_io.unzip();
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
-    let (stop, input_epoch, column) = controls;
+    let (stop, input_epoch, column, writes_ready) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
-    if expected_core_id
-        .as_ref()
-        .is_some_and(|id| id != &backend.core().hello().core.id)
-    {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 session changed; tap its refreshed row".into(),
-        ));
-    }
     let storage = store::LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -77,12 +70,26 @@ pub(super) fn run(
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
     let mut doc_seen = 0;
-    if let Some(snapshot) = doc_mailbox
+    let first = doc_mailbox
         .as_ref()
-        .and_then(|mailbox| mailbox.first(&mut doc_seen, stop))
-    {
+        .and_then(|mailbox| mailbox.first(&mut doc_seen, stop));
+    #[cfg(test)]
+    crate::core_mock::doc::startup_probe::pause(&host, "after-read");
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
     }
+    super::start_selection::apply(
+        initial_doc_selection,
+        &name,
+        focus.as_deref(),
+        &mut doc,
+        &mut workspace,
+    )?;
+    #[cfg(test)]
+    crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
     if let Some(address) = &focus {
         doc.focus(address, &mut workspace);
     }
@@ -94,6 +101,10 @@ pub(super) fn run(
         ));
     }
     let size = Size::new(80, 24)?;
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     if workspace.tabs.is_empty() && !doc.drawing_space() {

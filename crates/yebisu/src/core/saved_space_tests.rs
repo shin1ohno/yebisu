@@ -217,6 +217,7 @@ fn the_saved_layout_is_deleted_when_the_session_stops_its_own_empty_space() {
             name: "s1".into(),
             focus: None,
             expected_core_id: None,
+            initial_doc_selection: None,
         },
         1,
         inbox.clone(),

@@ -166,11 +166,27 @@ impl Host {
                 let mut next_channel = 1;
                 let mut channels = std::collections::BTreeMap::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
+                #[cfg(test)]
+                let mut pending_doc: Option<Value> = None;
                 let mut ticks = QaTicks::new(qa_statuses(), Duration::from_secs(2));
                 // Event subscriptions never echo input; `seen` counts doc events.
                 let (mut subscriptions, mut seen) = (std::collections::BTreeSet::new(), 0);
                 loop {
                     let frame: Frame = loop {
+                        #[cfg(test)]
+                        if pending_doc.is_some() && doc.deferred_doc_get_ready() {
+                            let request = pending_doc.take().ok_or(crate::Error::CoreState)?;
+                            let Some(Ok(result)) = doc.call("doc.get", &request["params"]) else {
+                                return Err(crate::Error::CoreState.into());
+                            };
+                            let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                            server.write_all(&encode(
+                                0,
+                                Kind::Data,
+                                reply.to_string().as_bytes(),
+                            )?)?;
+                            doc.finish_deferred_doc_get();
+                        }
                         if probe.close.load(std::sync::atomic::Ordering::Acquire) {
                             return Ok(());
                         }
@@ -314,6 +330,11 @@ impl Host {
                         continue;
                     }
                     let method = request["method"].as_str().unwrap_or_default();
+                    #[cfg(test)]
+                    if method == "doc.get" && doc.defer_doc_get() {
+                        pending_doc = Some(request.clone());
+                        continue;
+                    }
                     let answer = if method == "terminal.get" {
                         let id = request["params"]["terminal"].as_str().unwrap_or_default();
                         let live = namespace
@@ -460,6 +481,52 @@ pub(crate) fn connect() -> crate::Result<CoreBackend> {
     HOST.get_or_init(Host::default)
         .recorded(false)
         .map(|(backend, _)| backend)
+}
+
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+struct OfflinePeer {
+    host: Host,
+    probe: paste::Probe,
+}
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+fn offline_peers() -> &'static [OfflinePeer; 2] {
+    static PEERS: std::sync::OnceLock<[OfflinePeer; 2]> = std::sync::OnceLock::new();
+    PEERS.get_or_init(|| {
+        std::array::from_fn(|_| {
+            let host = Host::default();
+            if let Ok(value) =
+                serde_json::from_str(include_str!("../fixtures/herdr-app/two-spaces.json"))
+            {
+                host.doc.set_qa_doc(value);
+            }
+            *host
+                .terminals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                vec!["t1".into(), "t2".into(), "t30".into()];
+            OfflinePeer {
+                host,
+                probe: paste::Probe::default(),
+            }
+        })
+    })
+}
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+pub(crate) fn connect_offline_qa(host: &str) -> crate::Result<CoreBackend> {
+    let index = crate::offline_doc_qa::host_index(host).ok_or(crate::Error::CoreState)?;
+    let peer = &offline_peers()[index];
+    peer.host
+        .with_paste(false, peer.probe.clone())
+        .map(|(backend, _)| backend)
+}
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+pub(crate) fn offline_qa_receipts() -> serde_json::Value {
+    let peers = offline_peers();
+    let receipts = peers
+        .iter()
+        .map(|peer| peer.probe.lock().inputs.clone())
+        .collect::<Vec<_>>();
+    crate::offline_doc_qa::receipt_value(&receipts)
 }
 
 fn send_put_reply(

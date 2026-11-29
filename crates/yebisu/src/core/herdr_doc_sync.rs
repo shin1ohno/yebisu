@@ -123,6 +123,21 @@ fn unsent() -> std::sync::MutexGuard<'static, BTreeMap<String, Intent>> {
     UNSENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(test)]
+pub(super) fn seed_unsent(host: &str, intent: Intent) {
+    unsent().insert(host.to_owned(), intent);
+}
+
+#[cfg(test)]
+pub(super) fn has_unsent(host: &str) -> bool {
+    unsent().contains_key(host)
+}
+
+#[cfg(test)]
+pub(super) fn clear_unsent(host: &str) {
+    unsent().remove(host);
+}
+
 /// How one intent ended.
 enum Outcome {
     Unchanged,
@@ -205,6 +220,26 @@ impl Default for DocPlan {
     }
 }
 
+pub(crate) struct DocControl {
+    stop: Arc<AtomicBool>,
+    writes_ready: Arc<AtomicBool>,
+}
+
+impl From<Arc<AtomicBool>> for DocControl {
+    fn from(stop: Arc<AtomicBool>) -> Self {
+        Self {
+            stop,
+            writes_ready: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl From<(Arc<AtomicBool>, Arc<AtomicBool>)> for DocControl {
+    fn from((stop, writes_ready): (Arc<AtomicBool>, Arc<AtomicBool>)) -> Self {
+        Self { stop, writes_ready }
+    }
+}
+
 /// The running reader. Dropping it stops the thread and joins it within
 /// `status::JOIN_BOUND`.
 pub(crate) struct DocSync {
@@ -221,8 +256,12 @@ impl DocSync {
         (backend, host): (&CoreBackend, &str),
         mailbox: DocMailbox,
         inbox: Arc<Mutex<Live>>,
-        session_stop: Arc<AtomicBool>,
+        control: impl Into<DocControl>,
     ) -> std::io::Result<Option<(Self, DocWriter)>> {
+        let DocControl {
+            stop: session_stop,
+            writes_ready,
+        } = control.into();
         match plan.source {
             DocSource::Core => {}
             #[cfg(test)]
@@ -252,7 +291,12 @@ impl DocSync {
             tracker: Tracker::new(plan.period),
             due: Vec::new(),
         };
-        let mut unsent = unsent().remove(host);
+        let mut unsent_taken = writes_ready.load(Ordering::Acquire);
+        let mut unsent = if unsent_taken {
+            unsent().remove(host)
+        } else {
+            None
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let own = stop.clone();
         let (ended_tx, ended) = mpsc::channel::<()>();
@@ -277,18 +321,29 @@ impl DocSync {
                         },
                         None => wait(EVENT_WAIT, &stopped),
                     }
-                    if due && !stopped() {
+                    let read = due && !stopped();
+                    if read {
                         reader.read(&stopped);
                         last_read = Some(Instant::now());
-                        reader.remove_ended(&stopped);
                     }
-                    // One intent at a time, each applied to the latest read.
-                    if last_read.is_some() && !stopped() {
-                        let next = unsent.take().or_else(|| writes.try_recv().ok());
-                        if let Some(intent) = next {
-                            reader.write(intent, &stopped);
+                    #[cfg(test)]
+                    crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-before-write");
+                    if writes_ready.load(Ordering::Acquire) && !stopped() {
+                        if read {
+                            reader.remove_ended(&stopped);
+                        }
+                        if last_read.is_some() {
+                            if !unsent_taken {
+                                unsent = self::unsent().remove(&reader.host);
+                                unsent_taken = true;
+                            }
+                            if let Some(intent) = unsent.take().or_else(|| writes.try_recv().ok()) {
+                                reader.write(intent, &stopped);
+                            }
                         }
                     }
+                    #[cfg(test)]
+                    crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-after-write");
                 }
             })?;
         Ok(Some((

@@ -7,6 +7,10 @@ use crate::{
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 
 fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
+    #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+    if crate::offline_doc_qa::enabled() {
+        return crate::core_mock::connect_offline_qa(host);
+    }
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     if std::env::var_os("YEBISU_CORE_QA").is_some() {
         return crate::core_mock::connect();
@@ -73,6 +77,7 @@ impl Smoke {
                 name,
                 focus,
                 expected_core_id: None,
+                initial_doc_selection: None,
             },
             cx,
         )
@@ -121,6 +126,7 @@ impl Smoke {
             name,
             focus: None,
             expected_core_id: None,
+            initial_doc_selection: None,
         };
         let column = self.shell.single_pane.mailbox();
         #[cfg(test)]
@@ -177,6 +183,7 @@ impl Smoke {
             name: "default".into(),
             focus: None,
             expected_core_id: None,
+            initial_doc_selection: None,
         };
         let result = self.check_space_connection().and_then(|()| {
             self.input_transition(|this| {
@@ -371,7 +378,18 @@ impl TerminalView {
         self.needs_focus = true;
         self.reconnect_pending = false;
         #[cfg(target_os = "ios")]
-        let root = crate::core::workspace_root();
+        let root = {
+            #[cfg(all(target_abi = "sim", feature = "test-support"))]
+            if crate::offline_doc_qa::enabled() {
+                None
+            } else {
+                crate::core::workspace_root()
+            }
+            #[cfg(not(all(target_abi = "sim", feature = "test-support")))]
+            {
+                crate::core::workspace_root()
+            }
+        };
         #[cfg(not(target_os = "ios"))]
         let root = None;
         let host = target.host.clone();

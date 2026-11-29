@@ -31,12 +31,6 @@ impl Listed {
     pub(crate) fn forget(&mut self, name: &str) {
         self.rows.retain(|row| row.name != name);
     }
-
-    fn holds(&self, name: &str) -> Option<&SessionInfo> {
-        self.rows
-            .iter()
-            .find(|row| row.name == name && row.confirmed)
-    }
 }
 
 impl TerminalView {
@@ -129,7 +123,7 @@ impl Smoke {
         target: CoreRow,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        if self.input_modal() || self.new_space_open() {
+        if self.input_modal() {
             return Err(crate::Error::Ssh("Close the sheet first".into()));
         }
         if let CoreRow::Space(identity) = &target
@@ -209,6 +203,7 @@ impl Smoke {
                 name: session.to_owned(),
                 focus: address.map(str::to_owned),
                 expected_core_id,
+                initial_doc_selection: None,
             },
             cx,
         )?;
@@ -227,16 +222,16 @@ impl Smoke {
         identity: &str,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        let (session, _) = session::split_space_identity(identity);
-        let row = self
+        let (row, initial_doc_selection) = self
             .terminal_for(host, HerdrKind::Herdr2)
-            .and_then(|view| view.listed.holds(session))
+            .and_then(|view| session::offline_target(identity, &view.listed.rows))
             .ok_or_else(|| crate::Error::Ssh("Stale Herdr 2 row; tap again".into()))?;
         let target = crate::core::SessionTarget {
             host: host.to_owned(),
-            name: session.to_owned(),
+            name: row.name.clone(),
             focus: None,
             expected_core_id: row.core_id.clone(),
+            initial_doc_selection,
         };
         self.shell.sidebar.reveal_host(host);
         self.connect_core_target(target, cx)
