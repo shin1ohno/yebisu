@@ -3,6 +3,8 @@
 /// a constant in crates/yebisu/src/qa_ax_ids.rs, marked on the control it names;
 /// scripts/ios/qa-ax-ids-check.py fails if a string here is not defined there.
 enum QAIds {
+    static let offlineDocFirst = "qa.sidebar.offline-doc-first"
+    static let offlineDocSecond = "qa.sidebar.offline-doc-second"
     // Issue #143 rename in place (SmokeQA+Rename.swift).
     static let sidebarCurrentSpace = "qa.sidebar.current-space"
     static let sidebarSpaceRename = "qa.sidebar.space-rename"

@@ -994,3 +994,12 @@ approximation of hardware-only (`keyboard-bar-check.py`); it proves no device be
 | LD6 | The arrow key: tap each side; flick from the centre out of each side; hold an arrow; lift in the centre | Each tap and flick sends one arrow of that side; a hold repeats after about half a second and faster farther out; lifting in the centre sends nothing |
 | LD7 | Attach a Magic Keyboard, then detach it, also once while composing Japanese | Attached: no yebisu keys (no row, no bar items); detached: the row (or the bar) returns; the composition survives the switch |
 | LD8 | Rotate the iPad mini with the keyboard up, both ways | Portrait has the row, landscape the bar; never both, never neither |
+
+## Offline Herdr 2 document spaces (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| OD1 | Open host A's second Herdr 2 document space; switch to another host B using Herdr 1; reopen A's second row and type a unique marker | A's names, order and tab counts remain visible; the exact A terminal receives the marker once | Pending owner device QA: record device, OS, build and both host versions |
+| OD2 | Repeat OD1 with B using Herdr 2 | The same rows remain visible and the marker reaches A's selected terminal once | Pending owner device QA: record device, OS, build and both host versions |
+
+Simulator results do not establish real IME or hardware-keyboard behavior.

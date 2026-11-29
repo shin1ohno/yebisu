@@ -154,10 +154,32 @@ pub(crate) fn catalog_content(
             }
         })
         .collect::<Vec<_>>();
+    let spaces = project_spaces(current, catalog, &rows);
+    let lines = rows
+        .iter()
+        .map(|row| {
+            let (session, address) = split_pane_identity(&row.identity.pane);
+            let place = catalog
+                .iter()
+                .find(|entry| entry.name == session)
+                .and_then(|entry| doc_place(entry, address));
+            AgentLine {
+                shown: crate::shell::sidebar::display_name(row, &rows),
+                space: Some(
+                    place.map_or_else(|| one_line(session), |(_, name, _)| name.to_owned()),
+                ),
+                row: row.clone(),
+            }
+        })
+        .collect();
+    (spaces, lines)
+}
+
+fn project_spaces(current: &str, catalog: &[SessionInfo], rows: &[AgentRow]) -> Vec<SpaceEntry> {
     let documented = catalog
         .iter()
         .find(|entry| entry.name == HERDR2_SESSION && entry.doc.is_some());
-    let spaces = catalog
+    catalog
         .iter()
         .flat_map(|entry| {
             let agents = rows
@@ -186,25 +208,7 @@ pub(crate) fn catalog_content(
             }
             vec![space]
         })
-        .collect();
-    let lines = rows
-        .iter()
-        .map(|row| {
-            let (session, address) = split_pane_identity(&row.identity.pane);
-            let place = catalog
-                .iter()
-                .find(|entry| entry.name == session)
-                .and_then(|entry| doc_place(entry, address));
-            AgentLine {
-                shown: crate::shell::sidebar::display_name(row, &rows),
-                space: Some(
-                    place.map_or_else(|| one_line(session), |(_, name, _)| name.to_owned()),
-                ),
-                row: row.clone(),
-            }
-        })
-        .collect();
-    (spaces, lines)
+        .collect()
 }
 
 /// The `default` session's rows when it read the document (Design F): one
@@ -320,23 +324,48 @@ pub(crate) fn host_entry(
 /// One row per confirmed space a host listed last, without agents: drawn
 /// while the host has no connected session.
 fn listed_spaces(current: &str, listed: &[SessionInfo]) -> Vec<SpaceEntry> {
-    listed
+    let confirmed = listed
         .iter()
         .filter(|row| row.confirmed)
-        .map(|row| {
-            let mut space = space_entry(
-                HerdrKind::Herdr2,
-                SpaceInput {
-                    id: row.name.clone(),
-                    name: one_line(&row.name),
-                    tabs: row.tabs.len(),
-                    branch: None,
-                    current: row.name == current,
-                },
-                &[],
-            );
+        .cloned()
+        .collect::<Vec<_>>();
+    project_spaces(current, &confirmed, &[])
+        .into_iter()
+        .map(|mut space| {
             space.detail = NOT_CONNECTED.into();
             space
         })
         .collect()
+}
+
+pub(super) fn offline_target<'a>(
+    identity: &str,
+    listed: &'a [SessionInfo],
+) -> Option<(&'a SessionInfo, Option<crate::core::InitialDocSelection>)> {
+    let (name, suffix) = split_space_identity(identity);
+    if name.is_empty() || suffix.is_some_and(|id| id.is_empty() || id.contains('\0')) {
+        return None;
+    }
+    let row = listed
+        .iter()
+        .find(|row| row.confirmed && row.name == name)?;
+    if !listed_spaces("", listed)
+        .iter()
+        .any(|space| space.id == identity)
+    {
+        return None;
+    }
+    let selection = match suffix {
+        Some(id) => Some(crate::core::InitialDocSelection::Space(id.to_owned())),
+        None if name == HERDR2_SESSION
+            && matches!(
+                row.doc.as_ref().map(|doc| &doc.state),
+                Some(DocRows::Readable(_))
+            ) =>
+        {
+            Some(crate::core::InitialDocSelection::Local)
+        }
+        None => None,
+    };
+    Some((row, selection))
 }

@@ -537,3 +537,14 @@ pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";
 /// Forward port… in a host row's long-press menu (shell/sidebar/long_press.rs).
 pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
+
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim", feature = "test-support")),
+    allow(dead_code)
+)]
+pub(crate) const OFFLINE_DOC_SPACE_FIRST: &str = "qa.sidebar.offline-doc-first";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim", feature = "test-support")),
+    allow(dead_code)
+)]
+pub(crate) const OFFLINE_DOC_SPACE_SECOND: &str = "qa.sidebar.offline-doc-second";

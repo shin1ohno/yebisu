@@ -458,13 +458,26 @@ pub(crate) fn run() {
                     // This fixture never loads saved hosts/settings or accesses keys.
                     return;
                 }
+                #[cfg(all(target_abi = "sim", feature = "test-support"))]
+                if crate::offline_doc_qa::enabled() {
+                    return;
+                }
                 this.start_settings(cx);
                 this.query_notification_permission();
                 this.start_job(crate::setup::Job::Load, cx);
                 this.start_launch_restore(cx);
             });
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_TERMINAL_QA").is_some() {
+            if std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
+                #[cfg(feature = "test-support")]
+                {
+                    !crate::offline_doc_qa::enabled()
+                }
+                #[cfg(not(feature = "test-support"))]
+                {
+                    true
+                }
+            } {
                 entity.update(cx, |this, cx| {
                     this.terminal.reconnect.begin("qa@private-peer".into());
                     let generation = this.terminal.link.reset();
@@ -503,6 +516,11 @@ pub(crate) fn run() {
             #[cfg(target_abi = "sim")]
             if std::env::var_os("YEBISU_CORE_QA").is_some() {
                 entity.update(cx, |this, cx| {
+                    #[cfg(feature = "test-support")]
+                    if crate::offline_doc_qa::enabled() {
+                        crate::offline_doc_qa::launch(this, cx);
+                        return;
+                    }
                     this.setup.busy = false;
                     this.setup_input.set_text("qa@private-core".into());
                     this.connect_core(cx);

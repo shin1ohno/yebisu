@@ -224,3 +224,9 @@ mod sh1_156_tap_tests;
 #[cfg(any(target_os = "ios", test))]
 #[allow(dead_code)]
 mod shell;
+
+#[cfg(any(
+    test,
+    all(target_os = "ios", target_abi = "sim", feature = "test-support")
+))]
+mod offline_doc_qa;
