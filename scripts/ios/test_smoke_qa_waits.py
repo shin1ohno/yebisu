@@ -296,6 +296,7 @@ class S6Identifiers(unittest.TestCase):
         self.assertIn('XCTAssertNotEqual(painted.string("settings_host_line"), "Host: " + stale', host)
         self.assertIn('"host_line": painted.string("settings_host_line")', host)
         self.assertNotIn('text.contains("Host: "', host)
+        self.assertIn("ocrLines(host: host, stale: stale)", host)
         for fixed in ("File path unavailable", "Unavailable", "daemon-effective state unverified"):
             self.assertIn('text.contains("%s")' % fixed, host)
 
@@ -307,7 +308,7 @@ class S6Identifiers(unittest.TestCase):
                 text = path.read_text()
                 if path.name == "SmokeQA+Theme.swift":
                     self.assertEqual(text.count("VNRecognizeTextRequest()"), 1)
-                    self.assertIn("VNRecognizeTextRequest()", body(text, "private func p15Host("))
+                    self.assertIn("VNRecognizeTextRequest()", body(text, "private func ocrLines("))
                 else:
                     self.assertNotIn("import Vision", text)
                     self.assertNotIn("VNRecognizeTextRequest", text)

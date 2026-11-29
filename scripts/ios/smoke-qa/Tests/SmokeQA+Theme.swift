@@ -138,13 +138,17 @@ extension SmokeQA {
             $0.string("host") == host && $0.string("settings_page") == "appearance"
                 && $0.string("settings_host_line") == hostLine
         }
-        let shot = XCUIScreen.main.screenshot()
-        let image = try XCTUnwrap(shot.image.cgImage)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.customWords = [host, stale, "Unavailable", "File path unavailable"]
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        // The fixed texts are static, but the first frame after the page opened can be blurred
+        // while the sheet settles under load (OCR read "Host. da-alnha"), so the screen is read
+        // again, up to 6 times 0.5 s apart, until all of them are found; the last read is kept.
+        let fixed = ["File path unavailable", "Unavailable", "daemon-effective state unverified"]
+        var lines: [String] = []
+        for attempt in 0..<6 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.5) }
+            lines = try ocrLines(host: host, stale: stale)
+            let joined = lines.joined(separator: "\n")
+            if fixed.allSatisfy({ joined.contains($0) }) { break }
+        }
         let text = lines.joined(separator: "\n")
         ui.append(["kind": "host-screen", "stage": stage, "host": host, "stale": stale,
                    "host_line": painted.string("settings_host_line") ?? "",
@@ -156,5 +160,15 @@ extension SmokeQA {
         XCTAssertTrue(text.contains("File path unavailable"), "No invented remote path; OCR: \(lines)")
         XCTAssertTrue(text.contains("Unavailable"), "Read authority is unavailable; OCR: \(lines)")
         XCTAssertTrue(text.contains("daemon-effective state unverified"), "OCR: \(lines)")
+    }
+
+    private func ocrLines(host: String, stale: String) throws -> [String] {
+        let shot = XCUIScreen.main.screenshot()
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.customWords = [host, stale, "Unavailable", "File path unavailable"]
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 }
