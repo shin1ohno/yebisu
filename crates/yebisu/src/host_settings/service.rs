@@ -25,6 +25,16 @@ pub(crate) struct Status {
     pub(crate) state: State,
 }
 
+impl Slot {
+    /// Drops the queued request of a quarantined service and says why.
+    fn drop_pending(&mut self) {
+        if self.pending.take().is_some() {
+            self.model.disconnect();
+            self.unavailable = Some(Error::UnsupportedTeardownFence);
+        }
+    }
+}
+
 impl Status {
     pub(crate) fn loading(&self) -> bool {
         matches!(self.state, State::Loading(_))
@@ -207,7 +217,11 @@ impl Shared {
                     if slot.closed {
                         return;
                     }
-                    if let Some(context) = slot.pending.take() {
+                    // The dispatch side of the fence: after an unproven
+                    // teardown nothing queued is ever sent.
+                    if slot.quarantined {
+                        slot.drop_pending();
+                    } else if let Some(context) = slot.pending.take() {
                         let cancel = Arc::new(AtomicBool::new(false));
                         slot.running = Some(Arc::clone(&cancel));
                         break (context, cancel);
@@ -217,16 +231,19 @@ impl Shared {
             };
             let outcome = self.run(&context, &cancel);
             self.publish(&context, &cancel, outcome);
+            self.owner.disarm(&cancel);
         }
     }
 
     fn run(&self, context: &ApprovedReadContext, cancel: &Arc<AtomicBool>) -> Outcome {
         // The queue counts against the total deadline, and the owner is asked
-        // again right before anything is sent.
+        // again right before anything is sent. Arming hands the owner this
+        // read's cancel flag: a credential, trust, host or view change from
+        // now on stops it in flight, not only at publication.
         let Some(deadline) = context.accepted_at.checked_add(TIMEOUT) else {
             return Outcome::File(FileState::Failed(Error::Exhausted));
         };
-        if cancel.load(Ordering::Acquire) || !self.owner.current(context) {
+        if cancel.load(Ordering::Acquire) || !self.owner.arm(context, cancel) {
             return Outcome::Discard;
         }
         if Instant::now() >= deadline {
@@ -246,7 +263,10 @@ impl Shared {
         // Whatever happened, the channel ends with a receipt or the service
         // stops reading: an abort nobody proved is never followed by an exec.
         if !channel.end() {
-            self.lock().quarantined = true;
+            let mut slot = self.lock();
+            slot.quarantined = true;
+            // A request queued while this read ran is dropped, not sent.
+            slot.drop_pending();
         }
         Outcome::File(match result {
             Ok(Some(bytes)) => parse(Some(&bytes)),

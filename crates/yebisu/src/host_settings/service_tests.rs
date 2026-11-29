@@ -226,3 +226,75 @@ fn stderr_text_and_file_bytes_never_reach_the_status() {
     );
     assert!(!format!("{status:?}").contains("SSSS"));
 }
+
+#[test]
+fn a_read_queued_before_an_unproven_teardown_is_dropped_not_sent() {
+    // Order: A is reading, B is requested (cancelling A), A's end proves nothing.
+    let owner = ready_owner();
+    let gate = Arc::new(Gate::default());
+    let mut first = FakeChannel::stalled();
+    first.end_complete = false;
+    first.end_gate = Some(gate.clone());
+    let reading = first.reading.clone();
+    let ending = first.ended.clone();
+    let connector = FakeConnector::with(vec![first, FakeChannel::exits(Some(0), TOML)]);
+    let service = service(owner, &connector);
+    service.begin(5, Instant::now());
+    wait_for(|| reading.load(Ordering::Acquire));
+    service.begin(5, Instant::now());
+    wait_for(|| ending.load(Ordering::Acquire) == 1);
+    gate.release();
+    wait_for(|| service.quarantined());
+    let status = wait(&service, |status| !status.loading());
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        connector.opens(),
+        1,
+        "a queued exec dispatched after Unproven"
+    );
+    assert_eq!(status.unavailable, Some(Error::UnsupportedTeardownFence));
+    assert!(!matches!(file_of(&status), Some(FileState::Parsed(_))));
+}
+
+/// Waits at most `budget` for the first read's channel to be ended.
+fn ended_within(ended: &std::sync::atomic::AtomicUsize, budget: Duration) -> bool {
+    let until = Instant::now() + budget;
+    while Instant::now() < until {
+        if ended.load(Ordering::Acquire) == 1 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    ended.load(Ordering::Acquire) == 1
+}
+
+#[test]
+fn a_trust_or_key_revocation_stops_the_read_in_flight() {
+    // Not only the publication: the running channel is asked to end. 250 ms is
+    // the observation window; the plan's 100 ms budget is a target, not a bound.
+    type Change = fn(&Owner);
+    let changes: [(&str, Change); 4] = [
+        ("trust", |owner| owner.bump_trust()),
+        ("credential", |owner| owner.bump_credential()),
+        ("retire", |owner| owner.retire(5)),
+        ("view", |owner| owner.deselect()),
+    ];
+    for (name, change) in changes {
+        let owner = ready_owner();
+        let first = FakeChannel::stalled();
+        let reading = first.reading.clone();
+        let ended = first.ended.clone();
+        let connector = FakeConnector::with(vec![first]);
+        let service = service(owner, &connector);
+        service.begin(5, Instant::now());
+        wait_for(|| reading.load(Ordering::Acquire));
+        change(owner);
+        assert!(
+            ended_within(&ended, Duration::from_millis(250)),
+            "{name}: the revoked read kept running"
+        );
+        let status = wait(&service, |status| !status.loading());
+        assert!(!matches!(file_of(&status), Some(FileState::Parsed(_))));
+        assert_eq!(connector.opens(), 1);
+    }
+}

@@ -8,7 +8,10 @@ use super::{ConfigPath, Error, HostId, Identity};
 use herdr_ssh::{ClientKey, Pins, Target};
 use std::{
     fmt,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -92,6 +95,37 @@ struct Inner {
     exhausted: bool,
     view_epoch: u64,
     selection: Option<Selection>,
+    /// The cancel flag of the one read in flight, set by every change that
+    /// makes its context stale (security-plan-2 section 1).
+    armed: Option<Arc<AtomicBool>>,
+}
+
+impl Inner {
+    /// Whatever is in flight stops now: a retired copy must not keep reading.
+    fn trip(&mut self) {
+        if let Some(cancel) = self.armed.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    fn holds(&self, context: &ApprovedReadContext) -> bool {
+        let Some(selection) = self.selection.as_ref() else {
+            return false;
+        };
+        !self.exhausted
+            && self.view_epoch == context.view_epoch
+            && context.identity.host.as_str() == selection.host
+            && selection.path.as_deref() == Some(context.identity.path.as_str())
+            && self.bound.as_ref().is_some_and(|bound| {
+                bound.host == selection.host
+                    && bound.generation == context.authority.generation
+                    && bound.generation == context.identity.connection_generation
+                    && bound.credential_revision == self.credential
+                    && bound.credential_revision == context.authority.credential_revision
+                    && bound.trust_revision == self.trust
+                    && bound.trust_revision == context.authority.trust_revision
+            })
+    }
 }
 
 /// The one process-wide owner of authority, revisions and the selected view.
@@ -109,6 +143,7 @@ impl Owner {
             inner.exhausted = true;
             inner.bound = None;
             inner.retained = None;
+            inner.trip();
             inner
         })
     }
@@ -132,6 +167,7 @@ impl Owner {
         }
         inner.bound = None;
         inner.retained = None;
+        inner.trip();
     }
 
     /// Called BEFORE a key replacement starts: an unknown outcome must still
@@ -144,6 +180,7 @@ impl Owner {
         }
         inner.bound = None;
         inner.retained = None;
+        inner.trip();
     }
 
     pub(crate) fn retain(&self, retained: Retained) {
@@ -157,6 +194,8 @@ impl Owner {
         let Some(retained) = inner.retained.take() else {
             return false;
         };
+        // Any bound copy is replaced below, so its read is stale either way.
+        inner.trip();
         if inner.exhausted
             || retained.host != host
             || retained.credential_revision != inner.credential
@@ -186,6 +225,7 @@ impl Owner {
             .is_some_and(|bound| bound.generation == generation)
         {
             inner.bound = None;
+            inner.trip();
         }
     }
 
@@ -198,6 +238,7 @@ impl Owner {
             .ok_or(Error::UnsupportedIdentityFence)?;
         inner.view_epoch = epoch;
         inner.selection = Some(selection);
+        inner.trip();
         Ok(epoch)
     }
 
@@ -209,6 +250,7 @@ impl Owner {
             None => inner.exhausted = true,
         }
         inner.selection = None;
+        inner.trip();
     }
 
     pub(crate) fn view_epoch(&self) -> u64 {
@@ -267,23 +309,31 @@ impl Owner {
 
     /// Whether `context` is still exactly what the owner holds.
     pub(crate) fn current(&self, context: &ApprovedReadContext) -> bool {
-        let inner = self.lock();
-        let Some(selection) = inner.selection.as_ref() else {
+        self.lock().holds(context)
+    }
+
+    /// Checks `context` and, under the same lock, registers `cancel` as the
+    /// flag every later invalidation sets. False: nothing may be sent.
+    pub(crate) fn arm(&self, context: &ApprovedReadContext, cancel: &Arc<AtomicBool>) -> bool {
+        let mut inner = self.lock();
+        if !inner.holds(context) {
             return false;
-        };
-        !inner.exhausted
-            && inner.view_epoch == context.view_epoch
-            && context.identity.host.as_str() == selection.host
-            && selection.path.as_deref() == Some(context.identity.path.as_str())
-            && inner.bound.as_ref().is_some_and(|bound| {
-                bound.host == selection.host
-                    && bound.generation == context.authority.generation
-                    && bound.generation == context.identity.connection_generation
-                    && bound.credential_revision == inner.credential
-                    && bound.credential_revision == context.authority.credential_revision
-                    && bound.trust_revision == inner.trust
-                    && bound.trust_revision == context.authority.trust_revision
-            })
+        }
+        inner.trip();
+        inner.armed = Some(Arc::clone(cancel));
+        true
+    }
+
+    /// The read that armed `cancel` is over.
+    pub(crate) fn disarm(&self, cancel: &Arc<AtomicBool>) {
+        let mut inner = self.lock();
+        if inner
+            .armed
+            .as_ref()
+            .is_some_and(|armed| Arc::ptr_eq(armed, cancel))
+        {
+            inner.armed = None;
+        }
     }
 }
 
