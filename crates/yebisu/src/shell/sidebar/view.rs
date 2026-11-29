@@ -546,7 +546,6 @@ impl Smoke {
             HerdrKind::Herdr2 => "sidebar-core-space",
         };
         let id = format!("{prefix}-{host}-{}", space.id);
-        let icon_row = id.clone();
         let detail_id = format!("{id}-detail");
         div()
             .id(gpui::ElementId::Name(id.clone().into()))
@@ -595,14 +594,8 @@ impl Smoke {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(agent_icon::SPACE.gap))
                     .min_w_0()
                     .pl(px(metric::DETAIL_INDENT))
-                    .children(
-                        space
-                            .icon
-                            .map(|icon| icon.draw(&icon_row, agent_icon::SPACE)),
-                    )
                     .child(
                         second_line(space.detail.clone())
                             .debug_selector(move || detail_id)
