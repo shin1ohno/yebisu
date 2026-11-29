@@ -16,6 +16,7 @@ use std::{
 };
 
 pub(crate) mod agent_icon;
+pub(crate) mod agent_menu;
 pub(crate) mod forward_row;
 pub(crate) mod icons;
 pub(crate) mod long_press;
@@ -55,7 +56,7 @@ pub(crate) struct SidebarState {
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
-    agent_menu: Option<long_press::AgentMenu>,
+    agent_menu: Option<agent_menu::AgentMenu>,
 }
 
 #[derive(Debug, Default)]

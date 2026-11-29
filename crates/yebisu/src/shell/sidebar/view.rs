@@ -2,8 +2,9 @@
 use super::{
     AGENT_ROW_HEIGHT, HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, accessibility_name,
     agent_icon,
+    agent_menu::AgentMenu,
     icons::{self, Icon},
-    long_press::{AgentMenu, PressedRow, agent_press_layer, long_press_layer},
+    long_press::{PressedRow, agent_press_layer, long_press_layer},
     model::{
         AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
         order_hosts, record_live, snapshot_content,
@@ -131,8 +132,14 @@ fn heading(text: &'static str) -> gpui::Div {
         .text_color(rgb(color::MUTED))
         .child(text)
         .when(text == AGENTS_HEADING, |row| {
-            row.mt(px(metric::HEADING_GAP))
+            row.relative()
+                .mt(px(metric::HEADING_GAP))
                 .child(div().font_weight(weight::MEDIUM).child("Needs you first"))
+                // An inert place the agent-menu QA presses to dismiss a menu.
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::SIDEBAR_AGENTS_HEADING,
+                    AGENTS_HEADING,
+                ))
         })
 }
 
@@ -747,26 +754,57 @@ impl Smoke {
                     )
                     .child(second_line(line.place(&host_name))),
             )
-            .when(id.kind == HerdrKind::Herdr1, |row| {
-                row.child(agent_press_layer(press, cx))
-            })
+            // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
+            // press, a secondary click or a Control-click.
+            .child(agent_press_layer(press.clone(), cx))
             .when(current_agent, |row| {
                 row.children(crate::qa_ax::mark(
                     crate::qa_ax::ids::SIDEBAR_CURRENT_AGENT,
                     "Current agent",
                 ))
             })
-            .on_click(cx.listener(move |this, _, window, cx| match id.kind {
-                HerdrKind::Herdr1 => this.tap_row(tap.clone(), window, cx),
-                HerdrKind::Herdr2 => {
-                    window.dismiss_virtual_keyboard();
-                    this.tap_core_row(
-                        &id.host,
-                        &boot,
-                        generation,
-                        CoreRow::Agent(id.pane.clone()),
-                        cx,
-                    );
+            // The agent-menu QA's Herdr 2 row (YEBISU_CORE_QA: only t2 is an agent).
+            .when(id.kind == HerdrKind::Herdr2, |row| {
+                row.children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::SIDEBAR_CORE_AGENT,
+                    "Herdr 2 agent",
+                ))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let press = press.clone();
+                    move |this, event: &MouseDownEvent, _, cx| {
+                        this.secondary_agent_press(press.clone(), event.position);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                // iPadOS treats a Control-click as a secondary click.
+                if let ClickEvent::Mouse(click) = event
+                    && crate::edit_menu_gestures::secondary_press(
+                        click.down.button,
+                        &click.down.modifiers,
+                    )
+                {
+                    this.secondary_agent_press(press.clone(), click.down.position);
+                    cx.notify();
+                    return;
+                }
+                match id.kind {
+                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), window, cx),
+                    HerdrKind::Herdr2 => {
+                        window.dismiss_virtual_keyboard();
+                        this.tap_core_row(
+                            &id.host,
+                            &boot,
+                            generation,
+                            CoreRow::Agent(id.pane.clone()),
+                            cx,
+                        );
+                    }
                 }
             }))
             .into_any_element()
