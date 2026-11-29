@@ -324,6 +324,12 @@ impl Smoke {
         self.observation.record(serde_json::json!({"kind":"p12-prepare","case":case,
             "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,
             "palette":self.actions.palette,"negative":false,"modal":true,
+            "find_gate":{"open":self.terminal.open,"core_mode":self.terminal.core_mode,
+                "core":self.terminal.core.is_some(),"suspended":self.terminal.reconnect.suspended,
+                "navigating":self.terminal.navigating.is_some(),
+                "capable":crate::find::adapter::capable(&self.terminal.live),
+                "scope":crate::find::adapter::scope(&self.terminal.live,
+                    &self.terminal.reconnect.target,self.terminal.link.generation).is_some()},
             "connected":self.terminal.live.connected,"state":self.p12_state(window),
             "catalog":crate::actions::catalog(&self.terminal).iter()
                 .map(|a|serde_json::json!({"name":a.info.name,"label":a.label,"enabled":a.available}))
