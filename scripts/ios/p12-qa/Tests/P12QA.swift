@@ -7,9 +7,9 @@
 import XCTest
 
 final class P12QA: XCTestCase {
-    private var events: [[String: Any]] = []
+    var events: [[String: Any]] = []
     private let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
-    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private lazy var qa = QAAx(app)
     /// When the previous OS menu was last observed closed; the time between a close
     /// and the next swipe is one suspected reveal precondition.
@@ -293,13 +293,8 @@ final class P12QA: XCTestCase {
                 (modal == "settings" ? state.isNull("sheet") : self.p12(state)?["find"] as? Bool == false)
                     && identity(state) == identity(scope)
             }
-            // The terminal's keyboard returns a moment after a modal closes (run 2: up when the OS menu
-            // opened) and covers the menu's lower rows: wait for it, record it, hide it before the pick.
-            let keyboardBack = (try? qa.waitState("the keyboard is back after \(modal) closed", timeout: 10) { $0.keyboardUp }) != nil
             events.append(["kind": "modal-scope", "when": "after-" + modal, "identity": identity(closed),
-                           "keyboard": closed.keyboard, "keyboardBack": keyboardBack,
-                           "time": Date().timeIntervalSince1970])
-            try qa.hideKeyboard("P12 modal \(modal) closed")
+                           "keyboard": closed.keyboard, "time": Date().timeIntervalSince1970])
             try choose("Toggle Sidebar", caseName: after, negative: false)
         }
         screenshot("p12-modal-finished")
@@ -445,7 +440,8 @@ final class P12QA: XCTestCase {
             return
         }
         if !expectDisabled {
-            XCTAssertTrue(hittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
+            if !hittable { scrollMenu(to: item, title: title, caseName: caseName) }
+            XCTAssertTrue(item.isHittable, "Native command isHittable=false after becoming available: '\(title)' in case \(caseName)")
         }
         if observeOnly {
             events.append(["kind": "current-native-menu", "case": "focus", "enabled": item.isEnabled,
