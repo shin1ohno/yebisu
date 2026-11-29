@@ -936,16 +936,17 @@ source and the paths, not of real IME behavior.
 
 ## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
 
-A split keyboard is full width and Undocked, a little above the screen's bottom edge (11 pt in
-the iPad mini Simulator). herdr-uikit gives a full-width Undocked keyboard within 32 pt of the
-bottom edge its overlap as the bottom inset, so the terminal ends above it; a keyboard moved up
-leaves the terminal as it is. The Simulator forces a split only through a private call in its
+A split keyboard is full width and Undocked, a little above the screen's bottom edge (in the
+iPad mini Simulator 11 pt in portrait, 89 pt in landscape, #276). herdr-uikit gives a full-width
+Undocked keyboard within 120 pt of the bottom edge its overlap as the bottom inset, so the
+terminal ends above it; a keyboard moved up farther (260 pt in the Simulator) leaves the terminal
+as it is. The Simulator forces a split only through a private call in its
 own build (split-inset-check.py, testKeyboardSplitInset); a device's split frame is unmeasured.
 
 | # | Action | Expected |
 |---|---|---|
 | I1 | Portrait: tap the terminal, then split the keyboard | The terminal's last line and the prompt are above the keyboard halves, not between them; the pager band shows with two panes |
-| I2 | Drag the split keyboard up | The terminal keeps its size; the lines under the keyboard stay hidden, the last line stays visible |
+| I2 | Drag the split keyboard well up (more than about 120 pt) | The terminal keeps its size; the lines under the keyboard stay hidden, the last line stays visible |
 | I3 | Join the halves while the keyboard is still at the bottom (undocked) | The terminal's last line stays above the keyboard |
 | I4 | Landscape: split the keyboard | No "Window too small"; the prompt is above the keyboard |
 
@@ -988,7 +989,7 @@ approximation of hardware-only (`keyboard-bar-check.py`); it proves no device be
 | LD1 | iPad mini portrait, docked English keyboard | The row of 15 keys above the keyboard, all the same width, none overlapping or cut; ctrl reads "ctrl", unlike ^ |
 | LD2 | Japanese (romaji or kana): type a word, with and without candidates showing | The candidates stay in the keyboard's own top row, the row above them; tapping esc and flicking the arrow key leaves the composition as it was; after the commit, esc and the arrows reach the terminal |
 | LD3 | iPad mini landscape, docked keyboard, English then Japanese | The seven-item bar (ctrl ⌥ ⎋ ⇥, the arrow key, ⌘, …) with the symbols at the top of …; with Japanese the terminal still shows (no Window too small) |
-| LD4 | Split the keyboard (Settings → General → Keyboard → Split Keyboard, then spread it) | The row spans the screen above both halves; the terminal's last line and the status bar are above the row; ctrl then c sends Control-C |
+| LD4 | Split the keyboard (Settings → General → Keyboard → Split Keyboard, then spread it), in portrait and in landscape | The row spans the screen above both halves; the terminal's last line and the status bar are above the row, also in landscape, where the Simulator's split sits 89 pt above the bottom edge; ctrl then c sends Control-C |
 | LD5 | Float the keyboard (pinch it) | The row is at the screen's bottom; the status bar and the terminal end above it; ctrl then c sends Control-C |
 | LD6 | The arrow key: tap each side; flick from the centre out of each side; hold an arrow; lift in the centre | Each tap and flick sends one arrow of that side; a hold repeats after about half a second and faster farther out; lifting in the centre sends nothing |
 | LD7 | Attach a Magic Keyboard, then detach it, also once while composing Japanese | Attached: no yebisu keys (no row, no bar items); detached: the row (or the bar) returns; the composition survives the switch |
