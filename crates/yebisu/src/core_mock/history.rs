@@ -9,6 +9,8 @@
 //! screen, in fragmented DATA frames. Lines printed later are delivered in
 //! order behind it. The markers outlive a connection, so a reconnect sees the
 //! same terminal.
+// The Simulator build compiles this peer but only the tests drive the fixture.
+#![cfg_attr(not(test), allow(dead_code))]
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
