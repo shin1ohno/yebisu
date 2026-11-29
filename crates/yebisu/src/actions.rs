@@ -247,7 +247,10 @@ pub(crate) fn catalog_effective(
     state: &Actions,
     focused: bool,
 ) -> Vec<Action> {
-    mask_catalog(terminal, !focused || command_priority_masked(terminal, state))
+    mask_catalog(
+        terminal,
+        !focused || command_priority_masked(terminal, state),
+    )
 }
 
 /// Whether a displayed shortcut is masked by terminal priority. A Herdr prefix

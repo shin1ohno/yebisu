@@ -99,8 +99,10 @@ fn herdr_prefix_chords_stay_available_under_priority_with_command_control() {
         ..TerminalView::default()
     };
     terminal.live.connected = true;
-    let mut actions = Actions::default();
-    actions.herdr_prefix = true;
+    let mut actions = Actions {
+        herdr_prefix: true,
+        ..Actions::default()
+    };
     for (priority, control) in [(false, false), (true, false), (false, true), (true, true)] {
         actions.terminal_priority = priority;
         terminal.input.options.command_control = control;
