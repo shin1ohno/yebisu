@@ -8,8 +8,8 @@ Documents/agent-menu-core.jsonl (YEBISU_AGENT_MENU_QA). Pass: the tests' printed
 whole and show one Open per test; the peer got exactly one pane.focus, for S1's agent pane; the
 core got exactly one terminal.attach of t2 (a known terminal), at least one of t1 (the launch's,
 proving the record works), no attach of an unknown terminal and no terminal.run or
-terminal.kill; every record line parses; both tests ran (their final screenshots are in the
-result) and xcodebuild exited 0. Writes summary.json into --out and exits 1 on any failure.
+terminal.kill; every line of both records parses; both tests ran (their final screenshots are in
+the result) and xcodebuild exited 0. Writes summary.json into --out and exits 1 on any failure.
 Simulator results do not prove a real trackpad's two-finger tap (AGENTS.md).
 
   agent-menu-check.py --out DIR --label NAME
@@ -83,7 +83,7 @@ def peer_focuses(records):
     return focused
 
 
-def verdicts(peer, core, core_broken, found, receipt_broken, xcode_exit, shots):
+def verdicts(peer, peer_broken, core, core_broken, found, receipt_broken, xcode_exit, shots):
     """Each check's (pass, detail)."""
     checked = {'xcodebuild': (xcode_exit == 0, 'exit %s' % xcode_exit),
                'receipts-whole': (not receipt_broken and all(len(found.get(step, [])) == 1 for step in STEPS),
@@ -95,6 +95,8 @@ def verdicts(peer, core, core_broken, found, receipt_broken, xcode_exit, shots):
     checked['herdr1-open-once'] = (one('h1-end').get('open') == 1 and one('h1-start').get('open') == 0,
                                    json.dumps([one('h1-start'), one('h1-end')]))
     checked['herdr1-focus'] = (pane is not None and focuses == [pane], json.dumps({'pane': pane, 'focuses': focuses}))
+    # A broken peer line may be a second pane.focus: "exactly one" is unproven.
+    checked['peer-record-whole'] = (not peer_broken, json.dumps(peer_broken))
     attaches = [r for r in core if r.get('method') == 'terminal.attach']
     t2 = [r for r in attaches if r.get('terminal') == 't2']
     t1 = [r for r in attaches if r.get('terminal') == 't1']
@@ -155,7 +157,7 @@ def main():
             print(line, flush=True)
     # The app is stopped before its receipts are read.
     subprocess.run(['xcrun', 'simctl', 'terminate', device, 'com.shin1ohno.yebisu'], text=True, capture_output=True)
-    peer, _ = parse_jsonl(peer_path.read_text() if peer_path.is_file() else '')
+    peer, peer_broken = parse_jsonl(peer_path.read_text() if peer_path.is_file() else '')
     core, core_broken = parse_jsonl(core_path.read_text() if core_path.is_file() else '')
     for path in (peer_path, core_path):
         if path.is_file():
@@ -174,7 +176,7 @@ def main():
                 shots.add(name)
                 shutil.copyfile(export / attachment['exportedFileName'], out / (name + '.png'))
     found, receipt_broken = receipts(test.stdout)
-    checked = verdicts(peer, core, core_broken, found, receipt_broken, test.returncode, shots)
+    checked = verdicts(peer, peer_broken, core, core_broken, found, receipt_broken, test.returncode, shots)
     summary = {'label': args.label, 'xcodebuild_exit': test.returncode, 'peer_records': len(peer),
                'core_records': len(core),
                'verdicts': {name: {'pass': ok, 'detail': detail} for name, (ok, detail) in checked.items()}}

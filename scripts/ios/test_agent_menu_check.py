@@ -31,15 +31,18 @@ RECEIPTS = (
 
 
 class AgentMenuCheckTests(unittest.TestCase):
-    def judge(self, peer=None, core=None, core_text=None, out=None, exit_code=0, shots=CHECK.SHOTS):
-        peer = [focus('w1:p1')] if peer is None else peer
+    def judge(self, peer=None, peer_text=None, core=None, core_text=None, out=None, exit_code=0, shots=CHECK.SHOTS):
+        if peer_text is None:
+            peer_text = '\n'.join(json.dumps(r) for r in ([focus('w1:p1')] if peer is None else peer))
+        peer_records, peer_broken = CHECK.parse_jsonl(peer_text)
         if core_text is None:
             core = [{'method': 'terminal.list', 'terminal': None, 'known': None}, attach('t1'),
                     attach('t2')] if core is None else core
             core_text = '\n'.join(json.dumps(r) for r in core)
         records, broken = CHECK.parse_jsonl(core_text)
         found, receipt_broken = CHECK.receipts(stdout(*RECEIPTS) if out is None else out)
-        return CHECK.verdicts(peer, records, broken, found, receipt_broken, exit_code, set(shots))
+        return CHECK.verdicts(peer_records, peer_broken, records, broken, found, receipt_broken, exit_code,
+                              set(shots))
 
     def failed(self, checked):
         return sorted(name for name, (ok, _) in checked.items() if not ok)
@@ -76,6 +79,11 @@ class AgentMenuCheckTests(unittest.TestCase):
     def test_a_broken_core_line_fails(self):
         text = '\n'.join(json.dumps(r) for r in (attach('t1'), attach('t2'))) + '\n{"method": "terminal.att'
         self.assertEqual(self.failed(self.judge(core_text=text)), ['core-record-whole'])
+
+    def test_a_broken_peer_line_fails(self):
+        # One good H1 focus plus a cut-off line, which may have been a second focus.
+        text = json.dumps(focus('w1:p1')) + '\n{"ClientShellEndpointRequest": {"request": "{\\"method'
+        self.assertEqual(self.failed(self.judge(peer_text=text)), ['peer-record-whole'])
 
     def test_a_broken_or_missing_receipt_fails(self):
         whole = stdout(*RECEIPTS)
