@@ -6,14 +6,26 @@ The pinned SDK emits UICommand without a key input, so selection enters the
 action handler. Hardware keys retain the terminal adapter and never borrow a
 menu action's identity. Command-hold is deferred by the owner decision.
 
-`native_menus::catalog_rows(terminal, actions, focused)` is the presentation API
-for both menus and the future Settings Keyboard page: supported IDs, localized
-labels, default shortcuts and current availability. It shares `actions::catalog`
-with the execution check. Local sidebar/palette commands work offline; remote
-commands additionally require connection, compatible version, no suspension or
-pending navigation, a snapshot target, and the method capability. Focus and
-priority are checked by the common entry gate. RPC execution also revalidates
-the inbox snapshot and capability before sending.
+`actions::catalog_effective(terminal, actions, focused)` is the one availability
+every consumer reads: supported IDs, localized labels, default shortcuts and
+current availability, with the entry policy applied once (no terminal focus, or
+terminal priority over Command-held control, makes every command unavailable).
+`native_menus::catalog_rows` (the OS menu's rows and its execution gate) and the
+Settings Keyboard page (`settings_pages::keyboard::shortcut_rows`, which shows
+the terminal it returns to, so with focus) both read it, so the page and the
+menu cannot disagree: `native_menus::tests::menu_rows_match_settings_keyboard_*`
+compares them over connection, priority and Command-as-Control, and two source
+mutations (`settings-availability`, `effective-mask`) must fail it. The page
+follows the key path it displays: a Herdr prefix chord holds no ⌘ and
+`run_shortcut` never applies the priority mask to it (L57), so with the prefix
+style `actions::catalog_for_keys` masks by focus alone (`key_path_masked`),
+while the OS menu keeps `catalog_effective`. The mutations `prefix-bypass`,
+`help-row-mask` (the "Keyboard shortcuts" row's own mask), `menu-focus` and
+`keys-focus` (each focus condition alone) must fail their named tests. Local
+sidebar/palette commands work offline; remote commands additionally require
+connection, compatible version, no suspension or pending navigation, a snapshot
+target, and the method capability. RPC execution also revalidates the inbox
+snapshot and capability before sending.
 
 Menu selection checks the installed scope against current host, boot, link
 generation, input epoch, pane/tab/workspace, focus, palette and availability.
@@ -51,9 +63,21 @@ its own Release control, and the XCTest finds every fixture control by its QA
 identifier (`qa.p12.*`) before the first hold and confirms each press in
 `qa.state` (UI test redesign S5). The oracle rejects a hold that reaches 60 s.
 
-The P11 Settings UI is unmerged and main's settings sheet is unmounted. This PR
-provides and tests the catalog API; mounted Settings/search modal behavior stays
-unverified, blocked on the corresponding UI integration. No P11 code is stacked.
+Settings and Find (the terminal search) are covered by a second launch of the
+installed app, `P12QA.testModalMenus` with `YEBISU_P12_QA=modal`, judged by
+`p12-oracle.py validate_modal` and reported as `p11_p13_modal_integration` in
+the verdict. The fixture panel opens and closes each modal through the entry
+points a tap or the shortcut uses (it stays above the Settings sheet); only OS
+menu picks execute commands. With a modal open, Springboard lists Toggle Sidebar
+as a disabled button, the app's receiver is never called and the peer sees no
+request or input; after the modal closes the same pick runs once in the pane,
+link generation and input target it began in. The pass ends with the Finish
+step's FIFO fence, which must reach the peer before the app is stopped, and
+`validate_modal_wire` rejects any request or terminal input across the whole
+pass except that one fence (a late delivery outside a pick window included); the
+modal pass's resends and retries are counted in the verdict (`modal_resends`,
+`resends`). This does not drive the sidebar's
+native search panel (a presented UIKit controller that XCTest cannot query).
 Independent review is a controller gate; this worker cannot create reviewers.
 
 ## Owner QA
@@ -65,7 +89,7 @@ Independent review is a controller gate; this worker cannot create reviewers.
 - [ ] With terminal priority and Command-as-Control enabled, verify Ctrl-D input.
 - [ ] Verify prefix keys and Japanese composition retain the previous behavior.
 - [ ] Verify native Copy/Paste with software and hardware keyboards.
-- [ ] After Settings/search integration, verify modal isolation and restored focus.
+- [ ] With Settings open, then with Find open, the Terminal menu's items are grey and a hardware Command-D types nothing; after closing, the keys and the menu work once.
 - [ ] Observe the Command-hold display; implementing the HUD is a separate task.
 
 No SDK change, merge, signing, or gesture expansion is included.
