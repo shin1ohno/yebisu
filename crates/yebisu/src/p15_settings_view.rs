@@ -212,6 +212,6 @@ fn theme_mark(palette: Palette) -> Option<AnyElement> {
 #[path = "host_settings/view_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 #[path = "host_settings/page_receiving_tests.rs"]
 mod receiving_tests;

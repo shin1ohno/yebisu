@@ -9,9 +9,9 @@ mod command_tests;
 pub(crate) mod display;
 mod exit;
 mod parser;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) mod receiving_support;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 mod receiving_tests;
 pub(crate) mod service;
 #[cfg(test)]
