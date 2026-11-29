@@ -145,6 +145,11 @@ extension SmokeQA {
         let text = lines.joined(separator: "\n")
         ui.append(["kind": "host-screen", "stage": stage, "host": host,
                    "stale": stale, "lines": lines, "time": Date().timeIntervalSince1970])
+        // What the OCR read, kept beside the screenshot so a bad reading can be told from a wrong screen.
+        let read = XCTAttachment(string: text)
+        read.name = "p15-ocr-" + stage
+        read.lifetime = .keepAlways
+        add(read)
         save("p15-" + stage)
         XCTAssertTrue(text.contains("Host: " + host), "Current host must be visible")
         XCTAssertFalse(text.contains("Host: " + stale), "Old host must not occupy the settings view")
