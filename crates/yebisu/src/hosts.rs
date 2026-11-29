@@ -5,6 +5,8 @@ mod settings_file;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;
+#[cfg(test)]
+pub(crate) use settings_file::SettingsFile;
 
 use crate::{Error, Result};
 use herdr_ssh::{KnownHosts, Pins, Target};

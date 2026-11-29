@@ -178,9 +178,20 @@ fn load_selection(host: &str) -> Selection {
 fn settings_root() -> Option<std::path::PathBuf> {
     sheprd_client::local_path::state_dir()
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), not(test)))]
 fn settings_root() -> Option<std::path::PathBuf> {
     None
+}
+/// Where a host test keeps the owner's settings-file entries.
+#[cfg(all(not(target_os = "ios"), test))]
+pub(crate) static TEST_ROOT: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+#[cfg(all(not(target_os = "ios"), test))]
+fn settings_root() -> Option<std::path::PathBuf> {
+    TEST_ROOT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// The palette choice's QA accessibility mark (UI test redesign S6), labelled
@@ -200,3 +211,7 @@ fn theme_mark(palette: Palette) -> Option<AnyElement> {
 #[cfg(test)]
 #[path = "host_settings/view_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "host_settings/page_receiving_tests.rs"]
+mod receiving_tests;
