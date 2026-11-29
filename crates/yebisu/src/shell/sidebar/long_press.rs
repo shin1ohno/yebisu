@@ -5,13 +5,12 @@
 //! The menu remembers the row it was shown for (review S4): an item runs
 //! only on that row's host and space, and a row other than the selected
 //! host or the focused space lists its items disabled, with the reason.
-use super::{AgentIdentity, view::SidebarTap};
+use super::agent_menu::AgentMenu;
 use crate::{
     app::Smoke,
     shell::{
         host_menus::{self, MenuEntry, MenuItemId, MenuScope, SpaceMenuItem},
-        rename::{RenameAnchor, RenameObject},
-        style::{color, metric, radius, shadow, text},
+        style::{color, metric, radius, text},
     },
 };
 use gpui::{
@@ -214,119 +213,8 @@ impl Smoke {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct AgentMenu {
-    pub(super) id: AgentIdentity,
-    pub(super) tap: SidebarTap,
-    pub(super) at: Point<Pixels>,
-}
-
 // SidebarSpec.dc.html:42, agent actions popover; a forward row's menu too.
 pub(super) const AGENT_MENU_WIDTH: f32 = 224.;
-
-impl Smoke {
-    pub(super) fn render_agent_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let menu = self.shell.sidebar.agent_menu.clone()?;
-        let SidebarTap::Agent {
-            boot, generation, ..
-        } = &menu.tap
-        else {
-            return None;
-        };
-        let pinned = self.shell.sidebar.is_agent_pinned(&menu.id, boot);
-        let rename = self.rename_target(RenameObject::Pane(menu.id.pane.clone()));
-        let unavailable = rename
-            .as_ref()
-            .map_or(Some(crate::shell::rename::NOT_CONNECTED), |target| {
-                self.rename_unavailable(target)
-            });
-        let tap = menu.tap.clone();
-        let boot = boot.clone();
-        let generation = *generation;
-        let id = menu.id;
-        let button = |id, label| {
-            div()
-                .id(id)
-                .role(gpui::Role::Button)
-                .aria_label(label)
-                .flex()
-                .items_center()
-                .h(px(metric::MENU_ITEM))
-                .px(px(metric::SIDE))
-                .child(label)
-        };
-        let list = div()
-            .id("sidebar-agent-menu")
-            .w(px(AGENT_MENU_WIDTH))
-            .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
-            .bg(rgb(color::RAISED))
-            .text_color(rgb(color::TEXT))
-            .shadow(vec![shadow::POPOVER.box_shadow()])
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.shell.sidebar.agent_menu = None;
-                cx.notify();
-            }))
-            .child(button("sidebar-agent-open", "Open").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.shell.sidebar.agent_menu = None;
-                    this.tap_row(tap.clone(), window, cx);
-                },
-            )))
-            .child(
-                button(
-                    "sidebar-agent-pin",
-                    if pinned { "Unpin Agent" } else { "Pin Agent" },
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.shell.sidebar.agent_menu = None;
-                    if let Err(error) =
-                        this.toggle_sidebar_agent_pin(id.clone(), &boot, generation, cx)
-                    {
-                        this.terminal.live.status = error.to_string();
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
-                button("sidebar-agent-rename", "Rename…")
-                    .text_color(rgb(if unavailable.is_some() {
-                        color::DISABLED
-                    } else {
-                        color::TEXT
-                    }))
-                    .children(crate::qa_ax::mark(
-                        crate::qa_ax::ids::SIDEBAR_AGENT_RENAME,
-                        "Rename agent",
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shell.sidebar.agent_menu = None;
-                        match rename.clone() {
-                            Some(target) => this.begin_rename(target, RenameAnchor::AgentRow),
-                            None => {
-                                this.terminal.live.status =
-                                    crate::shell::rename::NOT_CONNECTED.into();
-                            }
-                        }
-                        cx.notify();
-                    })),
-            )
-            .children(unavailable.map(|why| {
-                div()
-                    .px(px(metric::SIDE))
-                    .pb(px(metric::MENU_PADDING))
-                    .text_size(px(text::SECONDARY))
-                    .text_color(rgb(color::DISABLED))
-                    .child(why)
-            }));
-        Some(
-            deferred(anchored().position(menu.at).snap_to_window().child(list))
-                .with_priority(1)
-                .into_any_element(),
-        )
-    }
-}
 
 pub(super) fn long_press_layer(row: PressedRow, cx: &mut Context<Smoke>) -> impl IntoElement {
     row_press_layer(cx, move |app, at| app.sidebar_long_press(row.clone(), at))
@@ -344,11 +232,10 @@ impl Smoke {
     }
 }
 
+/// An AGENTS row's long press opens its menu (Herdr 1 and Herdr 2 rows,
+/// SH1-347), through the same opener as a secondary click.
 pub(super) fn agent_press_layer(menu: AgentMenu, cx: &mut Context<Smoke>) -> impl IntoElement {
-    row_press_layer(cx, move |app, at| {
-        app.shell.sidebar.long_press = None;
-        app.shell.sidebar.agent_menu = Some(AgentMenu { at, ..menu.clone() });
-    })
+    row_press_layer(cx, move |app, at| app.open_agent_menu(menu.clone(), at))
 }
 
 /// Handles a native long press without forwarding it to the terminal.

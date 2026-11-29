@@ -190,6 +190,8 @@ impl Smoke {
                     })
                     .unwrap_or(Value::Null),
             ),
+            // SH1-347: the open AGENTS row menu: kind, host, pane, items.
+            ("agent_menu", self.qa_agent_menu_field()),
             // #231: the open Close Space confirmation, with what it closes.
             (
                 "space_close",
