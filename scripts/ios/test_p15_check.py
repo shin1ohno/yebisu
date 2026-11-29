@@ -78,8 +78,10 @@ class InstalledUIWireOracle(unittest.TestCase):
                 ("relaunch-host", "qa-alpha", "qa-beta")]):
             ui.append(dict(kind="host-screen", stage=stage, host=host, stale=stale,
                            host_line="Host: " + host,
-                           time=index + 1.5, lines=["File path unavailable",
-                           "Unavailable", "File settings only; daemon-effective state unverified"]))
+                           host_texts=["File path unavailable",
+                                       "Unavailable \u2014 this connection cannot authorize a read-only settings request",
+                                       "File settings only; daemon-effective state unverified"],
+                           time=index + 1.5, lines=["garbled OCR is only evidence", "Host. ga-alnha"]))
             records.append(dict(kind="terminal", time=index + 1, host=host, settings_modal=True))
         messages = [{"ClientShellPaneInput": {"pane_id": "w1:p1", "events": [
                     {"TextCommit": "P15-start"}, {"TextCommit": "P15-end"}]}}]
@@ -117,11 +119,27 @@ class InstalledUIWireOracle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale host"):
             p15.validate_ui_wire(records, messages, ui)
 
-    def test_unavailable_texts_are_still_read_from_the_screen(self):
+    def test_unavailable_texts_are_read_from_the_paint_receipt(self):
         records, messages, ui = self.fixture()
-        ui[7]["lines"] = ["Host: qa-beta"]
+        for dropped in range(3):
+            records, messages, ui = self.fixture()
+            del ui[7]["host_texts"][dropped]
+            with self.subTest(dropped=dropped), self.assertRaisesRegex(ValueError, "fabricated available"):
+                p15.validate_ui_wire(records, messages, ui)
+        records, messages, ui = self.fixture()
+        ui[7]["host_texts"] = ["Host: qa-beta"]
         with self.assertRaisesRegex(ValueError, "fabricated available"):
             p15.validate_ui_wire(records, messages, ui)
+        records, messages, ui = self.fixture()
+        del ui[7]["host_texts"]
+        with self.assertRaisesRegex(ValueError, "fabricated available"):
+            p15.validate_ui_wire(records, messages, ui)
+
+    def test_garbled_ocr_lines_do_not_fail_the_oracle(self):
+        records, messages, ui = self.fixture()
+        for screen in ui[6:]:
+            screen["lines"] = ["hile settings onlv, daemon-ettective state unveritied"]
+        p15.validate_ui_wire(records, messages, ui)
 
     def test_wire_leak_and_missing_positive_negative(self):
         for events, reason in [

@@ -90,3 +90,14 @@ fn host_line_names_exactly_the_selected_host() {
     assert_ne!(host_line("qa-beta"), host_line("qa-alpha"));
     assert_eq!(host_line(""), "No selected host");
 }
+
+/// The fail-closed lines the Simulator test reads back (`settings_host_texts`) keep the words the
+/// oracle requires: the connected qa-alpha/qa-beta peers show an "Unavailable" message.
+#[test]
+fn fail_closed_lines_keep_the_required_words() {
+    use crate::p15_settings_view::{PATH_LINE, STATE_NOTE};
+    assert!(PATH_LINE.contains("File path unavailable"));
+    assert!(STATE_NOTE.contains("daemon-effective state unverified"));
+    let message = crate::host_settings_availability::current(true).message();
+    assert!(message.contains("Unavailable"), "{message}");
+}

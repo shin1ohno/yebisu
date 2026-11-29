@@ -297,8 +297,9 @@ class S6Identifiers(unittest.TestCase):
         self.assertIn('"host_line": painted.string("settings_host_line")', host)
         self.assertNotIn('text.contains("Host: "', host)
         self.assertIn("ocrLines(host: host, stale: stale)", host)
+        self.assertIn('painted.raw["settings_host_texts"]', host)
         for fixed in ("File path unavailable", "Unavailable", "daemon-effective state unverified"):
-            self.assertIn('text.contains("%s")' % fixed, host)
+            self.assertIn('paintedTexts.contains("%s")' % fixed, host)
 
     def test_vision_is_left_only_for_the_p15_host_text(self):
         """The owner decision keeps screenshot checks where the text is the subject: P15's host

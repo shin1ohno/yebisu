@@ -316,8 +316,9 @@ def validate_ui_wire(records, messages, ui):
             ("alpha", "qa-alpha"), ("beta", "qa-beta"), ("relaunch-host", "qa-alpha")]:
         raise ValueError("actual current-host screen sequence missing")
     for screen in hosts:
-        text = "\n".join(screen.get("lines", []))
-        # The host line is the page's own paint receipt (qa.state settings_host_line), not OCR.
+        # The page's own paint receipts (qa.state settings_host_line / settings_host_texts), not
+        # OCR: the recognized `lines` stay in the evidence beside the screenshot only.
+        text = "\n".join(screen.get("host_texts", []))
         if screen.get("host_line") != "Host: " + screen["host"]:
             raise ValueError("stale host: the settings page painted " + repr(screen.get("host_line")))
         if not all(value in text for value in ["File path unavailable", "Unavailable",
