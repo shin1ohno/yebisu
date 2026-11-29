@@ -5,7 +5,7 @@ mod settings_file;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use settings_file::SettingsFile;
 
 use crate::{Error, Result};
