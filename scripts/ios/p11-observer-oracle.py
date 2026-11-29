@@ -1,9 +1,22 @@
 #!/usr/bin/env python3
 """Strict SDK11 consumer oracle. Offline validation is never native evidence."""
 import json
+from pathlib import Path
 import re
 
-SDK = '1e9f6094c394ec79fb88b966e7a02a9aa5bb753b'
+LOCK = Path(__file__).resolve().parents[2] / 'Cargo.lock'
+
+
+def locked_sdk(lock=LOCK):
+    """The herdr-uikit revision Cargo.lock builds, so provenance never names a stale SDK."""
+    found = re.findall(r'name = "herdr-uikit"\nversion = "[^"]+"\nsource = "git\+[^"?]+\?rev=([0-9a-f]{40})#\1"',
+                       Path(lock).read_text())
+    if len(found) != 1:
+        raise ValueError('Cargo.lock must pin exactly one herdr-uikit revision')
+    return found[0]
+
+
+SDK = locked_sdk()
 ACTIONS = ['Copy', 'Paste', 'Cut', 'SelectAll']
 
 def exact(value, keys):
