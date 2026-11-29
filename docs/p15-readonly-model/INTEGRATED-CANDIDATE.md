@@ -38,8 +38,7 @@ the real sheet route and theme control, reads the receiving settings file and ch
 selected-host/disconnect projection. These tests are SOURCE, not execution evidence.
 The latter uses `P15_FIXTURE_ROOT` for task-local fixture placement when set.
 
-The pure model/command tests remain in the independent harness; invoke that harness
-explicitly on the leased Mac if it is not incorporated into the product test graph.
+The model, command and parser tests run in the app crate's `cargo test`.
 The earlier local Python reader receipt remains reader-only, not Rust/SSH/T2 proof.
 
 Simulator observation can use existing P11/terminal fixture launch infrastructure.

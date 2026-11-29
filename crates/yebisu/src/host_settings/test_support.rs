@@ -1,0 +1,259 @@
+//! Fakes for the reader's tests: a software key, a scripted channel and a
+//! connector that counts what it was asked to start.
+use super::authority::ReadAuthority;
+use super::{
+    Error,
+    authority::{Owner, Retained, Selection},
+    collector::{Channel, Connector, Step},
+    service::{Service, Status},
+};
+use herdr_ssh::{ClientKey, Pins, Target, TunnelExit};
+use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
+use std::{
+    collections::VecDeque,
+    io,
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+pub(super) const HOST: &str = "tester@127.0.0.1:2222";
+pub(super) const PATH: &str = "/home/tester/.config/herdr/config.toml";
+pub(super) const TOML: &[u8] = b"[experimental]\npane_history = true\n";
+
+pub(super) fn software_key(seed: u8) -> ClientKey {
+    let signing = SigningKey::from_slice(&[seed; 32]).unwrap_or_else(|e| panic!("{e}"));
+    let public = signing
+        .verifying_key()
+        .to_sec1_point(false)
+        .as_bytes()
+        .to_vec();
+    ClientKey::new(public, move |message| {
+        let signature: Signature = signing.sign(message);
+        Ok(signature.to_bytes().into())
+    })
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub(super) fn target() -> Target {
+    Target::parse(HOST).unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub(super) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
+    Retained {
+        host: host.to_owned(),
+        target: target(),
+        key: software_key(7),
+        pins: Pins::None,
+        credential_revision: credential,
+        trust_revision: trust,
+    }
+}
+
+pub(super) fn leaked_owner() -> &'static Owner {
+    Box::leak(Box::new(Owner::default()))
+}
+
+pub(super) fn selection(host: &str, path: Option<&str>, approved: bool) -> Selection {
+    Selection {
+        host: host.to_owned(),
+        path: path.map(str::to_owned),
+        reader_approved: approved,
+    }
+}
+
+/// An owner holding a bound authority of generation 5 and a selected file.
+pub(super) fn ready_owner() -> &'static Owner {
+    let owner = leaked_owner();
+    owner.retain(retained(HOST, 0, 0));
+    assert!(owner.bind(HOST, 5));
+    owner
+        .select(selection(HOST, Some(PATH), true))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    owner
+}
+
+#[derive(Clone)]
+pub(super) enum Event {
+    Data(Vec<u8>),
+    Idle,
+    Eof,
+    Fail,
+}
+
+/// Blocks `end()` until released, so a test can change the owner between the
+/// end of one read and the dispatch of the next.
+#[derive(Default)]
+pub(super) struct Gate {
+    open: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Gate {
+    pub(super) fn release(&self) {
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.changed.notify_all();
+    }
+    fn wait(&self) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*open {
+            open = self
+                .changed
+                .wait(open)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+pub(super) struct FakeChannel {
+    pub(super) events: VecDeque<Event>,
+    /// After the events: `Idle` forever when true, else `Eof`.
+    pub(super) idle_forever: bool,
+    pub(super) exit: Option<TunnelExit>,
+    pub(super) end_complete: bool,
+    pub(super) end_gate: Option<Arc<Gate>>,
+    pub(super) reading: Arc<AtomicBool>,
+    pub(super) wants: Arc<Mutex<Vec<usize>>>,
+    pub(super) input_closed: Arc<AtomicBool>,
+    pub(super) ended: Arc<AtomicUsize>,
+}
+
+impl FakeChannel {
+    pub(super) fn exits(status: Option<u32>, body: &[u8]) -> Self {
+        let mut events = VecDeque::new();
+        for chunk in body.chunks(4096) {
+            events.push_back(Event::Data(chunk.to_vec()));
+        }
+        events.push_back(Event::Eof);
+        Self {
+            events,
+            idle_forever: false,
+            exit: Some(TunnelExit::Remote {
+                exit_status: status,
+                stderr_tail: Vec::new(),
+            }),
+            end_complete: true,
+            end_gate: None,
+            reading: Arc::default(),
+            wants: Arc::default(),
+            input_closed: Arc::default(),
+            ended: Arc::default(),
+        }
+    }
+    pub(super) fn stalled() -> Self {
+        let mut channel = Self::exits(Some(0), b"");
+        channel.events.clear();
+        channel.idle_forever = true;
+        channel.exit = None;
+        channel
+    }
+}
+
+impl Channel for FakeChannel {
+    fn finish_input(&mut self) -> io::Result<()> {
+        self.input_closed.store(true, Ordering::Release);
+        Ok(())
+    }
+    fn read_slice(&mut self, buffer: &mut [u8]) -> io::Result<Step> {
+        self.reading.store(true, Ordering::Release);
+        self.wants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(buffer.len());
+        match self.events.pop_front() {
+            Some(Event::Data(bytes)) => {
+                assert!(bytes.len() <= buffer.len(), "reader asked for less");
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                Ok(Step::Data(bytes.len()))
+            }
+            Some(Event::Idle) => {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(Step::Idle)
+            }
+            Some(Event::Fail) => Err(io::Error::other("fake")),
+            Some(Event::Eof) => Ok(Step::Eof),
+            None if self.idle_forever => {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(Step::Idle)
+            }
+            None => Ok(Step::Eof),
+        }
+    }
+    fn wait_exit(&mut self, slice: Duration) -> Option<TunnelExit> {
+        if self.exit.is_none() {
+            std::thread::sleep(slice.min(Duration::from_millis(5)));
+        }
+        self.exit.clone()
+    }
+    fn end(&mut self) -> bool {
+        self.ended.fetch_add(1, Ordering::AcqRel);
+        if let Some(gate) = &self.end_gate {
+            gate.wait();
+        }
+        self.end_complete
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FakeConnector {
+    pub(super) queue: Mutex<VecDeque<FakeChannel>>,
+    pub(super) opens: Arc<AtomicUsize>,
+    pub(super) commands: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeConnector {
+    pub(super) fn with(channels: Vec<FakeChannel>) -> Arc<Self> {
+        let connector = Self::default();
+        *connector
+            .queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = channels.into();
+        Arc::new(connector)
+    }
+    pub(super) fn opens(&self) -> usize {
+        self.opens.load(Ordering::Acquire)
+    }
+}
+
+impl Connector for FakeConnector {
+    fn open(&self, _: &ReadAuthority, command: &str) -> Result<Box<dyn Channel>, Error> {
+        self.opens.fetch_add(1, Ordering::AcqRel);
+        self.commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(command.to_owned());
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .map(|channel| Box::new(channel) as Box<dyn Channel>)
+            .ok_or(Error::Transport)
+    }
+}
+
+pub(super) fn service(owner: &'static Owner, connector: &Arc<FakeConnector>) -> Service {
+    Service::new(owner, connector.clone())
+}
+
+/// Polls `service` until `done` holds; fails after five seconds.
+pub(super) fn wait(service: &Service, done: impl Fn(&Status) -> bool) -> Status {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = service.status(Instant::now());
+        if done(&status) {
+            return status;
+        }
+        assert!(Instant::now() < until, "timed out: {status:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+pub(super) fn wait_for(condition: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(Instant::now() < until, "timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}

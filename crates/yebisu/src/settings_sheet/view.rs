@@ -525,6 +525,11 @@ impl Smoke {
             }
             this.settings_page = page;
             this.read_key_on_page_open(cx);
+            if page == Page::Appearance {
+                this.begin_host_settings_read(cx);
+            } else {
+                this.end_host_settings_read();
+            }
             cx.notify();
         }))
         .children(section_mark(section))

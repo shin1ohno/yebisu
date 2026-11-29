@@ -1,9 +1,37 @@
 use super::*;
 
 #[test]
-fn disconnect_and_connected_provider_never_advertise_read_support() {
-    assert_eq!(current(false), Availability::Disconnected);
-    assert_eq!(current(true), Availability::CredentialUnavailable);
-    assert!(current(true).message().starts_with("Unavailable"));
-    assert_eq!(current(false), Availability::Disconnected);
+fn every_start_refusal_has_a_fixed_distinct_message() {
+    let all = [
+        Availability::Disconnected,
+        Availability::CredentialUnavailable,
+        Availability::UnsupportedIdentityFence,
+        Availability::UnsupportedTeardownFence,
+        Availability::UnsupportedReader,
+        Availability::UnknownPath,
+        Availability::Failed,
+    ];
+    for (index, one) in all.iter().enumerate() {
+        assert!(one.message().contains("navailable"));
+        for other in &all[index + 1..] {
+            assert_ne!(one.message(), other.message());
+        }
+    }
+}
+
+#[test]
+fn errors_map_to_their_own_refusal() {
+    assert_eq!(
+        Availability::of(&Error::CredentialUnavailable),
+        Availability::CredentialUnavailable
+    );
+    assert_eq!(
+        Availability::of(&Error::UnsupportedTeardownFence),
+        Availability::UnsupportedTeardownFence
+    );
+    assert_eq!(
+        Availability::of(&Error::UnknownPath),
+        Availability::UnknownPath
+    );
+    assert_eq!(Availability::of(&Error::Transport), Availability::Failed);
 }

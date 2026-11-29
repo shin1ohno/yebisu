@@ -1,4 +1,6 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+#[cfg(target_os = "ios")]
+mod dial;
 #[cfg(test)]
 mod discovery_tests;
 mod doc_tabs;
@@ -311,6 +313,7 @@ pub(crate) struct Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        // The worker retires the connection's key copy when it stops.
         self.stop.store(true, Ordering::Release);
     }
 }
@@ -522,6 +525,8 @@ impl Session {
                     )
                 })();
                 stopped.store(true, Ordering::Release);
+                #[cfg(any(target_os = "ios", test))]
+                crate::host_settings::authority::owner().retire(generation);
                 if let Err(error) = &result {
                     crate::diagnostics::record(ended_code(dialed, error));
                 }
@@ -739,14 +744,10 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
     crate::hosts::authentication_gate(&scan)?;
     let command = sheprd_client::core_connect_command(session)
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    let (stream, tunnel) = sheprd_client::exec_ssh_stream(host, &command)
-        .map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let (stream, tunnel) = dial::dial(host, &command)?;
     stream.set_read_timeout(Some(Duration::from_millis(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let stream = SshStream {
-        stream,
-        _tunnel: Arc::new(tunnel),
-    };
+    let stream = SshStream { stream, tunnel };
     Ok(sheprd_core_client::CoreBackend::new(
         sheprd_core_client::Core::over(stream)?,
         10000,
@@ -755,7 +756,21 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
 #[cfg(target_os = "ios")]
 struct SshStream {
     stream: sheprd_client::Stream,
-    _tunnel: Arc<herdr_ssh::Tunnel>,
+    tunnel: herdr_ssh::Tunnel,
+}
+/// Ends the link's tunnel with the SDK's teardown receipt, never by dropping
+/// it alone, and records only the fixed outcome. This runs on the thread that
+/// drops the core client (never the UI thread) and waits at most the SDK's
+/// own teardown bounds.
+#[cfg(target_os = "ios")]
+impl Drop for SshStream {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        crate::diagnostics::record(match crate::tunnel_end::end(&self.tunnel) {
+            crate::tunnel_end::Ended::Complete => "core_teardown_complete",
+            crate::tunnel_end::Ended::Unproven => "core_teardown_unproven",
+        });
+    }
 }
 #[cfg(target_os = "ios")]
 impl std::io::Read for SshStream {

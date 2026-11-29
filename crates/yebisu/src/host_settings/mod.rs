@@ -1,10 +1,21 @@
 //! P15 read-only file snapshot model. No transport or host mutation capability.
 //! Provenance and future adapter gates: docs/p15-readonly-model/README.md.
-mod availability;
+pub(crate) mod authority;
+pub(crate) mod availability;
+mod collector;
 mod command;
 #[cfg(test)]
 mod command_tests;
+pub(crate) mod display;
+mod exit;
 mod parser;
+#[cfg(test)]
+mod receiving_support;
+#[cfg(test)]
+mod receiving_tests;
+pub(crate) mod service;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +42,18 @@ pub(crate) enum Error {
     Exhausted,
     InvalidHost,
     CommandTooLarge,
+    /// No retained key and pins of this connection to read with.
+    CredentialUnavailable,
+    /// No coherent credential/trust snapshot to compare against.
+    UnsupportedIdentityFence,
+    /// An earlier read's teardown is unproven; no further exec in this process.
+    UnsupportedTeardownFence,
+    /// The reader profile is not approved for this host, or did not start.
+    UnsupportedReader,
+    ChangedDuringRead,
+    /// An exit or body combination the reader never produces.
+    ProtocolError,
+    UnknownReaderFailure,
 }
 
 /// Data only: validation is not a filesystem/symlink or daemon provenance check.
@@ -70,6 +93,9 @@ impl HostId {
             return Err(Error::InvalidHost);
         }
         Ok(Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
