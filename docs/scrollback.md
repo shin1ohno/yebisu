@@ -91,15 +91,21 @@ Simulator and host tests prove retention and the wire request, not device memory
 the hardware keyboard. Before delivery, on the owner's iPad:
 
 1. Install the exact build under test (`just ipad`, an owner step) and note its git SHA.
-2. On the Herdr 2 host (`history_mb = 50.0`, verified by reading its config), fill four
-   200-column terminals with 50,000+ numbered rows each (`t<N>:0000000` style markers), attach
-   all four in one tab.
-3. Record the app's footprint **once before** any history is held (baseline), then switch to
-   another tab and back 20 times, recording the footprint after each return and the peak.
-   Use one metric throughout and write its name down; do not mix physical footprint with RSS.
-4. After each return, scroll to the top and read the oldest and newest marker, count the
-   duplicates, and read the bytes the attach transferred.
-5. Collect device crash reports and note any app termination or jetsam event.
+2. On the Herdr 2 host (`history_mb = 50.0`, verified by reading its config), prepare four
+   200-column terminals that can each print 50,000+ numbered rows (`t<N>:0000000` style
+   markers). Do not fill them yet: an attach replays at most 10,000 rows, so a terminal
+   filled before the attach never reaches the 50,000-row local cap.
+3. Record the app's footprint **once before** any history is held (baseline). Attach all four
+   panes in one tab and keep that connection.
+4. While attached, print 50,000+ rows into each pane. Per pane, scroll to the top and read
+   the published history rows (50,000), the oldest and newest marker, whether the rows are
+   contiguous and the duplicates; record the footprint with all four panes full. This is the
+   B measurement (`fill` in the bundle). Use one metric throughout and write its name down;
+   do not mix physical footprint with RSS.
+5. Switch to another tab and back 20 times. After each return record the footprint, the
+   history rows the pane now holds (a return replays 10,000, not 50,000), the marker check
+   and the bytes the attach transferred. Record the peak over the whole run.
+6. Collect device crash reports and note any app termination or jetsam event.
 
 Capture facilities probed on the build Mac (Xcode 27.2): `xcrun xctrace record --device
 <name|UDID> --template 'Activity Monitor' --attach <pid|name> --time-limit <t> --output
@@ -122,12 +128,17 @@ first failure unless every field below is present and the gate is met.
 
 ```
 {
-  "schema": 1,
+  "schema": 2,
   "device":   {"kind": "physical", "name": "", "model": "", "os": ""},
   "app":      {"bundle_id": "com.shin1ohno.yebisu", "git_sha": "<40 hex>"},
   "fork":     {"revision": "<40 hex>"},
   "host":     {"name": "", "history_mb": 50.0},
   "scenario": {"panes": 4, "columns": 200, "filled_rows": 50000},
+  "fill":     {"connection_kept": true, "memory_bytes": 0,
+               "panes": [{"terminal": "", "columns": 200, "history_rows": 50000,
+                          "oldest_expected": "", "oldest_seen": "",
+                          "newest_expected": "", "newest_seen": "",
+                          "contiguous": true, "duplicates": 0}]},
   "memory":   {"metric": "", "tool": "", "arm64_cell_bytes": 0, "arm64_row_bytes": 0,
                "baseline_bytes": 0, "peak_bytes": 0},
   "returns":  [{"index": 1, "history_rows": 0, "memory_bytes": 0, "transfer_bytes": 0,
@@ -139,12 +150,18 @@ first failure unless every field below is present and the gate is met.
 }
 ```
 
-The gate (owner decision, 2026-11-29): `peak_bytes - baseline_bytes` at most 1,073,741,824;
-at least 20 returns, each with the same `history_rows` (compare filled histories with filled
-ones, never an empty history with a filled one), all `markers_ok`; the memory of the second
-half of the returns does not exceed the first half's by more than 64 MiB (a proposed
-allowance for allocator noise, not an OS limit); `transfer.total_bytes` at least the sum of
-the returns; no termination, jetsam or crash report. If the memory limit is exceeded or
+The gate (owner decision, 2026-11-29): `peak_bytes - baseline_bytes` at most 1,073,741,824.
+`fill` lists exactly four distinct terminals, each measured at 200 columns with exactly
+50,000 published history rows, matching oldest and newest markers, contiguous and without
+duplicates, filled while the connection was kept, with `fill.memory_bytes` between the
+baseline and the peak: a bundle that only declares the scenario fails. At least 20 returns,
+each replaying the same number of rows (at least 10,000: compare like-for-like histories,
+never an empty history with a filled one), all `markers_ok`; the returns must stabilize: the
+late half's peak does not exceed the early half's, and the median of the last five does not
+exceed the median of the first five, by more than 16 MiB (a proposed allowance for allocator
+noise, not an owner decision or an OS limit; it needs the owner's approval before it is
+final); `transfer.total_bytes` at least the sum of the returns; no termination, jetsam or
+crash report. If the memory limit is exceeded or
 jetsam happens, stop and return a revised policy (for example 25,000 local rows) to the
 owner. Do not lower the value silently and do not raise a fork cap.
 
@@ -164,6 +181,7 @@ Nothing below is filled in: no device run has happened for this change.
 | Bundle accepted by `history-check.py` | |
 
 - [ ] One, two and four panes at 120 and 200 columns, with the full local fixture
+- [ ] Four panes filled to 50,000 rows each while attached: rows, markers and memory recorded
 - [ ] 20 tab returns of the four-pane tab: markers, memory, transfer recorded
 - [ ] SSH reconnect: the replayed tail has no duplicates
 - [ ] Touch scrolling and Jump to bottom on a replayed terminal
@@ -177,12 +195,15 @@ Nothing below is filled in: no device run has happened for this change.
 opt-in fixture that keeps numbered marker lines per terminal across connections, caps what it
 retains, answers `terminal.attach` with the newest rows it holds in fragmented DATA frames and
 delivers later lines in order. Oracles are retained markers and the published
-`ScrollPosition`, read by paging from the top: 12,000 rows kept in full, 50,000-row cap at
-120 and 200 columns, 25,000 at 400, evicted markers absent, the outgoing `history` field at
-each width, tab return and reconnect with no duplicate and no stale rows, a server that holds
-less returning only its tail, and the worker's published scroll metrics after a tab return.
+`ScrollPosition`, read by paging from the top: 12,000 rows kept in full while attached (a
+checkpoint every run reaches) and replayed as the newest 10,000 plus the screen on a fresh
+attach, 50,000-row cap at 120 and 200 columns, 25,000 at 400, evicted markers absent, the
+outgoing `history` field at each width, tab return and reconnect with no duplicate rows,
+lines injected into the old connection (before and after the reconnect) never shown by the new
+one, a server that holds less returning only its tail, and the worker's published scroll
+metrics and boot/revision after a tab return and after a detach and reconnect.
 `scripts/ios/test_history_check.py` covers the evidence validator, including the one-byte
-boundary at 1,073,741,824.
+boundary at 1,073,741,824, the four-pane fill measurement and the stabilization of the returns.
 
 ## Rollback
 

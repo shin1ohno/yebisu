@@ -2,7 +2,8 @@
 """Validate the iPad evidence bundle of the terminal scrollback ship gate.
 
 The gate (docs/scrollback.md): four attached panes at 200 columns, each
-holding a full 50,000-row local history, then 20 tab returns. The bundle is
+filled to a full 50,000-row local history while its connection is kept, measured
+full (rows, markers, memory), then 20 tab returns. The bundle is
 written by the operator from physical-device observations (Instruments,
 devicectl, the app's own marker readout). This script measures nothing: it
 checks that the bundle is complete, names the build under test, and meets the
@@ -20,7 +21,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEMA = 1
+SCHEMA = 2
 BUNDLE_ID = "com.shin1ohno.yebisu"
 # The owner's ship condition: the peak may exceed the pre-history baseline of
 # the same app by at most 1 GiB, in one metric.
@@ -30,9 +31,13 @@ PANES = 4
 COLUMNS = 200
 FILLED_ROWS = 50_000
 MIN_RETURNS = 20
-# Allocator noise allowed between the first and the second half of the
-# returns; growth past it is a leak (`docs/scrollback.md`: a proposal).
-GROWTH_TOLERANCE_BYTES = 64 * 1024 * 1024
+# A tab return replays this many history rows (the attach request, C).
+RETURN_ROWS = 10_000
+# Allocator noise allowed between the early and the late returns; growth past
+# it is a leak (`docs/scrollback.md`: a proposal, not an owner decision).
+GROWTH_TOLERANCE_BYTES = 16 * 1024 * 1024
+# Returns per window of the early/late median comparison.
+WINDOW = 5
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -108,7 +113,37 @@ def check_scenario(bundle):
             raise ValueError(f"scenario.{key} is not {expected}")
 
 
-def check_memory(bundle):
+def check_fill(bundle):
+    """The four panes were filled to the B cap while attached, and measured full."""
+    fill = section(bundle, "fill")
+    flag(fill, "connection_kept", "fill.", True)
+    memory = integer(fill, "memory_bytes", "fill.", 1)
+    panes = need(fill, "panes", "fill.")
+    if not isinstance(panes, list) or len(panes) != PANES:
+        raise ValueError(f"fill.panes does not list the {PANES} measured panes")
+    terminals = set()
+    for number, pane in enumerate(panes, 1):
+        where = f"fill.panes[{number}]."
+        if not isinstance(pane, dict):
+            raise ValueError(f"{where[:-1]} is not an object")
+        terminals.add(text(pane, "terminal", where))
+        if integer(pane, "columns", where, 1) != COLUMNS:
+            raise ValueError(f"{where}columns is not {COLUMNS}")
+        if integer(pane, "history_rows", where, 1) != FILLED_ROWS:
+            raise ValueError(f"{where}history_rows is not {FILLED_ROWS}: the pane was not measured full")
+        for side in ("oldest", "newest"):
+            expected = text(pane, side + "_expected", where)
+            if text(pane, side + "_seen", where) != expected:
+                raise ValueError(f"{where}{side}_seen is not {expected}")
+        flag(pane, "contiguous", where, True)
+        if integer(pane, "duplicates", where) != 0:
+            raise ValueError(f"{where}a marker was replayed twice")
+    if len(terminals) != PANES:
+        raise ValueError("fill.panes measures the same terminal twice")
+    return memory
+
+
+def check_memory(bundle, filled):
     memory = section(bundle, "memory")
     text(memory, "metric", "memory.")
     text(memory, "tool", "memory.")
@@ -120,6 +155,10 @@ def check_memory(bundle):
         raise ValueError("memory.peak_bytes is below memory.baseline_bytes")
     if peak - baseline > LIMIT_BYTES:
         raise ValueError(f"memory grew by {peak - baseline} bytes, over {LIMIT_BYTES}")
+    if filled < baseline:
+        raise ValueError("fill.memory_bytes is below memory.baseline_bytes")
+    if filled > peak:
+        raise ValueError("fill.memory_bytes is above memory.peak_bytes")
     return peak
 
 
@@ -131,7 +170,8 @@ def check_returns(bundle, peak):
         where = f"returns[{number}]."
         if integer(sample, "index", where, 1) != number:
             raise ValueError(f"{where}index is out of order")
-        integer(sample, "history_rows", where, 1)
+        if integer(sample, "history_rows", where, 1) < RETURN_ROWS:
+            raise ValueError(f"{where}history_rows is below the {RETURN_ROWS} rows a return replays")
         integer(sample, "memory_bytes", where, 1)
         integer(sample, "transfer_bytes", where, 1)
         flag(sample, "markers_ok", where, True)
@@ -139,13 +179,28 @@ def check_returns(bundle, peak):
             raise ValueError(f"{where}memory_bytes is above memory.peak_bytes")
     if len({sample["history_rows"] for sample in returns}) != 1:
         raise ValueError("returns compare different history sizes, not like for like")
-    half = len(returns) // 2
-    growth = max(s["memory_bytes"] for s in returns[half:]) - max(
-        s["memory_bytes"] for s in returns[:half]
-    )
+    check_stable([sample["memory_bytes"] for sample in returns])
+    return sum(sample["transfer_bytes"] for sample in returns)
+
+
+def median(values):
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def check_stable(memory):
+    """Returns of one full history must not keep raising memory.
+
+    Two readings of the same series: the late half's peak against the early
+    half's, and the median of the last WINDOW returns against the first
+    WINDOW (an early spike cannot hide a later rise).
+    """
+    half = len(memory) // 2
+    peak_growth = max(memory[half:]) - max(memory[:half])
+    median_growth = median(memory[-WINDOW:]) - median(memory[:WINDOW])
+    growth = max(peak_growth, median_growth)
     if growth > GROWTH_TOLERANCE_BYTES:
         raise ValueError(f"memory kept growing across returns by {growth} bytes")
-    return sum(sample["transfer_bytes"] for sample in returns)
 
 
 def check_markers(bundle):
@@ -178,7 +233,8 @@ def validate(bundle, app_sha, fork_sha):
     """Raises ValueError naming the first thing the bundle gets wrong."""
     check_identity(bundle, app_sha, fork_sha)
     check_scenario(bundle)
-    peak = check_memory(bundle)
+    filled = check_fill(bundle)
+    peak = check_memory(bundle, filled)
     returned = check_returns(bundle, peak)
     check_markers(bundle)
     check_transfer(bundle, returned)

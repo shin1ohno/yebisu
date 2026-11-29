@@ -22,9 +22,17 @@ def sample(number, memory=BASELINE + 800_000_000):
             "transfer_bytes": 8_080_000, "markers_ok": True}
 
 
+def pane(number, terminal=None):
+    terminal = terminal or f"t{number}"
+    return {"terminal": terminal, "columns": 200, "history_rows": 50_000,
+            "oldest_expected": f"{terminal}:0000000", "oldest_seen": f"{terminal}:0000000",
+            "newest_expected": f"{terminal}:0049999", "newest_seen": f"{terminal}:0049999",
+            "contiguous": True, "duplicates": 0}
+
+
 def good():
     return {
-        "schema": 1,
+        "schema": 2,
         "device": {"kind": "physical", "name": "owner iPad", "model": "iPad mini", "os": "27.2"},
         "app": {"bundle_id": "com.shin1ohno.yebisu", "git_sha": APP},
         "fork": {"revision": FORK},
@@ -33,6 +41,8 @@ def good():
         "memory": {"metric": "phys_footprint", "tool": "Instruments Activity Monitor",
                    "arm64_cell_bytes": 24, "arm64_row_bytes": 32,
                    "baseline_bytes": BASELINE, "peak_bytes": BASELINE + 900_000_000},
+        "fill": {"connection_kept": True, "memory_bytes": BASELINE + 850_000_000,
+                 "panes": [pane(number) for number in range(1, 5)]},
         "returns": [sample(number) for number in range(1, 21)],
         "markers": {"oldest_expected": "t3:0009960", "oldest_seen": "t3:0009960",
                     "newest_expected": "t3:0059999", "newest_seen": "t3:0059999",
@@ -40,6 +50,14 @@ def good():
         "transfer": {"attaches": 24, "total_bytes": 200_000_000},
         "crash": {"terminated": False, "jetsam": False, "crash_reports": 0},
     }
+
+
+def set_returns(bundle, series):
+    """Gives the returns these memory readings; the peak and the fill follow."""
+    for row, memory in zip(bundle["returns"], series):
+        row["memory_bytes"] = memory
+    bundle["memory"]["peak_bytes"] = max(series)
+    bundle["fill"]["memory_bytes"] = min(bundle["fill"]["memory_bytes"], max(series))
 
 
 def check(bundle, app=APP, fork=FORK):
@@ -191,22 +209,126 @@ class ReturnTests(unittest.TestCase):
 
     def test_rejects_comparing_an_empty_history_with_a_filled_one(self):
         bundle = good()
-        bundle["returns"][0]["history_rows"] = 1
+        bundle["returns"][0]["history_rows"] = 10_001
         with self.assertRaisesRegex(ValueError, "like for like"):
             check(bundle)
 
     def test_rejects_memory_that_keeps_growing_and_accepts_noise(self):
         bundle = good()
-        for number, row in enumerate(bundle["returns"]):
-            row["memory_bytes"] = BASELINE + 100_000_000 + number * 40_000_000
-        bundle["memory"]["peak_bytes"] = bundle["returns"][-1]["memory_bytes"]
+        set_returns(bundle, [BASELINE + 100_000_000 + n * 40_000_000 for n in range(20)])
         with self.assertRaisesRegex(ValueError, "kept growing"):
             check(bundle)
         bundle = good()
-        for row in bundle["returns"][10:]:
-            row["memory_bytes"] += module.GROWTH_TOLERANCE_BYTES
-        bundle["memory"]["peak_bytes"] += module.GROWTH_TOLERANCE_BYTES
+        series = [row["memory_bytes"] for row in bundle["returns"]]
+        series[10:] = [memory + module.GROWTH_TOLERANCE_BYTES for memory in series[10:]]
+        set_returns(bundle, series)
+        bundle["memory"]["peak_bytes"] += 1
         check(bundle)
+
+    def test_rejects_a_slow_steady_rise_that_stays_inside_one_gib(self):
+        # 5 MiB more on every return is the reviewed case (95 MiB over 20
+        # returns); 3 MiB (57 MiB) is the slowest rise the gate must see.
+        for step in (5, 3):
+            with self.subTest(mib_per_return=step):
+                bundle = good()
+                set_returns(bundle, [BASELINE + 700_000_000 + n * step * 1024 * 1024 for n in range(20)])
+                with self.assertRaisesRegex(ValueError, "kept growing"):
+                    check(bundle)
+
+    def test_a_rise_hidden_behind_an_early_spike_is_still_growth(self):
+        bundle = good()
+        set_returns(bundle, [BASELINE + 800_000_000]
+                    + [BASELINE + 600_000_000 + n * 8 * 1024 * 1024 for n in range(19)])
+        with self.assertRaisesRegex(ValueError, "kept growing"):
+            check(bundle)
+
+    def test_accepts_returns_that_settle_after_a_warm_up(self):
+        bundle = good()
+        set_returns(bundle, [BASELINE + 600_000_000 + min(n, 3) * 10 * 1024 * 1024 for n in range(20)])
+        check(bundle)
+
+    def test_rejects_a_return_that_replays_fewer_rows_than_the_attach_asks(self):
+        bundle = good()
+        for row in bundle["returns"]:
+            row["history_rows"] = 1
+        with self.assertRaisesRegex(ValueError, "history_rows"):
+            check(bundle)
+
+
+class FillTests(unittest.TestCase):
+    """The B cap was measured on four attached, full panes before any return."""
+
+    def test_rejects_a_bundle_without_the_fill_measurement(self):
+        bundle = good()
+        del bundle["fill"]
+        with self.assertRaisesRegex(ValueError, "fill"):
+            check(bundle)
+
+    def test_rejects_declared_scenario_values_without_measured_rows(self):
+        # The reviewed bundle: 4 x 50,000 declared, 1 row measured, one marker.
+        bundle = good()
+        bundle["fill"]["panes"] = [dict(pane(number), history_rows=1) for number in range(1, 5)]
+        with self.assertRaisesRegex(ValueError, "not measured full"):
+            check(bundle)
+
+    def test_rejects_fewer_or_duplicated_panes(self):
+        bundle = good()
+        bundle["fill"]["panes"].pop()
+        with self.assertRaisesRegex(ValueError, "4 measured panes"):
+            check(bundle)
+        bundle = good()
+        bundle["fill"]["panes"][3] = pane(4, terminal="t1")
+        with self.assertRaisesRegex(ValueError, "same terminal twice"):
+            check(bundle)
+
+    def test_rejects_a_pane_that_is_not_200_columns_or_not_full(self):
+        for key, value, message in (("columns", 120, "columns"), ("history_rows", 49_999, "not measured full")):
+            with self.subTest(key=key):
+                bundle = good()
+                bundle["fill"]["panes"][2][key] = value
+                with self.assertRaisesRegex(ValueError, message):
+                    check(bundle)
+
+    def test_rejects_a_pane_whose_markers_do_not_match_or_repeat(self):
+        for side in ("oldest", "newest"):
+            with self.subTest(side=side):
+                bundle = good()
+                bundle["fill"]["panes"][1][side + "_seen"] = "t2:0000001"
+                with self.assertRaisesRegex(ValueError, side):
+                    check(bundle)
+        bundle = good()
+        bundle["fill"]["panes"][0]["contiguous"] = False
+        with self.assertRaisesRegex(ValueError, "contiguous"):
+            check(bundle)
+        bundle = good()
+        bundle["fill"]["panes"][0]["duplicates"] = 2
+        with self.assertRaisesRegex(ValueError, "twice"):
+            check(bundle)
+
+    def test_rejects_a_fill_that_was_not_kept_attached(self):
+        bundle = good()
+        bundle["fill"]["connection_kept"] = False
+        with self.assertRaisesRegex(ValueError, "connection_kept"):
+            check(bundle)
+
+    def test_rejects_a_missing_pane_field(self):
+        for key in ("terminal", "columns", "history_rows", "oldest_expected", "oldest_seen",
+                    "newest_expected", "newest_seen", "contiguous", "duplicates"):
+            with self.subTest(key=key):
+                bundle = good()
+                del bundle["fill"]["panes"][0][key]
+                with self.assertRaisesRegex(ValueError, key):
+                    check(bundle)
+
+    def test_the_filled_memory_lies_between_the_baseline_and_the_peak(self):
+        bundle = good()
+        bundle["fill"]["memory_bytes"] = BASELINE - 1
+        with self.assertRaisesRegex(ValueError, "below"):
+            check(bundle)
+        bundle = good()
+        bundle["fill"]["memory_bytes"] = bundle["memory"]["peak_bytes"] + 1
+        with self.assertRaisesRegex(ValueError, "above"):
+            check(bundle)
 
 
 class MarkerTransferAndCrashTests(unittest.TestCase):
