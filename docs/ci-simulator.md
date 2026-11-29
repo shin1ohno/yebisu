@@ -620,7 +620,8 @@ and `Documents/p4-peer.jsonl`, copied once the app was terminated.
 
 ### AGENTS row menu (`scripts/ios/agent-menu-check.py`)
 
-`scripts/ios/agent-menu-check.py` (SH1-347) builds the Simulator app, runs
+`scripts/ios/agent-menu-check.py` (SH1-347) builds the Simulator app with `test-support` (S1
+reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`), runs
 `SmokeQA/testAgentMenuHerdr1` (S1) and `SmokeQA/testAgentMenuHerdr2` (S2) from
 `SmokeQA+AgentMenu.swift`, terminates the app and only then reads its receipts. Run it through
 `just guarded python3 scripts/ios/agent-menu-check.py --out <dir> --label <head>`; it writes
