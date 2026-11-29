@@ -31,10 +31,10 @@ fn unlisted_statuses_signals_and_ssh_failures_are_never_missing_or_success() {
     for status in [1, 2, 39, 47, 125, 128, 255, 256, u32::MAX] {
         assert_eq!(
             classify(&remote(Some(status))),
-            Exit::Failed(Error::ProtocolError)
+            Exit::Failed(Error::Protocol)
         );
     }
-    assert_eq!(classify(&remote(None)), Exit::Failed(Error::ProtocolError));
+    assert_eq!(classify(&remote(None)), Exit::Failed(Error::Protocol));
     assert_eq!(
         classify(&TunnelExit::Ssh(Failure::Auth)),
         Exit::Failed(Error::Transport)

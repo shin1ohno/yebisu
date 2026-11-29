@@ -70,6 +70,9 @@ impl Store {
     /// Records `file` for `target`: written to a pending file, flushed and
     /// renamed over the old one, as `yebisu-hosts.json` is. A path the reader
     /// would refuse is refused here, so a saved entry is always readable data.
+    /// No screen calls this yet (docs/p15-readonly-model/TODO.md): tests and the
+    /// owner's seeding are its only callers.
+    #[cfg(test)]
     pub(crate) fn set_settings_file(&self, target: &str, file: &SettingsFile) -> Result<()> {
         crate::host_settings::ConfigPath::new(&file.path)
             .map_err(|_| invalid("not an absolute plain file path"))?;

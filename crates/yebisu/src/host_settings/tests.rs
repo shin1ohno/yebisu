@@ -172,12 +172,7 @@ fn cancel_disconnect_and_deadline_reject_late_replies() {
 fn unsafe_file_and_transport_errors_do_not_become_missing() {
     let now = Instant::now();
     let mut model = Model::default();
-    for error in [
-        Error::Symlink,
-        Error::NotRegular,
-        Error::PermissionDenied,
-        Error::Transport,
-    ] {
+    for error in [Error::UnsafePath, Error::PermissionDenied, Error::Transport] {
         let id = begin(&mut model, "a", 1, now);
         let snapshot = Snapshot {
             identity: id,
