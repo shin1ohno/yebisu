@@ -93,7 +93,7 @@ final class P12QA: XCTestCase {
     /// Settings or Find, which is also the case the OS menu pick that follows is recorded under.
     private static let modalControls: [(step: String, id: String)] = [
         ("modal-settings", "qa.p12.modal-settings"), ("modal-settings-after", "qa.p12.modal-settings-after"),
-        ("modal-find", "qa.p12.modal-find"), ("modal-find-after", "qa.p12.modal-find-after"),
+        ("modal-find", "qa.p12.modal-find"), ("modal-find-after", "qa.p12.modal-find-after"), ("finish", "qa.p12.finish"),
     ]
     /// The empty strip at the foot of the fixture panel: GPUI space with no handler, where a tap
     /// closes an open OS menu and changes nothing in the app.
@@ -282,8 +282,7 @@ final class P12QA: XCTestCase {
         }
         events.append(["kind": "modal-scope", "when": "before", "identity": identity(scope),
                        "time": Date().timeIntervalSince1970])
-        for (modal, open, after) in [("settings", "modal-settings", "modal-settings-after"),
-                                     ("find", "modal-find", "modal-find-after")] {
+        for (modal, open, after) in [("settings", "modal-settings", "modal-settings-after"), ("find", "modal-find", "modal-find-after")] {
             try fixture(open)
             try qa.waitState("\(modal) is open", timeout: Self.receiptTimeout) { state in
                 modal == "settings" ? state.string("sheet") == "settings" : self.p12(state)?["find"] as? Bool == true
@@ -298,6 +297,7 @@ final class P12QA: XCTestCase {
                            "keyboard": closed.keyboard, "time": Date().timeIntervalSince1970])
             try choose("Toggle Sidebar", caseName: after, negative: false)
         }
+        try fixture("finish")  // the FIFO fence: a request or input still in flight reaches the peer before it
         screenshot("p12-modal-finished")
         events.append(["kind": "scope", "osMenu": true, "modal": true, "commandHoldExercised": false,
                        "os": ProcessInfo.processInfo.operatingSystemVersionString])

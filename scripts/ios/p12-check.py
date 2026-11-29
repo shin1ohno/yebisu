@@ -103,11 +103,13 @@ def modal_pass(run, device, documents, directory, project):
             if name.startswith("p12-ui-events"):
                 ui = json.loads(data)
             shots.update(oracle.modal_screenshot_names(name, data))
-    resend_budget.record("p12-check-modal", tested.stdout)
+    resends = resend_budget.record("p12-check-modal", tested.stdout)
     tested.check_returncode()
     oracle.require(ui is not None, "modal XCTest UI event attachment missing")
     detail = oracle.validate_modal(live_jsonl.read_records(modal / "app.jsonl"), live_jsonl.read_records(modal / "peer.jsonl"), ui, shots)
-    return {"status": "pass", **detail}
+    logged = sum(len(entries) for entries in detail["retries"].values())
+    oracle.require(len(resends) == logged, f"modal QA-RESEND lines ({len(resends)}) and the modal retries ({logged}) disagree")
+    return {"status": "pass", **detail, "resends": len(resends)}
 
 
 def main():
@@ -242,7 +244,10 @@ def main():
         verdict["p11_p13_modal_integration"] = modal_pass(run, device, documents, directory, project)
     logged = sum(len(entries) for entries in verdict["retries"].values())
     oracle.require(len(resends) == logged, f"QA-RESEND lines ({len(resends)}) and the verdict's retries ({logged}) disagree")
-    verdict.update(head=head, device=device, screenshot_count=len(screenshots), fault=fault, resends=len(resends),
+    modal = verdict["p11_p13_modal_integration"]
+    modal_resends = modal["resends"] if isinstance(modal, dict) else 0
+    verdict.update(head=head, device=device, screenshot_count=len(screenshots), fault=fault,
+                   resends=len(resends) + modal_resends, main_resends=len(resends), modal_resends=modal_resends,
                    heartbeat_gaps=live_jsonl.heartbeat_gaps(records))
     (directory / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n")
     print(json.dumps(verdict), flush=True)

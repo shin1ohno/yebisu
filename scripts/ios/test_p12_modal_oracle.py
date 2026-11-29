@@ -56,12 +56,20 @@ def fixture():
             ui.append(dict(kind="modal-scope", when="after-settings", identity=["w1:p1", "1", "w1:p1"], time=clock - 3))
         if case == "modal-find-after":
             ui.append(dict(kind="modal-scope", when="after-find", identity=["w1:p1", "1", "w1:p1"], time=clock - 3))
+    ui.append(dict(kind="fixture-control", step="finish", received=True, started=clock, ended=clock + 1))
+    records.append(dict(kind="p12-setup-begin", step="finish", time=clock + .1, state=copy.deepcopy(state)))
+    records.append(dict(kind="p12-finish", enqueued=True, reason="queued", time=clock + .2))
+    messages.append(dict(kind="p12-peer-ingress", transport=1, sequence=1, time=clock + .3, message=dict(input=["fifo_fence"])))
     scopes = {kind["when"]: kind for kind in ui if kind["kind"] == "modal-scope"}
     ui[:] = [r for r in ui if r["kind"] != "modal-scope"] + [scopes[w] for w in ("before", "after-settings", "after-find")]
     shots = {"p12-modal-finished", *[f"p12-after-{case}" for case in p12.MODAL_CASES]}
     for case in p12.MODAL_CASES:
         shots |= hierarchy(case, flags=", Disabled" if case in p12.MODAL_OPEN else "")
     return records, messages, ui, shots
+
+
+def select_step(rows, step):
+    return next(r for r in rows if r.get("kind") == "fixture-control" and r["step"] == step)
 
 
 def select(rows, kind, case):
@@ -140,12 +148,60 @@ class P12ModalOracleTests(unittest.TestCase):
             next(x for x in u if x.get("when") == "after-find")["identity"] = ["w1:p2", "1", "w1:p1"]
         self.rejected(edit, "changed the pane")
 
-    def test_pick_reached_the_peer(self):
+    def with_wire(self, message, when, before_fence=True):
+        """A request or input at `when`, numbered as the peer would: before or after the fence."""
         def edit(r, m, u, s):
-            pick = select(u, "os-menu-pick", "modal-settings-after")
-            m.append(dict(kind="p12-peer-ingress", transport=1, sequence=1, time=pick["started"] + .5,
-                          message=dict(input=["x"])))
-        self.rejected(edit, "reached the peer")
+            fence = next(x for x in m if x.get("kind") == "p12-peer-ingress")
+            late = dict(kind="p12-peer-ingress", transport=1, sequence=1, time=when(u), message=message)
+            if before_fence:
+                fence["sequence"] = 2
+                m.insert(0, late)
+            else:
+                late["sequence"] = 2
+                m.append(late)
+        return edit
+
+    def test_pick_reached_the_peer(self):
+        self.rejected(self.with_wire(dict(input=["x"]), lambda u: select(u, "os-menu-pick", "modal-settings-after")["started"] + .5),
+                      "sent a request or terminal input")
+
+    def test_late_wire_outside_every_pick_window_is_rejected(self):
+        # Between a pick's end and the next control's start: the old pick-window check saw nothing here.
+        def gap(u):
+            pick = select(u, "os-menu-pick", "modal-find")
+            return pick["ended"] + .5
+        self.rejected(self.with_wire(dict(request_method="pane.split"), gap), "sent a request or terminal input")
+        self.rejected(self.with_wire(dict(input=["unexpected_input"]), lambda u: select(u, "os-menu-pick", "modal-find-after")["ended"] + .2),
+                      "sent a request or terminal input")
+
+    def test_wire_after_the_final_fence_is_rejected(self):
+        self.rejected(self.with_wire(dict(request_method="pane.split"), lambda u: select_step(u, "finish")["ended"] + 1, before_fence=False),
+                      "sent a request or terminal input")
+
+    def test_missing_or_duplicated_fence(self):
+        self.rejected(lambda r, m, u, s: m.remove(next(x for x in m if x.get("kind") == "p12-peer-ingress")), "fence is missing")
+        def twice(r, m, u, s):
+            m.append(dict(next(x for x in m if x.get("kind") == "p12-peer-ingress"), sequence=2))
+        self.rejected(twice, "fence is missing or duplicated")
+
+    def test_fence_outside_the_finish_step(self):
+        def edit(r, m, u, s):
+            next(x for x in m if x.get("kind") == "p12-peer-ingress")["time"] = 0.7
+        self.rejected(edit, "FIFO fence ordering")
+
+    def test_fence_never_queued(self):
+        self.rejected(lambda r, m, u, s: next(x for x in r if x.get("kind") == "p12-finish").update(enqueued=False),
+                      "fence not queued")
+
+    def test_modal_retries_are_in_the_result(self):
+        def retry(r, m, u, s):
+            control = next(x for x in u if x.get("kind") == "fixture-control" and x["step"] == "modal-find")
+            u.append(dict(kind="fixture-retry", step="modal-find", injected=False, reason="tap lost", time=control["started"] + .5))
+        data = fixture()
+        retry(*data)
+        self.assertEqual(p12.validate_modal(*data)["retries"]["fixture"],
+                         [dict(step="modal-find", reason="tap lost", injected=False)])
+        self.assertEqual(p12.validate_modal(*fixture())["retries"]["fixture"], [])
 
     def test_missing_screenshot_and_missing_cases(self):
         self.rejected(lambda r, m, u, s: s.discard("p12-after-modal-find"), "real screenshot missing")

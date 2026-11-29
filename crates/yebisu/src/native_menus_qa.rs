@@ -27,12 +27,14 @@ const FIXTURES: [(&str, &str); 13] = [
 ];
 /// The modal fixture (`YEBISU_P12_QA=modal`, scripts/ios/p12-qa testModalMenus):
 /// the steps open and close the two modals over the OS menu. The step is also
-/// the case the menu pick that follows it is recorded under.
-const MODAL_FIXTURES: [(&str, &str); 4] = [
+/// the case the menu pick that follows it is recorded under; Finish sends the
+/// one FIFO fence that proves no request or input was still in flight.
+const MODAL_FIXTURES: [(&str, &str); 5] = [
     ("P12 Settings Open", "modal-settings"),
     ("P12 Settings Closed", "modal-settings-after"),
     ("P12 Find Open", "modal-find"),
     ("P12 Find Closed", "modal-find-after"),
+    ("P12 Finish", "finish"),
 ];
 /// The QA label of the panel's empty strip (`ids::P12_EMPTY`); it paints nothing.
 const EMPTY: &str = "P12 empty space";

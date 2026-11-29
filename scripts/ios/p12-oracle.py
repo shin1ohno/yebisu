@@ -198,15 +198,37 @@ def modal_screenshot_names(name, data):
     return {item for item in expected if attachment_named(name, item)}
 
 
+def validate_modal_wire(records, messages, controls, picks):
+    """The modal pass sends nothing to the peer except one FIFO fence, from its Finish step after the last
+    pick: no request or terminal input in any window (a late delivery included), none after the fence, and
+    the fence itself delivered before the app was stopped. Returns the ingress records."""
+    require([r.get("enqueued") for r in records if r.get("kind") == "p12-finish"] == [True], "modal fixture fence not queued")
+    starts = [m for m in messages if m.get("kind") == "p12-peer-start"]
+    require(len(starts) == 1, "modal peer reconnected or start missing")
+    require(all(m.get("transport") == starts[0]["transport"] for m in messages), "mixed modal peer transports")
+    require(not any(m.get("kind") == "p12-peer-exit" for m in messages), "modal peer exited before evidence collection")
+    ingress = [m for m in messages if m.get("kind") == "p12-peer-ingress"]
+    require([m["sequence"] for m in ingress] == list(range(1, len(ingress) + 1)), "modal ingress missing/duplicated")
+    others = sorted({str(m["message"].get("message_kind", "?")) for m in ingress if m["message"].get("other_message")})
+    require(not others, f"unexpected modal peer message: {others}")
+    wire = [m for m in ingress if "request_method" in m["message"] or "input" in m["message"]]
+    fences = [m for m in wire if m["message"] == {"input": ["fifo_fence"]}]
+    require(len(fences) == 1, f"the modal FIFO fence is missing or duplicated: {len(fences)}")
+    require(wire == fences, f"a modal case sent a request or terminal input to the peer: {[m['message'] for m in wire]}")
+    fence, finish = fences[0], controls[-1]
+    require(finish["step"] == "finish" and inside(fence, finish) and fence["time"] > picks[-1]["ended"], "modal FIFO fence ordering")
+    require(all(m["sequence"] < fence["sequence"] or "geometry" in m["message"] for m in ingress if m is not fence),
+            "wire after the final modal FIFO fence")
+    return ingress
+
+
 def validate_modal(records, messages, ui, screenshots):
     """The modal pass of the P12 check (M3). Returns the verdict's `p11_p13_modal_integration` detail."""
     picks = [r for r in ui if r.get("kind") == "os-menu-pick"]
     require([r.get("case") for r in picks] == MODAL_CASES, "modal OS menu cases missing/duplicated")
     controls = [r for r in ui if r.get("kind") == "fixture-control"]
-    require([r.get("step") for r in controls] == MODAL_CASES, "modal fixture steps missing/duplicated")
-    for retry in (r for r in ui if r.get("kind") == "fixture-retry"):
-        require(isinstance(retry.get("reason"), str) and retry["reason"] and retry.get("step") in MODAL_CASES,
-                "modal fixture retry without a logged reason")
+    require([r.get("step") for r in controls] == [*MODAL_CASES, "finish"], "modal fixture steps missing/duplicated")
+    retries = validate_retries(ui, [*MODAL_CASES, "finish"], MODAL_CASES)
     validate_fixture_taps(records, ui)
     validate_menu_retries(records, ui)
     for record in (r for r in ui if r.get("kind") == "reveal-result"):
@@ -222,7 +244,7 @@ def validate_modal(records, messages, ui, screenshots):
     require(len(entries) == len(receivers), "entry/receipt cardinality mismatch")
     windows = sorted(controls + picks, key=lambda r: r["started"])
     require(all(a["started"] < a["ended"] <= b["started"] for a, b in zip(windows, windows[1:])), "GUI windows overlap")
-    ingress = [m for m in messages if m.get("kind") == "p12-peer-ingress"]
+    ingress = validate_modal_wire(records, messages, controls, picks)
     outcome = {}
     for case, pick, prepare in zip(MODAL_CASES, picks, prepares):
         control = next(c for c in controls if c["step"] == case)
@@ -274,7 +296,7 @@ def validate_modal(records, messages, ui, screenshots):
     require(all(len(r["identity"]) == 3 and all(r["identity"]) for r in scopes), "modal scope record without pane, generation and input pane")
     require(scopes[0]["identity"] == scopes[1]["identity"] == scopes[2]["identity"], "a modal changed the pane, link generation or input target")
     require("p12-modal-finished" in screenshots, "final modal screenshot missing")
-    return {"settings": "pass", "find": "pass", "scope": scopes[0]["identity"], "cases": outcome}
+    return {"settings": "pass", "find": "pass", "scope": scopes[0]["identity"], "cases": outcome, "retries": retries}
 
 
 def input_receipts(records):
@@ -377,7 +399,7 @@ def validate_fixture_taps(records, ui):
                 f"fixture tap on step {control.get('step')} has no app receipt in the XCTest record (class P12-fixture)")
 
 
-def validate_retries(ui):
+def validate_retries(ui, steps=STEPS, cases=CHOOSES):
     """A fixture tap or a reveal swipe may be repeated once, with its reason logged.
 
     The retries are returned for the verdict, so a repeat is never silent and the
@@ -389,7 +411,7 @@ def validate_retries(ui):
     taps = [r for r in ui if r.get("kind") == "fixture-retry"]
     for retry in taps:
         require(isinstance(retry.get("reason"), str) and retry["reason"], "fixture retry without a logged reason")
-        require(retry.get("step") in STEPS and isinstance(retry.get("injected"), bool), "fixture retry record incomplete")
+        require(retry.get("step") in steps and isinstance(retry.get("injected"), bool), "fixture retry record incomplete")
     for control in controls:
         require(len([r for r in taps if r.get("step") == control.get("step") and inside(r, control)]) <= 1,
                 f"more than one fixture retry for step {control.get('step')}")
@@ -398,7 +420,7 @@ def validate_retries(ui):
     swipes = [r for r in ui if r.get("kind") == "reveal-retry"]
     for retry in swipes:
         require(isinstance(retry.get("reason"), str) and retry["reason"], "reveal retry without a logged reason")
-        require(retry.get("case") in CHOOSES and isinstance(retry.get("injected"), bool), "reveal retry record incomplete")
+        require(retry.get("case") in cases and isinstance(retry.get("injected"), bool), "reveal retry record incomplete")
     require(len({r.get("case") for r in swipes}) == len(swipes), "more than one reveal retry for a case")
     for result in (r for r in ui if r.get("kind") == "reveal-result"):
         retried = len([r for r in swipes if r.get("case") == result.get("case")])
@@ -408,7 +430,7 @@ def validate_retries(ui):
         found = [r for r in ui if r.get("kind") == kind]
         for retry in found:
             require(isinstance(retry.get("reason"), str) and retry["reason"], f"{kind} without a logged reason")
-            require(retry.get("case") in CHOOSES and isinstance(retry.get("injected"), bool), f"{kind} record incomplete")
+            require(retry.get("case") in cases and isinstance(retry.get("injected"), bool), f"{kind} record incomplete")
         require(len({r.get("case") for r in found}) == len(found), f"more than one {kind} for a case")
         menus[key] = [{"case": r["case"], "reason": r["reason"], "injected": r["injected"]} for r in found]
     # Issue #247: the one launch may be repeated once, only as no-pid-app-running (P12QA.launchOnce).
