@@ -31,6 +31,14 @@ impl Smoke {
 
     pub(crate) fn render_p15_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let (target, status) = self.host_settings_status();
+        let host_line = host_line(&target);
+        // The line as painted, for the Simulator test (qa.state `settings_host_line`).
+        crate::qa_ax::report("settings_host_line", || host_line.clone().into());
+        // The fail-closed texts under it, as painted (qa.state `settings_host_texts`).
+        let message = status.message();
+        crate::qa_ax::report("settings_host_texts", || {
+            serde_json::json!([PATH_LINE, message, STATE_NOTE])
+        });
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
             content = content.children(SUPPORTED.iter().copied().map(|palette| {
@@ -65,20 +73,29 @@ impl Smoke {
         }
         content
             .child("Host settings · read-only")
-            .child(if target.is_empty() {
-                "No selected host".to_owned()
-            } else {
-                format!("Host: {target}")
-            })
-            .child("File path unavailable")
+            .child(host_line)
+            .child(PATH_LINE)
             .child(
                 div()
                     .id("host-settings-status")
                     .debug_selector(|| "host-settings-status".into())
-                    .child(status.message()),
+                    .child(message),
             )
-            .child("File settings only; daemon-effective state unverified")
+            .child(STATE_NOTE)
             .into_any_element()
+    }
+}
+
+/// The fail-closed lines under the host line.
+pub(crate) const PATH_LINE: &str = "File path unavailable";
+pub(crate) const STATE_NOTE: &str = "File settings only; daemon-effective state unverified";
+
+/// The settings page's host line for the selected host `target`.
+pub(crate) fn host_line(target: &str) -> String {
+    if target.is_empty() {
+        "No selected host".to_owned()
+    } else {
+        format!("Host: {target}")
     }
 }
 
