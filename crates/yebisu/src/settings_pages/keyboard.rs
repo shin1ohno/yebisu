@@ -16,7 +16,9 @@ pub(crate) struct ShortcutRow {
 
 pub(crate) fn shortcut_rows(terminal: &TerminalView, state: &Actions) -> Vec<ShortcutRow> {
     let labels = |command| state.host_shortcut_labels(terminal, command);
-    let mut rows = actions::catalog(terminal)
+    let priority_masked = state.terminal_priority && terminal.input.options.command_control;
+    // The Settings sheet shows the keys' state for the terminal it returns to.
+    let mut rows = actions::catalog_effective(terminal, state, true)
         .into_iter()
         .map(|action| ShortcutRow {
             label: action.label,
@@ -39,7 +41,7 @@ pub(crate) fn shortcut_rows(terminal: &TerminalView, state: &Actions) -> Vec<Sho
         } else {
             vec![HELP_SHORTCUT.into()]
         },
-        available: actions::catalog_context_available(terminal),
+        available: actions::catalog_context_available(terminal) && !priority_masked,
     });
     rows.extend([
         ShortcutRow {

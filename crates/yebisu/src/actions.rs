@@ -224,6 +224,22 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
         })
         .collect()
 }
+/// The catalog with the entry-point policy applied: the same rows every
+/// consumer (OS menu, Settings Keyboard page) shows and the execution gate
+/// checks. Without terminal focus, or with terminal priority over Command-held
+/// control, no catalog command runs, so none is available.
+pub(crate) fn catalog_effective(
+    terminal: &TerminalView,
+    state: &Actions,
+    focused: bool,
+) -> Vec<Action> {
+    let masked = !focused || (state.terminal_priority && terminal.input.options.command_control);
+    let mut rows = catalog(terminal);
+    for row in &mut rows {
+        row.available &= !masked;
+    }
+    rows
+}
 fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(

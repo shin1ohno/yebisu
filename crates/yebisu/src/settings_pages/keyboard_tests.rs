@@ -52,3 +52,37 @@ fn hint_settings_lists_full_host_labels_and_local_keys_in_both_styles() {
             .any(|row| row.label == "New Tab" && row.display(true) == "New Tab · — (unavailable)")
     );
 }
+
+#[test]
+fn terminal_priority_over_command_control_marks_every_command_unavailable() {
+    let mut terminal = TerminalView::default();
+    terminal.open = true;
+    terminal.live.connected = true;
+    let mut actions = Actions::default();
+    for (priority, control) in [(false, false), (true, false), (false, true), (true, true)] {
+        actions.terminal_priority = priority;
+        terminal.input.options.command_control = control;
+        let masked = priority && control;
+        let rows = shortcut_rows(&terminal, &actions);
+        let help = rows
+            .iter()
+            .find(|row| row.label == "Keyboard shortcuts")
+            .unwrap_or_else(|| panic!("missing Keyboard shortcuts"));
+        assert_eq!(
+            help.available, !masked,
+            "priority={priority} control={control}"
+        );
+        // Settings and the clipboard rows are native selectors, never masked.
+        for label in ["Settings", "Copy", "Paste"] {
+            assert!(rows.iter().any(|row| row.label == label && row.available));
+        }
+        for row in actions::catalog_effective(&terminal, &actions, true) {
+            let page = rows
+                .iter()
+                .find(|page| page.label == row.label)
+                .unwrap_or_else(|| panic!("missing {}", row.label));
+            assert_eq!(page.available, row.available, "{}", row.label);
+            assert!(!masked || !page.available, "{} stays available", row.label);
+        }
+    }
+}

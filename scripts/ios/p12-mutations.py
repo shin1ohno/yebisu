@@ -17,6 +17,12 @@ CASES = [
     ("recognition-filter", "actions.rs", "            a.shortcuts.iter().any(|s| {",
      "            a.available && a.shortcuts.iter().any(|s| {",
      "native_menus::tests::unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire"),
+    # M1: Settings Keyboard and the OS menu share one effective availability.
+    ("settings-availability", "settings_pages/keyboard.rs",
+     "actions::catalog_effective(terminal, state, true)", "actions::catalog(terminal)",
+     "native_menus::tests::menu_rows_match_settings_keyboard_labels_shortcuts_and_availability"),
+    ("effective-mask", "actions.rs", "        row.available &= !masked;", "        row.available &= true;",
+     "native_menus::tests::terminal_priority_with_command_control_disables_menu_rows_and_rejects_selection"),
     # SH1-157 L6 (plan v2 7.11, S-10): Host / Space picks compare the shown
     # host and space with the current ones.
     ("menu-scope-host-space", "shell/host_menus.rs",
