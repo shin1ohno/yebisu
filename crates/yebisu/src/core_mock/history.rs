@@ -121,6 +121,23 @@ impl Store {
             .map_or(0..0, |script| script.start..script.end)
     }
 
+    /// The connections still open, oldest first.
+    pub(crate) fn connections(&self) -> Vec<u64> {
+        self.lock().mailboxes.keys().copied().collect()
+    }
+
+    /// Delivers `text` as live output of `terminal` on connection `id` only,
+    /// as a route that outlives its session would. The terminal's script never
+    /// holds it, so no later attach replays it. `false` once `id` is closed.
+    pub(crate) fn deliver_to(&self, id: u64, terminal: &str, text: &str) -> bool {
+        let mut state = self.lock();
+        let Some(mailbox) = state.mailboxes.get_mut(&id) else {
+            return false;
+        };
+        mailbox.push((terminal.to_owned(), text.as_bytes().to_vec()));
+        true
+    }
+
     pub(super) fn connect(&self) -> Connection {
         let mut state = self.lock();
         let id = state.next_connection;

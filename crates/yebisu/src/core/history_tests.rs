@@ -174,8 +174,10 @@ fn keeps(cols: u16, printed: u64, history: usize) -> crate::Result<()> {
     let backend = connect(&host)?;
     let mut view = View::attach(&backend, "t1", cols)?;
     let mut sent = 0;
+    let mut past_the_old_policy = false;
     while sent < printed {
-        let batch = 5_000.min(printed - sent);
+        // 4,000 divides 12,000: every run stops at the checkpoint below.
+        let batch = 4_000.min(printed - sent);
         host.history().print("t1", batch);
         sent += batch;
         view.settle("t1", sent - 1);
@@ -184,8 +186,10 @@ fn keeps(cols: u16, printed: u64, history: usize) -> crate::Result<()> {
             assert_eq!(view.history(), 12_000 - usize::from(ROWS));
             assert_eq!(view.held().first(), Some(&Store::marker("t1", 0)));
             view.scroll(ClientMouseKind::ScrollDown, u16::MAX);
+            past_the_old_policy = true;
         }
     }
+    assert!(past_the_old_policy, "the 12,000-row checkpoint was never reached");
     assert_eq!(
         view.history(),
         history,
@@ -214,6 +218,29 @@ fn local_history_reaches_fifty_thousand_rows_at_200_columns() -> crate::Result<(
 #[test]
 fn local_history_is_cut_by_the_cell_cap_at_400_columns() -> crate::Result<()> {
     keeps(400, 30_000, 25_000)
+}
+
+#[test]
+fn a_fresh_attach_after_twelve_thousand_rows_gets_the_newest_ten_thousand_and_the_screen()
+-> crate::Result<()> {
+    let host = host();
+    host.history().print("t1", 12_000);
+    let backend = connect(&host)?;
+    let mut view = View::attach(&backend, "t1", 120)?;
+    view.settle("t1", 11_999);
+    assert_eq!(view.history(), 10_000, "the requested rows above the screen");
+    let held = view.held();
+    // 10,000 history rows and the 40-row live screen: lines 1,960 to 11,999.
+    assert_eq!(held, markers("t1", 1_960..12_000));
+    assert!(
+        !held.contains(&Store::marker("t1", 1_959)),
+        "a line older than the newest 10,040 was replayed"
+    );
+    assert_eq!(
+        host.history().attaches("t1").last().map(|a| a.history),
+        Some(10_000)
+    );
+    Ok(())
 }
 
 #[test]
@@ -318,6 +345,62 @@ fn tab_return_and_reconnect_replay_the_server_tail_once_in_order() -> crate::Res
     let asked = host.history().attaches("t1");
     assert_eq!(asked.len(), 3);
     assert!(asked.iter().all(|attach| attach.history == 10_000));
+    Ok(())
+}
+
+/// A line only a closed or superseded connection delivers.
+const OLD: &str = "OLD-CONNECTION";
+
+fn from_the_old_connection(rows: &[String]) -> bool {
+    rows.iter().any(|row| row.contains(OLD))
+}
+
+#[test]
+fn a_reconnect_shows_nothing_only_the_old_connection_delivered() -> crate::Result<()> {
+    let host = host();
+    host.history().print("t1", 200);
+    let old = connect(&host)?;
+    let mut old_view = View::attach(&old, "t1", 120)?;
+    old_view.settle("t1", 199);
+    let [old_id] = host.history().connections()[..] else {
+        panic!("one open connection expected");
+    };
+    // A line the old connection carries and the server never replays.
+    assert!(host.history().deliver_to(old_id, "t1", &format!("\r\n{OLD}-1")));
+    old_view.pump("the old line on the old view", |view| {
+        view.bottom().as_deref() == Some(&format!("{OLD}-1"))
+    });
+
+    // Reconnect while the old connection is still open and routable.
+    let new = connect(&host)?;
+    let mut new_view = View::attach(&new, "t1", 120)?;
+    new_view.settle("t1", 199);
+    assert!(
+        !from_the_old_connection(&new_view.held()),
+        "the replay holds a line only the old connection delivered"
+    );
+
+    // Late data on the old route reaches the old view, never the new one.
+    assert!(host.history().deliver_to(old_id, "t1", &format!("\r\n{OLD}-LATE")));
+    old_view.pump("the late line on the old view", |view| {
+        view.bottom().as_deref() == Some(&format!("{OLD}-LATE"))
+    });
+    host.history().print("t1", 1);
+    new_view.settle("t1", 200);
+    let held = new_view.held();
+    assert!(!from_the_old_connection(&held), "late old data reached the new view");
+    assert_eq!(held, markers("t1", 0..201), "the new connection stayed in order");
+
+    // Once the old connection is gone its route accepts nothing.
+    drop(old_view);
+    drop(old);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.history().deliver_to(old_id, "t1", "\r\nafter close") {
+        assert!(Instant::now() < deadline, "the old connection never closed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    new_view.pump("quiet after the old close", |_| true);
+    assert!(!from_the_old_connection(&new_view.held()));
     Ok(())
 }
 
@@ -437,3 +520,69 @@ fn a_tab_return_asks_the_server_for_history_and_publishes_the_replayed_tail(
         this.terminal.core.take();
     });
 }
+
+#[gpui::test]
+fn a_reconnected_session_publishes_nothing_the_old_connection_delivered(cx: &mut TestAppContext) {
+    let host = host();
+    let view = cx.new(Smoke::new);
+    let cx = cx.add_empty_window();
+    let backend = connect(&host).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    wait(&view, cx, "first connection", |live| {
+        live.connected && panes(live) == 1
+    });
+    let terminal = tabs(&view, cx)[0].panes[0].clone();
+    host.history().print(&terminal, 300);
+    let newest = Store::marker(&terminal, 299);
+    wait(&view, cx, "the printed lines", |live| {
+        pane_text(live).contains(&newest)
+    });
+    let [old_id] = host.history().connections()[..] else {
+        panic!("one open connection expected");
+    };
+    assert!(host.history().deliver_to(old_id, &terminal, &format!("\r\n{OLD}-1")));
+    wait(&view, cx, "the old line", |live| pane_text(live).contains(OLD));
+    let old_boot = view.update(cx, |this, _| {
+        this.terminal.live.surface.as_ref().map(|s| s.boot_id.clone())
+    });
+
+    // The app's reconnect path: detach, then connect over a new connection.
+    view.update(cx, |this, _| this.detach_core());
+    let again = connect(&host).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| this.connect_core_using(cx, move |_| Ok(again)));
+    wait(&view, cx, "second connection up", |live| {
+        live.connected && panes(live) == 1
+    });
+    // The peer opens its own tab per connection, so this is another terminal.
+    let second = tabs(&view, cx)[0].panes[0].clone();
+    assert_ne!(second, terminal, "the reconnect is a new session of the host");
+    host.history().print(&second, 300);
+    let second_newest = Store::marker(&second, 299);
+    wait(&view, cx, "the second connection's lines", |live| {
+        pane_text(live).contains(&second_newest)
+    });
+    // Delivered late on the first connection's route, if it is still open.
+    host.history().deliver_to(old_id, &terminal, &format!("\r\n{OLD}-LATE"));
+    for _ in 0..30 {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    view.update(cx, |this, _| {
+        let live = &this.terminal.live;
+        let text = pane_text(live);
+        assert!(!text.contains(OLD), "old connection data was published");
+        assert!(
+            !text.contains(&format!("{terminal}:")),
+            "the old connection's terminal was published"
+        );
+        let surface = live.surface.as_ref().unwrap_or_else(|| panic!("no surface"));
+        let snapshot = live.snapshot.as_ref().unwrap_or_else(|| panic!("no snapshot"));
+        assert!(crate::live::coherent(snapshot, surface), "boot and revision agree");
+        assert_ne!(Some(&surface.boot_id), old_boot.as_ref(), "a new boot");
+        this.terminal.core.take();
+    });
+}
+
