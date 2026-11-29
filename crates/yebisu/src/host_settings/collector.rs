@@ -149,7 +149,10 @@ pub(super) fn collect(
     guard(deadline, cancel)?;
     match classify(&exit) {
         Exit::Present => Ok(Some(body)),
-        Exit::Missing => Ok(None),
+        // The reader writes nothing before "missing": bytes with it are an
+        // invalid status/body combination, never a missing file (section 4).
+        Exit::Missing if body.is_empty() => Ok(None),
+        Exit::Missing => Err(Error::Protocol),
         Exit::Failed(error) => Err(error),
     }
 }

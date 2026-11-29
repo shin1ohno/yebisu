@@ -116,3 +116,18 @@ fn a_read_error_is_a_transport_failure() {
         Err(Error::Transport)
     );
 }
+
+#[test]
+fn a_missing_exit_with_a_body_is_a_protocol_error_not_missing() {
+    // security-plan-2 section 4: an invalid status/body combination is never Missing.
+    let mut channel = FakeChannel::exits(Some(40), b"unexpected body");
+    assert_eq!(
+        run(&mut channel, Duration::from_secs(5)),
+        Err(Error::Protocol)
+    );
+    let mut channel = FakeChannel::exits(Some(40), b"x");
+    assert_eq!(
+        run(&mut channel, Duration::from_secs(5)),
+        Err(Error::Protocol)
+    );
+}
