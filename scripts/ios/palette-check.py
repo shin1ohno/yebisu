@@ -137,6 +137,8 @@ def main():
              ("herdr2", "ipad", "testPaletteHerdr2", "p9-core-wire.jsonl"),
              ("herdr2", "herdr-prefix", "testPaletteHerdr2Prefix", "p9-core-wire.jsonl"))
     if args.case:
+        if args.case == "herdr2-background":
+            cases = (("herdr2", "background", "testPaletteBackgroundHerdr2", "p9-core-wire.jsonl"),)
         cases = tuple(case for case in cases if f"{case[0]}-{case[1]}" == args.case)
         if len(cases) != 1:
             raise SystemExit("unknown palette diagnostic case")
@@ -169,7 +171,7 @@ def main():
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text(json.dumps({"version": 1, "language": "en-US", "compact": False,
                                         "terminal_priority": False, "board_hidden": False,
-                                        "drag_select": False, "shortcut_style": style}) + "\n")
+                                        "drag_select": False, "shortcut_style": "ipad" if style == "background" else style}) + "\n")
         result = directory / f"{scenario}.xcresult"
         argv = ["xcodebuild", "test", "-project", str(project / "SmokeOracle.xcodeproj"), "-scheme", "SmokeOracle",
                 "-test-timeouts-enabled", "YES", f"-only-testing:SmokeOracle/SmokeQA/{test}()",
@@ -186,7 +188,8 @@ def main():
                 shutil.copyfile(observation, directory / f"{scenario}-observation.jsonl")
         events = attachment(directory, result, scenario)
         (directory / f"{scenario}-events.json").write_text(json.dumps(events, indent=2) + "\n")
-        verdicts.append(oracle.validate(host, events, live_jsonl.read_records(directory / f"{scenario}-peer.jsonl"), style))
+        records = live_jsonl.read_records(directory / f"{scenario}-peer.jsonl")
+        verdicts.append(oracle.validate_background(events, records) if style == "background" else oracle.validate(host, events, records, style))
         command(directory, scenario + "-delete", ["xcrun", "simctl", "delete", device])
         owned.remove(device)
     (directory / "verdict.json").write_text(json.dumps({"head": head, "dirty": bool(status.strip()), "bundle_sha256": digest(executable),

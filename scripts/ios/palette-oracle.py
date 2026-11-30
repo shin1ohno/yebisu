@@ -125,3 +125,21 @@ def validate(host, events, records, style="ipad"):
     require(set(streams) == {target} and stream == "".join(SENTINELS), "unexpected terminal input or destination")
     return {"host": host, "style": style, "target": target, "sessions": [first["session"], overflow["session"], second["session"]],
             "stages": len(events), "receipts": len(records)}
+
+
+def validate_background(events, records):
+    require([event.get("stage") for event in events] == ["open", "ready", "sent", "fence"], "background stages missing")
+    states = {event["stage"]: event["state"] for event in events}
+    opened = painted(states["open"], "herdr2", "ipad")
+    ready = states["ready"]
+    require(ready.get("active") is True and ready.get("connected") is True
+            and ready.get("palette", {}).get("open") is False
+            and ready.get("palette", {}).get("retirement_pending") is False
+            and ready.get("lifecycle_inactive", 0) > states["open"].get("lifecycle_inactive", 0),
+            "background retirement or reconnection missing")
+    target = ready.get("input_pane")
+    require(isinstance(target, str) and target, "background target missing")
+    require(all(states[stage].get("input_pane") == target for stage in ("sent", "fence")), "background target changed")
+    streams = peer_stream("herdr2", records)
+    require(streams == {target: "background-sentinelbackground-fifo-fence"}, "background input or FIFO mismatch")
+    return {"host": "herdr2", "style": "ipad", "target": target, "session": opened["session"], "stages": len(events)}

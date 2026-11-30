@@ -233,4 +233,54 @@ extension SmokeQA {
     func testPaletteHerdr1Prefix() throws { try paletteScenario(core: false, prefix: true) }
     func testPaletteHerdr2() throws { try paletteScenario(core: true, prefix: false) }
     func testPaletteHerdr2Prefix() throws { try paletteScenario(core: true, prefix: true) }
+
+    /// Focused diagnostic for the background/reconnect owner transition.
+    func testPaletteBackgroundHerdr2() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
+        let qa = QAAx(app)
+        var events: [[String: Any]] = []
+        defer {
+            if let data = try? JSONSerialization.data(withJSONObject: events, options: [.sortedKeys]) {
+                let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+                attachment.name = "palette-herdr2-background-events.json"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+        app.terminate()
+        app.launchEnvironment["YEBISU_PALETTE_QA"] = "herdr2"
+        app.launchEnvironment["YEBISU_CORE_QA"] = "1"
+        app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
+        app.launchEnvironment["YEBISU_INPUT_QA"] = "1"
+        app.launchEnvironment["YEBISU_QA_AX"] = "1"
+        app.launch()
+        try qa.waitState("core terminal connected", timeout: 60) {
+            $0.string("screen") == "terminal" && $0.bool("connected") == true && !$0.isNull("surface")
+        }
+        try qa.press(QAIds.terminalInput)
+        let open = try qa.press(QAIds.paletteStatus, what: "painted core palette") {
+            self.paintedPalette($0, host: "herdr2", style: "ipad")
+        }
+        events.append(["stage": "open", "state": open.raw])
+        let other = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        other.activate()
+        XCTAssertTrue(other.wait(for: .runningForeground, timeout: 30))
+        try requireState(app, [.runningBackground, .runningBackgroundSuspended], "core left foreground")
+        app.activate()
+        try requireState(app, [.runningForeground], "core returned to foreground")
+        let ready = try qa.waitState("core retired palette and reconnected", timeout: 60) {
+            $0.active && $0.bool("connected") == true && !$0.isNull("input_pane")
+                && self.palette($0)["open"] as? Bool == false
+                && self.palette($0)["retirement_pending"] as? Bool == false
+                && ($0.raw["lifecycle_inactive"] as? Int ?? 0) > (open.raw["lifecycle_inactive"] as? Int ?? 0)
+        }
+        events.append(["stage": "ready", "state": ready.raw])
+        app.typeText("background-sentinel")
+        let sent = try qa.waitState("core received fresh input", timeout: 20) { $0.peerInputs > ready.peerInputs }
+        events.append(["stage": "sent", "state": sent.raw])
+        app.typeText("background-fifo-fence")
+        let fence = try qa.waitState("core received FIFO fence", timeout: 20) { $0.peerInputs > sent.peerInputs }
+        events.append(["stage": "fence", "state": fence.raw])
+    }
 }

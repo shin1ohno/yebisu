@@ -110,6 +110,26 @@ class PaletteOracleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected terminal input"):
                 oracle.validate("herdr2", events, records)
 
+    def test_background_diagnostic_requires_real_transition_and_fifo(self):
+        events, _ = fixture()
+        states = {event["stage"]: event["state"] for event in events}
+        opened = copy.deepcopy(states["status-open"])
+        opened["palette"]["host_kind"] = "herdr2"
+        opened["lifecycle_inactive"] = 1
+        ready = dict(active=True, connected=True, input_pane="t3", lifecycle_inactive=2,
+                     palette=dict(open=False, retirement_pending=False))
+        events = [dict(stage="open", state=opened), dict(stage="ready", state=ready),
+                  dict(stage="sent", state=dict(input_pane="t3")), dict(stage="fence", state=dict(input_pane="t3"))]
+        wire = [dict(terminal="t3", bytes=list(b"background-sentinelbackground-fifo-fence"))]
+        self.assertEqual(oracle.validate_background(events, wire)["target"], "t3")
+        bad = copy.deepcopy(events)
+        bad[1]["state"]["lifecycle_inactive"] = 1
+        with self.assertRaisesRegex(ValueError, "background retirement"):
+            oracle.validate_background(bad, wire)
+        wire[0]["bytes"].append(27)
+        with self.assertRaisesRegex(ValueError, "FIFO mismatch"):
+            oracle.validate_background(events, wire)
+
 
 if __name__ == "__main__":
     unittest.main()
