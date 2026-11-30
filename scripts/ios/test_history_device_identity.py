@@ -1,0 +1,55 @@
+"""Source and Cargo artifact binding tests using compiler-shaped messages."""
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location(
+    "history_device_identity", Path(__file__).with_name("history_device_identity.py")
+)
+identity = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(identity)
+
+
+class SourceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
+        (self.root / "tracked").write_text("one")
+        subprocess.run(["git", "-C", str(self.root), "add", "tracked"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-qm", "initial"], check=True)
+
+    def test_dirty_and_untracked_inputs_are_rejected(self):
+        snapshot = identity.source_snapshot(self.root)
+        (self.root / "untracked").write_text("extra")
+        with self.assertRaisesRegex(ValueError, "untracked"):
+            identity.check_source(snapshot)
+        (self.root / "untracked").unlink()
+        (self.root / "tracked").write_text("two")
+        with self.assertRaisesRegex(ValueError, "dirty"):
+            identity.check_source(snapshot)
+
+    def test_artifact_selected_from_actual_device_cargo_message(self):
+        executable = self.root / "target/aarch64-apple-ios/release/yebisu"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"device binary")
+        target = {"name": "yebisu", "kind": ["bin"],
+                  "src_path": str(self.root / "crates/yebisu/src/main.rs")}
+        message = {"reason": "compiler-artifact", "target": target,
+                   "manifest_path": str(self.root / "crates/yebisu/Cargo.toml"),
+                   "package_id": (self.root / "crates/yebisu").as_uri().replace("file:", "path+file:") + "#yebisu@1.0.0",
+                   "profile": {"test": False}, "executable": str(executable)}
+        lines = [json.dumps(message)]
+        self.assertEqual(identity.select_artifact(lines, self.root, executable)["executable"], str(executable))
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            identity.select_artifact(lines + lines, self.root, executable)
+        message["target"]["src_path"] = str(self.root / "foreign.rs")
+        with self.assertRaisesRegex(ValueError, "foreign source"):
+            identity.select_artifact([json.dumps(message)], self.root, executable)

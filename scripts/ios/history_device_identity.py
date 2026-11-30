@@ -1,0 +1,63 @@
+"""Source and Cargo artifact checks for the opt-in physical history build."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+from urllib.parse import unquote, urlparse
+
+
+def git(source, *args):
+    return subprocess.check_output(
+        ["git", "-C", str(source), *args], text=True, timeout=30
+    ).strip()
+
+
+def source_snapshot(source):
+    """Bind the build to committed source, including untracked input rejection."""
+    source = Path(source).resolve(strict=True)
+    if git(source, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("source is dirty or contains untracked inputs")
+    return {"source": str(source), "head": git(source, "rev-parse", "HEAD")}
+
+
+def check_source(snapshot):
+    if source_snapshot(snapshot["source"]) != snapshot:
+        raise ValueError("source changed during build")
+
+
+def select_artifact(lines, source, selected):
+    """Select the actual yebisu compiler artifact, not a caller-supplied binary."""
+    source = Path(source).resolve(strict=True)
+    selected = Path(selected).resolve(strict=True)
+    candidates = []
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        target = message.get("target", {})
+        if (message.get("reason") == "compiler-artifact"
+                and message.get("executable") and target.get("name") == "yebisu"
+                and "bin" in target.get("kind", [])):
+            candidates.append(message)
+    if len(candidates) != 1:
+        raise ValueError("expected exactly one yebisu executable artifact")
+    item = candidates[0]
+    package = item.get("package_id", "").split("#", 1)[0]
+    if not package.startswith("path+file:"):
+        raise ValueError("foreign package identity")
+    package_path = Path(unquote(urlparse(package[5:]).path)).resolve()
+    if (package_path != source / "crates/yebisu"
+            or Path(item["manifest_path"]).resolve() != source / "crates/yebisu/Cargo.toml"
+            or Path(item["target"]["src_path"]).resolve() != source / "crates/yebisu/src/main.rs"):
+        raise ValueError("foreign source identity")
+    executable = Path(item["executable"]).resolve(strict=True)
+    if executable != selected or "aarch64-apple-ios" not in executable.parts:
+        raise ValueError("selected executable is not the device artifact")
+    if item.get("profile", {}).get("test") is not False:
+        raise ValueError("test or unknown build profile")
+    digest = hashlib.sha256()
+    with executable.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"artifact": item, "executable": str(executable), "sha256": digest.hexdigest()}
