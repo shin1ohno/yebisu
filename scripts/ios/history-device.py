@@ -392,8 +392,10 @@ def device_calibration_preflight(run_dir, device, manifest, capture=None):
     if tuple(run.parts[-3:]) != ("target", "history-runs", manifest["run_id"]):
         raise ValueError("device preflight run directory does not match manifest")
     status_path = run / "device-preflight-status.json"
-    if status_path.exists():
+    manifest_path = run / "app-manifest.json"
+    if status_path.exists() or manifest_path.exists():
         raise ValueError("refuse to reuse device preflight")
+    atomic_json(manifest_path, manifest)
     outcome = {"capture_complete": False, "calibrated": False, "error": None,
                "pending": ["Activity Monitor memory export", "process listing mapping",
                            "systemCrashLogs inventory mapping", "device crash report mapping"]}
@@ -438,6 +440,34 @@ def device_calibration_trace(run_dir, capture=None):
     try:
         return capture.calibration_trace(run, device["udid"], pid)
     except capture.CaptureError as error:
+        raise ValueError(str(error)) from error
+
+
+def device_history_snapshot(run_dir, index, capture=None):
+    """Copy the current owned app writer after process identity is calibrated."""
+    capture = capture or capture_module()
+    run = Path(run_dir).resolve(strict=True)
+    try:
+        with (run / "app-manifest.json").open(encoding="utf-8") as stream:
+            manifest = validate_app_manifest(json.load(stream))
+        with (run / "device-selection.json").open(encoding="utf-8") as stream:
+            selection = json.load(stream)
+        with (run / "launch-status.json").open(encoding="utf-8") as stream:
+            launch = json.load(stream)
+        with (run / "process-identity.json").open(encoding="utf-8") as stream:
+            identity = json.load(stream)
+        device = selection["device"]
+        pid = launch["pid"]
+        if (not isinstance(selection, dict) or not isinstance(device, dict)
+                or not isinstance(launch, dict) or not isinstance(identity, dict)
+                or selection.get("complete") is not True or device.get("type") != "iPad"
+                or launch.get("complete") is not True or type(pid) is not int or pid <= 0
+                or identity.get("calibrated") is not True or identity.get("pid") != pid
+                or identity.get("device") != device.get("identifier")
+                or identity.get("bundle_id") != "com.shin1ohno.yebisu" or identity.get("executable") != "yebisu"):
+            raise ValueError("snapshot needs verified owned process and selected physical device")
+        return capture.snapshot_history(run, device["identifier"], manifest["run_id"], pid, index)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(str(error)) from error
 
 
@@ -507,12 +537,15 @@ def start_calibration_preflight(run_dir, capture=None):
                    "--manifest-json", json.dumps(manifest, separators=(",", ":"))]
         capture.run_literal(prefix, command, run / "device-preflight-command.json", timeout=600)
         evidence = run / "device-evidence"
-        for name in ("device-preflight-status.json", "launch.json", "launch-status.json", "preflight-status.json",
+        for name in ("app-manifest.json", "device-preflight-status.json", "launch.json", "launch-status.json", "preflight-status.json",
                      "processes-before.json", "crashes-before.json", "history-copy.json", "history-start.jsonl"):
             capture.pull_text(run, remote / name, evidence / name, allocation["device_machine"], prefix)
         with (evidence / "device-preflight-status.json").open(encoding="utf-8") as stream:
             retained = json.load(stream)
-        if retained.get("capture_complete") is not True or retained.get("calibrated") is not False:
+        with (evidence / "app-manifest.json").open(encoding="utf-8") as stream:
+            retained_manifest = json.load(stream)
+        if (retained_manifest != manifest or retained.get("capture_complete") is not True
+                or retained.get("calibrated") is not False):
             raise ValueError("device preflight did not retain uncalibrated evidence")
         outcome["capture_complete"] = True
     except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
@@ -554,7 +587,7 @@ def prepare_matrix_case(primary_dir, previous_dir, case_dir, device, manifest):
             or ended.get("reason") != "post-inspection case transition"
             or ended.get("exit_observed") is not True or ended.get("complete") is not True):
         raise ValueError("previous owned process exit is not verified")
-    inputs = ("install.json", "install-status.json", "build/build-signed.json")
+    inputs = ("install.json", "install-status.json", "device-selection.json", "build/build-signed.json")
     if (primary / "build").is_symlink():
         raise ValueError("primary build evidence directory cannot be a symlink")
     for name in inputs:
@@ -637,13 +670,15 @@ def coordinate_matrix_case(run_dir, index, capture=None):
                    "--run-dir", case["device_run_dir"], "--device", device,
                    "--manifest-json", json.dumps(chosen["manifest"], separators=(",", ":"))]
         capture.run_literal(prefix, command, case_run / "device-case-command.json", timeout=600)
-        for name in ("case-status.json", "device-preflight-status.json", "launch.json", "launch-status.json",
+        for name in ("app-manifest.json", "case-status.json", "device-preflight-status.json", "launch.json", "launch-status.json",
                      "preflight-status.json", "processes-before.json", "crashes-before.json",
                      "history-copy.json", "history-start.jsonl"):
             capture.pull_text(case_run, Path(case["device_run_dir"]) / name, case_run / "device" / name,
                               primary["device_machine"], prefix)
         preflight = json.loads((case_run / "device/device-preflight-status.json").read_text(encoding="utf-8"))
-        if preflight.get("capture_complete") is not True or preflight.get("calibrated") is not False:
+        retained_manifest = json.loads((case_run / "device/app-manifest.json").read_text(encoding="utf-8"))
+        if (retained_manifest != chosen["manifest"] or preflight.get("capture_complete") is not True
+                or preflight.get("calibrated") is not False):
             raise ValueError("case preflight is missing or claims unverified calibration")
         outcome["complete"] = True
     except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
@@ -697,6 +732,9 @@ def main(argv=None):
     device_preflight.add_argument("--manifest-json", required=True)
     calibrate = commands.add_parser("device-calibration")
     calibrate.add_argument("--run-dir", type=Path, required=True)
+    snapshot = commands.add_parser("device-snapshot")
+    snapshot.add_argument("--run-dir", type=Path, required=True)
+    snapshot.add_argument("--index", type=int, required=True)
     device_case = commands.add_parser("device-case")
     device_case.add_argument("--primary-dir", type=Path, required=True)
     device_case.add_argument("--previous-dir", type=Path, required=True)
@@ -711,6 +749,9 @@ def main(argv=None):
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "device-snapshot":
+            print(json.dumps(device_history_snapshot(args.run_dir, args.index), sort_keys=True))
+            return 0
         if args.command == "device-calibration":
             print(json.dumps(device_calibration_trace(args.run_dir), sort_keys=True))
             return 0

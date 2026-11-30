@@ -17,6 +17,32 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_snapshot_dispatch_requires_the_verified_launch_pid(self):
+        class FakeCapture:
+            class CaptureError(Exception): pass
+            def __init__(self): self.calls = []
+            def snapshot_history(self, *args):
+                self.calls.append(args)
+                return {"complete":True,"last_sequence":3}
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            manifest = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned",
+                        "fixture_script":"/owned/run-1/history-fixture.py", "case":"primary",
+                        "panes":4, "columns":200, "emitted_rows":60000}
+            values = {"app-manifest.json":manifest, "launch-status.json":{"complete":True,"pid":42},
+                      "device-selection.json":{"complete":True,"device":{"type":"iPad","identifier":"device-id"}},
+                      "process-identity.json":{"calibrated":False,"pid":42,"device":"device-id",
+                                               "bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}}
+            for name, value in values.items(): history_device.atomic_json(run / name, value)
+            fake = FakeCapture()
+            with self.assertRaisesRegex(ValueError, "verified owned process"):
+                history_device.device_history_snapshot(run, 1, fake)
+            self.assertEqual(fake.calls, [])
+            values["process-identity.json"]["calibrated"] = True
+            history_device.atomic_json(run / "process-identity.json", values["process-identity.json"])
+            self.assertTrue(history_device.device_history_snapshot(run, 1, fake)["complete"])
+            self.assertEqual(fake.calls, [(run, "device-id", "run-1", 42, 1)])
+
     def test_calibration_capture_requires_verified_owned_pid_and_physical_device(self):
         class FakeCapture:
             class CaptureError(Exception): pass
@@ -66,11 +92,15 @@ class CoordinatorTests(unittest.TestCase):
                 elif str(source).endswith("planned-end.json"):
                     value = {"pid":42, "device":"device-id", "reason":"post-inspection case transition",
                              "complete":True, "exit_observed":not self.invalid}
+                elif str(source).endswith("app-manifest.json"):
+                    value = self.manifest
                 else:
                     value = {"capture_complete":True, "calibrated":False}
                 destination.write_text(json.dumps(value))
             def run_literal(self, prefix, command, receipt, **kwargs):
                 self.commands.append(command)
+                if "device-case" in command:
+                    self.manifest = json.loads(command[command.index("--manifest-json") + 1])
                 if "rev-parse" in command: return "a" * 40
                 if "--porcelain" in command: return ""
                 if "show" in command: return SCRIPT.with_name("history-fixture.py").read_text()
@@ -125,6 +155,7 @@ class CoordinatorTests(unittest.TestCase):
             (primary / "build").mkdir(mode=0o700)
             (primary / "install.json").write_text('{"synthetic":true}')
             (primary / "install-status.json").write_text('{"complete":true}')
+            (primary / "device-selection.json").write_text('{"complete":true}')
             (primary / "build/build-signed.json").write_text('{"synthetic":true}')
             (primary / "launch-status.json").write_text('{"complete":true,"pid":42}')
             manifest = {"run_id":"case-1", "case_id":"matrix-1x120", "host":"pro-dev", "core_session":"owned",
@@ -207,11 +238,13 @@ class CoordinatorTests(unittest.TestCase):
                     import hashlib
                     return hashlib.sha256(base64.b64decode(command[-1])).hexdigest()
                 if self.failure == "launch": raise self.CaptureError("launch failed")
+                self.manifest = json.loads(command[command.index("--manifest-json") + 1])
                 self.assert_timeout = kwargs.get("timeout")
                 return ""
             def pull_text(self, run, source, destination, machine, prefix):
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_text(json.dumps({"capture_complete": True, "calibrated": False}))
+                value = self.manifest if str(source).endswith("app-manifest.json") else {"capture_complete":True,"calibrated":False}
+                destination.write_text(json.dumps(value))
         for failure in (None, "sha", "dirty", "fixture", "launch"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "run-1"
