@@ -33,13 +33,20 @@ fn dedicated_writer_persists_the_received_record() -> Result<(), Box<dyn std::er
     ));
     std::fs::create_dir(&directory)?;
     let path = directory.join("history-run.jsonl");
-    let observation = crate::observation::Observation::history_at(path.clone());
+    let observation = crate::observation::Observation::history_at(
+        path.clone(),
+        "run-1".into(),
+        "launch-1".into(),
+    );
     assert!(observation.try_record(json!({"kind": "run-start", "sequence": 1})));
     assert!(observation.flush(std::time::Duration::from_secs(3)).is_ok());
     let contents = std::fs::read_to_string(&path)?;
     let record: serde_json::Value = serde_json::from_str(contents.trim())?;
     assert_eq!(record["kind"], "run-start");
     assert_eq!(record["sequence"], 1);
+    assert_eq!(record["run_id"], "run-1");
+    assert_eq!(record["launch_id"], "launch-1");
+    assert_eq!(record["pid"], std::process::id());
     drop(observation);
     std::fs::remove_file(path)?;
     std::fs::remove_dir(directory)?;
@@ -57,7 +64,11 @@ fn history_writer_does_not_replace_a_prior_run() -> Result<(), Box<dyn std::erro
     std::fs::create_dir(&directory)?;
     let path = directory.join("history-run.jsonl");
     std::fs::write(&path, "previous run\n")?;
-    let observation = crate::observation::Observation::history_at(path.clone());
+    let observation = crate::observation::Observation::history_at(
+        path.clone(),
+        "run-1".into(),
+        "launch-1".into(),
+    );
     let queued = observation.try_record(json!({"kind": "run-start"}));
     if queued {
         assert!(

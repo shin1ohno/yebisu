@@ -68,7 +68,6 @@ pub(crate) struct HistoryQa {
     pub(crate) manifest: Manifest,
     pub(crate) observation: crate::observation::Observation,
     pub(crate) launch_id: String,
-    pub(crate) start: std::time::Instant,
 }
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
@@ -88,7 +87,7 @@ impl HistoryQa {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| Error::HistoryConfig("system clock is before Unix epoch"))?;
         let launch_id = format!("{}-{}", std::process::id(), now.as_nanos());
-        let observation = crate::observation::Observation::history(&manifest.run_id)?;
+        let observation = crate::observation::Observation::history(&manifest.run_id, &launch_id)?;
         let started = observation.try_record(serde_json::json!({
             "kind": "run-start", "run_id": manifest.run_id, "launch_id": launch_id,
             "pid": std::process::id(), "host": manifest.host,
@@ -106,12 +105,21 @@ impl HistoryQa {
             manifest,
             observation,
             launch_id,
-            start: std::time::Instant::now(),
         });
         ACTIVE
             .set(qa.clone())
             .map_err(|_| Error::HistoryConfig("history QA was already started"))?;
         Ok(qa)
+    }
+
+    pub(crate) fn record(&self, value: Value) -> Result<()> {
+        if !value.is_object() {
+            return Err(Error::HistoryObservation("history event is not an object"));
+        }
+        if !self.observation.try_record(value) {
+            return Err(Error::HistoryObservation("history event was not queued"));
+        }
+        Ok(())
     }
 }
 

@@ -58,16 +58,20 @@ static NEXT_OBSERVATION: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 
 impl Observation {
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-    pub(crate) fn history(run_id: &str) -> crate::Result<Self> {
+    pub(crate) fn history(run_id: &str, launch_id: &str) -> crate::Result<Self> {
         let home = std::env::var_os("HOME").ok_or(crate::Error::LogHome)?;
         let path = std::path::PathBuf::from(home)
             .join("Documents")
             .join(format!("history-{run_id}.jsonl"));
-        Ok(Self::history_at(path))
+        Ok(Self::history_at(
+            path,
+            run_id.to_owned(),
+            launch_id.to_owned(),
+        ))
     }
 
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-    pub(crate) fn history_at(path: std::path::PathBuf) -> Self {
+    pub(crate) fn history_at(path: std::path::PathBuf, run_id: String, launch_id: String) -> Self {
         let (sender, receiver) = sync_channel::<Value>(QUEUE);
         let progress = Arc::new(Progress::default());
         let writer_progress = progress.clone();
@@ -80,7 +84,23 @@ impl Observation {
                     .write(true)
                     .create_new(true)
                     .open(path)?;
-                write_records_limited(&mut file, receiver, WRITE_LIMIT, Some(&writer_progress))
+                let started = Instant::now();
+                for (index, mut value) in receiver.iter().enumerate() {
+                    if index == WRITE_LIMIT {
+                        value = serde_json::json!({"kind": "observation-limit", "written": WRITE_LIMIT});
+                    } else if index > WRITE_LIMIT {
+                        writer_progress.written.fetch_add(1, Ordering::AcqRel);
+                        continue;
+                    }
+                    value["run_id"] = run_id.clone().into();
+                    value["launch_id"] = launch_id.clone().into();
+                    value["pid"] = std::process::id().into();
+                    value["sequence"] = (index + 1).into();
+                    value["monotonic_time"] = started.elapsed().as_secs_f64().into();
+                    write_jsonl_line(&mut file, &value)?;
+                    writer_progress.written.fetch_add(1, Ordering::AcqRel);
+                }
+                Ok(())
             })();
             if let Err(error) = result {
                 eprintln!("history observation writer: {error}");
