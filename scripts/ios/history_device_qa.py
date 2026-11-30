@@ -70,6 +70,17 @@ def status(run):
     data["stale"] = bool(active and age > 120)
     if data["stale"]:
         data["stale_detail"] = "latest active-run receipt is stale; inspect the retained evidence"
+    postgate = run / "postgate-status.json"
+    if postgate.is_file():
+        with postgate.open(encoding="utf-8") as stream: progress = json.load(stream)
+        if not isinstance(progress, dict) or progress.get("run_id") != run.name:
+            data.update(phase="incomplete", failure="invalid post-gate status", owner_action="inspect retained evidence")
+        elif progress.get("state") == "incomplete":
+            data.update(phase="incomplete", failure=progress.get("reason") or "post-gate run incomplete", owner_action="inspect retained evidence")
+        elif progress.get("state") == "running" and datetime.now(timezone.utc).timestamp() - postgate.stat().st_mtime > 120:
+            data.update(stale=True, stale_detail="post-gate status is stale; inspect the retained evidence")
+        elif progress.get("state") not in ("running", "review"):
+            data.update(phase="incomplete", failure="invalid post-gate status state", owner_action="inspect retained evidence")
     data["calibration_samples"] = calibration_status(run)
     data["required_owner_actions"] = OWNER_ACTIONS
     data["controller_allocation_inputs"] = CONTROLLER_ALLOCATION_INPUTS
@@ -358,7 +369,7 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
 
 
 def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnect, primary_end,
-                          launch, device, cases, allocation, coordinator, validate_allocation, *, input_state=None, editor_state=None):
+                          launch, device, cases, allocation, coordinator, validate_allocation, *, input_state=None, editor_state=None, scroll_state=None):
     """Select the next action without counting synthetic or out-of-order QA as physical."""
     if (not isinstance(run_id, str) or not isinstance(gate, dict) or gate.get("run_id") != run_id
             or not isinstance(cases, list)):
@@ -370,7 +381,19 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
     def same_run(value):
         if not isinstance(value, dict) or value.get("run_id") != run_id:
             raise ValueError("post-gate evidence belongs to another run")
-    if scroll is None: return pending("perform one touch-scroll sequence and press Jump to bottom")
+    if scroll is None:
+        if scroll_state is not None:
+            if not isinstance(scroll_state, dict) or not isinstance(scroll_state.get("events"), list):
+                raise ValueError("physical scroll state is invalid")
+            events = scroll_state["events"]
+            if (len(events) >= 3 and all(isinstance(row, dict) for row in events)
+                    and events[0].get("offset") == 0 and events[-1].get("offset") == 0
+                    and any(type(row.get("offset")) is int and row["offset"] > 0 for row in events[1:-1])):
+                if any(type(row.get("sequence")) is not int or row["sequence"] <= gate["last_sequence"] for row in events):
+                    raise ValueError("physical scroll evidence predates the primary gate")
+                coordinator.scroll_qa_join(run_id, scroll_state.get("terminal"), events, None)
+                return {"phase":"physical-qa", "owner_action":"wait for the controller to ask the scroll confirmation", "automatic":"request-scroll-confirmation"}
+        return pending("perform one touch-scroll sequence and press Jump to bottom")
     same_run(scroll)
     if scroll.get("physical_result") == "fail": raise ValueError("physical scroll confirmation failed")
     if scroll.get("physical_result") != "pass": return pending("confirm touch scrolling and Jump to bottom")
@@ -435,14 +458,41 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
     return {"phase":"qa-review", "owner_action":"wait for final QA review; editor alternate-screen mode remains unverified", "automatic":None}
 
 
+def publish_matrix_prompt(run_dir, manifest, expected_core, readiness, coordinator, publish, *, wall_ns=None):
+    """Publish only after the live trace and the immutable before-attach proof."""
+    import time
+    run = _qa_root(run_dir)
+    if (not isinstance(manifest, dict) or manifest.get("run_id") != run.name or manifest.get("case") != "matrix"
+            or not isinstance(manifest.get("host"), str) or not manifest["host"]
+            or not isinstance(manifest.get("core_session"), str) or not manifest["core_session"]
+            or not isinstance(readiness, dict)
+            or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live"))):
+        raise ValueError("matrix trace readiness or manifest is incomplete")
+    receipt = run / "matrix-prompt-published.json"
+    intent = run / "matrix-prompt-intent.json"
+    if any(path.exists() or path.is_symlink() for path in (intent, receipt)):
+        raise ValueError("matrix prompt already published or attempted")
+    original, _ = coordinator.validate_connect_prompt(run, expected_core)
+    _qa_write_once(intent, {"run_id":run.name, "host":manifest["host"], "core_session":manifest["core_session"]})
+    publish({"run_id":run.name, "host":manifest["host"], "core_session":manifest["core_session"]})
+    # Sample after publishing, so a tap racing publication is rejected conservatively.
+    issued = (wall_ns or time.time_ns)()
+    if type(issued) is not int or issued <= 0: raise ValueError("invalid matrix prompt clock")
+    result = {"run_id":run.name, "connect_authorized":True, "issued_wall_ns":issued,
+              "preconnect":original, "host":manifest["host"], "core_session":manifest["core_session"]}
+    _qa_write_once(receipt, result)
+    return result
+
+
 def matrix_connect_decision(manifest, prompt, events, clock, elapsed_ms, timeout_ms):
-    """Reject ambiguous connection timing; this predicate alone is not device evidence."""
+    """Apply helper time = app time + offset; this predicate alone is not device evidence."""
     from decimal import Decimal, InvalidOperation
     if (not isinstance(manifest, dict) or not isinstance(prompt, dict) or not isinstance(events, list)
             or not isinstance(clock, dict) or type(elapsed_ms) is not int or type(timeout_ms) is not int
             or elapsed_ms < 0 or not 1 <= timeout_ms <= 7200000):
         raise ValueError("invalid matrix connection evidence")
-    if (prompt.get("run_id") != manifest.get("run_id") or prompt.get("connect_authorized") is not True
+    if (prompt.get("run_id") != manifest.get("run_id") or prompt.get("host") != manifest.get("host")
+            or prompt.get("core_session") != manifest.get("core_session") or prompt.get("connect_authorized") is not True
             or type(prompt.get("issued_wall_ns")) is not int or prompt["issued_wall_ns"] <= 0
             or clock.get("calibrated") is not True or type(clock.get("offset_ns")) is not int
             or type(clock.get("uncertainty_ns")) is not int or clock["uncertainty_ns"] < 0):

@@ -73,13 +73,75 @@ class PrimaryGateReceiptTests(unittest.TestCase):
 
 
 class DeviceQaReportTests(unittest.TestCase):
+    def test_postgate_incomplete_and_stale_run_surface_in_status(self):
+        import os
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "run-status.json").write_text(json.dumps({"phase":"physical-qa", "updated_at":datetime.now(timezone.utc).isoformat(),
+                "pane_counts":[], "returns":20, "owner_action":"wait", "failure":None}))
+            receipt = run / "postgate-status.json"
+            receipt.write_text(json.dumps({"run_id":run.name, "state":"incomplete", "reason":"fixture lost"}))
+            self.assertEqual(qa.status(run)["failure"], "fixture lost")
+            receipt.write_text(json.dumps({"run_id":run.name, "state":"running", "reason":None}))
+            os.utime(receipt, (1, 1))
+            observed = qa.status(run)
+            self.assertTrue(observed["stale"])
+            self.assertIn("post-gate status", observed["stale_detail"])
+            receipt.write_text(json.dumps({"run_id":run.name, "state":"unexpected"}))
+            self.assertEqual(qa.status(run)["failure"], "invalid post-gate status state")
+
+    def test_matrix_prompt_requires_trace_and_preconnect_before_publishing(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); manifest = {"run_id":run.name, "case":"matrix", "host":"host", "core_session":"space"}
+            readiness = {key:True for key in ("ready", "calibrated", "physical_ready", "recorder_live")}
+            coordinator = mock.Mock(); coordinator.validate_connect_prompt.return_value = ({"connect_authorized":True}, {})
+            steps = []
+            def publish(item):
+                self.assertEqual(item["core_session"], "space"); steps.append("publish")
+            def wall(): steps.append("stamp"); return 100
+            for missing in readiness:
+                with self.subTest(missing=missing), self.assertRaises(ValueError):
+                    qa.publish_matrix_prompt(run, manifest, {}, {**readiness, missing:False}, coordinator, publish, wall_ns=wall)
+            self.assertEqual(steps, [])
+            coordinator.validate_connect_prompt.side_effect = ValueError("baseline missing")
+            with self.assertRaisesRegex(ValueError, "baseline missing"):
+                qa.publish_matrix_prompt(run, manifest, {}, readiness, coordinator, publish, wall_ns=wall)
+            self.assertEqual(steps, [])
+            coordinator.validate_connect_prompt.side_effect = None
+            result = qa.publish_matrix_prompt(run, manifest, {}, readiness, coordinator, publish, wall_ns=wall)
+            self.assertEqual(steps, ["publish", "stamp"])
+            self.assertEqual(result["issued_wall_ns"], 100)
+            self.assertEqual(json.loads((run / "matrix-prompt-published.json").read_text()), result)
+            with self.assertRaisesRegex(ValueError, "already published"):
+                qa.publish_matrix_prompt(run, manifest, {}, readiness, coordinator, publish, wall_ns=wall)
+
+    def test_matrix_prompt_publication_failure_cannot_be_retried(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); manifest = {"run_id":run.name, "case":"matrix", "host":"host", "core_session":"space"}
+            ready = {key:True for key in ("ready", "calibrated", "physical_ready", "recorder_live")}
+            coordinator = mock.Mock(); coordinator.validate_connect_prompt.return_value = ({"connect_authorized":True}, {})
+            publish = mock.Mock(side_effect=ValueError("status write failed"))
+            with self.assertRaisesRegex(ValueError, "status write failed"):
+                qa.publish_matrix_prompt(run, manifest, {}, ready, coordinator, publish)
+            with self.assertRaisesRegex(ValueError, "already published or attempted"):
+                qa.publish_matrix_prompt(run, manifest, {}, ready, coordinator, publish)
+            publish.assert_called_once()
+            self.assertFalse((run / "matrix-prompt-published.json").exists())
+
     def test_matrix_connection_requires_calibrated_strict_order_and_exact_target(self):
         manifest = {"run_id":"run", "host":"host", "core_session":"space"}
-        prompt = {"run_id":"run", "connect_authorized":True, "issued_wall_ns":10_000_000_000}
+        prompt = {"run_id":"run", "host":"host", "core_session":"space", "connect_authorized":True, "issued_wall_ns":10_000_000_000}
         clock = {"calibrated":True, "offset_ns":0, "uncertainty_ns":100_000_000}
         event = {"kind":"qa-connect-request", "run_id":"run", "host":"host", "core_session":"space", "time":10.2}
         decide = lambda rows, elapsed=0: qa.matrix_connect_decision(manifest, prompt, rows, clock, elapsed, 1000)
         self.assertEqual(decide([event])["result"], "eligible")
+        shifted = {**event, "time":9.9}
+        self.assertEqual(qa.matrix_connect_decision(manifest, prompt, [shifted], {**clock, "offset_ns":300_000_000}, 0, 1000)["result"], "eligible")
+        with self.assertRaises(ValueError):
+            qa.matrix_connect_decision(manifest, prompt, [event], {**clock, "offset_ns":-150_000_000}, 0, 1000)
         self.assertEqual(decide([])["result"], "waiting")
         self.assertEqual(decide([], 1000)["result"], "incomplete")
         for changed in ({"time":9.9}, {"time":10.05}, {"time":10.1}, {"host":"wrong"}, {"core_session":"wrong"}):
@@ -250,6 +312,22 @@ class PrimaryFinalizationTests(unittest.TestCase):
 
 
 class PostGatePlanTests(unittest.TestCase):
+    def test_scroll_confirmation_is_requested_only_after_post_gate_offsets(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"pid":42,"launch_id":"launch","last_sequence":10}
+        events = [{"kind":"post-gate-scroll","run_id":"primary","terminal_id":"t1","connection_id":3,
+                   "epoch":1,"tab_id":"target","sequence":11 + index,"history_rows":100,"live_rows":40,"offset":offset}
+                  for index, offset in enumerate((0, 8, 0))]
+        args = ("primary",gate,None,None,None,None,None,None,{"pid":42},"device",[],{},coordinator,lambda value:value)
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            waiting = qa.next_post_gate_action(*args, scroll_state={"terminal":"t1","events":events[:-1]})
+            self.assertIsNone(waiting["automatic"])
+            ready = qa.next_post_gate_action(*args, scroll_state={"terminal":"t1","events":events})
+            self.assertEqual(ready["automatic"], "request-scroll-confirmation")
+            with self.assertRaisesRegex(ValueError, "predates"):
+                qa.next_post_gate_action(*args, scroll_state={"terminal":"t1","events":[{**events[0],"sequence":10}, *events[1:]]})
+
     def test_synthetic_state_machine_orders_physical_actions_before_matrix_cases(self):
         from unittest import mock
         import history_device_coordinator as coordinator
