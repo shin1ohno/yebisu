@@ -14,6 +14,8 @@ pub(in crate::core) struct Active {
     pub(super) terminals: Vec<CoreTerminal>,
     pub(super) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
+    qa_ids: Vec<String>,
+    qa_announced: Vec<bool>,
 }
 
 impl Active {
@@ -27,9 +29,9 @@ impl Active {
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
     ) -> crate::Result<Self> {
-        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-        let fixed_columns = crate::history_device::active().map(|qa| qa.manifest.columns);
-        #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        let fixed_columns = crate::history_device::current().map(|qa| qa.manifest.columns);
+        #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
         let fixed_columns = None;
         Self::attach_fixed(backend, workspace, size, column, fixed_columns)
     }
@@ -64,10 +66,22 @@ impl Active {
             }
             let Some(id) = gone else {
                 let screens = terminals.iter().map(|_| Screen::default()).collect();
+                let qa_ids = if fixed_columns.is_some() {
+                    saved
+                        .ids
+                        .iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let qa_announced = vec![false; qa_ids.len()];
                 return Ok(Self {
                     terminals,
                     screens,
                     fixed_columns,
+                    qa_ids,
+                    qa_announced,
                 });
             };
             tracing::info!(terminal = %id.as_str(), "Herdr 2 terminal finished; its pane closes");
@@ -88,6 +102,10 @@ impl Active {
             };
             self.terminals.remove(index);
             self.screens.remove(index);
+            if !self.qa_ids.is_empty() {
+                self.qa_ids.remove(index);
+                self.qa_announced.remove(index);
+            }
             ended::remove_pane(saved, index);
             closed = true;
         }
@@ -134,6 +152,67 @@ impl Active {
         saved.active = next;
         if !self.screens[next].ended {
             self.terminals[next].focus(true)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(super) fn observe_history(
+        &mut self,
+        qa: &crate::history_device::HistoryQa,
+        tab_id: &str,
+        connection_id: u64,
+        epoch: u64,
+        ui_rows: Option<u16>,
+    ) -> crate::Result<()> {
+        let Some(ui_rows) = ui_rows else {
+            return Ok(());
+        };
+        for ((screen, terminal_id), announced) in self
+            .screens
+            .iter()
+            .zip(&self.qa_ids)
+            .zip(&mut self.qa_announced)
+        {
+            if *announced {
+                continue;
+            }
+            let (Some(frame), Some(scroll), Some(columns)) =
+                (&screen.frame, screen.scroll, self.fixed_columns)
+            else {
+                continue;
+            };
+            if frame.height != ui_rows {
+                continue;
+            }
+            if frame.width != columns
+                || frame.height != scroll.rows
+                || frame.cells.len() != usize::from(frame.width) * usize::from(frame.height)
+            {
+                return Err(crate::Error::HistoryObservation(
+                    "fixture frame geometry mismatch",
+                ));
+            }
+            let blank = scroll.history == 0
+                && scroll.offset == 0
+                && frame
+                    .cells
+                    .iter()
+                    .all(|cell| cell.symbol == " " && !cell.skip);
+            if scroll.history == 0 && !blank {
+                return Err(crate::Error::HistoryObservation(
+                    "fixture was not blank at attachment",
+                ));
+            }
+            qa.record(serde_json::json!({
+                "kind": if blank { "attachment-ready" } else { "replay-visible" },
+                "host": qa.manifest.host, "connection_id": connection_id, "epoch": epoch,
+                "tab_id": tab_id, "terminal_id": terminal_id,
+                "attachment_id": format!("{connection_id}:{epoch}:{terminal_id}"),
+                "columns": frame.width, "request_columns": columns, "live_rows": scroll.rows,
+                "history_rows": scroll.history, "offset": scroll.offset, "blank": blank,
+            }))?;
+            *announced = true;
         }
         Ok(())
     }

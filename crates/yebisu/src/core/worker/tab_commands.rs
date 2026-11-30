@@ -45,7 +45,7 @@ pub(super) fn focus_address(
     column: Option<ColumnMetrics>,
 ) -> crate::Result<bool> {
     let switched = doc.focus(address, workspace);
-    if let Some((tab, pane)) = super::locate(workspace, address) {
+    if let Some((tab, pane)) = locate(workspace, address) {
         if switched || tab != workspace.active {
             workspace.active = tab;
             workspace.tabs[tab].layout.active = pane;
@@ -56,7 +56,7 @@ pub(super) fn focus_address(
         }
     } else {
         let available = backend.core().list(false)?.terminals;
-        if !super::focus_address(workspace, address, &available) {
+        if !focus_existing_or_create(workspace, address, &available) {
             return Ok(false);
         }
         *active = Active::attach(backend, workspace, size, column)?;
@@ -119,4 +119,42 @@ pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTermi
             workspace.tabs.push(tab);
         }
     }
+}
+
+fn locate(workspace: &Workspace, address: &str) -> Option<(usize, usize)> {
+    workspace.tabs.iter().enumerate().find_map(|(tab, value)| {
+        value
+            .layout
+            .ids
+            .iter()
+            .position(|id| id.as_str() == address)
+            .map(|pane| (tab, pane))
+    })
+}
+
+pub(super) fn focus_existing_or_create(
+    workspace: &mut Workspace,
+    address: &str,
+    available: &[ListedTerminal],
+) -> bool {
+    if let Some((tab, pane)) = locate(workspace, address) {
+        workspace.active = tab;
+        workspace.tabs[tab].layout.active = pane;
+        return true;
+    }
+    let Some(info) = available
+        .iter()
+        .find(|info| info.address == address && info.state == TerminalState::Live)
+    else {
+        if available.iter().any(|info| info.address == address) {
+            tracing::warn!(%address, "Herdr 2 terminal is no longer running");
+        }
+        return false;
+    };
+    let Ok(tab) = new_tab(info) else { return false };
+    // If the status poll saw a terminal disappear between list and attach,
+    // the worker reports the backend error and keeps the old saved layout.
+    workspace.tabs.push(tab);
+    workspace.active = workspace.tabs.len() - 1;
+    true
 }

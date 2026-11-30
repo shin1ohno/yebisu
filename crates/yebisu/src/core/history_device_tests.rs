@@ -244,3 +244,115 @@ fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
     assert_eq!(result.last, "t1:0000999");
     Ok(())
 }
+
+#[test]
+fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result<()> {
+    use crate::{
+        core::{Command, Queued, SessionLists, SessionTarget, vacate::Removal},
+        live::Live,
+    };
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    };
+    use std::time::{Duration, Instant};
+
+    let host = crate::core_mock::Host::default();
+    host.history().enable(100_000);
+    let (backend, _wire) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let (observed, events) = mpsc::sync_channel(128);
+    let qa = Arc::new(crate::history_device::HistoryQa {
+        manifest,
+        observation: crate::observation::Observation::injected(observed),
+        launch_id: "test-launch".to_owned(),
+    });
+    let (commands, receive) = mpsc::channel();
+    commands
+        .send(Queued {
+            command: Command::Resize(sheprd_backend::Size::new(90, 40)?),
+            input_epoch: 0,
+        })
+        .map_err(|_| crate::Error::HistoryObservation("test command channel closed"))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| crate::Error::HistoryObservation("test clock unavailable"))?;
+    let root = std::env::temp_dir().join(format!(
+        "history-worker-{}-{}",
+        std::process::id(),
+        stamp.as_nanos()
+    ));
+    std::fs::create_dir(&root)?;
+    let worker_root = root.clone();
+    let target = SessionTarget {
+        host: "host".to_owned(),
+        name: "owned".to_owned(),
+        focus: None,
+        expected_core_id: None,
+        initial_doc_selection: None,
+    };
+    let worker = std::thread::spawn(move || {
+        crate::history_device::set_test_active(Some(qa));
+        let inbox = Arc::new(Mutex::new(Live::default()));
+        let sessions = Arc::new(Mutex::new(SessionLists::default()));
+        let removal = Mutex::<Option<Removal>>::new(None);
+        let epoch = AtomicU64::new(0);
+        let column = crate::shell::single_pane::Mailbox::detached();
+        let ready = AtomicBool::new(false);
+        let result = super::super::worker::run(
+            backend,
+            target,
+            7,
+            (&inbox, &sessions, &removal),
+            (&stopped, &epoch, &column, &ready),
+            (receive, None),
+            Some(worker_root),
+        );
+        crate::history_device::set_test_active(None);
+        result
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut receipts = Vec::new();
+    while Instant::now() < deadline {
+        match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(event) => receipts.push(event),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if receipts
+            .iter()
+            .filter(|event| event["kind"] == "attachment-ready")
+            .count()
+            == 4
+        {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Release);
+    worker
+        .join()
+        .map_err(|_| crate::Error::HistoryObservation("test worker panicked"))??;
+    assert!(std::fs::read_dir(&root)?.next().is_none());
+    std::fs::remove_dir(root)?;
+    let spawned = receipts
+        .iter()
+        .find(|event| event["kind"] == "fixture-spawned")
+        .ok_or(crate::Error::HistoryObservation(
+            "worker hook did not spawn fixtures",
+        ))?;
+    assert_eq!(spawned["terminal_ids"].as_array().map(Vec::len), Some(5));
+    let ready = receipts
+        .iter()
+        .filter(|event| event["kind"] == "attachment-ready")
+        .collect::<Vec<_>>();
+    assert_eq!(ready.len(), 4, "all target panes must publish readiness");
+    assert!(ready.iter().all(|event| event["columns"] == 200
+        && event["live_rows"] == 40
+        && event["blank"] == true));
+    Ok(())
+}

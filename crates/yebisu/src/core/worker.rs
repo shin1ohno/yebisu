@@ -46,13 +46,13 @@ pub(super) fn run(
         initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-    let qa = crate::history_device::active().cloned();
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let qa = crate::history_device::current();
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let qa_active = qa.is_some();
-    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+    #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
     let qa_active = false;
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     if let Some(qa) = &qa
         && (qa.manifest.host != host || qa.manifest.core_session != name)
     {
@@ -60,7 +60,7 @@ pub(super) fn run(
             "worker target does not match allocation",
         ));
     }
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let root = if qa_active { None } else { root };
     let (doc_mailbox, doc_writer) = doc_io.unzip();
     // The server has run at least this long when this connection is made.
@@ -74,26 +74,27 @@ pub(super) fn run(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let (mut workspace, _fixture_lease) = if let Some(qa) = &qa {
         let (workspace, lease) = super::history_device::fixture_workspace(&backend, &qa.manifest)?;
         qa.record(serde_json::json!({
             "kind": "fixture-spawned", "host": host, "core_id": backend.core().hello().core.id,
             "connection_id": generation,
-            "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>()
+            "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>(),
+            "tab_ids": workspace.tabs.iter().map(|tab| &tab.id).collect::<Vec<_>>()
         }))?;
         (workspace, Some(lease))
     } else {
         (store::load_workspace(root.as_deref(), &host, &name)?, None)
     };
-    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+    #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
     let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
     let available = backend.core().list(false)?.terminals;
     if qa_active {
-        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         super::history_device::verify_fixture_list(&workspace, &available)?;
     } else if expected_core_id.is_some() {
         tab_commands::reconcile_live(&mut workspace, &available);
@@ -132,7 +133,7 @@ pub(super) fn run(
     }
     if let Some(address) = focus
         && !qa_active
-        && !focus_address(&mut workspace, &address, &available)
+        && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
         return Err(crate::Error::Ssh(
             "Herdr 2 terminal no longer exists".into(),
@@ -151,6 +152,8 @@ pub(super) fn run(
     }
     let mut size = size;
     let mut epoch = 0;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let mut qa_rows = None;
     let mut revision = 0;
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -347,6 +350,14 @@ pub(super) fn run(
                     }
                 }
                 Command::Resize(next) => {
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let Some(qa) = &qa {
+                        qa_rows = Some(next.rows());
+                        qa.record(
+                            serde_json::json!({"kind":"viewport-resize", "connection_id":generation,
+                            "epoch":epoch, "view_columns":next.cols(), "live_rows":next.rows()}),
+                        )?;
+                    }
                     size = next;
                     changed = true;
                 }
@@ -411,6 +422,11 @@ pub(super) fn run(
                     epoch += 1;
                 }
                 Command::SelectTab(id) => {
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    let previous = workspace
+                        .tabs
+                        .get(workspace.active)
+                        .map(|tab| tab.id.clone());
                     if let Some(next) = tab_commands::select(
                         &backend,
                         &mut workspace,
@@ -423,6 +439,17 @@ pub(super) fn run(
                         persist = true;
                         changed = true;
                         epoch += 1;
+                        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                        if let Some(qa) = &qa {
+                            qa.record(
+                                serde_json::json!({"kind":"tab-transition", "from":previous,
+                                "to":id, "connection_id":generation, "epoch":epoch}),
+                            )?;
+                        }
+                    } else if qa_active {
+                        return Err(crate::Error::HistoryObservation(
+                            "duplicate or unknown tab selection",
+                        ));
                     }
                 }
                 Command::SelectDocSpace(space) => {
@@ -571,6 +598,12 @@ pub(super) fn run(
                     changed = true;
                 }
             }
+        }
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        if let Some(qa) = &qa
+            && let Some(tab) = workspace.tabs.get(workspace.active)
+        {
+            active.observe_history(qa, &tab.id, generation, epoch, qa_rows)?;
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)
@@ -838,40 +871,6 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .tabs
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
-}
-
-fn locate(workspace: &Workspace, address: &str) -> Option<(usize, usize)> {
-    workspace.tabs.iter().enumerate().find_map(|(tab, value)| {
-        value
-            .layout
-            .ids
-            .iter()
-            .position(|id| id.as_str() == address)
-            .map(|pane| (tab, pane))
-    })
-}
-
-fn focus_address(workspace: &mut Workspace, address: &str, available: &[ListedTerminal]) -> bool {
-    if let Some((tab, pane)) = locate(workspace, address) {
-        workspace.active = tab;
-        workspace.tabs[tab].layout.active = pane;
-        return true;
-    }
-    let Some(info) = available
-        .iter()
-        .find(|info| info.address == address && info.state == TerminalState::Live)
-    else {
-        if available.iter().any(|info| info.address == address) {
-            tracing::warn!(%address, "Herdr 2 terminal is no longer running");
-        }
-        return false;
-    };
-    let Ok(tab) = new_tab(info) else { return false };
-    // If the status poll saw a terminal disappear between list and attach,
-    // the worker reports the backend error and keeps the old saved layout.
-    workspace.tabs.push(tab);
-    workspace.active = workspace.tabs.len() - 1;
-    true
 }
 
 fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {

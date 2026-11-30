@@ -535,9 +535,12 @@ impl Session {
                         None => (None, None),
                     };
                     #[cfg(all(target_os = "ios", not(test)))]
-                    let _discovery = if cfg!(target_abi = "sim")
-                        && std::env::var_os("YEBISU_CORE_QA").is_some()
-                    {
+                    let skip_discovery = cfg!(target_abi = "sim")
+                        && std::env::var_os("YEBISU_CORE_QA").is_some();
+                    #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
+                    let skip_discovery = skip_discovery || crate::history_device::active().is_some();
+                    #[cfg(all(target_os = "ios", not(test)))]
+                    let _discovery = if skip_discovery {
                         None
                     } else {
                         start_discovery(
@@ -565,6 +568,14 @@ impl Session {
                 crate::host_settings::authority::owner().retire(generation);
                 if let Err(error) = &result {
                     crate::diagnostics::record(ended_code(dialed, error));
+                    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+                    if let Some(qa) = crate::history_device::active() {
+                        let reason = match error {
+                            crate::Error::HistoryObservation(reason) | crate::Error::HistoryConfig(reason) => *reason,
+                            _ => "worker stopped or connection lost",
+                        };
+                        let _ = qa.record(serde_json::json!({"kind":"worker-failed", "connection_id":generation, "reason":reason}));
+                    }
                 }
                 if let Err(error) = result {
                     tracing::warn!(%error, "Herdr 2 connection stopped");

@@ -62,7 +62,7 @@ pub(crate) fn runtime_identity() -> Result<Value> {
     }))
 }
 
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 pub(crate) struct HistoryQa {
     pub(crate) manifest: Manifest,
@@ -76,6 +76,28 @@ static ACTIVE: std::sync::OnceLock<std::sync::Arc<HistoryQa>> = std::sync::OnceL
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 pub(crate) fn active() -> Option<&'static std::sync::Arc<HistoryQa>> {
     ACTIVE.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ACTIVE: std::cell::RefCell<Option<std::sync::Arc<HistoryQa>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_active(value: Option<std::sync::Arc<HistoryQa>>) {
+    TEST_ACTIVE.with(|active| *active.borrow_mut() = value);
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn current() -> Option<std::sync::Arc<HistoryQa>> {
+    #[cfg(test)]
+    {
+        TEST_ACTIVE.with(|active| active.borrow().clone())
+    }
+    #[cfg(all(not(test), target_os = "ios", not(target_abi = "sim")))]
+    {
+        active().cloned()
+    }
 }
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
@@ -111,7 +133,10 @@ impl HistoryQa {
             .map_err(|_| Error::HistoryConfig("history QA was already started"))?;
         Ok(qa)
     }
+}
 
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+impl HistoryQa {
     pub(crate) fn record(&self, value: Value) -> Result<()> {
         if !value.is_object() {
             return Err(Error::HistoryObservation("history event is not an object"));
