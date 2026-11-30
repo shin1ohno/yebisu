@@ -894,13 +894,13 @@ class CoordinatorTests(unittest.TestCase):
 
     def test_reconnect_is_prompted_and_eligible_only_after_same_run_gate_pass(self):
         coordinator = history_device.coordinator_module()
-        gate = {"run_id":"run-1", "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":20}
-        detach = {"kind":"qa-detach", "run_id":"run-1", "sequence":21}
+        gate = {"run_id":"run-1", "pid":42, "launch_id":"launch", "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":20}
+        detach = {"kind":"qa-detach", "run_id":"run-1", "pid":42, "launch_id":"launch", "sequence":21}
         self.assertEqual(coordinator.reconnect_gate_decision("run-1", gate), {"prompt":True, "result":"not run"})
         self.assertEqual(coordinator.reconnect_gate_decision("run-1", gate, detach), {"prompt":False, "result":"eligible"})
         for bad in ({**gate, "validator_exit":1}, {**gate, "crash_complete":False}, {**gate, "run_id":"other"}):
             self.assertEqual(coordinator.reconnect_gate_decision("run-1", bad, detach), {"prompt":False, "result":"not run"})
-        for bad in ({**detach, "sequence":20}, {**detach, "run_id":"other"}):
+        for bad in ({**detach, "sequence":20}, {**detach, "run_id":"other"}, {**detach, "pid":43}, {**detach, "launch_id":"other"}):
             self.assertEqual(coordinator.reconnect_gate_decision("run-1", gate, bad), {"prompt":False, "result":"not run"})
 
     def test_scroll_qa_join_requires_scrolling_and_return_on_same_attachment(self):

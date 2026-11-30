@@ -226,11 +226,11 @@ class PostGatePlanTests(unittest.TestCase):
         from unittest import mock
         import history_device_coordinator as coordinator
         allocation = MatrixAssemblyTests().allocation()
-        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"pid":42,"launch_id":"launch","last_sequence":10}
         scroll = {"run_id":"primary","physical_result":"pass"}
         inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
         editor = {"run_id":"primary","observed_editor_entry":True,"observed_zero_history":True,"owner_confirmed":True,"physical_result":"unverified"}
-        detach = {"kind":"qa-detach","run_id":"primary","sequence":11}
+        detach = {"kind":"qa-detach","run_id":"primary","pid":42,"launch_id":"launch","sequence":11}
         reconnect = {"run_id":"primary","result":"complete","physical_result":"pending"}
         launch = {"pid":42}; device = "device-id"; cases = []
         def decide(scroll_value=None, input_value=None, editor_value=None, detach_value=None, reconnect_value=None, end=None):
@@ -264,7 +264,7 @@ class PostGatePlanTests(unittest.TestCase):
         from unittest import mock
         import history_device_coordinator as coordinator
         allocation = MatrixAssemblyTests().allocation()
-        gate = {"run_id":"primary","source":"synthetic","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        gate = {"run_id":"primary","source":"synthetic","accepted":True,"validator_exit":0,"crash_complete":True,"pid":42,"launch_id":"launch","last_sequence":10}
         with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
             result = qa.next_post_gate_action("primary",gate,None,None,None,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
         self.assertEqual(result["phase"], "pending-primary")
@@ -441,7 +441,7 @@ class ConfirmedQaJoinAdapterTests(unittest.TestCase):
         from unittest import mock
         import history_device_coordinator as coordinator
         allocation = MatrixAssemblyTests().allocation()
-        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"pid":42,"launch_id":"launch","last_sequence":10}
         scroll = {"run_id":"primary","physical_result":"pass"}
         inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
         editor = {"run_id":"primary","owner_rejected":True,"physical_result":"unverified"}
@@ -470,14 +470,14 @@ class PostGateFixtureControlTests(unittest.TestCase):
             with self.subTest(action=action), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
                 manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
-                spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"tab_ids":["target","parking"],"connection_id":3,"pid":42,"sequence":1}
+                spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"tab_ids":["target","parking"],"connection_id":3,"pid":42,"launch_id":"launch","sequence":1}
                 fixture = {"run_id":run.name,"terminal":"t1","phase":phase,"error":None,"emitted":60000,
                            "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":observations[:count],"editor_alt_entry":True}
                 events = [{"kind":"tab-transition","run_id":run.name,"sequence":11,"from":"target","to":"parking","connection_id":3},
                           {"kind":"tab-transition","run_id":run.name,"sequence":12,"from":"parking","to":"target","connection_id":3},
                           {"kind":"post-gate-visible","run_id":run.name,"sequence":13,"terminal_id":"t1","tab_id":"target",
                            "blank":False,"history_rows":0,"offset":0,"connection_id":3}]
-                gate = {"run_id":run.name,"source":"synthetic","pid":42,"last_sequence":10}
+                gate = {"run_id":run.name,"source":"synthetic","pid":42,"launch_id":"launch","last_sequence":10}
                 scroll = {"run_id":run.name,"terminal":"t1","physical_result":"pass"}
                 input_qa = {"run_id":run.name,"terminal":"t1","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
                 def read(path):
@@ -513,10 +513,10 @@ class PostGateFixtureControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
             manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
-            spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"pid":42,"sequence":1}
+            spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"pid":42,"launch_id":"launch","sequence":1}
             fixture = {"run_id":run.name,"terminal":"foreign","phase":"idle","error":None,"emitted":60000,
                        "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":[]}
-            gate = {"run_id":run.name,"source":"synthetic","pid":42,"last_sequence":10}
+            gate = {"run_id":run.name,"source":"synthetic","pid":42,"launch_id":"launch","last_sequence":10}
             scroll = {"run_id":run.name,"terminal":"foreign","physical_result":"pass"}
             def read(path): return json.dumps(gate if path.name == "gate-pass.json" else scroll).encode(), (1,2,3,4)
             adapter = mock.Mock(); adapter.CaptureError = capture.CaptureError; adapter.atomic_json = capture.atomic_json
@@ -568,7 +568,7 @@ class PhysicalPromptReadinessTests(unittest.TestCase):
         from unittest import mock
         import history_device_coordinator as coordinator
         allocation = MatrixAssemblyTests().allocation()
-        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"pid":42,"launch_id":"launch","last_sequence":10}
         scroll = {"run_id":"primary","physical_result":"pass"}
         inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
         fixture = {"run_id":"primary","terminal":"t1","phase":"idle","input_observations":[]}
@@ -626,7 +626,7 @@ class PostGateSnapshotTests(unittest.TestCase):
         transcript = synthetic_transcript(); records = transcript["records"]
         with tempfile.TemporaryDirectory() as root:
             run = Path(root) / "synthetic-run"; run.mkdir(mode=0o700)
-            gate = {"run_id":run.name,"source":"synthetic","last_sequence":records[-1]["sequence"]}
+            gate = {"run_id":run.name,"source":"synthetic","pid":42,"launch_id":"synthetic-launch","last_sequence":records[-1]["sequence"]}
             path = run / "gate-pass.json"; path.write_text(json.dumps(gate)); path.chmod(0o600)
             progress = bundle.observed_gate_progress(records)
             with mock.patch.object(qa, "_physical_gate", return_value="physical"):

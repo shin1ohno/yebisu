@@ -308,13 +308,15 @@ class SyntheticProducerTests(unittest.TestCase):
         events += [{**row, "kind":"reconnect-pane-census", "connection_id":2, "epoch":0} for row in group]
         events += [interval, {**base, "kind":"reconnect-end", "connection_id":2, "epoch":0, "completed_returns":1}]
         for sequence, row in enumerate(events, 201): row["sequence"] = sequence
-        gate = {"run_id":spawned["run_id"], "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":200}
+        gate = {"run_id":spawned["run_id"], "pid":spawned["pid"], "launch_id":spawned["launch_id"], "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":200}
         cleanup = {"run_id":spawned["run_id"], "complete":True}
         def join(g=gate, e=events, c=cleanup, f=raw["fixtures"]):
             return coordinator.reconnect_qa_join(g, spawned, e, f, c, bundle.observed_wire_ok, bundle.wire_continuous)
         self.assertEqual(join()["result"], "complete")
         self.assertEqual(join()["physical_result"], "pending")
         self.assertEqual(join(g={**gate, "validator_exit":1})["result"], "not run")
+        self.assertEqual(join(g={**gate, "pid":43})["result"], "not run")
+        self.assertEqual(join(g={**gate, "launch_id":"other"})["result"], "not run")
         expired = copy.deepcopy(raw["fixtures"]); expired[0].update(phase="failed", error="fixture lifetime expired")
         with self.assertRaisesRegex(ValueError, "post-gate fixture failed"):
             join(f=expired)

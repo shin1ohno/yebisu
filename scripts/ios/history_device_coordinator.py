@@ -248,12 +248,14 @@ def reconnect_gate_decision(run_id, gate, detach=None):
     passed = (isinstance(gate, dict) and gate.get("run_id") == run_id
               and gate.get("validator_exit") == 0 and type(gate.get("validator_exit")) is int
               and gate.get("crash_complete") is True and gate.get("accepted") is True
+              and type(gate.get("pid")) is int and gate["pid"] > 0 and isinstance(gate.get("launch_id"), str) and gate["launch_id"]
               and type(gate.get("last_sequence")) is int and gate["last_sequence"] > 0)
     if not passed:
         return {"prompt":False, "result":"not run"}
     if detach is None:
         return {"prompt":True, "result":"not run"}
     if (not isinstance(detach, dict) or detach.get("kind") != "qa-detach" or detach.get("run_id") != run_id
+            or detach.get("pid") != gate["pid"] or detach.get("launch_id") != gate["launch_id"]
             or type(detach.get("sequence")) is not int or detach["sequence"] <= gate["last_sequence"]):
         return {"prompt":False, "result":"not run"}
     return {"prompt":False, "result":"eligible"}

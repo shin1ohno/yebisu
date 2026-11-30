@@ -176,6 +176,7 @@ def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, sig
         records = capture.parse_completed_receipts(snapshot, run_id, pid)
         capture.check_start_identity(records[0], signed)
         result["last_sequence"] = records[-1]["sequence"]
+        result["launch_id"] = records[0]["launch_id"]
         app_sha, fork_sha = signed.get("app_sha"), signed.get("fork_revision")
         if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value) for value in (app_sha, fork_sha)):
             raise ValueError("signed build revisions are invalid")
@@ -498,6 +499,7 @@ def _physical_gate(gate, run_id):
             or gate.get("source") != "physical" or gate.get("accepted") is not True
             or type(gate.get("validator_exit")) is not int or gate["validator_exit"] != 0
             or gate.get("crash_complete") is not True or type(gate.get("pid")) is not int or gate["pid"] <= 0
+            or not isinstance(gate.get("launch_id"), str) or not gate["launch_id"]
             or type(gate.get("last_sequence")) is not int
             or gate["last_sequence"] <= 0):
         raise ValueError("physical primary gate is not verified")
@@ -692,6 +694,7 @@ def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, event
     if (manifest.get("case") != "primary" or manifest.get("run_id") != run.name or spawned.get("run_id") != run.name
             or type(gate.get("last_sequence")) is not int or type(event_cursor) is not int or event_cursor < gate["last_sequence"]
             or type(gate.get("pid")) is not int or gate["pid"] <= 0 or spawned.get("pid") != gate["pid"]
+            or not isinstance(gate.get("launch_id"), str) or not gate["launch_id"] or spawned.get("launch_id") != gate["launch_id"]
             or type(spawned.get("sequence")) is not int or not 0 < spawned["sequence"] < gate["last_sequence"]
             or fixture.get("run_id") != run.name or not isinstance(ids, list) or len(ids) != 5
             or any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != 5
@@ -859,7 +862,8 @@ def status_after_gate(run_dir, progress, records, state):
     _physical_gate(gate, run.name)
     endings = [row for row in records if isinstance(row, dict) and row.get("kind") == "run-end"] if isinstance(records, list) else []
     if (not isinstance(progress, dict) or progress.get("returns") != 20 or len(endings) != 1
-            or endings[0].get("run_id") != run.name or endings[0].get("sequence") != gate["last_sequence"]
+            or endings[0].get("run_id") != run.name or endings[0].get("pid") != gate["pid"]
+            or endings[0].get("launch_id") != gate["launch_id"] or endings[0].get("sequence") != gate["last_sequence"]
             or endings[0].get("completed_returns") != 20 or not isinstance(state, dict)):
         raise ValueError("post-gate snapshot does not match the accepted primary end")
     result = dict(state, phase="physical-qa", pane_counts=progress["pane_counts"], returns=20,
