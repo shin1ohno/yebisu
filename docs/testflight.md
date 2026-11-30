@@ -34,6 +34,8 @@ workflow 自身も次を検査します。
 
 所有者の準備の後、GitHub Actions の TestFlight を `main` から手動実行します（`gh workflow run testflight.yml --ref main`）。所有者が environment `testflight` の承認をすると job が始まります。
 
+実行後は、その run の **Summary → Signed app entitlements** で、export した IPA 内の署名済み app の全 entitlement キーと値を読めます。`Record signed app entitlements`（`distribution.py entitlements --ipa PATH`）が署名とアップロードの間に記録します。値は JSON 表記（plist の data/date は `$data` の base64 / `$date` の ISO 8601）です。IPA の欠損、app がちょうど 1 つでない場合、未署名、entitlements の欠損や読み取り失敗では job が失敗し、アップロードしません。P11 の旧アプリとの署名済み Keychain group 比較には、この表の `application-identifier` と `keychain-access-groups` を使います。
+
 ## 段の順番と秘密ファイル
 
 job の段は次の順に動きます。秘密ファイル（`.p12`、profile、`.p8`）がディスクにあるのは、ビルドの後から最後の削除までです。cargo の build.rs や Homebrew の formula など、ビルドと第三者のコードが動く間は、秘密ファイルはまだありません。また、それらの段には secrets を渡しません。
@@ -43,8 +45,9 @@ job の段は次の順に動きます。秘密ファイル（`.p12`、profile、
 3. Xcode と SDK の記録、Rust と just の導入、`cargo fetch`、release device bundle のビルド。ビルドは使用中の Xcode の SDK メタデータを bundle の Info.plist に書き込みます（「Info.plist の SDK メタデータ」）。
 4. `Write private signing and upload files`（`testflight-secrets.py materialize`）: `ASC_KEY_P8`・`IOS_P12_BASE64`・`IOS_PROFILE_BASE64` の 3 つだけを受け取り、`$RUNNER_TEMP/yebisu-testflight` を mode 700 で新しく作り、3 つのファイルを mode 600 で書きます。ディレクトリが既にあれば（ビルドが先に作った symlink を含む）失敗します。
 5. `Sign and package for TestFlight`（`distribution.py package`）。
-6. `Upload to App Store Connect`（`distribution.py upload`）。
-7. `Remove private files`: `always()` で秘密ファイルのディレクトリを消します。
+6. `Record signed app entitlements`（`distribution.py entitlements`）。secrets は渡さず、IPA を private な一時ディレクトリへ展開し、`codesign` が返す署名済み entitlements を run summary に記録します。一時ディレクトリは読み取り後に削除します。
+7. `Upload to App Store Connect`（`distribution.py upload`）。
+8. `Remove private files`: `always()` で秘密ファイルのディレクトリを消します。
 
 package と upload は、外部ツール（`security`、`codesign`、`ditto`、`xcrun altool`）の stdout と stderr を、成功時も失敗時も表示します。altool は `--output-format json` の JSON を出します。表示の前に、パスワード、一時 Keychain のパスワード、secrets の値、秘密ファイルのパス、`.p8` の中身を `[redacted]` に置き換えます。altool は `.p8` で JWT を署名します。JWT は key ID と issuer から作る派生値で、secrets の値とは一致しません。また、改行や `\n` で分かれると形でも見つけきれません。そのため altool の出力は、許可した項目だけを表示します。stdout の JSON からは `tool-version`・`os-version`・`success-message` と、`product-errors` の各項目の `code`・`message`・`userInfo` の `NSLocalizedDescription`・`NSLocalizedFailureReason`・`NSLocalizedRecoverySuggestion`・`underlying-errors` だけを出します。それ以外の行（JSON でない出力と stderr）は、エスケープした改行を行に分けた後、`eyJ` も `bearer`（大文字小文字を問わない）も含まず、32 文字以上の base64url のような連続（UUID を除く）も含まない行だけを出し、ほかは `[withheld: line may carry a credential]` に置き換えます。表示する文字列も、さらに上の伏せ字を通します。ツールの引数は表示しません。altool の引数は Xcode 27.2 の `xcrun altool --upload-package <file>` と API キー認証（`--api-key`・`--api-issuer`・`--p8-file-path`）で、`--apple-id` は渡しません。
 
