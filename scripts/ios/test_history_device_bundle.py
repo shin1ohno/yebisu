@@ -259,6 +259,16 @@ class SyntheticProducerTests(unittest.TestCase):
         next(row for row in malformed if row.get("kind") == "pane-census")["terminal_id"] = []
         with self.assertRaisesRegex(bundle.EvidenceError, "pane census"):
             bundle.observed_gate_progress(malformed)
+        wrong_marker = copy.deepcopy(records[:first + 1])
+        next(row for row in wrong_marker if row.get("kind") == "pane-census")["oldest_seen"] = "wrong"
+        with self.assertRaisesRegex(bundle.EvidenceError, "endpoints mismatch"):
+            bundle.observed_gate_progress(wrong_marker)
+        premature = copy.deepcopy(records[:first + 1])
+        census = next(row for row in premature if row.get("kind") == "pane-census")
+        premature.remove(census)
+        premature.insert(1, census)
+        with self.assertRaisesRegex(bundle.EvidenceError, "precedes fixture"):
+            bundle.observed_gate_progress(premature)
 
     def test_planned_end_after_inspection_is_not_a_crash(self):
         raw = synthetic_transcript()

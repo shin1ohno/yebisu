@@ -25,8 +25,13 @@ def observed_gate_progress(records):
     current = {}
     last = {}
     completed = -1
+    seen_spawn = False
     for row in records:
         kind = row.get("kind")
+        if kind == "fixture-spawned":
+            seen_spawn = True
+        if kind in ("pane-census", "interval-complete") and not seen_spawn:
+            raise EvidenceError("gate observation precedes fixture spawn")
         if kind == "pane-census":
             index, terminal = row.get("return_index"), row.get("terminal_id")
             expected = completed + 1
@@ -36,6 +41,10 @@ def observed_gate_progress(records):
                     or type(row.get("live_rows")) is not int or row["live_rows"] <= 0
                     or row.get("contiguous") is not True or type(row.get("duplicates")) is not int or row["duplicates"] != 0):
                 raise EvidenceError("incomplete or inconsistent pane census")
+            oldest = 60_000 - rows - row["live_rows"]
+            if (oldest < 0 or row.get("oldest_seen") != f"{terminal}:{oldest:07d}"
+                    or row.get("newest_seen") != f"{terminal}:0059999"):
+                raise EvidenceError("pane census marker endpoints mismatch")
             current[terminal] = rows
         elif kind == "interval-complete":
             index = row.get("return_index")
