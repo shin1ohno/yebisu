@@ -327,6 +327,12 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
     app_sha, fork_sha = signed.get("app_sha"), signed.get("fork_revision")
     if not isinstance(app_sha, str) or not isinstance(fork_sha, str):
         raise ValueError("signed build revisions are missing")
+    if inspection.get("run_id") != run.name or type(inspection.get("pid")) is not int or inspection["pid"] <= 0:
+        raise ValueError("primary inspection identity differs from the owned run")
+    inspection_path = run / "primary-inspection.json"
+    if inspection_path.exists() or inspection_path.is_symlink():
+        raise ValueError("primary inspection receipt already exists")
+    atomic_json(inspection_path, inspection)
     produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha)
     gate = record_primary_gate(run, inspection.get("run_id"), inspection.get("pid"), produced["candidate"], snapshot,
                                signed, inspection, capture, atomic_json)

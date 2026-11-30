@@ -864,7 +864,7 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
         for phase in ("after", "final"):
             coordinator.collect_owned_crash_inventory(run, allocation, device["identifier"], pid, phase, last, capture)
         signed = json.loads((run / "device-evidence/build/build-signed.json").read_text())
-        inspection = {"source":"physical", "run_id":allocation["run_id"], "pid":pid,
+        inspection = {"source":"physical", "device":device["identifier"], "run_id":allocation["run_id"], "pid":pid,
                       "end_sequence":result["last_sequence"], "trace_complete":True, "process_complete":True,
                       "crash_complete":False, "raw_joins_complete":False}
         qa_module().finalize_primary_evidence(run, {"source":"physical"}, last, signed, inspection, bundle_module(), capture, atomic_json)

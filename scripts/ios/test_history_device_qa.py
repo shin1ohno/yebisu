@@ -367,6 +367,7 @@ class PrimaryFinalizationTests(unittest.TestCase):
                                                   bundle, capture, capture.atomic_json)
             self.assertEqual(result["validator_exit"], 0)
             self.assertFalse(result["gate"]["accepted"])
+            self.assertEqual(json.loads((run / "primary-inspection.json").read_text()), inspection)
             self.assertIn("Synthetic fixture; no physical result", Path(result["report"]).read_text())
             self.assertFalse((run / "gate-pass.json").exists())
 
