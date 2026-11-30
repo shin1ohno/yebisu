@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -99,6 +100,20 @@ class SourceTests(unittest.TestCase):
 
 
 class RuntimeBindingTests(unittest.TestCase):
+    def test_stamps_the_actual_plist_and_rejects_other_bundles(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Info.plist"
+            path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.shin1ohno.yebisu"}))
+            binding = {"app_sha": "a" * 40, "fork_revision": "b" * 40,
+                       "target": "aarch64-apple-ios"}
+            identity.stamp_plist(path, binding)
+            result = plistlib.loads(path.read_bytes())
+            self.assertEqual(result["YebisuHistoryGitSHA"], binding["app_sha"])
+            self.assertEqual(result["YebisuHistoryForkRevision"], binding["fork_revision"])
+            path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "wrong"}))
+            with self.assertRaisesRegex(ValueError, "bundle identifier"):
+                identity.stamp_plist(path, binding)
+
     def test_each_identity_mismatch_is_rejected(self):
         binding = {"app_sha": "a" * 40, "fork_revision": "b" * 40,
                    "bundle_id": "com.shin1ohno.yebisu", "executable_sha256": "c" * 64,

@@ -1,10 +1,14 @@
 """Source and Cargo artifact checks for the opt-in physical history build."""
 
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import subprocess
+import sys
 import tomllib
 from urllib.parse import unquote, urlparse
 
@@ -128,3 +132,73 @@ def verify_runtime(binding, installed, runtime):
         raise ValueError("runtime is not a physical device build")
     if binding["bundle_id"] != "com.shin1ohno.yebisu":
         raise ValueError("unexpected application bundle identifier")
+
+
+def macho_uuid(executable):
+    output = subprocess.check_output(
+        ["xcrun", "dwarfdump", "--uuid", str(executable)], text=True, timeout=30
+    )
+    values = re.findall(r"UUID: ([0-9A-Fa-f-]{36}) \(([^)]+)\)", output)
+    arm64 = [value.upper() for value, arch in values if arch == "arm64"]
+    if len(arm64) != 1 or len(values) != 1:
+        raise ValueError("expected one ARM64 Mach-O UUID")
+    return arm64[0]
+
+
+def stamp_plist(path, binding):
+    """Stamp the actual bundle before signing, using captured build identity."""
+    path = Path(path)
+    with path.open("rb") as stream:
+        data = plistlib.load(stream)
+    if data.get("CFBundleIdentifier") != "com.shin1ohno.yebisu":
+        raise ValueError("unexpected bundle identifier")
+    data.update(YebisuHistoryGitSHA=binding["app_sha"],
+                YebisuHistoryForkRevision=binding["fork_revision"],
+                YebisuHistoryBuildTarget=binding["target"])
+    with path.open("wb") as stream:
+        plistlib.dump(data, stream)
+
+
+def write_new(path, value):
+    with Path(path).open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, sort_keys=True, indent=2)
+        stream.write("\n")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("init", "artifact"))
+    parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--messages", type=Path)
+    parser.add_argument("--executable", type=Path)
+    parser.add_argument("--app", type=Path)
+    args = parser.parse_args(argv)
+    directory = args.directory.resolve(strict=True)
+    if not directory.is_dir() or args.directory.is_symlink():
+        raise ValueError("build receipt directory must be an existing directory")
+    if args.phase == "init":
+        if args.source is None:
+            raise ValueError("source is required")
+        write_new(directory / "build-start.json", begin_build(args.source))
+    else:
+        if args.messages is None or args.executable is None or args.app is None:
+            raise ValueError("Cargo messages, executable and app are required")
+        binding = json.loads((directory / "build-start.json").read_text())
+        with args.messages.open(encoding="utf-8") as stream:
+            result = finish_build(binding, stream, args.executable)
+        copied = args.app / "yebisu"
+        if hashlib.sha256(copied.read_bytes()).hexdigest() != result["sha256"]:
+            raise ValueError("bundle executable differs from Cargo artifact")
+        result.update(macho_uuid=macho_uuid(copied), bundle_id="com.shin1ohno.yebisu")
+        stamp_plist(args.app / "Info.plist", result)
+        write_new(directory / "build-artifact.json", result)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        sys.exit(1)
