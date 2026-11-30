@@ -181,16 +181,30 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
     use crate::palette::tests::support::Wire;
-    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+    use sheprd_client::protocol::{ClientKeyCode, ClientMessage, ClientPaneInputEvent};
     use std::time::{Duration, Instant};
     for core in [false, true] {
         let (view, cx, wire) = super::support::connected(cx, core);
         cx.simulate_keystrokes("cmd-shift-p");
         cx.simulate_input("private-palette-query");
         cx.run_until_parked();
-        cx.simulate_keystrokes("escape");
+        let Ok(key) = Keystroke::parse("escape") else {
+            panic!("invalid Escape key")
+        };
+        cx.simulate_event(KeyDownEvent {
+            keystroke: key.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
         cx.run_until_parked();
         assert!(cx.debug_bounds("action-palette").is_none());
+        cx.simulate_event(KeyDownEvent {
+            keystroke: key.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke: key });
         cx.update(|window, cx| assert!(view.read(cx).terminal_focus.is_focused(window)));
         // Host GPUI has no UIKit retirement adapter. Exercise its controlled
         // acknowledgement boundary before sending the fresh platform input.
@@ -206,8 +220,15 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
                     for message in rx.try_iter() {
                         if let ClientMessage::ClientShellPaneInput { events, .. } = message {
                             for event in events {
-                                if let ClientPaneInputEvent::TextCommit(text) = event {
-                                    received.push_str(&text);
+                                match event {
+                                    ClientPaneInputEvent::TextCommit(text) => {
+                                        received.push_str(&text)
+                                    }
+                                    ClientPaneInputEvent::Key {
+                                        code: ClientKeyCode::Esc,
+                                        ..
+                                    } => panic!("Escape leaked to peer"),
+                                    _ => {}
                                 }
                             }
                         }
@@ -230,6 +251,10 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
         }
         assert_eq!(received.matches("fresh-after-escape").count(), 1);
         assert!(!received.contains("private-palette-query"));
+        assert!(
+            !received.contains('\u{1b}'),
+            "Escape leaked to core: {received:?}"
+        );
     }
 }
 
