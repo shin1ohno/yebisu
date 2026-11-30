@@ -804,7 +804,14 @@ class CoordinatorTests(unittest.TestCase):
                              "first":0, "last":59999, "columns":120, "live_rows":40})
         records.extend([{"kind":"interval-complete", "run_id":"matrix-1", "sequence":4, "connection_id":3, "epoch":0, "return_index":0},
                         {"kind":"run-end", "run_id":"matrix-1", "sequence":5, "connection_id":3, "epoch":0, "completed_returns":0}])
-        def wire(_interval, ids, width): return ids == ["t1", "t2"] and width == 120
+        records[3]["panes"] = [{"terminal_id":terminal, "request_id":index, "payload_bytes":100}
+                               for index, terminal in enumerate(("t1", "t2"), 1)]
+        records[3]["wire"] = {"incomplete":False, "inbound_wire":218, "outbound_wire":0, "other_wire":0,
+                              "attempts":[{"terminal_id":terminal, "request_id":index, "channel":index,
+                                           "history":10000, "columns":120, "rows":40, "inbound_payload":100,
+                                           "inbound_wire":109, "outbound_wire":0, "closed":False, "refused":False}
+                                          for index, terminal in enumerate(("t1", "t2"), 1)]}
+        wire = history_device.bundle_module().observed_wire_ok
         result = coordinator.matrix_qa_join(manifest, records, fixtures, wire)
         self.assertEqual(len(result["panes"]), 2)
         self.assertEqual((result["physical_result"], result["memory_result"]), ("pending", "pending"))
@@ -816,8 +823,9 @@ class CoordinatorTests(unittest.TestCase):
             elif mutation == "wrong-marker": bad[2]["oldest_seen"] = "wrong"
             elif mutation == "reconnect": bad[3]["connection_id"] = 4
             elif mutation == "epoch": bad[2]["epoch"] = 1
+            elif mutation == "wire": bad[3]["wire"]["incomplete"] = True
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
-                coordinator.matrix_qa_join(manifest, bad, fixtures, (lambda *_:False) if mutation == "wire" else wire)
+                coordinator.matrix_qa_join(manifest, bad, fixtures, wire)
 
     def test_input_qa_join_requires_owned_ordered_bursts_and_physical_acknowledgement(self):
         coordinator = history_device.coordinator_module()
