@@ -79,8 +79,15 @@ fn the_appearance_page_shows_each_controlled_peers_own_file(cx: &mut TestAppCont
     let file_a = entry(&a, "[experimental]\npane_history = true\n");
     let file_b = entry(&b, "[experimental]\npane_history = false\n");
     for (peer, file) in [(&a, &file_a), (&b, &file_b)] {
+        if let Err(error) = store.save_with_name(&peer.host, None) {
+            panic!("{error}");
+        }
+        let token = match store.load_settings_file(&peer.host) {
+            Ok((token, _)) => token,
+            Err(error) => panic!("{error}"),
+        };
         store
-            .set_settings_file(&peer.host, file)
+            .set_settings_file(&token, file)
             .unwrap_or_else(|e| panic!("{e}"));
     }
     *TEST_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(root.clone());

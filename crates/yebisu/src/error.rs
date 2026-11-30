@@ -1,5 +1,11 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("settings file mutation guard unavailable")]
+    SettingsFileGuard,
+    #[error("settings file target changed or was deleted")]
+    SettingsFileStale,
+    #[error("invalid settings file path")]
+    SettingsFilePath,
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]
