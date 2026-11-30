@@ -124,9 +124,11 @@ class FixtureTests(unittest.TestCase):
             self.assertIsInstance(stopped["editor_exit"], int)
             self.assertTrue(stopped["editor_alt_entry"])
             self.assertEqual(stopped["editor_alt_entry_hex"], b"\x1b[?1049h".hex())
+            self.assertEqual(json.loads(receipt.with_suffix(".editor.json").read_text()), stopped)
             with self.assertRaises(ProcessLookupError): os.kill(running["editor_pid"], 0)
             control(receipt, 5, "stop")
             self.assertEqual(process.wait(timeout=10), 0)
+            self.assertEqual(json.loads(receipt.with_suffix(".editor.json").read_text())["phase"], "editor-stopped")
             process.stderr.close()
 
     def test_wrong_run_and_control_timeout_fail_without_terminal_output(self):

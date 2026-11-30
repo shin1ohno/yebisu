@@ -120,6 +120,9 @@ def observe_input(timeout):
 
 def relay_editor(editor, receipt_path, receipt, control_dir, run_id, sequence, timeout):
     """Relay one owned editor PTY and retain its actual alternate-screen entry."""
+    editor_receipt = receipt_path.with_suffix(".editor.json")
+    if editor_receipt.exists():
+        raise ValueError("refuse to reuse editor evidence")
     master, slave = os.openpty()
     process = None
     outer = sys.stdin.fileno()
@@ -189,6 +192,11 @@ def relay_editor(editor, receipt_path, receipt, control_dir, run_id, sequence, t
         if process.poll() is None:
             raise ValueError("owned editor did not exit")
         receipt.update(phase="editor-stopped", editor_exit=process.returncode)
+        with editor_receipt.open("x", encoding="utf-8") as stream:
+            json.dump(receipt, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         atomic_receipt(receipt_path, receipt)
     finally:
         if process is not None and process.poll() is None:
