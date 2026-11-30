@@ -254,3 +254,47 @@ def reconnect_gate_decision(run_id, gate, detach=None):
             or type(detach.get("sequence")) is not int or detach["sequence"] <= gate["last_sequence"]):
         return {"prompt":False, "result":"not run"}
     return {"prompt":False, "result":"eligible"}
+
+
+def owned_fixture_cleanup_plan(manifest, listing, details):
+    """Validate every labelled fixture before a caller touches any terminal."""
+    manifest = validate_app_manifest(manifest)
+    if not isinstance(listing, dict) or not isinstance(listing.get("terminals"), list) or not isinstance(details, list):
+        raise ValueError("fixture inventory is missing")
+    rows = listing["terminals"]
+    if any(not isinstance(row, dict) or not isinstance(row.get("address"), str) for row in rows):
+        raise ValueError("fixture inventory is malformed")
+    addresses = [row["address"] for row in rows]
+    if (len(addresses) != len(set(addresses)) or len(addresses) > manifest["panes"] + 1
+            or any(not re.fullmatch(r"t[0-9a-z]+", address) for address in addresses)):
+        raise ValueError("fixture inventory has foreign or duplicate terminals")
+    if len(details) != len(addresses) or any(not isinstance(row, dict) for row in details):
+        raise ValueError("fixture details are incomplete")
+    by_address = {row.get("address"): row for row in details if isinstance(row.get("address"), str)}
+    if len(by_address) != len(details) or set(by_address) != set(addresses):
+        raise ValueError("fixture detail identities differ from inventory")
+    by_index = set()
+    plan = []
+    for address in addresses:
+        row = by_address[address]
+        labels, argv, state = row.get("labels"), row.get("argv"), row.get("state")
+        if (not isinstance(labels, dict) or labels.get("yebisu.history.run") != manifest["run_id"]
+                or labels.get("yebisu.history.role") not in ("target", "parking") or not isinstance(argv, list)
+                or state not in ("live", "finished")):
+            raise ValueError("fixture labels, command or state are invalid")
+        for index in range(manifest["panes"] + 1):
+            receipt = str(Path(manifest["fixture_script"]).parent / f"fixture-{manifest['run_id']}-{index}.json")
+            expected = ["python3", "-I", "-B", manifest["fixture_script"], "run", "--receipt", receipt,
+                        "--run-id", manifest["run_id"], "--columns", str(manifest["columns"]),
+                        "--rows", "60000", "--timeout", "7200"]
+            if index == manifest["panes"]:
+                expected.append("--parking")
+            if argv == expected and labels["yebisu.history.role"] == ("parking" if index == manifest["panes"] else "target"):
+                break
+        else:
+            raise ValueError("fixture command differs from owned spawn")
+        if index in by_index:
+            raise ValueError("fixture spawn index is duplicated")
+        by_index.add(index)
+        plan.append({"address":address, "state":state, "index":index})
+    return plan

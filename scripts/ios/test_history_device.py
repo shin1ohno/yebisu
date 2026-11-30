@@ -827,6 +827,29 @@ class CoordinatorTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 coordinator.matrix_qa_join(manifest, bad, fixtures, wire)
 
+    def test_cleanup_plan_accepts_only_owned_labelled_spawn_commands(self):
+        coordinator = history_device.coordinator_module()
+        manifest = {"run_id":"matrix-1", "host":"owned-host", "core_session":"own", "fixture_script":"/owned/fixture.py",
+                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+        listing = {"terminals":[{"address":"t1"}, {"address":"t2"}]}
+        details = []
+        for index, address in enumerate(("t1", "t2")):
+            argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", f"/owned/fixture-matrix-1-{index}.json",
+                    "--run-id", "matrix-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+            if index == 1: argv.append("--parking")
+            details.append({"address":address, "state":"live", "argv":argv,
+                            "labels":{"yebisu.history.run":"matrix-1", "yebisu.history.role":"parking" if index else "target"}})
+        self.assertEqual([row["address"] for row in coordinator.owned_fixture_cleanup_plan(manifest, listing, details)], ["t1", "t2"])
+        import copy
+        for mutation in ("wrong-run", "wrong-command", "foreign", "duplicate"):
+            bad_list, bad_details = copy.deepcopy(listing), copy.deepcopy(details)
+            if mutation == "wrong-run": bad_details[0]["labels"]["yebisu.history.run"] = "other"
+            elif mutation == "wrong-command": bad_details[0]["argv"][3] = "/other"
+            elif mutation == "foreign": bad_list["terminals"][0]["address"] = "other/t1"
+            else: bad_list["terminals"][1]["address"] = "t1"
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                coordinator.owned_fixture_cleanup_plan(manifest, bad_list, bad_details)
+
     def test_reconnect_is_prompted_and_eligible_only_after_same_run_gate_pass(self):
         coordinator = history_device.coordinator_module()
         gate = {"run_id":"run-1", "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":20}
