@@ -132,6 +132,21 @@ CASES = [
 ]
 
 
+# The host-specific overlay mutations must break every direct entry, not just
+# the native-menu control. Each entry uses the same both-host visibility test.
+for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.terminal.core_mode")):
+    for entry, test in (
+        ("ipad", "ipad_command_shift_p_opens_visible_palette_on_both_hosts"),
+        ("prefix", "prefix_command_shift_p_opens_visible_palette_on_both_hosts"),
+        ("overflow", "overflow_opens_visible_palette_on_both_hosts"),
+        ("status", "status_bar_path_opens_visible_palette_on_both_hosts"),
+        ("slash", "command_slash_follows_owner_decision_on_both_hosts"),
+    ):
+        CASES.append((f"M-{host}-{entry}", "app.rs", ".children(self.render_palette(window, cx))",
+                      f".children(({condition}).then(|| self.render_palette(window, cx)).flatten())",
+                      f"palette::tests::entry_points::{test}"))
+
+
 def run(name, test):
     result = subprocess.run(["python3", "scripts/guarded.py", "cargo", "test", "--locked", "-p", "yebisu", test, "--", "--nocapture"],
                             cwd=ROOT, capture_output=True, text=True)
