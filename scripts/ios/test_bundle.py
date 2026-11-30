@@ -90,11 +90,14 @@ class BundleTests(unittest.TestCase):
                 log.write(json.dumps(record) + "\n")
             kind = "example" if "--example" in args else "bin"
             name = args[args.index("--" + kind) + 1]
+            source = pathlib.Path(os.environ.get("HERDR_BUNDLE_TEST_SOURCE", "/isolated"))
             print(json.dumps({
                 "reason": "compiler-artifact",
                 "executable": os.environ["HERDR_BUNDLE_TEST_BINARY"],
-                "target": {"name": name, "kind": [kind]},
-                "package_id": "path+file:///isolated#yebisu@0.1.0",
+                "target": {"name": name, "kind": [kind], "src_path": str(source / "crates/yebisu/src/main.rs")},
+                "manifest_path": str(source / "crates/yebisu/Cargo.toml"),
+                "profile": {"test": False},
+                "package_id": "path+" + (source / "crates/yebisu").as_uri() + "#yebisu@0.1.0",
             }))
             ''',
         )
@@ -110,6 +113,7 @@ class BundleTests(unittest.TestCase):
                 record["entitlements"] = plistlib.loads(path.read_bytes())
                 embedded = pathlib.Path(args[-1]) / "embedded.mobileprovision"
                 record["embedded"] = embedded.read_bytes().hex() if embedded.exists() else None
+                record["info"] = plistlib.loads((pathlib.Path(args[-1]) / "Info.plist").read_bytes())
             with open(os.environ["HERDR_BUNDLE_TEST_LOG"], "a") as log:
                 log.write(json.dumps(record) + "\n")
             ''',
@@ -363,6 +367,38 @@ class BundleTests(unittest.TestCase):
         )
         self.assert_signed_for(result, "com.shin1ohno.yebisu", profile)
         self.assertFalse(self.calls("xcodebuild"))
+
+    def test_history_binding_stamps_before_codesign(self):
+        source = self.root / "source"
+        subprocess.run(["git", "clone", "--quiet", "--local", str(REPOSITORY), str(source)],
+                       check=True, capture_output=True)
+        receipts = self.root / "receipts"
+        receipts.mkdir()
+        executable = self.root / "aarch64-apple-ios" / "release" / "yebisu"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"device test executable")
+        self.env.update(YEBISU_HISTORY_BUILD_DIR=str(receipts),
+                        HERDR_BUNDLE_TEST_SOURCE=str(source),
+                        HERDR_BUNDLE_TEST_BINARY=str(executable))
+        self.tool(self.root / "tools", "xcrun", r'''
+            import os, sys
+            if sys.argv[1:3] == ["dwarfdump", "--uuid"]:
+                print("UUID: 11111111-2222-3333-4444-555555555555 (arm64) test")
+            else:
+                os.execv("/usr/bin/xcrun", ["xcrun", *sys.argv[1:]])
+        ''')
+        profile = self.write_profile(self.root / "history.mobileprovision")
+        result = subprocess.run([
+            "bash", str(source / "scripts/ios/bundle.sh"), "--bin", "yebisu",
+            "--target", "aarch64-apple-ios", "--release", "--team", TEAM,
+            "--profile", str(profile),
+        ], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        signing = [call for call in self.calls("codesign") if "--sign" in call["args"]]
+        self.assertEqual(len(signing), 1)
+        receipt = json.loads((receipts / "build-signed.json").read_text())
+        self.assertEqual(signing[0]["info"]["YebisuHistoryGitSHA"], receipt["app_sha"])
+        self.assertEqual(signing[0]["info"]["YebisuHistoryForkRevision"], receipt["fork_revision"])
 
     def test_team_from_the_environment_finds_xcodes_installed_profile(self):
         profile = self.write_profile(
