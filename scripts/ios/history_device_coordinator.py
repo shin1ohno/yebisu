@@ -502,7 +502,7 @@ def probe_gate_recorder(run, destination, allocation, readiness, capture):
     return dict(readiness, recorder_live=True)
 
 
-def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_check, capture, atomic_json,
+def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_check, advance_fill, capture, atomic_json,
                             *, monotonic, sleep):
     """Collect until the flushed primary end, without declaring device acceptance."""
     from datetime import datetime, timezone
@@ -512,7 +512,7 @@ def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_
             or type(time_limit) is not int or not 1 <= time_limit <= 7200):
         raise ValueError("invalid primary snapshot allocation")
     status_path = run / "run-status.json"
-    index = 1
+    index, fill_started = 1, False
     try:
         import math
         start = json.loads((run / "main-recorder-start.json").read_text(encoding="utf-8"))
@@ -542,6 +542,15 @@ def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_
             records = capture.parse_receipt_prefix(path, run_id, pid)
             if outcome.get("last_sequence") != records[-1]["sequence"]:
                 raise ValueError("snapshot sequence differs from copied receipt")
+            if not fill_started:
+                phase = advance_fill(records)
+                if monotonic() >= deadline:
+                    raise ValueError("fixture setup exceeded the recording window")
+                if phase not in ("waiting-attachments", "waiting-fixtures", "initializing", "waiting-ready", "filling"):
+                    raise ValueError("fixture setup returned an invalid phase")
+                fill_started = phase == "filling"
+                if not fill_started and any(row.get("kind") == "pane-census" for row in records):
+                    raise ValueError("census preceded verified fixture fill")
             state = json.loads(status_path.read_text(encoding="utf-8"))
             ended = [row for row in records if row.get("kind") == "run-end"]
             if ended:
@@ -567,3 +576,44 @@ def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_
         if not isinstance(error, Exception):
             raise
         raise ValueError(f"primary snapshot collection incomplete: {error}") from error
+
+
+def advance_fixture_fill(run_dir, manifest, records, host_receipts, core_before, core_first, elapsed_ms,
+                         bundle, capture, runner):
+    """Advance only an owned fixture with all blank attachments and PTY receipts."""
+    import json
+    run = Path(run_dir)
+    panes = manifest.get("panes")
+    if type(panes) is not int or panes <= 0 or not isinstance(records, list):
+        raise ValueError("invalid fixture advancement inputs")
+    spawned = [row for row in records if isinstance(row, dict) and row.get("kind") == "fixture-spawned"]
+    attachments = [row for row in records if isinstance(row, dict) and row.get("kind") == "attachment-ready"]
+    replay = [row for row in records if isinstance(row, dict) and row.get("kind") == "initial-replay"]
+    if len(spawned) > 1 or len(attachments) > panes or len(replay) > 1:
+        raise ValueError("fixture attachment evidence is ambiguous")
+    if not spawned or len(attachments) < panes or not replay:
+        return "waiting-attachments"
+    if not isinstance(host_receipts, list) or len(host_receipts) < panes:
+        return "waiting-fixtures"
+    if len(host_receipts) != panes:
+        raise ValueError("fixture receipt count is ambiguous")
+    init_path, fill_path = run / "init-status.json", run / "fill-status.json"
+    if not init_path.exists():
+        bundle.send_controls(run, manifest, spawned[0], attachments, host_receipts, core_before, core_first,
+                             elapsed_ms, capture, runner, phase="init")
+        return "initializing"
+    init = json.loads(init_path.read_text(encoding="utf-8"))
+    if not isinstance(init, dict) or init.get("complete") is not True or len(init.get("sent", [])) != panes:
+        raise ValueError("fixture initialization was incomplete")
+    if fill_path.exists():
+        fill = json.loads(fill_path.read_text(encoding="utf-8"))
+        if not isinstance(fill, dict) or fill.get("complete") is not True or len(fill.get("sent", [])) != panes:
+            raise ValueError("fixture fill was incomplete")
+        return "filling"
+    if any(not isinstance(item, dict) for item in host_receipts):
+        raise ValueError("fixture receipt is invalid")
+    if any(item.get("phase") == "waiting" for item in host_receipts):
+        return "waiting-ready"
+    bundle.send_fill_controls(run, manifest, spawned[0], attachments, host_receipts, core_before, core_first,
+                              elapsed_ms, capture, runner, replay[0])
+    return "filling"

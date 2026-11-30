@@ -668,7 +668,7 @@ class PrimaryCollectionLoopTests(unittest.TestCase):
                     state_path.write_text(json.dumps({"returns":take - 1,"phase":"returning","failure":None}))
                     return {"complete":True,"index":index,"last_sequence":len(rows)}
                 def sleep(seconds): clock[0] += seconds
-                arguments = (run,"synthetic-run",42,25,snapshot,process,capture,atomic)
+                arguments = (run,"synthetic-run",42,25,snapshot,process,lambda _records:"filling",capture,atomic)
                 if case == "complete":
                     result = coordinator.drive_primary_snapshots(*arguments, monotonic=lambda:clock[0], sleep=sleep)
                     self.assertTrue(result["complete"])
@@ -683,3 +683,40 @@ class PrimaryCollectionLoopTests(unittest.TestCase):
                     self.assertTrue(state["failure"])
                 self.assertEqual(calls, list(range(1, len(calls) + 1)))
                 if case == "unready": self.assertEqual(calls, [])
+
+
+class FixtureAdvancementTests(unittest.TestCase):
+    def test_wait_init_ready_fill_exactly_once_and_refuse_bad_geometry(self):
+        for bad in (False, True):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as root:
+                manifest, spawned, attachments, fixtures, core_before, core_first, elapsed = evidence()
+                events = [spawned, replay(), *attachments]
+                waiting = [{"run_id":"run-1", "phase":"waiting", "error":None, "emitted":0,
+                            "control_dir":f"/owned/fixture-run-1-{index}.control"} for index in range(4)]
+                calls = []
+                def runner(argv, **_kwargs): calls.append(argv); return subprocess.CompletedProcess(argv, 0, "", "")
+                args = (root, manifest, events, waiting, core_before, core_first, elapsed, bundle, capture, runner)
+                self.assertEqual(coordinator.advance_fixture_fill(*args), "initializing")
+                self.assertEqual(len(calls), 4)
+                self.assertEqual(coordinator.advance_fixture_fill(*args), "waiting-ready")
+                self.assertEqual(len(calls), 4)
+                if bad: fixtures[0]["columns"] = 199
+                ready_args = (root, manifest, events, fixtures, core_before, core_first, elapsed, bundle, capture, runner)
+                if bad:
+                    with self.assertRaises(bundle.EvidenceError): coordinator.advance_fixture_fill(*ready_args)
+                    self.assertEqual(len(calls), 4)
+                else:
+                    self.assertEqual(coordinator.advance_fixture_fill(*ready_args), "filling")
+                    self.assertEqual(len(calls), 8)
+                    self.assertEqual(coordinator.advance_fixture_fill(*ready_args), "filling")
+                    self.assertEqual(len(calls), 8)
+
+    def test_missing_attachment_never_sends_a_control(self):
+        manifest, spawned, attachments, fixtures, core_before, core_first, elapsed = evidence()
+        calls = []
+        def runner(argv, **_kwargs): calls.append(argv); return subprocess.CompletedProcess(argv, 0, "", "")
+        with tempfile.TemporaryDirectory() as root:
+            result = coordinator.advance_fixture_fill(root, manifest, [spawned, replay(), *attachments[:-1]], fixtures,
+                                                      core_before, core_first, elapsed, bundle, capture, runner)
+        self.assertEqual(result, "waiting-attachments")
+        self.assertEqual(calls, [])
