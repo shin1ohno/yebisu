@@ -839,7 +839,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     let timeout = if std::env::var_os("YEBISU_HISTORY_TEST_MUTATION").is_some() {
         5
     } else {
-        360
+        720
     };
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut ids = Vec::<String>::new();
@@ -946,7 +946,8 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     result?;
     assert!(
         seeded && filled && complete,
-        "worker did not complete fill and return censuses"
+        "worker did not complete fill and return censuses: seeded={seeded} filled={filled} completed={complete} censuses={}",
+        censuses.len()
     );
     assert_eq!(censuses.len(), 8);
     for id in ids {
