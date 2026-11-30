@@ -82,6 +82,30 @@ fn approval_requires_explicit_save_and_off_revokes() -> Result<()> {
 }
 
 #[test]
+fn loading_an_approved_entry_never_mints_read_intent() -> Result<()> {
+    isolated("loading_an_approved_entry_never_mints_read_intent", || {
+        let (store, mut editor) = fixture("approved-load")?;
+        editor.edit_path("/tmp/config".into())?;
+        editor.approve(true)?;
+        editor.save(true)?;
+        settle(&mut editor)?;
+        assert!(editor.ready_read.is_some());
+        editor.retire();
+        editor.open(store.root.clone(), "a@h:22".into())?;
+        settle(&mut editor)?;
+        assert_eq!(
+            editor.draft.as_ref().map(|draft| draft.approved),
+            Some(true)
+        );
+        assert!(editor.ready_read.is_none());
+        editor.read_again()?;
+        assert!(editor.ready_read.is_some());
+        fs::remove_dir_all(&store.root)?;
+        Ok(())
+    })
+}
+
+#[test]
 fn failed_revoke_stays_denied_across_close_and_retry() -> Result<()> {
     isolated("failed_revoke_stays_denied_across_close_and_retry", || {
         let (store, mut editor) = fixture("failed-revoke")?;
