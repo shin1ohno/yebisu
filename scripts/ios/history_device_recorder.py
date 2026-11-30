@@ -105,10 +105,12 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
 
 
 def wait_main_trace(run_dir, allocation, started, process, returns_at_close, *, runner=subprocess.run,
-                    monotonic=time.monotonic, sleep=time.sleep, inventory=None):
+                    monotonic=time.monotonic, sleep=time.sleep, inventory=None, expected_returns=20, completion_at_close=None):
     """Wait for natural exit; never signal or remove a live recorder."""
     run = Path(run_dir).resolve(strict=True)
     status = run / "main-recorder-end.json"
+    if type(expected_returns) is not int or expected_returns not in (0, 20) or (expected_returns == 0 and not callable(completion_at_close)):
+        raise CaptureError("matrix trace requires its own live completion proof")
     if status.exists() or not isinstance(started, dict) or started.get("complete") is not True:
         raise CaptureError("recorder end is reused or start is incomplete")
     try:
@@ -130,7 +132,7 @@ def wait_main_trace(run_dir, allocation, started, process, returns_at_close, *, 
               "complete":False, "error":None}
     atomic_json(status, result)
     deadline = started["monotonic_start"] + limit + 60
-    count, last_live_returns = 0, 0
+    count, last_live_returns, last_live_complete = 0, 0, expected_returns == 20
     try:
         while True:
             if remote:
@@ -160,19 +162,24 @@ def wait_main_trace(run_dir, allocation, started, process, returns_at_close, *, 
                     raise CaptureError("recorder exited unsuccessfully or by signal")
                 if remote:
                     run_literal(allocation["device_remove_prefix"], [address], run / "main-recorder-remove.json", runner=runner)
-                if last_live_returns != 20:
+                if last_live_returns != expected_returns or not last_live_complete:
                     result["state"] = "incomplete"
-                    raise CaptureError("trace closed before 20 returns completed")
+                    raise CaptureError("trace closed before 20 returns completed" if expected_returns == 20 else "trace closed before matrix fill completed")
                 (inventory or inventory_binary_directory)(run, started["trace"], "main-trace", allocation["device_exec_prefix"])
                 result.update(state="finished", complete=True)
                 break
             if state != "live" or monotonic() >= deadline:
                 raise CaptureError("recorder did not exit naturally within limit and 60-second grace")
             observed = returns_at_close()
-            if type(observed) is not int or not last_live_returns <= observed <= 20:
+            if type(observed) is not int or not last_live_returns <= observed <= expected_returns:
                 raise CaptureError("return progress is invalid or moved backwards")
             last_live_returns = observed
             result["last_live_returns"] = observed
+            if expected_returns == 0:
+                complete = completion_at_close()
+                if type(complete) is not bool: raise CaptureError("matrix completion proof is invalid")
+                last_live_complete = last_live_complete or complete
+                result["matrix_complete_while_live"] = last_live_complete
             atomic_json(status, result)
             count += 1
             sleep(min(5, max(0, deadline - monotonic())))

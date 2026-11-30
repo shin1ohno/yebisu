@@ -11,6 +11,156 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_matrix_lifecycle_requires_primary_exit_and_stops_on_case_failure(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); gate = {"run_id":run.name,"pid":42,"last_sequence":99}
+            qa._qa_write_once(run / "gate-pass.json", gate)
+            inspection = run / "device-inspections" / run.name; inspection.mkdir(parents=True, mode=0o700)
+            (run / "device-inspections").chmod(0o700)
+            qa._qa_write_once(inspection / "coordinator-status.json", {"run_id":run.name,"complete":True,"inspection":"receipt","artifacts":{}})
+            runtime_adapter = mock.Mock(); runtime_adapter.matrix_cases.return_value = [{"manifest":{"run_id":"case-run"}}]
+            allocation = {"device_run_dir":"/checkout/target/history-runs/" + run.name}
+            lifecycle = postgate.MatrixLifecycle(run, allocation, "device", mock.Mock(), mock.Mock(return_value=(mock.Mock(), {})),
+                qa=qa, coordinator=mock.Mock(), runtime=runtime_adapter, bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+            ended = {"pid":42,"device":"device","complete":True,"exit_observed":True,"reason":"post-inspection case transition"}
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"), \
+                 mock.patch.object(postgate, "authorize_termination", return_value={"complete":True,"receipt":ended}), \
+                 mock.patch.object(postgate, "drive_matrix_case", return_value={"state":"incomplete","error":"trace failed"}):
+                with self.assertRaisesRegex(ValueError, "out of order"): lifecycle.perform("run-case-1")
+                runtime_adapter.coordinate_matrix_case.assert_not_called()
+                lifecycle.perform("terminate-primary")
+                with self.assertRaisesRegex(ValueError, "trace failed"): lifecycle.perform("run-case-1")
+            self.assertEqual(lifecycle.read_state()["primary_end"], ended)
+            self.assertEqual(lifecycle.read_state()["cases"], [])
+            runtime_adapter.coordinate_matrix_case.assert_called_once()
+
+    def test_verified_reconnect_enables_cleanup_action(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        gate = {"run_id":"run","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,
+                "pid":42,"launch_id":"launch","last_sequence":10}
+        scroll = {"run_id":"run","physical_result":"pass"}
+        inputs = {"run_id":"run","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
+        editor = {"run_id":"run","observed_editor_entry":True,"observed_zero_history":True,"owner_confirmed":True}
+        detach = {"kind":"qa-detach","run_id":"run","pid":42,"launch_id":"launch","sequence":11}
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            result = qa.next_post_gate_action("run",gate,scroll,inputs,editor,detach,None,None,{"pid":42},"device",[],{},
+                                              coordinator,lambda value:value,reconnect_ready=True)
+        self.assertEqual(result["automatic"], "finish-reconnect")
+
+    def test_reconnect_replay_is_verified_before_owned_fixture_cleanup(self):
+        from unittest import mock
+        for valid in (False, True):
+            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as root:
+                run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch"}
+                qa._qa_write_once(run / "gate-pass.json", gate)
+                sample = {"run_id":run.name,"pid":42,"launch_id":"launch","calibrated":True,"running":True,
+                          "fixture_current":True,"backgrounded":False,"events":[],"event_cursor":20,
+                          "spawned":{},"fixture":{},"fixtures":[]}
+                coordinator = mock.Mock(); coordinator.reconnect_qa_join.return_value = {"result":"complete" if valid else "not run"}
+                coordinator.record_reconnect_qa.return_value = {"run_id":run.name,"result":"complete"}
+                runtime_adapter = mock.Mock(); runtime_adapter.cleanup_fixtures.return_value = {"run_id":run.name,"complete":True}
+                with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                    if valid:
+                        result = postgate.complete_reconnect(run, {}, lambda _:sample, qa=qa, coordinator=coordinator,
+                            runtime=runtime_adapter, bundle=mock.Mock(), capture=mock.Mock())
+                        self.assertEqual(result["result"], "complete")
+                        runtime_adapter.cleanup_fixtures.assert_called_once(); coordinator.record_reconnect_qa.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(ValueError, "not verified"):
+                            postgate.complete_reconnect(run, {}, lambda _:sample, qa=qa, coordinator=coordinator,
+                                runtime=runtime_adapter, bundle=mock.Mock(), capture=mock.Mock())
+                        runtime_adapter.cleanup_fixtures.assert_not_called(); coordinator.record_reconnect_qa.assert_not_called()
+
+    def test_qa_sampler_uses_a_valid_core_observation_phase(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); identity = {"core_id":"a" * 32,"holder_instance":"b" * 32,"pid":42,"uptime_ms":100000}
+            runtime.atomic_json(run / "core-status-preflight-receipt.json", {"complete":True,"identity":identity,"monotonic_start_ms":0})
+            namespace = {"expected_host_core":identity,"host_run_dir":"/host","host_runtime_dir":"/host/runtime",
+                         "host_state_dir":"/host/state","host_socket":"/host/runtime/core.sock","core_session":"space"}
+            bundle = mock.Mock(); bundle.validate_host_namespace.return_value = namespace; bundle.HOST_CORE_PROBE = "probe"
+            capture = mock.Mock(); capture.run_literal.return_value = json.dumps({"connected":True,"error":None,"status":{}})
+            capture.core_identity.return_value = dict(identity)
+            result = coordinator.allocated_core_status(run, f"qa-{run.name}-000005", {"host_exec_prefix":[]}, "a" * 32,
+                capture, mock.Mock(), bundle_loader=lambda:bundle, status_reader=mock.Mock(), write_status=runtime.atomic_json)
+            self.assertTrue(result["complete"]); self.assertTrue(result["hello_verified"])
+
+    def test_matrix_driver_orders_trace_prompt_measurement_and_owned_end(self):
+        import hashlib
+        from unittest import mock
+        for scenario in ("success", "timeout", "replaced", "wrong-digest"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as root:
+                timeout = scenario == "timeout"
+                primary = Path(root); case = primary / "case-run"; case.mkdir(mode=0o700)
+                gate = {"run_id":primary.name,"source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,
+                        "pid":42,"launch_id":"primary-launch","last_sequence":99}
+                qa._qa_write_once(primary / "gate-pass.json", gate)
+                manifest = {"run_id":case.name,"case":"matrix","host":"host","core_session":"space"}
+                expected = {"run_id":case.name,"pid":77,"device":"device","end_sequence":15}
+                artifacts, hashes = {}, {}
+                for name in ("trace","process","crashes"):
+                    path = primary / f"{name}.txt"; path.write_bytes(name.encode()); path.chmod(0o600)
+                    artifacts[name] = path; hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+                receipt = {**expected,"source":"physical","trace_complete":True,"process_complete":True,"crash_complete":True,"artifacts":hashes}
+                qa._qa_write_once(primary / "inspection.json", receipt)
+                measurement = {"run_id":case.name,"pid":77,"source":"synthetic","calibrated":True,"complete":True,
+                               "metric":"rss","sample_count":2,"baseline_bytes":100,"peak_bytes":120,"trace_sha256":hashes["trace"]}
+                if scenario == "wrong-digest": measurement["trace_sha256"] = "0" * 64
+                event = {"kind":"qa-connect-request","run_id":case.name,"host":"host","core_session":"space","time":10.2}
+                adapter = mock.Mock(); adapter.launch_receipt.return_value = {"pid":77,"complete":True}
+                adapter.start_trace.return_value = {key:True for key in ("ready","calibrated","physical_ready","recorder_live")}
+                adapter.prepare_before_attach.return_value = {"core_id":"core"}
+                observations = [[], [] if timeout else [event]]
+                adapter.observe.side_effect = lambda:observations.pop(0) if observations else []
+                records = [{"kind":"run-start","run_id":case.name,"pid":77,"launch_id":"case-launch","sequence":1},
+                           {"kind":"run-end","run_id":case.name,"pid":77,"launch_id":"case-launch","sequence":15}]
+                if scenario == "replaced": records[-1]["pid"] = 78
+                adapter.capture_after_connection.return_value = {"records":records,"fixtures":[],"end_sequence":15}
+                adapter.measure_and_inspect.return_value = (measurement,{"receipt":primary / "inspection.json","artifacts":artifacts})
+                adapter.terminate.return_value = {"pid":77,"device":"device","reason":"post-inspection case transition","complete":True,"exit_observed":True}
+                coordinator = mock.Mock(); coordinator.validate_app_manifest.return_value = manifest
+                coordinator.validate_connect_prompt.return_value = ({"connect_authorized":True}, {})
+                coordinator.matrix_qa_join.return_value = {"run_id":case.name,"physical_result":"pending","memory_result":"pending","panes":[]}
+                ticks = iter((0, 0, 121)); clock = {"calibrated":True,"offset_ns":0,"uncertainty_ns":100_000_000}
+                with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+                    outcome = postgate.drive_matrix_case(primary, case, manifest, "device", adapter, qa=qa, coordinator=coordinator,
+                        write_status=runtime.atomic_json, clock=clock, source="synthetic", monotonic=lambda:next(ticks),
+                        sleep=lambda _:None, wall_ns=lambda:10_000_000_000)
+                self.assertEqual(outcome["state"], "synthetic" if scenario == "success" else "incomplete")
+                if scenario != "success":
+                    if timeout: adapter.capture_after_connection.assert_not_called()
+                    adapter.terminate.assert_not_called()
+                else:
+                    self.assertEqual(outcome["qa"]["physical_result"], "pending")
+                    self.assertEqual(outcome["qa"]["memory_result"], "pending")
+                    adapter.terminate.assert_not_called()
+                self.assertEqual([call[0] for call in adapter.method_calls[:3]], ["launch_receipt", "start_trace", "prepare_before_attach"])
+
+    def test_matrix_recorder_requires_fill_completion_while_live(self):
+        from unittest import mock
+        import history_device_recorder as recorder
+        for completed in (True, False):
+            with self.subTest(completed=completed), tempfile.TemporaryDirectory() as root:
+                run = Path(root); started = {"complete":True,"pid":321,"address":None,"limit_seconds":5,
+                                             "monotonic_start":0,"trace":"trace"}
+                (run / "main-recorder-start.json").write_text(json.dumps(started))
+                process = mock.Mock(); process.pid = 321; process.poll.side_effect = [None, 0]
+                kwargs = dict(monotonic=lambda:0, sleep=lambda _:None, inventory=lambda *_:None,
+                              expected_returns=0, completion_at_close=lambda:completed)
+                if completed:
+                    result = recorder.wait_main_trace(run, {"recorder_time_limit":5,"device_exec_prefix":[]}, started, process, lambda:0, **kwargs)
+                    self.assertTrue(result["complete"])
+                else:
+                    with self.assertRaisesRegex(recorder.CaptureError, "before matrix fill"):
+                        recorder.wait_main_trace(run, {"recorder_time_limit":5,"device_exec_prefix":[]}, started, process, lambda:0, **kwargs)
+                process.terminate.assert_not_called(); process.kill.assert_not_called()
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(recorder.CaptureError, "completion proof"):
+                recorder.wait_main_trace(root, {}, {}, None, lambda:0, expected_returns=0)
+
     def test_remote_termination_checks_expected_pid_before_calling_capture(self):
         import subprocess
         import sys

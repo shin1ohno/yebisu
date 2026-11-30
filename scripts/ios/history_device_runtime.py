@@ -532,7 +532,7 @@ def coordinate_matrix_case(run_dir, index, capture=None):
     matrix_metadata = matrix_root.lstat()
     if matrix_root.is_symlink() or matrix_metadata.st_uid != os.getuid() or matrix_metadata.st_mode & 0o077:
         raise ValueError("matrix coordinator directory must be owner-only")
-    case_run = matrix_root / chosen["manifest"]["case_id"]
+    case_run = matrix_root / chosen["manifest"]["run_id"]
     case_run.mkdir(mode=0o700)
     outcome = {"case_id":chosen["manifest"]["case_id"], "run_id":case["run_id"], "preflight_capture_complete":False,
                "physical_result":"pending", "error":None}

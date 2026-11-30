@@ -384,7 +384,7 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
 
 
 def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnect, primary_end,
-                          launch, device, cases, allocation, coordinator, validate_allocation, *, input_state=None, editor_state=None, scroll_state=None):
+                          launch, device, cases, allocation, coordinator, validate_allocation, *, input_state=None, editor_state=None, scroll_state=None, reconnect_ready=False):
     """Select the next action without counting synthetic or out-of-order QA as physical."""
     if (not isinstance(run_id, str) or not isinstance(gate, dict) or gate.get("run_id") != run_id
             or not isinstance(cases, list)):
@@ -435,7 +435,10 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
     if detach is None: return pending("perform one separate disconnect and reconnect on the allocated target")
     if coordinator.reconnect_gate_decision(run_id, gate, detach).get("result") != "eligible":
         raise ValueError("reconnect detach does not follow the verified primary gate")
-    if reconnect is None: return pending("wait for the reconnect replay census and owned fixture cleanup")
+    if reconnect is None:
+        if reconnect_ready is True:
+            return {"phase":"physical-qa", "owner_action":"wait while the helper verifies and cleans its owned fixtures", "automatic":"finish-reconnect"}
+        return pending("wait for the reconnect replay census and owned fixture cleanup")
     same_run(reconnect)
     if reconnect.get("result") != "complete": raise ValueError("reconnect replay or owned cleanup is incomplete")
     if not isinstance(launch, dict) or type(launch.get("pid")) is not int or launch["pid"] <= 0 or not isinstance(device, str) or not device:

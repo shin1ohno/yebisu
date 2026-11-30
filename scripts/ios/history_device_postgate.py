@@ -268,9 +268,9 @@ class PrimarySampler:
         ids = spawned[0].get("terminal_ids")
         if not isinstance(ids, list) or not ids: raise ValueError("original fixture terminal is missing")
         fixtures = self.coordinator.read_host_fixtures(self.allocation, self.manifest, destination / "host-fixtures.json", self.capture, self.runner)
-        fixtures = [item for item in fixtures if item.get("terminal") == ids[0]]
-        if len(fixtures) != 1: raise ValueError("original host fixture receipt is missing or ambiguous")
-        self.runtime.allocated_core_status(run, f"qa-{index:06d}", self.allocation,
+        target = [item for item in fixtures if item.get("terminal") == ids[0]]
+        if len(target) != 1: raise ValueError("original host fixture receipt is missing or ambiguous")
+        self.runtime.allocated_core_status(run, f"qa-{run.name}-{index:06d}", self.allocation,
                                            self.namespace["expected_host_core"]["core_id"], self.capture, self.runner)
         def cli(args, number):
             ns = self.namespace
@@ -299,7 +299,7 @@ class PrimarySampler:
         return {"run_id":run.name, "pid":self.pid, "launch_id":gate["launch_id"],
                 "calibrated":process.get("calibrated"), "running":process.get("running"),
                 "fixture_current":len(current) == 1, "backgrounded":any(row.get("kind") == "qa-background" for row in records),
-                "spawned":spawned[0], "fixture":fixtures[0], "events":events, "event_cursor":cursor}
+                "spawned":spawned[0], "fixture":target[0], "fixtures":fixtures, "events":events, "event_cursor":cursor}
 
 
 def require_primary_sample(sample, gate, run_id):
@@ -313,6 +313,66 @@ def require_primary_sample(sample, gate, run_id):
     return sample
 
 
+def complete_reconnect(run_dir, allocation, sample, *, qa, coordinator, runtime, bundle, capture, runner=None):
+    """Validate the same-fixture replay before cleaning only the owned fixtures."""
+    run = qa._qa_root(run_dir)
+    gate_raw, gate_id = qa._qa_read_owned(run / "gate-pass.json")
+    gate = qa._qa_json(gate_raw); qa._physical_gate(gate, run.name)
+    evidence = require_primary_sample(sample("state"), gate, run.name)
+    args = (gate, evidence["spawned"], evidence["events"], evidence.get("fixtures"))
+    proof = coordinator.reconnect_qa_join(*args, {"run_id":run.name, "complete":True}, bundle.observed_wire_ok, bundle.wire_continuous)
+    if proof.get("result") != "complete": raise ValueError("reconnect replay is not verified")
+    if qa._qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_id): raise ValueError("primary gate changed before fixture cleanup")
+    cleanup = runtime.cleanup_fixtures(run, allocation, runtime.app_manifest(allocation), capture, runner)
+    return coordinator.record_reconnect_qa(run, *args, cleanup, bundle.observed_wire_ok, bundle.wire_continuous, runtime.atomic_json)
+
+
+class MatrixLifecycle:
+    """Keep the primary exit and each fresh case ordered in this one process."""
+
+    def __init__(self, run_dir, allocation, device, sample, case_factory, *, qa, coordinator, runtime, bundle, capture, runner):
+        self.run = qa._qa_root(run_dir)
+        self.allocation, self.device, self.sample, self.case_factory = allocation, device, sample, case_factory
+        self.qa, self.coordinator, self.runtime, self.bundle, self.capture, self.runner = qa, coordinator, runtime, bundle, capture, runner
+        self.primary_end, self.cases = None, []
+
+    def read_state(self):
+        return {"primary_end":self.primary_end, "cases":list(self.cases)}
+
+    def perform(self, action):
+        import re
+        if action == "finish-reconnect":
+            return complete_reconnect(self.run, self.allocation, self.sample, qa=self.qa, coordinator=self.coordinator,
+                                      runtime=self.runtime, bundle=self.bundle, capture=self.capture, runner=self.runner)
+        gate = self.qa._qa_json(self.qa._qa_read_owned(self.run / "gate-pass.json")[0])
+        self.qa._physical_gate(gate, self.run.name)
+        if action == "terminate-primary":
+            if self.primary_end is not None: raise ValueError("primary termination was already completed")
+            status = self.qa._qa_json(self.qa._qa_read_owned(self.run / "device-inspections" / self.run.name / "coordinator-status.json")[0])
+            if not isinstance(status, dict) or status.get("run_id") != self.run.name or status.get("complete") is not True:
+                raise ValueError("pulled primary inspection is incomplete")
+            expected = {"run_id":self.run.name, "pid":gate["pid"], "device":self.device, "end_sequence":gate["last_sequence"]}
+            remote = self.allocation["device_run_dir"]
+            callback = lambda run_id, device, pid:terminate_remote_owned(self.run, self.allocation, remote, run_id, device, pid, capture=self.capture)
+            result = authorize_termination(self.run, status.get("inspection"), expected, status.get("artifacts"), callback,
+                                           qa=self.qa, write_status=self.runtime.atomic_json)
+            if result.get("complete") is not True: raise ValueError(result.get("error") or "primary process exit is incomplete")
+            self.primary_end = result["receipt"]
+            return result
+        match = re.fullmatch(r"run-case-([1-5])", action)
+        if not match or int(match.group(1)) != len(self.cases) + 1 or self.primary_end is None:
+            raise ValueError("matrix action is out of order")
+        index = int(match.group(1)); selected = self.runtime.matrix_cases(self.allocation)[index - 1]
+        self.runtime.coordinate_matrix_case(self.run, index, self.capture)
+        case = self.run / "matrix" / selected["manifest"]["run_id"]
+        adapter, clock = self.case_factory(case, selected)
+        result = drive_matrix_case(self.run, case, selected["manifest"], self.device, adapter, qa=self.qa,
+                                   coordinator=self.coordinator, write_status=self.runtime.atomic_json, clock=clock)
+        if result.get("state") != "complete": raise ValueError(result.get("error") or "matrix case is incomplete")
+        self.cases.append(result)
+        return result
+
+
 class PrimaryAdapter:
     """Translate retained receipts and host-shaped observations into QA actions."""
 
@@ -321,6 +381,7 @@ class PrimaryAdapter:
         self.manifest, self.sample, self.case_state, self.other_action = manifest, sample, case_state, other_action
         self.runtime, self.qa, self.coordinator, self.bundle, self.capture, self.runner = runtime, qa, coordinator, bundle, capture, runner
         self.last_primary = None
+        self.fixtures_cleaned = False
 
     def _file(self, name):
         path = self.run / name
@@ -336,12 +397,12 @@ class PrimaryAdapter:
         gate = self._gate()
         matrix = self.case_state()
         if not isinstance(matrix, dict) or not isinstance(matrix.get("cases"), list): raise ValueError("matrix state is invalid")
-        if matrix.get("primary_end") is not None:
+        if self.fixtures_cleaned or matrix.get("primary_end") is not None:
             if self.last_primary is None: raise ValueError("primary process ended without in-process QA state")
             for key, name in (("gate", "gate-pass.json"), ("scroll", "scroll-qa.json"), ("inputs", "input-qa.json"),
                               ("editor", "editor-qa.json"), ("reconnect", "reconnect-qa.json")):
                 if self._file(name) != self.last_primary.get(key): raise ValueError("completed primary QA evidence changed")
-            return {**self.last_primary, "primary_end":matrix["primary_end"], "cases":matrix["cases"]}
+            return {**self.last_primary, "primary_end":matrix.get("primary_end"), "cases":matrix["cases"]}
         sample = require_primary_sample(self.sample("state"), gate, self.run.name)
         events, target = sample["events"], sample["fixture"].get("terminal")
         scroll_events = [row for row in events if row.get("kind") in ("post-gate-visible", "post-gate-scroll") and row.get("terminal_id") == target]
@@ -351,10 +412,15 @@ class PrimaryAdapter:
                          and row.get("kind") in ("tab-transition", "post-gate-visible")]
         detaches = [row for row in events if row.get("kind") == "qa-detach"]
         if len(detaches) > 1: raise ValueError("post-gate detach is ambiguous")
+        reconnect_ready = False
+        if detaches and any(row.get("kind") == "reconnect-end" for row in events):
+            proof = self.coordinator.reconnect_qa_join(gate, sample["spawned"], events, sample.get("fixtures"),
+                {"run_id":self.run.name, "complete":True}, self.bundle.observed_wire_ok, self.bundle.wire_continuous)
+            reconnect_ready = proof.get("result") == "complete"
         state = {"gate":gate, "scroll":self._file("scroll-qa.json"), "inputs":self._file("input-qa.json"),
                 "editor":self._file("editor-qa.json"), "detach":detaches[0] if detaches else None,
                 "reconnect":self._file("reconnect-qa.json"), "primary_end":matrix.get("primary_end"),
-                "launch":self._file("device-evidence/launch-status.json"), "cases":matrix["cases"],
+                "launch":self._file("device-evidence/launch-status.json"), "cases":matrix["cases"], "reconnect_ready":reconnect_ready,
                 "scroll_state":{"terminal":target, "events":scroll_events},
                 "input_state":{"fixture":sample["fixture"], "controls":controls},
                 "editor_state":{"spawned":sample["spawned"], "fixture":sample["fixture"], "controls":controls, "events":editor_events}}
@@ -367,7 +433,14 @@ class PrimaryAdapter:
             return perform_primary_action(self.run, action, self.manifest, self.sample,
                 lambda:require_primary_sample(self.sample("heartbeat"), self._gate(), self.run.name), self.heartbeat,
                 qa=self.qa, coordinator=self.coordinator, bundle=self.bundle, capture=self.capture, runner=self.runner)
-        return self.other_action(action)
+        result = self.other_action(action)
+        if action == "finish-reconnect":
+            joined = self._file("reconnect-qa.json")
+            if self.last_primary is None or not isinstance(joined, dict) or joined.get("result") != "complete":
+                raise ValueError("reconnect cleanup did not produce its verified receipt")
+            self.last_primary["reconnect"] = joined
+            self.fixtures_cleaned = True
+        return result
 
     def publish(self, decision):
         from datetime import datetime, timezone
@@ -439,7 +512,8 @@ def drive_postgate(run_dir, allocation, device, adapter, *, qa, coordinator, val
             decision = qa.next_post_gate_action(run.name, gate, state.get("scroll"), state.get("inputs"),
                 state.get("editor"), state.get("detach"), state.get("reconnect"), state.get("primary_end"),
                 state.get("launch"), device, state.get("cases"), allocation, coordinator, validate_allocation,
-                input_state=state.get("input_state"), editor_state=state.get("editor_state"), scroll_state=state.get("scroll_state"))
+                input_state=state.get("input_state"), editor_state=state.get("editor_state"), scroll_state=state.get("scroll_state"),
+                reconnect_ready=state.get("reconnect_ready", False))
             if decision["phase"] == "qa-review":
                 report = Path(adapter.finish(state))
                 if report.is_symlink() or not report.is_file() or not report.resolve().is_relative_to(run):
@@ -495,5 +569,71 @@ def wait_matrix_connect(run_dir, manifest, expected_core, readiness, clock, obse
         result = {"run_id":run.name, "result":"incomplete", "reason":str(error)}
     write_status(result_path, result)
     return result
+
+
+def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, coordinator, write_status,
+                      clock, source="physical", monotonic=None, sleep=None, wall_ns=None):
+    """Run one case in order; synthetic exercises never become physical results."""
+    primary, case = qa._qa_root(primary_dir), qa._qa_root(case_dir)
+    manifest = coordinator.validate_app_manifest(manifest)
+    if manifest.get("case") != "matrix" or case.name != manifest.get("run_id") or source not in ("physical", "synthetic"):
+        raise ValueError("matrix case identity is invalid")
+    status = case / "matrix-driver-status.json"
+    if status.exists() or status.is_symlink(): raise ValueError("matrix case already attempted")
+    qa._qa_write_once(status, {"run_id":case.name, "state":"incomplete", "error":"matrix driver interrupted", "source":source})
+    outcome = {"run_id":case.name, "state":"incomplete", "error":None, "source":source}
+    try:
+        gate = qa._qa_json(qa._qa_read_owned(primary / "gate-pass.json")[0])
+        qa._physical_gate(gate, primary.name)
+        launch = adapter.launch_receipt()
+        if not isinstance(launch, dict) or launch.get("complete") is not True or type(launch.get("pid")) is not int or launch["pid"] <= 0:
+            raise ValueError("matrix app launch is not verified")
+        readiness = adapter.start_trace(launch)
+        if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live")):
+            raise ValueError("matrix trace is not ready")
+        expected_core = adapter.prepare_before_attach(readiness)
+        connected = wait_matrix_connect(case, manifest, expected_core, readiness, clock, adapter.observe, adapter.publish,
+            qa=qa, coordinator=coordinator, write_status=write_status, monotonic=monotonic, sleep=sleep, wall_ns=wall_ns)
+        if connected.get("result") != "eligible": raise ValueError(connected.get("reason") or "matrix connection is incomplete")
+        captured = adapter.capture_after_connection()
+        if not isinstance(captured, dict) or not isinstance(captured.get("records"), list) or not isinstance(captured.get("fixtures"), list):
+            raise ValueError("matrix capture evidence is incomplete")
+        records = captured["records"]
+        starts = [row for row in records if isinstance(row, dict) and row.get("kind") == "run-start"]
+        ends = [row for row in records if isinstance(row, dict) and row.get("kind") == "run-end"]
+        if (len(starts) != 1 or len(ends) != 1 or starts[0].get("run_id") != case.name
+                or starts[0].get("pid") != launch["pid"] or not isinstance(starts[0].get("launch_id"), str)
+                or not starts[0]["launch_id"] or ends[0].get("sequence") != captured.get("end_sequence")
+                or any(not isinstance(row, dict) or row.get("run_id") != case.name or row.get("pid") != launch["pid"]
+                       or row.get("launch_id") != starts[0]["launch_id"] for row in records)):
+            raise ValueError("matrix capture belongs to a different app launch")
+        joined = coordinator.matrix_qa_join(manifest, captured["records"], captured["fixtures"], adapter.wire_ok)
+        if not isinstance(joined, dict) or joined.get("run_id") != case.name or joined.get("physical_result") != "pending":
+            raise ValueError("matrix pane join is invalid")
+        measurement, inspection = adapter.measure_and_inspect(captured)
+        expected = {"run_id":case.name, "pid":launch["pid"], "device":device, "end_sequence":captured.get("end_sequence")}
+        if not isinstance(inspection, dict): raise ValueError("matrix device inspection is missing")
+        _, raw, _, _ = verify_pulled_inspection(primary, inspection.get("receipt"), expected, inspection.get("artifacts"), qa=qa)
+        receipt = qa._qa_json(raw)
+        if (not isinstance(measurement, dict) or measurement.get("run_id") != case.name or measurement.get("pid") != launch["pid"]
+                or measurement.get("source") != source or measurement.get("calibrated") is not True or measurement.get("complete") is not True
+                or measurement.get("metric") not in ("physical_footprint", "rss") or type(measurement.get("sample_count")) is not int
+                or measurement["sample_count"] < 2 or type(measurement.get("baseline_bytes")) is not int
+                or type(measurement.get("peak_bytes")) is not int or not 0 < measurement["baseline_bytes"] <= measurement["peak_bytes"]
+                or measurement.get("trace_sha256") != receipt["artifacts"]["trace"]):
+            raise ValueError("matrix memory measurement is incomplete or not bound to the trace")
+        if source == "synthetic":
+            joined.update(memory_result="pending", physical_result="pending", measurement=measurement)
+            outcome.update(state="synthetic", launch=launch, inspection=receipt, qa=joined, planned_end=None)
+        else:
+            ended = authorize_termination(primary, inspection["receipt"], expected, inspection["artifacts"], adapter.terminate,
+                                          qa=qa, write_status=write_status)
+            if ended.get("complete") is not True: raise ValueError(ended.get("error") or "matrix process exit is incomplete")
+            joined.update(memory_result="pass", physical_result="pass", measurement=measurement)
+            outcome.update(state="complete", launch=launch, inspection=receipt, qa=joined, planned_end=ended["receipt"])
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        outcome["error"] = str(error)
+    write_status(status, outcome)
+    return outcome
 
 

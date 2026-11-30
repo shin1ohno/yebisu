@@ -913,7 +913,7 @@ def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture, ru
         namespace = bundle.validate_host_namespace(allocation)
     except bundle.EvidenceError as error:
         raise ValueError(str(error)) from error
-    if phase not in ("preflight", "before-attach", "after-fill", "after-returns") and not re.fullmatch(r"cleanup-[A-Za-z0-9_-]{1,64}-[0-9]{6}", phase):
+    if phase not in ("preflight", "before-attach", "after-fill", "after-returns") and not re.fullmatch(r"(?:cleanup|qa)-[A-Za-z0-9_-]{1,64}-[0-9]{6}", phase):
         raise ValueError("invalid allocated core sample phase")
     run = Path(run_dir).resolve(strict=True)
     receipt = run / f"core-status-{phase}-receipt.json"
