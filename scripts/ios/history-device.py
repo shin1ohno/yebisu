@@ -280,6 +280,24 @@ def bootstrap_preflight(run_dir, allocation, capture=None):
                 or installed.get("error") is not None or not isinstance(installed.get("info"), dict)
                 or installed["info"].get("outcome") != "success"):
             raise ValueError("install receipt does not match the selected build and device")
+        fresh_path = remote / "preflight-devices.json"
+        capture.run_literal(manifest["device_exec_prefix"],
+                            ["xcrun", "devicectl", "list", "devices", "--json-output", str(fresh_path)],
+                            run / "device-list-command.json")
+        fresh_destination = pulled / "preflight-devices.json"
+        capture.pull_text(run, fresh_path, fresh_destination, manifest["device_machine"], manifest["device_exec_prefix"])
+        fresh = read("preflight-devices.json")
+        if fresh.get("error") is not None or not isinstance(fresh.get("info"), dict) or fresh["info"].get("outcome") != "success":
+            raise ValueError("fresh device listing does not confirm success")
+        try:
+            current = reader.resolve(fresh, manifest["device"])
+        except reader.Unresolved as error:
+            raise ValueError(f"current device cannot be resolved: {error}") from error
+        if any(current.get(field) != device.get(field) for field in ("identifier", "udid")):
+            raise ValueError("current device identifiers differ from installed device")
+        xctrace = capture.run_literal(manifest["device_exec_prefix"], ["xcrun", "xctrace", "list", "devices"],
+                                      run / "xctrace-devices-command.json")
+        capture.check_listed_readiness(current, xctrace)
         inventory = capture.inventory_binary_directory(run, app, "app", manifest["device_exec_prefix"])
         files = inventory.get("files") if isinstance(inventory, dict) else None
         if not isinstance(files, list):

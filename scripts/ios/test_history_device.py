@@ -61,17 +61,32 @@ class CoordinatorTests(unittest.TestCase):
                 history_device.prepare_coordinator(run, allocation)
 
     def test_bootstrap_joins_installed_build_and_retains_failures_without_device_actions(self):
-        reader = history_device.capture_module().device_reader()
+        real_capture = history_device.capture_module()
+        reader = real_capture.device_reader()
         listing = json.loads((SCRIPT.parent / "fixtures/history-device/device-list.json").read_text())
         selected_device = reader.resolve(listing, "M5")
+        import copy
+        online_listing = copy.deepcopy(listing)
+        online = online_listing["result"]["devices"][0]
+        online["properties"]["connection"]["state"] = "connected"
+        online["connectionProperties"]["tunnelState"] = "connected"
+        online["deviceProperties"]["ddiServicesAvailable"] = True
         class FakeCapture:
-            class CaptureError(Exception):
-                pass
+            CaptureError = real_capture.CaptureError
             def __init__(self, bad):
                 self.bad = bad
                 self.calls = []
             def literal_argv(self, prefix, command): return prefix + command
             def device_reader(self): return reader
+            def run_literal(self, prefix, command, receipt):
+                self.calls.append(("probe", command))
+                Path(receipt).write_text(json.dumps({"argv":command,"exit_code":0}))
+                if "xctrace" in command:
+                    section = "Devices Offline" if self.bad == "offline" else "Devices"
+                    return f"== {section} ==\nM5 ({selected_device['udid']})\n"
+                return ""
+            def check_listed_readiness(self, device, output):
+                return real_capture.check_listed_readiness(device, output)
             def verify_literal_prefix(self, prefix, receipt):
                 self.calls.append(("prefix", prefix))
                 Path(receipt).write_text("{}")
@@ -95,7 +110,10 @@ class CoordinatorTests(unittest.TestCase):
                 if self.bad == "install": install_argv[6] = "other-device"
                 selected = dict(selected_device)
                 if self.bad == "device": selected["udid"] = "wrong-udid"
-                data = {"devices.json":listing, "device-selection.json":{"complete":True,"device":selected},
+                fresh = copy.deepcopy(online_listing)
+                if self.bad == "ddi": fresh["result"]["devices"][0]["deviceProperties"]["ddiServicesAvailable"] = False
+                data = {"devices.json":listing, "preflight-devices.json":fresh,
+                        "device-selection.json":{"complete":True,"device":selected},
                         "build/build-signed.json":signed, "build-status.json":{"complete":True,"app":app,
                                                                            "app_sha":signed["app_sha"],"fork_revision":signed["fork_revision"]},
                         "install.json":{"error":None,"info":{"outcome":"success"},"result":{"launchServicesIdentifier":"app-id"}},
@@ -105,7 +123,7 @@ class CoordinatorTests(unittest.TestCase):
             def inventory_binary_directory(self, run, app, label, prefix):
                 binary = "f" * 64 if self.bad == "binary" else "c" * 64
                 return {"files":[{"path":"yebisu","sha256":binary},{"path":"Info.plist","sha256":"d" * 64}]}
-        for bad in (None, "sha", "install", "binary", "uuid", "device"):
+        for bad in (None, "sha", "install", "binary", "uuid", "device", "offline", "ddi"):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
@@ -119,7 +137,7 @@ class CoordinatorTests(unittest.TestCase):
                 if bad is None:
                     result = history_device.bootstrap_preflight(run, allocation, fake)
                     self.assertTrue(result["complete"])
-                    self.assertEqual(len([call for call in fake.calls if call[0] == "pull"]), 6)
+                    self.assertEqual(len([call for call in fake.calls if call[0] == "pull"]), 7)
                     self.assertIn("calibration samples are pending", history_device.status(run)["failure"])
                 else:
                     with self.assertRaises(ValueError):
