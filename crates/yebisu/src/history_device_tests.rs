@@ -5,7 +5,7 @@ fn manifest() -> serde_json::Value {
     json!({
         "run_id": "run-123", "host": "example", "core_session": "owned-session",
         "fixture_script": "/tmp/fixture.py", "case": "primary",
-        "panes": 4, "columns": 200, "emitted_rows": 60000
+        "panes": 4, "columns": 200, "emitted_rows": 60000, "fixture_timeout": 7860
     })
 }
 
@@ -96,6 +96,8 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         ("panes", json!(3)),
         ("emitted_rows", json!(60001)),
         ("emitted_rows", json!(59999)),
+        ("fixture_timeout", json!(660)),
+        ("fixture_timeout", json!(14401)),
         ("case", json!("unknown")),
         ("case_id", json!("../escape")),
         ("columns", json!(120)),
@@ -178,5 +180,84 @@ fn reconnect_permit_requires_same_fixture_and_explicit_one_time_arm() -> crate::
     background.arm(now)?;
     background.invalidate();
     assert!(background.claim(&identity, now).is_err());
+    Ok(())
+}
+
+#[test]
+fn reconnect_slot_preserves_one_matching_fixture_and_expires_safely() -> crate::Result<()> {
+    use super::{
+        RECONNECT_LIMIT, ReconnectIdentity, arm_reconnect, expire_reconnect, invalidate_reconnect,
+        invalidate_unarmed_reconnect, reconnect_identity, retain_reconnect, take_reconnect,
+    };
+    use std::time::Instant;
+    let identity = ReconnectIdentity {
+        run_id: "slot-run".into(),
+        host: "host".into(),
+        core_id: "core".into(),
+        terminals: vec!["t1".into(), "parking".into()],
+    };
+    assert!(!arm_reconnect("no-manifest")?);
+    invalidate_reconnect("slot-background-before-gate");
+    assert!(
+        retain_reconnect(
+            "slot-background-before-gate",
+            identity.clone(),
+            Box::new(1_u32)
+        )
+        .is_err()
+    );
+    assert!(reconnect_identity("slot-background-before-gate").is_err());
+    retain_reconnect("slot-normal", identity.clone(), Box::new(42_u32))?;
+    invalidate_unarmed_reconnect("slot-normal");
+    assert!(take_reconnect("slot-normal", &identity).is_err());
+    retain_reconnect("slot-good", identity.clone(), Box::new(42_u32))?;
+    assert_eq!(reconnect_identity("slot-good")?, Some(identity.clone()));
+    assert!(arm_reconnect("slot-good")?);
+    let value = take_reconnect("slot-good", &identity)?
+        .ok_or(crate::Error::HistoryObservation("test fixture missing"))?;
+    let value = value
+        .downcast::<u32>()
+        .map_err(|_| crate::Error::HistoryObservation("test fixture type"))?;
+    assert_eq!(*value, 42);
+    assert!(take_reconnect("slot-good", &identity).is_err());
+    retain_reconnect("slot-wrong", identity.clone(), Box::new(42_u32))?;
+    assert!(arm_reconnect("slot-wrong")?);
+    let wrong = ReconnectIdentity {
+        core_id: "different".into(),
+        ..identity.clone()
+    };
+    assert!(take_reconnect("slot-wrong", &wrong).is_err());
+    assert!(take_reconnect("slot-wrong", &identity).is_err());
+    struct DropSignal(std::sync::mpsc::Sender<()>);
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (dropped, observed) = std::sync::mpsc::channel();
+    retain_reconnect(
+        "slot-expired",
+        identity.clone(),
+        Box::new(DropSignal(dropped)),
+    )?;
+    assert!(arm_reconnect("slot-expired")?);
+    expire_reconnect("slot-expired", Instant::now() + RECONNECT_LIMIT);
+    assert!(
+        observed
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .is_ok()
+    );
+    assert!(take_reconnect("slot-expired", &identity).is_err());
+    retain_reconnect("slot-wrong-run", identity.clone(), Box::new(42_u32))?;
+    assert!(arm_reconnect("slot-wrong-run")?);
+    let wrong_run = ReconnectIdentity {
+        run_id: "other".into(),
+        ..identity.clone()
+    };
+    assert!(take_reconnect("slot-wrong-run", &wrong_run).is_err());
+    retain_reconnect("slot-background", identity.clone(), Box::new(42_u32))?;
+    assert!(arm_reconnect("slot-background")?);
+    invalidate_reconnect("slot-background");
+    assert!(take_reconnect("slot-background", &identity).is_err());
     Ok(())
 }

@@ -115,7 +115,7 @@ impl HistoryQa {
             "pid": std::process::id(), "host": manifest.host,
             "core_session": manifest.core_session, "identity": identity,
             "case": manifest.case, "case_id": manifest.case_id, "panes": manifest.panes, "columns": manifest.columns,
-            "planned_emitted_rows": manifest.emitted_rows,
+            "planned_emitted_rows": manifest.emitted_rows, "fixture_timeout": manifest.fixture_timeout,
             "cell_bytes": size.cell_bytes, "row_bytes": size.row_bytes,
             "pointer_bits": size.pointer_bits, "architecture": size.architecture,
             "monotonic_time": 0, "sequence": 1, "history_attached": false,
@@ -159,6 +159,7 @@ pub(crate) struct Manifest {
     pub(crate) panes: u8,
     pub(crate) columns: u16,
     pub(crate) emitted_rows: u32,
+    pub(crate) fixture_timeout: u32,
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
@@ -222,6 +223,12 @@ impl Manifest {
             .and_then(Value::as_u64)
             .filter(|value| (1..=60_000).contains(value))
             .ok_or(Error::HistoryConfig("invalid emitted rows"))? as u32;
+        let fixture_timeout = value
+            .get("fixture_timeout")
+            .and_then(Value::as_u64)
+            .filter(|value| (661..=14_400).contains(value))
+            .ok_or(Error::HistoryConfig("invalid fixture timeout"))?
+            as u32;
         let case = field(&value, "case")?;
         if !matches!(
             (case, panes, columns, emitted_rows),
@@ -240,18 +247,17 @@ impl Manifest {
             panes,
             columns,
             emitted_rows,
+            fixture_timeout,
         })
     }
 }
 
 /// The owner has five minutes to reconnect the same post-gate fixture.
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-#[allow(dead_code)]
 pub(crate) const RECONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) struct ReconnectIdentity {
     pub(crate) run_id: String,
     pub(crate) host: String,
@@ -261,7 +267,6 @@ pub(crate) struct ReconnectIdentity {
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[derive(Default)]
-#[allow(dead_code)]
 pub(crate) struct ReconnectPermit {
     identity: Option<ReconnectIdentity>,
     deadline: Option<std::time::Instant>,
@@ -270,7 +275,6 @@ pub(crate) struct ReconnectPermit {
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-#[allow(dead_code)]
 impl ReconnectPermit {
     pub(crate) fn ready(&mut self, identity: ReconnectIdentity) -> Result<()> {
         let unique = identity
@@ -323,6 +327,167 @@ impl ReconnectPermit {
 
     pub(crate) fn invalidate(&mut self) {
         self.invalid = true;
+    }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+struct ReconnectSlot {
+    permit: ReconnectPermit,
+    payload: Option<Box<dyn std::any::Any + Send>>,
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+fn reconnect_slots() -> &'static std::sync::Mutex<std::collections::HashMap<String, ReconnectSlot>>
+{
+    static SLOTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, ReconnectSlot>>,
+    > = std::sync::OnceLock::new();
+    SLOTS.get_or_init(Default::default)
+}
+
+/// Retain only a fixture whose 20 app-side returns have finished.
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn retain_reconnect(
+    launch_id: &str,
+    identity: ReconnectIdentity,
+    payload: Box<dyn std::any::Any + Send>,
+) -> Result<()> {
+    let mut slots = reconnect_slots()
+        .lock()
+        .map_err(|_| Error::HistoryObservation("reconnect state unavailable"))?;
+    if launch_id.is_empty() || slots.contains_key(launch_id) {
+        return Err(Error::HistoryObservation("reconnect run already used"));
+    }
+    let mut permit = ReconnectPermit::default();
+    permit.ready(identity.clone())?;
+    slots.insert(
+        launch_id.to_owned(),
+        ReconnectSlot {
+            permit,
+            payload: Some(payload),
+        },
+    );
+    Ok(())
+}
+
+/// The UI may arm exactly one deliberate post-gate detach.
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn arm_reconnect(launch_id: &str) -> Result<bool> {
+    let mut slots = reconnect_slots()
+        .lock()
+        .map_err(|_| Error::HistoryObservation("reconnect state unavailable"))?;
+    let Some(slot) = slots.get_mut(launch_id) else {
+        return Ok(false);
+    };
+    slot.permit.arm(std::time::Instant::now())?;
+    let launch_id = launch_id.to_owned();
+    std::thread::spawn(move || {
+        std::thread::sleep(RECONNECT_LIMIT);
+        expire_reconnect(&launch_id, std::time::Instant::now());
+    });
+    Ok(true)
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+fn expire_reconnect(launch_id: &str, now: std::time::Instant) {
+    if let Ok(mut slots) = reconnect_slots().lock()
+        && let Some(slot) = slots.get_mut(launch_id)
+        && !slot.permit.claimed
+        && slot.permit.deadline.is_some_and(|deadline| now >= deadline)
+    {
+        slot.permit.invalidate();
+        let payload = slot.payload.take();
+        drop(slots);
+        drop(payload);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn expire_reconnect_for_test(launch_id: &str, now: std::time::Instant) {
+    expire_reconnect(launch_id, now);
+}
+
+/// An existing but unarmed, expired or mismatched run must never spawn a substitute.
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn take_reconnect(
+    launch_id: &str,
+    identity: &ReconnectIdentity,
+) -> Result<Option<Box<dyn std::any::Any + Send>>> {
+    let mut slots = reconnect_slots()
+        .lock()
+        .map_err(|_| Error::HistoryObservation("reconnect state unavailable"))?;
+    let Some(slot) = slots.get_mut(launch_id) else {
+        return Ok(None);
+    };
+    if let Err(error) = slot.permit.claim(identity, std::time::Instant::now()) {
+        let payload = slot.payload.take();
+        drop(slots);
+        drop(payload);
+        return Err(error);
+    }
+    slot.payload
+        .take()
+        .map(Some)
+        .ok_or(Error::HistoryObservation("retained fixture is missing"))
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn reconnect_identity(launch_id: &str) -> Result<Option<ReconnectIdentity>> {
+    let slots = reconnect_slots()
+        .lock()
+        .map_err(|_| Error::HistoryObservation("reconnect state unavailable"))?;
+    if let Some(slot) = slots.get(launch_id) {
+        if slot.permit.invalid {
+            return Err(Error::HistoryObservation("reconnect run was invalidated"));
+        }
+        return Ok(slot.permit.identity.clone());
+    }
+    Ok(None)
+}
+
+/// Do not block the UI thread while terminating an owned fixture.
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn invalidate_reconnect(launch_id: &str) {
+    let mut slots = match reconnect_slots().lock() {
+        Ok(slots) => slots,
+        Err(error) => {
+            tracing::error!("recovering poisoned history reconnect state during invalidation");
+            error.into_inner()
+        }
+    };
+    let slot = slots
+        .entry(launch_id.to_owned())
+        .or_insert_with(|| ReconnectSlot {
+            permit: ReconnectPermit::default(),
+            payload: None,
+        });
+    slot.permit.invalidate();
+    let payload = slot.payload.take();
+    drop(slots);
+    if payload.is_some() {
+        std::thread::spawn(move || drop(payload));
+    }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn invalidate_unarmed_reconnect(launch_id: &str) {
+    let mut slots = match reconnect_slots().lock() {
+        Ok(slots) => slots,
+        Err(error) => {
+            tracing::error!("recovering poisoned history reconnect state during worker exit");
+            error.into_inner()
+        }
+    };
+    if let Some(slot) = slots.get_mut(launch_id)
+        && slot.permit.deadline.is_none()
+        && !slot.permit.claimed
+    {
+        slot.permit.invalidate();
+        let payload = slot.payload.take();
+        drop(slots);
+        if payload.is_some() {
+            std::thread::spawn(move || drop(payload));
+        }
     }
 }
 

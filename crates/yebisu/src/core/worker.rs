@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod active;
+pub(super) mod active;
 mod tab_commands;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
@@ -77,45 +77,22 @@ pub(super) fn run(
         return Ok(());
     }
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-    let (mut workspace, _fixture_lease) = if let Some(qa) = &qa {
-        let (workspace, lease) = super::history_device::fixture_workspace(&backend, &qa.manifest)?;
-        qa.record(serde_json::json!({
-            "kind": "fixture-spawned", "host": host, "core_id": backend.core().hello().core.id,
-            "connection_id": generation,
-            "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>(),
-            "tab_ids": workspace.tabs.iter().map(|tab| &tab.id).collect::<Vec<_>>()
-        }))?;
-        (workspace, Some(lease))
+    let _fixture_guard = active::run_guard(&qa);
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let (mut workspace, mut fixture_lease, resumed, resume_size) = if let Some(qa) = &qa {
+        active::prepare_fixture(qa, &backend, &host, generation)?
     } else {
-        (store::load_workspace(root.as_deref(), &host, &name)?, None)
+        (
+            store::load_workspace(root.as_deref(), &host, &name)?,
+            None,
+            false,
+            None,
+        )
     };
     #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
     let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-    let mut gate = if let Some(qa) = &qa {
-        let target = workspace
-            .tabs
-            .first()
-            .ok_or(crate::Error::HistoryObservation("target tab missing"))?
-            .id
-            .clone();
-        let parking = workspace
-            .tabs
-            .get(1)
-            .ok_or(crate::Error::HistoryObservation("parking tab missing"))?
-            .id
-            .clone();
-        Some(super::history_device::GateDriver::new(
-            super::history_device::GateProgress::for_case(
-                target,
-                parking,
-                usize::from(qa.manifest.panes),
-                &qa.manifest.case,
-            )?,
-        ))
-    } else {
-        None
-    };
+    let mut gate = active::make_gate(&workspace, &qa, resumed)?;
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
@@ -167,6 +144,8 @@ pub(super) fn run(
         ));
     }
     let size = Size::new(80, 24)?;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let size = resume_size.map_or(size, |saved| saved);
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -671,6 +650,19 @@ pub(super) fn run(
         {
             let post_gate = gate.as_ref().is_some_and(|gate| gate.progress.finished());
             active.observe_history(qa, &tab.id, generation, epoch, qa_rows, post_gate)?;
+        }
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        if let (Some(qa), Some(gate)) = (&qa, &gate)
+            && gate.progress.finished()
+            && (resumed || qa.manifest.case == "primary")
+            && let Some(lease) = fixture_lease.take()
+        {
+            if resumed {
+                drop(lease);
+                return Ok(());
+            } else {
+                active::retain_fixture(qa, &backend, &host, &workspace, lease, generation, size)?;
+            }
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)

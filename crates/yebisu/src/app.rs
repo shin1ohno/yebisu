@@ -64,6 +64,22 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
 }
 
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn history_lifecycle(phase: gpui::AppLifecyclePhase) {
+    if matches!(
+        phase,
+        gpui::AppLifecyclePhase::Background | gpui::AppLifecyclePhase::Disconnected
+    ) && let Some(qa) = crate::history_device::current()
+    {
+        if let Err(error) =
+            qa.record(serde_json::json!({"kind":"qa-background", "phase":format!("{phase:?}")}))
+        {
+            tracing::warn!(%error, "history background receipt failed");
+        }
+        crate::history_device::invalidate_reconnect(&qa.launch_id);
+    }
+}
+
 impl Smoke {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
@@ -470,6 +486,8 @@ pub(crate) fn run() {
             });
             let weak = entity.downgrade();
             cx.on_app_lifecycle(move |phase, cx| {
+                #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                history_lifecycle(phase);
                 let _ = weak.update(cx, |this, cx| this.lifecycle(phase, cx));
             })
             .detach();

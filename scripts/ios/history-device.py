@@ -41,7 +41,7 @@ CONTROLLER_ALLOCATION_INPUTS = [
     "disposable host and core session", "effective 50.0 MB history configuration",
     "device and hardware identifiers", "device_machine and device execution prefix",
     "host execution prefix, owner-only runtime/state directories, socket, protected sessions and observed core identity",
-    "recorder time limit (1–7200 seconds) and device run/read/status/remove prefixes",
+    "recorder time limit (1–7200 seconds), post-gate reserve (600–7200 seconds) and device run/read/status/remove prefixes",
     "mini build and M5 device slot", "memory metric if physical footprint is unavailable",
 ]
 
@@ -250,6 +250,9 @@ def validate_allocation(value, capture=None):
     # Two hours matches the maximum lifetime of the owned host fixture.
     if type(value.get("recorder_time_limit")) is not int or not 1 <= value["recorder_time_limit"] <= 7200:
         raise ValueError("recorder_time_limit must be an integer between 1 and 7200 seconds")
+    reserve = value.get("post_gate_reserve")
+    if type(reserve) is not int or not 600 <= reserve <= 7200 or value["recorder_time_limit"] + reserve + 60 > 14400:
+        raise ValueError("post_gate_reserve or derived fixture lifetime is invalid")
     run_id = value.get("run_id")
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
         raise ValueError("invalid allocated run identifier")
@@ -776,6 +779,8 @@ def coordinate_snapshot(run_dir, index, capture=None):
                               allocation["device_machine"], allocation["device_exec_prefix"])
         snapshot_status = json.loads((destination / "status.json").read_text(encoding="utf-8"))
         records = capture.parse_receipt_prefix(destination / "history.jsonl", allocation["run_id"], pid)
+        if any(row.get("kind") == "qa-background" for row in records):
+            raise ValueError("app backgrounded during physical QA")
         if (not isinstance(snapshot_status, dict) or snapshot_status.get("complete") is not True or snapshot_status.get("index") != index
                 or snapshot_status.get("last_sequence") != records[-1]["sequence"]
                 or not (destination / "history.jsonl").read_bytes().startswith(previous.read_bytes())):

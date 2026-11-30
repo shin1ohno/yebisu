@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -19,6 +20,10 @@ import time
 
 
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+
+class FixtureExpired(Exception):
+    """The absolute fixture lifetime elapsed."""
 
 
 def geometry():
@@ -211,8 +216,22 @@ def relay_editor(editor, receipt_path, receipt, control_dir, run_id, sequence, t
 def run(receipt_path, run_id, columns, rows, timeout, parking):
     if not RUN_ID.fullmatch(run_id) or columns < 16 or columns > 200 or rows < 1 or rows > 60000:
         raise ValueError("fixture identity or dimensions are invalid")
-    if timeout < 1 or timeout > 7200:
+    if timeout < 1 or timeout > 14400:
         raise ValueError("fixture control timeout is out of range")
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
+        raise ValueError("fixture already has a lifetime timer")
+    def expired(_signal, _frame):
+        raise FixtureExpired("fixture lifetime expired")
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        return run_bounded(receipt_path, run_id, columns, rows, timeout, parking)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def run_bounded(receipt_path, run_id, columns, rows, timeout, parking):
     receipt_path = Path(receipt_path)
     control_dir = receipt_path.with_suffix(".control")
     if not receipt_path.is_absolute() or receipt_path.exists() or control_dir.exists():
@@ -301,7 +320,7 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
         receipt["phase"] = "stopped"
         atomic_receipt(receipt_path, receipt)
         return 0
-    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, FixtureExpired, json.JSONDecodeError, subprocess.SubprocessError) as error:
         receipt.update(phase="failed", error=str(error))
         atomic_receipt(receipt_path, receipt)
         return 1
@@ -329,7 +348,7 @@ def main():
             publish_control(args.control_dir, args.run_id, args.sequence, args.op, args.terminal)
             return 0
         return run(args.receipt, args.run_id, args.columns, args.rows, args.timeout, args.parking)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, FixtureExpired) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

@@ -12,7 +12,7 @@ fn post_gate_records_nonblank_zero_history_without_rejecting_editor() -> crate::
     let host = crate::core_mock::Host::default();
     let (backend, _) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"editor","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+        r#"{"run_id":"editor","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000,"fixture_timeout":7860}"#,
     )?;
     let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
     let (events, received) = mpsc::sync_channel(8);
@@ -100,7 +100,7 @@ fn completed_gate_leaves_finished_editor_to_normal_worker() -> crate::Result<()>
     let host = crate::core_mock::Host::default();
     let (backend, _) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"post-gate","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+        r#"{"run_id":"post-gate","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000,"fixture_timeout":7860}"#,
     )?;
     let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
     let (events, _received) = mpsc::sync_channel(16);

@@ -382,3 +382,171 @@ impl Active {
         Ok(())
     }
 }
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+struct RetainedFixture {
+    workspace: Workspace,
+    lease: super::super::history_device::FixtureLease,
+    connection_id: u64,
+    size: Size,
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(in crate::core) fn retain_fixture(
+    qa: &crate::history_device::HistoryQa,
+    backend: &CoreBackend,
+    host: &str,
+    workspace: &Workspace,
+    lease: super::super::history_device::FixtureLease,
+    connection_id: u64,
+    size: Size,
+) -> crate::Result<()> {
+    let identity = crate::history_device::ReconnectIdentity {
+        run_id: qa.manifest.run_id.clone(),
+        host: host.to_owned(),
+        core_id: backend.core().hello().core.id.clone(),
+        terminals: workspace
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.layout.ids)
+            .map(|id| id.as_str().to_owned())
+            .collect(),
+    };
+    let workspace = Workspace {
+        created: workspace.created,
+        tabs: workspace.tabs.clone(),
+        active: workspace.active,
+        doc_view: workspace.doc_view.clone(),
+        migrated: workspace.migrated,
+    };
+    crate::history_device::retain_reconnect(
+        &qa.launch_id,
+        identity,
+        Box::new(RetainedFixture {
+            workspace,
+            lease,
+            connection_id,
+            size,
+        }),
+    )
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(in crate::core) fn restore_fixture(
+    qa: &crate::history_device::HistoryQa,
+    backend: &CoreBackend,
+    host: &str,
+    connection_id: u64,
+) -> crate::Result<Option<(Workspace, super::super::history_device::FixtureLease, Size)>> {
+    let Some(mut identity) = crate::history_device::reconnect_identity(&qa.launch_id)? else {
+        return Ok(None);
+    };
+    identity.run_id = qa.manifest.run_id.clone();
+    identity.host = host.to_owned();
+    identity.core_id = backend.core().hello().core.id.clone();
+    let payload = crate::history_device::take_reconnect(&qa.launch_id, &identity)?.ok_or(
+        crate::Error::HistoryObservation("reconnect fixture missing"),
+    )?;
+    let mut retained = payload
+        .downcast::<RetainedFixture>()
+        .map_err(|_| crate::Error::HistoryObservation("reconnect fixture type mismatch"))?;
+    if retained.connection_id == connection_id {
+        return Err(crate::Error::HistoryObservation(
+            "reconnect connection did not change",
+        ));
+    }
+    super::super::history_device::verify_fixture_list(
+        &retained.workspace,
+        &backend.core().list(true)?.terminals,
+    )?;
+    retained.lease.backend = backend.clone();
+    let RetainedFixture {
+        workspace,
+        lease,
+        size,
+        ..
+    } = *retained;
+    Ok(Some((workspace, lease, size)))
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(in crate::core) struct FixtureRunGuard(pub String);
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+impl Drop for FixtureRunGuard {
+    fn drop(&mut self) {
+        crate::history_device::invalidate_unarmed_reconnect(&self.0);
+    }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(super) fn prepare_fixture(
+    qa: &crate::history_device::HistoryQa,
+    backend: &CoreBackend,
+    host: &str,
+    generation: u64,
+) -> crate::Result<(
+    Workspace,
+    Option<super::super::history_device::FixtureLease>,
+    bool,
+    Option<Size>,
+)> {
+    if let Some((workspace, lease, size)) = restore_fixture(qa, backend, host, generation)? {
+        qa.record(serde_json::json!({"kind":"reconnect-start", "host":host,
+            "core_id":backend.core().hello().core.id, "connection_id":generation}))?;
+        Ok((workspace, Some(lease), true, Some(size)))
+    } else {
+        let (workspace, lease) =
+            super::super::history_device::fixture_workspace(backend, &qa.manifest)?;
+        qa.record(serde_json::json!({
+            "kind": "fixture-spawned", "host": host, "core_id": backend.core().hello().core.id,
+            "connection_id": generation,
+            "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>(),
+            "tab_ids": workspace.tabs.iter().map(|tab| &tab.id).collect::<Vec<_>>()
+        }))?;
+        Ok((workspace, Some(lease), false, None))
+    }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(super) fn run_guard(
+    qa: &Option<std::sync::Arc<crate::history_device::HistoryQa>>,
+) -> Option<FixtureRunGuard> {
+    qa.as_ref().map(|qa| FixtureRunGuard(qa.launch_id.clone()))
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(super) fn make_gate(
+    workspace: &Workspace,
+    qa: &Option<std::sync::Arc<crate::history_device::HistoryQa>>,
+    resumed: bool,
+) -> crate::Result<Option<super::super::history_device::GateDriver>> {
+    let Some(qa) = qa else { return Ok(None) };
+    let target = workspace
+        .tabs
+        .first()
+        .ok_or(crate::Error::HistoryObservation("target tab missing"))?
+        .id
+        .clone();
+    let parking = workspace
+        .tabs
+        .get(1)
+        .ok_or(crate::Error::HistoryObservation("parking tab missing"))?
+        .id
+        .clone();
+    let panes = usize::from(qa.manifest.panes);
+    let progress = if resumed {
+        super::super::history_device::GateProgress::for_reconnect(target, parking, panes)?
+    } else {
+        super::super::history_device::GateProgress::for_case(
+            target,
+            parking,
+            panes,
+            &qa.manifest.case,
+        )?
+    };
+    Ok(Some(if resumed {
+        super::super::history_device::GateDriver::reconnect(progress)
+    } else {
+        super::super::history_device::GateDriver::new(progress)
+    }))
+}

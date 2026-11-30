@@ -100,7 +100,9 @@ and device execution prefixes plus the explicit `device_machine`. It also suppli
 owner-only runtime and state directories, exact allocated socket, protected-session list and
 the allocated core's observed ID, PID and holder ID; an absent socket or changed core boot
 invalidates the run. The main recorder's allocation includes a limit from 1 to 7,200 seconds
-and literal run/read/status/remove prefixes. It exits naturally at that limit; a live recorder
+and a post-gate reserve from 600 to 7,200 seconds. The owned fixture lifetime is the recorder
+limit plus that reserve plus 60 seconds, capped at 14,400 seconds. The allocation also includes
+literal run/read/status/remove prefixes. It exits naturally at that limit; a live recorder
 at the limit plus 60 seconds is left for the controller to inspect. If the actual Activity
 Monitor export has no physical-footprint column, the controller chooses the supported metric
 before the run. A real calibration sample of each kind is required; synthetic fixtures do not

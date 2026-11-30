@@ -12,7 +12,8 @@ def app_manifest(allocation, validate_allocation):
     return {"run_id": allocation["run_id"], "host": allocation["host"],
             "core_session": allocation["core_session"],
             "fixture_script": str(Path(allocation["host_run_dir"]) / "history-fixture.py"),
-            "case": "primary", "panes": 4, "columns": 200, "emitted_rows": 60_000}
+            "case": "primary", "panes": 4, "columns": 200, "emitted_rows": 60_000,
+            "fixture_timeout": allocation["recorder_time_limit"] + allocation["post_gate_reserve"] + 60}
 
 
 def matrix_cases(primary, validate_allocation):
@@ -34,7 +35,7 @@ def matrix_cases(primary, validate_allocation):
 
 def validate_app_manifest(manifest):
     """Validate the primary or matrix shape before a device launch is attempted."""
-    fields = {"run_id", "host", "core_session", "fixture_script", "case", "panes", "columns", "emitted_rows"}
+    fields = {"run_id", "host", "core_session", "fixture_script", "case", "panes", "columns", "emitted_rows", "fixture_timeout"}
     if not isinstance(manifest, dict) or set(manifest) not in (fields, fields | {"case_id"}):
         raise ValueError("invalid app manifest fields")
     if len(json.dumps(manifest, ensure_ascii=False).encode("utf-8")) > 8192:
@@ -54,7 +55,8 @@ def validate_app_manifest(manifest):
             or not path.is_absolute() or ".." in path.parts
             or type(manifest["panes"]) is not int or type(manifest["columns"]) is not int
             or not (primary or matrix)
-            or type(manifest["emitted_rows"]) is not int or manifest["emitted_rows"] != 60_000):
+            or type(manifest["emitted_rows"]) is not int or manifest["emitted_rows"] != 60_000
+            or type(manifest["fixture_timeout"]) is not int or not 661 <= manifest["fixture_timeout"] <= 14_400):
         raise ValueError("invalid app manifest layout")
     return dict(manifest)
 
@@ -286,7 +288,7 @@ def owned_fixture_cleanup_plan(manifest, listing, details):
             receipt = str(Path(manifest["fixture_script"]).parent / f"fixture-{manifest['run_id']}-{index}.json")
             expected = ["python3", "-I", "-B", manifest["fixture_script"], "run", "--receipt", receipt,
                         "--run-id", manifest["run_id"], "--columns", str(manifest["columns"]),
-                        "--rows", "60000", "--timeout", "7200"]
+                        "--rows", "60000", "--timeout", str(manifest["fixture_timeout"])]
             if index == manifest["panes"]:
                 expected.append("--parking")
             if argv == expected and labels["yebisu.history.role"] == ("parking" if index == manifest["panes"] else "target"):
@@ -368,3 +370,85 @@ env.update(HC_SESSION=session,XDG_RUNTIME_DIR=str(runtime),XDG_STATE_HOME=str(st
 result=subprocess.run(["hc",*args],env=env,capture_output=True,text=True,timeout=30,check=False)
 sys.stdout.write(result.stdout);sys.stderr.write(result.stderr);sys.exit(result.returncode)
 '''
+
+
+def reconnect_qa_join(gate, spawned, records, fixtures, cleanup, wire_ok, wire_continuous):
+    """Join post-PASS detach, same-fixture replay and verified host cleanup."""
+    if not isinstance(spawned, dict) or spawned.get("kind") != "fixture-spawned":
+        raise ValueError("reconnect fixture spawn is missing")
+    run_id, pid, launch = spawned.get("run_id"), spawned.get("pid"), spawned.get("launch_id")
+    if (not isinstance(run_id, str) or type(pid) is not int or pid <= 0 or not isinstance(launch, str) or not launch
+            or not isinstance(records, list) or any(not isinstance(row, dict) for row in records)):
+        raise ValueError("reconnect run identity is invalid")
+    detach = [row for row in records if row.get("kind") == "qa-detach"]
+    if len(detach) != 1 or reconnect_gate_decision(run_id, gate, detach[0])["result"] != "eligible":
+        return {"result":"not run", "physical_result":"pending"}
+    sequences = [row.get("sequence") for row in records]
+    if (any(type(value) is not int for value in sequences) or any(a >= b for a, b in zip(sequences, sequences[1:]))
+            or any(row.get("run_id") != run_id or row.get("pid") != pid or row.get("launch_id") != launch for row in records)):
+        raise ValueError("reconnect receipt order or process identity changed")
+    ids = spawned.get("terminal_ids")
+    if (not isinstance(ids, list) or len(ids) != 5 or any(not isinstance(value, str) or not value for value in ids)
+            or len(set(ids)) != 5 or not isinstance(fixtures, list) or len(fixtures) != 4):
+        raise ValueError("reconnect terminal or host fixture identities are invalid")
+    target = sorted(ids[:4])
+    def exactly(kind):
+        rows = [row for row in records if row.get("kind") == kind]
+        if len(rows) != 1:
+            raise ValueError(f"{kind} receipt missing or duplicated")
+        return rows[0]
+    start, initial = exactly("reconnect-start"), exactly("reconnect-initial-replay")
+    interval, end = exactly("reconnect-interval-complete"), exactly("reconnect-end")
+    census = [row for row in records if row.get("kind") == "reconnect-pane-census"]
+    connection, epoch = start.get("connection_id"), initial.get("epoch")
+    if (type(connection) is not int or connection <= 0 or connection == spawned.get("connection_id")
+            or start.get("host") != spawned.get("host") or start.get("core_id") != spawned.get("core_id")
+            or type(epoch) is not int or epoch < 0 or end.get("completed_returns") != 1 or len(census) != 4
+            or not detach[0]["sequence"] < start["sequence"] < initial["sequence"] < interval["sequence"] < end["sequence"]
+            or any(not initial["sequence"] < row["sequence"] < interval["sequence"] for row in census)
+            or any(row.get("connection_id") != connection or row.get("epoch") != epoch for row in [initial, interval, end] + census)
+            or not wire_ok(initial, target) or not wire_ok(interval, target) or not wire_continuous([initial, interval])):
+        raise ValueError("reconnect transition or transport evidence is incomplete")
+    for terminal in target:
+        observed = [row for row in census if row.get("terminal_id") == terminal]
+        host = [row for row in fixtures if isinstance(row, dict) and row.get("terminal") == terminal]
+        if len(observed) != 1 or len(host) != 1:
+            raise ValueError("reconnect pane evidence missing or duplicated")
+        row, fixture = observed[0], host[0]
+        if fixture.get("phase") == "failed":
+            raise ValueError(f"post-gate fixture failed: {fixture.get('error') or 'unknown failure'}")
+        live = row.get("live_rows")
+        if (type(live) is not int or not 0 < live <= 10_000 or row.get("columns") != 200
+                or row.get("history_rows") != 10_000 or row.get("return_index") != 1
+                or row.get("oldest_seen") != f"{terminal}:{60_000 - 10_000 - live:07d}"
+                or row.get("newest_seen") != f"{terminal}:0059999" or row.get("contiguous") is not True
+                or type(row.get("duplicates")) is not int or row["duplicates"] != 0
+                or fixture.get("run_id") != run_id or fixture.get("emitted") != 60_000
+                or fixture.get("columns") != 200 or fixture.get("live_rows") != live or fixture.get("error") is not None
+                or fixture.get("phase") not in ("idle", "input-observed", "editor-stopped")):
+            raise ValueError("reconnect replay or host fixture evidence disagrees")
+    if not isinstance(cleanup, dict) or cleanup.get("run_id") != run_id or cleanup.get("complete") is not True:
+        raise ValueError("owned fixture cleanup is incomplete")
+    return {"result":"complete", "physical_result":"pending", "terminal_ids":target}
+
+
+def record_reconnect_qa(run_dir, gate, spawned, records, fixtures, cleanup, wire_ok, wire_continuous, atomic_json):
+    """Write a durable incomplete status if post-gate evidence cannot be joined."""
+    from datetime import datetime, timezone
+    run = Path(run_dir).resolve(strict=True)
+    receipt = run / "reconnect-qa.json"
+    if receipt.exists():
+        raise ValueError("reconnect QA receipt already exists")
+    try:
+        result = reconnect_qa_join(gate, spawned, records, fixtures, cleanup, wire_ok, wire_continuous)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result = {"result":"incomplete", "physical_result":"pending", "error":str(error)}
+        status_path = run / "run-status.json"
+        with status_path.open(encoding="utf-8") as stream:
+            status = json.load(stream)
+        status.update(phase="incomplete", failure=str(error),
+                      owner_action="wait for the controller to inspect post-gate QA",
+                      updated_at=datetime.now(timezone.utc).isoformat())
+        atomic_json(status_path, status)
+    atomic_json(receipt, result)
+    return result

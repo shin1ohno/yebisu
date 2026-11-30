@@ -200,17 +200,18 @@ class CoordinatorTests(unittest.TestCase):
             def pull_text(self, run, source, destination, machine, prefix):
                 if destination.name == "history.jsonl":
                     first = dict(start)
-                    if self.rewritten: first["extra"] = True
-                    destination.write_text(json.dumps(first) + "\n" + json.dumps(event) + "\n")
+                    if self.rewritten is True: first["extra"] = True
+                    observed = {**event, "kind":"qa-background"} if self.rewritten == "background" else event
+                    destination.write_text(json.dumps(first) + "\n" + json.dumps(observed) + "\n")
                 elif destination.name == "status.json":
                     destination.write_text(json.dumps({"index":1,"complete":True,"last_sequence":2}))
                 else: destination.write_text('{}')
-        for rewritten in (False, True):
+        for rewritten in (False, True, "background"):
             with self.subTest(rewritten=rewritten), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                               "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
-                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                               "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                               "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -221,9 +222,10 @@ class CoordinatorTests(unittest.TestCase):
                 (evidence / "launch-status.json").write_text('{"complete":true,"pid":42}')
                 (evidence / "history-start.jsonl").write_text(json.dumps(start) + "\n")
                 if rewritten:
-                    with self.assertRaisesRegex(ValueError, "rewritten"):
+                    reason = "backgrounded" if rewritten == "background" else "rewritten"
+                    with self.assertRaisesRegex(ValueError, reason):
                         history_device.coordinate_snapshot(run, 1, fake)
-                    self.assertIn("rewritten", history_device.status(run)["failure"])
+                    self.assertIn(reason, history_device.status(run)["failure"])
                 else:
                     self.assertEqual(history_device.coordinate_snapshot(run, 1, fake)["last_sequence"], 2)
                 self.assertEqual(len(fake.calls), 1)
@@ -240,7 +242,7 @@ class CoordinatorTests(unittest.TestCase):
             run = Path(root).resolve()
             manifest = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned",
                         "fixture_script":"/owned/run-1/history-fixture.py", "case":"primary",
-                        "panes":4, "columns":200, "emitted_rows":60000}
+                        "panes":4, "columns":200, "emitted_rows":60000, "fixture_timeout":7860}
             values = {"app-manifest.json":manifest, "launch-status.json":{"complete":True,"pid":42},
                       "device-selection.json":{"complete":True,"device":{"type":"iPad","identifier":"device-id"}},
                       "process-identity.json":{"calibrated":False,"pid":42,"device":"device-id",
@@ -325,7 +327,7 @@ class CoordinatorTests(unittest.TestCase):
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                               "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
-                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                               "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                               "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -374,7 +376,7 @@ class CoordinatorTests(unittest.TestCase):
             (primary / "launch-status.json").write_text('{"complete":true,"pid":42}')
             manifest = {"run_id":"case-1", "case_id":"matrix-1x120", "host":"pro-dev", "core_session":"owned",
                         "fixture_script":"/owned/case-1/history-fixture.py", "case":"matrix",
-                        "panes":1, "columns":120, "emitted_rows":60000}
+                        "panes":1, "columns":120, "emitted_rows":60000, "fixture_timeout":7860}
             case = runs / "case-1"
             with self.assertRaises(OSError):
                 history_device.prepare_matrix_case(primary, primary, case, "device-id", manifest)
@@ -398,7 +400,7 @@ class CoordinatorTests(unittest.TestCase):
         allocation = {"run_id":"r" * 64, "host":"pro-dev", "core_session":"owned", "device":"M5",
                       "host_run_dir":"/owned/" + "r" * 64,
                       "device_run_dir":"/checkout/target/history-runs/" + "r" * 64,
-                      "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                      "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                       "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                       "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                       "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -464,7 +466,7 @@ class CoordinatorTests(unittest.TestCase):
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                               "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
-                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                               "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                               "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -502,15 +504,17 @@ class CoordinatorTests(unittest.TestCase):
         import copy
         valid = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                  "host_run_dir":"/owned/run-1", "device_run_dir":"/checkout/target/history-runs/run-1",
-                 "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                 "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                  "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                  "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                  "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
         self.assertEqual(history_device.validate_allocation(valid)["device_machine"], "mini")
+        self.assertEqual(history_device.app_manifest(valid)["fixture_timeout"], 7860)
+        self.assertEqual(history_device.app_manifest(dict(valid, post_gate_reserve=7140))["fixture_timeout"], 14400)
         local = dict(valid, device_exec_prefix=[], device_machine="", device_run_prefix=[],
                      device_read_prefix=[], device_kill_prefix=[], device_status_prefix=[], device_remove_prefix=[])
         self.assertEqual(history_device.validate_allocation(local)["device_machine"], "")
-        for mutation in ("missing-machine", "wrong-machine", "ssh", "no-kill", "traversal", "wrong-run", "missing-limit", "over-limit", "kill-status", "kill-remove", "parent", "no-notify", "explicit-parent"):
+        for mutation in ("missing-machine", "wrong-machine", "ssh", "no-kill", "traversal", "wrong-run", "missing-limit", "over-limit", "missing-reserve", "short-reserve", "oversum", "kill-status", "kill-remove", "parent", "no-notify", "explicit-parent"):
             with self.subTest(mutation=mutation):
                 bad = copy.deepcopy(valid)
                 if mutation == "missing-machine": del bad["device_machine"]
@@ -521,6 +525,9 @@ class CoordinatorTests(unittest.TestCase):
                 elif mutation == "wrong-run": bad["device_run_dir"] = "/checkout/target/history-runs/other"
                 elif mutation == "missing-limit": del bad["recorder_time_limit"]
                 elif mutation == "over-limit": bad["recorder_time_limit"] = 7201
+                elif mutation == "missing-reserve": del bad["post_gate_reserve"]
+                elif mutation == "short-reserve": bad["post_gate_reserve"] = 599
+                elif mutation == "oversum": bad["post_gate_reserve"] = 7200
                 elif mutation == "kill-status": bad["device_status_prefix"] = ["hc", "kill", "--json"]
                 elif mutation == "kill-remove": bad["device_remove_prefix"] = ["hc", "kill", "--json"]
                 elif mutation == "parent": bad["device_run_prefix"].remove("--no-parent")
@@ -534,7 +541,7 @@ class CoordinatorTests(unittest.TestCase):
             run = Path(root).resolve() / "run-1"
             allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                           "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
-                          "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                          "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                           "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                           "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                           "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -619,7 +626,7 @@ class CoordinatorTests(unittest.TestCase):
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                               "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
-                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200, "post_gate_reserve":600,
                               "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                               "device_machine":"mini", "device_run_prefix":["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--on", "mini", "--"],
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
@@ -656,7 +663,7 @@ class CoordinatorTests(unittest.TestCase):
                 run.mkdir(parents=True, mode=0o700)
                 manifest = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned",
                             "fixture_script":"/owned/run-1/history-fixture.py", "case":"primary",
-                            "panes":4, "columns":200, "emitted_rows":60000}
+                            "panes":4, "columns":200, "emitted_rows":60000, "fixture_timeout":7860}
                 fake = FakeCapture(fail)
                 for bad in (dict(manifest, fixture_script="/owned/../bad"), dict(manifest, panes=True),
                             dict(manifest, case="matrix"), dict(manifest, host="bad\nname")):
@@ -792,7 +799,7 @@ class CoordinatorTests(unittest.TestCase):
     def test_matrix_join_checks_every_pane_without_claiming_physical_result(self):
         coordinator = history_device.coordinator_module()
         manifest = {"run_id":"matrix-1", "host":"owned-host", "core_session":"own", "fixture_script":"/owned/fixture.py",
-                    "case":"matrix", "case_id":"matrix-2x120", "panes":2, "columns":120, "emitted_rows":60000}
+                    "case":"matrix", "case_id":"matrix-2x120", "panes":2, "columns":120, "emitted_rows":60000, "fixture_timeout":7860}
         records = [{"kind":"fixture-spawned", "run_id":"matrix-1", "sequence":1,
                     "host":"owned-host", "connection_id":3, "terminal_ids":["t1", "t2", "parking"]}]
         fixtures = []
@@ -830,10 +837,10 @@ class CoordinatorTests(unittest.TestCase):
     def test_cleanup_uses_names_and_aborts_on_replacement_or_wrong_labels(self):
         coordinator = history_device.coordinator_module()
         manifest = {"run_id":"run-1", "host":"host", "core_session":"own", "fixture_script":"/owned/fixture.py",
-                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000, "fixture_timeout":7860}
         name = "history-run-1-0"
         argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", "/owned/fixture-run-1-0.json",
-                "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+                "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7860"]
         for case in ("success", "replacement", "label", "argv", "stuck"):
             with self.subTest(case=case):
                 calls, live, removed = [], [True], [False]
@@ -864,12 +871,12 @@ class CoordinatorTests(unittest.TestCase):
     def test_cleanup_plan_accepts_only_owned_labelled_spawn_commands(self):
         coordinator = history_device.coordinator_module()
         manifest = {"run_id":"matrix-1", "host":"owned-host", "core_session":"own", "fixture_script":"/owned/fixture.py",
-                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000, "fixture_timeout":7860}
         listing = {"terminals":[{"address":"t1", "name":"history-matrix-1-0"}, {"address":"t2", "name":"history-matrix-1-1"}]}
         details = []
         for index, address in enumerate(("t1", "t2")):
             argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", f"/owned/fixture-matrix-1-{index}.json",
-                    "--run-id", "matrix-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+                    "--run-id", "matrix-1", "--columns", "120", "--rows", "60000", "--timeout", "7860"]
             if index == 1: argv.append("--parking")
             details.append({"address":address, "name":f"history-matrix-1-{index}", "state":"live", "argv":argv,
                             "labels":{"yebisu.history.run":"matrix-1", "yebisu.history.role":"parking" if index else "target"}})
@@ -922,7 +929,7 @@ class CoordinatorTests(unittest.TestCase):
         confirmed = {"japanese":True, "hardware_keyboard":None, "candidate_cursor":False}
         result = coordinator.input_qa_join("run-1", spawned, fixture, confirmed)
         self.assertEqual(result["physical_results"], {"japanese":"pass", "hardware_keyboard":"pending", "candidate_cursor":"fail"})
-        for bad in ({**fixture, "terminal":"parking"}, {**fixture, "run_id":"other"},
+        for bad in ({**fixture, "terminal":"parking"}, {**fixture, "run_id":"other"}, {**fixture, "phase":"failed", "error":"timeout"},
                     {**fixture, "input_observations":[{**burst, "non_ascii":False}, burst]},
                     {**fixture, "input_observations":[burst]}):
             with self.assertRaises(ValueError):

@@ -47,6 +47,50 @@ def control(receipt, sequence, op, terminal=None):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_lifetime_is_one_bound_across_all_control_phases(self):
+        with tempfile.TemporaryDirectory() as root:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+            receipt = Path(root) / "fixture.json"
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1",
+                                        "--receipt", str(receipt), "--columns", "120", "--rows", "1", "--timeout", "3"],
+                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True)
+            os.close(slave)
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+            wait_phase(receipt, "waiting", process)
+            time.sleep(0.75)
+            control(receipt, 1, "init", "t1")
+            wait_phase(receipt, "ready", process)
+            time.sleep(0.75)
+            control(receipt, 2, "fill")
+            wait_phase(receipt, "idle", process, drain_fd=master)
+            self.assertEqual(process.wait(timeout=2.2), 1)
+            process.stderr.close()
+            state = json.loads(receipt.read_text())
+            self.assertEqual((state["phase"], state["error"]), ("failed", "fixture lifetime expired"))
+
+    def test_lifetime_interrupts_a_blocked_pty_write(self):
+        with tempfile.TemporaryDirectory() as root:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+            receipt = Path(root) / "fixture.json"
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1",
+                                        "--receipt", str(receipt), "--columns", "120", "--rows", "60000", "--timeout", "3"],
+                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True)
+            os.close(slave)
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+            wait_phase(receipt, "waiting", process)
+            control(receipt, 1, "init", "t1")
+            wait_phase(receipt, "ready", process)
+            control(receipt, 2, "fill")
+            wait_phase(receipt, "filling", process)
+            self.assertEqual(process.wait(timeout=5), 1)
+            process.stderr.close()
+            state = json.loads(receipt.read_text())
+            self.assertEqual((state["phase"], state["error"]), ("failed", "fixture lifetime expired"))
+
     def test_disposable_pty_input_is_scoped_bounded_and_hashed(self):
         with tempfile.TemporaryDirectory() as root:
             master, slave = os.openpty()
@@ -161,7 +205,7 @@ class FixtureTests(unittest.TestCase):
                 self.assertNotEqual(process.wait(timeout=10), 0)
                 failure = json.loads(receipt.read_text())
                 self.assertEqual(failure["phase"], "failed")
-                message = {"wrong-run": "another run", "unknown": "invalid terminal", "timeout": "timed out"}[case]
+                message = {"wrong-run": "another run", "unknown": "invalid terminal", "timeout": "fixture lifetime expired"}[case]
                 self.assertIn(message, failure["error"])
                 self.assertEqual(failure["emitted"], 0)
                 process.stderr.close()

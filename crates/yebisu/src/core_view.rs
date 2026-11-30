@@ -225,6 +225,22 @@ impl Smoke {
         self.input_transition(|this| this.detach_core_inner())
     }
     fn detach_core_inner(&mut self) {
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        if let Some(qa) = crate::history_device::current() {
+            match crate::history_device::arm_reconnect(&qa.launch_id) {
+                Ok(true) => {
+                    if let Err(error) = qa.record(serde_json::json!({"kind":"qa-detach"})) {
+                        crate::history_device::invalidate_reconnect(&qa.launch_id);
+                        tracing::warn!(%error, "history detach receipt failed");
+                    }
+                }
+                Ok(false) => (),
+                Err(error) => {
+                    crate::history_device::invalidate_reconnect(&qa.launch_id);
+                    tracing::warn!(%error, "history reconnect cannot be armed");
+                }
+            }
+        }
         self.remember_connected_core();
         self.handoff.cancel();
         self.terminal.reconnect.core_session_on_return = None;

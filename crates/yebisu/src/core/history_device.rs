@@ -212,7 +212,7 @@ pub(super) fn fixture_spawns(
             "--rows".to_owned(),
             manifest.emitted_rows.to_string(),
             "--timeout".to_owned(),
-            "7200".to_owned(),
+            manifest.fixture_timeout.to_string(),
         ];
         if index == usize::from(manifest.panes) {
             argv.push("--parking".to_owned());
@@ -229,7 +229,7 @@ pub(super) fn fixture_spawns(
 
 /// Owns only terminals returned by this run's spawn calls.
 pub(super) struct FixtureLease {
-    backend: sheprd_core_client::CoreBackend,
+    pub(in crate::core) backend: sheprd_core_client::CoreBackend,
     ids: Vec<sheprd_backend::TerminalId>,
 }
 
@@ -551,6 +551,13 @@ impl GateProgress {
         Ok(progress)
     }
 
+    pub(super) fn for_reconnect(target: String, parking: String, panes: usize) -> Result<Self> {
+        let mut progress = Self::new(target, parking, panes)?;
+        progress.phase = GatePhase::Replay;
+        progress.returns_required = 1;
+        Ok(progress)
+    }
+
     pub(super) fn start_scan(&mut self) -> Result<usize> {
         let returning = match self.phase {
             GatePhase::Fill => false,
@@ -715,6 +722,7 @@ pub(super) struct GateDriver {
     unavailable_since: Option<std::time::Instant>,
     initial_recorded: bool,
     cancelled: bool,
+    reconnect: bool,
 }
 
 impl GateDriver {
@@ -725,7 +733,14 @@ impl GateDriver {
             unavailable_since: None,
             initial_recorded: false,
             cancelled: false,
+            reconnect: false,
         }
+    }
+
+    pub(super) fn reconnect(progress: GateProgress) -> Self {
+        let mut driver = Self::new(progress);
+        driver.reconnect = true;
+        driver
     }
 
     pub(super) fn started(&self) -> bool {
@@ -780,7 +795,7 @@ impl GateDriver {
                 match active.drain_census(index, updates) {
                     Ok(Some(result)) => {
                         let returning = self.progress.scan_returning()?;
-                        qa.record(serde_json::json!({"kind":"pane-census", "connection_id":connection_id,
+                        qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-pane-census" } else { "pane-census" }, "connection_id":connection_id,
                             "epoch":epoch, "terminal_id":active.census_ids()[index], "pane_index":index,
                             "return_index": if returning { self.progress.completed() + 1 } else { 0 },
                             "history_rows":result.history_rows, "columns":result.columns, "live_rows":result.live_rows,
@@ -795,7 +810,7 @@ impl GateDriver {
                                 history,
                             )?;
                         } else {
-                            qa.record(serde_json::json!({"kind":"interval-start", "connection_id":connection_id,
+                            qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-interval-start" } else { "interval-start" }, "connection_id":connection_id,
                                 "epoch":epoch, "return_index":if returning { self.progress.completed() + 1 } else { 0 }}))?;
                         }
                         changed = true;
@@ -832,7 +847,19 @@ impl GateDriver {
         });
         let blank_ready = !self.initial_recorded
             && ui_rows.is_some_and(|rows| {
-                active.census_blank(usize::from(qa.manifest.panes), qa.manifest.columns, rows)
+                if self.reconnect {
+                    active
+                        .screens
+                        .iter()
+                        .all(|screen| screen.scroll.is_some_and(|scroll| scroll.rows == rows))
+                        && active.census_ready(
+                            usize::from(qa.manifest.panes),
+                            10_000,
+                            qa.manifest.emitted_rows as usize,
+                        )
+                } else {
+                    active.census_blank(usize::from(qa.manifest.panes), qa.manifest.columns, rows)
+                }
             });
         if self.baseline.is_none() && ready_history.is_none() && !blank_ready {
             return Ok(changed);
@@ -847,7 +874,7 @@ impl GateDriver {
                 serde_json::json!({"terminal_id":id, "request_id":request_id, "payload_bytes":payload_bytes})
             }).collect::<Vec<_>>();
             qa.record(
-                serde_json::json!({"kind":"initial-replay", "connection_id":connection_id,
+                serde_json::json!({"kind":if self.reconnect { "reconnect-initial-replay" } else { "initial-replay" }, "connection_id":connection_id,
                 "epoch":epoch, "panes":panes, "wire":wire_summary(&snapshot)}),
             )?;
             self.initial_recorded = true;
@@ -872,13 +899,13 @@ impl GateDriver {
             let panes = ids.iter().zip(baseline).map(|(id, (request_id, payload_bytes))| {
                 serde_json::json!({"terminal_id":id, "request_id":request_id, "payload_bytes":payload_bytes})
             }).collect::<Vec<_>>();
-            qa.record(serde_json::json!({"kind":"interval-complete", "connection_id":connection_id,
+            qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-interval-complete" } else { "interval-complete" }, "connection_id":connection_id,
                 "epoch":epoch, "return_index":self.progress.completed(), "finished":self.progress.finished(),
                 "panes":panes, "wire":wire_summary(&snapshot)}))?;
             self.baseline = None;
             if self.progress.finished() {
                 qa.record(
-                    serde_json::json!({"kind":"run-end", "connection_id":connection_id,
+                    serde_json::json!({"kind":if self.reconnect { "reconnect-end" } else { "run-end" }, "connection_id":connection_id,
                     "epoch":epoch, "completed_returns":self.progress.completed()}),
                 )?;
                 qa.observation

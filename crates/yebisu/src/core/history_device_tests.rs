@@ -48,7 +48,7 @@ fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Resul
         .map(|terminal| terminal.address)
         .collect::<std::collections::BTreeSet<_>>();
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000,"fixture_timeout":7860}"#,
     )?;
     let (mut workspace, lease) = fixture_workspace(&backend, &manifest)?;
     assert_eq!(workspace.tabs.len(), 2);
@@ -233,7 +233,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
     host.history().enable(100_000);
     let (backend, _wire) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000,"fixture_timeout":7860}"#,
     )?;
     let (observed, events) = mpsc::sync_channel(128);
     let qa = Arc::new(crate::history_device::HistoryQa {
@@ -429,7 +429,7 @@ fn active_adapter_drains_scan_without_publishing_pages() -> crate::Result<()> {
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000,"fixture_timeout":7860}"#,
     )?;
     let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
     let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
@@ -517,7 +517,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000,"fixture_timeout":7860}"#,
     )?;
     let (observed, _events) = mpsc::sync_channel(128);
     let qa = Arc::new(crate::history_device::HistoryQa {
@@ -625,7 +625,7 @@ fn driver_scans_full_private_emulator_with_injected_transport_receipts() -> crat
         host.history().enable(100_000);
         let (backend, _) = host.recorded(false)?;
         let manifest = crate::history_device::Manifest::parse(
-            r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000}"#,
+            r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000,"fixture_timeout":7860}"#,
         )?;
         let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
         let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
@@ -683,7 +683,7 @@ fn driver_restores_pane_when_transport_changes_during_scan() -> crate::Result<()
         let host = Host::default(); host.history().enable(100_000);
         let (backend, _) = host.recorded(false)?;
         let manifest = crate::history_device::Manifest::parse(
-            r#"{"run_id":"run-2","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+            r#"{"run_id":"run-2","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000,"fixture_timeout":7860}"#,
         )?;
         let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
         let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
@@ -739,7 +739,7 @@ fn driver_records_blank_replay_before_fill_is_released() -> crate::Result<()> {
         let host = Host::default(); host.history().enable(100_000);
         let (backend, _) = host.recorded(false)?;
         let manifest = crate::history_device::Manifest::parse(
-            r#"{"run_id":"run-3","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000}"#,
+            r#"{"run_id":"run-3","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000,"fixture_timeout":7860}"#,
         )?;
         let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
         let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
@@ -789,7 +789,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
     let manifest = crate::history_device::Manifest::parse(
-        r#"{"run_id":"run-four","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+        r#"{"run_id":"run-four","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000,"fixture_timeout":7860}"#,
     )?;
     let (observed, events) = mpsc::sync_channel(128);
     let qa = Arc::new(crate::history_device::HistoryQa {

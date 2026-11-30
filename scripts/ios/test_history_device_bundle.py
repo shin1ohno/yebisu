@@ -9,6 +9,7 @@ import unittest
 
 import history_device_bundle as bundle
 import history_device_capture as capture
+import history_device_coordinator as coordinator
 
 
 def evidence():
@@ -279,6 +280,48 @@ class SyntheticProducerTests(unittest.TestCase):
                 attempt["columns"] = 120
         self.assertTrue(bundle.observed_wire_ok(interval, ids, 120))
         self.assertFalse(bundle.observed_wire_ok(interval, ids, 200))
+
+    def test_reconnect_join_requires_gate_identity_tail_and_cleanup(self):
+        raw = synthetic_transcript(); records = raw["records"]
+        spawned = next(row for row in records if row["kind"] == "fixture-spawned")
+        first = copy.deepcopy(next(row for row in records if row["kind"] == "initial-replay"))
+        group = [copy.deepcopy(row) for row in records if row["kind"] == "pane-census" and row["return_index"] == 1]
+        initial = {**first, "kind":"reconnect-initial-replay", "connection_id":2, "epoch":0}
+        interval = {**copy.deepcopy(initial), "kind":"reconnect-interval-complete", "return_index":1}
+        base = {"run_id":spawned["run_id"], "pid":spawned["pid"], "launch_id":spawned["launch_id"]}
+        events = [{**base, "kind":"qa-detach"},
+                  {**base, "kind":"reconnect-start", "host":spawned["host"], "core_id":spawned["core_id"], "connection_id":2}, initial]
+        events += [{**row, "kind":"reconnect-pane-census", "connection_id":2, "epoch":0} for row in group]
+        events += [interval, {**base, "kind":"reconnect-end", "connection_id":2, "epoch":0, "completed_returns":1}]
+        for sequence, row in enumerate(events, 201): row["sequence"] = sequence
+        gate = {"run_id":spawned["run_id"], "validator_exit":0, "crash_complete":True, "accepted":True, "last_sequence":200}
+        cleanup = {"run_id":spawned["run_id"], "complete":True}
+        def join(g=gate, e=events, c=cleanup, f=raw["fixtures"]):
+            return coordinator.reconnect_qa_join(g, spawned, e, f, c, bundle.observed_wire_ok, bundle.wire_continuous)
+        self.assertEqual(join()["result"], "complete")
+        self.assertEqual(join()["physical_result"], "pending")
+        self.assertEqual(join(g={**gate, "validator_exit":1})["result"], "not run")
+        expired = copy.deepcopy(raw["fixtures"]); expired[0].update(phase="failed", error="fixture lifetime expired")
+        with self.assertRaisesRegex(ValueError, "post-gate fixture failed"):
+            join(f=expired)
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "run-status.json").write_text(json.dumps({"phase":"returning"}))
+            result = coordinator.record_reconnect_qa(run, gate, spawned, events, expired, cleanup,
+                                                      bundle.observed_wire_ok, bundle.wire_continuous, capture.atomic_json)
+            self.assertEqual(result["result"], "incomplete")
+            status = json.loads((run / "run-status.json").read_text())
+            self.assertEqual(status["phase"], "incomplete")
+            self.assertIn("fixture lifetime expired", status["failure"])
+        for mutation in ("connection", "core", "marker", "wire", "cleanup", "process"):
+            bad = copy.deepcopy(events); clean = dict(cleanup)
+            if mutation == "connection": bad[1]["connection_id"] = spawned["connection_id"]
+            elif mutation == "core": bad[1]["core_id"] = "wrong"
+            elif mutation == "marker": bad[3]["oldest_seen"] = "wrong"
+            elif mutation == "wire": bad[-2]["wire"]["incomplete"] = True
+            elif mutation == "cleanup": clean["complete"] = False
+            else: bad[-1]["pid"] = 999
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError): join(e=bad, c=clean)
 
     def test_status_counts_only_complete_four_pane_intervals(self):
         records = synthetic_transcript()["records"]

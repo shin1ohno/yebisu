@@ -25,13 +25,13 @@ class HostFixtureCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root)
             manifest = {"run_id":"run-1", "host":"host", "core_session":"own", "fixture_script":"/owned/fixture.py",
-                        "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+                        "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000, "fixture_timeout":7860}
             namespace = {"host_run_dir":"/owned", "host_runtime_dir":"/owned/runtime", "host_state_dir":"/owned/state",
                          "host_socket":"/owned/runtime/herdr-core/own.sock", "core_session":"own",
                          "expected_host_core":{"core_id":"a" * 32}}
             allocation = {"host_exec_prefix":[]}; name = "history-run-1-0"
             command = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", "/owned/fixture-run-1-0.json",
-                       "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+                       "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7860"]
             calls, live, removed = [], [True], [False]
             class FakeCapture:
                 CaptureError = capture.CaptureError
