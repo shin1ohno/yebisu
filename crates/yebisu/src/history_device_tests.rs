@@ -47,6 +47,33 @@ fn dedicated_writer_persists_the_received_record() -> Result<(), Box<dyn std::er
 }
 
 #[test]
+fn history_writer_does_not_replace_a_prior_run() -> Result<(), Box<dyn std::error::Error>> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let directory = std::env::temp_dir().join(format!(
+        "history-existing-{}-{}",
+        std::process::id(),
+        stamp.as_nanos()
+    ));
+    std::fs::create_dir(&directory)?;
+    let path = directory.join("history-run.jsonl");
+    std::fs::write(&path, "previous run\n")?;
+    let observation = crate::observation::Observation::history_at(path.clone());
+    let queued = observation.try_record(json!({"kind": "run-start"}));
+    if queued {
+        assert!(
+            observation
+                .flush(std::time::Duration::from_millis(200))
+                .is_err()
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&path)?, "previous run\n");
+    drop(observation);
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(directory)?;
+    Ok(())
+}
+
+#[test]
 fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
     let good = manifest();
     let parsed = Manifest::parse(&good.to_string());
