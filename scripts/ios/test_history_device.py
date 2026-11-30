@@ -86,6 +86,24 @@ class CoordinatorTests(unittest.TestCase):
             self.assertIn("device install exited 1", failed["failure"])
             self.assertEqual(failed["owner_action"], "rerun the install step")
 
+    def test_status_names_uncalibrated_samples_and_synthetic_files_do_not_enable_gate(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = history_device.new_run(Path(root), "sample-run")
+            rows = history_device.status(run)["calibration_samples"]
+            self.assertEqual({row["sample"] for row in rows}, {
+                "Activity Monitor memory export", "device process listing",
+                "systemCrashLogs inventory", "device crash report",
+            })
+            self.assertTrue(all(row["state"] == "missing" for row in rows))
+            for row in rows:
+                (run / row["file"]).write_text("synthetic fixture, not device evidence")
+            rows = history_device.status(run)["calibration_samples"]
+            self.assertTrue(all(row["state"] == "file present, parser uncalibrated" for row in rows))
+            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-dir", str(run)],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((run / "bundle.json").exists())
+
     def test_missing_status_is_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as root:
             result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "status",

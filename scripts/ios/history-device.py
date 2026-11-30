@@ -27,6 +27,24 @@ def atomic_json(path, data):
             os.unlink(name)
 
 
+CALIBRATION_SAMPLES = {
+    "Activity Monitor memory export": "calibration-memory.xml",
+    "device process listing": "processes-before.json",
+    "systemCrashLogs inventory": "crashes-before.json",
+    "device crash report": "calibration-report.ips",
+}
+
+
+def calibration_status(run):
+    """Only name retained samples here; no file alone calibrates a parser."""
+    result = []
+    for label, name in CALIBRATION_SAMPLES.items():
+        path = run / name
+        state = "file present, parser uncalibrated" if path.is_file() and path.stat().st_size > 0 else "missing"
+        result.append({"sample": label, "file": name, "state": state})
+    return result
+
+
 def status(run):
     path = run / "run-status.json"
     if not path.is_file():
@@ -36,6 +54,7 @@ def status(run):
     for key in ("phase", "updated_at", "pane_counts", "returns", "owner_action", "failure"):
         if key not in data:
             raise ValueError(f"run status lacks {key}")
+    data["calibration_samples"] = calibration_status(run)
     install_status = run / "install-status.json"
     if install_status.is_file():
         with install_status.open(encoding="utf-8") as stream:
