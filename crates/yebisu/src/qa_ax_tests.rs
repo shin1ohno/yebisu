@@ -59,6 +59,8 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
         [
             "screen",
             "sheet",
+            "host_settings_entry",
+            "host_entry_late_callback",
             "menu",
             "taps",
             "settings_page",
