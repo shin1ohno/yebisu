@@ -747,3 +747,8 @@ or more after the key, so the test waits on it rather than sleeping. The keys
 are XCUITest hardware keys: Shift puts the Simulator in the hardware keyboard
 state and Control-Space switches the input source. The result does not prove real IME or hardware keyboard
 behaviour; the owner's iPad checks D1-D7 (PR) do.
+
+
+### P15 host file entry
+
+`just guarded python3 scripts/ios/p15-entry-check.py --own-root <owned-root> --expected-head <full-sha> --simulator <leased-udid>` builds with `test-support`, verifies installed provenance and runs the entry-specific XCTest against two synthetic `.invalid` saved targets and in-process peers. The fixture writes only under `p15-entry-qa`; it has no retained SSH authority. Collection of the actual sidecar and FIFO follows app termination even after XCTest failure. Run builds, tests and Simulator operations through the assigned Mac slot. This native result is not device IME, physical key, real-host or in-flight invalidation proof; see `p15-host-file-entry.md`.

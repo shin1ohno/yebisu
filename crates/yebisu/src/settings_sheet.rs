@@ -51,7 +51,7 @@ impl Smoke {
         self.key_ticket = None;
         self.read_key_on_page_open(cx);
         if self.settings_page == crate::settings_pages::Page::Appearance {
-            self.begin_host_settings_read(cx);
+            self.open_host_entry(cx);
         }
         if self.settings_fonts.is_empty() && !self.settings_fonts_loading {
             self.settings_fonts_loading = true;
@@ -132,7 +132,7 @@ impl Smoke {
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
         }
-        self.end_host_settings_read();
+        self.retire_host_entry(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
         // Recompute from current live state. No opening-time destination is retained.

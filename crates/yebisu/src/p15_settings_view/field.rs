@@ -1,5 +1,6 @@
 //! A local, single-line path input with retired callbacks fenced at the field.
 use crate::{
+    app::Smoke,
     input::Input,
     shell::style::{color, metric, radius, text},
 };
@@ -12,35 +13,105 @@ pub(super) enum FieldEvent {
     Invalid,
 }
 
-pub(super) struct PathField {
+pub(crate) struct PathField {
     input: Input,
+    owner: Option<WeakEntity<Smoke>>,
     focus: FocusHandle,
     enabled: bool,
+    #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+    window: Option<AnyWindowHandle>,
     layout: Option<(ShapedLine, Bounds<Pixels>)>,
 }
 impl EventEmitter<FieldEvent> for PathField {}
 
 impl PathField {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(owner: Option<WeakEntity<Smoke>>, cx: &mut Context<Self>) -> Self {
         Self {
             input: Input::default(),
+            owner,
             focus: cx.focus_handle(),
             enabled: true,
+            #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+            window: None,
             layout: None,
         }
     }
-    pub fn set_text(&mut self, value: String, cx: &mut Context<Self>) {
+    fn live(&self, cx: &App) -> bool {
+        self.enabled
+            && match &self.owner {
+                Some(owner) => owner
+                    .upgrade()
+                    .is_some_and(|owner| owner.read(cx).host_entry_current()),
+                None => cfg!(test),
+            }
+    }
+    pub(super) fn set_text(&mut self, value: String, cx: &mut Context<Self>) {
         self.input.set_text(value);
         self.layout = None;
         cx.notify();
     }
-    pub fn retire(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn retire(&mut self, cx: &mut Context<Self>) {
         self.enabled = false;
         self.input.marked = None;
         self.layout = None;
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        self.schedule_retired_probe(cx);
         cx.notify();
     }
-    pub fn marked(&self) -> bool {
+    #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+    fn schedule_retired_probe(&self, cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SCHEDULED: AtomicBool = AtomicBool::new(false);
+        if !super::entry_fixture_enabled()
+            || std::env::var_os("YEBISU_P15_ENTRY_LATE_QA").is_none()
+            || SCHEDULED.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let Some(window) = self.window else {
+            super::qa::record_late(3);
+            return;
+        };
+        let entity = cx.entity();
+        cx.defer(move |cx| {
+            let result = window.update(cx, |_, window, cx| {
+                entity.update(cx, |field, cx| {
+                    let after_close = field
+                        .owner
+                        .as_ref()
+                        .and_then(WeakEntity::upgrade)
+                        .is_some_and(|owner| !owner.read(cx).settings_modal);
+                    if !after_close {
+                        super::qa::record_late(3);
+                        return;
+                    }
+                    let before = field.input.text.clone();
+                    field.replace_and_mark_text_in_range(
+                        None,
+                        "P15ENTRY-stale-mark",
+                        Some(0..1),
+                        window,
+                        cx,
+                    );
+                    field.replace_text_in_range(None, "P15ENTRY-stale-commit", window, cx);
+                    let accepted = field.input.text != before || field.input.marked.is_some();
+                    super::qa::record_late(if accepted { 2 } else { 1 });
+                    cx.notify();
+                });
+            });
+            if result.is_err() {
+                super::qa::record_late(3);
+            }
+            crate::qa_ax::request_frame();
+        });
+    }
+    pub(super) fn text(&self) -> &str {
+        &self.input.text
+    }
+    pub(super) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+    pub(super) fn marked(&self) -> bool {
         self.input.marked.is_some()
     }
     fn edit(
@@ -198,7 +269,13 @@ impl PathField {
 }
 
 impl Render for PathField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        {
+            self.window = Some(window.window_handle());
+        }
+        #[cfg(not(all(target_os = "ios", target_abi = "sim", feature = "test-support")))]
+        let _ = window;
         let entity = cx.entity();
         div()
             .id("host-settings-path")
@@ -211,9 +288,13 @@ impl Render for PathField {
             .border_color(rgb(color::RAISED))
             .bg(rgb(color::BACKGROUND))
             .overflow_hidden()
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::SETTINGS_HOST_FILE_PATH,
+                "Settings file path",
+            ))
             .on_key_down(cx.listener(Self::key))
             .on_click(cx.listener(|this, _, window, cx| {
-                if this.enabled {
+                if this.live(cx) {
                     this.focus.focus(window, cx);
                     window.request_virtual_keyboard();
                 }
@@ -233,17 +314,17 @@ impl Render for PathField {
 }
 
 impl EntityInputHandler for PathField {
-    fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
-        self.enabled && self.focus.is_focused(window)
+    fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.live(cx) && self.focus.is_focused(window)
     }
     fn text_for_range(
         &mut self,
         range: Range<usize>,
         actual: &mut Option<Range<usize>>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<String> {
-        if !self.enabled {
+        if !self.live(cx) {
             *actual = None;
             return None;
         }
@@ -259,9 +340,9 @@ impl EntityInputHandler for PathField {
         &mut self,
         _: bool,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        if !self.enabled {
+        if !self.live(cx) {
             return None;
         }
         Some(UTF16Selection {
@@ -269,17 +350,21 @@ impl EntityInputHandler for PathField {
             reversed: false,
         })
     }
-    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        if !self.enabled {
+    fn text_length_utf16(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        if !self.live(cx) {
             return None;
         }
         Some(self.input.text.encode_utf16().count())
     }
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.input.marked.clone()
+    fn marked_text_range(&self, _: &mut Window, cx: &mut Context<Self>) -> Option<Range<usize>> {
+        if self.live(cx) {
+            self.input.marked.clone()
+        } else {
+            None
+        }
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.enabled {
+        if self.live(cx) {
             self.input.marked = None;
             cx.emit(FieldEvent::Changed(self.input.text.clone(), false));
             cx.notify();
@@ -309,9 +394,9 @@ impl EntityInputHandler for PathField {
         range: Range<usize>,
         _: Bounds<Pixels>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        if !self.enabled {
+        if !self.live(cx) {
             return None;
         }
         let (line, bounds) = self.layout.as_ref()?;
@@ -326,9 +411,9 @@ impl EntityInputHandler for PathField {
         &mut self,
         point: Point<Pixels>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<usize> {
-        if !self.enabled {
+        if !self.live(cx) {
             return None;
         }
         let (line, bounds) = self.layout.as_ref()?;

@@ -119,7 +119,10 @@ fn oversized_serialization_does_not_create_a_pending_file() -> Result<()> {
     let path = format!("/{}", "a".repeat(4095));
     for index in 0..16 {
         let write = save_fixture(&store, &format!("a{index}@h:22"), &file(&path, true));
-        if write.is_err() {
+        if let Err(error) = write {
+            assert!(
+                matches!(error, Error::Storage(ref source) if source.kind() == std::io::ErrorKind::InvalidData)
+            );
             assert!(
                 !store
                     .root

@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("entry fixture rejected a target outside its mock peer set")]
+    SettingsFileFixtureTarget,
     #[error("settings file worker unavailable")]
     SettingsFileWorker,
     #[error("settings file mutation guard unavailable")]

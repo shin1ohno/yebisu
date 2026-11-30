@@ -34,15 +34,15 @@ enum Flight {
     RevokeSave(Identity),
 }
 
-pub(super) struct Coordinator {
+pub(crate) struct Coordinator {
     worker: Option<Worker>,
     flight: Option<Flight>,
     pending_revoke: Option<Identity>,
     denied: BTreeSet<Key>,
     deny_all: bool,
     next_epoch: u64,
-    pub draft: Option<Draft>,
-    pub ready_read: Option<Identity>,
+    pub(super) draft: Option<Draft>,
+    pub(super) ready_read: Option<Identity>,
 }
 
 impl Default for Coordinator {
@@ -75,7 +75,7 @@ impl Coordinator {
         self.next_epoch = current.checked_add(1).ok_or(Error::SettingsFileGuard)?;
         Ok(current)
     }
-    pub fn open(&mut self, root: PathBuf, target: String) -> Result<()> {
+    pub(super) fn open(&mut self, root: PathBuf, target: String) -> Result<()> {
         self.retire();
         let identity = Identity {
             root,
@@ -102,11 +102,11 @@ impl Coordinator {
         self.flight = Some(Flight::Load(identity));
         Ok(())
     }
-    pub fn retire(&mut self) {
+    pub(super) fn retire(&mut self) {
         self.ready_read = None;
         self.draft = None;
     }
-    pub fn edit_path(&mut self, path: String) -> Result<()> {
+    pub(super) fn edit_path(&mut self, path: String) -> Result<()> {
         if path.len() > 4096 {
             return Err(Error::SettingsFilePath);
         }
@@ -124,7 +124,7 @@ impl Coordinator {
         self.ready_read = None;
         Ok(())
     }
-    pub fn approve(&mut self, approved: bool) -> Result<()> {
+    pub(super) fn approve(&mut self, approved: bool) -> Result<()> {
         let draft = self.draft.as_mut().ok_or(Error::SettingsFileStale)?;
         let key = Self::key(&draft.identity);
         if approved && (self.deny_all || self.denied.contains(&key)) {
@@ -156,7 +156,7 @@ impl Coordinator {
         self.pending_revoke = Some(draft.identity.clone());
         self.kick()
     }
-    pub fn save(&mut self, read: bool) -> Result<()> {
+    pub(super) fn save(&mut self, read: bool) -> Result<()> {
         if self.flight.is_some() || self.pending_revoke.is_some() {
             return Err(Error::SettingsFileWorker);
         }
@@ -200,11 +200,20 @@ impl Coordinator {
         }
         Ok(())
     }
-    pub fn poll(&mut self) -> Result<()> {
+    pub(super) fn poll(&mut self) -> Result<()> {
         let Some(worker) = self.worker.as_ref() else {
             return self.kick();
         };
-        let Some(reply) = worker.poll()? else {
+        let polled = worker.poll();
+        let Some(reply) = (match polled {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.flight = None;
+                self.worker = None;
+                self.note_failure();
+                return Err(error);
+            }
+        }) else {
             return Ok(());
         };
         let Some(flight) = self.flight.take() else {
@@ -275,6 +284,12 @@ impl Coordinator {
                                     self.ready_read = Some(identity);
                                 }
                             } else if self.denied.contains(&key) {
+                                if draft.identity.edit_revision == identity.edit_revision
+                                    && !draft.dirty
+                                    && let Some(file) = saved
+                                {
+                                    draft.path = file.path;
+                                }
                                 draft.approved = false;
                                 draft.state = if self.pending_revoke.is_some() {
                                     IoState::Saving
@@ -308,10 +323,72 @@ impl Coordinator {
                 draft.saved = file;
             }
             draft.approved = false;
-            draft.state = IoState::Saved;
+            draft.dirty = draft
+                .saved
+                .as_ref()
+                .map_or(!draft.path.is_empty(), |file| file.path != draft.path);
+            draft.state = if draft.dirty {
+                IoState::Unsaved
+            } else {
+                IoState::Saved
+            };
         }
     }
-    pub fn retry_revoke(&mut self) -> Result<()> {
+    pub(super) fn is_current_approved(&self, identity: &Identity) -> bool {
+        let Some(draft) = self.draft.as_ref() else {
+            return false;
+        };
+        let key = Self::key(identity);
+        draft.identity == *identity
+            && !self.deny_all
+            && !self.denied.contains(&key)
+            && !draft.dirty
+            && draft.state == IoState::Saved
+            && draft.approved
+            && draft
+                .saved
+                .as_ref()
+                .is_some_and(|file| file.reader_approved && file.path == draft.path)
+            && draft.token.as_ref().is_some_and(|token| {
+                crate::hosts::settings_file_guard::current_epoch() == Some(token.epoch)
+            })
+    }
+
+    pub(super) fn read_again(&mut self) -> Result<()> {
+        let identity = self
+            .draft
+            .as_ref()
+            .ok_or(Error::SettingsFileStale)?
+            .identity
+            .clone();
+        if self.flight.is_some()
+            || self.pending_revoke.is_some()
+            || !self.is_current_approved(&identity)
+        {
+            return Err(Error::SettingsFileStale);
+        }
+        self.ready_read = Some(identity);
+        Ok(())
+    }
+
+    pub(super) fn note_failure(&mut self) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.state = IoState::NotSaved;
+        }
+        self.ready_read = None;
+    }
+    pub(super) fn reconcile_saved_hosts(&mut self, root: &std::path::Path, hosts: &[String]) {
+        self.denied
+            .retain(|(entry_root, target)| entry_root != root || hosts.contains(target));
+    }
+    pub(super) fn is_denied(&self) -> bool {
+        self.deny_all
+            || self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| self.denied.contains(&Self::key(&draft.identity)))
+    }
+    pub(super) fn retry_revoke(&mut self) -> Result<()> {
         let draft = self.draft.as_mut().ok_or(Error::SettingsFileStale)?;
         if !self.denied.contains(&Self::key(&draft.identity)) || self.pending_revoke.is_some() {
             return Err(Error::SettingsFileStale);

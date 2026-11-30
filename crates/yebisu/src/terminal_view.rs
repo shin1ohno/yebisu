@@ -174,7 +174,18 @@ impl Smoke {
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_TERMINAL_QA").is_some() {
                 return if std::env::var_os("YEBISU_BOARD_QA").is_some() {
-                    crate::mock_peer::connect_board()
+                    #[cfg(feature = "test-support")]
+                    {
+                        crate::p15_settings_view::entry_fixture_connect(
+                            crate::p15_settings_view::entry_fixture_enabled(),
+                            &target,
+                            crate::mock_peer::connect_board,
+                        )
+                    }
+                    #[cfg(not(feature = "test-support"))]
+                    {
+                        crate::mock_peer::connect_board()
+                    }
                 } else {
                     crate::mock_peer::connect()
                 };

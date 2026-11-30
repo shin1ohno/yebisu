@@ -75,6 +75,13 @@ fn execute(request: Request) -> Reply {
     };
     let result = (|| {
         if let Some((token, file)) = operation {
+            #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+            if super::entry_fixture_enabled()
+                && !file.reader_approved
+                && std::env::var_os("YEBISU_P15_ENTRY_FAIL_OFF").is_some()
+            {
+                return Err(Error::SettingsFileWorker);
+            }
             if token.root != identity.root || token.target != identity.target {
                 return Err(Error::SettingsFileStale);
             }
@@ -85,6 +92,12 @@ fn execute(request: Request) -> Reply {
             }
             Ok((read_token, read_file))
         } else {
+            #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+            if super::entry_fixture_enabled()
+                && std::env::var_os("YEBISU_P15_ENTRY_DELAY_LOAD").is_some()
+            {
+                thread::sleep(std::time::Duration::from_secs(10));
+            }
             store.load_settings_file(&identity.target)
         }
     })();

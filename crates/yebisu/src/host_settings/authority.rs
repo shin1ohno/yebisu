@@ -264,20 +264,11 @@ impl Owner {
         inner.trip();
     }
 
-    pub(crate) fn view_epoch(&self) -> u64 {
-        self.lock().view_epoch
-    }
-
     #[cfg(test)]
     pub(super) fn set_revisions_for_test(&self, credential: u64, trust: u64) {
         let mut inner = self.lock();
         inner.credential = credential;
         inner.trust = trust;
-    }
-
-    /// The selection the page is showing, if any.
-    pub(crate) fn selected(&self) -> Option<Selection> {
-        self.lock().selection.clone()
     }
 
     /// Read-only identity projection; never returns credentials or arms a read.
@@ -302,6 +293,17 @@ impl Owner {
             trust_revision: inner.trust,
             bound_generation,
         })
+    }
+
+    pub(crate) fn can_preview_read(&self, host: &str, generation: u64) -> bool {
+        let inner = self.lock();
+        !inner.exhausted
+            && inner.bound.as_ref().is_some_and(|bound| {
+                bound.host == host
+                    && bound.generation == generation
+                    && bound.credential_revision == inner.credential
+                    && bound.trust_revision == inner.trust
+            })
     }
 
     /// One coherent snapshot of everything a read depends on, or the fixed
@@ -380,4 +382,9 @@ mod tests;
 pub(crate) fn owner() -> &'static Owner {
     static OWNER: std::sync::OnceLock<Owner> = std::sync::OnceLock::new();
     OWNER.get_or_init(Owner::default)
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn fixture_command(path: &str) -> Result<String, Error> {
+    super::command::command(&ConfigPath::new(path)?)
 }

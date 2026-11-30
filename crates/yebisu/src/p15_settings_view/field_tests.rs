@@ -3,7 +3,7 @@ use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration};
 
 #[gpui::test]
 fn utf16_marked_text_and_retired_commit_are_local(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(cx));
+    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
     cx.update(|window, cx| {
         field.update(cx, |field, cx| {
             field.focus.focus(window, cx);
@@ -24,7 +24,7 @@ fn utf16_marked_text_and_retired_commit_are_local(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn oversized_replacement_is_refused_before_mutating_the_field(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(cx));
+    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
     cx.update(|window, cx| {
         field.update(cx, |field, cx| {
             field.focus.focus(window, cx);
@@ -35,4 +35,108 @@ fn oversized_replacement_is_refused_before_mutating_the_field(cx: &mut TestAppCo
             assert_eq!(config, TextInputConfiguration::default());
         });
     });
+}
+
+#[gpui::test]
+fn closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input(
+    cx: &mut TestAppContext,
+) {
+    use crate::{app::Smoke, hosts::Store, mock_peer, settings_pages::Page};
+    use gpui::{px, size};
+    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+    let root = std::env::temp_dir().join(format!("p15-field-retire-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let store = Store { root: root.clone() };
+    assert!(store.save_with_name("qa@localhost:2222", None).is_ok());
+    if let Ok(mut selected) = crate::p15_settings_view::TEST_ROOT.lock() {
+        *selected = Some(root.clone());
+    } else {
+        panic!("root lock");
+    }
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let (client, wire) = match mock_peer::connect_recorded(1) {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    };
+    view.update(cx, |this, _| {
+        this.select_host("qa@localhost:2222");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+        this.settings_page = Page::Appearance;
+    });
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
+        }) {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    cx.update(|window, cx| view.update(cx, |this, cx| this.begin_settings_modal(window, cx)));
+    cx.run_until_parked();
+    let Some(path) = cx.debug_bounds("host-settings-path") else {
+        panic!("path")
+    };
+    cx.simulate_click(path.center(), Default::default());
+    cx.run_until_parked();
+    let field = view.update(cx, |this, _| this.host_entry_field.clone());
+    let Some(field) = field else {
+        panic!("field entity")
+    };
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "変😀中", Some(1..3), window, cx);
+            assert!(field.marked());
+        })
+    });
+    cx.update(|window, cx| view.update(cx, |this, cx| this.end_settings_modal(window, cx)));
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(None, "late-native-commit", window, cx);
+            assert!(!field.accepts_text_input(window, cx));
+        })
+    });
+    cx.run_until_parked();
+    let Some(terminal) = cx.debug_bounds("terminal-input") else {
+        panic!("terminal")
+    };
+    cx.simulate_click(terminal.center(), Default::default());
+    cx.run_until_parked();
+    cx.simulate_input("fresh-only");
+    view.update(cx, |this, _| {
+        this.terminal.size = None;
+        this.refresh_terminal_input();
+        this.flush_terminal();
+    });
+    cx.run_until_parked();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut inputs = Vec::new();
+    while let Ok(message) = wire.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+            inputs.extend(events);
+        }
+    }
+    let text: String = inputs
+        .into_iter()
+        .filter_map(|event| match event {
+            ClientPaneInputEvent::TextCommit(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "fresh-only");
+    if let Ok(mut selected) = crate::p15_settings_view::TEST_ROOT.lock() {
+        *selected = None;
+    }
+    let _ = fs::remove_dir_all(root);
 }
