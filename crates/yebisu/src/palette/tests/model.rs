@@ -89,13 +89,14 @@ fn browse_groups_and_missing_tabs() {
             assert!(grouped.iter().any(|(_, row)| matches!(row, BrowseRow::Command(index) if rows[*index].info.command == Command::TabNumber(number))), "present but disconnected tab {number} was folded");
         }
         for number in (count + 1)..=9 {
-            let label = &rows
+            let Some(row) = rows
                 .iter()
                 .find(|row| row.info.command == Command::TabNumber(number as u8))
-                .unwrap_or_else(|| panic!("tab missing"))
-                .label;
+            else {
+                panic!("tab missing")
+            };
             assert!(
-                rank_matches(&rows, label)
+                rank_matches(&rows, &row.label)
                     .iter()
                     .any(|index| rows[*index].info.command == Command::TabNumber(number as u8)),
                 "search lost tab {number}"
