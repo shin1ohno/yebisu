@@ -637,3 +637,46 @@ class OwnerGateProgressTests(unittest.TestCase):
         after = coordinator.gate_owner_status(before, bundle.observed_gate_progress(rows[:spawned]), ready, "now")
         self.assertIn("connect", before["owner_action"])
         self.assertEqual(after["owner_action"], "wait for the fill")
+
+
+class PrimaryCollectionLoopTests(unittest.TestCase):
+    def test_bounded_loop_retains_end_or_incomplete_status_without_acceptance(self):
+        transcript = synthetic_transcript(); records = transcript["records"]
+        ends = [row["sequence"] for row in records if row.get("kind") == "interval-complete"]
+        for case in ("complete", "nineteen", "early-end", "process-exit", "copy-failed", "interrupted"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root); clock = [0]; calls = []
+                state_path = run / "run-status.json"
+                state_path.write_text(json.dumps({"returns":0, "phase":"returning", "failure":None}))
+                def atomic(path, data): Path(path).write_text(json.dumps(data))
+                def process(index):
+                    return {"calibrated":True,"pid":42,"running":not (case == "process-exit" and index == 3)}
+                def snapshot(index):
+                    calls.append(index)
+                    if case == "interrupted" and index == 3: raise KeyboardInterrupt()
+                    if case == "copy-failed" and index == 3: return {"complete":False,"index":index}
+                    take = min(index, 20 if case == "nineteen" else 21)
+                    end = ends[take - 1]
+                    if case == "complete" and index >= 21: end = len(records)
+                    path = run / "snapshots" / f"{index:06d}"; path.mkdir(parents=True)
+                    rows = copy.deepcopy(records[:end])
+                    if case == "early-end" and index == 20:
+                        rows.append({**records[-1], "sequence":end + 1, "completed_returns":19})
+                    (path / "history.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+                    state_path.write_text(json.dumps({"returns":take - 1,"phase":"returning","failure":None}))
+                    return {"complete":True,"index":index,"last_sequence":len(rows)}
+                def sleep(seconds): clock[0] += seconds
+                arguments = (run,"synthetic-run",42,25,snapshot,process,capture,atomic)
+                if case == "complete":
+                    result = coordinator.drive_primary_snapshots(*arguments, monotonic=lambda:clock[0], sleep=sleep)
+                    self.assertTrue(result["complete"])
+                    self.assertFalse(result["physical_accepted"])
+                    self.assertEqual(json.loads(state_path.read_text())["phase"], "collecting")
+                else:
+                    expected_error = KeyboardInterrupt if case == "interrupted" else ValueError
+                    with self.assertRaises(expected_error):
+                        coordinator.drive_primary_snapshots(*arguments, monotonic=lambda:clock[0], sleep=sleep)
+                    state = json.loads(state_path.read_text())
+                    self.assertEqual(state["phase"], "incomplete")
+                    self.assertTrue(state["failure"])
+                self.assertEqual(calls, list(range(1, len(calls) + 1)))

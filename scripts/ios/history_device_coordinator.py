@@ -500,3 +500,59 @@ def probe_gate_recorder(run, destination, allocation, readiness, capture):
             or detail["created_ms"] * 1_000_000 != readiness.get("recorder_created_ns")):
         raise ValueError("owned recorder is not live with the registered identity")
     return dict(readiness, recorder_live=True)
+
+
+def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_check, capture, atomic_json,
+                            *, monotonic, sleep):
+    """Collect until the flushed primary end, without declaring device acceptance."""
+    from datetime import datetime, timezone
+    import json
+    run = Path(run_dir).resolve(strict=True)
+    if (not isinstance(run_id, str) or not run_id or type(pid) is not int or pid <= 0
+            or type(time_limit) is not int or not 1 <= time_limit <= 7200):
+        raise ValueError("invalid primary snapshot allocation")
+    status_path = run / "run-status.json"
+    deadline, index = monotonic() + time_limit, 1
+    try:
+        while monotonic() < deadline and index <= 999999:
+            observed = process_check(index)
+            if (not isinstance(observed, dict) or observed.get("calibrated") is not True
+                    or type(observed.get("pid")) is not int or observed["pid"] != pid or observed.get("running") is not True):
+                raise ValueError("owned app process is not verified live")
+            if monotonic() >= deadline:
+                raise ValueError("process probe exceeded the recording window")
+            outcome = snapshot(index)
+            if monotonic() >= deadline:
+                raise ValueError("snapshot exceeded the recording window")
+            if (not isinstance(outcome, dict) or outcome.get("complete") is not True
+                    or type(outcome.get("index")) is not int or outcome["index"] != index):
+                raise ValueError("snapshot did not complete")
+            path = run / "snapshots" / f"{index:06d}" / "history.jsonl"
+            records = capture.parse_receipt_prefix(path, run_id, pid)
+            if outcome.get("last_sequence") != records[-1]["sequence"]:
+                raise ValueError("snapshot sequence differs from copied receipt")
+            state = json.loads(status_path.read_text(encoding="utf-8"))
+            ended = [row for row in records if row.get("kind") == "run-end"]
+            if ended:
+                if (len(ended) != 1 or records[-1] != ended[0] or ended[0].get("completed_returns") != 20
+                        or state.get("returns") != 20):
+                    raise ValueError("primary end lacks 20 observed returns")
+                state.update(phase="collecting", owner_action="wait for trace and crash evidence inspection",
+                             updated_at=datetime.now(timezone.utc).isoformat(), failure=None)
+                atomic_json(status_path, state)
+                return {"complete":True, "physical_accepted":False, "last_sequence":records[-1]["sequence"]}
+            index += 1
+            sleep(min(1, max(0, deadline - monotonic())))
+        raise ValueError("primary snapshots exceeded the bounded recording window")
+    except BaseException as error:
+        try:
+            state = json.loads(status_path.read_text(encoding="utf-8"))
+            state.update(phase="incomplete", failure=str(error) or type(error).__name__,
+                         owner_action="wait for the controller to inspect the retained evidence",
+                         updated_at=datetime.now(timezone.utc).isoformat())
+            atomic_json(status_path, state)
+        except (OSError, ValueError, TypeError):
+            pass
+        if not isinstance(error, Exception):
+            raise
+        raise ValueError(f"primary snapshot collection incomplete: {error}") from error
