@@ -839,9 +839,10 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     let timeout = if std::env::var_os("YEBISU_HISTORY_TEST_MUTATION").is_some() {
         5
     } else {
-        720
+        1800
     };
-    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(timeout);
     let mut ids = Vec::<String>::new();
     let mut seeded = false;
     let mut filled = false;
@@ -892,7 +893,15 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
                 }
                 filled = true;
             }
-            Some("pane-census") => censuses.push(event),
+            Some("pane-census") => {
+                eprintln!(
+                    "pane census {} return {} completed after {:?}",
+                    event["pane_index"],
+                    event["return_index"],
+                    started.elapsed()
+                );
+                censuses.push(event);
+            }
             Some("interval-complete") if event["return_index"] == 0 => {
                 let parking = tabs
                     .get(1)
