@@ -105,6 +105,15 @@ def status(run):
             if not isinstance(outcome, dict) or outcome.get("state") in ("failed", "incomplete"):
                 data.update(phase="incomplete", failure=outcome.get("error") if isinstance(outcome, dict) else "invalid QA confirmation",
                             owner_action="wait for the controller to inspect the physical QA response")
+    for action in ("japanese", "hardware", "editor-start", "editor-stop"):
+        control = run / f"qa-control-{action}-status.json"
+        if control.is_file():
+            with control.open(encoding="utf-8") as stream: outcome = json.load(stream)
+            if not isinstance(outcome, dict) or outcome.get("error"):
+                data.update(phase="incomplete", failure=outcome.get("error") if isinstance(outcome, dict) else "invalid QA control",
+                            owner_action="wait for the controller to inspect fixture control")
+            elif outcome.get("complete") is not True and datetime.now(timezone.utc).timestamp() - control.stat().st_mtime > 120:
+                data.update(stale=True, stale_detail="QA fixture control is stale; inspect owned fixture")
     gate_status = run / "primary-gate-status.json"
     if gate_status.is_file():
         with gate_status.open(encoding="utf-8") as stream: data["primary_gate"] = json.load(stream)
@@ -157,7 +166,7 @@ def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, sig
         raise ValueError("primary gate identity is invalid")
     candidate, snapshot = Path(candidate_path), Path(snapshot_path)
     evidence_source = inspection.get("source") if isinstance(inspection, dict) else None
-    result = {"run_id":run_id, "candidate":str(candidate), "evidence_source":evidence_source,
+    result = {"run_id":run_id, "pid":pid, "candidate":str(candidate), "evidence_source":evidence_source,
               "validator_exit":None, "crash_complete":False, "accepted":False,
               "last_sequence":None, "failure":None, "source":"unverified"}
     atomic_json(status_path, result)
@@ -348,7 +357,7 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
 
 
 def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnect, primary_end,
-                          launch, device, cases, allocation, coordinator, validate_allocation):
+                          launch, device, cases, allocation, coordinator, validate_allocation, *, input_state=None, editor_state=None):
     """Select the next action without counting synthetic or out-of-order QA as physical."""
     if (not isinstance(run_id, str) or not isinstance(gate, dict) or gate.get("run_id") != run_id
             or not isinstance(cases, list)):
@@ -364,14 +373,21 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
     same_run(scroll)
     if scroll.get("physical_result") == "fail": raise ValueError("physical scroll confirmation failed")
     if scroll.get("physical_result") != "pass": return pending("confirm touch scrolling and Jump to bottom")
-    if inputs is None: return pending("perform one Japanese composition and one hardware-keyboard input; judge cursor and candidate bounds")
+    if inputs is None:
+        if input_state is None: return pending("wait while the helper arms the physical input capture")
+        if not isinstance(input_state, dict): raise ValueError("physical input state is invalid")
+        return {"phase":"physical-qa", **next_input_action(run_id, input_state.get("fixture"), input_state.get("controls"))}
     same_run(inputs)
     results = inputs.get("physical_results")
     if not isinstance(results, dict): raise ValueError("physical input confirmations are missing")
     keys = ("japanese", "hardware_keyboard", "candidate_cursor")
     if any(results.get(key) == "fail" for key in keys): raise ValueError("physical input confirmation failed")
     if any(results.get(key) != "pass" for key in keys): return pending("finish and confirm Japanese input, hardware keyboard and candidate/cursor bounds")
-    if editor is None: return pending("perform one extra away/back pair for the live editor and confirm its screen")
+    if editor is None:
+        if editor_state is None: return pending("wait while the helper prepares the live editor")
+        if not isinstance(editor_state, dict): raise ValueError("editor state is invalid")
+        return {"phase":"physical-qa", **next_editor_action(run_id, editor_state.get("spawned"), editor_state.get("fixture"),
+                                                              editor_state.get("controls"), editor_state.get("events"))}
     same_run(editor)
     if editor.get("owner_rejected") is True: raise ValueError("physical editor confirmation failed")
     if (editor.get("observed_editor_entry") is not True or editor.get("observed_zero_history") is not True
@@ -481,7 +497,8 @@ def _physical_gate(gate, run_id):
     if (not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED or not isinstance(gate, dict) or gate.get("run_id") != run_id
             or gate.get("source") != "physical" or gate.get("accepted") is not True
             or type(gate.get("validator_exit")) is not int or gate["validator_exit"] != 0
-            or gate.get("crash_complete") is not True or type(gate.get("last_sequence")) is not int
+            or gate.get("crash_complete") is not True or type(gate.get("pid")) is not int or gate["pid"] <= 0
+            or type(gate.get("last_sequence")) is not int
             or gate["last_sequence"] <= 0):
         raise ValueError("physical primary gate is not verified")
     return "physical"
@@ -519,7 +536,7 @@ def create_qa_request(run_dir, kind, *, gate_verifier=None, wall_ns=None, monoto
     return dict(payload, _seal_sha256=hashlib.sha256(seal_raw).hexdigest(), _seal_identity=list(seal_identity))
 
 
-def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, monotonic=None, sleep=None, wall_ns=None):
+def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, observe=None, monotonic=None, sleep=None, wall_ns=None):
     """Retain one controller response; no, stale data and timeout are terminal."""
     import hashlib
     import os
@@ -552,11 +569,23 @@ def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, monotonic=Non
                 or binding.get("gate_sha256") != hashlib.sha256(gate_raw).hexdigest() or binding.get("gate_identity") != list(gate_id)
                 or item.get("gate_sha256") != binding["gate_sha256"]):
             raise ValueError("QA request or gate receipt was changed")
+        gate_document = _qa_json(gate_raw)
+        def check_live():
+            if item["evidence_source"] != "physical": return
+            _physical_gate(gate_document, run.name)
+            if not callable(observe): raise ValueError("physical QA needs continuous owned-process observation")
+            sample = observe()
+            if (not isinstance(sample, dict) or sample.get("run_id") != run.name or sample.get("pid") != gate_document["pid"]
+                    or sample.get("calibrated") is not True or sample.get("running") is not True
+                    or sample.get("fixture_current") is not True or sample.get("backgrounded") is not False):
+                raise ValueError("physical QA process, fixture or foreground continuity failed")
         started = item["issued_mono_ns"] / 1_000_000_000
         if now_mono() < started: raise ValueError("QA monotonic clock regressed")
         deadline = started + timeout
+        check_live()
         while not os.path.lexists(response) and now_mono() < deadline:
             pause(min(0.2, max(0, deadline - now_mono())))
+            check_live()
         if not os.path.lexists(response) or now_mono() >= deadline:
             raise ValueError("QA confirmation timed out")
         raw, response_id = _qa_read_owned(response)
@@ -574,6 +603,8 @@ def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, monotonic=Non
                 or type(reply.get("answered_ns")) is not int or reply["answered_ns"] <= item["issued_ns"]
                 or reply["answered_ns"] > now_wall() + 5_000_000_000 or response_id[2] <= request_id[2]):
             raise ValueError("QA response identity, fields or ordering is invalid")
+        check_live()
+        if now_mono() >= deadline: raise ValueError("QA confirmation timed out during verification")
         if (_qa_read_owned(request) != (request_raw, request_id) or _qa_read_owned(seal) != (seal_raw, seal_id)
                 or _qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_id) or _qa_read_owned(response) != (raw, response_id)):
             raise ValueError("QA evidence was replaced during validation")
@@ -638,3 +669,169 @@ def record_editor_qa(run_dir, fixture, spawned, events, bundle):
     joined["owner_rejected"] = not answers["editor"]
     _qa_write_once(run / "editor-qa.json", joined)
     return joined
+
+
+def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, events, capture, runner, *, gate_verifier=None):
+    """Send one ordered control only to the original primary target fixture."""
+    from pathlib import Path
+    import re
+    run = _qa_root(run_dir)
+    gate_raw, _ = _qa_read_owned(run / "gate-pass.json")
+    gate = _qa_json(gate_raw)
+    source = (gate_verifier or _physical_gate)(gate, run.name)
+    if source not in ("physical", "synthetic") or not isinstance(manifest, dict) or not isinstance(spawned, dict) or not isinstance(fixture, dict):
+        raise ValueError("post-gate fixture control lacks verified identity")
+    ids, terminal = spawned.get("terminal_ids"), fixture.get("terminal")
+    script = Path(manifest.get("fixture_script", ""))
+    if (manifest.get("case") != "primary" or manifest.get("run_id") != run.name or spawned.get("run_id") != run.name
+            or fixture.get("run_id") != run.name or not isinstance(ids, list) or len(ids) != 5
+            or any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != 5
+            or terminal != ids[0] or fixture.get("error") is not None or fixture.get("emitted") != 60_000
+            or not script.is_absolute() or ".." in script.parts or script.name != "history-fixture.py"
+            or fixture.get("control_dir") != str(script.parent / f"fixture-{run.name}-0.control")):
+        raise ValueError("post-gate fixture is not the original owned target")
+    if action not in ("japanese", "hardware", "editor-start", "editor-stop"):
+        raise ValueError("unknown post-gate fixture control")
+    scroll = _qa_json(_qa_read_owned(run / "scroll-qa.json")[0])
+    if (not isinstance(scroll, dict) or scroll.get("run_id") != run.name or scroll.get("terminal") != terminal
+            or scroll.get("physical_result") != "pass"):
+        raise ValueError("physical scroll confirmation must precede fixture input")
+    observations = fixture.get("input_observations", [])
+    if not isinstance(observations, list): raise ValueError("fixture input observation list is invalid")
+    def valid_input(item):
+        return (isinstance(item, dict) and type(item.get("bytes")) is int and 1 <= item["bytes"] <= 4096
+                and isinstance(item.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+                and type(item.get("non_ascii")) is bool)
+    if action == "japanese":
+        if fixture.get("phase") != "idle" or observations: raise ValueError("Japanese input is not the next fixture action")
+        sequence, operation = 3, "input"
+    elif action == "hardware":
+        if (fixture.get("phase") != "input-observed" or len(observations) != 1
+                or not valid_input(observations[0]) or observations[0].get("non_ascii") is not True):
+            raise ValueError("Japanese input evidence must precede hardware input")
+        sequence, operation = 4, "input"
+    else:
+        input_qa = _qa_json(_qa_read_owned(run / "input-qa.json")[0])
+        results = input_qa.get("physical_results") if isinstance(input_qa, dict) and input_qa.get("run_id") == run.name and input_qa.get("terminal") == terminal else None
+        if (len(observations) != 2 or not all(valid_input(item) for item in observations)
+                or observations[0].get("non_ascii") is not True or not isinstance(results, dict)
+                or any(results.get(key) != "pass" for key in ("japanese", "hardware_keyboard", "candidate_cursor"))):
+            raise ValueError("confirmed input QA must precede the live editor")
+        if action == "editor-start":
+            if fixture.get("phase") != "input-observed": raise ValueError("editor is not the next fixture action")
+            sequence, operation = 5, "editor"
+        else:
+            if fixture.get("phase") != "editor" or fixture.get("editor_alt_entry") is not True:
+                raise ValueError("owned editor alternate-screen entry is missing")
+            if not isinstance(events, list) or any(not isinstance(row, dict) or row.get("run_id") != run.name for row in events):
+                raise ValueError("editor return events are invalid")
+            transitions = [row for row in events if row.get("kind") == "tab-transition"]
+            tabs = spawned.get("tab_ids")
+            visible = [row for row in events if row.get("kind") == "post-gate-visible" and row.get("terminal_id") == terminal]
+            if (not isinstance(tabs, list) or len(tabs) != 2 or len(transitions) != 2 or len(visible) != 1
+                    or (transitions[0].get("from"), transitions[0].get("to")) != (tabs[0], tabs[1])
+                    or (transitions[1].get("from"), transitions[1].get("to")) != (tabs[1], tabs[0])
+                    or any(type(row.get("sequence")) is not int for row in transitions + visible)
+                    or not transitions[0]["sequence"] < transitions[1]["sequence"] < visible[0]["sequence"]
+                    or visible[0].get("tab_id") != tabs[0] or visible[0].get("blank") is not False
+                    or type(visible[0].get("history_rows")) is not int or visible[0]["history_rows"] != 0
+                    or type(visible[0].get("offset")) is not int or visible[0]["offset"] != 0
+                    or type(visible[0].get("connection_id")) is not int or visible[0]["connection_id"] <= 0
+                    or visible[0]["connection_id"] != spawned.get("connection_id")
+                    or any(row.get("connection_id") != visible[0]["connection_id"] for row in transitions)):
+                raise ValueError("editor return and zero-history evidence are incomplete")
+            sequence, operation = 6, "stop-editor"
+    status = run / f"qa-control-{action}-status.json"
+    if status.exists() or status.is_symlink(): raise ValueError("post-gate fixture control already attempted")
+    command = ["python3", "-I", "-B", str(script), "control", "--control-dir", fixture["control_dir"],
+               "--run-id", run.name, "--sequence", str(sequence), "--op", operation]
+    outcome = {"run_id":run.name, "action":action, "evidence_source":source, "complete":False, "error":None}
+    _qa_write_once(status, outcome)
+    try:
+        capture.run_literal(manifest.get("host_exec_prefix"), command, run / f"qa-control-{action}-command.json", runner=runner)
+        outcome["complete"] = True
+    except (capture.CaptureError, OSError, ValueError) as error:
+        outcome["error"] = str(error)
+    capture.atomic_json(status, outcome)
+    if not outcome["complete"]: raise ValueError(outcome["error"])
+    return outcome
+
+
+def next_input_action(run_id, fixture, controls):
+    """Never ask for a physical input before its owned PTY reader is armed."""
+    if not isinstance(fixture, dict) or fixture.get("run_id") != run_id or not isinstance(controls, dict):
+        raise ValueError("input fixture state belongs to another run")
+    if fixture.get("phase") == "failed": raise ValueError("input fixture failed")
+    observations = fixture.get("input_observations", [])
+    if not isinstance(observations, list) or len(observations) > 2:
+        raise ValueError("physical input observation count is invalid")
+    def sent(action):
+        value = controls.get(action)
+        if value is None: return False
+        if (not isinstance(value, dict) or value.get("run_id") != run_id or value.get("action") != action
+                or value.get("complete") is not True):
+            raise ValueError("physical input control is incomplete")
+        return True
+    japanese, hardware = sent("japanese"), sent("hardware")
+    if (observations and not japanese) or (len(observations) == 2 and not hardware) or (hardware and not observations):
+        raise ValueError("physical input arrived without its owned control")
+    phase = fixture.get("phase")
+    if not observations:
+        if not japanese:
+            if phase != "idle": raise ValueError("fixture is not idle before Japanese input")
+            return {"owner_action":"wait while the helper arms Japanese input", "automatic":"start-japanese-input"}
+        if phase == "waiting-input": return {"owner_action":"perform one Japanese composition and commit", "automatic":None}
+        if phase == "idle": return {"owner_action":"wait for Japanese input capture to arm", "automatic":None}
+    elif len(observations) == 1:
+        if not isinstance(observations[0], dict) or observations[0].get("non_ascii") is not True:
+            raise ValueError("Japanese composition evidence is missing")
+        if not hardware:
+            if phase != "input-observed": raise ValueError("fixture is not ready for hardware input")
+            return {"owner_action":"wait while the helper arms hardware-keyboard input", "automatic":"start-hardware-input"}
+        if phase == "waiting-input": return {"owner_action":"perform one hardware-keyboard input sequence", "automatic":None}
+        if phase == "input-observed": return {"owner_action":"wait for hardware input capture to arm", "automatic":None}
+    elif phase == "input-observed":
+        return {"owner_action":"wait for the controller to ask the input and cursor confirmation questions", "automatic":"request-input-confirmation"}
+    raise ValueError("physical input fixture phase is inconsistent")
+
+
+def next_editor_action(run_id, spawned, fixture, controls, events):
+    """Wait for the real editor before asking for its single away/back pair."""
+    if (not isinstance(spawned, dict) or spawned.get("run_id") != run_id or not isinstance(fixture, dict)
+            or fixture.get("run_id") != run_id or not isinstance(controls, dict) or not isinstance(events, list)):
+        raise ValueError("editor state belongs to another run")
+    def sent(action):
+        value = controls.get(action)
+        if value is None: return False
+        if (not isinstance(value, dict) or value.get("run_id") != run_id or value.get("action") != action
+                or value.get("complete") is not True):
+            raise ValueError("editor control is incomplete")
+        return True
+    started, stopped = sent("editor-start"), sent("editor-stop")
+    phase = fixture.get("phase")
+    if phase == "failed": raise ValueError("editor fixture failed")
+    if stopped and not started: raise ValueError("editor stop has no owned start control")
+    if not started:
+        if phase != "input-observed": raise ValueError("fixture is not ready to start the editor")
+        return {"owner_action":"wait while the helper starts its live editor", "automatic":"start-editor"}
+    if phase == "input-observed": return {"owner_action":"wait for the live editor to start", "automatic":None}
+    if phase == "editor-stopped":
+        if not stopped: raise ValueError("editor stopped without the owned stop control")
+        return {"owner_action":"wait for the controller to ask the editor-screen question", "automatic":"request-editor-confirmation"}
+    if phase != "editor": raise ValueError("live editor fixture phase is inconsistent")
+    if stopped: return {"owner_action":"wait for the owned editor to exit", "automatic":None}
+    if fixture.get("editor_alt_entry") is not True: return {"owner_action":"wait for the editor screen", "automatic":None}
+    if any(not isinstance(row, dict) or row.get("run_id") != run_id for row in events):
+        raise ValueError("editor return events belong to another run")
+    transitions = [row for row in events if row.get("kind") == "tab-transition"]
+    visible = [row for row in events if row.get("kind") == "post-gate-visible" and row.get("terminal_id") == fixture.get("terminal")]
+    tabs = spawned.get("tab_ids")
+    if not isinstance(tabs, list) or len(tabs) != 2 or len(transitions) > 2 or len(visible) > 1:
+        raise ValueError("editor return evidence is ambiguous")
+    expected = [(tabs[0], tabs[1]), (tabs[1], tabs[0])]
+    if any((row.get("from"), row.get("to")) != expected[index] for index, row in enumerate(transitions)):
+        raise ValueError("unexpected editor tab selection")
+    if not transitions: return {"owner_action":"select parking, then target once for the live editor", "automatic":None}
+    if len(transitions) == 1: return {"owner_action":"select the target once to finish the editor return", "automatic":None}
+    if not visible: return {"owner_action":"wait for the editor return observation", "automatic":None}
+    return {"owner_action":"wait while the helper closes its owned editor", "automatic":"stop-editor"}

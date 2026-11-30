@@ -404,8 +404,8 @@ class PostGatePlanTests(unittest.TestCase):
         self.assertEqual(decide()["phase"], "pending-primary")
         with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
             self.assertIn("touch-scroll", decide()["owner_action"])
-            self.assertIn("Japanese composition", decide(scroll)["owner_action"])
-            self.assertIn("live editor", decide(scroll,inputs)["owner_action"])
+            self.assertIn("arms the physical input", decide(scroll)["owner_action"])
+            self.assertIn("prepares the live editor", decide(scroll,inputs)["owner_action"])
             self.assertIn("disconnect and reconnect", decide(scroll,inputs,editor)["owner_action"])
             with self.assertRaisesRegex(ValueError, "does not follow"):
                 decide(scroll,inputs,editor,{**detach,"sequence":10})
@@ -623,3 +623,157 @@ class ConfirmedQaJoinAdapterTests(unittest.TestCase):
             self.assertEqual(result["state"], "incomplete")
             self.assertIn("owner handle", result["error"])
             self.assertIsNone(result["answers"])
+
+
+class PostGateFixtureControlTests(unittest.TestCase):
+    def test_ordered_owned_controls_and_editor_return_are_encoded_exactly(self):
+        from unittest import mock
+        observations = [{"bytes":3,"sha256":"a"*64,"non_ascii":True}, {"bytes":2,"sha256":"b"*64,"non_ascii":False}]
+        for action, phase, count, sequence, operation in (("japanese","idle",0,3,"input"),
+                ("hardware","input-observed",1,4,"input"), ("editor-start","input-observed",2,5,"editor"),
+                ("editor-stop","editor",2,6,"stop-editor")):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+                manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
+                spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"tab_ids":["target","parking"],"connection_id":3}
+                fixture = {"run_id":run.name,"terminal":"t1","phase":phase,"error":None,"emitted":60000,
+                           "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":observations[:count],"editor_alt_entry":True}
+                events = [{"kind":"tab-transition","run_id":run.name,"sequence":1,"from":"target","to":"parking","connection_id":3},
+                          {"kind":"tab-transition","run_id":run.name,"sequence":2,"from":"parking","to":"target","connection_id":3},
+                          {"kind":"post-gate-visible","run_id":run.name,"sequence":3,"terminal_id":"t1","tab_id":"target",
+                           "blank":False,"history_rows":0,"offset":0,"connection_id":3}]
+                gate = {"run_id":run.name,"source":"synthetic"}
+                scroll = {"run_id":run.name,"terminal":"t1","physical_result":"pass"}
+                input_qa = {"run_id":run.name,"terminal":"t1","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
+                def read(path):
+                    obj = gate if path.name == "gate-pass.json" else scroll if path.name == "scroll-qa.json" else input_qa
+                    return json.dumps(obj).encode(), (1,2,3,4)
+                adapter = mock.Mock(); adapter.CaptureError = capture.CaptureError; adapter.atomic_json = capture.atomic_json
+                with mock.patch.object(qa, "_qa_read_owned", side_effect=read):
+                    if action == "editor-stop":
+                        with self.assertRaisesRegex(ValueError, "editor return"):
+                            qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events[:-1], adapter, None,
+                                                         gate_verifier=lambda _gate,_run:"synthetic")
+                        adapter.run_literal.assert_not_called()
+                    result = qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events, adapter, None,
+                                                          gate_verifier=lambda _gate,_run:"synthetic")
+                    with self.assertRaisesRegex(ValueError, "already attempted"):
+                        qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events, adapter, None,
+                                                     gate_verifier=lambda _gate,_run:"synthetic")
+                self.assertEqual(adapter.run_literal.call_count, 1)
+                command = adapter.run_literal.call_args.args[1]
+                self.assertEqual(command[command.index("--sequence") + 1], str(sequence))
+                self.assertEqual(command[command.index("--op") + 1], operation)
+                self.assertTrue(result["complete"])
+                self.assertEqual(result["evidence_source"], "synthetic")
+                self.assertNotIn("physical_result", result)
+
+    def test_foreign_fixture_never_receives_a_control(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+            manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
+            spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"]}
+            fixture = {"run_id":run.name,"terminal":"foreign","phase":"idle","error":None,"emitted":60000,
+                       "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":[]}
+            gate = {"run_id":run.name,"source":"synthetic"}
+            scroll = {"run_id":run.name,"terminal":"foreign","physical_result":"pass"}
+            def read(path): return json.dumps(gate if path.name == "gate-pass.json" else scroll).encode(), (1,2,3,4)
+            adapter = mock.Mock(); adapter.CaptureError = capture.CaptureError; adapter.atomic_json = capture.atomic_json
+            with mock.patch.object(qa, "_qa_read_owned", side_effect=read):
+                with self.assertRaisesRegex(ValueError, "original owned target"):
+                    qa.post_gate_fixture_control(run, manifest, spawned, fixture, "japanese", [], adapter, None,
+                                                 gate_verifier=lambda _gate,_run:"synthetic")
+            adapter.run_literal.assert_not_called()
+
+
+class PhysicalPromptReadinessTests(unittest.TestCase):
+    def test_input_prompts_follow_owned_reader_readiness_and_observed_bursts(self):
+        run_id = "run-1"; fixture = {"run_id":run_id,"phase":"idle","input_observations":[]}; controls = {}
+        self.assertEqual(qa.next_input_action(run_id,fixture,controls)["automatic"], "start-japanese-input")
+        controls["japanese"] = {"run_id":run_id,"action":"japanese","complete":True}
+        self.assertIn("wait", qa.next_input_action(run_id,fixture,controls)["owner_action"])
+        fixture["phase"] = "waiting-input"
+        self.assertIn("Japanese composition", qa.next_input_action(run_id,fixture,controls)["owner_action"])
+        fixture.update(phase="input-observed", input_observations=[{"non_ascii":True}])
+        self.assertEqual(qa.next_input_action(run_id,fixture,controls)["automatic"], "start-hardware-input")
+        controls["hardware"] = {"run_id":run_id,"action":"hardware","complete":True}
+        fixture["phase"] = "waiting-input"
+        self.assertIn("hardware-keyboard", qa.next_input_action(run_id,fixture,controls)["owner_action"])
+        fixture.update(phase="input-observed", input_observations=[{"non_ascii":True},{"non_ascii":False}])
+        self.assertEqual(qa.next_input_action(run_id,fixture,controls)["automatic"], "request-input-confirmation")
+        with self.assertRaisesRegex(ValueError, "without its owned control"):
+            qa.next_input_action(run_id,fixture,{})
+
+    def test_editor_prompt_waits_for_real_entry_and_never_repeats_a_partial_pair(self):
+        run_id = "run-1"; spawned = {"run_id":run_id,"tab_ids":["target","parking"]}
+        fixture = {"run_id":run_id,"terminal":"t1","phase":"input-observed"}; controls = {}; events = []
+        self.assertEqual(qa.next_editor_action(run_id,spawned,fixture,controls,events)["automatic"], "start-editor")
+        controls["editor-start"] = {"run_id":run_id,"action":"editor-start","complete":True}
+        fixture.update(phase="editor", editor_alt_entry=False)
+        self.assertIn("wait", qa.next_editor_action(run_id,spawned,fixture,controls,events)["owner_action"])
+        fixture["editor_alt_entry"] = True
+        self.assertIn("parking, then target once", qa.next_editor_action(run_id,spawned,fixture,controls,events)["owner_action"])
+        events.append({"kind":"tab-transition","run_id":run_id,"from":"target","to":"parking"})
+        self.assertIn("select the target once", qa.next_editor_action(run_id,spawned,fixture,controls,events)["owner_action"])
+        events.append({"kind":"tab-transition","run_id":run_id,"from":"parking","to":"target"})
+        self.assertIn("wait for the editor return", qa.next_editor_action(run_id,spawned,fixture,controls,events)["owner_action"])
+        events.append({"kind":"post-gate-visible","run_id":run_id,"terminal_id":"t1"})
+        self.assertEqual(qa.next_editor_action(run_id,spawned,fixture,controls,events)["automatic"], "stop-editor")
+        events.append({"kind":"tab-transition","run_id":run_id,"from":"target","to":"parking"})
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            qa.next_editor_action(run_id,spawned,fixture,controls,events)
+
+    def test_gate_planner_delegates_to_armed_input_and_editor_states(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        allocation = MatrixAssemblyTests().allocation()
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        scroll = {"run_id":"primary","physical_result":"pass"}
+        inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
+        fixture = {"run_id":"primary","terminal":"t1","phase":"idle","input_observations":[]}
+        args = ("primary",gate,scroll,None,None,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            next_input = qa.next_post_gate_action(*args, input_state={"fixture":fixture,"controls":{}})
+            self.assertEqual(next_input["automatic"], "start-japanese-input")
+            spawned = {"run_id":"primary","tab_ids":["target","parking"]}
+            fixture["phase"] = "input-observed"
+            editor_args = ("primary",gate,scroll,inputs,None,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
+            next_editor = qa.next_post_gate_action(*editor_args, editor_state={"spawned":spawned,"fixture":fixture,"controls":{},"events":[]})
+            self.assertEqual(next_editor["automatic"], "start-editor")
+
+    def test_synthetic_physical_wait_requires_live_owned_process_and_foreground_fixture(self):
+        from unittest import mock
+        for case in ("missing", "wrong-pid", "exited", "fixture", "background"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+                gate = run / "gate-pass.json"; gate.write_text(json.dumps({"run_id":"qa-run","source":"synthetic","pid":42})); gate.chmod(0o600)
+                request = qa.create_qa_request(run, "scroll", gate_verifier=lambda _gate,_run:"physical")
+                helper = ControllerConfirmationTests(); helper.reply(run, request)
+                sample = {"run_id":"qa-run","pid":42,"calibrated":True,"running":True,"fixture_current":True,"backgrounded":False}
+                if case == "wrong-pid": sample["pid"] = 99
+                elif case == "exited": sample["running"] = False
+                elif case == "fixture": sample["fixture_current"] = False
+                elif case == "background": sample["backgrounded"] = True
+                observe = None if case == "missing" else lambda:sample
+                original_write = qa._qa_write_once
+                def write_without_fake_physical_pass(path, value):
+                    if value.get("state") == "confirmed": raise AssertionError("unobserved physical confirmation")
+                    return original_write(path, value)
+                with mock.patch.object(qa, "_physical_gate", return_value="physical"), \
+                     mock.patch.object(qa, "_qa_write_once", side_effect=write_without_fake_physical_pass):
+                    result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request, observe=observe)
+                self.assertEqual(result["state"], "incomplete")
+                self.assertIsNone(result["answers"])
+                self.assertFalse((run / "scroll-qa.json").exists())
+
+    def test_failed_control_is_visible_in_status(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "run-status.json").write_text(json.dumps({"phase":"collecting","updated_at":datetime.now(timezone.utc).isoformat(),
+                                                             "pane_counts":[],"returns":20,"owner_action":"wait","failure":None}))
+            (run / "qa-control-japanese-status.json").write_text(json.dumps({"complete":False,"error":"owned fixture refused control"}))
+            displayed = qa.status(run)
+            self.assertEqual(displayed["phase"], "incomplete")
+            self.assertEqual(displayed["failure"], "owned fixture refused control")

@@ -135,7 +135,8 @@ lowercase `decision_sha256`, and the host-clock `answered_ns`. The helper retain
 without reading the controller's state directory. A stale, changed, duplicate, malformed or late
 response leaves the item incomplete; a `false` answer records failure and is not retried. The helper
 keeps its request-seal identity in the active process; interruption requires inspection rather than
-silently resuming or issuing another question. No measurement or metric is requested from the owner.
+silently resuming or issuing another question. While waiting it checks that the same app and fixture
+remain live and foregrounded. No measurement or metric is requested from the owner.
 
 The editor check joins the owned editor's captured alternate-screen entry, the returned pane's
 nonblank zero-history observation and the owner's physical confirmation. The emulator's own
