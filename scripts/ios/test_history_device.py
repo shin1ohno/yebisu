@@ -789,6 +789,21 @@ class CoordinatorTests(unittest.TestCase):
             self.assertFalse(status["stale"])
             self.assertEqual(status["failure"], "retained failure")
 
+    def test_input_qa_join_requires_owned_ordered_bursts_and_physical_acknowledgement(self):
+        coordinator = history_device.coordinator_module()
+        spawned = {"kind":"fixture-spawned", "run_id":"run-1", "terminal_ids":["t1", "parking"]}
+        burst = {"bytes":3, "sha256":"a" * 64, "non_ascii":True}
+        fixture = {"run_id":"run-1", "terminal":"t1", "phase":"input-observed", "error":None,
+                   "emitted":60000, "input_observations":[burst, {**burst, "non_ascii":False}]}
+        confirmed = {"japanese":True, "hardware_keyboard":None, "candidate_cursor":False}
+        result = coordinator.input_qa_join("run-1", spawned, fixture, confirmed)
+        self.assertEqual(result["physical_results"], {"japanese":"pass", "hardware_keyboard":"pending", "candidate_cursor":"fail"})
+        for bad in ({**fixture, "terminal":"parking"}, {**fixture, "run_id":"other"},
+                    {**fixture, "input_observations":[{**burst, "non_ascii":False}, burst]},
+                    {**fixture, "input_observations":[burst]}):
+            with self.assertRaises(ValueError):
+                coordinator.input_qa_join("run-1", spawned, bad, confirmed)
+
     def test_recorder_start_without_end_is_visible_and_stale(self):
         with tempfile.TemporaryDirectory() as root:
             run = history_device.new_run(Path(root), "recorder-stale")

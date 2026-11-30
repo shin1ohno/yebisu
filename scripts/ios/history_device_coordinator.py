@@ -107,3 +107,36 @@ def prepare_matrix_case(primary_dir, previous_dir, case_dir, device, manifest, a
     except (OSError, ValueError) as error:
         raise ValueError(f"matrix case preparation failed; inspect {case}: {error}") from error
     return status
+
+
+def input_qa_join(run_id, spawned, fixture, confirmations):
+    """Join the two ordered host input bursts to the owned fixture and acknowledgements."""
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or not isinstance(spawned, dict) or spawned.get("kind") != "fixture-spawned"
+            or spawned.get("run_id") != run_id or not isinstance(fixture, dict)
+            or fixture.get("run_id") != run_id or fixture.get("phase") != "input-observed"
+            or fixture.get("error") is not None or fixture.get("emitted") != 60_000):
+        raise ValueError("input evidence does not belong to a completed owned fixture")
+    ids, terminal = spawned.get("terminal_ids"), fixture.get("terminal")
+    if (not isinstance(ids, list) or len(ids) < 2 or not isinstance(terminal, str)
+            or terminal not in ids[:-1] or len(set(ids)) != len(ids)):
+        raise ValueError("input fixture is not an owned target pane")
+    observations = fixture.get("input_observations")
+    if not isinstance(observations, list) or len(observations) != 2:
+        raise ValueError("two ordered input observations are required")
+    for item in observations:
+        if (not isinstance(item, dict) or type(item.get("bytes")) is not int
+                or not 1 <= item["bytes"] <= 4096 or not isinstance(item.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+                or type(item.get("non_ascii")) is not bool):
+            raise ValueError("invalid input observation")
+    if observations[0]["non_ascii"] is not True:
+        raise ValueError("Japanese input observation contains no non-ASCII text")
+    if not isinstance(confirmations, dict):
+        raise ValueError("physical confirmations must be explicit")
+    keys = ("japanese", "hardware_keyboard", "candidate_cursor")
+    if set(confirmations) != set(keys) or any(confirmations[key] not in (True, False, None) for key in keys):
+        raise ValueError("invalid physical confirmations")
+    return {"run_id": run_id, "terminal": terminal, "input_observations": observations,
+            "physical_results": {key: "pass" if confirmations[key] is True else
+                                 "fail" if confirmations[key] is False else "pending" for key in keys}}
