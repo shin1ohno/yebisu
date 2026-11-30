@@ -119,6 +119,7 @@ def input_qa_join(run_id, spawned, fixture, confirmations):
         raise ValueError("input evidence does not belong to a completed owned fixture")
     ids, terminal = spawned.get("terminal_ids"), fixture.get("terminal")
     if (not isinstance(ids, list) or len(ids) < 2 or not isinstance(terminal, str)
+            or any(not isinstance(item, str) or not item for item in ids)
             or terminal not in ids[:-1] or len(set(ids)) != len(ids)):
         raise ValueError("input fixture is not an owned target pane")
     observations = fixture.get("input_observations")
@@ -135,7 +136,7 @@ def input_qa_join(run_id, spawned, fixture, confirmations):
     if not isinstance(confirmations, dict):
         raise ValueError("physical confirmations must be explicit")
     keys = ("japanese", "hardware_keyboard", "candidate_cursor")
-    if set(confirmations) != set(keys) or any(confirmations[key] not in (True, False, None) for key in keys):
+    if set(confirmations) != set(keys) or any(confirmations[key] is not None and type(confirmations[key]) is not bool for key in keys):
         raise ValueError("invalid physical confirmations")
     return {"run_id": run_id, "terminal": terminal, "input_observations": observations,
             "physical_results": {key: "pass" if confirmations[key] is True else

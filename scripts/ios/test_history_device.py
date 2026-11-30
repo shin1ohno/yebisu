@@ -803,6 +803,8 @@ class CoordinatorTests(unittest.TestCase):
                     {**fixture, "input_observations":[burst]}):
             with self.assertRaises(ValueError):
                 coordinator.input_qa_join("run-1", spawned, bad, confirmed)
+        with self.assertRaises(ValueError):
+            coordinator.input_qa_join("run-1", spawned, fixture, {**confirmed, "japanese": 1})
 
     def test_recorder_start_without_end_is_visible_and_stale(self):
         with tempfile.TemporaryDirectory() as root:
