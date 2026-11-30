@@ -465,13 +465,13 @@ class ControllerConfirmationTests(unittest.TestCase):
                 self.assertEqual(request["evidence_source"], "synthetic")
                 self.assertEqual(request["questions"], qa.QA_QUESTIONS[kind])
                 self.reply(run, request)
-                result = qa.wait_qa_response(run, kind, 5)
+                result = qa.wait_qa_response(run, kind, 5, owner_handle=request)
                 self.assertEqual(result["state"], "confirmed")
                 self.assertEqual(result["evidence_source"], "synthetic")
                 self.assertNotIn("physical_result", result)
                 self.assertEqual(result["decision_path"], "/controller/decision.json")
                 self.assertEqual(result["decision_sha256"], "a" * 64)
-                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, kind, 5)
+                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, kind, 5, owner_handle=request)
                 with self.assertRaisesRegex(ValueError, "already started"): qa.create_qa_request(run, kind)
 
     def test_wrong_identity_extra_duplicate_stale_or_invalid_answers_fail_once(self):
@@ -498,41 +498,42 @@ class ControllerConfirmationTests(unittest.TestCase):
                 if case == "duplicate":
                     raw = json.dumps(reply)[:-1] + ',"source":"controller"}'
                     path.write_text(raw); path.chmod(0o600)
-                result = qa.wait_qa_response(run, "scroll", 5)
+                result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
                 self.assertEqual(result["state"], "incomplete")
                 self.assertTrue(result["error"])
                 self.assertIsNone(result["answers"])
-                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 5)
+                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
 
     def test_no_is_a_failed_item_and_timeout_never_retries(self):
         with tempfile.TemporaryDirectory() as root:
             run, request = self.make_request(root)
             self.reply(run, request, answers={"scroll":False})
-            result = qa.wait_qa_response(run, "scroll", 5)
+            result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
             self.assertEqual((result["state"], result["answers"]), ("failed", {"scroll":False}))
             self.assertIn("owner rejected", result["error"])
         with tempfile.TemporaryDirectory() as root:
             run, request = self.make_request(root)
             after_deadline = request["issued_mono_ns"] / 1_000_000_000 + 2
-            result = qa.wait_qa_response(run, "scroll", 1, monotonic=lambda:after_deadline, sleep=lambda _value:None)
+            result = qa.wait_qa_response(run, "scroll", 1, owner_handle=request, monotonic=lambda:after_deadline, sleep=lambda _value:None)
             self.assertEqual(result["state"], "incomplete")
             self.assertIn("timed out", result["error"])
-            with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 1)
+            with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 1, owner_handle=request)
 
     def test_rewritten_request_gate_or_response_is_rejected(self):
         from unittest import mock
-        for case in ("request", "gate", "request-same", "gate-same", "response"):
+        for case in ("request", "gate", "seal", "request-same", "gate-same", "seal-same", "response"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 run, request = self.make_request(root); self.reply(run, request)
-                if case in ("request", "gate", "request-same", "gate-same"):
-                    path = run / ("qa-scroll-request.json" if case.startswith("request") else "gate-pass.json")
+                if case in ("request", "gate", "seal", "request-same", "gate-same", "seal-same"):
+                    name = "qa-scroll-request.json" if case.startswith("request") else "qa-scroll-seal.json" if case.startswith("seal") else "gate-pass.json"
+                    path = run / name
                     raw = path.read_bytes()
                     if case.endswith("-same"):
                         replacement = run / "replacement.json"; replacement.write_bytes(raw); replacement.chmod(0o600)
                         replacement.replace(path)
                     else:
                         path.write_bytes(raw + b" "); path.chmod(0o600)
-                    result = qa.wait_qa_response(run, "scroll", 5)
+                    result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
                 else:
                     read = qa._qa_read_owned; count = [0]
                     def replaced(path):
@@ -541,7 +542,7 @@ class ControllerConfirmationTests(unittest.TestCase):
                             if count[0] == 2: path.write_bytes(path.read_bytes() + b" "); path.chmod(0o600)
                         return read(path)
                     with mock.patch.object(qa, "_qa_read_owned", side_effect=replaced):
-                        result = qa.wait_qa_response(run, "scroll", 5)
+                        result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
                 self.assertEqual(result["state"], "incomplete")
                 self.assertIn("changed" if case != "response" else "replaced", result["error"])
 
@@ -562,7 +563,7 @@ class ControllerConfirmationTests(unittest.TestCase):
             (run / "run-status.json").write_text(json.dumps({"phase":"collecting","updated_at":datetime.now(timezone.utc).isoformat(),
                                                              "pane_counts":[],"returns":20,"owner_action":"wait","failure":None}))
             self.reply(run, request, answers={"scroll":False})
-            qa.wait_qa_response(run, "scroll", 5)
+            qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
             displayed = qa.status(run)
             self.assertEqual(displayed["phase"], "incomplete")
             self.assertIn("owner rejected", displayed["failure"])
@@ -572,8 +573,53 @@ class ControllerConfirmationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             run, request = self.make_request(root)
             self.reply(run, request)
-            result = qa.wait_qa_response(run, "scroll", 5)
+            result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request)
             self.assertEqual(result["evidence_source"], "synthetic")
             with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
                 with self.assertRaisesRegex(ValueError, "not a verified physical"):
                     qa.load_controller_answers(run, "scroll")
+
+
+class ConfirmedQaJoinAdapterTests(unittest.TestCase):
+    def test_controller_answers_reach_the_correct_join_without_persisting_a_fake_result(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+            coordinator = mock.Mock(); bundle_adapter = mock.Mock()
+            coordinator.scroll_qa_join.return_value = {"run_id":"qa-run","physical_result":"pending"}
+            coordinator.input_qa_join.return_value = {"run_id":"qa-run","physical_results":{}}
+            bundle_adapter.editor_qa_join.return_value = {"run_id":"qa-run","physical_result":"unverified"}
+            values = {"scroll":{"scroll":False}, "input":{"japanese":True,"hardware_keyboard":True,"candidate_cursor":True}, "editor":{"editor":False}}
+            with mock.patch.object(qa, "load_controller_answers", side_effect=lambda _run,kind:values[kind]), \
+                 mock.patch.object(qa, "_qa_write_once") as write:
+                qa.record_scroll_qa(run, "t1", [], coordinator)
+                qa.record_input_qa(run, {"run_id":"qa-run"}, {"run_id":"qa-run"}, coordinator)
+                editor = qa.record_editor_qa(run, {}, {}, [], bundle_adapter)
+            coordinator.scroll_qa_join.assert_called_once_with("qa-run", "t1", [], False)
+            self.assertEqual(coordinator.input_qa_join.call_args.args[-1], values["input"])
+            self.assertFalse(bundle_adapter.editor_qa_join.call_args.args[-1]["confirmed"])
+            self.assertTrue(editor["owner_rejected"])
+            self.assertEqual(write.call_count, 3)
+            self.assertFalse((run / "editor-qa.json").exists())
+
+    def test_owner_editor_rejection_is_terminal_not_a_retry_prompt(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        allocation = MatrixAssemblyTests().allocation()
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        scroll = {"run_id":"primary","physical_result":"pass"}
+        inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
+        editor = {"run_id":"primary","owner_rejected":True,"physical_result":"unverified"}
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            with self.assertRaisesRegex(ValueError, "editor confirmation failed"):
+                qa.next_post_gate_action("primary",gate,scroll,inputs,editor,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
+
+    def test_lost_owner_handle_cannot_resume_a_confirmation(self):
+        with tempfile.TemporaryDirectory() as root:
+            helper = ControllerConfirmationTests()
+            run, request = helper.make_request(root)
+            helper.reply(run, request)
+            result = qa.wait_qa_response(run, "scroll", 5)
+            self.assertEqual(result["state"], "incomplete")
+            self.assertIn("owner handle", result["error"])
+            self.assertIsNone(result["answers"])

@@ -373,6 +373,7 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
     if any(results.get(key) != "pass" for key in keys): return pending("finish and confirm Japanese input, hardware keyboard and candidate/cursor bounds")
     if editor is None: return pending("perform one extra away/back pair for the live editor and confirm its screen")
     same_run(editor)
+    if editor.get("owner_rejected") is True: raise ValueError("physical editor confirmation failed")
     if (editor.get("observed_editor_entry") is not True or editor.get("observed_zero_history") is not True
             or editor.get("owner_confirmed") is not True):
         return pending("finish the live-editor return and confirm its screen")
@@ -514,10 +515,11 @@ def create_qa_request(run_dir, kind, *, gate_verifier=None, wall_ns=None, monoto
     if request_identity[2] < gate_identity[2]: raise ValueError("QA request predates the gate receipt")
     _qa_write_once(seal, {"request_sha256":hashlib.sha256(request_raw).hexdigest(), "request_identity":list(request_identity),
                           "gate_sha256":payload["gate_sha256"], "gate_identity":list(gate_identity)})
-    return payload
+    seal_raw, seal_identity = _qa_read_owned(seal)
+    return dict(payload, _seal_sha256=hashlib.sha256(seal_raw).hexdigest(), _seal_identity=list(seal_identity))
 
 
-def wait_qa_response(run_dir, kind, timeout, *, monotonic=None, sleep=None, wall_ns=None):
+def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, monotonic=None, sleep=None, wall_ns=None):
     """Retain one controller response; no, stale data and timeout are terminal."""
     import hashlib
     import os
@@ -532,9 +534,13 @@ def wait_qa_response(run_dir, kind, timeout, *, monotonic=None, sleep=None, wall
     result = {"run_id":run.name, "kind":kind, "state":"incomplete", "answers":None, "error":None}
     try:
         request_raw, request_id = _qa_read_owned(request)
-        seal_raw, _ = _qa_read_owned(seal)
+        seal_raw, seal_id = _qa_read_owned(seal)
         gate_raw, gate_id = _qa_read_owned(run / "gate-pass.json")
         item, binding = _qa_json(request_raw), _qa_json(seal_raw)
+        if (not isinstance(owner_handle, dict) or owner_handle.get("_seal_sha256") != hashlib.sha256(seal_raw).hexdigest()
+                or owner_handle.get("_seal_identity") != list(seal_id)
+                or {key:value for key,value in owner_handle.items() if key not in ("_seal_sha256", "_seal_identity")} != item):
+            raise ValueError("QA request owner handle is missing or changed")
         if (not isinstance(item, dict) or set(item) != {"version","run_id","kind","nonce","gate_sha256","issued_ns","issued_mono_ns","questions","evidence_source"}
                 or item.get("version") != 1 or item.get("run_id") != run.name or item.get("kind") != kind
                 or not isinstance(item.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{32}", item["nonce"])
@@ -568,8 +574,8 @@ def wait_qa_response(run_dir, kind, timeout, *, monotonic=None, sleep=None, wall
                 or type(reply.get("answered_ns")) is not int or reply["answered_ns"] <= item["issued_ns"]
                 or reply["answered_ns"] > now_wall() + 5_000_000_000 or response_id[2] <= request_id[2]):
             raise ValueError("QA response identity, fields or ordering is invalid")
-        if (_qa_read_owned(request) != (request_raw, request_id) or _qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_id)
-                or _qa_read_owned(response) != (raw, response_id)):
+        if (_qa_read_owned(request) != (request_raw, request_id) or _qa_read_owned(seal) != (seal_raw, seal_id)
+                or _qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_id) or _qa_read_owned(response) != (raw, response_id)):
             raise ValueError("QA evidence was replaced during validation")
         result.update(state="confirmed" if all(reply["answers"].values()) else "failed", answers=reply["answers"],
                       evidence_source=item["evidence_source"], decision_path=reply["decision_path"],
@@ -603,4 +609,32 @@ def load_controller_answers(run_dir, kind):
         raw, identity = _qa_read_owned(path)
         if result.get(f"{label}_sha256") != hashlib.sha256(raw).hexdigest() or result.get(f"{label}_identity") != list(identity):
             raise ValueError("QA answer evidence was changed or replaced")
+        if label == "gate": _physical_gate(_qa_json(raw), run.name)
     return dict(result["answers"])
+
+
+
+def record_scroll_qa(run_dir, terminal, events, coordinator):
+    run = _qa_root(run_dir)
+    answers = load_controller_answers(run, "scroll")
+    joined = coordinator.scroll_qa_join(run.name, terminal, events, answers["scroll"])
+    _qa_write_once(run / "scroll-qa.json", joined)
+    return joined
+
+
+def record_input_qa(run_dir, spawned, fixture, coordinator):
+    run = _qa_root(run_dir)
+    answers = load_controller_answers(run, "input")
+    joined = coordinator.input_qa_join(run.name, spawned, fixture, answers)
+    _qa_write_once(run / "input-qa.json", joined)
+    return joined
+
+
+def record_editor_qa(run_dir, fixture, spawned, events, bundle):
+    run = _qa_root(run_dir)
+    answers = load_controller_answers(run, "editor")
+    confirmation = {"run_id":run.name, "source":"controller", "confirmed":answers["editor"]}
+    joined = bundle.editor_qa_join(run.name, fixture, spawned, events, confirmation)
+    joined["owner_rejected"] = not answers["editor"]
+    _qa_write_once(run / "editor-qa.json", joined)
+    return joined

@@ -133,8 +133,9 @@ then atomically creates (mode 0600, without replacing an existing file) `qa-<kin
 with exactly the request's question keys and boolean values, the absolute `decision_path`, its
 lowercase `decision_sha256`, and the host-clock `answered_ns`. The helper retains that reference
 without reading the controller's state directory. A stale, changed, duplicate, malformed or late
-response leaves the item incomplete; a `false` answer records failure and is not retried. No
-measurement or metric is requested from the owner.
+response leaves the item incomplete; a `false` answer records failure and is not retried. The helper
+keeps its request-seal identity in the active process; interruption requires inspection rather than
+silently resuming or issuing another question. No measurement or metric is requested from the owner.
 
 The editor check joins the owned editor's captured alternate-screen entry, the returned pane's
 nonblank zero-history observation and the owner's physical confirmation. The emulator's own
