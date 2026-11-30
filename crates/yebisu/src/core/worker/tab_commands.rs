@@ -82,7 +82,7 @@ pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal])
             .ids
             .iter()
             .position(|id| Some(id) == focus.as_ref())
-            .map_or(0, |value| value);
+            .unwrap_or(0);
         if let Some(info) = available.iter().find(|info| {
             tab.layout
                 .ids
@@ -97,7 +97,7 @@ pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal])
         .tabs
         .iter()
         .position(|tab| Some(&tab.id) == active.as_ref())
-        .map_or(0, |value| value);
+        .unwrap_or(0);
 }
 
 pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTerminal]) {

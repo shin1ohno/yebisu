@@ -832,12 +832,10 @@ impl GateDriver {
                 return Ok(changed);
             };
             self.unavailable_since = None;
-            if &now != baseline && !self.cancelled {
-                if !self.cancel(active)? {
-                    return Err(Error::HistoryObservation(
-                        "fixture changed during measurement",
-                    ));
-                }
+            if &now != baseline && !self.cancelled && !self.cancel(active)? {
+                return Err(Error::HistoryObservation(
+                    "fixture changed during measurement",
+                ));
             }
         }
         if self.progress.in_interval() && self.progress.tick(Instant::now())? {

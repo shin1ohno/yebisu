@@ -377,13 +377,12 @@ impl Accounting {
                 }
                 attachment.channel = Some(channel);
                 self.routes.insert(channel, Route::Attach(index));
-            } else if let Some(channel) = channel {
-                if channel == 0
+            } else if let Some(channel) = channel
+                && (channel == 0
                     || self.closing.contains_key(&channel)
-                    || self.routes.insert(channel, Route::Other).is_some()
-                {
-                    return Err(());
-                }
+                    || self.routes.insert(channel, Route::Other).is_some())
+            {
+                return Err(());
             }
         }
         Ok(())

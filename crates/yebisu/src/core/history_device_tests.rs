@@ -742,13 +742,10 @@ fn driver_restores_pane_when_transport_changes_during_scan() -> crate::Result<()
         let data = encode(7, Kind::Data, b"late").map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
         accounting.lock().map_err(|_| crate::Error::HistoryObservation("test lock failed"))?.feed(true, &data);
         loop {
-            match driver.poll(&mut active, &qa, 7, 1, Some(40)) {
-                Err(error) => {
-                    assert!(error.to_string().contains("census invalidated"));
-                    assert_eq!(active.screens[0].frame, visible);
-                    break;
-                }
-                Ok(_) => (),
+            if let Err(error) = driver.poll(&mut active, &qa, 7, 1, Some(40)) {
+                assert!(error.to_string().contains("census invalidated"));
+                assert_eq!(active.screens[0].frame, visible);
+                break;
             }
             if Instant::now() >= deadline { return Err(crate::Error::HistoryObservation("cancel timeout")); }
         }
