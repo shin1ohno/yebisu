@@ -31,6 +31,9 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("no device action", rejected.stderr)
             self.assertFalse((Path(path) / "bundle.json").exists())
+            recorded = json.loads(invoke("status", "--run-dir", path).stdout)
+            self.assertEqual(recorded["phase"], "incomplete")
+            self.assertIn("no device action", recorded["failure"])
 
     def test_missing_status_is_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as root:
