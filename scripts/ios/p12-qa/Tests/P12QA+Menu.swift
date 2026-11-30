@@ -38,4 +38,13 @@ extension P12QA {
         }
     }
 
+    /// Reuse the fixture's existing state read; no extra query during a held request.
+    func captureInputState(_ state: QAState, step: String) {
+        if step == "boot" || step == "focus" {
+            events.append(["kind": "fixture-input-state", "step": step, "time": Date().timeIntervalSince1970,
+                           "keyboard": state.keyboard, "rows": state.raw["rows"] ?? NSNull(),
+                           "key_bar": state.raw["key_bar"] ?? NSNull(), "input_mode": state.raw["input_mode"] ?? NSNull()])
+        }
+    }
+
 }

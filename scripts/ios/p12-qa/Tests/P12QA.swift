@@ -857,6 +857,7 @@ final class P12QA: XCTestCase {
         let id = try fixtureId(step)
         let setupStart = Date().timeIntervalSince1970
         let before = try qa.waitState("qa.state before the \(step) fixture", timeout: Self.receiptTimeout) { _ in true }
+        captureInputState(before, step: step)
         let ended = setupEnds(before, step)
         let injected = faults.remove("drop-tap:" + step) != nil
         if injected { qa.session.dropFirstPress.insert(id) }

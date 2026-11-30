@@ -640,6 +640,52 @@ def inside(record, window):
     return isinstance(time, (float, int)) and window["started"] <= time <= window["ended"]
 
 
+# Owner-approved bound for the pre-existing native keyboard bounce during boot reset.
+BOOT_RESET_GEOMETRY_LIMIT = 32
+
+
+def keyboard_guide(state):
+    sample = state.get("key_bar", {}).get("sample")
+    require(isinstance(sample, str), "boot reset keyboard guide missing")
+    match = re.search(r"guide: \(([^)]+)\)", sample)
+    require(match is not None, "boot reset keyboard guide missing")
+    try:
+        values = tuple(float(value.strip()) for value in match.group(1).split(","))
+    except ValueError as error:
+        raise ValueError("boot reset keyboard guide invalid") from error
+    require(len(values) == 4 and all(math.isfinite(value) for value in values), "boot reset keyboard guide invalid")
+    return values
+
+
+def validate_control_ingress(controls, ingress, ui):
+    boot_index = next((i for i, control in enumerate(controls) if control.get("step") == "boot"), None)
+    require(boot_index is not None and boot_index + 1 < len(controls), "boot reset control missing")
+    boot, reset = controls[boot_index:boot_index + 2]
+    require(reset.get("step") == "reset", "boot reset control missing")
+    for control in controls:
+        during = [message for message in ingress if inside(message, control)]
+        if control["step"] == "release":
+            require(all(m["message"] == {"geometry": True} for m in during), "release emitted non-geometry wire")
+        elif control is reset and during:
+            require(all(m["message"] == {"geometry": True} for m in during), "boot reset emitted non-geometry wire")
+            require(len(during) <= BOOT_RESET_GEOMETRY_LIMIT, "boot reset geometry exceeds limit")
+            states = [event for event in ui if event.get("kind") == "fixture-input-state"]
+            before = [event for event in states if event.get("step") == "boot" and inside(event, boot)]
+            after = [event for event in states if event.get("step") == "focus" and event.get("time", 0) >= reset["ended"]]
+            require(len(before) == len(after) == 1, "boot reset keyboard observations missing")
+            initial, final = before[0], after[0]
+            require(all(state.get("input_mode", {}).get("text_first_responder") is True for state in (initial, final)),
+                    "boot reset native responder not restored")
+            require(isinstance(initial.get("rows"), int) and initial["rows"] > 0 and initial["rows"] == final.get("rows")
+                    and initial.get("keyboard") == final.get("keyboard") and keyboard_guide(initial) == keyboard_guide(final),
+                    "boot reset geometry did not return to its pre-boot state")
+            require(final["time"] >= max(m["time"] for m in during), "boot reset geometry after final observation")
+        elif control["step"] != "finish":
+            require(not during, "setup emitted wire")
+        else:
+            require(all(m["message"] == {"input": ["fifo_fence"]} for m in during), "finish emitted non-fence wire")
+
+
 def validate_observation(records, messages, ui, picks, prepares, receivers):
     # Strict joint ordering: callbacks must belong to the actual OS pick, and
     # every fixture tap must have zero command effect. Wall clocks must be
@@ -702,17 +748,7 @@ def validate_observation(records, messages, ui, picks, prepares, receivers):
     require(not any(m.get("kind") == "p12-peer-exit" for m in messages), "peer exited before evidence collection")
     ingress = [m for m in messages if m.get("kind") == "p12-peer-ingress"]
     require([m["sequence"] for m in ingress] == list(range(1, len(ingress)+1)), "ingress missing/duplicated")
-    for control in controls:
-        during = [m for m in ingress if inside(m, control)]
-        if control["step"] == "release":
-            # Releasing the held split response makes the app re-lay out the new
-            # pane and report geometry. That is the consequence of the release, not
-            # a command: any request or input in this window still fails.
-            require(all(m["message"] == {"geometry": True} for m in during), "release emitted non-geometry wire")
-        elif control["step"] != "finish":
-            require(not during, "setup emitted wire")
-        else:
-            require(all(m["message"] == {"input":["fifo_fence"]} for m in during), "finish emitted non-fence wire")
+    validate_control_ingress(controls, ingress, ui)
     requests = [m for m in ingress if "request_method" in m["message"]]
     require([m["message"]["request_method"] for m in requests] == ["pane.split"] * len(HOLDS), "remote RPC not exactly once per hold")
     require(all(inside(request, pick) for request, pick in zip(requests, remote_picks)), "wire request outside remote pick")

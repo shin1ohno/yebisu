@@ -848,5 +848,41 @@ class PalettePaintTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or duplicated"):
             p12.validate(records, messages, ui + [copy.deepcopy(original)], shots)
 
+class BootResetGeometryTests(unittest.TestCase):
+    def setUp(self):
+        self.controls = [dict(step="host", started=1, ended=2), dict(step="boot", started=3, ended=4),
+                         dict(step="reset", started=5, ended=6), dict(step="focus", started=7, ended=8)]
+        def state(step, time):
+            return dict(kind="fixture-input-state", step=step, time=time, rows=54, keyboard=10,
+                        input_mode=dict(text_first_responder=True),
+                        key_bar=dict(sample="Floating KeyboardSample { guide: (66.5, 1008.5, 899.0, 284.5) }"))
+        self.ui = [state("boot", 3.5), state("focus", 7.1)]
+        self.ingress = [dict(time=5.5, message=dict(geometry=True))]
+
+    def test_only_bounded_geometry_with_restored_state_passes(self):
+        p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+        self.ingress[0]["message"] = dict(input=["x"])
+        with self.assertRaisesRegex(ValueError, "boot reset emitted non-geometry"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+
+    def test_geometry_elsewhere_still_fails(self):
+        self.ingress.append(dict(time=1.5, message=dict(geometry=True)))
+        with self.assertRaisesRegex(ValueError, "setup emitted wire"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+
+    def test_lost_frame_or_responder_fails(self):
+        for field, value in (("rows", 40), ("keyboard", 11), ("input_mode", dict(text_first_responder=False)),
+                             ("key_bar", dict(sample="guide: (0, 0, 1, 1)"))):
+            changed = copy.deepcopy(self.ui)
+            changed[1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                p12.validate_control_ingress(self.controls, self.ingress, changed)
+
+    def test_more_than_32_geometry_frames_fail(self):
+        self.ingress *= 33
+        with self.assertRaisesRegex(ValueError, "boot reset geometry exceeds limit"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+
+
 if __name__ == "__main__":
     unittest.main()
