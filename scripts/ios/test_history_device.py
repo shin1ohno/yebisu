@@ -116,6 +116,8 @@ class CoordinatorTests(unittest.TestCase):
                 self.calls.append(command)
                 if "rev-parse" in command: return "b" * 40 if self.failure == "sha" else "a" * 40
                 if "--porcelain" in command: return " M file" if self.failure == "dirty" else ""
+                if "show" in command:
+                    return "different source" if self.failure == "fixture" else SCRIPT.with_name("history-fixture.py").read_text()
                 if "-c" in command:
                     import base64
                     import hashlib
@@ -126,7 +128,7 @@ class CoordinatorTests(unittest.TestCase):
             def pull_text(self, run, source, destination, machine, prefix):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_text(json.dumps({"capture_complete": True, "calibrated": False}))
-        for failure in (None, "sha", "dirty", "launch"):
+        for failure in (None, "sha", "dirty", "fixture", "launch"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",

@@ -463,7 +463,12 @@ def start_calibration_preflight(run_dir, capture=None):
                                     run / "device-checkout-status.json")
         if revision != allocation["expected_app_sha"] or dirty.strip():
             raise ValueError("device checkout is dirty or differs from the installed build")
+        committed_fixture = capture.run_literal(prefix,
+            ["git", "-C", str(checkout), "show", f"{revision}:scripts/ios/history-fixture.py"],
+            run / "device-fixture-source.json")
         outcome["fixture_sha256"] = stage_host_fixture(run, allocation, capture)
+        if hashlib.sha256(committed_fixture.encode("utf-8")).hexdigest() != outcome["fixture_sha256"]:
+            raise ValueError("staged host fixture differs from the installed source commit")
         manifest = app_manifest(allocation)
         command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"),
                    "device-preflight", "--run-dir", str(remote), "--device", bootstrap["device"]["identifier"],
