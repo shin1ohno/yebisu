@@ -11,6 +11,20 @@ pub(crate) fn restore_allowed(history_qa: bool) -> bool {
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn start_requested<T>(
+    raw: Option<&std::ffi::OsStr>,
+    start: impl FnOnce(Manifest) -> Result<T>,
+) -> Result<Option<T>> {
+    raw.map(|raw| {
+        raw.to_str()
+            .ok_or(Error::HistoryConfig("invalid manifest encoding"))
+            .and_then(Manifest::parse)
+            .and_then(start)
+    })
+    .transpose()
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 pub(crate) fn seed_selected_session(
     state: &mut crate::shell::herdr2_frame::Herdr2State,
     manifest: Option<&Manifest>,

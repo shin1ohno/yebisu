@@ -36,6 +36,8 @@ pub(crate) mod history;
 mod history_device;
 #[cfg(all(test, unix))]
 mod history_fixture_tests;
+#[cfg(all(test, unix))]
+mod history_normal_launch_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -811,7 +813,19 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let stream = ssh_stream::SshStream { stream, tunnel };
     #[cfg(not(target_abi = "sim"))]
-    if crate::history_device::active().is_some() {
+    {
+        connect_history_stream(stream, crate::history_device::active().is_some())
+    }
+    #[cfg(target_abi = "sim")]
+    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
+    stream: S,
+    enabled: bool,
+) -> crate::Result<sheprd_core_client::CoreBackend> {
+    if enabled {
         let (stream, accounting, lost) = history_transport::Observed::new(stream);
         history_transport::register(accounting, lost)?;
         return Ok(history::backend(sheprd_core_client::Core::over(stream)?));

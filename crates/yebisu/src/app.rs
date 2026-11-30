@@ -444,21 +444,15 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 pub(crate) fn run() {
     use gpui::{App, WindowOptions};
     #[cfg(not(target_abi = "sim"))]
-    let history_qa = if let Some(raw) = std::env::var_os("YEBISU_HISTORY_QA") {
-        let result = raw
-            .to_str()
-            .ok_or(crate::Error::HistoryConfig("invalid manifest encoding"))
-            .and_then(crate::history_device::Manifest::parse)
-            .and_then(crate::history_device::HistoryQa::start);
-        match result {
-            Ok(qa) => Some(qa),
-            Err(error) => {
-                eprintln!("{error}");
-                return;
-            }
+    let history_qa = match crate::history_device::start_requested(
+        std::env::var_os("YEBISU_HISTORY_QA").as_deref(),
+        crate::history_device::HistoryQa::start,
+    ) {
+        Ok(qa) => qa,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
         }
-    } else {
-        None
     };
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::p11_observer::capture::start().is_err() {

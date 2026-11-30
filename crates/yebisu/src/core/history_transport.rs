@@ -404,8 +404,20 @@ pub(super) struct Observed<S> {
     lost: Arc<AtomicBool>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static OBSERVED_CREATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn observed_created() -> usize {
+    OBSERVED_CREATED.with(std::cell::Cell::get)
+}
+
 impl<S> Observed<S> {
     pub(super) fn new(inner: S) -> (Self, Arc<Mutex<Accounting>>, Arc<AtomicBool>) {
+        #[cfg(test)]
+        OBSERVED_CREATED.with(|count| count.set(count.get() + 1));
         let accounting = Arc::new(Mutex::new(Accounting::default()));
         let lost = Arc::new(AtomicBool::new(false));
         (
