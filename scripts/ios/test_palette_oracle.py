@@ -15,13 +15,24 @@ def fixture():
                    field_bounds=[20., 40., 500., 44.], selected_bounds=[20., 90., 500., 44.], query="")
     state = dict(connected=True, screen="terminal", input_pane="fixture-pane", peer=dict(inputs=0), palette=palette)
     events = [dict(stage=stage, state=copy.deepcopy(state)) for stage in oracle.STAGES]
-    events[2]["state"]["palette"]["query"] = "palette-query-only"
-    for index in (3, 4, 7, 8, 10, 11, 12):
-        events[index]["state"]["palette"] = dict(open=False)
-    events[5]["state"]["palette"].update(session=2, painted_session=2)
-    events[6]["state"]["palette"].update(session=2, painted_session=2, selected_id="toggle_sidebar")
-    events[7]["state"]["palette"].update(last_activation="toggle_sidebar", activation_count=1)
-    events[9]["state"]["palette"].update(session=3, painted_session=3)
+    by_stage = {event["stage"]: event["state"] for event in events}
+    by_stage["rotation"]["viewport"] = [1366, 1024]
+    by_stage["query"]["palette"]["query"] = "palette-query-only"
+    for stage in ("closed", "one-frame", "status-sentinel", "overflow-run", "overflow-sentinel", "menu-closed", "menu-sentinel", "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
+        by_stage[stage]["palette"] = dict(open=False)
+    by_stage["one-frame"]["peer"]["inputs"] = 1
+    by_stage["overflow-open"]["palette"].update(session=2, painted_session=2)
+    by_stage["overflow-query"]["palette"].update(session=2, painted_session=2, selected_id="toggle_sidebar")
+    by_stage["overflow-run"]["palette"].update(last_activation="toggle_sidebar", activation_count=1)
+    by_stage["menu-open"]["palette"].update(session=3, painted_session=3)
+    by_stage["chord-open"]["palette"].update(session=4, painted_session=4)
+    by_stage["disabled-refused"]["palette"].update(session=4, painted_session=4, selected_id="focus_tab_9", activation_count=1,
+                                                    rows=[dict(id="focus_tab_9", available=False, reason="Tab missing")])
+    by_stage["settings-palette"]["palette"].update(session=5, painted_session=5)
+    by_stage["lifecycle-open"]["palette"].update(session=6, painted_session=6)
+    by_stage["lifecycle-open"]["lifecycle_inactive"] = 1
+    by_stage["foreground"].update(active=True, lifecycle_inactive=2)
+    by_stage["settings-open"].update(sheet="settings", settings_page="input")
     records = [{"ClientShellPaneInput": {"pane_id": "fixture-pane", "events": [
         {"TextCommit": token} for token in oracle.SENTINELS]}}]
     return events, records
@@ -30,7 +41,7 @@ def fixture():
 class PaletteOracleTests(unittest.TestCase):
     def test_positive(self):
         events, records = fixture()
-        events[2]["state"]["palette"]["selected_bounds"] = None
+        next(e for e in events if e["stage"] == "query")["state"]["palette"]["selected_bounds"] = None
         self.assertEqual(oracle.validate("herdr1", events, records)["target"], "fixture-pane")
 
     def test_core_peer_wire_shape(self):
@@ -54,6 +65,13 @@ class PaletteOracleTests(unittest.TestCase):
         events, records = fixture()
         events[1]["state"]["palette"]["field_bounds"] = [0, 0, 0, 0]
         with self.assertRaisesRegex(ValueError, "field_bounds"):
+            oracle.validate("herdr1", events, records)
+
+    def test_rotation_must_preserve_the_painted_session(self):
+        events, records = fixture()
+        rotation = next(e for e in events if e["stage"] == "rotation")["state"]
+        rotation["palette"].update(session=99, painted_session=99)
+        with self.assertRaisesRegex(ValueError, "rotated palette"):
             oracle.validate("herdr1", events, records)
 
     def test_duplicate_callback_and_query_leak_rejected(self):

@@ -1,9 +1,12 @@
 """Validate UIKit paint receipts and disposable Herdr peer input together."""
 import math
 
-STAGES = ("ready", "status-open", "query", "closed", "status-sentinel", "overflow-open",
-          "overflow-query", "overflow-run", "overflow-sentinel", "menu-open", "menu-closed", "menu-sentinel", "fifo-fence")
-SENTINELS = ("palette-status-sentinel", "palette-command-sentinel", "palette-menu-sentinel", "palette-fifo-fence")
+STAGES = ("ready", "status-open", "rotation", "query", "closed", "one-frame", "status-sentinel", "overflow-open",
+          "overflow-query", "overflow-run", "overflow-sentinel", "menu-open", "menu-closed", "menu-sentinel",
+          "chord-open", "disabled-refused", "outside-closed", "outside-sentinel", "settings-palette", "settings-open", "settings-sentinel",
+          "lifecycle-open", "foreground", "lifecycle-sentinel", "fifo-fence")
+SENTINELS = ("Q", "palette-status-sentinel", "palette-command-sentinel", "palette-menu-sentinel",
+             "palette-outside-sentinel", "palette-settings-sentinel", "palette-lifecycle-sentinel", "palette-fifo-fence")
 
 
 def require(condition, message):
@@ -66,11 +69,18 @@ def validate(host, events, records, style="ipad"):
     ready = states["ready"]
     require(ready.get("connected") is True and ready.get("screen") == "terminal", "peer not ready")
     first = painted(states["status-open"], host, style)
+    rotated = painted(states["rotation"], host, style)
+    viewport = states["rotation"].get("viewport")
+    require(rotated["session"] == first["session"] and isinstance(viewport, list) and len(viewport) == 2
+            and viewport[0] > viewport[1], "rotated palette did not preserve its painted session")
     query = painted(states["query"], host, style, require_selection=False)
     require(query["session"] == first["session"] and query.get("query") == "palette-query-only",
             "query not painted by opened session")
     require(states["query"].get("peer", {}).get("inputs") == states["status-open"].get("peer", {}).get("inputs"),
             "query emitted terminal input")
+    before = states["closed"].get("peer", {}).get("inputs")
+    one = states["one-frame"].get("peer", {}).get("inputs")
+    require(type(before) is int and type(one) is int and one == before + 1, "one Data frame was not counted once")
     overflow = painted(states["overflow-open"], host, style)
     searched = painted(states["overflow-query"], host, style)
     require(overflow["session"] != first["session"] and searched["session"] == overflow["session"]
@@ -80,7 +90,26 @@ def validate(host, events, records, style="ipad"):
             "palette command was not executed exactly once")
     second = painted(states["menu-open"], host, style)
     require(second["session"] not in (first["session"], overflow["session"]), "native menu reused stale session")
-    for stage in ("closed", "overflow-run", "overflow-sentinel", "menu-closed", "status-sentinel", "menu-sentinel", "fifo-fence"):
+    chord = painted(states["chord-open"], host, style)
+    disabled = painted(states["disabled-refused"], host, style)
+    require(disabled["session"] == chord["session"] and disabled.get("selected_id") == "focus_tab_9"
+            and disabled.get("activation_count") == 1, "disabled command executed or lost selection")
+    rows = disabled.get("rows", [])
+    require(any(row.get("id") == "focus_tab_9" and row.get("available") is False
+                and isinstance(row.get("reason"), str) and row["reason"] for row in rows),
+            "disabled row or reason missing")
+    settings = painted(states["settings-palette"], host, style)
+    lifecycle = painted(states["lifecycle-open"], host, style)
+    require(len({first["session"], overflow["session"], second["session"], chord["session"], settings["session"], lifecycle["session"]}) == 6,
+            "entry point reused stale session")
+    require(states["settings-open"].get("sheet") == "settings" and states["settings-open"].get("settings_page") == "input",
+            "palette footer did not open Input Settings")
+    inactive_before = states["lifecycle-open"].get("lifecycle_inactive")
+    inactive_after = states["foreground"].get("lifecycle_inactive")
+    require(type(inactive_before) is int and type(inactive_after) is int and inactive_after > inactive_before
+            and states["foreground"].get("active") is True, "background transition not observed")
+    for stage in ("closed", "one-frame", "overflow-run", "overflow-sentinel", "menu-closed", "status-sentinel", "menu-sentinel",
+                  "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
         require(states[stage].get("palette", {}).get("open") is False, f"{stage} left palette open")
     streams = peer_stream(host, records)
     require(not any(query in stream for stream in streams.values()
@@ -88,7 +117,7 @@ def validate(host, events, records, style="ipad"):
     matches = [(target, stream) for target, stream in streams.items() if SENTINELS[-1] in stream]
     require(len(matches) == 1, "FIFO fence missing or reached multiple destinations")
     target, stream = matches[0]
-    for stage in ("status-sentinel", "overflow-sentinel", "menu-sentinel", "fifo-fence"):
+    for stage in ("one-frame", "status-sentinel", "overflow-sentinel", "menu-sentinel", "outside-sentinel", "settings-sentinel", "lifecycle-sentinel", "fifo-fence"):
         require(states[stage].get("input_pane") == target, f"{stage} reached wrong pane")
     require(all(stream.count(token) == 1 for token in SENTINELS), "sentinel missing or duplicated")
     require([stream.index(token) for token in SENTINELS] == sorted(stream.index(token) for token in SENTINELS),

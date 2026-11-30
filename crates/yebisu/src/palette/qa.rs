@@ -49,9 +49,44 @@ impl Smoke {
         json!({"open": true, "session": paint.id, "painted_session": paint.panel.map(|_| paint.id),
             "painted_frame": paint.frame, "panel_bounds": paint.panel, "field_bounds": paint.field,
             "selected_bounds": paint.selected, "host_kind": if self.terminal.core_mode { "herdr2" } else { "herdr1" },
-            "entry": format!("{:?}", session.entry), "query": paint.query, "marked_len": paint.marked_len, "selected_id": selected, "matching": matching,
+            "entry": format!("{:?}", session.entry), "shortcut_style": if self.actions.herdr_prefix { "herdr-prefix" } else { "ipad" }, "query": paint.query, "marked_len": paint.marked_len, "selected_id": selected, "matching": matching,
             "rows": rows.iter().filter(|row| row.info.command != sheprd_commands::Command::Palette).map(|row| json!({"id":row.info.name,"available":row.available,"reason":row.reason,"keys":crate::actions::presentation::shortcut_labels(&self.terminal, &self.actions, row)})).collect::<Vec<_>>(),
             "available": available, "total": total, "field_focused": session.focus.is_focused(window),
             "retirement_pending": self.actions.palette.retiring.is_some(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations})
     }
+}
+
+/// A Simulator-only private peer for the palette's end-to-end tests. The
+/// existing peer flags also enable their receiving-side JSONL observations.
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+pub(crate) fn fixture_kind() -> Option<&'static str> {
+    match std::env::var("YEBISU_PALETTE_QA").ok()?.as_str() {
+        "herdr1" if std::env::var_os("YEBISU_TERMINAL_QA").is_some() => Some("herdr1"),
+        "herdr2" if std::env::var_os("YEBISU_CORE_QA").is_some() => Some("herdr2"),
+        _ => None,
+    }
+}
+
+#[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+pub(crate) fn launch_fixture(smoke: &mut Smoke, cx: &mut gpui::Context<Smoke>) -> bool {
+    let Some(kind) = fixture_kind() else {
+        return false;
+    };
+    smoke.setup.busy = false;
+    smoke.start_settings(cx);
+    if kind == "herdr1" {
+        smoke.terminal.reconnect.begin("qa@private-peer".into());
+        let generation = smoke.terminal.link.reset();
+        smoke
+            .terminal
+            .link
+            .install(generation, crate::mock_peer::connect());
+        smoke.terminal.open = true;
+        smoke.terminal.needs_focus = true;
+    } else {
+        smoke.setup_input.set_text("qa@private-core".into());
+        smoke.connect_core(cx);
+    }
+    cx.notify();
+    true
 }

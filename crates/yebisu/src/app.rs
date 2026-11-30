@@ -461,7 +461,8 @@ pub(crate) fn run() {
                     return;
                 }
                 #[cfg(all(target_abi = "sim", feature = "test-support"))]
-                if crate::offline_doc_qa::enabled() {
+                if crate::offline_doc_qa::enabled() || crate::palette::qa::fixture_kind().is_some()
+                {
                     return;
                 }
                 this.start_settings(cx);
@@ -469,8 +470,12 @@ pub(crate) fn run() {
                 this.start_job(crate::setup::Job::Load, cx);
                 this.start_launch_restore(cx);
             });
+            #[cfg(all(target_abi = "sim", feature = "test-support"))]
+            let palette_fixture = entity.update(cx, crate::palette::qa::launch_fixture);
+            #[cfg(all(target_abi = "sim", not(feature = "test-support")))]
+            let palette_fixture = false;
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
+            if !palette_fixture && std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
                 #[cfg(feature = "test-support")]
                 {
                     !crate::offline_doc_qa::enabled()
@@ -516,7 +521,7 @@ pub(crate) fn run() {
                 });
             }
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_CORE_QA").is_some() {
+            if !palette_fixture && std::env::var_os("YEBISU_CORE_QA").is_some() {
                 entity.update(cx, |this, cx| {
                     #[cfg(feature = "test-support")]
                     if crate::offline_doc_qa::enabled() {

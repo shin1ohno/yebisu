@@ -4,7 +4,7 @@ mod field_input;
 mod field_view;
 mod model;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
-mod qa;
+pub(crate) mod qa;
 mod retirement;
 mod view;
 
