@@ -69,6 +69,20 @@ def status(run):
     for key in ("phase", "updated_at", "pane_counts", "returns", "owner_action", "failure"):
         if key not in data:
             raise ValueError(f"run status lacks {key}")
+    try:
+        updated = datetime.fromisoformat(data["updated_at"])
+        if updated.tzinfo is None:
+            raise ValueError("status timestamp has no timezone")
+        age = (datetime.now(timezone.utc) - updated).total_seconds()
+        if age < -5:
+            raise ValueError("status timestamp is in the future")
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"invalid status timestamp: {error}") from error
+    active = data["phase"] in {"selecting-device", "building", "installing", "calibrating",
+                               "filling", "returning", "collecting"}
+    data["stale"] = bool(active and age > 120)
+    if data["stale"] and not data["failure"]:
+        data["failure"] = "latest active-run receipt is stale; inspect the retained evidence"
     data["calibration_samples"] = calibration_status(run)
     data["required_owner_actions"] = OWNER_ACTIONS
     data["controller_allocation_inputs"] = CONTROLLER_ALLOCATION_INPUTS

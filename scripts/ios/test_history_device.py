@@ -108,6 +108,23 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((run / "bundle.json").exists())
 
+    def test_stale_active_receipt_is_visible_after_coordinator_exit(self):
+        from datetime import datetime, timedelta, timezone
+        with tempfile.TemporaryDirectory() as root:
+            run = history_device.new_run(Path(root), "stale-run")
+            data = json.loads((run / "run-status.json").read_text())
+            data.update(phase="filling", updated_at=(datetime.now(timezone.utc) - timedelta(seconds=121)).isoformat())
+            history_device.atomic_json(run / "run-status.json", data)
+            status = history_device.status(run)
+            self.assertTrue(status["stale"])
+            self.assertIn("stale", status["failure"])
+            data["phase"] = "failed"
+            data["failure"] = "retained failure"
+            history_device.atomic_json(run / "run-status.json", data)
+            status = history_device.status(run)
+            self.assertFalse(status["stale"])
+            self.assertEqual(status["failure"], "retained failure")
+
     def test_missing_status_is_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as root:
             result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "status",
