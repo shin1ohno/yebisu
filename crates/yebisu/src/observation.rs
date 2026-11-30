@@ -58,7 +58,6 @@ static NEXT_OBSERVATION: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 
 impl Observation {
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-    #[allow(dead_code)]
     pub(crate) fn history(run_id: &str) -> crate::Result<Self> {
         let home = std::env::var_os("HOME").ok_or(crate::Error::LogHome)?;
         let path = std::path::PathBuf::from(home)

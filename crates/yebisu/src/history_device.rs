@@ -6,6 +6,10 @@ use std::path::Path;
 const MAX_MANIFEST_BYTES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 1024;
 
+pub(crate) fn restore_allowed(history_qa: bool) -> bool {
+    !history_qa
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LayoutSizes {
     pub(crate) cell_bytes: usize,
@@ -56,6 +60,45 @@ pub(crate) fn runtime_identity() -> Result<Value> {
         "bundle_id": bundle_id, "app_sha": app_sha,
         "fork_revision": fork_revision, "target": target
     }))
+}
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+#[allow(dead_code)]
+pub(crate) struct HistoryQa {
+    pub(crate) manifest: Manifest,
+    pub(crate) observation: crate::observation::Observation,
+    pub(crate) launch_id: String,
+    pub(crate) start: std::time::Instant,
+}
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+impl HistoryQa {
+    pub(crate) fn start(manifest: Manifest) -> Result<Self> {
+        let identity = runtime_identity()?;
+        let size = layout_sizes();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::HistoryConfig("system clock is before Unix epoch"))?;
+        let launch_id = format!("{}-{}", std::process::id(), now.as_nanos());
+        let observation = crate::observation::Observation::history(&manifest.run_id)?;
+        let started = observation.try_record(serde_json::json!({
+            "kind": "run-start", "run_id": manifest.run_id, "launch_id": launch_id,
+            "pid": std::process::id(), "host": manifest.host,
+            "core_session": manifest.core_session, "identity": identity,
+            "cell_bytes": size.cell_bytes, "row_bytes": size.row_bytes,
+            "pointer_bits": size.pointer_bits, "architecture": size.architecture,
+            "monotonic_time": 0, "sequence": 1, "history_attached": false,
+        }));
+        if !started {
+            return Err(Error::HistoryConfig("run-start was not queued"));
+        }
+        Ok(Self {
+            manifest,
+            observation,
+            launch_id,
+            start: std::time::Instant::now(),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

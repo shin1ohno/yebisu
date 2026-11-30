@@ -1,4 +1,4 @@
-use super::{Manifest, layout_sizes};
+use super::{Manifest, layout_sizes, restore_allowed};
 use serde_json::json;
 
 fn manifest() -> serde_json::Value {
@@ -15,6 +15,12 @@ fn layout_uses_the_real_emulator_types() {
     assert_eq!(sizes.pointer_bits, usize::BITS);
     assert!(sizes.cell_bytes > 0 && sizes.row_bytes > 0);
     assert_eq!(sizes.architecture, std::env::consts::ARCH);
+}
+
+#[test]
+fn normal_launch_restores_and_history_mode_starts_disconnected() {
+    assert!(restore_allowed(false));
+    assert!(!restore_allowed(true));
 }
 
 #[test]
