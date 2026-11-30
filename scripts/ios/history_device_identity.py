@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tomllib
 from urllib.parse import unquote, urlparse
 
 
@@ -24,6 +25,22 @@ def source_snapshot(source):
 def check_source(snapshot):
     if source_snapshot(snapshot["source"]) != snapshot:
         raise ValueError("source changed during build")
+
+
+def fork_revision(source):
+    """Require the manifest and locked core client to resolve to the same fork."""
+    source = Path(source)
+    with (source / "Cargo.toml").open("rb") as stream:
+        manifest = tomllib.load(stream)
+    with (source / "Cargo.lock").open("rb") as stream:
+        lock = tomllib.load(stream)
+    dependency = manifest["workspace"]["dependencies"]["sheprd-core-client"]
+    url, revision = dependency["git"], dependency["rev"]
+    expected = f"git+{url}?rev={revision}#{revision}"
+    packages = [item for item in lock["package"] if item["name"] == "sheprd-core-client"]
+    if len(packages) != 1 or packages[0].get("source") != expected:
+        raise ValueError("core client manifest and lock resolution differ")
+    return revision
 
 
 def select_artifact(lines, source, selected):

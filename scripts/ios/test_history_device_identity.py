@@ -36,6 +36,19 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dirty"):
             identity.check_source(snapshot)
 
+    def test_fork_manifest_and_lock_must_agree(self):
+        (self.root / "Cargo.toml").write_text(
+            '[workspace.dependencies]\nsheprd-core-client = '
+            '{ git = "https://example.invalid/fork", rev = "abc" }\n'
+        )
+        lock = self.root / "Cargo.lock"
+        lock.write_text('[[package]]\nname = "sheprd-core-client"\n'
+                        'source = "git+https://example.invalid/fork?rev=abc#abc"\n')
+        self.assertEqual(identity.fork_revision(self.root), "abc")
+        lock.write_text(lock.read_text().replace("#abc", "#def"))
+        with self.assertRaisesRegex(ValueError, "resolution differ"):
+            identity.fork_revision(self.root)
+
     def test_artifact_selected_from_actual_device_cargo_message(self):
         executable = self.root / "target/aarch64-apple-ios/release/yebisu"
         executable.parent.mkdir(parents=True)
