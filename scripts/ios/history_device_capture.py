@@ -39,6 +39,39 @@ def check_listed_readiness(device, xctrace_output):
     xctrace_online(xctrace_output, device["udid"])
 
 
+def parse_receipt_prefix(path, run_id, pid):
+    """Accept only complete, ordered records from one actual app launch."""
+    path = Path(path)
+    if path.stat().st_size > 16 * 1024 * 1024:
+        raise CaptureError("history receipt exceeds size limit")
+    raw = path.read_bytes()
+    if not raw or not raw.endswith(b"\n"):
+        raise CaptureError("history receipt is empty or truncated")
+    records = []
+    for index, line in enumerate(raw.splitlines(), 1):
+        try:
+            record = json.loads(line)
+        except (ValueError, UnicodeDecodeError) as error:
+            raise CaptureError("history receipt contains invalid JSON") from error
+        if not isinstance(record, dict):
+            raise CaptureError("history receipt record is not an object")
+        if record.get("kind") in ("observation-dropped", "observation-limit"):
+            raise CaptureError("history observation records were dropped or limited")
+        sequence = record.get("sequence")
+        if record.get("run_id") != run_id or type(sequence) is not int or sequence != index:
+            raise CaptureError("history receipt run or sequence mismatch")
+        if type(record.get("pid")) is not int or record["pid"] != pid:
+            raise CaptureError("history receipt PID mismatch")
+        records.append(record)
+    start = records[0]
+    if (start.get("kind") != "run-start" or start.get("history_attached") is not False
+            or not isinstance(start.get("launch_id"), str) or not start["launch_id"]):
+        raise CaptureError("invalid disconnected run-start receipt")
+    if any(record.get("launch_id") != start["launch_id"] for record in records):
+        raise CaptureError("history receipt mixes launch identifiers")
+    return records
+
+
 def device_reader():
     spec = importlib.util.spec_from_file_location("history_devicectl", Path(__file__).with_name("devicectl.py"))
     module = importlib.util.module_from_spec(spec)
@@ -274,7 +307,7 @@ def launch_app(run_dir, device, manifest, runner=subprocess.run):
     return outcome
 
 
-def collect_preflight(run_dir, device, run_id, runner=subprocess.run):
+def collect_preflight(run_dir, device, run_id, pid, runner=subprocess.run):
     """Retain operational probes; real process and crash formats remain unverified."""
     run_dir = Path(run_dir).resolve(strict=True)
     if not device or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
@@ -315,6 +348,8 @@ def collect_preflight(run_dir, device, run_id, runner=subprocess.run):
                 raise CaptureError("preflight probe JSON does not confirm success")
         if not history.is_file() or history.stat().st_size == 0:
             raise CaptureError("run-start receipt was not copied")
+        records = parse_receipt_prefix(history, run_id, pid)
+        outcome["launch_id"] = records[0]["launch_id"]
         outcome["probes_complete"] = True
     except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
         outcome["error"] = str(error)

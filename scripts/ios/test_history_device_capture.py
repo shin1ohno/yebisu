@@ -113,6 +113,30 @@ class LaunchTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_receipt_prefix_rejects_gaps_truncation_and_writer_drops(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "receipt.jsonl"
+            first = {"kind": "run-start", "run_id": "run-1", "launch_id": "launch-1",
+                     "pid": 42, "sequence": 1, "history_attached": False}
+            second = {"kind": "update", "run_id": "run-1", "launch_id": "launch-1",
+                      "pid": 42, "sequence": 2}
+            def write(*records):
+                path.write_text("".join(json.dumps(record) + "\n" for record in records))
+            write(first, second)
+            self.assertEqual(len(capture.parse_receipt_prefix(path, "run-1", 42)), 2)
+            write(first, {**second, "sequence": 3})
+            with self.assertRaisesRegex(capture.CaptureError, "sequence"):
+                capture.parse_receipt_prefix(path, "run-1", 42)
+            write(first, {**second, "pid": 43})
+            with self.assertRaisesRegex(capture.CaptureError, "PID"):
+                capture.parse_receipt_prefix(path, "run-1", 42)
+            write(first, {"kind": "observation-dropped", "count": 1})
+            with self.assertRaisesRegex(capture.CaptureError, "dropped"):
+                capture.parse_receipt_prefix(path, "run-1", 42)
+            path.write_text(json.dumps(first))
+            with self.assertRaisesRegex(capture.CaptureError, "truncated"):
+                capture.parse_receipt_prefix(path, "run-1", 42)
+
     def test_probes_retain_raw_data_without_claiming_unseen_formats_are_verified(self):
         with tempfile.TemporaryDirectory() as root:
             calls = []
@@ -120,9 +144,9 @@ class PreflightTests(unittest.TestCase):
                 calls.append(argv)
                 Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info": {"outcome": "success"}, "result": {}}))
                 if "--destination" in argv:
-                    Path(argv[argv.index("--destination") + 1]).write_text('{"kind":"run-start"}\n')
+                    Path(argv[argv.index("--destination") + 1]).write_text(json.dumps({"kind": "run-start", "run_id": "run-1", "launch_id": "launch-1", "pid": 42, "sequence": 1, "history_attached": False}) + "\n")
                 return subprocess.CompletedProcess(argv, 0, "", "")
-            result = capture.collect_preflight(root, "device-id", "run-1", runner=runner)
+            result = capture.collect_preflight(root, "device-id", "run-1", 42, runner=runner)
             self.assertEqual(len(calls), 3)
             self.assertTrue(result["probes_complete"])
             self.assertFalse(result["process_format_verified"])
@@ -137,7 +161,7 @@ class PreflightTests(unittest.TestCase):
                 Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info": {"outcome": "success"}, "result": {}}))
                 return subprocess.CompletedProcess(argv, 1 if len(calls) == 2 else 0, "", "failure")
             with self.assertRaisesRegex(capture.CaptureError, "preflight probe failed"):
-                capture.collect_preflight(root, "device-id", "run-1", runner=runner)
+                capture.collect_preflight(root, "device-id", "run-1", 42, runner=runner)
             self.assertEqual(len(calls), 2)
             self.assertFalse(json.loads((Path(root) / "preflight-status.json").read_text())["probes_complete"])
 
