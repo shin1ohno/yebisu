@@ -236,3 +236,21 @@ def scroll_qa_join(run_id, terminal, events, confirmation):
         raise ValueError("scroll and return to bottom are not observed")
     return {"run_id":run_id, "terminal":terminal, "offsets":offsets,
             "physical_result":"pass" if confirmation is True else "fail" if confirmation is False else "pending"}
+
+
+def reconnect_gate_decision(run_id, gate, detach=None):
+    """Only a validated, earlier gate receipt makes the reconnect step eligible."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+        raise ValueError("invalid reconnect run identity")
+    passed = (isinstance(gate, dict) and gate.get("run_id") == run_id
+              and gate.get("validator_exit") == 0 and type(gate.get("validator_exit")) is int
+              and gate.get("crash_complete") is True and gate.get("accepted") is True
+              and type(gate.get("last_sequence")) is int and gate["last_sequence"] > 0)
+    if not passed:
+        return {"prompt":False, "result":"not run"}
+    if detach is None:
+        return {"prompt":True, "result":"not run"}
+    if (not isinstance(detach, dict) or detach.get("kind") != "qa-detach" or detach.get("run_id") != run_id
+            or type(detach.get("sequence")) is not int or detach["sequence"] <= gate["last_sequence"]):
+        return {"prompt":False, "result":"not run"}
+    return {"prompt":False, "result":"eligible"}
