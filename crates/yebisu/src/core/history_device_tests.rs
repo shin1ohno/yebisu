@@ -490,3 +490,39 @@ fn active_adapter_drains_scan_without_publishing_pages() -> crate::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn gate_progress_requires_all_panes_intervals_and_twenty_real_returns() -> crate::Result<()> {
+    use std::time::{Duration, Instant};
+    let mut gate = super::GateProgress::new("target".into(), "parking".into(), 4)?;
+    let mut now = Instant::now();
+    assert!(gate.transition("target", "parking").is_err());
+    assert_eq!(gate.start_scan()?, 0);
+    assert!(gate.pane_complete(1, now).is_err());
+    for pane in 0..4 {
+        assert_eq!(
+            gate.pane_complete(pane, now)?,
+            (pane < 3).then_some(pane + 1)
+        );
+    }
+    assert!(!gate.tick(now + Duration::from_millis(2999))?);
+    assert!(gate.transition("target", "parking").is_err());
+    now += Duration::from_secs(3);
+    assert!(gate.tick(now)?);
+    for number in 1..=20 {
+        gate.transition("target", "parking")?;
+        assert!(gate.transition("target", "parking").is_err());
+        gate.transition("parking", "target")?;
+        assert_eq!(gate.start_scan()?, 0);
+        for pane in 0..4 {
+            gate.pane_complete(pane, now)?;
+        }
+        assert_eq!(gate.completed(), number - 1);
+        now += Duration::from_secs(3);
+        assert!(gate.tick(now)?);
+        assert_eq!(gate.completed(), number);
+    }
+    assert!(gate.finished());
+    assert!(gate.transition("target", "parking").is_err());
+    Ok(())
+}

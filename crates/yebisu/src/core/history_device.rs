@@ -480,3 +480,131 @@ fn scroll_terminal(
     })?;
     Ok(())
 }
+
+/// Tracks observed tab transitions and census intervals; planned selections do
+/// not advance the count. The worker supplies its monotonic clock.
+pub(super) struct GateProgress {
+    phase: GatePhase,
+    target: String,
+    parking: String,
+    panes: usize,
+    completed: u8,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum GatePhase {
+    Fill,
+    Scan {
+        returning: bool,
+        next: usize,
+    },
+    Interval {
+        returning: bool,
+        until: std::time::Instant,
+    },
+    AwaitAway,
+    AwaitReturn,
+    Replay,
+    Finished,
+}
+
+impl GateProgress {
+    pub(super) fn new(target: String, parking: String, panes: usize) -> Result<Self> {
+        if target.is_empty()
+            || parking.is_empty()
+            || target == parking
+            || ![1, 2, 4].contains(&panes)
+        {
+            return Err(Error::HistoryObservation("invalid gate layout"));
+        }
+        Ok(Self {
+            phase: GatePhase::Fill,
+            target,
+            parking,
+            panes,
+            completed: 0,
+        })
+    }
+
+    pub(super) fn start_scan(&mut self) -> Result<usize> {
+        let returning = match self.phase {
+            GatePhase::Fill => false,
+            GatePhase::Replay => true,
+            _ => return Err(Error::HistoryObservation("census started out of order")),
+        };
+        self.phase = GatePhase::Scan { returning, next: 0 };
+        Ok(0)
+    }
+
+    /// Returns the next pane to scan or None after the last pane.
+    pub(super) fn pane_complete(
+        &mut self,
+        pane: usize,
+        now: std::time::Instant,
+    ) -> Result<Option<usize>> {
+        let GatePhase::Scan { returning, next } = self.phase else {
+            return Err(Error::HistoryObservation("unexpected census result"));
+        };
+        if pane != next {
+            return Err(Error::HistoryObservation("census pane out of order"));
+        }
+        if next + 1 < self.panes {
+            self.phase = GatePhase::Scan {
+                returning,
+                next: next + 1,
+            };
+            Ok(Some(next + 1))
+        } else {
+            self.phase = GatePhase::Interval {
+                returning,
+                until: now + std::time::Duration::from_secs(3),
+            };
+            Ok(None)
+        }
+    }
+
+    pub(super) fn tick(&mut self, now: std::time::Instant) -> Result<bool> {
+        let GatePhase::Interval { returning, until } = self.phase else {
+            return Ok(false);
+        };
+        if now < until {
+            return Ok(false);
+        }
+        if returning {
+            self.completed = self
+                .completed
+                .checked_add(1)
+                .ok_or(Error::HistoryObservation("return count overflow"))?;
+        }
+        self.phase = if self.completed == 20 {
+            GatePhase::Finished
+        } else {
+            GatePhase::AwaitAway
+        };
+        Ok(true)
+    }
+
+    pub(super) fn transition(&mut self, from: &str, to: &str) -> Result<()> {
+        self.phase = match (&self.phase, from, to) {
+            (GatePhase::AwaitAway, from, to) if from == self.target && to == self.parking => {
+                GatePhase::AwaitReturn
+            }
+            (GatePhase::AwaitReturn, from, to) if from == self.parking && to == self.target => {
+                GatePhase::Replay
+            }
+            _ => {
+                return Err(Error::HistoryObservation(
+                    "unexpected or premature tab transition",
+                ));
+            }
+        };
+        Ok(())
+    }
+
+    pub(super) fn completed(&self) -> u8 {
+        self.completed
+    }
+    pub(super) fn finished(&self) -> bool {
+        self.phase == GatePhase::Finished
+    }
+}
