@@ -91,6 +91,8 @@ class BundleTests(unittest.TestCase):
             kind = "example" if "--example" in args else "bin"
             name = args[args.index("--" + kind) + 1]
             source = pathlib.Path(os.environ.get("HERDR_BUNDLE_TEST_SOURCE", "/isolated"))
+            if os.environ.get("HERDR_BUNDLE_TEST_MUTATE_SOURCE"):
+                (source / "README.md").write_text("changed during cargo")
             print(json.dumps({
                 "reason": "compiler-artifact",
                 "executable": os.environ["HERDR_BUNDLE_TEST_BINARY"],
@@ -399,6 +401,23 @@ class BundleTests(unittest.TestCase):
         receipt = json.loads((receipts / "build-signed.json").read_text())
         self.assertEqual(signing[0]["info"]["YebisuHistoryGitSHA"], receipt["app_sha"])
         self.assertEqual(signing[0]["info"]["YebisuHistoryForkRevision"], receipt["fork_revision"])
+        changed_receipts = self.root / "changed-receipts"
+        changed_receipts.mkdir()
+        second = self.root / "other" / "aarch64-apple-ios" / "release" / "yebisu"
+        second.parent.mkdir(parents=True)
+        second.write_bytes(b"second device executable")
+        self.env.update(YEBISU_HISTORY_BUILD_DIR=str(changed_receipts),
+                        HERDR_BUNDLE_TEST_BINARY=str(second),
+                        HERDR_BUNDLE_TEST_MUTATE_SOURCE="1")
+        failed = subprocess.run([
+            "bash", str(source / "scripts/ios/bundle.sh"), "--bin", "yebisu",
+            "--target", "aarch64-apple-ios", "--release", "--team", TEAM,
+            "--profile", str(profile),
+        ], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("source is dirty", failed.stderr)
+        self.assertEqual(len([call for call in self.calls("codesign") if "--sign" in call["args"]]), 1)
+        self.assertFalse((changed_receipts / "build-signed.json").exists())
 
     def test_team_from_the_environment_finds_xcodes_installed_profile(self):
         profile = self.write_profile(
