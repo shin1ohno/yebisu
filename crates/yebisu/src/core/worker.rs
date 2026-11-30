@@ -27,7 +27,7 @@ use std::{
 mod active;
 mod tab_commands;
 
-use active::Active;
+pub(super) use active::Active;
 
 pub(super) fn run(
     backend: CoreBackend,

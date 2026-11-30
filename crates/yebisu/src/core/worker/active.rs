@@ -10,9 +10,10 @@ use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
 
 #[derive(Default)]
-pub(super) struct Active {
+pub(in crate::core) struct Active {
     pub(super) terminals: Vec<CoreTerminal>,
     pub(super) screens: Vec<Screen>,
+    fixed_columns: Option<u16>,
 }
 
 impl Active {
@@ -26,11 +27,29 @@ impl Active {
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
     ) -> crate::Result<Self> {
+        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+        let fixed_columns = crate::history_device::active().map(|qa| qa.manifest.columns);
+        #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+        let fixed_columns = None;
+        Self::attach_fixed(backend, workspace, size, column, fixed_columns)
+    }
+
+    pub(in crate::core) fn attach_fixed(
+        backend: &CoreBackend,
+        workspace: &mut Workspace,
+        size: Size,
+        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        fixed_columns: Option<u16>,
+    ) -> crate::Result<Self> {
         loop {
             let Some(saved) = active_layout(workspace) else {
                 return Ok(Self::default());
             };
-            let initial = screen::pane_size(size, saved.ids.len(), saved.vertical, column)?;
+            let initial = if let Some(columns) = fixed_columns {
+                Size::new(columns, size.rows())?
+            } else {
+                screen::pane_size(size, saved.ids.len(), saved.vertical, column)?
+            };
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             for id in &saved.ids {
@@ -45,7 +64,11 @@ impl Active {
             }
             let Some(id) = gone else {
                 let screens = terminals.iter().map(|_| Screen::default()).collect();
-                return Ok(Self { terminals, screens });
+                return Ok(Self {
+                    terminals,
+                    screens,
+                    fixed_columns,
+                });
             };
             tracing::info!(terminal = %id.as_str(), "Herdr 2 terminal finished; its pane closes");
             // Each pass removes one pane, so this ends.
@@ -85,13 +108,17 @@ impl Active {
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
     ) -> crate::Result<()> {
-        let sizes = screen::pane_sizes(
-            size,
-            self.terminals.len(),
-            saved.vertical,
-            saved.active,
-            column,
-        )?;
+        let sizes = if let Some(columns) = self.fixed_columns {
+            vec![Some(Size::new(columns, size.rows())?); self.terminals.len()]
+        } else {
+            screen::pane_sizes(
+                size,
+                self.terminals.len(),
+                saved.vertical,
+                saved.active,
+                column,
+            )?
+        };
         for ((terminal, screen), sent) in self.terminals.iter_mut().zip(&self.screens).zip(sizes) {
             if let (false, Some(sent)) = (screen.ended, sent) {
                 terminal.resize(sent)?;

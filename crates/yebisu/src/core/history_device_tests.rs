@@ -67,6 +67,7 @@ fn fixture_commands_are_owned_and_do_not_invent_terminal_ids() -> crate::Result<
 #[test]
 fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Result<()> {
     let host = crate::core_mock::Host::default();
+    host.history().enable(100_000);
     let (backend, _receipts) = host.recorded(false)?;
     let before = backend
         .core()
@@ -78,7 +79,7 @@ fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Resul
     let manifest = crate::history_device::Manifest::parse(
         r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
     )?;
-    let (workspace, lease) = fixture_workspace(&backend, &manifest)?;
+    let (mut workspace, lease) = fixture_workspace(&backend, &manifest)?;
     assert_eq!(workspace.tabs.len(), 2);
     assert_eq!(workspace.tabs[0].layout.ids.len(), 4);
     assert_eq!(workspace.tabs[1].layout.ids.len(), 1);
@@ -90,6 +91,19 @@ fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Resul
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(owned.len(), 5);
     assert!(owned.is_disjoint(&before));
+    let active = super::super::worker::Active::attach_fixed(
+        &backend,
+        &mut workspace,
+        sheprd_backend::Size::new(80, 40)?,
+        None,
+        Some(200),
+    )?;
+    for id in &workspace.tabs[0].layout.ids {
+        let attaches = host.history().attaches(id.as_str());
+        assert_eq!(attaches.len(), 1);
+        assert_eq!((attaches[0].cols, attaches[0].rows), (200, 40));
+    }
+    drop(active);
     drop(lease);
     let after = backend
         .core()
