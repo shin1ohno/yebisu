@@ -1,4 +1,4 @@
-use super::{Census, fixture_spawns};
+use super::{Census, fixture_spawns, fixture_workspace};
 use sheprd_backend::{FrameData, ScrollPosition};
 use sheprd_client::protocol::CellData;
 
@@ -61,6 +61,44 @@ fn fixture_commands_are_owned_and_do_not_invent_terminal_ids() -> crate::Result<
         );
         assert!(command.argv.contains(&"60000".to_owned()));
     }
+    Ok(())
+}
+
+#[test]
+fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Result<()> {
+    let host = crate::core_mock::Host::default();
+    let (backend, _receipts) = host.recorded(false)?;
+    let before = backend
+        .core()
+        .list(false)?
+        .terminals
+        .into_iter()
+        .map(|terminal| terminal.address)
+        .collect::<std::collections::BTreeSet<_>>();
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let (workspace, lease) = fixture_workspace(&backend, &manifest)?;
+    assert_eq!(workspace.tabs.len(), 2);
+    assert_eq!(workspace.tabs[0].layout.ids.len(), 4);
+    assert_eq!(workspace.tabs[1].layout.ids.len(), 1);
+    let owned = workspace
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.layout.ids.iter())
+        .map(|id| id.as_str().to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(owned.len(), 5);
+    assert!(owned.is_disjoint(&before));
+    drop(lease);
+    let after = backend
+        .core()
+        .list(false)?
+        .terminals
+        .into_iter()
+        .map(|terminal| terminal.address)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(before, after);
     Ok(())
 }
 

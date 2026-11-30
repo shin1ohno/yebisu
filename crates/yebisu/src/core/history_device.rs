@@ -211,3 +211,74 @@ pub(super) fn fixture_spawns(
     }
     Ok(result)
 }
+
+/// Owns only terminals returned by this run's spawn calls.
+pub(super) struct FixtureLease {
+    backend: sheprd_core_client::CoreBackend,
+    ids: Vec<sheprd_backend::TerminalId>,
+}
+
+impl Drop for FixtureLease {
+    fn drop(&mut self) {
+        use sheprd_backend::Backend as _;
+        for id in &self.ids {
+            if let Err(error) = self.backend.kill(id) {
+                tracing::warn!(terminal = %id.as_str(), %error, "history fixture cleanup failed");
+            }
+        }
+    }
+}
+
+pub(super) fn fixture_workspace(
+    backend: &sheprd_core_client::CoreBackend,
+    manifest: &crate::history_device::Manifest,
+) -> Result<(super::store::Workspace, FixtureLease)> {
+    use sheprd_backend::Backend as _;
+    let existing = backend
+        .core()
+        .list(true)?
+        .terminals
+        .into_iter()
+        .map(|terminal| terminal.address)
+        .collect::<std::collections::HashSet<_>>();
+    let mut lease = FixtureLease {
+        backend: backend.clone(),
+        ids: Vec::new(),
+    };
+    for spawn in fixture_spawns(manifest)? {
+        let terminal = backend.spawn(&spawn)?;
+        if existing.contains(terminal.id.as_str()) || lease.ids.contains(&terminal.id) {
+            return Err(Error::HistoryObservation(
+                "fixture spawn returned a reused terminal ID",
+            ));
+        }
+        lease.ids.push(terminal.id);
+    }
+    let target_count = usize::from(manifest.panes);
+    let target_ids = lease.ids[..target_count].to_vec();
+    let parking = lease.ids[target_count].clone();
+    let workspace = super::store::Workspace {
+        tabs: vec![
+            super::store::Tab {
+                id: format!("history-{}-target", manifest.run_id),
+                label: "History target".to_owned(),
+                layout: super::store::Saved {
+                    ids: target_ids,
+                    active: 0,
+                    vertical: false,
+                },
+            },
+            super::store::Tab {
+                id: format!("history-{}-parking", manifest.run_id),
+                label: "Parking".to_owned(),
+                layout: super::store::Saved {
+                    ids: vec![parking],
+                    active: 0,
+                    vertical: false,
+                },
+            },
+        ],
+        ..super::store::Workspace::default()
+    };
+    Ok((workspace, lease))
+}
