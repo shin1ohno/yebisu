@@ -238,6 +238,35 @@ fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppCon
     read_via_controls(&view, cx, &peer, &path, "experimental.pane_history = true");
     let before = peer.count("exec");
     let intents = view.update(cx, |this, _| this.host_entry_read_count);
+    let next_path = format!("{path}.next");
+    value(fs::write(
+        &next_path,
+        b"[experimental]\npane_history = false\n",
+    ));
+    let (field, focus) = view.update(cx, |this, _| {
+        (this.host_entry_field.clone(), this.host_entry_focus.clone())
+    });
+    let (Some(field), Some(focus)) = (field, focus) else {
+        panic!("path field")
+    };
+    cx.update(|window, cx| {
+        focus.focus(window, cx);
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(
+                Some(0..path.encode_utf16().count()),
+                &next_path,
+                window,
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.update(cx, |this, _| {
+        this.host_entry
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.path == next_path)
+    }));
     super::worker::PAUSE_SAVE.store(true, Ordering::Release);
     click(cx, "host-settings-save");
     assert!(view.update(cx, |this, _| {
@@ -251,11 +280,8 @@ fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppCon
         assert!(Instant::now() < until, "save did not reach the pause");
         std::thread::yield_now();
     }
-    let (field, focus) = view.update(cx, |this, _| {
-        (this.host_entry_field.clone(), this.host_entry_focus.clone())
-    });
-    let (Some(field), Some(focus)) = (field, focus) else {
-        panic!("path field")
+    let Some(save_identity) = view.update(cx, |this, _| this.host_entry.pending_save()) else {
+        panic!("save was not pending")
     };
     let text = if std::env::var(CHILD).ok().as_deref() == Some("oversize") {
         "x".repeat(4097)
@@ -270,23 +296,33 @@ fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     assert!(view.update(cx, |this, _| this.host_entry_invalid));
+    assert!(
+        view.update(cx, |this, _| {
+            this.host_entry.pending_save().as_ref() == Some(&save_identity)
+                && !this.host_entry.save_completed(&save_identity)
+        }),
+        "save completed before its gate was released"
+    );
     super::worker::PAUSE_SAVE.store(false, Ordering::Release);
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        view.update(cx, |this, cx| this.poll_host_entry(cx));
-        if view.update(cx, |this, _| {
-            this.host_entry
-                .draft
-                .as_ref()
-                .is_some_and(|d| d.state != IoState::Saving)
-        }) {
+        view.update(cx, |this, _| value(this.host_entry.poll()));
+        if view.update(cx, |this, _| this.host_entry.save_completed(&save_identity)) {
             break;
         }
         assert!(Instant::now() < until);
         std::thread::yield_now();
     }
+    view.update(cx, |this, cx| {
+        assert!(this.host_entry.pending_save().is_none());
+        assert!(
+            this.host_entry.ready_read.is_none(),
+            "save completion revived the read intent"
+        );
+        this.poll_host_entry(cx);
+    });
     let saved = value(store.load_settings_file(&peer.host)).1;
-    assert!(saved.is_some_and(|file| file.path == path && file.reader_approved));
+    assert!(saved.is_some_and(|file| file.path == next_path && file.reader_approved));
     assert_eq!(peer.count("exec"), before);
     view.update(cx, |this, _| {
         assert_eq!(

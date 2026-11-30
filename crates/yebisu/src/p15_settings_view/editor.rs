@@ -43,6 +43,8 @@ pub(crate) struct Coordinator {
     next_epoch: u64,
     pub(super) draft: Option<Draft>,
     pub(super) ready_read: Option<Identity>,
+    #[cfg(all(test, not(target_os = "ios")))]
+    completed_save: Option<Identity>,
 }
 
 impl Default for Coordinator {
@@ -56,6 +58,8 @@ impl Default for Coordinator {
             next_epoch: 1,
             draft: None,
             ready_read: None,
+            #[cfg(all(test, not(target_os = "ios")))]
+            completed_save: None,
         }
     }
 }
@@ -235,6 +239,18 @@ impl Coordinator {
         self.complete(flight, reply)?;
         self.kick()
     }
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub(super) fn pending_save(&self) -> Option<Identity> {
+        match &self.flight {
+            Some(Flight::Save(identity, _)) => Some(identity.clone()),
+            _ => None,
+        }
+    }
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub(super) fn save_completed(&self, identity: &Identity) -> bool {
+        self.completed_save.as_ref() == Some(identity)
+            && self.pending_save().as_ref() != Some(identity)
+    }
     fn complete(&mut self, flight: Flight, reply: Reply) -> Result<()> {
         let identity = match &flight {
             Flight::Load(i)
@@ -247,6 +263,8 @@ impl Coordinator {
         }
         let key = Self::key(identity);
         let result = reply.result;
+        #[cfg(all(test, not(target_os = "ios")))]
+        let is_save = matches!(&flight, Flight::Save(..));
         let read_intent = matches!(&flight, Flight::Save(_, true));
         match flight {
             Flight::RevokeLoad(identity) => match result {
@@ -284,6 +302,10 @@ impl Coordinator {
                         Ok((token, saved)) => {
                             draft.token = Some(token);
                             draft.saved = saved.clone();
+                            #[cfg(all(test, not(target_os = "ios")))]
+                            if is_save && saved.is_some() {
+                                self.completed_save = Some(identity.clone());
+                            }
                             if draft.identity.edit_revision == identity.edit_revision
                                 && !self.denied.contains(&key)
                             {
