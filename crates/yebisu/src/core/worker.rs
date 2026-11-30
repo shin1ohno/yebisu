@@ -639,7 +639,9 @@ pub(super) fn run(
                 active.resize(saved, size, column.latest())?;
             }
             #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-            let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate) {
+            let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)
+                && !gate.progress.finished()
+            {
                 changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
                 true
             } else {

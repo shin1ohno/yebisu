@@ -744,6 +744,9 @@ impl GateDriver {
     ) -> Result<bool> {
         use sheprd_backend::{SurfaceUpdate, Terminal as _};
         use std::time::{Duration, Instant};
+        if self.progress.finished() {
+            return Ok(false);
+        }
         let mut changed = false;
         for index in 0..active.terminals.len() {
             if active.screens[index].ended {

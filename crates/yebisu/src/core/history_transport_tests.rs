@@ -2,6 +2,54 @@ use super::*;
 use serde_json::json;
 use sheprd_core_client::{frame, wire};
 
+#[test]
+fn completed_gate_leaves_finished_editor_to_normal_worker() -> crate::Result<()> {
+    use crate::core::history_device::{GateDriver, GateProgress, fixture_workspace};
+    use crate::core::worker::Active;
+    use sheprd_backend::Size;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let host = crate::core_mock::Host::default();
+    let (backend, _) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"post-gate","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+    let (events, _received) = mpsc::sync_channel(16);
+    let qa = crate::history_device::HistoryQa {
+        manifest,
+        observation: crate::observation::Observation::injected(events),
+        launch_id: "test".into(),
+    };
+    let mut active = Active::attach_fixed(
+        &backend,
+        &mut workspace,
+        Size::new(200, 40)?,
+        None,
+        Some(200),
+    )?;
+    active.screens[0].ended = true;
+    let mut progress = GateProgress::new("target".into(), "parking".into(), 4)?;
+    let mut now = Instant::now();
+    for iteration in 0..=20 {
+        if iteration != 0 {
+            progress.transition("target", "parking")?;
+            progress.transition("parking", "target")?;
+        }
+        progress.start_scan()?;
+        for pane in 0..4 {
+            progress.pane_complete(pane, now)?;
+        }
+        now += Duration::from_secs(3);
+        assert!(progress.tick(now)?);
+    }
+    let mut driver = GateDriver::new(progress);
+    assert!(driver.progress.finished());
+    assert!(!driver.poll(&mut active, &qa, 1, 1, Some(40))?);
+    assert!(active.screens[0].ended);
+    Ok(())
+}
+
 fn frame_json(value: serde_json::Value) -> Vec<u8> {
     frame::encode(0, Kind::Data, value.to_string().as_bytes())
         .unwrap_or_else(|e| panic!("frame: {e}"))
