@@ -298,6 +298,68 @@ def wire_continuous(events):
     return True
 
 
+def synthetic_crash(evidence, start, records):
+    """Reduce fabricated process/inventory/report observations, never a real device result."""
+    import math
+    if not isinstance(evidence, dict) or evidence.get("inventory_complete") is not True or evidence.get("reports_complete") is not True:
+        raise EvidenceError("process or crash collection incomplete")
+    before, after, processes, reports = (evidence.get(key) for key in ("before", "after", "processes", "reports"))
+    if not all(isinstance(value, list) for value in (before, after, processes, reports)):
+        raise EvidenceError("process or crash inventory missing")
+    if (not all(isinstance(value, str) and value for value in before + after)
+            or len(before) != len(set(before)) or len(after) != len(set(after))):
+        raise EvidenceError("crash inventory invalid")
+    expected_pid, executable, bundle_id = start.get("pid"), evidence.get("executable"), start["identity"].get("bundle_id")
+    if not isinstance(executable, str) or not executable:
+        raise EvidenceError("executable identity missing")
+    end = [row for row in records if row.get("kind") == "run-end"]
+    if len(end) != 1:
+        raise EvidenceError("run-end missing")
+    before_time, after_time = evidence.get("before_time"), evidence.get("after_time")
+    if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+            for value in (before_time, after_time)) or before_time > 0 or after_time < end[0]["monotonic_time"]):
+        raise EvidenceError("crash inventory window incomplete")
+    previous = None
+    terminated = False
+    for row in processes:
+        if (not isinstance(row, dict) or row.get("pid") != expected_pid or row.get("executable") != executable
+                or row.get("bundle_id") != bundle_id or type(row.get("running")) is not bool
+                or isinstance(row.get("time"), bool) or not isinstance(row.get("time"), (int, float))
+                or not math.isfinite(row["time"])):
+            raise EvidenceError("process continuity observation invalid")
+        if previous is not None and (row["time"] <= previous or row["time"] - previous > 10):
+            raise EvidenceError("process monitoring gap")
+        previous = row["time"]
+        terminated |= not row["running"]
+    if not processes or processes[0]["time"] > 0 or previous < end[0]["monotonic_time"]:
+        raise EvidenceError("process monitoring window incomplete")
+    new_ids = set(after) - set(before)
+    if any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in reports):
+        raise EvidenceError("unknown crash report")
+    report_ids = [row["id"] for row in reports]
+    if len(report_ids) != len(set(report_ids)) or set(report_ids) != new_ids:
+        raise EvidenceError("new crash reports are incomplete or duplicated")
+    jetsam, crash_count = False, 0
+    for row in reports:
+        when = row.get("time")
+        if isinstance(when, bool) or not isinstance(when, (int, float)) or not math.isfinite(when):
+            raise EvidenceError("crash report time missing")
+        in_window = 0 <= when <= end[0]["monotonic_time"]
+        if row.get("kind") == "crash":
+            if type(row.get("pid")) is not int or not isinstance(row.get("executable"), str):
+                raise EvidenceError("unknown crash report identity")
+            crash_count += int(in_window and row["pid"] == expected_pid and row["executable"] == executable)
+        elif row.get("kind") == "jetsam":
+            involved = row.get("involved")
+            if not isinstance(involved, list) or not all(isinstance(item, dict) and type(item.get("pid")) is int
+                                                         and isinstance(item.get("executable"), str) for item in involved):
+                raise EvidenceError("unknown jetsam report identity")
+            jetsam |= in_window and any(item["pid"] == expected_pid and item["executable"] == executable for item in involved)
+        else:
+            raise EvidenceError("unknown crash report format")
+    return {"terminated": terminated, "jetsam": jetsam, "crash_reports": crash_count}
+
+
 def synthetic_candidate(transcript):
     """Build a schema-2 test candidate from synthetic producer receipts.
 
@@ -351,7 +413,7 @@ def synthetic_candidate(transcript):
         by_id[row["terminal"]] = row
     if set(by_id) != set(target_ids):
         raise EvidenceError("fixture completion is missing")
-    device, memory, crash = transcript.get("device"), transcript.get("memory"), transcript.get("crash")
+    device, memory, crash = transcript.get("device"), transcript.get("memory"), transcript.get("crash_observations")
     try:
         memory_fields, fill_memory, return_memory = synthetic_memory(memory, start, records)
     except EvidenceError:
@@ -369,28 +431,42 @@ def synthetic_candidate(transcript):
             or not isinstance(host.get("name"), str) or not host["name"]
             or not isinstance(host.get("config_path"), str) or not host["config_path"].startswith("/")
             or not isinstance(host.get("config_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", host["config_sha256"])
-            or host.get("effective") is not True
+            or host.get("effective") is not True or type(host.get("pid")) is not int or host["pid"] <= 0
+            or not isinstance(host.get("process_start_ticks"), str) or not host["process_start_ticks"].isdigit()
+            or not isinstance(host.get("history_line"), str) or not host["history_line"]
             or spawned.get("host") != host["name"] or start.get("host") != host["name"]):
         raise EvidenceError("allocated host or history budget mismatch")
     cores = transcript.get("core_samples")
     phases = ("preflight", "before-attach", "after-fill", "after-returns")
     if not isinstance(cores, list) or len(cores) != len(phases):
         raise EvidenceError("core boot observations missing")
-    previous = None
-    for phase, core in zip(phases, cores, strict=True):
-        if (not isinstance(core, dict) or core.get("phase") != phase
-                or core.get("core_id") != spawned.get("core_id")
+    previous, previous_time = None, None
+    for phase, receipt in zip(phases, cores, strict=True):
+        if (not isinstance(receipt, dict) or receipt.get("phase") != phase or receipt.get("complete") is not True
+                or type(receipt.get("monotonic_start_ms")) is not int or type(receipt.get("monotonic_end_ms")) is not int
+                or receipt["monotonic_start_ms"] < 0 or receipt["monotonic_end_ms"] < receipt["monotonic_start_ms"]):
+            raise EvidenceError("core status receipt invalid")
+        core = receipt.get("identity")
+        if (not isinstance(core, dict) or core.get("core_id") != spawned.get("core_id")
                 or type(core.get("pid")) is not int or core["pid"] <= 0
                 or not isinstance(core.get("holder_instance"), str) or not core["holder_instance"]
                 or type(core.get("uptime_ms")) is not int or core["uptime_ms"] < 0
                 or type(core.get("started_ms")) is not int or core["started_ms"] < 0
-                or (phase != "preflight" and core.get("hello_verified") is not True)):
+                or (phase != "preflight" and receipt.get("hello_verified") is not True)):
             raise EvidenceError("core boot observation invalid")
+        midpoint = (receipt["monotonic_start_ms"] + receipt["monotonic_end_ms"]) // 2
         if previous and (any(core[key] != previous[key] for key in ("core_id", "pid", "holder_instance"))
+                         or midpoint < previous_time or core["uptime_ms"] < midpoint - previous_time
                          or core["uptime_ms"] < previous["uptime_ms"]
                          or abs(core["started_ms"] - previous["started_ms"]) > 1000):
             raise EvidenceError("core boot changed")
-        previous = core
+        previous, previous_time = core, midpoint
+    if host["pid"] != cores[0]["identity"]["pid"]:
+        raise EvidenceError("host config PID differs from allocated core")
+    after_config = transcript.get("host_config_after")
+    if (not isinstance(after_config, dict) or any(after_config.get(key) != host.get(key)
+            for key in ("pid", "process_start_ticks", "config_path", "config_sha256", "history_mb", "effective"))):
+        raise EvidenceError("host config changed during run")
     candidate = {
         "schema": 2,
         "device": {key: device[key] for key in ("kind", "name", "model", "os") if key in device},
@@ -539,8 +615,11 @@ def synthetic_candidate(transcript):
     endings = [row for row in records if row.get("kind") == "run-end"]
     ended = (len(endings) == 1 and endings[0].get("completed_returns") == 20 and len(transitions) == 40
              and len(returns) == 20 and endings[0]["sequence"] > intervals_by_index[20]["sequence"])
-    if isinstance(crash, dict) and crash.get("complete") is True and ended:
-        candidate["crash"] = {key: crash[key] for key in ("terminated", "jetsam", "crash_reports") if key in crash}
+    if ended:
+        try:
+            candidate["crash"] = synthetic_crash(crash, start, records)
+        except EvidenceError:
+            pass
     return candidate
 
 

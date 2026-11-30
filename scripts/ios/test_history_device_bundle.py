@@ -186,14 +186,22 @@ def synthetic_transcript():
     return {"source": "synthetic", "records": records, "fixtures": fixtures, "signed": dict(identity),
             "device": {"kind": "physical", "name": "synthetic", "model": "synthetic", "os": "synthetic"},
             "host": {"name": "synthetic-host", "history_mb": 50.0, "config_path": "/synthetic/config",
-                     "config_sha256": "c" * 64, "effective": True},
-            "core_samples": [{"phase": phase, "core_id": "synthetic-core", "pid": 7,
-                              "holder_instance": "synthetic-holder", "uptime_ms": 1000 + i * 1000,
-                              "started_ms": 5000, "hello_verified": i > 0}
+                     "config_sha256": "c" * 64, "effective": True, "pid": 7,
+                     "process_start_ticks": "1234", "history_line": "history_mb = 50.0"},
+            "host_config_after": {"config_path": "/synthetic/config", "config_sha256": "c" * 64,
+                                  "effective": True, "pid": 7, "process_start_ticks": "1234", "history_mb": 50.0},
+            "core_samples": [{"phase": phase, "complete": True, "hello_verified": i > 0,
+                              "monotonic_start_ms": i * 1000, "monotonic_end_ms": i * 1000 + 1,
+                              "identity": {"core_id": "synthetic-core", "pid": 7,
+                                           "holder_instance": "synthetic-holder", "uptime_ms": 1000 + i * 1000,
+                                           "started_ms": 5000}}
                              for i, phase in enumerate(("preflight", "before-attach", "after-fill", "after-returns"))],
             "memory": {"metric": "synthetic", "tool": "synthetic", "maximum_gap": 3,
                        "windows": windows, "samples": samples},
-            "crash": {"complete": True, "terminated": False, "jetsam": False, "crash_reports": 0}}
+            "crash_observations": {"inventory_complete": True, "reports_complete": True, "executable": "Yebisu",
+                                   "before": ["old-report"], "after": ["old-report"], "before_time": 0, "after_time": 90, "reports": [],
+                                   "processes": [{"pid": pid, "bundle_id": "com.shin1ohno.yebisu", "executable": "Yebisu",
+                                                  "time": time, "running": True} for time in range(0, 91, 10)]}}
 
 
 def validator(candidate, directory):
@@ -250,7 +258,8 @@ class SyntheticProducerTests(unittest.TestCase):
                                  ("slow-growth", "kept growing"), ("early-high-growth", "kept growing"),
                                  ("wrong-app", "app.git_sha"), ("wrong-fork", "fork.revision"),
                                  ("simulator", "device.kind"), ("core-restart", "missing device"),
-                                 ("decoder-incomplete", "markers_ok"), ("fallback", "markers_ok")]:
+                                 ("decoder-incomplete", "markers_ok"), ("fallback", "markers_ok"),
+                                 ("process-gap", "missing crash"), ("unknown-report", "missing crash")]:
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
                 raw = synthetic_transcript()
                 if mutation == "missing-pane":
@@ -264,7 +273,7 @@ class SyntheticProducerTests(unittest.TestCase):
                     raw["records"] = raw["records"][:first]
                     raw["memory"]["windows"] = raw["memory"]["windows"][:-1]
                     raw["memory"]["samples"] = raw["memory"]["samples"][:-2]
-                elif mutation == "missing-crash": raw["crash"]["complete"] = False
+                elif mutation == "missing-crash": raw["crash_observations"]["reports_complete"] = False
                 elif mutation == "over-cap": raw["memory"]["samples"][-1]["bytes"] = 300_000_000 + 1_073_741_825
                 elif mutation == "zero-data":
                     row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
@@ -306,9 +315,14 @@ class SyntheticProducerTests(unittest.TestCase):
                 elif mutation == "missing-bytes":
                     row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
                     row["panes"].pop()
-                elif mutation == "terminated": raw["crash"]["terminated"] = True
-                elif mutation == "jetsam": raw["crash"]["jetsam"] = True
-                elif mutation == "crash": raw["crash"]["crash_reports"] = 1
+                elif mutation == "terminated": raw["crash_observations"]["processes"][3]["running"] = False
+                elif mutation == "jetsam":
+                    raw["crash_observations"]["after"].append("new-jetsam")
+                    raw["crash_observations"]["reports"].append({"id":"new-jetsam", "kind":"jetsam",
+                        "time":50, "involved":[{"pid":42,"executable":"Yebisu"}]})
+                elif mutation == "crash":
+                    raw["crash_observations"]["after"].append("new-crash")
+                    raw["crash_observations"]["reports"].append({"id":"new-crash", "kind":"crash", "pid":42, "executable":"Yebisu", "time":50})
                 elif mutation == "hidden-duplicate":
                     row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0 and row["terminal_id"] == "t4")
                     row["duplicates"] = 1
@@ -327,19 +341,33 @@ class SyntheticProducerTests(unittest.TestCase):
                     raw["records"][0]["identity"]["fork_revision"] = "c" * 40
                     raw["signed"]["fork_revision"] = "c" * 40
                 elif mutation == "simulator": raw["device"]["kind"] = "simulator"
-                elif mutation == "core-restart": raw["core_samples"][-1]["pid"] += 1
+                elif mutation == "core-restart": raw["core_samples"][-1]["identity"]["pid"] += 1
                 elif mutation == "decoder-incomplete":
                     row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
                     row["wire"]["incomplete"] = True
                 elif mutation == "fallback":
                     row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
                     row["wire"]["attempts"][-1]["history"] = 0
+                elif mutation == "process-gap": raw["crash_observations"]["processes"].pop(3)
+                elif mutation == "unknown-report":
+                    raw["crash_observations"]["after"].append("unknown")
+                    raw["crash_observations"]["reports"].append({"id":"unknown", "kind":"unknown", "time":50})
                 for index, row in enumerate(raw["records"], 1): row["sequence"] = index
                 status = bundle.produce_candidate(root, raw, "a" * 40, "b" * 40)
                 self.assertEqual(status["validator_exit"], 1, status["stdout"])
                 self.assertIn(reason, status["stderr"])
                 self.assertFalse(status["physical_accepted"])
                 self.assertTrue(Path(status["candidate"]).is_file())
+
+    def test_unrelated_new_crash_does_not_count_as_target_crash(self):
+        raw = synthetic_transcript()
+        raw["crash_observations"]["after"].append("unrelated")
+        raw["crash_observations"]["reports"].append({"id":"unrelated", "kind":"crash", "pid":999,
+                                                       "executable":"Other", "time":50})
+        with tempfile.TemporaryDirectory() as root:
+            status = bundle.produce_candidate(root, raw, "a" * 40, "b" * 40)
+            self.assertEqual(status["validator_exit"], 0, status["stderr"])
+            self.assertFalse(status["physical_accepted"])
 
     def test_exact_one_gib_growth_is_accepted_from_raw_samples(self):
         raw = synthetic_transcript()
