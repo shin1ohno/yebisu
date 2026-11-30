@@ -747,3 +747,10 @@ or more after the key, so the test waits on it rather than sleeping. The keys
 are XCUITest hardware keys: Shift puts the Simulator in the hardware keyboard
 state and Control-Space switches the input source. The result does not prove real IME or hardware keyboard
 behaviour; the owner's iPad checks D1-D7 (PR) do.
+
+## Physical scrollback collector
+
+The `ipad-history` collector is a separate opt-in physical-device workflow. Simulator QA
+continues to test Simulator behavior only and cannot populate or approve a real-iPad result.
+The helper currently refuses to run until its collection and physical calibration are ready;
+see [scrollback.md](scrollback.md#ship-gate-real-ipad) for the pending owner actions and samples.

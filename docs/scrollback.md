@@ -90,22 +90,37 @@ All figures are `[推測]` static models, not measurements. The check below repl
 Simulator and host tests prove retention and the wire request, not device memory, jetsam or
 the hardware keyboard. Before delivery, on the owner's iPad:
 
-1. Install the exact build under test (`just ipad`, an owner step) and note its git SHA.
-2. On the Herdr 2 host (`history_mb = 50.0`, verified by reading its config), prepare four
-   200-column terminals that can each print 50,000+ numbered rows (`t<N>:0000000` style
-   markers). Do not fill them yet: an attach replays at most 10,000 rows, so a terminal
-   filled before the attach never reaches the 50,000-row local cap.
-3. Record the app's footprint **once before** any history is held (baseline). Attach all four
-   panes in one tab and keep that connection.
-4. While attached, print 50,000+ rows into each pane. Per pane, scroll to the top and read
-   the published history rows (50,000), the oldest and newest marker, whether the rows are
-   contiguous and the duplicates; record the footprint with all four panes full. This is the
-   B measurement (`fill` in the bundle). Use one metric throughout and write its name down;
-   do not mix physical footprint with RSS.
-5. Switch to another tab and back 20 times. After each return record the footprint, the
-   history rows the pane now holds (a return replays 10,000, not 50,000), the marker check
-   and the bytes the attach transferred. Record the peak over the whole run.
-6. Collect device crash reports and note any app termination or jetsam event.
+The `ipad-history` helper is under construction and currently refuses to install or run;
+no device result has been collected. For an existing owned run directory, inspect status with
+`python3 -I -B scripts/ios/history-device.py status --run-dir target/history-runs/<run-id>`.
+Status reports the missing or uncalibrated Activity Monitor, process-list, systemCrashLogs inventory and report samples. The controller
+must allocate the disposable host/core session, confirm its effective `history_mb = 50.0`,
+assign the mini build and M5 slots, select the device identifiers and provide the literal host
+and device execution prefixes plus the explicit `device_machine`. If the actual Activity
+Monitor export has no physical-footprint column, the controller chooses the supported metric
+before the run. A real calibration sample of each kind is required; synthetic fixtures do not
+calibrate a physical parser.
+
+When the helper is ready, the owner uses `just ipad-history <run-id>` on the allocated mini,
+then follows the status prompts. The owner connects to the allocated target once, waits during
+fill, then performs exactly 20 away/back pairs (40 tab selections), waiting for each measured
+completion. Additional physical QA comprises one disconnect/reconnect cycle, touch scrolling
+and Jump to bottom, one extra away/back pair for an actual live editor, one Japanese
+composition/commit and a hardware-keyboard input sequence, plus confirmation of interaction
+feel and candidate/cursor alignment. After the primary gate the helper prepares the other five
+matrix cases: one, two and four panes at 120 columns and one and two panes at 200 columns.
+The primary four-pane, 200-column case is the sixth. The helper records the measurements,
+markers and reports; the owner does not enter metrics by hand.
+
+The intended run retains the same-emulator census and independently emitted fixture markers,
+the raw app/host receipts, process and crash inventories, build/install identity and a single
+continuous trace. Its fixed windows are three seconds before attaching, after full fill and
+after each completed replay; the maximum target-PID sample in each window is used, and the
+whole trace supplies a sampled peak with its measured cadence. Transfer bytes mean inbound
+terminal DATA payload for the target attachment channels, excluding the initial live fill,
+parking pane, RPCs and outbound typing; framed/control traffic is kept separately. A missing
+receipt, uncalibrated parser, dropped observation or incomplete process/crash collection is
+unverified, never a zero-crash result.
 
 Capture facilities probed on the build Mac (Xcode 27.2): `xcrun xctrace record --device
 <name|UDID> --template 'Activity Monitor' --attach <pid|name> --time-limit <t> --output
@@ -117,7 +132,8 @@ bundle's `memory.metric`. The arm64 `Cell` and `Row` sizes (models above: 24 and
 are read on the device and recorded too; if they differ, recompute the table above before
 approving.
 
-Write the observations into one JSON bundle and validate it:
+The helper will assemble the evidence into a JSON bundle and save the unchanged validator's
+output. For independent inspection, the same validator is:
 
 ```
 python3 scripts/ios/history-check.py bundle.json --app-sha <build git sha> [--fork-sha <sha>]
