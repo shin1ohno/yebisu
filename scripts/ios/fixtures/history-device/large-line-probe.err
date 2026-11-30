@@ -1,0 +1,1 @@
+{"error":{"hint":"see `hc schema`","kind":"invalid_params","message":"line 1 is over 8 MB"}}

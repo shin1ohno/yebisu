@@ -5,11 +5,32 @@ import json
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
 import history_device_capture as capture
 
+
+class LiteralWrapperTests(unittest.TestCase):
+    def test_empty_and_literal_wrapper_preserve_metacharacters(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            capture.verify_literal_prefix([], root / "local.json")
+            wrapper = root / "wrapper.py"
+            wrapper.write_text("import os,sys\nos.execvp(sys.argv[1],sys.argv[1:])\n")
+            capture.verify_literal_prefix([sys.executable, str(wrapper)], root / "wrapper.json")
+            with self.assertRaisesRegex(capture.CaptureError, "ssh"):
+                capture.literal_argv(["/usr/bin/ssh", "host"], ["true"])
+
+    def test_wrapper_failure_keeps_its_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            receipt = Path(root) / "failure.json"
+            with self.assertRaisesRegex(capture.CaptureError, "exited 7"):
+                capture.run_literal([], [sys.executable, "-c", "import sys;print('retained');sys.exit(7)"], receipt)
+            data = json.loads(receipt.read_text())
+            self.assertEqual(data["exit_code"], 7)
+            self.assertIn("retained", data["stdout"])
 
 class DeviceSelectionTests(unittest.TestCase):
     def test_offline_sample_does_not_count_as_ready(self):

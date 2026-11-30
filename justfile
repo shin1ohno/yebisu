@@ -45,7 +45,7 @@ ipad:
     python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
 
 ipad-history:
-    python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$HOME/.local/state/yebisu-history" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
+    python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
 
 # This Mac as an iPad app ("Designed for iPad"): provision, build, sign, launch.
 mac wait="5":

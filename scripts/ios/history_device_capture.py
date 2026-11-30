@@ -153,6 +153,48 @@ def device_reader():
     return module
 
 
+def literal_argv(prefix, command):
+    if (not isinstance(prefix, list) or not isinstance(command, list) or not command
+            or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in prefix + command)):
+        raise CaptureError("command and prefix must be argv lists of nonempty strings")
+    if prefix and Path(prefix[0]).name.lower() in ("ssh", "ssh.exe"):
+        raise CaptureError("ssh prefixes do not preserve literal argv")
+    return prefix + command
+
+
+def run_literal(prefix, command, receipt_path, runner=subprocess.run):
+    """Keep one wrapper invocation's output and return only on zero exit."""
+    argv = literal_argv(prefix, command)
+    receipt_path = Path(receipt_path)
+    if receipt_path.exists():
+        raise CaptureError("refuse to reuse wrapper receipt")
+    outcome = {"argv": argv, "exit_code": None, "stdout": "", "stderr": "", "error": None}
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=120, check=False)
+        outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0:
+            raise CaptureError(f"wrapper command exited {result.returncode}")
+    except (CaptureError, OSError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(receipt_path, outcome)
+    if outcome["error"] is not None:
+        raise CaptureError(outcome["error"])
+    return outcome["stdout"]
+
+
+def verify_literal_prefix(prefix, receipt_path, runner=subprocess.run):
+    """Exercise the supplied wrapper with harmless shell metacharacter arguments."""
+    probe = ["space value", "single'quote", 'double"quote', "semi;colon", "dollar$literal"]
+    code = "import json,sys;print(json.dumps(sys.argv[1:]))"
+    output = run_literal(prefix, ["python3", "-I", "-B", "-c", code, *probe], receipt_path, runner=runner)
+    try:
+        actual = json.loads(output)
+    except ValueError as error:
+        raise CaptureError("wrapper probe did not return JSON") from error
+    if actual != probe:
+        raise CaptureError("wrapper changed argument values")
+
+
 def atomic_json(path, data):
     fd, temporary = tempfile.mkstemp(prefix=".capture-", dir=path.parent)
     try:
@@ -247,8 +289,9 @@ def build_app(run_dir, source, team, runner=subprocess.run):
     """Build once into an isolated target and validate the signed build receipt."""
     run_dir = Path(run_dir).resolve(strict=True)
     source = Path(source).resolve(strict=True)
-    if not run_dir.is_dir() or run_dir.is_relative_to(source):
-        raise CaptureError("build run directory must be outside the source tree")
+    if not run_dir.is_dir() or (run_dir.is_relative_to(source)
+                                and not run_dir.is_relative_to(source / "target/history-runs")):
+        raise CaptureError("build run directory must be outside source inputs")
     if run_dir.stat().st_dev != source.stat().st_dev:
         raise CaptureError("build run directory is outside the guarded filesystem")
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
