@@ -37,14 +37,21 @@ def sample():
 
 
 def host_sample():
-    # Event/timestamp field names follow recorder.py's JSONL writer. Values are fixture data.
-    return {"scope": "mac-real-ssh", "cases": [
-        {"kind": kind, "receiver_records": [
-            {"event": "exec", "t": 100.0}, {"event": "run", "t": 118.1},
-            {"event": "end", "t": 118.2, "status": 0},
-            {"event": "exec", "t": 119.0}, {"event": "run", "t": 137.1},
-            {"event": "end", "t": 137.2, "status": 120}],
-         "local_settled": 119.1, "observed_until": 139.1} for kind in ("trust", "credential")]}
+    # Sanitized from the 2026-11-30 private Mac SSH receiver's JSONL and
+    # its local settlement/observation output; only event names and times remain.
+    values = {
+        'trust': (1796062773.066, 1796062793.046, [
+            ('exec', 1796062754.820704), ('run', 1796062772.831837), ('end', 1796062772.884182),
+            ('exec', 1796062773.028309), ('run', 1796062791.032508), ('end', 1796062791.122541)]),
+        'credential': (1796062811.759, 1796062831.737, [
+            ('exec', 1796062793.4881861), ('run', 1796062811.499138), ('end', 1796062811.572841),
+            ('exec', 1796062811.713143), ('run', 1796062829.7219179), ('end', 1796062829.784535)]),
+    }
+    return {'scope': 'mac-real-ssh', 'cases': [
+        {'kind': kind, 'local_settled': settled, 'observed_until': observed,
+         'receiver_records': [{'event': event, 't': timestamp} for event, timestamp in records]}
+        for kind, (settled, observed, records) in values.items()]}
+
 
 
 class EntryOracleTests(unittest.TestCase):
