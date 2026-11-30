@@ -161,6 +161,11 @@ def observed_gate_progress(records):
     target = set(ids[:4])
     current = {}
     last = {}
+    transitions = []
+    tabs = spawned[0].get("tab_ids")
+    connection = spawned[0].get("connection_id")
+    if not isinstance(tabs, list) or len(tabs) != 2 or tabs[0] == tabs[1]:
+        raise EvidenceError("invalid target and parking tabs")
     completed = -1
     seen_spawn = False
     for row in records:
@@ -169,11 +174,20 @@ def observed_gate_progress(records):
             seen_spawn = True
         if kind in ("pane-census", "interval-complete") and not seen_spawn:
             raise EvidenceError("gate observation precedes fixture spawn")
+        if kind == "tab-transition" and completed < 20:
+            expected_pair = [(tabs[0], tabs[1]), (tabs[1], tabs[0])]
+            if (completed < 0 or current or len(transitions) >= 2
+                    or (row.get("from"), row.get("to")) != expected_pair[len(transitions)]
+                    or row.get("connection_id") != connection):
+                raise EvidenceError("unexpected tab transition during gate")
+            transitions.append(row)
         if kind == "pane-census":
             index, terminal = row.get("return_index"), row.get("terminal_id")
             expected = completed + 1
             rows = 50_000 if expected == 0 else 10_000
-            if (type(index) is not int or index != expected or expected > 20 or not isinstance(terminal, str) or terminal not in target
+            if (type(index) is not int or index != expected or expected > 20
+                    or (expected > 0 and len(transitions) != 2) or row.get("connection_id") != connection
+                    or not isinstance(terminal, str) or terminal not in target
                     or terminal in current or row.get("history_rows") != rows or row.get("columns") != 200
                     or type(row.get("live_rows")) is not int or row["live_rows"] <= 0
                     or row.get("contiguous") is not True or type(row.get("duplicates")) is not int or row["duplicates"] != 0):
@@ -192,9 +206,12 @@ def observed_gate_progress(records):
                     or any(not isinstance(p, dict) or not isinstance(p.get("terminal_id"), str) for p in panes)
                     or {p["terminal_id"] for p in panes} != target):
                 raise EvidenceError("interval is missing one or more attachment receipts")
+            if row.get("connection_id") != connection:
+                raise EvidenceError("interval connection changed")
             completed = index
             last = current
             current = {}
+            transitions = []
     displayed = current if current else last
     return {"pane_counts":[{"terminal_id":item, "history_rows":displayed[item]} for item in ids[:4] if item in displayed],
             "returns":max(completed, 0), "fill_complete":completed >= 0}
