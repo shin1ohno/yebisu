@@ -396,7 +396,7 @@ def entitlements_table(entitlements):
     rows = ["## Signed app entitlements", "", "| Key | Value |", "| --- | --- |"]
     rows.extend(f"| {entitlement_cell(key)} | {entitlement_cell(value)} |"
                 for key, value in sorted(entitlements.items()))
-    return "\n".join(rows) + "\n"
+    return "\n".join(rows) + "\n\n"
 
 
 def ipa_entitlements(ipa):

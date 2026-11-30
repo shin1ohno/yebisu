@@ -58,12 +58,12 @@ class ParsingTests(unittest.TestCase):
         for key, value in sorted(ENTITLEMENTS.items()):
             expected.append(f"| ` {json.dumps(key, ensure_ascii=False)} ` | "
                             f"` {json.dumps(value, ensure_ascii=False, sort_keys=True)} ` |")
-        self.assertEqual(table, "\n".join(expected) + "\n")
+        self.assertEqual(table, "\n".join(expected) + "\n\n")
 
     def test_table_escapes_pipes_backticks_newlines_and_html(self):
         self.assertEqual(d.entitlement_cell("a|b\n`<tag>"), '`` "a\\|b\\n`<tag>" ``')
         self.assertEqual(d.entitlement_cell("``"), '``` "``" ```')
-        self.assertEqual(len(d.entitlements_table({"a|b\n`": "**<x>**\n|"}).splitlines()), 5)
+        self.assertEqual(len(d.entitlements_table({"a|b\n`": "**<x>**\n|"}).splitlines()), 6)
 
     def test_plist_data_and_dates_have_lossless_tagged_values(self):
         values = {"data": b"\x00\xff", "date": datetime(2026, 11, 30, 1, 2, 3)}
