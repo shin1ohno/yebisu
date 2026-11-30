@@ -49,6 +49,7 @@ class InstallTests(unittest.TestCase):
         receipt = self.run_case({"info": {"outcome": "failure"},
                                  "error": {"code": 3002, "domain": "com.apple.dt.CoreDeviceError"}}, 1)
         self.assertFalse(receipt["complete"])
+        self.assertIn("CoreDevice error 3002", receipt["error"])
         self.assertEqual(receipt["owner_action"], "rerun the install step")
 
     def test_error_json_fails_even_when_exit_is_zero(self):

@@ -42,14 +42,18 @@ def install_app(run_dir, device, app, runner=subprocess.run):
     try:
         result = runner(argv, capture_output=True, text=True, timeout=600, check=False)
         outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
-        if result.returncode != 0:
-            raise CaptureError(f"device install exited {result.returncode}")
         if not receipt.is_file():
-            raise CaptureError("device install did not retain JSON")
+            raise CaptureError(f"device install exited {result.returncode}; did not retain JSON")
         with receipt.open(encoding="utf-8") as stream:
             document = json.load(stream)
-        if not isinstance(document, dict) or document.get("error") is not None:
-            raise CaptureError("device install JSON contains an error")
+        if not isinstance(document, dict):
+            raise CaptureError("device install JSON is not an object")
+        if document.get("error") is not None:
+            detail = document["error"]
+            code = detail.get("code") if isinstance(detail, dict) else None
+            raise CaptureError(f"device install exited {result.returncode}; CoreDevice error {code}")
+        if result.returncode != 0:
+            raise CaptureError(f"device install exited {result.returncode}")
         info = document.get("info")
         if not isinstance(info, dict) or info.get("outcome") != "success":
             raise CaptureError("device install JSON does not confirm success")
