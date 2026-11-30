@@ -723,3 +723,72 @@ def validate_synthetic_inventory(entries):
             raise CaptureError("invalid or duplicate crash inventory entry")
         seen.add(name)
     return {"calibrated": False, "names": sorted(seen)}
+
+
+HOST_CONFIG_PROBE = r'''
+import hashlib, json, os, re, sys, tomllib
+from pathlib import Path
+pid = int(sys.argv[1])
+if pid <= 0:
+    raise ValueError("invalid core PID")
+proc = Path("/proc") / str(pid)
+def process_start():
+    stat = (proc / "stat").read_text()
+    return stat[stat.rfind(")") + 2:].split()[19]
+before = process_start()
+environment = {}
+for entry in (proc / "environ").read_bytes().split(b"\0"):
+    name, separator, value = entry.partition(b"=")
+    if separator and name in (b"HOME", b"XDG_CONFIG_HOME"):
+        key = os.fsdecode(name)
+        if key in environment:
+            raise ValueError("duplicate config environment variable")
+        environment[key] = os.fsdecode(value)
+home = Path(environment.get("HOME") or "/")
+config_root = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
+if not config_root.is_absolute():
+    config_root = (proc / "cwd").resolve(strict=True) / config_root
+path = (config_root / "herdr-core" / "config.toml").resolve(strict=True)
+raw = path.read_bytes()
+if len(raw) > 1024 * 1024:
+    raise ValueError("config too large")
+value = tomllib.loads(raw.decode("utf-8")).get("history_mb")
+lines = [line for line in raw.decode("utf-8").splitlines() if re.match(r"^\s*history_mb\s*=", line)]
+if type(value) is not float or value != 50.0 or len(lines) != 1:
+    raise ValueError("effective history_mb is not uniquely 50.0")
+if process_start() != before:
+    raise ValueError("core PID changed while reading config")
+print(json.dumps({"pid":pid, "process_start_ticks":before, "config_path":str(path),
+                  "config_sha256":hashlib.sha256(raw).hexdigest(), "history_mb":value,
+                  "history_line":lines[0], "effective":True}))
+'''
+
+
+def collect_host_config(run_dir, host_exec_prefix, core_pid, runner=subprocess.run, *, phase=None):
+    """Read only the allocated Linux core's effective config through its own environment."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    if type(core_pid) is not int or core_pid <= 0:
+        raise CaptureError("invalid allocated core PID")
+    if phase not in (None, "before-attach", "after-returns"):
+        raise CaptureError("invalid host config phase")
+    suffix = f"-{phase}" if phase else ""
+    receipt = run_dir / f"host-config{suffix}-command.json"
+    result_path = run_dir / f"host-config{suffix}.json"
+    if receipt.exists() or result_path.exists():
+        raise CaptureError("refuse to reuse host config evidence")
+    try:
+        result = run_literal(host_exec_prefix, ["python3", "-I", "-B", "-c", HOST_CONFIG_PROBE, str(core_pid)],
+                             receipt, runner=runner)
+        document = json.loads(result)
+        if (not isinstance(document, dict) or document.get("pid") != core_pid
+                or document.get("history_mb") != 50.0 or document.get("effective") is not True
+                or not isinstance(document.get("config_path"), str) or not document["config_path"].startswith("/")
+                or not isinstance(document.get("config_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", document["config_sha256"])
+                or not isinstance(document.get("history_line"), str)
+                or not isinstance(document.get("process_start_ticks"), str) or not document["process_start_ticks"].isdigit()):
+            raise CaptureError("host config probe returned invalid evidence")
+        atomic_json(result_path, document)
+        return document
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        raise CaptureError(f"host config evidence failed: {error}") from error

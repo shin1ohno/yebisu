@@ -504,3 +504,42 @@ class CompletedReceiptTests(unittest.TestCase):
                 path.write_text(text)
                 with self.subTest(mutation=mutation), self.assertRaises(capture.CaptureError):
                     capture.parse_completed_receipts(path, "run-1", 42)
+
+class HostConfigProbeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the allocated core runs on Linux")
+    def test_core_process_environment_selects_its_effective_config(self):
+        import os
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            config = root / "chosen" / "herdr-core" / "config.toml"
+            config.parent.mkdir(parents=True)
+            config.write_text("history_mb = 50.0\n")
+            fallback = root / "different-home" / ".config" / "herdr-core" / "config.toml"
+            fallback.parent.mkdir(parents=True)
+            fallback.write_text("history_mb = 49.0\n")
+            env = {**os.environ, "HOME": str(root / "different-home"),
+                   "XDG_CONFIG_HOME": str(root / "chosen"), "TEST_PRIVATE_VALUE": "must-not-appear"}
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], env=env)
+            try:
+                run = root / "run"; run.mkdir()
+                try:
+                    result = capture.collect_host_config(run, [], child.pid)
+                except capture.CaptureError as error:
+                    probe = json.loads((run / "host-config-command.json").read_text())
+                    raise AssertionError(f"host config probe failed: {probe['stderr']}") from error
+                self.assertEqual(result["config_path"], str(config))
+                self.assertEqual(result["history_mb"], 50.0)
+                self.assertEqual(result["config_sha256"], hashlib.sha256(config.read_bytes()).hexdigest())
+                self.assertNotIn("must-not-appear", (run / "host-config-command.json").read_text())
+                first = capture.collect_host_config(run, [], child.pid, phase="before-attach")
+                second = capture.collect_host_config(run, [], child.pid, phase="after-returns")
+                self.assertEqual(first, second)
+                config.write_text("history_mb = 49.0\n")
+                wrong = root / "wrong"; wrong.mkdir()
+                with self.assertRaisesRegex(capture.CaptureError, "exited"):
+                    capture.collect_host_config(wrong, [], child.pid)
+                self.assertIn("not uniquely 50.0", json.loads((wrong / "host-config-command.json").read_text())["stderr"])
+                self.assertFalse((wrong / "host-config.json").exists())
+            finally:
+                child.terminate()
+                child.wait(timeout=5)
