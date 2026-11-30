@@ -275,7 +275,7 @@ class MainRecorderTests(unittest.TestCase):
             value = 0
             def now(self): return self.value
             def sleep(self, seconds): self.value += seconds
-        for case in ("success", "signal", "nonzero", "live", "nineteen", "address", "missing-trace", "truncated-output"):
+        for case in ("success", "signal", "nonzero", "live", "nineteen", "address", "missing-trace", "truncated-output", "progress-error"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 run = Path(root)
                 allocation = {"recorder_time_limit":1, "device_run_dir":"/checkout/target/history-runs/run-1",
@@ -315,7 +315,9 @@ class MainRecorderTests(unittest.TestCase):
                 def inventory(*_args):
                     if case == "missing-trace": raise recorder.CaptureError("trace is missing or unreadable")
                     return {"files":[{"path":"recorded"}]}
-                def progress(): return 19 if case == "nineteen" else 20
+                def progress():
+                    if case == "progress-error": raise RuntimeError("progress reader failed")
+                    return 19 if case == "nineteen" else 20
                 if case == "success":
                     result = recorder.wait_main_trace(run, allocation, started, process, progress, runner=runner,
                                                      monotonic=clock.now, sleep=clock.sleep, inventory=inventory)
@@ -328,8 +330,9 @@ class MainRecorderTests(unittest.TestCase):
                 if case == "live":
                     self.assertEqual((end["state"], end["last_observed_state"], end["pid"]), ("failed", "live", 123))
                 if case == "nineteen": self.assertEqual(end["state"], "incomplete")
+                if case == "progress-error": self.assertEqual((end["state"], end["error"]), ("failed", "progress reader failed"))
                 removed = [argv for argv in calls if argv[:2] == ["hc","rm"]]
-                self.assertEqual(len(removed), 0 if case in ("live", "address", "truncated-output", "signal", "nonzero") else 1)
+                self.assertEqual(len(removed), 0 if case in ("live", "address", "truncated-output", "signal", "nonzero", "progress-error") else 1)
                 self.assertTrue(all(argv[-1] == "mini/t1" for argv in removed))
 
     def test_local_recorder_keeps_its_handle_and_never_signals(self):
