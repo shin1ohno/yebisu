@@ -27,6 +27,21 @@ def atomic_json(path, data):
             os.unlink(name)
 
 
+OWNER_ACTIONS = [
+    "Connect to the allocated disposable target once after the helper signals readiness.",
+    "Perform 20 parking-to-target returns: 20 away and 20 back selections, waiting after each return.",
+    "After the primary gate, run the other five cases: one, two and four panes at 120 columns, and one and two at 200.",
+    "Perform one separate disconnect/reconnect cycle and one physical scroll plus Jump to bottom; confirm the feel.",
+    "For the live-editor check, perform one extra away/back pair: two tab selections.",
+    "Perform one Japanese composition and commit and one hardware-keyboard input; confirm the feel and candidate/cursor alignment.",
+]
+CONTROLLER_ALLOCATION_INPUTS = [
+    "disposable host and core session", "effective 50.0 MB history configuration",
+    "device and hardware identifiers", "device_machine and device execution prefix",
+    "host execution prefix", "mini build and M5 device slot", "memory metric if physical footprint is unavailable",
+]
+
+
 CALIBRATION_SAMPLES = {
     "Activity Monitor memory export": "calibration-memory.xml",
     "device process listing": "processes-before.json",
@@ -55,6 +70,8 @@ def status(run):
         if key not in data:
             raise ValueError(f"run status lacks {key}")
     data["calibration_samples"] = calibration_status(run)
+    data["required_owner_actions"] = OWNER_ACTIONS
+    data["controller_allocation_inputs"] = CONTROLLER_ALLOCATION_INPUTS
     install_status = run / "install-status.json"
     if install_status.is_file():
         with install_status.open(encoding="utf-8") as stream:
