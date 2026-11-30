@@ -74,3 +74,63 @@ pub(crate) fn connected(
     }
     (view, cx, wire)
 }
+
+/// The host test adapter acknowledges native retirement explicitly; the
+/// Simulator tests must exercise UIKit's real acknowledgement separately.
+pub(super) fn assert_fresh_input(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: &Wire,
+    forbidden: &str,
+) {
+    use sheprd_client::protocol::ClientPaneInputEvent;
+    view.update(cx, |this, _| this.controlled_text_retirement());
+    cx.run_until_parked();
+    cx.simulate_input("palette-sentinel");
+    cx.simulate_input("palette-fifo-fence");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut received = String::new();
+    loop {
+        cx.run_until_parked();
+        match wire {
+            Wire::Legacy(rx) => {
+                for message in rx.try_iter() {
+                    if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+                        for event in events {
+                            if let ClientPaneInputEvent::TextCommit(text) = event {
+                                received.push_str(&text);
+                            }
+                        }
+                    }
+                }
+            }
+            Wire::Core(rx) => {
+                for (_, bytes) in rx.try_iter() {
+                    received.push_str(&String::from_utf8_lossy(&bytes));
+                }
+            }
+        }
+        if received.contains("palette-fifo-fence") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal input did not reach FIFO fence: {received:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !received.contains(forbidden),
+        "palette text leaked: {received:?}"
+    );
+    assert_eq!(
+        received.matches("palette-sentinel").count(),
+        1,
+        "{received:?}"
+    );
+    assert_eq!(
+        received.matches("palette-fifo-fence").count(),
+        1,
+        "{received:?}"
+    );
+}

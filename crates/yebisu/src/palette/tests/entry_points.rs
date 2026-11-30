@@ -79,6 +79,8 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
         bounds.size.width > px(0.) && bounds.size.height > px(0.),
         "palette has empty bounds"
     );
+    cx.simulate_input("palette-only-query");
+    cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.install_native_menus(window, cx);
@@ -98,7 +100,12 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
         cx.debug_bounds("action-palette").is_none(),
         "second native menu selection did not close the palette"
     );
-    drop((core_wire, legacy_wire));
+    let wire = match (core_wire, legacy_wire) {
+        (Some(wire), None) => super::support::Wire::Core(wire),
+        (None, Some(wire)) => super::support::Wire::Legacy(wire),
+        _ => panic!("exactly one recorded peer required"),
+    };
+    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
@@ -134,11 +141,7 @@ fn app_chord_opens(cx: &mut TestAppContext, core: bool, prefix: bool, chord: &st
         cx.debug_bounds("action-palette").is_none(),
         "{chord}: Escape left overlay visible"
     );
-    assert!(
-        !wire.observed_contains("palette-only-query"),
-        "{chord}: query leaked to peer"
-    );
-    drop(wire);
+    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
@@ -177,7 +180,11 @@ fn touch_entry_opens(cx: &mut TestAppContext, core: bool, overflow: bool) {
     };
     assert!(panel.size.width > px(0.) && panel.size.height > px(0.));
     view.read_with(cx, |this, _| assert!(this.actions.palette.is_open()));
-    assert!(!wire.observed_contains("palette-only-query"));
+    cx.simulate_input("palette-only-query");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("action-palette").is_none());
+    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
