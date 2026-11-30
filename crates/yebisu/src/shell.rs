@@ -124,7 +124,7 @@ pub(crate) enum Place {
     Keyboard,
     LongPress,
     EditBar,
-    ShortcutsPopover,
+    CommandPalette,
     MenuBar,
     Rail,
     HostsSheet,

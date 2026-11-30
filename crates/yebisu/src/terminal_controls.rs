@@ -48,7 +48,6 @@ impl Smoke {
                 && self.terminal_focus.is_focused(window)
                 && self.terminal.navigating.is_none()
                 && !self.actions.palette.is_open()
-                && !self.shell.shortcuts.open
                 && !self.terminal.reconnect.suspended
                 && self.handoff.stamp.is_some();
             let copy = focused
@@ -116,7 +115,6 @@ impl Smoke {
             || self.find.is_some()
             || self.input_modal()
             || self.actions.palette.is_open()
-            || self.shell.shortcuts.open
         {
             return;
         }
@@ -173,7 +171,6 @@ impl Smoke {
             || self.find.is_some()
             || terminal.navigating.is_some()
             || self.actions.palette.is_open()
-            || self.shell.shortcuts.open
         {
             terminal.input.detach();
             return;
@@ -227,7 +224,6 @@ impl Smoke {
         if self.input_modal()
             || self.terminal.navigating.is_some()
             || self.actions.palette.is_open()
-            || self.shell.shortcuts.open
         {
             self.terminal.input.detach();
             return;
@@ -253,7 +249,6 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.shell.shortcuts.open = false;
         self.begin_settings_modal(window, cx);
     }
 
@@ -347,23 +342,6 @@ impl Smoke {
         }
         if !event.is_held {
             self.actions.key_status = None;
-        }
-        // Escape closes the Shortcuts popover, never reaching the host (S1).
-        if self.shell.shortcuts.open && event.keystroke.key == "escape" {
-            self.shell.shortcuts.open = false;
-            self.actions.consumed.insert(event.keystroke.key.clone());
-            cx.stop_propagation();
-            window.prevent_default();
-            window.notify_text_input_changed(&self.terminal_focus);
-            cx.notify();
-            return;
-        }
-        // Any other key, paste and copy included, stays in the app while
-        // the popover is open.
-        if self.shell.shortcuts.open {
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
         }
         #[cfg(target_os = "ios")]
         if let Some(action) = herdr_uikit::native_edit_action() {

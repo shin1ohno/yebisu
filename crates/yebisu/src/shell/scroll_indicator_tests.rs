@@ -63,7 +63,6 @@ fn every_list_tracks_its_indicator_and_draws_its_thumb() {
         ("hosts_list", include_str!("hosts_sheet/view.rs")),
         ("add_host", include_str!("hosts_sheet/view.rs")),
         ("nearby", include_str!("hosts_sheet/nearby_view.rs")),
-        ("shortcuts", include_str!("shortcuts/view.rs")),
         ("overflow_menu", include_str!("overflow_menu.rs")),
         ("new_space", include_str!("herdr2_frame/new_space.rs")),
         ("compact_sidebar", include_str!("compact/panels.rs")),

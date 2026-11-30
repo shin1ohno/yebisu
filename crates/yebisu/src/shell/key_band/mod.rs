@@ -486,7 +486,6 @@ impl Smoke {
             || self.find.is_some()
             || self.find_handoff.paused
             || self.actions.palette.is_open()
-            || self.shell.shortcuts.open
         {
             return;
         }

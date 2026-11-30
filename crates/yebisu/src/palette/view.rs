@@ -9,6 +9,28 @@ use gpui::{prelude::*, *};
 use sheprd_commands::Command;
 
 impl Smoke {
+    pub(crate) fn shortcuts_settings_line(&self) -> String {
+        if self.actions.herdr_prefix {
+            let host = self.setup.host_name(&self.terminal.reconnect.target);
+            return if host.display().is_empty() {
+                "Shortcut style: Herdr prefix".into()
+            } else {
+                format!("Shortcut style: Herdr prefix · keys from {host}'s Herdr config")
+            };
+        }
+        let command = if self.terminal.input.options.command_control {
+            "Ctrl"
+        } else {
+            "Local"
+        };
+        let priority = if self.actions.terminal_priority {
+            "Terminal"
+        } else {
+            "App"
+        };
+        format!("Command key: {command} · Shortcut priority: {priority}")
+    }
+
     pub(crate) fn render_palette(
         &self,
         window: &Window,

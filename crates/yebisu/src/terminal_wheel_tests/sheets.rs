@@ -1,8 +1,5 @@
 //! T6: a sheet over the terminal scrolls its own list under the finger and
-//! the terminal gets nothing. The ••• menu's list is checked in
-//! `shell/frame_overlay_tests/wave1_follow_up.rs`. The Shortcuts popover's
-//! rows carry no debug selector (`shell/shortcuts/view.rs`, `shortcut_row`),
-//! so its list is checked through its scroll indicator's handle.
+//! the terminal gets nothing. The palette's rows scroll in its own handle.
 use super::*;
 use crate::settings::SettingsHost;
 use std::path::PathBuf;
@@ -94,24 +91,26 @@ fn the_hosts_sheet_scrolls_its_list_over_the_terminal(cx: &mut TestAppContext) {
     assert_eq!(wheels(&view, cx, &wire), []);
 }
 
-/// T6, Shortcuts: the popover's rows, open over the terminal, scroll under
-/// the finger. Its rows have no debug selector, so the rows' scroll handle
-/// (the one its indicator reads) tells.
+/// T6: palette rows scroll over the terminal without reaching its peer.
 #[gpui::test]
-fn the_shortcuts_popover_scrolls_its_rows_over_the_terminal(cx: &mut TestAppContext) {
+fn the_palette_scrolls_its_rows_over_the_terminal(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
     install(&view, cx, single(|_| {}));
-    // Narrower than the two-column popover (`popover_columns`) and short, so
-    // its single column of rows overflows.
     cx.simulate_resize(size(px(780.), px(560.)));
+    cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    view.update(cx, |this, cx| {
-        this.shell.shortcuts.open = true;
-        cx.notify();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
+        })
     });
     cx.run_until_parked();
     let rows = view.read_with(cx, |this, _| {
-        this.shell.indicators.shortcuts.handle().clone()
+        let Some(session) = this.actions.palette.session.as_ref() else {
+            panic!("palette not open")
+        };
+        session.scroll.clone()
     });
     assert!(
         rows.max_offset().y > px(0.),

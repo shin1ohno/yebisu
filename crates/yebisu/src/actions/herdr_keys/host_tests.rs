@@ -316,13 +316,13 @@ fn herdr_settings_shortcut_over_host_popup(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn herdr_settings_shortcut_over_shortcuts_popover(cx: &mut TestAppContext) {
+fn herdr_settings_shortcut_after_prefix_help(cx: &mut TestAppContext) {
     let (view, cx) = shortcut_window(cx);
     let _receipts = connect_shortcut_peer(&view, cx);
     cx.simulate_keystrokes("ctrl-a ?");
-    view.update(cx, |this, _| assert!(this.shell.shortcuts.open));
+    view.update(cx, |this, _| assert!(this.actions.palette.is_open()));
     command_comma_opens_settings(&view, cx);
-    view.update(cx, |this, _| assert!(!this.shell.shortcuts.open));
+    view.update(cx, |this, _| assert!(!this.actions.palette.is_open()));
 }
 
 #[gpui::test]
@@ -336,7 +336,8 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
             let bindings = crate::actions::catalog(&this.terminal)
                 .into_iter()
                 .flat_map(|action| action.shortcuts.iter().copied())
-                .chain(["cmd-k", "cmd-/"]);
+                .chain(["cmd-k"])
+                .filter(|binding| !matches!(*binding, "cmd-shift-p" | "cmd-/"));
             for binding in bindings {
                 let keystroke =
                     Keystroke::parse(binding).unwrap_or_else(|error| panic!("{binding}: {error}"));
@@ -352,7 +353,6 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
                 assert!(!this.actions.consumed.contains(&keystroke.key), "{binding}");
                 assert!(!this.actions.palette.is_open(), "{binding}");
                 assert!(this.find.is_none(), "{binding}");
-                assert!(!this.shell.shortcuts.open, "{binding}");
                 this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
             }
         });
@@ -426,10 +426,10 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
     view.update(cx, |this, _| this.actions.herdr_prefix = false);
     cx.simulate_keystrokes("cmd-/");
     view.update(cx, |this, _| {
-        assert!(this.shell.shortcuts.open, "iPad help shortcut")
+        assert!(this.actions.palette.is_open(), "iPad help shortcut")
     });
     cx.simulate_keystrokes("escape");
-    view.update(cx, |this, _| assert!(!this.shell.shortcuts.open));
+    view.update(cx, |this, _| assert!(!this.actions.palette.is_open()));
     command_comma_opens_settings(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| this.end_settings_modal(window, cx));
@@ -589,7 +589,7 @@ fn herdr_prefix_timeout_discards_late_completion(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn herdr_prefix_help_and_ipad_shortcut_open_the_same_popover(cx: &mut TestAppContext) {
+fn herdr_prefix_help_and_ipad_shortcut_open_the_same_palette(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -602,15 +602,27 @@ fn herdr_prefix_help_and_ipad_shortcut_open_the_same_popover(cx: &mut TestAppCon
     wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.refresh_terminal_input();
             this.terminal_focus.focus(window, cx);
             install_profile(this);
             press(this, "cmd-/", window, cx);
-            assert!(this.shell.shortcuts.open, "iPad help");
-            press(this, "escape", window, cx);
+            assert!(this.actions.palette.is_open(), "iPad help");
+            this.close_palette(window, cx);
+            this.controlled_text_retirement();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(
+                this.terminal_focus.is_focused(window),
+                "terminal focus was not restored"
+            );
             this.actions.herdr_prefix = true;
             press(this, "ctrl-a", window, cx);
             press(this, "?", window, cx);
-            assert!(this.shell.shortcuts.open, "Herdr help");
+            assert!(this.actions.palette.is_open(), "Herdr help");
         })
     });
 }

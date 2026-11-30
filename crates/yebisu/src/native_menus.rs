@@ -134,16 +134,6 @@ pub(crate) fn catalog_rows_in_context(
     .collect()
 }
 
-/// Menu glyphs for catalog shortcuts ("cmd-d" -> "⌘D"), joined by " / ".
-/// Shared by the OS menu and the Shortcuts popover.
-pub(crate) fn shortcut_glyphs(shortcuts: &[&str]) -> String {
-    shortcuts
-        .iter()
-        .map(|shortcut| actions::presentation::glyphs(shortcut))
-        .collect::<Vec<_>>()
-        .join(" / ")
-}
-
 fn menu_label(
     row: &actions::Action,
     terminal: &TerminalView,

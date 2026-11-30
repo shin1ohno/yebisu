@@ -65,6 +65,12 @@ fn chrome_entry_points_cover_required_set() {
         assert!(at(EntryAction::NewTab, Place::TabRow), "{name}");
         assert!(at(EntryAction::Split, Place::TabRow), "{name}");
         assert!(at(EntryAction::Shortcuts, Place::StatusBar), "{name}");
+        assert!(at(EntryAction::NewTab, Place::CommandPalette), "{name}");
+        assert!(at(EntryAction::Split, Place::CommandPalette), "{name}");
+        assert!(
+            !at(EntryAction::Shortcuts, Place::CommandPalette),
+            "{name}: recursive palette entry"
+        );
         assert_eq!(
             at(EntryAction::Reconnect, Place::StatusBar),
             !state.connected,
