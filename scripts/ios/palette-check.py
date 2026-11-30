@@ -181,6 +181,9 @@ def main():
             terminate(device)
             if peer.exists():
                 shutil.copyfile(peer, directory / f"{scenario}-peer.jsonl")
+            observation = data / "p0-smoke.jsonl"
+            if observation.exists():
+                shutil.copyfile(observation, directory / f"{scenario}-observation.jsonl")
         events = attachment(directory, result, scenario)
         (directory / f"{scenario}-events.json").write_text(json.dumps(events, indent=2) + "\n")
         verdicts.append(oracle.validate(host, events, live_jsonl.read_records(directory / f"{scenario}-peer.jsonl"), style))

@@ -29,7 +29,11 @@ pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
 impl Smoke {
     pub(crate) fn palette_qa(&self, window: &Window) -> Value {
         let Some(session) = &self.actions.palette.session else {
-            return json!({"open": false, "retirement_pending": self.actions.palette.retiring.is_some(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations});
+            #[cfg(target_os = "ios")]
+            let native_status = self.native_retirement_status();
+            #[cfg(not(target_os = "ios"))]
+            let native_status: Option<&str> = None;
+            return json!({"open": false, "retirement_pending": self.actions.palette.retiring.is_some(), "restore_pending": self.terminal.restore_keys, "retirement_reason": self.retirement.reason, "native_retirement": native_status, "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations});
         };
         let paint = session.qa.borrow();
         let rows = self.palette_catalog();

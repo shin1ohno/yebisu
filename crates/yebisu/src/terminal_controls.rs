@@ -123,6 +123,12 @@ impl Smoke {
         if !self.terminal.open || !self.terminal.input.ready {
             return;
         }
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        if self.actions.palette.retiring.is_some() {
+            self.observation.record(serde_json::json!({"kind":"palette-restore-attempt", "connected":self.terminal.live.connected,
+                "ready":self.terminal.input.ready,"reason":self.retirement.reason,"native":self.native_retirement_status(),
+                "generation":self.terminal.link.generation}));
+        }
         self.terminal.restore_keys = false;
         self.restore_terminal_keys(window, cx, "switch-restore");
     }
