@@ -34,6 +34,18 @@ class LiteralWrapperTests(unittest.TestCase):
 
 
 class TextTransferTests(unittest.TestCase):
+    def test_binary_bundle_is_inventoried_but_not_copied(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            artifact = root / "sample.trace"
+            artifact.mkdir()
+            (artifact / "data.bin").write_bytes(b"\0\xffbinary")
+            result = capture.inventory_binary_directory(root, str(artifact), "main-trace", [])
+            self.assertEqual(result["device_path"], str(artifact))
+            self.assertEqual(result["files"][0]["sha256"], hashlib.sha256(b"\0\xffbinary").hexdigest())
+            self.assertTrue((root / "inventory-main-trace.json").is_file())
+            self.assertFalse((root / "main-trace").exists())
+
     def test_local_copy_preserves_hash_and_rejects_binary(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

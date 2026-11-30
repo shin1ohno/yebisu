@@ -294,6 +294,65 @@ def pull_text(run_dir, source, destination, device_machine, device_exec_prefix, 
     return outcome
 
 
+DIRECTORY_INVENTORY = r'''
+import hashlib,json,os,pathlib,sys
+root=pathlib.Path(sys.argv[1])
+if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+    raise SystemExit("invalid artifact directory")
+items=[]
+for directory,dirs,files in os.walk(root,followlinks=False):
+    base=pathlib.Path(directory)
+    for name in dirs:
+        if (base/name).is_symlink():
+            raise SystemExit("artifact symlink refused")
+    for name in files:
+        path=base/name
+        if path.is_symlink() or not path.is_file():
+            raise SystemExit("artifact non-file refused")
+        digest=hashlib.sha256()
+        before=path.stat()
+        count=0
+        with path.open("rb") as stream:
+            while chunk:=stream.read(1024*1024):
+                digest.update(chunk)
+                count+=len(chunk)
+        after=path.stat()
+        if (before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_ino,after.st_size,after.st_mtime_ns) or count!=after.st_size:
+            raise SystemExit("artifact changed during inventory")
+        items.append({"path":str(path.relative_to(root)),"size":count,"sha256":digest.hexdigest()})
+items.sort(key=lambda item:item["path"])
+if not items:
+    raise SystemExit("artifact directory is empty")
+print(json.dumps(items,sort_keys=True,separators=(",",":")))
+'''
+
+
+def inventory_binary_directory(run_dir, remote_path, label, device_exec_prefix, runner=subprocess.run):
+    """Hash each device-side bundle file without transferring the binary bundle."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    if label not in ("app", "calibration-trace", "main-trace") or not Path(remote_path).is_absolute():
+        raise CaptureError("invalid device artifact inventory")
+    output = run_literal(device_exec_prefix, ["python3", "-I", "-B", "-c", DIRECTORY_INVENTORY, remote_path],
+                         run_dir / f"inventory-{label}-command.json", runner=runner)
+    try:
+        items = json.loads(output)
+    except ValueError as error:
+        raise CaptureError("device artifact inventory is not JSON") from error
+    if (not isinstance(items, list) or not items or any(
+            not isinstance(item, dict) or not isinstance(item.get("path"), str)
+            or type(item.get("size")) is not int or item["size"] < 0
+            or not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+            for item in items)):
+        raise CaptureError("device artifact inventory has invalid entries")
+    names = [item["path"] for item in items]
+    if names != sorted(set(names)) or any(Path(name).is_absolute() or ".." in Path(name).parts for name in names):
+        raise CaptureError("device artifact inventory is unordered or unsafe")
+    result = {"device_path": remote_path, "files": items,
+              "inventory_sha256": hashlib.sha256(output.encode()).hexdigest()}
+    atomic_json(run_dir / f"inventory-{label}.json", result)
+    return result
+
+
 def atomic_json(path, data):
     fd, temporary = tempfile.mkstemp(prefix=".capture-", dir=path.parent)
     try:
