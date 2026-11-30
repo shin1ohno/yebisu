@@ -802,6 +802,25 @@ def run_verified_primary(run_dir, allocation, device, udid, pid, start_index, *,
                           timeout=allocation["post_gate_reserve"])
 
 
+def selected_primary_metric(run, gate, qa):
+    import hashlib
+    candidate = Path(gate.get("candidate", ""))
+    if candidate.is_symlink() or candidate.name != "bundle.physical.json" or not candidate.resolve(strict=True).is_relative_to(run):
+        raise ValueError("primary physical candidate is unavailable")
+    raw, identity = qa._qa_read_owned(candidate)
+    status_raw, status_id = qa._qa_read_owned(run / "validator-status.json")
+    document, status = qa._qa_json(raw), qa._qa_json(status_raw)
+    if (not isinstance(status, dict) or status.get("source") != "physical" or status.get("candidate") != str(candidate)
+            or status.get("candidate_sha256") != hashlib.sha256(raw).hexdigest()
+            or gate.get("candidate_sha256") != hashlib.sha256(raw).hexdigest()
+            or gate.get("producer_sha256") != hashlib.sha256(status_raw).hexdigest() or not isinstance(document, dict)
+            or not isinstance(document.get("memory"), dict) or not isinstance(document["memory"].get("metric"), str)
+            or not document["memory"]["metric"].strip() or qa._qa_read_owned(candidate) != (raw, identity)
+            or qa._qa_read_owned(run / "validator-status.json") != (status_raw, status_id)):
+        raise ValueError("primary memory metric provenance is invalid")
+    return document["memory"]["metric"]
+
+
 def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, coordinator, write_status,
                       clock, source="physical", monotonic=None, sleep=None, wall_ns=None):
     """Run one case in order; synthetic exercises never become physical results."""
@@ -850,7 +869,8 @@ def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, c
         receipt = qa._qa_json(raw)
         if (not isinstance(measurement, dict) or measurement.get("run_id") != case.name or measurement.get("pid") != launch["pid"]
                 or measurement.get("source") != source or measurement.get("calibrated") is not True or measurement.get("complete") is not True
-                or measurement.get("metric") not in ("physical_footprint", "rss") or type(measurement.get("sample_count")) is not int
+                or not isinstance(measurement.get("metric"), str) or not measurement["metric"].strip()
+                or type(measurement.get("sample_count")) is not int
                 or measurement["sample_count"] < 2 or type(measurement.get("baseline_bytes")) is not int
                 or type(measurement.get("peak_bytes")) is not int or not 0 < measurement["baseline_bytes"] <= measurement["peak_bytes"]
                 or measurement.get("trace_sha256") != receipt["artifacts"]["trace"]):
@@ -859,6 +879,8 @@ def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, c
             joined.update(memory_result="pending", physical_result="pending", measurement=measurement)
             outcome.update(state="synthetic", launch=launch, inspection=receipt, qa=joined, planned_end=None)
         else:
+            if measurement["metric"] != selected_primary_metric(primary, gate, qa):
+                raise ValueError("matrix memory metric differs from the primary selection")
             ended = authorize_termination(primary, inspection["receipt"], expected, inspection["artifacts"], adapter.terminate,
                                           qa=qa, write_status=write_status)
             if ended.get("complete") is not True: raise ValueError(ended.get("error") or "matrix process exit is incomplete")

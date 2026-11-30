@@ -191,6 +191,9 @@ def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, sig
         app_sha, fork_sha = signed.get("app_sha"), signed.get("fork_revision")
         if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value) for value in (app_sha, fork_sha)):
             raise ValueError("signed build revisions are invalid")
+        binding = None
+        if evidence_source == "physical" and PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED:
+            binding = (_qa_read_owned(candidate), _qa_read_owned(run / "validator-status.json"))
         check = Path(__file__).with_name("history-check.py")
         argv = [sys.executable, "-I", "-B", str(check), str(candidate), "--app-sha", app_sha, "--fork-sha", fork_sha]
         command = (runner or subprocess.run)(argv, capture_output=True, text=True, timeout=30, check=False)
@@ -203,6 +206,17 @@ def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, sig
             raise ValueError("physical inspection evidence is incomplete")
         if not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED:
             raise ValueError("real M5 process, trace and crash evidence adapters are uncalibrated")
+        import hashlib
+        if binding is None or _qa_read_owned(candidate) != binding[0] or _qa_read_owned(run / "validator-status.json") != binding[1]:
+            raise ValueError("physical producer evidence changed during validation")
+        producer = _qa_json(binding[1][0])
+        if (not isinstance(producer, dict) or producer.get("source") != "physical" or producer.get("failure") is not None
+                or type(producer.get("validator_exit")) is not int or producer["validator_exit"] != 0 or producer.get("candidate") != str(candidate)
+                or candidate.name != "bundle.physical.json" or producer.get("app_sha") != app_sha or producer.get("fork_sha") != fork_sha
+                or producer.get("candidate_sha256") != hashlib.sha256(binding[0][0]).hexdigest()):
+            raise ValueError("physical candidate lacks verified producer provenance")
+        result["candidate_sha256"] = hashlib.sha256(binding[0][0]).hexdigest()
+        result["producer_sha256"] = hashlib.sha256(binding[1][0]).hexdigest()
         result.update(source="physical", crash_complete=True, accepted=True)
     except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         result["failure"] = str(error)
@@ -367,7 +381,8 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
         spec = importlib.util.spec_from_file_location("history_device_postgate", Path(__file__).with_name("history_device_postgate.py"))
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
         expected = {key:inspection.get(key) for key in ("run_id", "pid", "device", "end_sequence")}
-        access = SimpleNamespace(_qa_root=_qa_root, _qa_read_owned=_qa_read_owned, _qa_json=_qa_json)
+        access = SimpleNamespace(_qa_root=_qa_root, _qa_read_owned=_qa_read_owned, _qa_json=_qa_json,
+                                 PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED=PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED)
         module.verify_pulled_inspection(run, pulled.get("inspection"), expected, pulled.get("artifacts"), qa=access)
         device_receipt = _qa_json(_qa_read_owned(Path(pulled["inspection"]))[0])
         if any(inspection.get(key) != device_receipt.get(key) for key in ("trace_complete", "process_complete", "crash_complete")):
@@ -376,7 +391,12 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
     if inspection_path.exists() or inspection_path.is_symlink():
         raise ValueError("primary inspection receipt already exists")
     atomic_json(inspection_path, inspection)
-    produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha)
+    if transcript["source"] == "physical":
+        context = {"run":run, "qa":access, "capture":capture, "postgate":module, "signed":signed,
+                   "snapshot":snapshot, "inspection":inspection, "app_sha":app_sha, "fork_sha":fork_sha}
+        produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha, physical_context=context)
+    else:
+        produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha)
     gate = record_primary_gate(run, inspection.get("run_id"), inspection.get("pid"), produced["candidate"], snapshot,
                                signed, inspection, capture, atomic_json)
     report = None if gate.get("accepted") is True else emit_retained_device_qa(run, [], None, None, None, None)

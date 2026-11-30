@@ -11,6 +11,22 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_matrix_uses_primary_metric_with_its_gate_bound_digests(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); candidate = run / "bundle.physical.json"
+            qa._qa_write_once(candidate, {"memory":{"metric":"observed-schema:column:bytes"}})
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            qa._qa_write_once(run / "validator-status.json", {"source":"physical","candidate":str(candidate),"candidate_sha256":digest})
+            producer_digest = hashlib.sha256((run / "validator-status.json").read_bytes()).hexdigest()
+            gate = {"candidate":str(candidate),"candidate_sha256":digest,"producer_sha256":producer_digest}
+            self.assertEqual(postgate.selected_primary_metric(run, gate, qa), "observed-schema:column:bytes")
+            runtime.atomic_json(candidate, {"memory":{"metric":"different"}})
+            with self.assertRaisesRegex(ValueError, "metric provenance"): postgate.selected_primary_metric(run, gate, qa)
+            altered = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            runtime.atomic_json(run / "validator-status.json", {"source":"physical","candidate":str(candidate),"candidate_sha256":altered})
+            with self.assertRaisesRegex(ValueError, "metric provenance"): postgate.selected_primary_metric(run, gate, qa)
+
     def test_local_recorder_prompt_requires_the_same_live_owned_handle(self):
         from unittest import mock
         import history_device_coordinator as coordinator
