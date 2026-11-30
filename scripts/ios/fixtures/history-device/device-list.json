@@ -1,0 +1,77 @@
+{
+  "info": {
+    "outcome": "success"
+  },
+  "result": {
+    "devices": [
+      {
+        "identifier": "00000000-0000-4000-8000-000000000001",
+        "properties": {
+          "hardware": {
+            "reality": "physical",
+            "platform": "iOS",
+            "deviceType": "iPad",
+            "udid": "00000000-0000000000000001"
+          },
+          "state": {
+            "name": "M5",
+            "developerModeStatus": {
+              "enabled": {
+                "mode": 1
+              }
+            }
+          },
+          "connection": {
+            "state": "disconnected",
+            "pairingState": "paired"
+          }
+        },
+        "hardwareProperties": {
+          "reality": "physical",
+          "platform": "iOS",
+          "deviceType": "iPad",
+          "udid": "00000000-0000000000000001"
+        },
+        "deviceProperties": {
+          "name": "M5",
+          "developerModeStatus": "enabled"
+        },
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "disconnected"
+        }
+      },
+      {
+        "identifier": "00000000-0000-4000-8000-000000000002",
+        "properties": {
+          "hardware": {
+            "reality": "simulated",
+            "platform": "iOS",
+            "deviceType": "iPad",
+            "udid": "00000000-0000000000000001"
+          },
+          "state": {
+            "name": "iPad Pro 13-inch (M5)"
+          },
+          "connection": {
+            "state": "disconnected",
+            "pairingState": "paired"
+          }
+        },
+        "hardwareProperties": {
+          "reality": "simulated",
+          "platform": "iOS",
+          "deviceType": "iPad",
+          "udid": "00000000-0000000000000001"
+        },
+        "deviceProperties": {
+          "name": "iPad Pro 13-inch (M5)"
+        },
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "disconnected"
+        }
+      }
+    ]
+  }
+}
