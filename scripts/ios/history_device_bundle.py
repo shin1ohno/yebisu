@@ -208,6 +208,8 @@ def observed_gate_progress(records):
                 raise EvidenceError("interval is missing one or more attachment receipts")
             if row.get("connection_id") != connection:
                 raise EvidenceError("interval connection changed")
+            if not observed_wire_ok(row, sorted(target)):
+                raise EvidenceError("interval transport evidence is incomplete")
             completed = index
             last = current
             current = {}

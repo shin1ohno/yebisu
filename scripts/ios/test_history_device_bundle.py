@@ -293,6 +293,10 @@ class SyntheticProducerTests(unittest.TestCase):
         next(row for row in wrong_marker if row.get("kind") == "pane-census")["oldest_seen"] = "wrong"
         with self.assertRaisesRegex(bundle.EvidenceError, "endpoints mismatch"):
             bundle.observed_gate_progress(wrong_marker)
+        incomplete_wire = copy.deepcopy(records[:first + 1])
+        next(row for row in incomplete_wire if row.get("kind") == "interval-complete")["wire"]["incomplete"] = True
+        with self.assertRaisesRegex(bundle.EvidenceError, "transport evidence"):
+            bundle.observed_gate_progress(incomplete_wire)
         first_return = next(i for i, row in enumerate(records) if row.get("kind") == "interval-complete" and row.get("return_index") == 1)
         for mutation in ("missing-transition", "extra-transition", "wrong-connection"):
             broken = copy.deepcopy(records[:first_return + 1])
