@@ -124,6 +124,18 @@ its own run and case identity, and none is a physical result until its evidence 
 The helper records the measurements,
 markers and reports; the owner does not enter metrics by hand.
 
+For physical confirmations, the controller watches the allocated owner-only host run directory.
+After the primary gate, the helper writes `qa-<kind>-request.json` and a sealed binding for each
+kind `scroll`, `editor` or `input`. The request carries the run ID, gate receipt SHA-256, a unique
+nonce and the exact yes/no questions. The controller asks those questions through its own interface,
+then atomically creates (mode 0600, without replacing an existing file) `qa-<kind>-response.json`:
+`version: 1`, the same `run_id`, `kind` and `nonce`, `source: "controller"`, an `answers` object
+with exactly the request's question keys and boolean values, the absolute `decision_path`, its
+lowercase `decision_sha256`, and the host-clock `answered_ns`. The helper retains that reference
+without reading the controller's state directory. A stale, changed, duplicate, malformed or late
+response leaves the item incomplete; a `false` answer records failure and is not retried. No
+measurement or metric is requested from the owner.
+
 The editor check joins the owned editor's captured alternate-screen entry, the returned pane's
 nonblank zero-history observation and the owner's physical confirmation. The emulator's own
 alternate-screen mode after reattachment is **unverified**: the pinned revision does not expose

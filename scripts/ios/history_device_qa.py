@@ -98,6 +98,13 @@ def status(run):
         if data["trace_readiness"].get("physical_ready") is not True:
             data.update(phase="incomplete", failure=data["trace_readiness"].get("error") or "xctrace start notification is uncalibrated",
                         owner_action="wait for the controller; do not connect the target yet")
+    for kind in ("scroll", "editor", "input"):
+        confirmation = run / f"qa-{kind}-result.json"
+        if confirmation.is_file():
+            with confirmation.open(encoding="utf-8") as stream: outcome = json.load(stream)
+            if not isinstance(outcome, dict) or outcome.get("state") in ("failed", "incomplete"):
+                data.update(phase="incomplete", failure=outcome.get("error") if isinstance(outcome, dict) else "invalid QA confirmation",
+                            owner_action="wait for the controller to inspect the physical QA response")
     gate_status = run / "primary-gate-status.json"
     if gate_status.is_file():
         with gate_status.open(encoding="utf-8") as stream: data["primary_gate"] = json.load(stream)
@@ -408,3 +415,192 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
             return {"phase":"matrix", "owner_action":"wait while the helper ends its inspected case", "automatic":f"terminate-case-{index}"}
         if not ended(case_end, case_launch["pid"]): raise ValueError("matrix owned process exit is not verified")
     return {"phase":"qa-review", "owner_action":"wait for final QA review; editor alternate-screen mode remains unverified", "automatic":None}
+
+
+QA_QUESTIONS = {
+    "scroll": {"scroll":"Did touch scrolling and Jump to bottom feel correct?"},
+    "editor": {"editor":"Did the live editor screen look correct after the return?"},
+    "input": {"japanese":"Did Japanese composition and commit feel correct?",
+              "hardware_keyboard":"Did hardware-keyboard input feel correct?",
+              "candidate_cursor":"Did the cursor and IME candidate bounds match?"},
+}
+
+
+def _qa_root(run_dir):
+    import os
+    from pathlib import Path
+    path = Path(run_dir)
+    if path.is_symlink(): raise ValueError("QA run directory is a symlink")
+    run = path.resolve(strict=True); meta = run.stat()
+    if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise ValueError("QA run directory is not owner-only")
+    return run
+
+
+def _qa_read_owned(path):
+    import os
+    import stat
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        meta = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077
+                or meta.st_nlink != 1 or meta.st_size > 65536):
+            raise ValueError("QA receipt is not an owner-only regular file")
+        raw = stream.read(65537)
+    current = path.lstat()
+    identity = lambda item:(item.st_dev, item.st_ino, item.st_mtime_ns, item.st_size)
+    if len(raw) > 65536 or identity(meta) != identity(current):
+        raise ValueError("QA receipt was replaced while being read")
+    return raw, identity(meta)
+
+
+def _qa_json(raw):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result: raise ValueError("QA JSON contains a duplicate field")
+            result[key] = value
+        return result
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def _qa_write_once(path, value):
+    import os
+    import tempfile
+    fd, temporary = tempfile.mkstemp(prefix=".qa-receipt-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, sort_keys=True); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+
+
+def _physical_gate(gate, run_id):
+    if (not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED or not isinstance(gate, dict) or gate.get("run_id") != run_id
+            or gate.get("source") != "physical" or gate.get("accepted") is not True
+            or type(gate.get("validator_exit")) is not int or gate["validator_exit"] != 0
+            or gate.get("crash_complete") is not True or type(gate.get("last_sequence")) is not int
+            or gate["last_sequence"] <= 0):
+        raise ValueError("physical primary gate is not verified")
+    return "physical"
+
+
+def create_qa_request(run_dir, kind, *, gate_verifier=None, wall_ns=None, monotonic_ns=None):
+    """Publish one nonce-bound, gate-bound physical confirmation request."""
+    import hashlib
+    import os
+    import re
+    import secrets
+    import time
+    run = _qa_root(run_dir)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run.name): raise ValueError("invalid QA run identity")
+    if kind not in QA_QUESTIONS: raise ValueError("unknown QA confirmation kind")
+    request, seal, response, result = (run / f"qa-{kind}-{suffix}.json" for suffix in ("request", "seal", "response", "result"))
+    if any(os.path.lexists(path) for path in (request, seal, response, result)):
+        raise ValueError("QA confirmation has already started")
+    gate_raw, gate_identity = _qa_read_owned(run / "gate-pass.json")
+    source = (gate_verifier or _physical_gate)(_qa_json(gate_raw), run.name)
+    if source not in ("physical", "synthetic"): raise ValueError("QA gate evidence source is invalid")
+    now = (wall_ns or time.time_ns)()
+    if type(now) is not int or now < gate_identity[2]: raise ValueError("QA request clock regressed behind gate receipt")
+    issued_mono = (monotonic_ns or time.monotonic_ns)()
+    if type(issued_mono) is not int or issued_mono < 0: raise ValueError("QA request monotonic time is invalid")
+    payload = {"version":1, "run_id":run.name, "kind":kind, "nonce":secrets.token_hex(16),
+               "gate_sha256":hashlib.sha256(gate_raw).hexdigest(), "issued_ns":now, "issued_mono_ns":issued_mono,
+               "questions":QA_QUESTIONS[kind], "evidence_source":source}
+    _qa_write_once(request, payload)
+    request_raw, request_identity = _qa_read_owned(request)
+    if request_identity[2] < gate_identity[2]: raise ValueError("QA request predates the gate receipt")
+    _qa_write_once(seal, {"request_sha256":hashlib.sha256(request_raw).hexdigest(), "request_identity":list(request_identity),
+                          "gate_sha256":payload["gate_sha256"], "gate_identity":list(gate_identity)})
+    return payload
+
+
+def wait_qa_response(run_dir, kind, timeout, *, monotonic=None, sleep=None, wall_ns=None):
+    """Retain one controller response; no, stale data and timeout are terminal."""
+    import hashlib
+    import os
+    import re
+    import time
+    run = _qa_root(run_dir)
+    if kind not in QA_QUESTIONS or type(timeout) is not int or not 1 <= timeout <= 7200:
+        raise ValueError("invalid QA confirmation wait")
+    request, seal, response, result_path = (run / f"qa-{kind}-{suffix}.json" for suffix in ("request", "seal", "response", "result"))
+    if os.path.lexists(result_path): raise ValueError("QA confirmation has already ended")
+    now_mono, pause, now_wall = monotonic or time.monotonic, sleep or time.sleep, wall_ns or time.time_ns
+    result = {"run_id":run.name, "kind":kind, "state":"incomplete", "answers":None, "error":None}
+    try:
+        request_raw, request_id = _qa_read_owned(request)
+        seal_raw, _ = _qa_read_owned(seal)
+        gate_raw, gate_id = _qa_read_owned(run / "gate-pass.json")
+        item, binding = _qa_json(request_raw), _qa_json(seal_raw)
+        if (not isinstance(item, dict) or set(item) != {"version","run_id","kind","nonce","gate_sha256","issued_ns","issued_mono_ns","questions","evidence_source"}
+                or item.get("version") != 1 or item.get("run_id") != run.name or item.get("kind") != kind
+                or not isinstance(item.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{32}", item["nonce"])
+                or item.get("questions") != QA_QUESTIONS[kind] or item.get("evidence_source") not in ("physical","synthetic")
+                or type(item.get("issued_ns")) is not int or type(item.get("issued_mono_ns")) is not int
+                or item["issued_mono_ns"] < 0 or request_id[2] < gate_id[2]
+                or not isinstance(binding, dict) or set(binding) != {"request_sha256","gate_sha256","request_identity","gate_identity"}
+                or binding.get("request_sha256") != hashlib.sha256(request_raw).hexdigest() or binding.get("request_identity") != list(request_id)
+                or binding.get("gate_sha256") != hashlib.sha256(gate_raw).hexdigest() or binding.get("gate_identity") != list(gate_id)
+                or item.get("gate_sha256") != binding["gate_sha256"]):
+            raise ValueError("QA request or gate receipt was changed")
+        started = item["issued_mono_ns"] / 1_000_000_000
+        if now_mono() < started: raise ValueError("QA monotonic clock regressed")
+        deadline = started + timeout
+        while not os.path.lexists(response) and now_mono() < deadline:
+            pause(min(0.2, max(0, deadline - now_mono())))
+        if not os.path.lexists(response) or now_mono() >= deadline:
+            raise ValueError("QA confirmation timed out")
+        raw, response_id = _qa_read_owned(response)
+        reply = _qa_json(raw)
+        fields = {"version","run_id","kind","nonce","source","answers","decision_path","decision_sha256","answered_ns"}
+        if (not isinstance(reply, dict) or set(reply) != fields or reply.get("version") != 1
+                or reply.get("run_id") != run.name or reply.get("kind") != kind or reply.get("nonce") != item["nonce"]
+                or reply.get("source") != "controller" or not isinstance(reply.get("answers"), dict)
+                or set(reply["answers"]) != set(QA_QUESTIONS[kind])
+                or any(type(value) is not bool for value in reply["answers"].values())
+                or not isinstance(reply.get("decision_path"), str) or not reply["decision_path"].startswith("/")
+                or any(ord(char) < 32 or ord(char) == 127 for char in reply["decision_path"])
+                or ".." in __import__("pathlib").Path(reply["decision_path"]).parts
+                or not isinstance(reply.get("decision_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", reply["decision_sha256"])
+                or type(reply.get("answered_ns")) is not int or reply["answered_ns"] <= item["issued_ns"]
+                or reply["answered_ns"] > now_wall() + 5_000_000_000 or response_id[2] <= request_id[2]):
+            raise ValueError("QA response identity, fields or ordering is invalid")
+        if (_qa_read_owned(request) != (request_raw, request_id) or _qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_id)
+                or _qa_read_owned(response) != (raw, response_id)):
+            raise ValueError("QA evidence was replaced during validation")
+        result.update(state="confirmed" if all(reply["answers"].values()) else "failed", answers=reply["answers"],
+                      evidence_source=item["evidence_source"], decision_path=reply["decision_path"],
+                      decision_sha256=reply["decision_sha256"], answered_ns=reply["answered_ns"], nonce=item["nonce"],
+                      gate_sha256=binding["gate_sha256"], gate_identity=list(gate_id),
+                      request_sha256=binding["request_sha256"], request_identity=list(request_id),
+                      response_sha256=hashlib.sha256(raw).hexdigest(), response_identity=list(response_id))
+        if result["state"] == "failed": result["error"] = "owner rejected the physical QA item"
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        result["error"] = str(error)
+    _qa_write_once(result_path, result)
+    return result
+
+
+
+def load_controller_answers(run_dir, kind):
+    """Return only a same-run physical controller decision with unchanged source files."""
+    import hashlib
+    run = _qa_root(run_dir)
+    if kind not in QA_QUESTIONS: raise ValueError("unknown QA confirmation kind")
+    result_raw, _ = _qa_read_owned(run / f"qa-{kind}-result.json")
+    result = _qa_json(result_raw)
+    if (not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED or not isinstance(result, dict)
+            or result.get("run_id") != run.name or result.get("kind") != kind or result.get("evidence_source") != "physical"
+            or result.get("state") not in ("confirmed", "failed") or not isinstance(result.get("answers"), dict)
+            or set(result["answers"]) != set(QA_QUESTIONS[kind]) or any(type(value) is not bool for value in result["answers"].values())
+            or (result["state"] == "confirmed") != all(result["answers"].values())):
+        raise ValueError("QA answer is not a verified physical controller decision")
+    for label, path in (("gate", run / "gate-pass.json"), ("request", run / f"qa-{kind}-request.json"),
+                        ("response", run / f"qa-{kind}-response.json")):
+        raw, identity = _qa_read_owned(path)
+        if result.get(f"{label}_sha256") != hashlib.sha256(raw).hexdigest() or result.get(f"{label}_identity") != list(identity):
+            raise ValueError("QA answer evidence was changed or replaced")
+    return dict(result["answers"])

@@ -434,3 +434,146 @@ class PostGatePlanTests(unittest.TestCase):
             result = qa.next_post_gate_action("primary",gate,None,None,None,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
         self.assertEqual(result["phase"], "pending-primary")
         self.assertIsNone(result["automatic"])
+
+
+class ControllerConfirmationTests(unittest.TestCase):
+    def make_request(self, root, kind="scroll"):
+        run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+        gate = run / "gate-pass.json"
+        gate.write_text(json.dumps({"run_id":"qa-run","source":"synthetic"})); gate.chmod(0o600)
+        def synthetic_gate(document, run_id):
+            if document != {"run_id":run_id,"source":"synthetic"}: raise ValueError("wrong fake gate")
+            return "synthetic"
+        request = qa.create_qa_request(run, kind, gate_verifier=synthetic_gate)
+        return run, request
+
+    def reply(self, run, request, **changes):
+        import time
+        time.sleep(0.003)
+        answers = {key:True for key in qa.QA_QUESTIONS[request["kind"]]}
+        reply = {"version":1,"run_id":run.name,"kind":request["kind"],"nonce":request["nonce"],
+                 "source":"controller","answers":answers,"decision_path":"/controller/decision.json",
+                 "decision_sha256":"a" * 64,"answered_ns":time.time_ns()}
+        reply.update(changes)
+        qa._qa_write_once(run / f"qa-{request['kind']}-response.json", reply)
+        return reply
+
+    def test_each_fake_response_keeps_synthetic_provenance_and_exact_fields(self):
+        for kind in ("scroll", "editor", "input"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as root:
+                run, request = self.make_request(root, kind)
+                self.assertEqual(request["evidence_source"], "synthetic")
+                self.assertEqual(request["questions"], qa.QA_QUESTIONS[kind])
+                self.reply(run, request)
+                result = qa.wait_qa_response(run, kind, 5)
+                self.assertEqual(result["state"], "confirmed")
+                self.assertEqual(result["evidence_source"], "synthetic")
+                self.assertNotIn("physical_result", result)
+                self.assertEqual(result["decision_path"], "/controller/decision.json")
+                self.assertEqual(result["decision_sha256"], "a" * 64)
+                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, kind, 5)
+                with self.assertRaisesRegex(ValueError, "already started"): qa.create_qa_request(run, kind)
+
+    def test_wrong_identity_extra_duplicate_stale_or_invalid_answers_fail_once(self):
+        import os
+        for case in ("nonce", "run", "kind", "source", "extra", "missing", "boolean", "stale", "old-file", "path", "hash", "duplicate"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run, request = self.make_request(root)
+                changes = {}
+                if case == "nonce": changes["nonce"] = "f" * 32
+                elif case == "run": changes["run_id"] = "other"
+                elif case == "kind": changes["kind"] = "editor"
+                elif case == "source": changes["source"] = "fixture"
+                elif case == "extra": changes["extra"] = True
+                elif case == "missing": changes["answers"] = {}
+                elif case == "boolean": changes["answers"] = {"scroll":1}
+                elif case == "stale": changes["answered_ns"] = request["issued_ns"]
+                elif case == "path": changes["decision_path"] = "/controller/../other"
+                elif case == "hash": changes["decision_sha256"] = "x" * 64
+                reply = self.reply(run, request, **changes)
+                path = run / "qa-scroll-response.json"
+                if case == "old-file":
+                    timestamp = (run / "qa-scroll-request.json").stat().st_mtime_ns - 1
+                    os.utime(path, ns=(timestamp,timestamp))
+                if case == "duplicate":
+                    raw = json.dumps(reply)[:-1] + ',"source":"controller"}'
+                    path.write_text(raw); path.chmod(0o600)
+                result = qa.wait_qa_response(run, "scroll", 5)
+                self.assertEqual(result["state"], "incomplete")
+                self.assertTrue(result["error"])
+                self.assertIsNone(result["answers"])
+                with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 5)
+
+    def test_no_is_a_failed_item_and_timeout_never_retries(self):
+        with tempfile.TemporaryDirectory() as root:
+            run, request = self.make_request(root)
+            self.reply(run, request, answers={"scroll":False})
+            result = qa.wait_qa_response(run, "scroll", 5)
+            self.assertEqual((result["state"], result["answers"]), ("failed", {"scroll":False}))
+            self.assertIn("owner rejected", result["error"])
+        with tempfile.TemporaryDirectory() as root:
+            run, request = self.make_request(root)
+            after_deadline = request["issued_mono_ns"] / 1_000_000_000 + 2
+            result = qa.wait_qa_response(run, "scroll", 1, monotonic=lambda:after_deadline, sleep=lambda _value:None)
+            self.assertEqual(result["state"], "incomplete")
+            self.assertIn("timed out", result["error"])
+            with self.assertRaisesRegex(ValueError, "already ended"): qa.wait_qa_response(run, "scroll", 1)
+
+    def test_rewritten_request_gate_or_response_is_rejected(self):
+        from unittest import mock
+        for case in ("request", "gate", "request-same", "gate-same", "response"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run, request = self.make_request(root); self.reply(run, request)
+                if case in ("request", "gate", "request-same", "gate-same"):
+                    path = run / ("qa-scroll-request.json" if case.startswith("request") else "gate-pass.json")
+                    raw = path.read_bytes()
+                    if case.endswith("-same"):
+                        replacement = run / "replacement.json"; replacement.write_bytes(raw); replacement.chmod(0o600)
+                        replacement.replace(path)
+                    else:
+                        path.write_bytes(raw + b" "); path.chmod(0o600)
+                    result = qa.wait_qa_response(run, "scroll", 5)
+                else:
+                    read = qa._qa_read_owned; count = [0]
+                    def replaced(path):
+                        if path.name == "qa-scroll-response.json":
+                            count[0] += 1
+                            if count[0] == 2: path.write_bytes(path.read_bytes() + b" "); path.chmod(0o600)
+                        return read(path)
+                    with mock.patch.object(qa, "_qa_read_owned", side_effect=replaced):
+                        result = qa.wait_qa_response(run, "scroll", 5)
+                self.assertEqual(result["state"], "incomplete")
+                self.assertIn("changed" if case != "response" else "replaced", result["error"])
+
+    def test_default_gate_rejects_synthetic_and_unsafe_receipts(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
+            gate = run / "gate-pass.json"; gate.write_text(json.dumps({"run_id":"qa-run","source":"synthetic"})); gate.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "physical primary gate"):
+                qa.create_qa_request(run, "scroll")
+            gate.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "owner-only"):
+                qa.create_qa_request(run, "scroll")
+
+    def test_failed_owner_confirmation_is_visible_in_status(self):
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as root:
+            run, request = self.make_request(root)
+            (run / "run-status.json").write_text(json.dumps({"phase":"collecting","updated_at":datetime.now(timezone.utc).isoformat(),
+                                                             "pane_counts":[],"returns":20,"owner_action":"wait","failure":None}))
+            self.reply(run, request, answers={"scroll":False})
+            qa.wait_qa_response(run, "scroll", 5)
+            displayed = qa.status(run)
+            self.assertEqual(displayed["phase"], "incomplete")
+            self.assertIn("owner rejected", displayed["failure"])
+
+    def test_synthetic_answers_cannot_feed_physical_joins(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run, request = self.make_request(root)
+            self.reply(run, request)
+            result = qa.wait_qa_response(run, "scroll", 5)
+            self.assertEqual(result["evidence_source"], "synthetic")
+            with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+                with self.assertRaisesRegex(ValueError, "not a verified physical"):
+                    qa.load_controller_answers(run, "scroll")
