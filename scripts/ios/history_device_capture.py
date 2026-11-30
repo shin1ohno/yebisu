@@ -15,6 +15,28 @@ class CaptureError(Exception):
     """The requested observation could not be retained or verified."""
 
 
+def xctrace_online(output, udid):
+    """Require the selected hardware identifier in xctrace's online section."""
+    section = None
+    matches = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("== ") and stripped.endswith(" =="):
+            section = stripped[3:-3]
+        elif stripped.endswith(f"({udid})"):
+            matches.append(section)
+    if matches != ["Devices"]:
+        raise CaptureError("selected physical device is not uniquely online in xctrace")
+
+
+def check_device_readiness(device, xctrace_output):
+    if device.get("ddi_available") is not True:
+        raise CaptureError("developer disk image services are unavailable; connect and unlock the device")
+    if device.get("connection_state") != "connected" or device.get("tunnel") != "connected":
+        raise CaptureError("device connection or tunnel is not connected; connect and unlock the device")
+    xctrace_online(xctrace_output, device["udid"])
+
+
 def device_reader():
     spec = importlib.util.spec_from_file_location("history_devicectl", Path(__file__).with_name("devicectl.py"))
     module = importlib.util.module_from_spec(spec)

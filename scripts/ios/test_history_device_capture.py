@@ -12,6 +12,21 @@ import history_device_capture as capture
 
 
 class DeviceSelectionTests(unittest.TestCase):
+    def test_offline_sample_does_not_count_as_ready(self):
+        device = {"ddi_available": False, "connection_state": "disconnected",
+                  "tunnel": "disconnected", "udid": "TEST-UDID"}
+        offline = "== Devices ==\nmini (OTHER)\n== Devices Offline ==\nM5 (27.3) (TEST-UDID)\n"
+        with self.assertRaisesRegex(capture.CaptureError, "services are unavailable"):
+            capture.check_device_readiness(device, offline)
+        with self.assertRaisesRegex(capture.CaptureError, "not uniquely online"):
+            capture.xctrace_online(offline, "TEST-UDID")
+        # The online variant is synthetic; real online confirmation is pending.
+        online = "== Devices ==\nM5 (27.3) (TEST-UDID)\n== Devices Offline ==\n"
+        ready = {**device, "ddi_available": True, "connection_state": "connected", "tunnel": "connected"}
+        capture.check_device_readiness(ready, online)
+        with self.assertRaisesRegex(capture.CaptureError, "not uniquely online"):
+            capture.check_device_readiness(ready, online + "M5 (27.3) (TEST-UDID)\n")
+
     def test_selection_uses_retained_current_coredevice_listing(self):
         fixture = Path(__file__).with_name("fixtures") / "history-device/device-list.json"
         with tempfile.TemporaryDirectory() as root:
