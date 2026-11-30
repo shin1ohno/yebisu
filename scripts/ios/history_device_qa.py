@@ -338,3 +338,73 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
                                signed, inspection, capture, atomic_json)
     report = emit_retained_device_qa(run, [], None, None, None, None)
     return {"validator_exit":produced["validator_exit"], "gate":gate, "report":str(report)}
+
+
+def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnect, primary_end,
+                          launch, device, cases, allocation, coordinator, validate_allocation):
+    """Select the next action without counting synthetic or out-of-order QA as physical."""
+    if (not isinstance(run_id, str) or not isinstance(gate, dict) or gate.get("run_id") != run_id
+            or not isinstance(cases, list)):
+        raise ValueError("post-gate run identity is invalid")
+    if (not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED or gate.get("source") != "physical"
+            or not coordinator.reconnect_gate_decision(run_id, gate)["prompt"]):
+        return {"phase":"pending-primary", "owner_action":"wait for a verified primary gate", "automatic":None}
+    def pending(action): return {"phase":"physical-qa", "owner_action":action, "automatic":None}
+    def same_run(value):
+        if not isinstance(value, dict) or value.get("run_id") != run_id:
+            raise ValueError("post-gate evidence belongs to another run")
+    if scroll is None: return pending("perform one touch-scroll sequence and press Jump to bottom")
+    same_run(scroll)
+    if scroll.get("physical_result") == "fail": raise ValueError("physical scroll confirmation failed")
+    if scroll.get("physical_result") != "pass": return pending("confirm touch scrolling and Jump to bottom")
+    if inputs is None: return pending("perform one Japanese composition and one hardware-keyboard input; judge cursor and candidate bounds")
+    same_run(inputs)
+    results = inputs.get("physical_results")
+    if not isinstance(results, dict): raise ValueError("physical input confirmations are missing")
+    keys = ("japanese", "hardware_keyboard", "candidate_cursor")
+    if any(results.get(key) == "fail" for key in keys): raise ValueError("physical input confirmation failed")
+    if any(results.get(key) != "pass" for key in keys): return pending("finish and confirm Japanese input, hardware keyboard and candidate/cursor bounds")
+    if editor is None: return pending("perform one extra away/back pair for the live editor and confirm its screen")
+    same_run(editor)
+    if (editor.get("observed_editor_entry") is not True or editor.get("observed_zero_history") is not True
+            or editor.get("owner_confirmed") is not True):
+        return pending("finish the live-editor return and confirm its screen")
+    if detach is None: return pending("perform one separate disconnect and reconnect on the allocated target")
+    if coordinator.reconnect_gate_decision(run_id, gate, detach).get("result") != "eligible":
+        raise ValueError("reconnect detach does not follow the verified primary gate")
+    if reconnect is None: return pending("wait for the reconnect replay census and owned fixture cleanup")
+    same_run(reconnect)
+    if reconnect.get("result") != "complete": raise ValueError("reconnect replay or owned cleanup is incomplete")
+    if not isinstance(launch, dict) or type(launch.get("pid")) is not int or launch["pid"] <= 0 or not isinstance(device, str) or not device:
+        raise ValueError("owned primary process identity is missing")
+    def ended(receipt, pid):
+        return (isinstance(receipt, dict) and receipt.get("pid") == pid and receipt.get("device") == device
+                and receipt.get("reason") == "post-inspection case transition"
+                and receipt.get("complete") is True and receipt.get("exit_observed") is True)
+    if primary_end is None:
+        return {"phase":"matrix", "owner_action":"wait while the helper ends its inspected primary process", "automatic":"terminate-primary"}
+    if not ended(primary_end, launch["pid"]): raise ValueError("primary owned process exit is not verified")
+    expected = coordinator.matrix_cases(allocation, validate_allocation)
+    if len(cases) > len(expected) or any(not isinstance(item, dict) for item in cases):
+        raise ValueError("matrix case progress is invalid")
+    for index, expected_case in enumerate(expected, 1):
+        if index > len(cases):
+            return {"phase":"matrix", "owner_action":"wait while the helper runs the next matrix case", "automatic":f"run-case-{index}"}
+        case, manifest = cases[index - 1], expected_case["manifest"]
+        if case.get("run_id") != manifest["run_id"]: raise ValueError("matrix case order or identity changed")
+        case_launch, inspected, joined, case_end = (case.get(key) for key in ("launch", "inspection", "qa", "planned_end"))
+        if not isinstance(case_launch, dict) or type(case_launch.get("pid")) is not int or case_launch["pid"] <= 0:
+            raise ValueError("owned matrix process identity is missing")
+        if inspected is None or joined is None:
+            return {"phase":"matrix", "owner_action":"wait for matrix measurement and inspection", "automatic":None}
+        if (not isinstance(inspected, dict) or inspected.get("pid") != case_launch["pid"] or inspected.get("device") != device
+                or any(inspected.get(key) is not True for key in ("trace_complete", "process_complete", "crash_complete"))
+                or not isinstance(joined, dict) or joined.get("run_id") != manifest["run_id"]):
+            raise ValueError("matrix inspection or pane evidence is incomplete")
+        if joined.get("memory_result") == "fail": raise ValueError("matrix memory measurement failed")
+        if joined.get("memory_result") != "pass":
+            return {"phase":"matrix", "owner_action":"wait for calibrated matrix memory evidence", "automatic":None}
+        if case_end is None:
+            return {"phase":"matrix", "owner_action":"wait while the helper ends its inspected case", "automatic":f"terminate-case-{index}"}
+        if not ended(case_end, case_launch["pid"]): raise ValueError("matrix owned process exit is not verified")
+    return {"phase":"qa-review", "owner_action":"wait for final QA review; editor alternate-screen mode remains unverified", "automatic":None}

@@ -382,7 +382,7 @@ def reconnect_qa_join(gate, spawned, records, fixtures, cleanup, wire_ok, wire_c
         raise ValueError("reconnect run identity is invalid")
     detach = [row for row in records if row.get("kind") == "qa-detach"]
     if len(detach) != 1 or reconnect_gate_decision(run_id, gate, detach[0])["result"] != "eligible":
-        return {"result":"not run", "physical_result":"pending"}
+        return {"run_id":run_id, "result":"not run", "physical_result":"pending"}
     sequences = [row.get("sequence") for row in records]
     if (any(type(value) is not int for value in sequences) or any(a >= b for a, b in zip(sequences, sequences[1:]))
             or any(row.get("run_id") != run_id or row.get("pid") != pid or row.get("launch_id") != launch for row in records)):
@@ -429,7 +429,7 @@ def reconnect_qa_join(gate, spawned, records, fixtures, cleanup, wire_ok, wire_c
             raise ValueError("reconnect replay or host fixture evidence disagrees")
     if not isinstance(cleanup, dict) or cleanup.get("run_id") != run_id or cleanup.get("complete") is not True:
         raise ValueError("owned fixture cleanup is incomplete")
-    return {"result":"complete", "physical_result":"pending", "terminal_ids":target}
+    return {"run_id":run_id, "result":"complete", "physical_result":"pending", "terminal_ids":target}
 
 
 def record_reconnect_qa(run_dir, gate, spawned, records, fixtures, cleanup, wire_ok, wire_continuous, atomic_json):
@@ -442,7 +442,7 @@ def record_reconnect_qa(run_dir, gate, spawned, records, fixtures, cleanup, wire
     try:
         result = reconnect_qa_join(gate, spawned, records, fixtures, cleanup, wire_ok, wire_continuous)
     except (OSError, ValueError, KeyError, TypeError) as error:
-        result = {"result":"incomplete", "physical_result":"pending", "error":str(error)}
+        result = {"run_id":spawned.get("run_id") if isinstance(spawned, dict) else None, "result":"incomplete", "physical_result":"pending", "error":str(error)}
         status_path = run / "run-status.json"
         with status_path.open(encoding="utf-8") as stream:
             status = json.load(stream)

@@ -266,6 +266,7 @@ class SyntheticProducerTests(unittest.TestCase):
                    "blank":False,"history_rows":0,"offset":0}]
         result = bundle.editor_qa_join("run-1", fixture, spawned, events, None)
         self.assertFalse(result["owner_confirmed"])
+        self.assertEqual(result["run_id"], "run-1")
         self.assertEqual(result["physical_result"], "unverified")
         self.assertIn("not observable at the pinned revision", result["emulator_alt_mode"])
         confirmation = {"run_id":"run-1", "source":"controller", "confirmed":True}

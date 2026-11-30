@@ -140,7 +140,7 @@ def editor_qa_join(run_id, fixture, spawned, events, owner_confirmation):
         raise EvidenceError("editor check mixes connections")
     confirmed = (isinstance(owner_confirmation, dict) and owner_confirmation.get("run_id") == run_id
                  and owner_confirmation.get("source") == "controller" and owner_confirmation.get("confirmed") is True)
-    return {"observed_editor_entry":True, "observed_zero_history":True, "owner_confirmed":confirmed,
+    return {"run_id":run_id, "observed_editor_entry":True, "observed_zero_history":True, "owner_confirmed":confirmed,
             "physical_result":"unverified", "emulator_alt_mode":
             "unverified: not observable at the pinned revision (backend/terminal.rs:22-25; core/screen.rs alternate_screen_active=false)"}
 

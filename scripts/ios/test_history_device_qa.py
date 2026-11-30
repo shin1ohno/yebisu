@@ -384,3 +384,53 @@ class PrimaryFinalizationTests(unittest.TestCase):
                     qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection,
                                                  bundle, capture, capture.atomic_json)
             self.assertFalse((run / "device-qa.md").exists())
+
+
+class PostGatePlanTests(unittest.TestCase):
+    def test_synthetic_state_machine_orders_physical_actions_before_matrix_cases(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        allocation = MatrixAssemblyTests().allocation()
+        gate = {"run_id":"primary","source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        scroll = {"run_id":"primary","physical_result":"pass"}
+        inputs = {"run_id":"primary","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
+        editor = {"run_id":"primary","observed_editor_entry":True,"observed_zero_history":True,"owner_confirmed":True,"physical_result":"unverified"}
+        detach = {"kind":"qa-detach","run_id":"primary","sequence":11}
+        reconnect = {"run_id":"primary","result":"complete","physical_result":"pending"}
+        launch = {"pid":42}; device = "device-id"; cases = []
+        def decide(scroll_value=None, input_value=None, editor_value=None, detach_value=None, reconnect_value=None, end=None):
+            return qa.next_post_gate_action("primary",gate,scroll_value,input_value,editor_value,detach_value,reconnect_value,end,
+                                            launch,device,cases,allocation,coordinator,lambda value:value)
+        self.assertEqual(decide()["phase"], "pending-primary")
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            self.assertIn("touch-scroll", decide()["owner_action"])
+            self.assertIn("Japanese composition", decide(scroll)["owner_action"])
+            self.assertIn("live editor", decide(scroll,inputs)["owner_action"])
+            self.assertIn("disconnect and reconnect", decide(scroll,inputs,editor)["owner_action"])
+            with self.assertRaisesRegex(ValueError, "does not follow"):
+                decide(scroll,inputs,editor,{**detach,"sequence":10})
+            self.assertIn("reconnect replay", decide(scroll,inputs,editor,detach)["owner_action"])
+            self.assertEqual(decide(scroll,inputs,editor,detach,reconnect)["automatic"], "terminate-primary")
+            primary_end = {"pid":42,"device":device,"reason":"post-inspection case transition","complete":True,"exit_observed":True}
+            self.assertEqual(decide(scroll,inputs,editor,detach,reconnect,primary_end)["automatic"], "run-case-1")
+            first = coordinator.matrix_cases(allocation, lambda value:value)[0]["manifest"]
+            cases.append({"run_id":first["run_id"],"launch":{"pid":55}})
+            self.assertIn("matrix measurement", decide(scroll,inputs,editor,detach,reconnect,primary_end)["owner_action"])
+            cases[0]["inspection"] = {"pid":55,"device":device,"trace_complete":True,"process_complete":True,"crash_complete":True}
+            cases[0]["qa"] = {"run_id":first["run_id"],"memory_result":"pass"}
+            self.assertEqual(decide(scroll,inputs,editor,detach,reconnect,primary_end)["automatic"], "terminate-case-1")
+            cases[0]["planned_end"] = {"pid":55,"device":device,"reason":"post-inspection case transition","complete":True,"exit_observed":True}
+            self.assertEqual(decide(scroll,inputs,editor,detach,reconnect,primary_end)["automatic"], "run-case-2")
+            cases[0]["planned_end"]["pid"] = 56
+            with self.assertRaisesRegex(ValueError, "exit is not verified"):
+                decide(scroll,inputs,editor,detach,reconnect,primary_end)
+
+    def test_synthetic_or_incomplete_primary_gate_never_prompts_physical_action(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        allocation = MatrixAssemblyTests().allocation()
+        gate = {"run_id":"primary","source":"synthetic","accepted":True,"validator_exit":0,"crash_complete":True,"last_sequence":10}
+        with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+            result = qa.next_post_gate_action("primary",gate,None,None,None,None,None,None,{"pid":42},"device-id",[],allocation,coordinator,lambda value:value)
+        self.assertEqual(result["phase"], "pending-primary")
+        self.assertIsNone(result["automatic"])
