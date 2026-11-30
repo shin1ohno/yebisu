@@ -512,8 +512,19 @@ def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_
             or type(time_limit) is not int or not 1 <= time_limit <= 7200):
         raise ValueError("invalid primary snapshot allocation")
     status_path = run / "run-status.json"
-    deadline, index = monotonic() + time_limit, 1
+    index = 1
     try:
+        import math
+        start = json.loads((run / "main-recorder-start.json").read_text(encoding="utf-8"))
+        readiness = json.loads((run / "main-recorder-readiness.json").read_text(encoding="utf-8"))
+        begun = start.get("monotonic_start") if isinstance(start, dict) else None
+        if (not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready"))
+                or not isinstance(start, dict) or start.get("complete") is not True
+                or type(start.get("pid")) is not int or start["pid"] <= 0
+                or start.get("limit_seconds") != time_limit or isinstance(begun, bool)
+                or not isinstance(begun, (int, float)) or not math.isfinite(begun) or begun > monotonic()):
+            raise ValueError("calibrated owned recorder readiness is required")
+        deadline = begun + time_limit
         while monotonic() < deadline and index <= 999999:
             observed = process_check(index)
             if (not isinstance(observed, dict) or observed.get("calibrated") is not True

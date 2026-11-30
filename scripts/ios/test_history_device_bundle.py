@@ -643,11 +643,13 @@ class PrimaryCollectionLoopTests(unittest.TestCase):
     def test_bounded_loop_retains_end_or_incomplete_status_without_acceptance(self):
         transcript = synthetic_transcript(); records = transcript["records"]
         ends = [row["sequence"] for row in records if row.get("kind") == "interval-complete"]
-        for case in ("complete", "nineteen", "early-end", "process-exit", "copy-failed", "interrupted"):
+        for case in ("complete", "unready", "nineteen", "early-end", "process-exit", "copy-failed", "interrupted"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 run = Path(root); clock = [0]; calls = []
                 state_path = run / "run-status.json"
                 state_path.write_text(json.dumps({"returns":0, "phase":"returning", "failure":None}))
+                (run / "main-recorder-start.json").write_text(json.dumps({"complete":True,"pid":55,"limit_seconds":25,"monotonic_start":0}))
+                (run / "main-recorder-readiness.json").write_text(json.dumps({"ready":True,"calibrated":case != "unready","physical_ready":True}))
                 def atomic(path, data): Path(path).write_text(json.dumps(data))
                 def process(index):
                     return {"calibrated":True,"pid":42,"running":not (case == "process-exit" and index == 3)}
@@ -680,3 +682,4 @@ class PrimaryCollectionLoopTests(unittest.TestCase):
                     self.assertEqual(state["phase"], "incomplete")
                     self.assertTrue(state["failure"])
                 self.assertEqual(calls, list(range(1, len(calls) + 1)))
+                if case == "unready": self.assertEqual(calls, [])
