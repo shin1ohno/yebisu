@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import codecs
 import os
 from pathlib import Path
 import plistlib
@@ -193,6 +194,104 @@ def verify_literal_prefix(prefix, receipt_path, runner=subprocess.run):
         raise CaptureError("wrapper probe did not return JSON") from error
     if actual != probe:
         raise CaptureError("wrapper changed argument values")
+
+
+def pull_text(run_dir, source, destination, device_machine, device_exec_prefix, runner=subprocess.run):
+    """Pull text in hc line pages and verify device-side length and digest."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    destination = Path(destination).resolve(strict=False)
+    source_path = Path(source)
+    if (not source_path.is_absolute() or source_path.suffix.lower() not in (".json", ".jsonl", ".xml", ".log", ".txt")
+            or not destination.is_relative_to(run_dir) or destination == run_dir or destination.exists()):
+        raise CaptureError("text transfer paths are invalid or already used")
+    if not isinstance(device_machine, str) or (device_machine and not device_exec_prefix):
+        raise CaptureError("remote device machine needs an explicit device execution prefix")
+    manifest_path = run_dir / "transfer-manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, list):
+            raise CaptureError("transfer manifest is invalid")
+    else:
+        manifest = []
+    index = len(manifest) + 1
+    outcome = {"source": str(source_path), "destination": str(destination), "device_machine": device_machine,
+               "size": None, "sha256": None, "pages": 0, "complete": False, "error": None}
+    temporary = None
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        def command(label, args):
+            return run_literal(device_exec_prefix, args, run_dir / f"transfer-{index}-{label}.json", runner=runner)
+        size_text = command("size", ["wc", "-c", str(source_path)])
+        line_text = command("lines", ["wc", "-l", str(source_path)])
+        hash_text = command("sha256", ["shasum", "-a", "256", str(source_path)])
+        size = int(size_text.split()[0])
+        newline_count = int(line_text.split()[0])
+        digest = hash_text.split()[0].lower()
+        if size < 0 or newline_count < 0 or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise CaptureError("remote text metadata is invalid")
+        fd, temporary = tempfile.mkstemp(prefix=f".transfer-{index}-", dir=destination.parent)
+        hasher = hashlib.sha256()
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        written = 0
+        newlines = 0
+        with os.fdopen(fd, "wb") as out:
+            def append(data):
+                nonlocal written, newlines
+                if b"\0" in data:
+                    raise CaptureError("binary data refused by text transfer")
+                decoder.decode(data, final=False)
+                out.write(data)
+                hasher.update(data)
+                written += len(data)
+                newlines += data.count(b"\n")
+            if not device_machine:
+                with source_path.open("rb") as source_stream:
+                    while chunk := source_stream.read(1024 * 1024):
+                        append(chunk)
+                outcome["pages"] = 1
+            else:
+                offset, total_lines = 1, None
+                while total_lines is None or offset <= total_lines:
+                    argv = ["hc", "file", "read", "--json", "--on", device_machine,
+                            "--offset", str(offset), "--limit", "10000", str(source_path)]
+                    page = runner(argv, capture_output=True, text=True, timeout=120, check=False)
+                    if page.returncode != 0:
+                        atomic_json(run_dir / f"transfer-{index}-page-error.json",
+                                    {"argv": argv, "exit_code": page.returncode,
+                                     "stdout": page.stdout, "stderr": page.stderr})
+                        raise CaptureError("device text page failed")
+                    data = json.loads(page.stdout)
+                    first, last, total = data.get("first"), data.get("last"), data.get("lines")
+                    text = data.get("text")
+                    if (type(first) is not int or type(last) is not int or type(total) is not int
+                            or not isinstance(text, str) or first != offset or total < 0
+                            or (total_lines is not None and total != total_lines)
+                            or last > total or (total and last < first) or (not total and last != 0)):
+                        raise CaptureError("device text page has inconsistent line bounds")
+                    payload = text.encode("utf-8")
+                    if len(payload) > 8 * 1024 * 1024 or (last < total and not payload.endswith(b"\n")):
+                        raise CaptureError("device text page is oversized or partial")
+                    append(payload)
+                    outcome["pages"] += 1
+                    total_lines = total
+                    offset = last + 1
+            decoder.decode(b"", final=True)
+            out.flush()
+            os.fsync(out.fileno())
+        if written != size or newlines != newline_count or hasher.hexdigest() != digest:
+            raise CaptureError("text transfer size, line count, or SHA-256 mismatch")
+        os.replace(temporary, destination)
+        temporary = None
+        outcome.update(size=size, sha256=digest, complete=True)
+    except (CaptureError, OSError, ValueError, IndexError, UnicodeError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+        if temporary is not None:
+            outcome["partial"] = temporary
+    manifest.append(outcome)
+    atomic_json(manifest_path, manifest)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
 
 
 def atomic_json(path, data):

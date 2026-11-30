@@ -32,6 +32,81 @@ class LiteralWrapperTests(unittest.TestCase):
             self.assertEqual(data["exit_code"], 7)
             self.assertIn("retained", data["stdout"])
 
+
+class TextTransferTests(unittest.TestCase):
+    def test_local_copy_preserves_hash_and_rejects_binary(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            source = root / "source.json"
+            source.write_bytes(b'{"text":"value"}\n')
+            result = capture.pull_text(root, str(source), root / "copy.json", "", [])
+            self.assertEqual((root / "copy.json").read_bytes(), source.read_bytes())
+            self.assertEqual(result["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(result["pages"], 1)
+            binary = root / "binary.json"
+            binary.write_bytes(b"abc\0def")
+            with self.assertRaisesRegex(capture.CaptureError, "binary"):
+                capture.pull_text(root, str(binary), root / "bad.json", "", [])
+            manifest = json.loads((root / "transfer-manifest.json").read_text())
+            self.assertEqual([row["complete"] for row in manifest], [True, False])
+            with self.assertRaises(capture.CaptureError):
+                capture.pull_text(root, str(root / "missing.json"), root / "missing-copy.json", "", [])
+            self.assertFalse(json.loads((root / "transfer-manifest.json").read_text())[-1]["complete"])
+
+    def test_pages_across_cap_and_rejects_short_or_bad_hash(self):
+        fixture = Path(__file__).with_name("fixtures") / "history-device/two-lines-probe.json"
+        first_page = json.loads(fixture.read_text())
+        second_text = "y" * (5 * 1024 * 1024) + "\n"
+        total = first_page["text"].encode() + second_text.encode()
+        digest = hashlib.sha256(total).hexdigest()
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            behavior = {"short": False, "hash": digest}
+            def runner(argv, **_options):
+                if argv[:3] == ["hc", "file", "read"]:
+                    offset = int(argv[argv.index("--offset") + 1])
+                    page = first_page if offset == 1 else {"first": 2, "last": 2, "lines": 2, "text": second_text}
+                    if offset == 2 and behavior["short"]:
+                        page = {**page, "text": second_text[:-10]}
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(page), "")
+                if "-c" in argv and "wc" in argv:
+                    output = f"{len(total)} /remote/evidence.json\n"
+                elif "-l" in argv and "wc" in argv:
+                    output = "2 /remote/evidence.json\n"
+                else:
+                    output = f'{behavior["hash"]}  /remote/evidence.json\n'
+                return subprocess.CompletedProcess(argv, 0, output, "")
+            result = capture.pull_text(root, "/remote/evidence.json", root / "ok.json", "mini", ["wrapper"], runner=runner)
+            self.assertEqual(result["pages"], 2)
+            self.assertEqual((root / "ok.json").read_bytes(), total)
+            behavior["short"] = True
+            with self.assertRaisesRegex(capture.CaptureError, "mismatch"):
+                capture.pull_text(root, "/remote/evidence.json", root / "short.json", "mini", ["wrapper"], runner=runner)
+            behavior.update(short=False, hash="0" * 64)
+            with self.assertRaisesRegex(capture.CaptureError, "mismatch"):
+                capture.pull_text(root, "/remote/evidence.json", root / "hash.json", "mini", ["wrapper"], runner=runner)
+            self.assertFalse((root / "short.json").exists())
+            self.assertFalse((root / "hash.json").exists())
+
+    def test_single_oversized_line_keeps_probe_error(self):
+        fixture = Path(__file__).with_name("fixtures") / "history-device/large-line-probe.err"
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            def runner(argv, **_options):
+                if argv[:3] == ["hc", "file", "read"]:
+                    return subprocess.CompletedProcess(argv, 1, "", fixture.read_text())
+                if "-c" in argv and "wc" in argv:
+                    value = "8388709 file\n"
+                elif "-l" in argv and "wc" in argv:
+                    value = "2 file\n"
+                else:
+                    value = "0" * 64 + "  file\n"
+                return subprocess.CompletedProcess(argv, 0, value, "")
+            with self.assertRaisesRegex(capture.CaptureError, "page failed"):
+                capture.pull_text(root, "/remote/evidence.json", root / "fail.json", "mini", ["wrapper"], runner=runner)
+            error = json.loads((root / "transfer-1-page-error.json").read_text())
+            self.assertIn("line 1 is over 8 MB", error["stderr"])
+
 class DeviceSelectionTests(unittest.TestCase):
     def test_offline_sample_does_not_count_as_ready(self):
         device = {"ddi_available": False, "connection_state": "disconnected",
