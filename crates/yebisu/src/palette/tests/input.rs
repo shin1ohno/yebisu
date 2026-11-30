@@ -27,6 +27,15 @@ fn arrows_wrap_and_scroll_selection(cx: &mut TestAppContext) {
             .and_then(|session| session.selected)
     });
     assert_eq!(selected, Some(last), "up did not wrap");
+    view.read_with(cx, |this, _| {
+        let Some(session) = this.actions.palette.session.as_ref() else {
+            panic!("missing session")
+        };
+        assert!(
+            session.scroll.offset().y < gpui::px(0.),
+            "selection was not scrolled into view"
+        );
+    });
     cx.update(|window, cx| {
         let state = view.read(cx).palette_qa(window);
         let Some(rect) = state["selected_bounds"].as_array() else {

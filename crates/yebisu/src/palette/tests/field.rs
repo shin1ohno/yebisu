@@ -90,6 +90,12 @@ fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
             };
             session.field.clone()
         });
+        view.update(cx, |this, _| {
+            let Some(session) = this.actions.palette.session.as_mut() else {
+                panic!("missing session")
+            };
+            session.notice = Some("previous unavailable action".into());
+        });
         cx.update(|window, cx| {
             field.update(cx, |field, cx| {
                 field.replace_text_in_range(None, "Split", window, cx)
@@ -104,6 +110,13 @@ fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
                 panic!("missing Split result")
             };
             let qa = this.palette_qa(window);
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("missing session")
+            };
+            assert!(
+                session.notice.is_none(),
+                "query change must clear the previous notice"
+            );
             assert_eq!(qa["query"], "Split", "{qa}");
             assert_eq!(qa["selected_id"], rows[*index].info.name, "{qa}");
             assert_eq!(qa["session"], qa["painted_session"], "{qa}");

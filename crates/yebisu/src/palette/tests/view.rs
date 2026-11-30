@@ -96,8 +96,24 @@ fn outside_and_close_button_retire_palette(cx: &mut TestAppContext) {
                 cx.debug_bounds("action-palette").is_some(),
                 "inside click closed palette"
             );
+            cx.update(|window, cx| {
+                let state = view.read(cx).palette_qa(window);
+                assert_eq!(
+                    state["field_focused"], true,
+                    "inside click stole field focus: {state}"
+                );
+            });
             let at = if outside {
-                gpui::point(px(2.), px(2.))
+                let grid = view.read_with(cx, |this, _| this.terminal.geometry.grid);
+                let Some(panel) = cx.debug_bounds("action-palette") else {
+                    panic!("missing panel")
+                };
+                let at = gpui::point(grid.right() - px(3.), grid.center().y);
+                assert!(
+                    grid.contains(&at) && !panel.contains(&at),
+                    "outside point must be on the terminal: {at:?} {grid:?} {panel:?}"
+                );
+                at
             } else {
                 let Some(close) = cx.debug_bounds("palette-close") else {
                     panic!("close button not painted")
@@ -111,8 +127,14 @@ fn outside_and_close_button_retire_palette(cx: &mut TestAppContext) {
                 cx.debug_bounds("action-palette").is_none(),
                 "close path left palette visible"
             );
-            view.read_with(cx, |this, _| assert!(!this.actions.palette.is_open()));
-            assert!(!wire.observed_contains("palette-only-query"));
+            view.read_with(cx, |this, _| {
+                assert!(!this.actions.palette.is_open());
+                assert!(
+                    this.handoff.selection.is_none(),
+                    "backdrop press reached terminal selection"
+                );
+            });
+            super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
         }
     }
 }
@@ -143,6 +165,10 @@ fn disabled_row_stays_visible_and_explains_its_reason(cx: &mut TestAppContext) {
             panic!("disabled row not painted")
         };
         assert!(row.size.height >= px(44.));
+        assert!(
+            cx.debug_bounds("palette-reason-focus_tab_9").is_some(),
+            "disabled reason was not painted"
+        );
         cx.simulate_click(row.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         view.read_with(cx, |this, _| {

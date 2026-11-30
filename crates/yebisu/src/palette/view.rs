@@ -206,7 +206,6 @@ impl Smoke {
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
-            .occlude()
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::PALETTE_PANEL,
                 "Command Palette",
@@ -308,6 +307,7 @@ impl Smoke {
                 .flex()
                 .justify_center()
                 .bg(rgba(0x00000099))
+                .occlude()
                 .children(crate::qa_ax::mark(
                     crate::qa_ax::ids::PALETTE_BACKDROP,
                     "Close command palette",
@@ -315,7 +315,8 @@ impl Smoke {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
-                        this.close_palette_for(window, cx, "outside")
+                        this.close_palette_for(window, cx, "outside");
+                        cx.stop_propagation();
                     }),
                 )
                 .child(panel)
@@ -390,7 +391,11 @@ impl Smoke {
                     } else {
                         format!("⊘ {}", row.label)
                     })
-                    .children(row.reason.clone()),
+                    .children(row.reason.as_ref().map(|reason| {
+                        div()
+                            .debug_selector(move || format!("palette-reason-{name}").into())
+                            .child(reason.clone())
+                    })),
             )
             .child(
                 div()
