@@ -118,6 +118,88 @@ def observe_input(timeout):
     raise ValueError("fixture input timed out before a complete burst")
 
 
+def relay_editor(editor, receipt_path, receipt, control_dir, run_id, sequence, timeout):
+    """Relay one owned editor PTY and retain its actual alternate-screen entry."""
+    master, slave = os.openpty()
+    process = None
+    outer = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(outer)
+    raw_attrs = termios.tcgetattr(outer)
+    raw_attrs[3] &= ~(termios.ICANON | termios.ISIG)
+    raw_attrs[6][termios.VMIN] = 1
+    raw_attrs[6][termios.VTIME] = 0
+    markers = (b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h")
+    tail = b""
+    try:
+        cols, rows = geometry()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        termios.tcsetattr(outer, termios.TCSANOW, raw_attrs)
+        process = subprocess.Popen([editor, "-u", "NONE", "-i", "NONE", "-n", "-N"],
+                                   stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        os.close(slave)
+        slave = None
+        receipt.update(phase="editor", editor_pid=process.pid, editor=editor, editor_alt_entry=False)
+        atomic_receipt(receipt_path, receipt)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise ValueError("live editor exited before the stop command")
+            entries = [path for path in control_dir.iterdir() if not path.name.startswith(".tmp-")]
+            if entries:
+                item = wait_command(control_dir, run_id, sequence, 1)
+                if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop-editor":
+                    raise ValueError("expected stop-editor command")
+                process.terminate()
+                break
+            ready, _, _ = select.select([outer, master], [], [], 0.05)
+            if master in ready:
+                data = os.read(master, 65536)
+                if not data:
+                    raise ValueError("live editor output closed")
+                write_all(data)
+                candidate = tail + data
+                if not receipt["editor_alt_entry"]:
+                    matched = next((marker for marker in markers if marker in candidate), None)
+                    if matched is not None:
+                        receipt.update(editor_alt_entry=True, editor_alt_entry_hex=matched.hex())
+                        atomic_receipt(receipt_path, receipt)
+                tail = candidate[-16:]
+            if outer in ready:
+                data = os.read(outer, 65536)
+                if not data:
+                    raise ValueError("fixture input stream closed")
+                view = memoryview(data)
+                while view:
+                    count = os.write(master, view)
+                    if count <= 0:
+                        raise OSError("editor PTY write made no progress")
+                    view = view[count:]
+        else:
+            raise ValueError("editor control timed out")
+        deadline = time.monotonic() + 10
+        while process.poll() is None and time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    data = b""
+                if data:
+                    write_all(data)
+        if process.poll() is None:
+            raise ValueError("owned editor did not exit")
+        receipt.update(phase="editor-stopped", editor_exit=process.returncode)
+        atomic_receipt(receipt_path, receipt)
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
+        termios.tcsetattr(outer, termios.TCSANOW, old_attrs)
+
+
 def run(receipt_path, run_id, columns, rows, timeout, parking):
     if not RUN_ID.fullmatch(run_id) or columns < 16 or columns > 200 or rows < 1 or rows > 60000:
         raise ValueError("fixture identity or dimensions are invalid")
@@ -202,26 +284,10 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
                 version = subprocess.run([editor, "--version"], capture_output=True, text=True, timeout=5, check=False)
                 if version.returncode != 0 or not version.stdout.startswith("VIM - Vi IMproved"):
                     raise ValueError("the available vi does not support the isolated Vim arguments")
-                process = subprocess.Popen([editor, "-u", "NONE", "-i", "NONE", "-n", "-N"])
-                try:
-                    receipt.update(phase="editor", editor_pid=process.pid, editor=editor)
-                    atomic_receipt(receipt_path, receipt)
-                    sequence += 1
-                    item = wait_command(control_dir, run_id, sequence, timeout)
-                    if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop-editor":
-                        raise ValueError("expected stop-editor command")
-                    if process.poll() is not None:
-                        raise ValueError("live editor exited before the stop command")
-                    process.terminate()
-                    process.wait(timeout=10)
-                    receipt.update(phase="editor-stopped", editor_exit=process.returncode)
-                    atomic_receipt(receipt_path, receipt)
-                    sequence += 1
-                    item = wait_command(control_dir, run_id, sequence, timeout)
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait(timeout=10)
+                sequence += 1
+                relay_editor(editor, receipt_path, receipt, control_dir, run_id, sequence, timeout)
+                sequence += 1
+                item = wait_command(control_dir, run_id, sequence, timeout)
             if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop":
                 raise ValueError("unexpected input after fill")
         receipt["phase"] = "stopped"

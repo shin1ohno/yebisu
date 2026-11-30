@@ -105,9 +105,25 @@ class FixtureTests(unittest.TestCase):
             while b"\x1b[?1049h" not in output and time.monotonic() < deadline:
                 if select.select([master], [], [], .1)[0]: output.extend(os.read(master, 65536))
             self.assertIn(b"\x1b[?1049h", output)
+            observed = wait_phase(receipt, "editor", process)
+            deadline = time.monotonic() + 10
+            while not observed.get("editor_alt_entry") and time.monotonic() < deadline:
+                time.sleep(.01)
+                observed = json.loads(receipt.read_text())
+            self.assertTrue(observed["editor_alt_entry"])
+            self.assertEqual(observed["editor_alt_entry_hex"], b"\x1b[?1049h".hex())
+            self.assertEqual((observed["run_id"], observed["terminal"]), ("run-1", "t1"))
+            os.write(master, b"iowned-editor\x1b")
+            displayed = bytearray()
+            deadline = time.monotonic() + 10
+            while b"owned-editor" not in displayed and time.monotonic() < deadline:
+                if select.select([master], [], [], .1)[0]: displayed.extend(os.read(master, 65536))
+            self.assertIn(b"owned-editor", displayed)
             control(receipt, 4, "stop-editor")
             stopped = wait_phase(receipt, "editor-stopped", process, drain_fd=master, timeout=20)
             self.assertIsInstance(stopped["editor_exit"], int)
+            self.assertTrue(stopped["editor_alt_entry"])
+            self.assertEqual(stopped["editor_alt_entry_hex"], b"\x1b[?1049h".hex())
             with self.assertRaises(ProcessLookupError): os.kill(running["editor_pid"], 0)
             control(receipt, 5, "stop")
             self.assertEqual(process.wait(timeout=10), 0)

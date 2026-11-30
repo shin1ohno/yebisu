@@ -240,6 +240,36 @@ def validator(candidate, directory):
 
 
 class SyntheticProducerTests(unittest.TestCase):
+    def test_editor_join_requires_entry_return_zero_history_and_keeps_mode_unverified(self):
+        fixture = {"run_id":"run-1", "terminal":"t1", "phase":"editor-stopped", "editor_pid":42,
+                   "editor":"/usr/bin/vi", "editor_alt_entry":True, "editor_alt_entry_hex":"1b5b3f3130343968"}
+        spawned = {"run_id":"run-1", "launch_id":"launch-1", "terminal_ids":["t1","parking"],
+                   "tab_ids":["target","parking"]}
+        common = {"run_id":"run-1", "launch_id":"launch-1", "connection_id":5}
+        events = [{**common,"kind":"tab-transition","sequence":10,"from":"target","to":"parking"},
+                  {**common,"kind":"tab-transition","sequence":11,"from":"parking","to":"target"},
+                  {**common,"kind":"post-gate-visible","sequence":12,"terminal_id":"t1","tab_id":"target",
+                   "blank":False,"history_rows":0,"offset":0}]
+        result = bundle.editor_qa_join("run-1", fixture, spawned, events, None)
+        self.assertFalse(result["owner_confirmed"])
+        self.assertEqual(result["physical_result"], "unverified")
+        self.assertIn("not observable at the pinned revision", result["emulator_alt_mode"])
+        confirmation = {"run_id":"run-1", "source":"controller", "confirmed":True}
+        self.assertTrue(bundle.editor_qa_join("run-1", fixture, spawned, events, confirmation)["owner_confirmed"])
+        for mutation in ("no-entry", "wrong-pane", "history", "extra-click", "mixed-connection"):
+            with self.subTest(mutation=mutation):
+                bad_fixture, bad_events = copy.deepcopy(fixture), copy.deepcopy(events)
+                if mutation == "no-entry": bad_fixture["editor_alt_entry"] = False
+                elif mutation == "wrong-pane": bad_fixture["terminal"] = "other"
+                elif mutation == "history": bad_events[-1]["history_rows"] = 1
+                elif mutation == "extra-click":
+                    bad_events[1]["sequence"] += 1
+                    bad_events[2]["sequence"] += 1
+                    bad_events.insert(1, {**bad_events[0], "sequence":11})
+                elif mutation == "mixed-connection": bad_events[-1]["connection_id"] = 6
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.editor_qa_join("run-1", bad_fixture, spawned, bad_events, confirmation)
+
     def test_status_counts_only_complete_four_pane_intervals(self):
         records = synthetic_transcript()["records"]
         completed = bundle.observed_gate_progress(records)

@@ -8,6 +8,49 @@ class EvidenceError(Exception):
     """Raw observations do not establish the required experiment."""
 
 
+def editor_qa_join(run_id, fixture, spawned, events, owner_confirmation):
+    """Join one editor check without claiming an unavailable emulator-mode signal."""
+    if (not isinstance(run_id, str) or not run_id or not isinstance(fixture, dict)
+            or fixture.get("run_id") != run_id or fixture.get("phase") != "editor-stopped"
+            or type(fixture.get("editor_pid")) is not int or fixture["editor_pid"] <= 0
+            or not isinstance(fixture.get("editor"), str) or not PurePosixPath(fixture["editor"]).is_absolute()
+            or PurePosixPath(fixture["editor"]).name != "vi"
+            or fixture.get("editor_alt_entry") is not True
+            or fixture.get("editor_alt_entry_hex") not in ("1b5b3f3130343968", "1b5b3f3130343768", "1b5b3f343768")):
+        raise EvidenceError("owned editor or alternate-screen entry evidence missing")
+    terminal = fixture.get("terminal")
+    ids = spawned.get("terminal_ids") if isinstance(spawned, dict) else None
+    tabs = spawned.get("tab_ids") if isinstance(spawned, dict) else None
+    if (not isinstance(terminal, str) or not isinstance(ids, list) or terminal not in ids[:-1]
+            or spawned.get("run_id") != run_id or not isinstance(tabs, list) or len(tabs) != 2 or tabs[0] == tabs[1]):
+        raise EvidenceError("editor pane or run does not match the app fixture")
+    launch_id = spawned.get("launch_id")
+    if (not isinstance(launch_id, str) or not launch_id or not isinstance(events, list)
+            or any(not isinstance(row, dict) or row.get("run_id") != run_id or row.get("launch_id") != launch_id for row in events)):
+        raise EvidenceError("editor app event window is invalid")
+    if any(type(row.get("sequence")) is not int for row in events) or any(
+            first["sequence"] >= second["sequence"] for first, second in zip(events, events[1:])):
+        raise EvidenceError("editor app event order is invalid")
+    transitions = [row for row in events if row.get("kind") == "tab-transition"]
+    if (len(transitions) != 2 or (transitions[0].get("from"), transitions[0].get("to")) != (tabs[0], tabs[1])
+            or (transitions[1].get("from"), transitions[1].get("to")) != (tabs[1], tabs[0])):
+        raise EvidenceError("editor check needs exactly one away/back pair")
+    visible = [row for row in events if row.get("kind") == "post-gate-visible" and row.get("terminal_id") == terminal
+               and row.get("tab_id") == tabs[0] and row.get("sequence", 0) > transitions[1]["sequence"]]
+    if (len(visible) != 1 or visible[0].get("blank") is not False
+            or type(visible[0].get("history_rows")) is not int or visible[0]["history_rows"] != 0
+            or type(visible[0].get("offset")) is not int or visible[0]["offset"] != 0):
+        raise EvidenceError("fresh nonblank editor pane with zero history is missing")
+    connection = visible[0].get("connection_id")
+    if type(connection) is not int or connection <= 0 or any(row.get("connection_id") != connection for row in transitions):
+        raise EvidenceError("editor check mixes connections")
+    confirmed = (isinstance(owner_confirmation, dict) and owner_confirmation.get("run_id") == run_id
+                 and owner_confirmation.get("source") == "controller" and owner_confirmation.get("confirmed") is True)
+    return {"observed_editor_entry":True, "observed_zero_history":True, "owner_confirmed":confirmed,
+            "physical_result":"unverified", "emulator_alt_mode":
+            "unverified: not observable at the pinned revision (backend/terminal.rs:22-25; core/screen.rs alternate_screen_active=false)"}
+
+
 def observed_gate_progress(records):
     """Report only fully scanned app intervals; do not infer physical acceptance."""
     if not isinstance(records, list) or not records or any(not isinstance(row, dict) for row in records):
