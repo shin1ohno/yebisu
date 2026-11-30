@@ -52,6 +52,14 @@ fn inactive_palette_defers_restore_until_the_terminal_is_ready(cx: &mut TestAppC
                 drop(live);
                 this.terminal.size = None;
                 this.refresh_terminal_input();
+                assert!(this.terminal.input.ready, "inbox has a ready destination");
+                this.terminal.live.connected = false;
+                this.restore_pending_terminal_keys(window, cx);
+                assert!(
+                    this.terminal.restore_keys,
+                    "stale displayed connection consumed restore"
+                );
+                this.terminal.live.connected = true;
                 this.restore_pending_terminal_keys(window, cx);
                 cx.notify();
             });

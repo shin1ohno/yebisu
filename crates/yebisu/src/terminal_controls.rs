@@ -120,7 +120,7 @@ impl Smoke {
             return;
         }
         self.refresh_terminal_input();
-        if !self.terminal.open || !self.terminal.input.ready {
+        if !self.terminal.open || !self.terminal.live.connected || !self.terminal.input.ready {
             return;
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
