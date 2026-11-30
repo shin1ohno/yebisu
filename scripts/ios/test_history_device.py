@@ -17,6 +17,22 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_device_case_cli_prepares_before_single_launch_and_stops_on_failure(self):
+        args = ["device-case", "--primary-dir", "/owned/primary", "--previous-dir", "/owned/previous",
+                "--run-dir", "/owned/next", "--device", "device-id", "--manifest-json", '{"case":"matrix"}']
+        with mock.patch.object(history_device, "prepare_matrix_case", side_effect=ValueError("previous still live")) as prepare:
+            with mock.patch.object(history_device, "device_calibration_preflight") as launch, mock.patch("builtins.print"):
+                self.assertEqual(history_device.main(args), 1)
+                prepare.assert_called_once()
+                launch.assert_not_called()
+        with mock.patch.object(history_device, "prepare_matrix_case", return_value={"complete":False}) as prepare:
+            with mock.patch.object(history_device, "device_calibration_preflight", return_value={"calibrated":False}) as launch:
+                with mock.patch("builtins.print"):
+                    self.assertEqual(history_device.main(args), 0)
+                prepare.assert_called_once_with(Path("/owned/primary"), Path("/owned/previous"), Path("/owned/next"),
+                                                "device-id", {"case":"matrix"})
+                launch.assert_called_once_with(Path("/owned/next"), "device-id", {"case":"matrix"})
+
     def test_matrix_preparation_requires_previous_owned_exit_and_never_claims_physical_result(self):
         with tempfile.TemporaryDirectory() as root:
             runs = Path(root) / "target/history-runs"

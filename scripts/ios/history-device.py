@@ -582,11 +582,23 @@ def main(argv=None):
     device_preflight.add_argument("--run-dir", type=Path, required=True)
     device_preflight.add_argument("--device", required=True)
     device_preflight.add_argument("--manifest-json", required=True)
+    device_case = commands.add_parser("device-case")
+    device_case.add_argument("--primary-dir", type=Path, required=True)
+    device_case.add_argument("--previous-dir", type=Path, required=True)
+    device_case.add_argument("--run-dir", type=Path, required=True)
+    device_case.add_argument("--device", required=True)
+    device_case.add_argument("--manifest-json", required=True)
     for name in ("run", "status", "collect", "validate"):
         command = commands.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "device-case":
+            manifest = json.loads(args.manifest_json)
+            prepared = prepare_matrix_case(args.primary_dir, args.previous_dir, args.run_dir, args.device, manifest)
+            preflight_data = device_calibration_preflight(args.run_dir, args.device, manifest)
+            print(json.dumps({"prepared":prepared, "preflight":preflight_data}, sort_keys=True))
+            return 0
         if args.command == "device-preflight":
             data = device_calibration_preflight(args.run_dir, args.device, json.loads(args.manifest_json))
             print(json.dumps(data, sort_keys=True))
