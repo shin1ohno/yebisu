@@ -11,17 +11,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def painted(state, host):
+def painted(state, host, style, require_selection=True):
     palette = state.get("palette")
     require(isinstance(palette, dict), "palette state missing")
-    require(palette.get("open") is True and palette.get("host_kind") == host, "wrong open host")
+    require(palette.get("open") is True and palette.get("host_kind") == host
+            and palette.get("shortcut_style") == style, "wrong open host or shortcut style")
     session = palette.get("session")
     require(type(session) is int and session > 0 and palette.get("painted_session") == session,
             "missing or stale paint session")
     require(type(palette.get("painted_frame")) is int and palette["painted_frame"] > 0,
             "missing paint frame")
     require(palette.get("field_focused") is True, "palette field not focused")
-    for key in ("panel_bounds", "field_bounds", "selected_bounds"):
+    keys = ("panel_bounds", "field_bounds", "selected_bounds") if require_selection else ("panel_bounds", "field_bounds")
+    for key in keys:
         rect = palette.get(key)
         require(isinstance(rect, list) and len(rect) == 4
                 and all(type(value) in (int, float) and math.isfinite(value) for value in rect)
@@ -39,8 +41,9 @@ def peer_stream(host, records):
             target = input_message.get("pane_id")
             require(isinstance(target, str) and target, "missing legacy input destination")
             for event in input_message.get("events", []):
-                if isinstance(event, dict) and isinstance(event.get("TextCommit"), str):
-                    by_target[target] = by_target.get(target, "") + event["TextCommit"]
+                require(isinstance(event, dict) and set(event) == {"TextCommit"}
+                        and isinstance(event["TextCommit"], str), "unexpected terminal key or paste")
+                by_target[target] = by_target.get(target, "") + event["TextCommit"]
     elif host == "herdr2":
         for record in records:
             if "bytes" not in record:
@@ -55,26 +58,27 @@ def peer_stream(host, records):
     return by_target
 
 
-def validate(host, events, records):
+def validate(host, events, records, style="ipad"):
+    require(style in ("ipad", "herdr-prefix"), "unknown shortcut style")
     require([event.get("stage") for event in events] == list(STAGES), "UI stages missing or duplicated")
     states = {event["stage"]: event.get("state") for event in events}
     require(all(isinstance(state, dict) for state in states.values()), "missing qa.state")
     ready = states["ready"]
     require(ready.get("connected") is True and ready.get("screen") == "terminal", "peer not ready")
-    first = painted(states["status-open"], host)
-    query = painted(states["query"], host)
+    first = painted(states["status-open"], host, style)
+    query = painted(states["query"], host, style, require_selection=False)
     require(query["session"] == first["session"] and query.get("query") == "palette-query-only",
             "query not painted by opened session")
     require(states["query"].get("peer", {}).get("inputs") == states["status-open"].get("peer", {}).get("inputs"),
             "query emitted terminal input")
-    overflow = painted(states["overflow-open"], host)
-    searched = painted(states["overflow-query"], host)
+    overflow = painted(states["overflow-open"], host, style)
+    searched = painted(states["overflow-query"], host, style)
     require(overflow["session"] != first["session"] and searched["session"] == overflow["session"]
             and searched.get("selected_id") == "toggle_sidebar", "overflow command not painted")
     run = states["overflow-run"].get("palette", {})
     require(run.get("last_activation") == "toggle_sidebar" and run.get("activation_count") == 1,
             "palette command was not executed exactly once")
-    second = painted(states["menu-open"], host)
+    second = painted(states["menu-open"], host, style)
     require(second["session"] not in (first["session"], overflow["session"]), "native menu reused stale session")
     for stage in ("closed", "overflow-run", "overflow-sentinel", "menu-closed", "status-sentinel", "menu-sentinel", "fifo-fence"):
         require(states[stage].get("palette", {}).get("open") is False, f"{stage} left palette open")
@@ -84,8 +88,11 @@ def validate(host, events, records):
     matches = [(target, stream) for target, stream in streams.items() if SENTINELS[-1] in stream]
     require(len(matches) == 1, "FIFO fence missing or reached multiple destinations")
     target, stream = matches[0]
+    for stage in ("status-sentinel", "overflow-sentinel", "menu-sentinel", "fifo-fence"):
+        require(states[stage].get("input_pane") == target, f"{stage} reached wrong pane")
     require(all(stream.count(token) == 1 for token in SENTINELS), "sentinel missing or duplicated")
     require([stream.index(token) for token in SENTINELS] == sorted(stream.index(token) for token in SENTINELS),
             "sentinel order differs from FIFO")
-    return {"host": host, "target": target, "sessions": [first["session"], overflow["session"], second["session"]],
+    require(set(streams) == {target} and stream == "".join(SENTINELS), "unexpected terminal input or destination")
+    return {"host": host, "style": style, "target": target, "sessions": [first["session"], overflow["session"], second["session"]],
             "stages": len(events), "receipts": len(records)}
