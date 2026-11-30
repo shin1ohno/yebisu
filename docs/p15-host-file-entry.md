@@ -22,7 +22,7 @@ Physical key replacement is **DEFERRED** by `decision-a5-defer.json` to the next
 
 - Host tests: guarded storage, UI lifecycle, publication fences and negative mutations.
 - Mac private SSH: fixed command, private software key, receiver audit, trust/key revision invalidation and channel/receiver observation. This is not physical-key or real-host proof.
-- Installed Simulator: exact-head provenance, typed entry, isolated sidecar, `qa.state` and terminal FIFO. Its mock peer has no retained SSH authority.
+- Installed Simulator: exact-head installed bundle hash identity (structural Mach-O admission not applied to dynamic apps), typed entry, isolated sidecar, `qa.state` and terminal FIFO. Its mock peer has no retained SSH authority.
 - Owner device: the sequence above, with separately recorded real host and daemon observations.
 
 Run `just check`, `just lint-ios` and `just test` at the final head. The isolated receiving suite additionally uses `P15_RECEIVING=1 just guarded cargo test --locked -p yebisu -- host_settings --include-ignored --test-threads=1`. The entry Simulator driver requires an owned root, full head and explicitly leased Simulator; see `docs/ci-simulator.md`. Run all Mac builds, tests and Simulator work through the shared slot. Existing Linux kernel-open-flag evidence remains a separate obligation in `TODO.md`.

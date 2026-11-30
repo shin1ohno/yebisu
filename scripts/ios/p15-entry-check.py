@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Exact-head installed entry UI and post-termination receiving oracle."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
@@ -23,19 +24,55 @@ def load(name, path):
     return module
 
 
-def build_owned(session, directory, source, device, environment, head):
-    expected = dict(schema="cargo-provenance-v2", head=head, run_id=str(uuid.uuid4()),
-                    package="yebisu", binary="yebisu", target="aarch64-apple-ios-sim",
-                    features=["test-support"], no_default_features=False, profile_name="dev",
-                    profile=dict(opt_level="0", debuginfo=0, debug_assertions=True,
-                                 overflow_checks=True, test=False),
-                    sdk=[dict(name="herdr-uikit", url="https://github.com/shin1ohno/herdr-uikit",
-                              revision="f35dbb54440d2441bdeb28ad8f6b993908c6a7bf"),
-                         dict(name="herdr-ssh", url="https://github.com/shin1ohno/herdr-gpui",
-                              revision="1e7dbccdec9cfc0215b2f1168eb4d713466a92ea")])
-    return session.build_install(directory, source, device,
-                                 ["--package", "yebisu", "--bin", "yebisu", "--features", "test-support"],
-                                 environment, expected=expected)
+def bundle_hashes(app):
+    app = Path(app)
+    info = app / "Info.plist"
+    with info.open("rb") as stream:
+        plist = plistlib.load(stream)
+    if plist.get("CFBundleIdentifier") != "com.shin1ohno.yebisu" or plist.get("CFBundleExecutable") != "yebisu":
+        raise ValueError("unexpected bundle identifier or executable")
+    return {name: hashlib.sha256((app / name).read_bytes()).hexdigest() for name in ("yebisu", "Info.plist")}
+
+
+def verify_bundles(built, installed):
+    before = bundle_hashes(built)
+    after = bundle_hashes(installed)
+    if before != after:
+        raise ValueError("installed bundle hashes differ from exact-head build")
+    return before
+
+
+def build_owned(directory, source, device, environment, head):
+    def clean_head():
+        current = run(["git", "-C", str(source), "rev-parse", "HEAD"], environment).stdout.strip()
+        dirty = run(["git", "-C", str(source), "status", "--porcelain", "--untracked-files=all"], environment).stdout.strip()
+        if current != head or dirty:
+            raise ValueError("source head changed or checkout is dirty")
+    clean_head()
+    result = run(["bash", "scripts/ios/bundle.sh", "--package", "yebisu", "--bin", "yebisu",
+                  "--features", "test-support"], environment)
+    lines = result.stdout.strip().splitlines()
+    if not lines:
+        raise ValueError("bundle build did not report its output path")
+    app = Path(lines[-1]).resolve(strict=True)
+    target = Path(environment["CARGO_TARGET_DIR"]).resolve(strict=True)
+    if app != target / "aarch64-apple-ios-sim/debug/yebisu.app":
+        raise ValueError("bundle came from an unexpected target directory")
+    clean_head()
+    built = bundle_hashes(app)
+    run(["xcrun", "simctl", "install", device, str(app)], environment)
+    installed_output = run(["xcrun", "simctl", "get_app_container", device,
+                            "com.shin1ohno.yebisu", "app"], environment).stdout.strip()
+    if not installed_output:
+        raise ValueError("installed application container is missing")
+    installed = Path(installed_output).resolve(strict=True)
+    hashes = verify_bundles(app, installed)
+    if hashes != built:
+        raise ValueError("built bundle changed during installation")
+    binding = {"head": head, "device": device, "app": str(app), "installed": str(installed),
+               "sha256": hashes, "scope": "installed bundle identical to the exact-head build (hash), structural Mach-O admission not applied to dynamic apps"}
+    (directory / "binding.json").write_text(json.dumps(binding, indent=2) + "\n")
+    return binding
 
 
 def read_jsonl(path, offset):
@@ -90,16 +127,17 @@ def main():
                     ignore=shutil.ignore_patterns("*.xcodeproj", "__pycache__"))
     derived = out / "DerivedData"
     environment.update(CARGO_TARGET_DIR=str(target.resolve()), YEBISU_OWN_ROOT=str(own),
-                       YEBISU_EXPECTED_HEAD=args.expected_head, YEBISU_BUNDLE_PROVENANCE_DIR=str(provenance),
+                       YEBISU_EXPECTED_HEAD=args.expected_head,
                        HERDR_IOS_SIMULATOR=args.simulator, PYTHONDONTWRITEBYTECODE="1")
     environment.pop("HERDR_IOS_TEAM", None)
+    environment.pop("YEBISU_BUNDLE_PROVENANCE_DIR", None)
     run(["uptime"], environment)
     boot = run(["xcrun", "simctl", "boot", args.simulator], environment, required=False)
     if boot.returncode and "current state: Booted" not in boot.stderr:
         boot.check_returncode()
     run(["xcrun", "simctl", "bootstatus", args.simulator, "-b"], environment)
-    binding = build_owned(session, provenance, ROOT, args.simulator, environment, args.expected_head)
-    if binding["device"] != args.simulator or not all(binding.get(key) for key in ("app", "installed", "run_id", "binding")):
+    binding = build_owned(provenance, ROOT, args.simulator, environment, args.expected_head)
+    if binding["device"] != args.simulator or not all(binding.get(key) for key in ("app", "installed", "sha256", "scope")):
         raise ValueError("installed binding incomplete or wrong device")
     container = Path(run(["xcrun", "simctl", "get_app_container", args.simulator,
                           "com.shin1ohno.yebisu", "data"], environment).stdout.strip())
