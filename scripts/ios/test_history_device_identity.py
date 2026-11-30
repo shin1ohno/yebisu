@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -101,6 +102,22 @@ class SourceTests(unittest.TestCase):
 
 
 class RuntimeBindingTests(unittest.TestCase):
+    def test_bundle_adapter_refuses_simulator_for_history_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            tools = Path(root) / "tools"
+            tools.mkdir()
+            plutil = tools / "plutil"
+            plutil.write_text("#!/bin/sh\nprintf '17.0\\n'\n")
+            plutil.chmod(0o755)
+            environment = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                           "YEBISU_HISTORY_BUILD_DIR": root}
+            script = Path(__file__).with_name("bundle.sh")
+            result = subprocess.run(["bash", str(script), "--bin", "yebisu"],
+                                    env=environment, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires the yebisu release device binary", result.stderr)
+            self.assertFalse((Path(root) / "build-start.json").exists())
+
     def test_signed_receipt_rejects_bundle_metadata_changes(self):
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root)
