@@ -526,3 +526,73 @@ fn gate_progress_requires_all_panes_intervals_and_twenty_real_returns() -> crate
     assert!(gate.transition("target", "parking").is_err());
     Ok(())
 }
+
+#[test]
+fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
+    use crate::core::{Command, Queued, SessionLists, SessionTarget, vacate::Removal};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64},
+        mpsc,
+    };
+    let host = crate::core_mock::Host::default();
+    host.history().enable(100_000);
+    let (backend, _) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let (observed, _events) = mpsc::sync_channel(128);
+    let qa = Arc::new(crate::history_device::HistoryQa {
+        manifest,
+        observation: crate::observation::Observation::injected(observed),
+        launch_id: "test".into(),
+    });
+    let (sender, receiver) = mpsc::channel();
+    sender
+        .send(Queued {
+            command: Command::SelectTab("history-run-1-parking".into()),
+            input_epoch: 0,
+        })
+        .map_err(|_| crate::Error::HistoryObservation("test command failed"))?;
+    let target = SessionTarget {
+        host: "host".into(),
+        name: "owned".into(),
+        focus: None,
+        expected_core_id: None,
+        initial_doc_selection: None,
+    };
+    let live = Arc::new(Mutex::new(crate::live::Live::default()));
+    let sessions = Arc::new(Mutex::new(SessionLists::default()));
+    let removal = Mutex::<Option<Removal>>::new(None);
+    let stop = Arc::new(AtomicBool::new(false));
+    let timeout_stop = stop.clone();
+    let (done, waited) = mpsc::channel::<()>();
+    let stopper = std::thread::spawn(move || {
+        if waited
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .is_err()
+        {
+            timeout_stop.store(true, std::sync::atomic::Ordering::Release);
+        }
+    });
+    let epoch = AtomicU64::new(0);
+    let column = crate::shell::single_pane::Mailbox::detached();
+    let ready = AtomicBool::new(false);
+    crate::history_device::set_test_active(Some(qa));
+    let result = super::super::worker::run(
+        backend,
+        target,
+        7,
+        (&live, &sessions, &removal),
+        (&stop, &epoch, &column, &ready),
+        (receiver, None),
+        None,
+    );
+    crate::history_device::set_test_active(None);
+    let _ = done.send(());
+    stopper
+        .join()
+        .map_err(|_| crate::Error::HistoryObservation("test stopper panicked"))?;
+    assert!(result.is_err_and(|error| error.to_string().contains("premature tab transition")));
+    Ok(())
+}

@@ -91,6 +91,28 @@ pub(super) fn run(
     };
     #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
     let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let mut gate = if let Some(qa) = &qa {
+        let target = workspace
+            .tabs
+            .first()
+            .ok_or(crate::Error::HistoryObservation("target tab missing"))?
+            .id
+            .clone();
+        let parking = workspace
+            .tabs
+            .get(1)
+            .ok_or(crate::Error::HistoryObservation("parking tab missing"))?
+            .id
+            .clone();
+        Some(super::history_device::GateProgress::new(
+            target,
+            parking,
+            usize::from(qa.manifest.panes),
+        )?)
+    } else {
+        None
+    };
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
@@ -429,6 +451,13 @@ pub(super) fn run(
                         .tabs
                         .get(workspace.active)
                         .map(|tab| tab.id.clone());
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let Some(gate) = &mut gate {
+                        let from = previous
+                            .as_deref()
+                            .ok_or(crate::Error::HistoryObservation("current tab missing"))?;
+                        gate.transition(from, &id)?;
+                    }
                     if let Some(next) = tab_commands::select(
                         &backend,
                         &mut workspace,
