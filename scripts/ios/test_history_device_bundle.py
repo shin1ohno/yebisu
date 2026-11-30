@@ -852,3 +852,26 @@ class ProcessMonitorAdapterTests(unittest.TestCase):
             adapter.pull_text.side_effect = altered
             with self.assertRaisesRegex(ValueError, "does not match"):
                 coordinator.collect_owned_process_sample(root, allocation, "device-id", 42, 2, adapter)
+
+
+class CrashInventoryAdapterTests(unittest.TestCase):
+    def test_fresh_system_crash_inventory_never_defaults_to_no_crashes(self):
+        for case in ("success", "failed", "json-error"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                def runner(argv, **_kwargs):
+                    self.assertEqual(argv[:5], ["xcrun", "devicectl", "device", "info", "files"])
+                    self.assertEqual(argv[argv.index("--domain-type") + 1], "systemCrashLogs")
+                    output = Path(argv[argv.index("--json-output") + 1])
+                    output.write_text(json.dumps({"info":{"outcome":"success"},"error":"bad" if case == "json-error" else None}))
+                    return subprocess.CompletedProcess(argv, 1 if case == "failed" else 0, "stdout", "stderr")
+                if case == "success":
+                    result = capture.collect_crash_inventory(root, "device-id", "after", runner)
+                    self.assertTrue(result["capture_complete"])
+                else:
+                    with self.assertRaises(capture.CaptureError): capture.collect_crash_inventory(root, "device-id", "after", runner)
+                status = json.loads((Path(root) / "crash-inventory-after-status.json").read_text())
+                self.assertFalse(status["calibrated"])
+                self.assertFalse(status["reports_complete"])
+                self.assertEqual(status["capture_complete"], case == "success")
+                with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                    capture.collect_crash_inventory(root, "device-id", "after", runner)
