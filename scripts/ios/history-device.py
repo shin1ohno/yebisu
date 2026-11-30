@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Coordinate a retained physical-iPad history measurement run."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+
+def atomic_json(path, data):
+    path = Path(path)
+    fd, name = tempfile.mkstemp(prefix=".history-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def status(run):
+    path = run / "run-status.json"
+    if not path.is_file():
+        raise ValueError("run status is missing")
+    with path.open(encoding="utf-8") as stream:
+        data = json.load(stream)
+    for key in ("phase", "updated_at", "pane_counts", "returns", "owner_action", "failure"):
+        if key not in data:
+            raise ValueError(f"run status lacks {key}")
+    return data
+
+
+def new_run(root):
+    root.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="history-", dir=root))
+    data = {"phase": "created", "updated_at": datetime.now(timezone.utc).isoformat(),
+            "pane_counts": [], "returns": 0, "owner_action": None,
+            "failure": None}
+    atomic_json(run / "run-status.json", data)
+    return run
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    preflight = commands.add_parser("preflight")
+    preflight.add_argument("--root", type=Path, required=True)
+    for name in ("run", "status", "collect", "validate"):
+        command = commands.add_parser(name)
+        command.add_argument("--run-dir", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "preflight":
+            run = new_run(args.root)
+            print(run)
+            return 0
+        run = args.run_dir.resolve(strict=True)
+        data = status(run)
+        if args.command == "status":
+            print(json.dumps(data, indent=2, sort_keys=True))
+            return 0
+        raise ValueError("physical run collector is not yet available; no device action was performed")
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,40 @@
+"""Coordinator command and persistent status tests; no physical device."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name("history-device.py")
+
+
+class CoordinatorTests(unittest.TestCase):
+    def test_unique_status_survives_process_and_run_refuses_until_collector_exists(self):
+        with tempfile.TemporaryDirectory() as root:
+            def invoke(*args):
+                return subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args],
+                                      text=True, capture_output=True, timeout=10,
+                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            first = invoke("preflight", "--root", root)
+            second = invoke("preflight", "--root", root)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertNotEqual(first.stdout, second.stdout)
+            path = first.stdout.strip()
+            result = invoke("status", "--run-dir", path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["returns"], 0)
+            rejected = invoke("run", "--run-dir", path)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("no device action", rejected.stderr)
+            self.assertFalse((Path(path) / "bundle.json").exists())
+
+    def test_missing_status_is_not_reported_as_success(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "status",
+                                     "--run-dir", root], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("status is missing", result.stderr)
