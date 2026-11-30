@@ -105,7 +105,7 @@ def new_run(root, run_id=None):
             raise ValueError("invalid run identifier")
         run = root / run_id
         run.mkdir(mode=0o700)
-    data = {"phase": "created", "updated_at": datetime.now(timezone.utc).isoformat(),
+    data = {"run_id": run.name, "phase": "created", "updated_at": datetime.now(timezone.utc).isoformat(),
             "pane_counts": [], "returns": 0, "owner_action": None,
             "failure": None}
     atomic_json(run / "run-status.json", data)
@@ -153,9 +153,49 @@ def validate_allocation(value, capture=None):
     host_dir = Path(value["host_run_dir"])
     if (not device_dir.is_absolute() or ".." in device_dir.parts
             or tuple(device_dir.parts[-3:]) != ("target", "history-runs", run_id)
-            or not host_dir.is_absolute() or ".." in host_dir.parts):
+            or not host_dir.is_absolute() or ".." in host_dir.parts or host_dir.name != run_id):
         raise ValueError("allocated run directory is unsafe")
     return dict(value)
+
+
+def prepare_coordinator(run_dir, allocation, capture=None):
+    """Retain an explicit allocation in a new or already-owned run directory."""
+    capture = capture or capture_module()
+    manifest = validate_allocation(allocation, capture)
+    run = Path(run_dir)
+    if run.is_symlink():
+        raise ValueError("coordinator run directory cannot be a symlink")
+    resolved = run.resolve(strict=False)
+    if not manifest["host_exec_prefix"] and Path(manifest["host_run_dir"]).resolve(strict=False) != resolved:
+        raise ValueError("local host run directory differs from coordinator directory")
+    if not manifest["device_exec_prefix"] and Path(manifest["device_run_dir"]).resolve(strict=False) != resolved:
+        raise ValueError("local device run directory differs from coordinator directory")
+    if run.exists():
+        if not run.is_dir():
+            raise ValueError("coordinator run path is not a directory")
+        existing = run / "run-status.json"
+        if existing.exists():
+            data = status(run)
+            if data.get("run_id") != manifest["run_id"]:
+                raise ValueError("coordinator run does not match allocation")
+        elif any(run.iterdir()):
+            raise ValueError("coordinator run directory is not empty or owned")
+    else:
+        run.mkdir(mode=0o700, parents=True)
+    run = run.resolve(strict=True)
+    metadata = run.stat()
+    if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("coordinator run directory must be owner-only")
+    destination = run / "manifest.json"
+    if destination.exists():
+        raise ValueError("refuse to reuse an allocation manifest")
+    atomic_json(destination, manifest)
+    data = {"run_id": manifest["run_id"], "phase": "incomplete",
+            "updated_at": datetime.now(timezone.utc).isoformat(), "pane_counts": [], "returns": 0,
+            "owner_action": "wait for the controller; preflight collectors are not yet wired",
+            "failure": "physical preflight and calibrated collectors are pending"}
+    atomic_json(run / "run-status.json", data)
+    return run, data
 
 
 def owner_install(root, wanted, team, capture=None, run_id=None):
@@ -186,7 +226,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     preflight = commands.add_parser("preflight")
-    preflight.add_argument("--root", type=Path, required=True)
+    locations = preflight.add_mutually_exclusive_group(required=True)
+    locations.add_argument("--root", type=Path)
+    locations.add_argument("--run-dir", type=Path)
+    preflight.add_argument("--allocation", type=Path)
     install = commands.add_parser("install")
     install.add_argument("--root", type=Path, required=True)
     install.add_argument("--run-id", required=True)
@@ -205,10 +248,19 @@ def main(argv=None):
                 return 1
             return 0
         if args.command == "preflight":
-            run = new_run(args.root)
-            data = status(run)
-            data.update(phase="incomplete", failure="physical preflight is not implemented")
-            atomic_json(run / "run-status.json", data)
+            if args.allocation is not None:
+                if args.run_dir is None:
+                    raise ValueError("an allocation requires --run-dir")
+                with args.allocation.open(encoding="utf-8") as stream:
+                    allocation = json.load(stream)
+                run, data = prepare_coordinator(args.run_dir, allocation)
+            else:
+                if args.root is None:
+                    raise ValueError("--run-dir requires a controller allocation")
+                run = new_run(args.root)
+                data = status(run)
+                data.update(phase="incomplete", failure="physical preflight is not implemented")
+                atomic_json(run / "run-status.json", data)
             print(run, file=sys.stderr)
             raise ValueError(data["failure"])
         run = args.run_dir.resolve(strict=True)

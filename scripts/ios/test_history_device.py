@@ -39,6 +39,28 @@ class CoordinatorTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     history_device.validate_allocation(bad)
 
+    def test_preflight_retains_allocation_and_refuses_until_collectors_exist(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "run-1"
+            allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                          "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                          "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                          "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                          "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+            source = Path(root) / "allocation.json"
+            source.write_text(json.dumps(allocation))
+            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "preflight", "--run-dir", str(run),
+                                     "--allocation", str(source)], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("collectors are pending", result.stderr)
+            self.assertEqual(json.loads((run / "manifest.json").read_text()), allocation)
+            status = history_device.status(run)
+            self.assertEqual(status["run_id"], "run-1")
+            self.assertEqual(status["phase"], "incomplete")
+            self.assertFalse((run / "bundle.json").exists())
+            with self.assertRaisesRegex(ValueError, "reuse"):
+                history_device.prepare_coordinator(run, allocation)
+
     def test_named_run_is_owned_and_never_reused(self):
         with tempfile.TemporaryDirectory() as root:
             run = history_device.new_run(Path(root), "run-1")
