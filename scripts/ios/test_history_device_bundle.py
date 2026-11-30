@@ -875,3 +875,49 @@ class CrashInventoryAdapterTests(unittest.TestCase):
                 self.assertEqual(status["capture_complete"], case == "success")
                 with self.assertRaisesRegex(capture.CaptureError, "reuse"):
                     capture.collect_crash_inventory(root, "device-id", "after", runner)
+
+    def test_host_requires_completed_run_and_two_ordered_uncalibrated_inventories(self):
+        from unittest import mock
+        transcript = synthetic_transcript(); records = transcript["records"]
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); (run / "device-evidence").mkdir()
+            (run / "device-evidence/launch-status.json").write_text(json.dumps({"complete":True,"pid":42}))
+            history = run / "history.jsonl"
+            history.write_text("".join(json.dumps(row) + "\n" for row in records))
+            allocation = {"run_id":"synthetic-run", "device_run_dir":"/checkout/target/history-runs/synthetic-run",
+                          "device_exec_prefix":["device"], "device_machine":"mini"}
+            adapter = mock.Mock(); adapter.parse_completed_receipts.side_effect = capture.parse_completed_receipts
+            current = {"phase":"after","device":"device-id","capture_complete":True,"calibrated":False,
+                       "reports_complete":False,"monotonic_start_ns":10,"monotonic_end_ns":20}
+            def execute(*_args, **_kwargs): return json.dumps(current)
+            def pull(_run, _source, destination, *_args):
+                destination.write_text(json.dumps(current if destination.name == "status.json" else {"info":{"outcome":"success"}}))
+            adapter.run_literal.side_effect = execute; adapter.pull_text.side_effect = pull
+            retained = coordinator.collect_owned_crash_inventory(run, allocation, "device-id", 42, "after", history, adapter)
+            self.assertFalse(retained["reports_complete"])
+            current.update(phase="final", monotonic_start_ns=21, monotonic_end_ns=22)
+            retained = coordinator.collect_owned_crash_inventory(run, allocation, "device-id", 42, "final", history, adapter)
+            self.assertFalse(retained["calibrated"])
+            self.assertEqual(adapter.run_literal.call_count, 2)
+            with self.assertRaises(FileExistsError):
+                coordinator.collect_owned_crash_inventory(run, allocation, "device-id", 42, "final", history, adapter)
+
+    def test_incomplete_history_cannot_start_crash_inventory(self):
+        from unittest import mock
+        rows = synthetic_transcript()["records"][:-1]
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); (run / "device-evidence").mkdir()
+            (run / "device-evidence/launch-status.json").write_text(json.dumps({"complete":True,"pid":42}))
+            history = run / "history.jsonl"; history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            allocation = {"run_id":"synthetic-run", "device_run_dir":"/checkout/target/history-runs/synthetic-run",
+                          "device_exec_prefix":["device"], "device_machine":"mini"}
+            result = {"phase":"after","device":"device-id","capture_complete":True,"calibrated":False,
+                      "reports_complete":False,"monotonic_start_ns":10,"monotonic_end_ns":20}
+            adapter = mock.Mock(); adapter.parse_completed_receipts.side_effect = capture.parse_completed_receipts
+            adapter.run_literal.return_value = json.dumps(result)
+            def pull(_run, _source, destination, *_args):
+                destination.write_text(json.dumps(result if destination.name == "status.json" else {}))
+            adapter.pull_text.side_effect = pull
+            with self.assertRaises(capture.CaptureError):
+                coordinator.collect_owned_crash_inventory(run, allocation, "device-id", 42, "after", history, adapter)
+            adapter.run_literal.assert_not_called()

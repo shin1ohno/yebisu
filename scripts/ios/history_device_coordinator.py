@@ -844,3 +844,57 @@ def collect_owned_process_sample(run_dir, allocation, device, pid, index, captur
             or retained.get("running") is not None):
         raise ValueError("retained uncalibrated process sample does not match command output")
     return retained
+
+
+REMOTE_CRASH_INVENTORY = r'''
+import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location("history_device_capture",sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+print(json.dumps(module.collect_crash_inventory(sys.argv[2],sys.argv[3],sys.argv[4]),sort_keys=True))
+'''
+
+
+def collect_owned_crash_inventory(run_dir, allocation, device, pid, phase, snapshot, capture):
+    """Retain post-end inventory output; never infer report absence from listing success."""
+    run = Path(run_dir).resolve(strict=True)
+    remote, run_id = Path(allocation.get("device_run_dir", "")), allocation.get("run_id")
+    sample = Path(snapshot)
+    if (not remote.is_absolute() or ".." in remote.parts or remote.name != run_id
+            or tuple(remote.parts[-3:]) != ("target", "history-runs", run_id)
+            or not isinstance(device, str) or not device or type(pid) is not int or pid <= 0
+            or phase not in ("after", "final") or sample.is_symlink() or not sample.is_file()
+            or not sample.resolve().is_relative_to(run)):
+        raise ValueError("crash inventory allocation is invalid")
+    launch = json.loads((run / "device-evidence/launch-status.json").read_text(encoding="utf-8"))
+    if launch.get("complete") is not True or launch.get("pid") != pid:
+        raise ValueError("crash inventory lacks the owned app launch")
+    capture.parse_completed_receipts(sample, run_id, pid)
+    parent = run / "crash-inventories"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    metadata = parent.lstat()
+    if parent.is_symlink() or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("crash inventory directory is not owner-only")
+    previous = None
+    if phase == "final":
+        previous = json.loads((parent / "after/status.json").read_text(encoding="utf-8"))
+        if (not isinstance(previous, dict) or previous.get("phase") != "after" or previous.get("capture_complete") is not True
+                or previous.get("device") != device or type(previous.get("monotonic_end_ns")) is not int):
+            raise ValueError("final crash inventory lacks the previous inventory")
+    destination = parent / phase
+    destination.mkdir(mode=0o700)
+    module = remote.parents[2] / "scripts/ios/history_device_capture.py"
+    output = capture.run_literal(allocation["device_exec_prefix"], ["python3", "-I", "-B", "-c", REMOTE_CRASH_INVENTORY,
+                                 str(module), str(remote), device, phase], destination / "command.json", timeout=120)
+    returned = json.loads(output)
+    for suffix, local in (("", "inventory.json"), ("-status", "status.json")):
+        name = f"crash-inventory-{phase}{suffix}.json"
+        capture.pull_text(run, remote / name, destination / local, allocation["device_machine"], allocation["device_exec_prefix"])
+    retained = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+    if (not isinstance(returned, dict) or retained != returned or retained.get("phase") != phase
+            or retained.get("device") != device or retained.get("capture_complete") is not True
+            or retained.get("calibrated") is not False or retained.get("reports_complete") is not False
+            or type(retained.get("monotonic_start_ns")) is not int or type(retained.get("monotonic_end_ns")) is not int
+            or retained["monotonic_end_ns"] < retained["monotonic_start_ns"]
+            or (previous is not None and retained["monotonic_start_ns"] < previous.get("monotonic_end_ns", 0))):
+        raise ValueError("retained uncalibrated crash inventory is inconsistent")
+    return retained
