@@ -1,4 +1,4 @@
-use super::Manifest;
+use super::{Manifest, layout_sizes};
 use serde_json::json;
 
 fn manifest() -> serde_json::Value {
@@ -7,6 +7,14 @@ fn manifest() -> serde_json::Value {
         "fixture_script": "/tmp/fixture.py", "case": "primary",
         "columns": 200, "emitted_rows": 60000
     })
+}
+
+#[test]
+fn layout_uses_the_real_emulator_types() {
+    let sizes = layout_sizes();
+    assert_eq!(sizes.pointer_bits, usize::BITS);
+    assert!(sizes.cell_bytes > 0 && sizes.row_bytes > 0);
+    assert_eq!(sizes.architecture, std::env::consts::ARCH);
 }
 
 #[test]

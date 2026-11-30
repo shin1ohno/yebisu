@@ -426,7 +426,10 @@ pub(crate) fn run() {
     #[cfg(not(target_abi = "sim"))]
     if let Some(raw) = std::env::var_os("YEBISU_HISTORY_QA") {
         match raw.to_str().map(crate::history_device::Manifest::parse) {
-            Some(Ok(_)) => eprintln!("history QA collector is not ready"),
+            Some(Ok(_)) => {
+                let _sizes = crate::history_device::layout_sizes();
+                eprintln!("history QA collector is not ready");
+            }
             Some(Err(error)) => eprintln!("{error}"),
             None => eprintln!("invalid history QA configuration encoding"),
         }

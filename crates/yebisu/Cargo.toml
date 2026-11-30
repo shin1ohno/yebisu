@@ -14,6 +14,7 @@ p13-native-probe = ["herdr-uikit/test-support"]
 workspace = true
 
 [dependencies]
+alacritty_terminal = "=0.26.0"
 base64.workspace = true
 thiserror.workspace = true
 herdr-ssh.workspace = true

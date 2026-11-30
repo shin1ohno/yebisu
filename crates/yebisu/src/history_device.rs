@@ -7,6 +7,24 @@ const MAX_MANIFEST_BYTES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 1024;
 
 #[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LayoutSizes {
+    pub(crate) cell_bytes: usize,
+    pub(crate) row_bytes: usize,
+    pub(crate) pointer_bits: u32,
+    pub(crate) architecture: &'static str,
+}
+
+pub(crate) fn layout_sizes() -> LayoutSizes {
+    use alacritty_terminal::{grid::Row, term::cell::Cell};
+    LayoutSizes {
+        cell_bytes: size_of::<Cell>(),
+        row_bytes: size_of::<Row<Cell>>(),
+        pointer_bits: usize::BITS,
+        architecture: std::env::consts::ARCH,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Manifest {
     pub(crate) run_id: String,
     pub(crate) host: String,
