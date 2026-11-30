@@ -95,7 +95,7 @@ def discover(blob):
 def layout(blob, end, segments, start):
     names, vm_ranges, file_ranges = set(), [], []
     section_vm, section_file, executable = [], [], []
-    text = None
+    text, has_tlv = None, False
     for segment in segments:
         name = segment['name']
         require(name in (b'__TEXT', b'__LINKEDIT', b'__PAGEZERO', b'__DATA', b'__DATA_CONST'),
@@ -130,10 +130,14 @@ def layout(blob, end, segments, start):
         for i in range(segment['nsects']):
             off = segment['command'] + 72 + i * 80
             values = struct.unpack_from('<16s16sQQ8I', blob, off)
-            _, owner, addr, length, file, align, reloff, nreloc, flags, r1, r2, r3 = values
+            section_name, owner, addr, length, file, align, reloff, nreloc, flags, r1, r2, r3 = values
             kind, attrs = flags & 0xff, flags & ~0xff
             require(owner.rstrip(b'\0') == name, 'section parent mismatch')
-            require(kind in (0, 1, 2, 3, 4, 0xe), 'Unsupported section type')
+            require(kind in (0, 1, 2, 3, 4, 0xe, 0x13), 'Unsupported section type')
+            if kind == 0x13:
+                require(name == b'__DATA' and section_name.rstrip(b'\0') == b'__thread_vars',
+                        'Unsupported thread-local variable section')
+                has_tlv = True
             require(attrs & ~0x80000400 == 0 and (not attrs or (name == b'__TEXT' and kind == 0)),
                     'Unsupported section attributes')
             require(r1 == r2 == r3 == 0, 'Unsupported section reserved fields')
@@ -163,7 +167,7 @@ def layout(blob, end, segments, start):
     disjoint(section_vm, 'overlapping section VM ranges')
     disjoint(section_file, 'overlapping section file ranges')
     require(executable, 'requires executable TEXT section')
-    return text, executable
+    return text, executable, has_tlv
 
 
 def command_modes(blob, commands, executable):
@@ -276,10 +280,12 @@ def signature_modes(blob, start, declared, slots, text):
 
 def code_identity(blob):
     header, end, commands, segments, signature, link, declared, slots = discover(blob)
-    require(header[2] == header[7] == 0 and header[6] & ~0x00200085 == 0,
+    require(header[2] == header[7] == 0 and header[6] & ~0x00a00085 == 0,
             'Unsupported Mach-O subtype/reserved/flags')
     command, start, length = signature
-    text, executable = layout(blob, end, segments, start)
+    text, executable, has_tlv = layout(blob, end, segments, start)
+    require(not header[6] & 0x00800000 or has_tlv,
+            'Mach-O TLV flag requires a thread-local variables section')
     uuid = command_modes(blob, commands, executable)
     signature_modes(blob, start, declared, slots, text)
     digest, view, cursor = hashlib.sha256(), memoryview(blob), 0
