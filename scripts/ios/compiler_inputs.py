@@ -337,6 +337,21 @@ def tree_files(root):
     return result
 
 
+def compiler_externs(args, target, child):
+    """Bind file externs; only rustc's proc-macro sysroot extern has no file."""
+    result = {}
+    for value in values(args, '--extern'):
+        name, sep, path = value.partition('=')
+        if not sep:
+            if name != 'proc_macro' or 'proc-macro' not in one(args, '--crate-type', '').split(','):
+                raise ValueError('unlocated rustc extern unsupported')
+            result[name] = dict(compiler_provided='sysroot')
+            continue
+        path = child(path, target)
+        result[name] = dict(path=str(path), sha256=sha(path))
+    return result
+
+
 def rustc_adapter(argv):
     """Invoked by Cargo as RUSTC_WRAPPER; the first argument is the real rustc."""
     rustc, args = argv[0], argv[1:]
@@ -374,13 +389,7 @@ def rustc_adapter(argv):
         raise ValueError('explicit rustc -o unsupported')
     before = {str(p): (p.stat().st_ino, p.stat().st_mtime_ns, p.stat().st_size)
               for p in outdir.glob('*.d') if p.is_file() and not p.is_symlink()}
-    externs = {}
-    for value in values(args, '--extern'):
-        name, sep, path = value.partition('=')
-        if not sep:
-            raise ValueError('unlocated rustc extern unsupported')
-        path = s.child(path, target)
-        externs[name] = dict(path=str(path), sha256=sha(path))
+    externs = compiler_externs(args, target, s.child)
     generated_root = os.environ.get('OUT_DIR')
     generated = tree_files(s.child(generated_root, target)) if generated_root else {}
     known = {str(Path(binding['source']) / name): digest for name, digest in binding['inputs'].items()}
@@ -428,6 +437,8 @@ def rustc_adapter(argv):
             continue  # Explicit Cargo registry-source trust; not independent preimage proof.
         raise ValueError('compiler input changed or lacks pre-build snapshot: ' + name)
     for ext in externs.values():
+        if ext == {'compiler_provided': 'sysroot'}:
+            continue
         if sha(ext['path']) != ext['sha256']:
             raise ValueError('compiler extern changed during invocation')
     if generated_root and tree_files(generated_root) != generated:
@@ -540,6 +551,8 @@ def validate_artifacts(messages, metadata, packages, source, target, directory, 
         package = packages[r['artifact']['package_id']]
         linked_edges.setdefault(r['artifact']['package_id'], set())
         for name, ext in r['externs'].items():
+            if name == 'proc_macro' and ext == {'compiler_provided': 'sysroot'} and 'proc-macro' in r['artifact']['target']['crate_types']:
+                continue
             allowed = {d['pkg'] for d in package['deps'] if d['name'].replace('-', '_') == name.split(':')[-1]}
             allowed.add(r['artifact']['package_id'])  # Package binary may use its own lib.
             edges = {pkg for pkg, digest in by_output.get(ext['path'], []) if pkg in allowed and digest == ext['sha256']}
