@@ -281,6 +281,10 @@ def bootstrap_preflight(run_dir, allocation, capture=None):
                 or installed["info"].get("outcome") != "success"):
             raise ValueError("install receipt does not match the selected build and device")
         fresh_path = remote / "preflight-devices.json"
+        check_new = "import os,sys;sys.exit(1 if os.path.lexists(sys.argv[1]) else 0)"
+        capture.run_literal(manifest["device_exec_prefix"],
+                            ["python3", "-I", "-B", "-c", check_new, str(fresh_path)],
+                            run / "device-list-new-path-command.json")
         capture.run_literal(manifest["device_exec_prefix"],
                             ["xcrun", "devicectl", "list", "devices", "--json-output", str(fresh_path)],
                             run / "device-list-command.json")

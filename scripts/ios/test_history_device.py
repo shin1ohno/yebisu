@@ -81,6 +81,8 @@ class CoordinatorTests(unittest.TestCase):
             def run_literal(self, prefix, command, receipt):
                 self.calls.append(("probe", command))
                 Path(receipt).write_text(json.dumps({"argv":command,"exit_code":0}))
+                if self.bad == "exists" and "lexists" in " ".join(command):
+                    raise self.CaptureError("device output path already exists")
                 if "xctrace" in command:
                     section = "Devices Offline" if self.bad == "offline" else "Devices"
                     return f"== {section} ==\nM5 ({selected_device['udid']})\n"
@@ -123,7 +125,7 @@ class CoordinatorTests(unittest.TestCase):
             def inventory_binary_directory(self, run, app, label, prefix):
                 binary = "f" * 64 if self.bad == "binary" else "c" * 64
                 return {"files":[{"path":"yebisu","sha256":binary},{"path":"Info.plist","sha256":"d" * 64}]}
-        for bad in (None, "sha", "install", "binary", "uuid", "device", "offline", "ddi"):
+        for bad in (None, "sha", "install", "binary", "uuid", "device", "offline", "ddi", "exists"):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "run-1"
                 allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
