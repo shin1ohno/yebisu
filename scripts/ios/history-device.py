@@ -689,6 +689,58 @@ def coordinate_matrix_case(run_dir, index, capture=None):
     return outcome
 
 
+def coordinate_snapshot(run_dir, index, capture=None):
+    """Copy one consecutive device snapshot and independently validate its prefix."""
+    capture = capture or capture_module()
+    run = Path(run_dir).resolve(strict=True)
+    if type(index) is not int or not 1 <= index <= 999999:
+        raise ValueError("invalid snapshot index")
+    with (run / "manifest.json").open(encoding="utf-8") as stream:
+        allocation = validate_allocation(json.load(stream), capture)
+    with (run / "device-evidence/launch-status.json").open(encoding="utf-8") as stream:
+        launch = json.load(stream)
+    pid = launch.get("pid") if isinstance(launch, dict) else None
+    if type(pid) is not int or pid <= 0 or launch.get("complete") is not True:
+        raise ValueError("owned app launch is not verified")
+    root = run / "snapshots"
+    root.mkdir(mode=0o700, exist_ok=True)
+    metadata = root.lstat()
+    if root.is_symlink() or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("snapshot directory must be owner-only")
+    previous = run / "device-evidence/history-start.jsonl" if index == 1 else root / f"{index-1:06d}/history.jsonl"
+    if not previous.is_file():
+        raise ValueError("previous copied snapshot is missing")
+    capture.parse_receipt_prefix(previous, allocation["run_id"], pid)
+    destination = root / f"{index:06d}"
+    destination.mkdir(mode=0o700)
+    outcome = {"index":index, "complete":False, "last_sequence":None, "error":None}
+    try:
+        remote = Path(allocation["device_run_dir"])
+        checkout = remote.parents[2]
+        command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"),
+                   "device-snapshot", "--run-dir", str(remote), "--index", str(index)]
+        capture.run_literal(allocation["device_exec_prefix"], command, destination / "device-command.json")
+        names = {f"history-snapshot-{index:06d}.jsonl":"history.jsonl",
+                 f"history-snapshot-{index:06d}-copy.json":"copy.json",
+                 f"history-snapshot-{index:06d}-status.json":"status.json"}
+        for source, target in names.items():
+            capture.pull_text(run, remote / source, destination / target,
+                              allocation["device_machine"], allocation["device_exec_prefix"])
+        status = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+        records = capture.parse_receipt_prefix(destination / "history.jsonl", allocation["run_id"], pid)
+        if (not isinstance(status, dict) or status.get("complete") is not True or status.get("index") != index
+                or status.get("last_sequence") != records[-1]["sequence"]
+                or not (destination / "history.jsonl").read_bytes().startswith(previous.read_bytes())):
+            raise ValueError("copied snapshot is incomplete, inconsistent, or rewritten")
+        outcome.update(complete=True, last_sequence=records[-1]["sequence"])
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(destination / "coordinator-status.json", outcome)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()
@@ -747,6 +799,8 @@ def main(argv=None):
     for name in ("run", "status", "collect", "validate"):
         command = commands.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
+        if name == "collect":
+            command.add_argument("--index", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "device-snapshot":
@@ -798,6 +852,9 @@ def main(argv=None):
         data = status(run)
         if args.command == "status":
             print(json.dumps(data, indent=2, sort_keys=True))
+            return 0
+        if args.command == "collect":
+            print(json.dumps(coordinate_snapshot(run, args.index), sort_keys=True))
             return 0
         if args.command == "run" and (run / "manifest.json").is_file():
             start_calibration_preflight(run)

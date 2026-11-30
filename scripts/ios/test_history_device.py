@@ -17,6 +17,48 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_coordinator_collects_ordered_snapshots_without_trusting_rewritten_data(self):
+        real = history_device.capture_module()
+        start = {"kind":"run-start", "run_id":"run-1", "pid":42, "launch_id":"launch-1",
+                 "sequence":1, "history_attached":False}
+        event = {"kind":"attachment-ready", "run_id":"run-1", "pid":42, "launch_id":"launch-1", "sequence":2}
+        class FakeCapture:
+            CaptureError = real.CaptureError
+            literal_argv = staticmethod(real.literal_argv)
+            parse_receipt_prefix = staticmethod(real.parse_receipt_prefix)
+            def __init__(self, rewritten): self.rewritten = rewritten; self.calls = []
+            def run_literal(self, prefix, command, receipt): self.calls.append(command); return ""
+            def pull_text(self, run, source, destination, machine, prefix):
+                if destination.name == "history.jsonl":
+                    first = dict(start)
+                    if self.rewritten: first["extra"] = True
+                    destination.write_text(json.dumps(first) + "\n" + json.dumps(event) + "\n")
+                elif destination.name == "status.json":
+                    destination.write_text(json.dumps({"index":1,"complete":True,"last_sequence":2}))
+                else: destination.write_text('{}')
+        for rewritten in (False, True):
+            with self.subTest(rewritten=rewritten), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "run-1"
+                allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                              "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
+                              "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                              "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                              "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+                fake = FakeCapture(rewritten)
+                history_device.prepare_coordinator(run, allocation, fake)
+                evidence = run / "device-evidence"
+                evidence.mkdir()
+                (evidence / "launch-status.json").write_text('{"complete":true,"pid":42}')
+                (evidence / "history-start.jsonl").write_text(json.dumps(start) + "\n")
+                if rewritten:
+                    with self.assertRaisesRegex(ValueError, "rewritten"):
+                        history_device.coordinate_snapshot(run, 1, fake)
+                else:
+                    self.assertEqual(history_device.coordinate_snapshot(run, 1, fake)["last_sequence"], 2)
+                self.assertEqual(len(fake.calls), 1)
+                with self.assertRaises(FileExistsError): history_device.coordinate_snapshot(run, 1, fake)
+
     def test_snapshot_dispatch_requires_the_verified_launch_pid(self):
         class FakeCapture:
             class CaptureError(Exception): pass
