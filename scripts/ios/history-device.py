@@ -806,6 +806,8 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
     launch = json.loads((run / "device-evidence/launch-status.json").read_text())
     identity = json.loads((run / "device-evidence/process-identity.json").read_text())
     calibration = json.loads((run / "device-evidence/calibration-status.json").read_text())
+    if any(not isinstance(item, dict) for item in (bootstrap, launch, identity, calibration)):
+        raise ValueError("physical preflight evidence is malformed")
     device, pid = bootstrap.get("device"), launch.get("pid")
     if (bootstrap.get("complete") is not True or not isinstance(device, dict) or not device.get("identifier")
             or not device.get("udid") or launch.get("complete") is not True or type(pid) is not int or pid <= 0
@@ -854,6 +856,7 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
                                                     elapsed, bundle_module(), capture, subprocess.run)
         result = coordinator.drive_primary_snapshots(run, allocation["run_id"], pid, allocation["recorder_time_limit"],
                         snapshot, process_check, advance, capture, atomic_json, monotonic=time.monotonic, sleep=time.sleep)
+        if not isinstance(result, dict) or result.get("complete") is not True: raise ValueError("primary collection is incomplete")
         recorder.wait_main_trace(run, allocation, started, process, lambda:status(run)["returns"])
         last = run / "snapshots" / f"{cursor['index']:06d}" / "history.jsonl"
         for phase in ("after", "final"):

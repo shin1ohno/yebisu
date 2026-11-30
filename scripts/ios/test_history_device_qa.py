@@ -296,3 +296,28 @@ class PrimaryCoordinatorAdapterTests(unittest.TestCase):
             recorder.verify_listener_stopped.assert_called_once()
             recorder.wait_main_trace.assert_not_called()
             cleanup.assert_not_called()
+
+    def test_incomplete_snapshot_loop_never_starts_trace_inspection(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = self.prepare(root); adapter = mock.Mock(); coordinator = mock.Mock(); recorder = mock.Mock()
+            recorder.start_listener.return_value = {"owned":"listener"}
+            recorder.start_main_trace.return_value = ({"pid":7}, object())
+            recorder.wait_trace_ready.return_value = {"ready":True,"calibrated":True,"physical_ready":True}
+            coordinator.collect_owned_process_sample.return_value = {"calibrated":True,"pid":42,"running":True}
+            coordinator.probe_gate_recorder.return_value = {"recorder_live":True}
+            coordinator.gate_owner_status.return_value = json.loads((run / "run-status.json").read_text())
+            coordinator.drive_primary_snapshots.return_value = {"complete":False}
+            first = {"identity":{"core_id":"core","pid":10,"holder_instance":"holder"},"monotonic_start_ms":100}
+            before = {"identity":first["identity"],"monotonic_start_ms":120}
+            (run / "core-status-preflight-receipt.json").write_text(json.dumps(first))
+            allocation = {"run_id":run.name,"expected_host_core":first["identity"],"host_exec_prefix":[],"recorder_time_limit":30}
+            with mock.patch.object(self.cli, "validate_allocation", return_value=allocation), \
+                 mock.patch.object(self.cli, "allocated_core_status", return_value=before), \
+                 mock.patch.object(self.cli, "app_manifest", return_value={"run_id":run.name}), \
+                 mock.patch.object(self.cli, "cleanup_fixtures") as cleanup:
+                with self.assertRaisesRegex(ValueError, "primary collection is incomplete"):
+                    self.cli.run_prepared_primary(run, capture=adapter, coordinator=coordinator, recorder=recorder)
+            recorder.wait_main_trace.assert_not_called()
+            coordinator.collect_owned_crash_inventory.assert_not_called()
+            cleanup.assert_called_once()
