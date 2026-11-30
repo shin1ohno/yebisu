@@ -503,7 +503,7 @@ class UncalibratedSyntheticAdapterTests(unittest.TestCase):
 
 
 class CompletedReceiptTests(unittest.TestCase):
-    def test_requires_a_unique_final_run_end_after_the_same_launch(self):
+    def test_freezes_primary_window_at_unique_run_end(self):
         start = {"kind": "run-start", "run_id": "run-1", "pid": 42, "launch_id": "launch-1",
                  "sequence": 1, "history_attached": False}
         end = {"kind": "run-end", "run_id": "run-1", "pid": 42, "launch_id": "launch-1",
@@ -512,11 +512,14 @@ class CompletedReceiptTests(unittest.TestCase):
             path = Path(root) / "receipt.jsonl"
             path.write_text("".join(json.dumps(row) + "\n" for row in (start, end)))
             self.assertEqual(len(capture.parse_completed_receipts(path, "run-1", 42)), 2)
-            for mutation in ("missing", "nineteen", "later", "wrong-launch", "truncated"):
+            later = {**end, "kind": "post-gate-action", "sequence": 3}
+            path.write_text("".join(json.dumps(row) + "\n" for row in (start, end, later)))
+            self.assertEqual(capture.parse_completed_receipts(path, "run-1", 42), [start, end])
+            for mutation in ("missing", "nineteen", "duplicate", "wrong-launch", "truncated"):
                 rows = [dict(start), dict(end)]
                 if mutation == "missing": rows.pop()
                 elif mutation == "nineteen": rows[-1]["completed_returns"] = 19
-                elif mutation == "later": rows.append({**end, "kind": "later", "sequence": 3})
+                elif mutation == "duplicate": rows.append({**end, "sequence": 3})
                 elif mutation == "wrong-launch": rows[-1]["launch_id"] = "other"
                 text = "".join(json.dumps(row) + "\n" for row in rows)
                 if mutation == "truncated": text = text[:-1]

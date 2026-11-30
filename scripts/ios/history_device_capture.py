@@ -77,13 +77,12 @@ def parse_receipt_prefix(path, run_id, pid):
 
 
 def parse_completed_receipts(path, run_id, pid):
-    """Require the flushed end record of the same primary run."""
+    """Freeze the primary window at its unique flushed end record."""
     records = parse_receipt_prefix(path, run_id, pid)
-    endings = [record for record in records if record.get("kind") == "run-end"]
-    if (len(endings) != 1 or records[-1] is not endings[0]
-            or endings[0].get("completed_returns") != 20):
-        raise CaptureError("flushed run-end with 20 returns is missing or not final")
-    return records
+    endings = [index for index, record in enumerate(records) if record.get("kind") == "run-end"]
+    if len(endings) != 1 or records[endings[0]].get("completed_returns") != 20:
+        raise CaptureError("unique flushed run-end with 20 returns is missing")
+    return records[:endings[0] + 1]
 
 
 def check_start_identity(start, signed):
