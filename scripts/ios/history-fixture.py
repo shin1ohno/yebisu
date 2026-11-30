@@ -3,10 +3,12 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import struct
 import subprocess
@@ -65,7 +67,7 @@ def publish_control(directory, run_id, sequence, op, terminal=None):
     directory = Path(directory).resolve(strict=True)
     if not directory.is_dir() or not RUN_ID.fullmatch(run_id) or not 1 <= sequence <= 99999999:
         raise ValueError("invalid control destination or identity")
-    if op not in ("init", "fill", "editor", "stop-editor", "stop") or (op == "init") != (terminal is not None):
+    if op not in ("init", "fill", "editor", "stop-editor", "input", "stop") or (op == "init") != (terminal is not None):
         raise ValueError("invalid control operation")
     value = {"run_id": run_id, "sequence": sequence, "op": op}
     if terminal is not None:
@@ -90,6 +92,30 @@ def write_all(data):
         if count <= 0:
             raise OSError("PTY write made no progress")
         view = view[count:]
+
+
+def observe_input(timeout):
+    """Retain bounded facts about one fresh line from the disposable PTY."""
+    descriptor = sys.stdin.fileno()
+    deadline = time.monotonic() + timeout
+    received = bytearray()
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([descriptor], [], [], max(0, min(0.25, deadline - time.monotonic())))
+        if not ready:
+            continue
+        chunk = os.read(descriptor, 4097 - len(received))
+        if not chunk:
+            raise ValueError("fixture input stream closed")
+        received.extend(chunk)
+        if len(received) > 4096:
+            raise ValueError("fixture input exceeds limit")
+        if received.endswith(b"\n"):
+            text = received.decode("utf-8")
+            if len(received) <= 1:
+                raise ValueError("fixture input is empty")
+            return {"bytes": len(received), "sha256": hashlib.sha256(received).hexdigest(),
+                    "non_ascii": any(ord(char) > 127 for char in text)}
+    raise ValueError("fixture input timed out")
 
 
 def run(receipt_path, run_id, columns, rows, timeout, parking):
@@ -143,10 +169,24 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
                 raise ValueError("PTY geometry changed during fill")
             receipt.update(phase="idle", emitted=rows, first=0, last=rows - 1)
             atomic_receipt(receipt_path, receipt)
-            item = wait_command(control_dir, run_id, 3, timeout)
-            if set(item) != {"run_id", "sequence", "op"}:
-                raise ValueError("unexpected input after fill")
-            if item.get("op") == "editor":
+            sequence = 3
+            item = wait_command(control_dir, run_id, sequence, timeout)
+            while item.get("op") in ("editor", "input"):
+                if set(item) != {"run_id", "sequence", "op"}:
+                    raise ValueError("unexpected input after fill")
+                if item["op"] == "input":
+                    if len(receipt.get("input_observations", [])) >= 2:
+                        raise ValueError("too many physical input observations")
+                    termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+                    receipt["phase"] = "waiting-input"
+                    atomic_receipt(receipt_path, receipt)
+                    observation = observe_input(timeout)
+                    receipt.setdefault("input_observations", []).append(observation)
+                    receipt["phase"] = "input-observed"
+                    atomic_receipt(receipt_path, receipt)
+                    sequence += 1
+                    item = wait_command(control_dir, run_id, sequence, timeout)
+                    continue
                 editor = shutil.which("vi")
                 if editor is None:
                     raise ValueError("vi is unavailable for the live editor check")
@@ -157,7 +197,8 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
                 try:
                     receipt.update(phase="editor", editor_pid=process.pid, editor=editor)
                     atomic_receipt(receipt_path, receipt)
-                    item = wait_command(control_dir, run_id, 4, timeout)
+                    sequence += 1
+                    item = wait_command(control_dir, run_id, sequence, timeout)
                     if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop-editor":
                         raise ValueError("expected stop-editor command")
                     if process.poll() is not None:
@@ -166,7 +207,8 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
                     process.wait(timeout=10)
                     receipt.update(phase="editor-stopped", editor_exit=process.returncode)
                     atomic_receipt(receipt_path, receipt)
-                    item = wait_command(control_dir, run_id, 5, timeout)
+                    sequence += 1
+                    item = wait_command(control_dir, run_id, sequence, timeout)
                 finally:
                     if process.poll() is None:
                         process.kill()
@@ -196,7 +238,7 @@ def main():
     control.add_argument("--control-dir", required=True, type=Path)
     control.add_argument("--run-id", required=True)
     control.add_argument("--sequence", required=True, type=int)
-    control.add_argument("--op", required=True, choices=("init", "fill", "editor", "stop-editor", "stop"))
+    control.add_argument("--op", required=True, choices=("init", "fill", "editor", "stop-editor", "input", "stop"))
     control.add_argument("--terminal")
     args = parser.parse_args()
     try:

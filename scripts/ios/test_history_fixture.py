@@ -1,6 +1,7 @@
 """Exercise the fixture over an actual private PTY, never a live Herdr core."""
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,36 @@ def control(receipt, sequence, op, terminal=None):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_disposable_pty_input_is_scoped_bounded_and_hashed(self):
+        with tempfile.TemporaryDirectory() as root:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+            receipt = Path(root) / "fixture.json"
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1",
+                                        "--receipt", str(receipt), "--columns", "120", "--rows", "1"],
+                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True)
+            os.close(slave)
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+            wait_phase(receipt, "waiting", process)
+            control(receipt, 1, "init", "t1")
+            wait_phase(receipt, "ready", process)
+            control(receipt, 2, "fill")
+            self.assertTrue(select.select([master], [], [], 10)[0])
+            os.read(master, 4096)
+            wait_phase(receipt, "idle", process)
+            for sequence, typed, non_ascii in ((3, "日本語\n".encode(), True), (4, b"keyboard\n", False)):
+                control(receipt, sequence, "input")
+                wait_phase(receipt, "waiting-input", process)
+                os.write(master, typed)
+                result = wait_phase(receipt, "input-observed", process)["input_observations"][-1]
+                self.assertEqual(result, {"bytes":len(typed), "sha256":hashlib.sha256(typed).hexdigest(),
+                                          "non_ascii":non_ascii})
+                self.assertFalse(select.select([master], [], [], 0.05)[0], "input was echoed")
+            control(receipt, 5, "stop")
+            self.assertEqual(process.wait(timeout=10), 0)
+            process.stderr.close()
+
     @unittest.skipUnless(shutil.which("vi"), "vi is unavailable")
     def test_live_editor_runs_in_owned_pty_and_stops_on_control(self):
         with tempfile.TemporaryDirectory() as root:
