@@ -94,8 +94,12 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
         result["error"] = str(error)
     atomic_json(status, result)
     if not result["complete"]:
-        if listener_owned(listener):
+        try:
             stop_listener(listener)
+            verify_listener_stopped(run, allocation, listener["registration"], runner, time.sleep)
+        except (CaptureError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            result["error"] = f"{result['error']}; listener cleanup failed: {error}"
+            atomic_json(status, result)
         raise CaptureError(result["error"])
     return result, process
 
@@ -280,6 +284,38 @@ def stop_listener(listener):
             process.wait(timeout=5)
 
 
+
+LISTENER_ABSENCE = r"""
+import json,os,sys
+live=[]
+for value in sys.argv[1:]:
+    pid=int(value)
+    if pid<=0: raise ValueError('invalid owned listener PID')
+    try: os.kill(pid,0)
+    except ProcessLookupError: continue
+    except PermissionError: pass
+    live.append(pid)
+print(json.dumps(live))
+"""
+
+
+def verify_listener_stopped(run, allocation, registration, runner, sleep):
+    """Observe both remote listener PIDs absent without signalling either PID."""
+    pids = [registration.get("supervisor_pid"), registration.get("listener_pid")]
+    if any(type(pid) is not int or pid <= 0 for pid in pids) or pids[0] == pids[1]:
+        raise CaptureError("listener cleanup lacks two verified process IDs")
+    for index in range(10):
+        command = ["python3", "-I", "-B", "-c", LISTENER_ABSENCE, *(str(pid) for pid in pids)]
+        output = run_literal(allocation["device_exec_prefix"], command,
+                             run / f"listener-cleanup-probe-{index:02d}.json", runner=runner, timeout=10)
+        live = json.loads(output)
+        if live == []: return
+        if not isinstance(live, list) or any(type(pid) is not int or pid not in pids for pid in live):
+            raise CaptureError("listener cleanup probe returned invalid PIDs")
+        sleep(0.1)
+    raise CaptureError("owned listener processes were not observed to exit")
+
+
 def read_listener_receipt(run, allocation, name, index, runner):
     command = ["python3", "-I", "-B", "-c", LISTENER_READ, allocation["device_run_dir"], name]
     output = run_literal(allocation["device_exec_prefix"], command,
@@ -373,8 +409,11 @@ def wait_trace_ready(run_dir, allocation, started, process, listener, *, runner=
         outcome["error"] = str(error)
     finally:
         if listener_owned(listener):
-            try: stop_listener(listener)
-            except (OSError, subprocess.SubprocessError, CaptureError) as error:
+            try:
+                stop_listener(listener)
+                if isinstance(listener.get("registration"), dict):
+                    verify_listener_stopped(run, allocation, listener["registration"], runner, sleep)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError, CaptureError) as error:
                 outcome.update(ready=False, error=f"listener cleanup failed: {error}")
         else:
             outcome.update(ready=False, error="listener supervisor owner handle changed")

@@ -919,9 +919,11 @@ class TraceNotificationTests(unittest.TestCase):
                 clock = [0]
                 def sleep(value): clock[0] += value
                 def read(*_args): return None if case == "timeout" else notification
+                def command(_prefix, argv, *_args, **_kwargs):
+                    return json.dumps([] if recorder.LISTENER_ABSENCE in argv else detail)
                 with mock.patch.object(recorder, "read_listener_receipt", side_effect=read), \
-                     mock.patch.object(recorder, "run_literal", return_value=json.dumps(detail)):
-                    result = recorder.wait_trace_ready(root, {"device_status_prefix":[]}, started, None, listener,
+                     mock.patch.object(recorder, "run_literal", side_effect=command):
+                    result = recorder.wait_trace_ready(root, {"device_status_prefix":[], "device_exec_prefix":[]}, started, None, listener,
                                                        monotonic=lambda:clock[0], sleep=sleep)
                 self.assertEqual(result["ready"], case == "valid")
                 self.assertFalse(result["physical_ready"])

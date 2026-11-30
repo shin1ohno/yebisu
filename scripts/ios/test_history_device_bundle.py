@@ -552,3 +552,26 @@ class SyntheticProducerTests(unittest.TestCase):
         raw["records"][2]["sequence"] = 999
         with self.assertRaisesRegex(bundle.EvidenceError, "sequence"):
             bundle.synthetic_candidate(raw)
+
+
+class ListenerCleanupEvidenceTests(unittest.TestCase):
+    def test_receiving_host_must_observe_both_owned_pids_absent(self):
+        import history_device_recorder as recorder
+        from unittest import mock
+        for live in ([], [17], [18], [99]):
+            with self.subTest(live=live), tempfile.TemporaryDirectory() as root:
+                calls = []
+                def read(_prefix, command, *_args, **_kwargs):
+                    calls.append(command)
+                    return json.dumps(live)
+                with mock.patch.object(recorder, "run_literal", side_effect=read):
+                    if live:
+                        with self.assertRaises(recorder.CaptureError):
+                            recorder.verify_listener_stopped(Path(root), {"device_exec_prefix":[]},
+                                                             {"supervisor_pid":17,"listener_pid":18}, None, lambda _:None)
+                    else:
+                        recorder.verify_listener_stopped(Path(root), {"device_exec_prefix":[]},
+                                                         {"supervisor_pid":17,"listener_pid":18}, None, lambda _:None)
+                self.assertTrue(calls)
+                self.assertTrue(all(command[-2:] == ["17", "18"] for command in calls))
+                self.assertTrue(all("os.kill(pid,0)" in command[4] for command in calls))
