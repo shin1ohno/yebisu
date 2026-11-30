@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -471,7 +472,7 @@ def build_app(run_dir, source, team, runner=subprocess.run):
         raise CaptureError("refuse to reuse build inputs")
     evidence.mkdir()
     target.mkdir()
-    argv = ["bash", str(source / "scripts/ios/bundle.sh"), "--package", "yebisu",
+    argv = [sys.executable, str(source / "scripts/guarded.py"), "bash", str(source / "scripts/ios/bundle.sh"), "--package", "yebisu",
             "--bin", "yebisu", "--target", "aarch64-apple-ios", "--release",
             "--bundle-id", "com.shin1ohno.yebisu", "--team", team]
     env = {**os.environ, "YEBISU_HISTORY_BUILD_DIR": str(evidence), "CARGO_TARGET_DIR": str(target)}

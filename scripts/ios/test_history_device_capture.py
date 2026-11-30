@@ -429,6 +429,7 @@ class BuildTests(unittest.TestCase):
             result = capture.build_app(run, source, "TEAMID1234", runner=runner)
             self.assertTrue(result["complete"])
             self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:3], [sys.executable, str(source / "scripts/guarded.py"), "bash"])
             self.assertIn("--release", calls[0])
             self.assertNotIn("--dev", calls[0])
             with self.assertRaisesRegex(capture.CaptureError, "reuse"):
