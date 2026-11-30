@@ -78,6 +78,9 @@ def select_device(run_dir, wanted, runner=subprocess.run):
             document = json.load(stream)
         if not isinstance(document, dict) or document.get("error") is not None:
             raise CaptureError("device listing contains an error")
+        info = document.get("info")
+        if not isinstance(info, dict) or info.get("outcome") != "success":
+            raise CaptureError("device listing JSON does not confirm success")
         reader = device_reader()
         try:
             selected = reader.resolve(document, wanted)
