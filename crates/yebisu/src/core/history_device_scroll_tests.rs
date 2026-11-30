@@ -1,5 +1,5 @@
 //! Tests the real attached-screen observation adapter without a physical device.
-use super::fixture_workspace;
+use super::{fixture_spawns, fixture_workspace};
 use crate::core::worker::Active;
 use crate::core_mock::Host;
 use sheprd_backend::{FrameData, ScrollPosition, Size};
@@ -109,5 +109,35 @@ fn ordinary_attachment_emits_no_history_scroll_receipts() -> crate::Result<()> {
     });
     active.observe_history(&qa, "target", 7, 1, Some(40), true)?;
     assert!(received.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn fixture_commands_are_owned_and_do_not_invent_terminal_ids() -> crate::Result<()> {
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let commands = fixture_spawns(&manifest)?;
+    assert_eq!(commands.len(), 5);
+    for (index, command) in commands.iter().enumerate() {
+        assert_eq!(
+            command.labels.get("yebisu.history.run").map(String::as_str),
+            Some("run-1")
+        );
+        assert_eq!(
+            command
+                .labels
+                .get("yebisu.history.role")
+                .map(String::as_str),
+            Some(if index == 4 { "parking" } else { "target" })
+        );
+        assert!(
+            command
+                .argv
+                .contains(&format!("/owned/fixture-run-1-{index}.json"))
+        );
+        assert!(command.argv.contains(&"60000".to_owned()));
+        assert!(command.argv.contains(&"7200".to_owned()));
+    }
     Ok(())
 }
