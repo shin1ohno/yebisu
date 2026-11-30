@@ -67,3 +67,99 @@ fn duplicate_gap_and_changed_geometry_fail() -> crate::Result<()> {
     assert!(census.finish().is_err());
     Ok(())
 }
+
+#[test]
+fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
+    use crate::core::screen::Screen;
+    use crate::core_mock::Host;
+    use sheprd_backend::{
+        Backend as _, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Role, Size,
+        Terminal as _, TerminalId,
+    };
+    use std::time::{Duration, Instant};
+
+    fn step(
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        screen: &mut Screen,
+    ) -> crate::Result<()> {
+        for update in terminal.next(Duration::from_millis(5))? {
+            screen.apply(update);
+        }
+        Ok(())
+    }
+    fn wait_at(
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        screen: &mut Screen,
+        offset: usize,
+        first: usize,
+    ) -> crate::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let expected = format!("t1:{first:07}");
+        loop {
+            step(terminal, screen)?;
+            let top = screen.frame.as_ref().map(|frame| {
+                frame
+                    .cells
+                    .iter()
+                    .take(expected.len())
+                    .map(|cell| cell.symbol.as_str())
+                    .collect::<String>()
+            });
+            if screen.scroll.is_some_and(|scroll| scroll.offset == offset)
+                && top.as_deref() == Some(&expected)
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(crate::Error::HistoryObservation(
+                    "private peer census timed out",
+                ));
+            }
+        }
+    }
+    fn scroll(
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        kind: ClientMouseKind,
+        lines: u16,
+    ) -> crate::Result<()> {
+        terminal.input(&ClientPaneInputEvent::Mouse {
+            kind,
+            position: ClientMousePosition::Cell { column: 0, row: 0 },
+            geometry: None,
+            modifiers: 0,
+            lines,
+        })?;
+        Ok(())
+    }
+
+    let host = Host::default();
+    host.history().enable(100_000);
+    let (backend, _receipts) = host.recorded(false)?;
+    let mut terminal =
+        backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?, Role::Active)?;
+    let mut screen = Screen::default();
+    host.history().print("t1", 1_000);
+    wait_at(&mut terminal, &mut screen, 0, 960)?;
+    scroll(&mut terminal, ClientMouseKind::ScrollUp, u16::MAX)?;
+    wait_at(&mut terminal, &mut screen, 960, 0)?;
+    let mut census = Census::new("t1", 120, 40, 960, 1_000)?;
+    loop {
+        let frame = screen
+            .frame
+            .as_ref()
+            .ok_or(crate::Error::HistoryObservation("missing frame"))?;
+        let position = screen
+            .scroll
+            .ok_or(crate::Error::HistoryObservation("missing scroll"))?;
+        let Some(step) = census.page(frame, position)? else {
+            break;
+        };
+        scroll(&mut terminal, ClientMouseKind::ScrollDown, step)?;
+        let next_offset = position.offset - usize::from(step);
+        wait_at(&mut terminal, &mut screen, next_offset, 960 - next_offset)?;
+    }
+    let result = census.finish()?;
+    assert_eq!(result.first, "t1:0000000");
+    assert_eq!(result.last, "t1:0000999");
+    Ok(())
+}
