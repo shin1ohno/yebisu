@@ -75,6 +75,16 @@ pub(crate) struct Selection {
     pub(crate) reader_approved: bool,
 }
 
+/// Non-secret state for checking whether a completed page value is still current.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ViewStamp {
+    pub(crate) selection: Option<Selection>,
+    pub(crate) view_epoch: u64,
+    pub(crate) credential_revision: u64,
+    pub(crate) trust_revision: u64,
+    pub(crate) bound_generation: Option<u64>,
+}
+
 /// Everything a read was accepted under; compared again before dispatch and
 /// before publication.
 #[derive(Clone, Debug)]
@@ -232,10 +242,11 @@ impl Owner {
     /// The page opened for `selection`; every earlier read becomes stale.
     pub(crate) fn select(&self, selection: Selection) -> Result<u64, Error> {
         let mut inner = self.lock();
-        let epoch = inner
-            .view_epoch
-            .checked_add(1)
-            .ok_or(Error::UnsupportedIdentityFence)?;
+        let Some(epoch) = inner.view_epoch.checked_add(1) else {
+            inner.exhausted = true;
+            inner.trip();
+            return Err(Error::UnsupportedIdentityFence);
+        };
         inner.view_epoch = epoch;
         inner.selection = Some(selection);
         inner.trip();
@@ -267,6 +278,30 @@ impl Owner {
     /// The selection the page is showing, if any.
     pub(crate) fn selected(&self) -> Option<Selection> {
         self.lock().selection.clone()
+    }
+
+    /// Read-only identity projection; never returns credentials or arms a read.
+    pub(crate) fn view_stamp(&self) -> Option<ViewStamp> {
+        let inner = self.lock();
+        if inner.exhausted {
+            return None;
+        }
+        let bound_generation = inner.bound.as_ref().and_then(|bound| {
+            (bound.credential_revision == inner.credential
+                && bound.trust_revision == inner.trust
+                && inner
+                    .selection
+                    .as_ref()
+                    .is_some_and(|selection| selection.host == bound.host))
+            .then_some(bound.generation)
+        });
+        Some(ViewStamp {
+            selection: inner.selection.clone(),
+            view_epoch: inner.view_epoch,
+            credential_revision: inner.credential,
+            trust_revision: inner.trust,
+            bound_generation,
+        })
     }
 
     /// One coherent snapshot of everything a read depends on, or the fixed
