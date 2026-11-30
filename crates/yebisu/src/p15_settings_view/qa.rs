@@ -65,5 +65,5 @@ pub(crate) fn late_callback_state() -> Value {
         return serde_json::json!({"result":result, "scope":"installed-app callback gate (Simulator), not a physical UIKit IME"});
     }
     #[cfg(not(all(target_os = "ios", target_abi = "sim", feature = "test-support")))]
-    serde_json::Value::Null
+    Value::Null
 }
