@@ -24,14 +24,25 @@ def source_snapshot(source):
     source = Path(source).resolve(strict=True)
     if git(source, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("source is dirty or contains untracked inputs")
-    raw = subprocess.check_output(["git", "-C", str(source), "ls-files", "-z"], timeout=30)
-    paths = [Path(os.fsdecode(item)) for item in raw.split(b"\0") if item]
+    raw = subprocess.check_output(["git", "-C", str(source), "ls-files", "--stage", "-z"], timeout=30)
+    entries = [item.split(b"\t", 1) for item in raw.split(b"\0") if item]
+    paths = [Path(os.fsdecode(name)) for _, name in entries]
     inputs = {}
-    for path in paths:
+    for (metadata, _), path in zip(entries, paths, strict=True):
+        mode, _, stage = metadata.split(b" ")
         target = source / path
-        if target.is_symlink() or not target.is_file():
+        if (mode not in (b"100644", b"100755") or stage != b"0" or "\n" in str(path)
+                or target.is_symlink() or not target.is_file()):
             raise ValueError(f"unsupported tracked source: {path}")
         inputs[str(path)] = hashlib.sha256(target.read_bytes()).hexdigest()
+    hashes = subprocess.check_output(
+        ["git", "-C", str(source), "hash-object", "--stdin-paths"],
+        input="".join(f"{path}\n" for path in paths).encode(), timeout=120,
+    ).splitlines()
+    if len(hashes) != len(entries) or any(
+            actual != metadata.split(b" ")[1]
+            for actual, (metadata, _) in zip(hashes, entries, strict=True)):
+        raise ValueError("source content differs from the git index")
     return {"source": str(source), "head": git(source, "rev-parse", "HEAD"), "inputs": inputs}
 
 

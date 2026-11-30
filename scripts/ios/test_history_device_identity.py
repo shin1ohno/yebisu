@@ -56,8 +56,10 @@ class SourceTests(unittest.TestCase):
         snapshot = identity.source_snapshot(self.root)
         subprocess.run(["git", "-C", str(self.root), "update-index", "--assume-unchanged", "tracked"], check=True)
         (self.root / "tracked").write_text("changed behind index")
-        with self.assertRaisesRegex(ValueError, "source changed"):
+        with self.assertRaisesRegex(ValueError, "differs from the git index"):
             identity.check_source(snapshot)
+        with self.assertRaisesRegex(ValueError, "differs from the git index"):
+            identity.source_snapshot(self.root)
 
     def test_build_binding_rejects_mutated_input_after_cargo(self):
         (self.root / "Cargo.toml").write_text(
