@@ -185,6 +185,7 @@ pub(super) struct Accounting {
     outbound: Decoder,
     pending: BTreeMap<u64, Pending>,
     routes: BTreeMap<u32, Route>,
+    closing: BTreeMap<u32, (Route, bool)>,
     snapshot: Snapshot,
 }
 
@@ -222,8 +223,16 @@ impl Accounting {
             } => self.count(inbound, channel, kind, bytes, true)?,
             Event::Control(raw) => self.control(inbound, &raw)?,
             Event::End { channel, kind } if channel != 0 && kind == Kind::Close => {
-                if let Some(Route::Attach(index)) = self.routes.remove(&channel) {
-                    self.snapshot.attachments.get_mut(index).ok_or(())?.closed = true;
+                if let Some(route) = self.routes.remove(&channel) {
+                    if let Route::Attach(index) = &route {
+                        self.snapshot.attachments.get_mut(*index).ok_or(())?.closed = true;
+                    }
+                    self.closing.insert(channel, (route, inbound));
+                } else {
+                    let (_, first_inbound) = self.closing.remove(&channel).ok_or(())?;
+                    if first_inbound == inbound {
+                        return Err(());
+                    }
                 }
             }
             Event::End { .. } => {}
@@ -246,7 +255,11 @@ impl Accounting {
             &mut self.snapshot.outbound_wire
         };
         *total = total.checked_add(bytes).ok_or(())?;
-        match self.routes.get(&channel) {
+        match self
+            .routes
+            .get(&channel)
+            .or_else(|| self.closing.get(&channel).map(|(route, _)| route))
+        {
             Some(Route::Attach(index)) if channel != 0 => {
                 let attachment = self.snapshot.attachments.get_mut(*index).ok_or(())?;
                 let wire = if inbound {
@@ -261,7 +274,10 @@ impl Accounting {
                         attachment.inbound_payload.checked_add(bytes).ok_or(())?;
                 }
             }
-            Some(Route::Other) | None if channel == 0 || self.routes.contains_key(&channel) => {
+            Some(Route::Other) => {
+                self.snapshot.other_wire = self.snapshot.other_wire.checked_add(bytes).ok_or(())?;
+            }
+            None if channel == 0 => {
                 self.snapshot.other_wire = self.snapshot.other_wire.checked_add(bytes).ok_or(())?;
             }
             None => return Err(()),
@@ -342,6 +358,9 @@ impl Accounting {
                 .map(u32::try_from)
                 .transpose()
                 .map_err(|_| ())?;
+            if channel.is_some() && self.routes.len() + self.closing.len() >= MAX_TRACKED {
+                return Err(());
+            }
             if let Pending::Attach(index) = pending {
                 let channel = channel.filter(|channel| *channel != 0).ok_or(())?;
                 let terminal = result
@@ -350,13 +369,19 @@ impl Accounting {
                     .and_then(serde_json::Value::as_str)
                     .ok_or(())?;
                 let attachment = self.snapshot.attachments.get_mut(index).ok_or(())?;
-                if attachment.terminal != terminal || self.routes.contains_key(&channel) {
+                if attachment.terminal != terminal
+                    || self.routes.contains_key(&channel)
+                    || self.closing.contains_key(&channel)
+                {
                     return Err(());
                 }
                 attachment.channel = Some(channel);
                 self.routes.insert(channel, Route::Attach(index));
             } else if let Some(channel) = channel {
-                if channel == 0 || self.routes.insert(channel, Route::Other).is_some() {
+                if channel == 0
+                    || self.closing.contains_key(&channel)
+                    || self.routes.insert(channel, Route::Other).is_some()
+                {
                     return Err(());
                 }
             }
@@ -366,8 +391,10 @@ impl Accounting {
 
     pub(super) fn snapshot(&self) -> Snapshot {
         let mut result = self.snapshot.clone();
-        result.incomplete |=
-            self.inbound.incomplete() || self.outbound.incomplete() || !self.pending.is_empty();
+        result.incomplete |= self.inbound.incomplete()
+            || self.outbound.incomplete()
+            || !self.pending.is_empty()
+            || !self.closing.is_empty();
         result
     }
 }

@@ -187,10 +187,11 @@ fn channel_close_allows_reuse_and_closed_attachment_stays_distinct() {
             true,
             &frame::encode(7, Kind::Data, b"x").unwrap_or_else(|e| panic!("frame: {e}")),
         );
-        a.feed(
-            true,
-            &frame::encode(7, Kind::Close, b"").unwrap_or_else(|e| panic!("frame: {e}")),
-        );
+        let close = frame::encode(7, Kind::Close, b"").unwrap_or_else(|e| panic!("frame: {e}"));
+        // The server acknowledges a viewer's close on the same channel.
+        a.feed(false, &close);
+        assert!(a.snapshot().incomplete);
+        a.feed(true, &close);
     }
     let s = a.snapshot();
     assert!(!s.incomplete);
@@ -295,4 +296,20 @@ fn eof_marks_collection_incomplete_without_changing_io_result() {
         0
     );
     assert!(lost.load(Ordering::Acquire));
+}
+
+#[test]
+fn unrelated_channels_have_a_bounded_route_table() {
+    let mut a = Accounting::default();
+    a.feed(false, b"{}\n");
+    a.feed(true, b"{}\n");
+    for id in 1..=(MAX_TRACKED as u64 + 1) {
+        a.feed(
+            false,
+            &frame_json(json!({"id":id,"method":"events.subscribe","params":{}})),
+        );
+        a.feed(true, &frame_json(json!({"id":id,"result":{"channel":id}})));
+    }
+    assert!(a.snapshot().incomplete);
+    assert_eq!(a.routes.len(), MAX_TRACKED);
 }
