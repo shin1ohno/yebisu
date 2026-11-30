@@ -857,7 +857,7 @@ print(json.dumps(module.collect_crash_inventory(sys.argv[2],sys.argv[3],sys.argv
 '''
 
 
-def collect_owned_crash_inventory(run_dir, allocation, device, pid, phase, snapshot, capture):
+def collect_owned_crash_inventory(run_dir, allocation, device, pid, phase, snapshot, capture, *, expected_returns=20):
     """Retain post-end inventory output; never infer report absence from listing success."""
     run = Path(run_dir).resolve(strict=True)
     remote, run_id = Path(allocation.get("device_run_dir", "")), allocation.get("run_id")
@@ -865,13 +865,20 @@ def collect_owned_crash_inventory(run_dir, allocation, device, pid, phase, snaps
     if (not remote.is_absolute() or ".." in remote.parts or remote.name != run_id
             or tuple(remote.parts[-3:]) != ("target", "history-runs", run_id)
             or not isinstance(device, str) or not device or type(pid) is not int or pid <= 0
-            or phase not in ("after", "final") or sample.is_symlink() or not sample.is_file()
+            or phase not in ("after", "final") or type(expected_returns) is not int or expected_returns not in (0, 20)
+            or sample.is_symlink() or not sample.is_file()
             or not sample.resolve().is_relative_to(run)):
         raise ValueError("crash inventory allocation is invalid")
     launch = json.loads((run / "device-evidence/launch-status.json").read_text(encoding="utf-8"))
     if launch.get("complete") is not True or launch.get("pid") != pid:
         raise ValueError("crash inventory lacks the owned app launch")
-    capture.parse_completed_receipts(sample, run_id, pid)
+    if expected_returns == 20:
+        capture.parse_completed_receipts(sample, run_id, pid)
+    else:
+        records = capture.parse_receipt_prefix(sample, run_id, pid)
+        endings = [row for row in records if row.get("kind") == "run-end"]
+        if len(endings) != 1 or endings[0].get("completed_returns") != 0:
+            raise ValueError("unique completed matrix end is missing")
     parent = run / "crash-inventories"
     parent.mkdir(mode=0o700, exist_ok=True)
     metadata = parent.lstat()
