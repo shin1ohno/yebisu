@@ -422,11 +422,19 @@ def main(argv=None):
     install.add_argument("--run-id", required=True)
     install.add_argument("--device", default="M5")
     install.add_argument("--team", required=True)
+    device_preflight = commands.add_parser("device-preflight")
+    device_preflight.add_argument("--run-dir", type=Path, required=True)
+    device_preflight.add_argument("--device", required=True)
+    device_preflight.add_argument("--manifest-json", required=True)
     for name in ("run", "status", "collect", "validate"):
         command = commands.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "device-preflight":
+            data = device_calibration_preflight(args.run_dir, args.device, json.loads(args.manifest_json))
+            print(json.dumps(data, sort_keys=True))
+            return 0
         if args.command == "install":
             run, data = owner_install(args.root, args.device, args.team, run_id=args.run_id)
             print(run)

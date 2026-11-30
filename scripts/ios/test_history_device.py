@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("history-device.py")
 SPEC = importlib.util.spec_from_file_location("history_device", SCRIPT)
@@ -16,6 +17,20 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_device_preflight_cli_passes_exact_arguments_and_rejects_bad_json(self):
+        manifest = {"run_id": "run-1", "host": "pro-dev"}
+        with mock.patch.object(history_device, "device_calibration_preflight", return_value={"calibrated": False}) as invoke:
+            with mock.patch("builtins.print"):
+                result = history_device.main(["device-preflight", "--run-dir", "/tmp/run-1",
+                                              "--device", "device-id", "--manifest-json", json.dumps(manifest)])
+            self.assertEqual(result, 0)
+            invoke.assert_called_once_with(Path("/tmp/run-1"), "device-id", manifest)
+            with mock.patch("builtins.print"):
+                result = history_device.main(["device-preflight", "--run-dir", "/tmp/run-1",
+                                              "--device", "device-id", "--manifest-json", "{"])
+            self.assertEqual(result, 1)
+            invoke.assert_called_once()
+
     def test_allocation_requires_explicit_literal_topology_and_owned_paths(self):
         import copy
         valid = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
