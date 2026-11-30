@@ -172,6 +172,8 @@ def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture=Non
         end_wall = time.time_ns() // 1_000_000
         end_mono = time.monotonic_ns() // 1_000_000
         identity = capture.core_identity(probe["status"], (start_wall + end_wall) // 2, hello_core_id)
+        identity["core_id"] = identity["core_id"].lower()
+        identity["holder_instance"] = identity["holder_instance"].lower()
         if phase != "preflight":
             capture.check_core_continuity(expected, identity, expected["elapsed_ms"])
         outcome.update(complete=True, identity=identity, hello_verified=hello_core_id is not None,

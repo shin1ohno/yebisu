@@ -19,9 +19,9 @@ def validate_host_namespace(allocation):
     protected = allocation.get("protected_sessions")
     expected = allocation.get("expected_host_core")
     if (not isinstance(expected, dict) or not isinstance(expected.get("core_id"), str)
-            or not re.fullmatch(r"[0-9a-f]{32}", expected["core_id"])
+            or not re.fullmatch(r"[0-9a-fA-F]{32}", expected["core_id"])
             or not isinstance(expected.get("holder_instance"), str)
-            or not re.fullmatch(r"[0-9a-f]{32}", expected["holder_instance"])
+            or not re.fullmatch(r"[0-9a-fA-F]{32}", expected["holder_instance"])
             or type(expected.get("pid")) is not int or expected["pid"] <= 0
             or type(expected.get("observed_at_ms")) is not int or expected["observed_at_ms"] <= 0):
         raise EvidenceError("expected allocated core identity is missing or malformed")
@@ -34,7 +34,10 @@ def validate_host_namespace(allocation):
             or runtime == root or state == root or not runtime.is_relative_to(root) or not state.is_relative_to(root)
             or runtime == state or socket != runtime / "herdr-core" / f"{session}.sock"):
         raise EvidenceError("host namespace paths are unsafe or do not match the allocated socket")
-    return {key:allocation[key] for key in (*keys, "protected_sessions", "expected_host_core")}
+    result = {key:allocation[key] for key in (*keys, "protected_sessions", "expected_host_core")}
+    result["expected_host_core"] = {**expected, "core_id":expected["core_id"].lower(),
+                                    "holder_instance":expected["holder_instance"].lower()}
+    return result
 
 
 HOST_CORE_PROBE = r'''
@@ -73,9 +76,10 @@ try:
     if status.returncode!=0:raise ValueError("allocated status command failed")
     document=json.loads(status.stdout);out["status"]=document
     ident={"core_id":document["core"]["id"],"pid":document["pid"],"holder_instance":document["holder"]["instance"]}
-    if (not isinstance(ident["core_id"],str) or not re.fullmatch(r"[0-9a-f]{32}",ident["core_id"]) or
-        not isinstance(ident["holder_instance"],str) or not re.fullmatch(r"[0-9a-f]{32}",ident["holder_instance"]) or
+    if (not isinstance(ident["core_id"],str) or not re.fullmatch(r"[0-9a-fA-F]{32}",ident["core_id"]) or
+        not isinstance(ident["holder_instance"],str) or not re.fullmatch(r"[0-9a-fA-F]{32}",ident["holder_instance"]) or
         type(ident["pid"]) is not int or ident["pid"]<=0 or document["holder"].get("current") is not True):raise ValueError("status identity is malformed")
+    ident["core_id"]=ident["core_id"].lower();ident["holder_instance"]=ident["holder_instance"].lower()
     changed=any(ident[k]!=expected[k] for k in ident) or ("uptime_ms" in expected and (type(document.get("uptime_ms")) is not int or document["uptime_ms"]<max(expected["uptime_ms"],expected["elapsed_ms"])))
     if changed:
         pid=ident["pid"]

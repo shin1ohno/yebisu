@@ -116,7 +116,7 @@ class CoordinatorTests(unittest.TestCase):
             allocation = {"host_run_dir":str(run), "host_runtime_dir":str(runtime), "host_state_dir":str(state),
                           "host_socket":str(endpoint), "core_session":"owned", "host_exec_prefix":[],
                           "protected_sessions":["default","space-1795935329595","owner"],
-                          "expected_host_core":{"core_id":"a"*32,"pid":99999998,"holder_instance":"b"*32,"observed_at_ms":1}}
+                          "expected_host_core":{"core_id":"A"*32,"pid":99999998,"holder_instance":"B"*32,"observed_at_ms":1}}
             marker = run / "calls.jsonl"
             document = {"core":{"id":"a"*32},"pid":99999998,"uptime_ms":100000,
                         "holder":{"current":True,"instance":"b"*32}}
