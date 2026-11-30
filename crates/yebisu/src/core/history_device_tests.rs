@@ -877,6 +877,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     let mut filled = false;
     let mut censuses = Vec::new();
     let mut complete = false;
+    let mut tabs = Vec::<String>::new();
     while Instant::now() < deadline && !complete {
         let event = match events.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event,
@@ -885,6 +886,12 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
         };
         match event["kind"].as_str() {
             Some("fixture-spawned") => {
+                tabs = event["tab_ids"]
+                    .as_array()
+                    .ok_or(crate::Error::HistoryObservation("tab IDs missing"))?
+                    .iter()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect();
                 ids = event["terminal_ids"]
                     .as_array()
                     .ok_or(crate::Error::HistoryObservation("spawn IDs missing"))?
@@ -916,7 +923,49 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
                 filled = true;
             }
             Some("pane-census") => censuses.push(event),
-            Some("interval-complete") => complete = true,
+            Some("interval-complete") if event["return_index"] == 0 => {
+                let parking = tabs
+                    .get(1)
+                    .ok_or(crate::Error::HistoryObservation("parking tab missing"))?;
+                commands
+                    .send(Queued {
+                        command: Command::SelectTab(parking.clone()),
+                        input_epoch: 0,
+                    })
+                    .map_err(|_| crate::Error::HistoryObservation("test away failed"))?;
+            }
+            Some("tab-transition") if event["to"].as_str() == tabs.get(1).map(String::as_str) => {
+                let mut telemetry = accounting
+                    .lock()
+                    .map_err(|_| crate::Error::HistoryObservation("test lock failed"))?;
+                for (index, id) in ids.iter().enumerate() {
+                    let channel = u32::try_from(index + 1)
+                        .map_err(|_| crate::Error::HistoryObservation("channel overflow"))?;
+                    let close = encode(channel, Kind::Close, b"")
+                        .map_err(|_| crate::Error::HistoryObservation("close encode failed"))?;
+                    telemetry.feed(false, &close);
+                    telemetry.feed(true, &close);
+                    let number = index + 5;
+                    let request = serde_json::json!({"id":number,"method":"terminal.attach","params":{"terminal":id,"cols":200,"rows":40,"history":10000}});
+                    let answer = serde_json::json!({"id":number,"result":{"channel":number,"terminal":{"address":id}}});
+                    for (inbound, value) in [(false, request), (true, answer)] {
+                        let frame = encode(0, Kind::Data, value.to_string().as_bytes())
+                            .map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+                        telemetry.feed(inbound, &frame);
+                    }
+                }
+                drop(telemetry);
+                let target = tabs
+                    .first()
+                    .ok_or(crate::Error::HistoryObservation("target tab missing"))?;
+                commands
+                    .send(Queued {
+                        command: Command::SelectTab(target.clone()),
+                        input_epoch: 0,
+                    })
+                    .map_err(|_| crate::Error::HistoryObservation("test return failed"))?;
+            }
+            Some("interval-complete") if event["return_index"] == 1 => complete = true,
             _ => (),
         }
     }
@@ -927,18 +976,21 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     result?;
     assert!(
         seeded && filled && complete,
-        "worker did not complete fill census"
+        "worker did not complete fill and return censuses"
     );
-    assert_eq!(censuses.len(), 4);
+    assert_eq!(censuses.len(), 8);
     for id in ids {
         let rows = censuses
             .iter()
             .filter(|event| event["terminal_id"] == id)
             .collect::<Vec<_>>();
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["history_rows"], 50_000);
         assert_eq!(rows[0]["oldest_seen"], format!("{id}:0009960"));
         assert_eq!(rows[0]["newest_seen"], format!("{id}:0059999"));
+        assert_eq!(rows[1]["history_rows"], 10_000);
+        assert_eq!(rows[1]["oldest_seen"], format!("{id}:0049960"));
+        assert_eq!(rows[1]["newest_seen"], format!("{id}:0059999"));
     }
     Ok(())
 }
