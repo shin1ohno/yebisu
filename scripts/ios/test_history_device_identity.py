@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "history_device_identity", Path(__file__).with_name("history_device_identity.py")
@@ -100,6 +101,31 @@ class SourceTests(unittest.TestCase):
 
 
 class RuntimeBindingTests(unittest.TestCase):
+    def test_signed_receipt_rejects_bundle_metadata_changes(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            app = directory / "yebisu.app"
+            app.mkdir()
+            (app / "yebisu").write_bytes(b"signed executable")
+            binding = {"app": str(app), "source_snapshot": {}, "macho_uuid": "UUID",
+                       "bundle_id": "com.shin1ohno.yebisu", "app_sha": "a" * 40,
+                       "fork_revision": "b" * 40, "target": "aarch64-apple-ios"}
+            (directory / "build-artifact.json").write_text(json.dumps(binding))
+            plist = app / "Info.plist"
+            plist.write_bytes(plistlib.dumps({"CFBundleIdentifier": binding["bundle_id"]}))
+            identity.stamp_plist(plist, binding)
+            args = ["signed", "--directory", str(directory), "--app", str(app)]
+            with patch.object(identity, "check_source"), patch.object(identity, "macho_uuid", return_value="UUID"), \
+                    patch.object(identity.subprocess, "run"):
+                self.assertEqual(identity.main(args), 0)
+                self.assertTrue((directory / "build-signed.json").is_file())
+                (directory / "build-signed.json").unlink()
+                changed = plistlib.loads(plist.read_bytes())
+                changed["YebisuHistoryGitSHA"] = "wrong"
+                plist.write_bytes(plistlib.dumps(changed))
+                with self.assertRaisesRegex(ValueError, "metadata differs"):
+                    identity.main(args)
+
     def test_stamps_the_actual_plist_and_rejects_other_bundles(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "Info.plist"

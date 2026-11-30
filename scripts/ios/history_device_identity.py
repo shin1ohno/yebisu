@@ -167,7 +167,7 @@ def write_new(path, value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("init", "artifact"))
+    parser.add_argument("phase", choices=("init", "artifact", "signed"))
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--messages", type=Path)
@@ -181,7 +181,7 @@ def main(argv=None):
         if args.source is None:
             raise ValueError("source is required")
         write_new(directory / "build-start.json", begin_build(args.source))
-    else:
+    elif args.phase == "artifact":
         if args.messages is None or args.executable is None or args.app is None:
             raise ValueError("Cargo messages, executable and app are required")
         binding = json.loads((directory / "build-start.json").read_text())
@@ -190,9 +190,35 @@ def main(argv=None):
         copied = args.app / "yebisu"
         if hashlib.sha256(copied.read_bytes()).hexdigest() != result["sha256"]:
             raise ValueError("bundle executable differs from Cargo artifact")
-        result.update(macho_uuid=macho_uuid(copied), bundle_id="com.shin1ohno.yebisu")
+        result.update(macho_uuid=macho_uuid(copied), bundle_id="com.shin1ohno.yebisu",
+                      app=str(args.app.resolve(strict=True)))
         stamp_plist(args.app / "Info.plist", result)
         write_new(directory / "build-artifact.json", result)
+    else:
+        if args.app is None:
+            raise ValueError("signed app is required")
+        binding = json.loads((directory / "build-artifact.json").read_text())
+        app = args.app.resolve(strict=True)
+        if str(app) != binding["app"]:
+            raise ValueError("signed app differs from compiled bundle")
+        check_source(binding["source_snapshot"])
+        with (app / "Info.plist").open("rb") as stream:
+            data = plistlib.load(stream)
+        for key, expected in (("CFBundleIdentifier", binding["bundle_id"]),
+                              ("YebisuHistoryGitSHA", binding["app_sha"]),
+                              ("YebisuHistoryForkRevision", binding["fork_revision"]),
+                              ("YebisuHistoryBuildTarget", binding["target"])):
+            if data.get(key) != expected:
+                raise ValueError(f"signed bundle metadata differs: {key}")
+        executable = app / "yebisu"
+        if macho_uuid(executable) != binding["macho_uuid"]:
+            raise ValueError("signed executable UUID differs")
+        subprocess.run(["codesign", "--verify", "--strict", str(app)], check=True, timeout=60)
+        check_source(binding["source_snapshot"])
+        write_new(directory / "build-signed.json", {
+            **binding, "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+            "plist_sha256": hashlib.sha256((app / "Info.plist").read_bytes()).hexdigest(),
+        })
     return 0
 
 
