@@ -12,7 +12,7 @@ import history_device_capture as capture
 
 
 def evidence():
-    manifest = {"run_id": "run-1", "host": "owned-host", "panes": 4, "columns": 200,
+    manifest = {"run_id": "run-1", "host": "owned-host", "case": "primary", "panes": 4, "columns": 200,
                 "fixture_script": "/owned/history-fixture.py", "host_exec_prefix": ["literal-wrapper"]}
     spawned = {"kind": "fixture-spawned", "run_id": "run-1", "host": "owned-host",
                "core_id": "core-1", "connection_id": 3, "terminal_ids": ["t1", "t2", "t3", "t4", "t5"],
@@ -36,6 +36,32 @@ def replay():
 
 
 class FillGateTests(unittest.TestCase):
+    def test_all_matrix_layouts_require_each_actual_blank_pane_and_pty(self):
+        for panes, columns in ((1, 120), (2, 120), (4, 120), (1, 200), (2, 200)):
+            with self.subTest(panes=panes, columns=columns), tempfile.TemporaryDirectory() as root:
+                args = list(copy.deepcopy(evidence()))
+                args[0].update(case="matrix", panes=panes, columns=columns)
+                args[1]["terminal_ids"] = args[1]["terminal_ids"][:panes] + ["parking"]
+                args[2] = args[2][:panes]
+                args[3] = args[3][:panes]
+                for row in args[2]: row.update(columns=columns, request_columns=columns)
+                for row in args[3]: row["columns"] = columns
+                initial = replay()
+                initial["panes"] = initial["panes"][:panes]
+                calls = []
+                def runner(argv, **_options):
+                    calls.append(argv)
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                bundle.send_fill_controls(root, *args, capture, runner, initial)
+                self.assertEqual(len(calls), panes)
+                args[2][0]["blank"] = False
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.fill_controls(*args, initial)
+                args[2][0]["blank"] = True
+                args[2].pop()
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.fill_controls(*args, initial)
+
     def test_init_uses_actual_spawned_ids_only_after_app_attachments(self):
         args = list(evidence())
         args[3] = [{"run_id": "run-1", "phase": "waiting", "error": None, "emitted": 0,

@@ -9,15 +9,18 @@ class EvidenceError(Exception):
 
 
 def attachment_join(manifest, spawned, ready_events, core_before, core_first, elapsed_ms):
-    """Join the allocated core and four blank, distinct app attachments."""
+    """Join the allocated core and all blank, distinct app attachments."""
     if not isinstance(manifest, dict) or not isinstance(spawned, dict):
         raise EvidenceError("missing run manifest or spawn receipt")
     run_id = manifest.get("run_id")
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
         raise EvidenceError("invalid run identity")
     panes, columns = manifest.get("panes"), manifest.get("columns")
-    if type(panes) is not int or panes != 4 or type(columns) is not int or columns != 200:
-        raise EvidenceError("primary gate needs four panes at 200 columns")
+    case = manifest.get("case")
+    primary = case == "primary" and panes == 4 and columns == 200
+    matrix = case == "matrix" and panes in (1, 2, 4) and columns in (120, 200) and (panes, columns) != (4, 200)
+    if type(panes) is not int or type(columns) is not int or not (primary or matrix):
+        raise EvidenceError("invalid primary or matrix layout")
     if not isinstance(core_first, dict) or not isinstance(core_before, dict):
         raise EvidenceError("missing core boot samples")
     for key in ("core_id", "pid", "holder_instance", "uptime_ms"):
