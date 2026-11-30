@@ -61,6 +61,7 @@ impl Smoke {
                 retiring.retirement_frame = Some(frame);
                 self.terminal.input.fence();
                 self.retirement.reason = Some("Text input paused · retiring palette keyboard");
+                self.terminal.restore_keys = true;
             }
         }
         if self
@@ -98,7 +99,8 @@ impl Smoke {
             if window.is_window_active() && !self.input_modal() {
                 self.close_palette(window, cx);
             } else {
-                self.actions.palette.retire();
+                self.retire_palette_in_window(cx);
+                self.terminal.restore_keys = true;
             }
             return;
         }

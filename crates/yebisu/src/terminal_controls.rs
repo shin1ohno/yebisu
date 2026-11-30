@@ -111,11 +111,16 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         if !self.terminal.restore_keys
+            || !window.is_window_active()
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
             || self.actions.palette.is_open()
         {
+            return;
+        }
+        self.refresh_terminal_input();
+        if !self.terminal.open || !self.terminal.input.ready {
             return;
         }
         self.terminal.restore_keys = false;
