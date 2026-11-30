@@ -82,6 +82,7 @@ fn overflow_menu_items_for_herdr2() {
             Paste,
             PasteImage,
             Reconnect,
+            CommandPalette,
             Detach,
             SelectText,
             Copy,

@@ -714,7 +714,7 @@ fn hint_native_menu_refreshes_after_read_and_omits_unbound_and_disconnected_keys
     );
     assert!(menus.refresh(&terminal, &actions, true));
     assert!(has(&menus, "New Tab　ctrl+a c"));
-    assert!(has(&menus, "Command Palette"));
+    assert!(has(&menus, "Command Palette　⌘⇧P"));
     assert!(!menus.refresh(&terminal, &actions, true));
 
     terminal.live.connected = false;

@@ -149,6 +149,8 @@ fn the_bars_keys_and_menu_entries_press_the_bands_keys(cx: &mut TestAppContext) 
 #[gpui::test]
 fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestAppContext) {
     let (view, cx, replies) = docked_terminal(cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     // Negative control: a plain slash is typed and opens nothing.
     cx.simulate_input("/");
     assert_eq!(
@@ -165,12 +167,30 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    wait_for_terminal(&view, cx);
     view.update(cx, |app, _| {
         if app.terminal.input.requires_gesture() {
             app.controlled_text_retirement();
         }
     });
     cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.read_with(cx, |app, _| {
+            assert!(
+                app.terminal_focus.is_focused(window),
+                "terminal focus after palette close: {}",
+                app.qa_key_bar_field(window)
+            );
+            assert!(
+                !app.actions.palette.is_open(),
+                "palette still open after Escape"
+            );
+            assert!(
+                app.terminal.input.ready,
+                "terminal destination unavailable after palette close"
+            );
+        });
+    });
 
     press(&view, cx, "cmd");
     assert_eq!(selected(&view, cx), ["cmd"]);

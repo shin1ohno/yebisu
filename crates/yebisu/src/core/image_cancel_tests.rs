@@ -29,6 +29,10 @@ fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) 
             key(view, cx, "overflow");
         }
     } else {
+        if mode == 4 {
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        }
         cx.update(|window, cx| {
             view.update(cx, |this, cx| match mode {
                 1 => this.toggle_selection(),
