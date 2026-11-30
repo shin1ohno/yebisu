@@ -8,6 +8,96 @@ class EvidenceError(Exception):
     """Raw observations do not establish the required experiment."""
 
 
+def validate_host_namespace(allocation):
+    """Require an explicitly allocated disposable socket and protected sessions."""
+    if not isinstance(allocation, dict):
+        raise EvidenceError("host allocation is missing")
+    keys = ("host_run_dir", "host_runtime_dir", "host_state_dir", "host_socket", "core_session")
+    if any(not isinstance(allocation.get(key), str) or not allocation[key] for key in keys):
+        raise EvidenceError("host namespace allocation is incomplete")
+    session = allocation["core_session"]
+    protected = allocation.get("protected_sessions")
+    expected = allocation.get("expected_host_core")
+    if (not isinstance(expected, dict) or not isinstance(expected.get("core_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{32}", expected["core_id"])
+            or not isinstance(expected.get("holder_instance"), str)
+            or not re.fullmatch(r"[0-9a-f]{32}", expected["holder_instance"])
+            or type(expected.get("pid")) is not int or expected["pid"] <= 0
+            or type(expected.get("observed_at_ms")) is not int or expected["observed_at_ms"] <= 0):
+        raise EvidenceError("expected allocated core identity is missing or malformed")
+    if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session) or not isinstance(protected, list)
+            or any(not isinstance(item, str) or not item for item in protected)
+            or not {"default", "space-1795935329595"}.issubset(protected) or session in protected):
+        raise EvidenceError("host session is protected or the protected session list is incomplete")
+    root, runtime, state, socket = (PurePosixPath(allocation[key]) for key in keys[:4])
+    if (any(not path.is_absolute() or ".." in path.parts for path in (root, runtime, state, socket))
+            or runtime == root or state == root or not runtime.is_relative_to(root) or not state.is_relative_to(root)
+            or runtime == state or socket != runtime / "herdr-core" / f"{session}.sock"):
+        raise EvidenceError("host namespace paths are unsafe or do not match the allocated socket")
+    return {key:allocation[key] for key in (*keys, "protected_sessions", "expected_host_core")}
+
+
+HOST_CORE_PROBE = r'''
+import json,os,re,socket,stat,subprocess,sys,time
+from pathlib import Path
+root,runtime,state,sock=map(Path,sys.argv[1:5]);session=sys.argv[5];expected=json.loads(sys.argv[6])
+out={"connected":False,"holders":[],"status":None,"stop":None,"error":None}
+def absent(path):
+    client=socket.socket(socket.AF_UNIX)
+    try:
+        os.chdir(path.parent);client.settimeout(2);client.connect(path.name);return False
+    except OSError:return True
+    finally:client.close()
+def checked(path):
+    resolved=path.resolve(strict=True)
+    if not resolved.is_relative_to(root.resolve(strict=True)):raise ValueError("namespace escapes owned root")
+    cursor=root
+    for part in path.relative_to(root).parts:
+        cursor=cursor/part; meta=cursor.lstat()
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode&0o077:
+            raise ValueError("namespace directory is not owner-only")
+    return resolved
+try:
+    meta=root.lstat()
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode&0o077:raise ValueError("host run directory is not owner-only")
+    checked(runtime);checked(state);checked(sock.parent)
+    socket_meta=sock.lstat()
+    if sock != runtime/"herdr-core"/(session+".sock") or sock.is_symlink() or not stat.S_ISSOCK(socket_meta.st_mode) or socket_meta.st_uid!=os.getuid():raise ValueError("socket path is invalid")
+    out["holders"]=sorted(p.name for p in sock.parent.iterdir() if re.fullmatch(re.escape(session)+r"\.holder\.[0-9a-f]+\.sock",p.name) and stat.S_ISSOCK(p.lstat().st_mode))
+    if absent(sock):raise ValueError("allocated core socket is not accepting connections")
+    out["connected"]=True
+    env={k:v for k,v in os.environ.items() if not k.startswith(("HC_","HERDR_"))}
+    env.update(HC_SESSION=session,XDG_RUNTIME_DIR=str(runtime),XDG_STATE_HOME=str(state))
+    status=subprocess.run(["hc","server","status","--json"],env=env,capture_output=True,text=True,timeout=60,check=False)
+    out["status_exit"]=status.returncode;out["status_stderr"]=status.stderr
+    if status.returncode!=0:raise ValueError("allocated status command failed")
+    document=json.loads(status.stdout);out["status"]=document
+    ident={"core_id":document["core"]["id"],"pid":document["pid"],"holder_instance":document["holder"]["instance"]}
+    if (not isinstance(ident["core_id"],str) or not re.fullmatch(r"[0-9a-f]{32}",ident["core_id"]) or
+        not isinstance(ident["holder_instance"],str) or not re.fullmatch(r"[0-9a-f]{32}",ident["holder_instance"]) or
+        type(ident["pid"]) is not int or ident["pid"]<=0 or document["holder"].get("current") is not True):raise ValueError("status identity is malformed")
+    changed=any(ident[k]!=expected[k] for k in ident) or ("uptime_ms" in expected and (type(document.get("uptime_ms")) is not int or document["uptime_ms"]<max(expected["uptime_ms"],expected["elapsed_ms"])))
+    if changed:
+        pid=ident["pid"]
+        if type(pid) is not int or pid<=0:raise ValueError("replacement PID is invalid")
+        stop=subprocess.run(["hc","server","stop","--json"],env=env,capture_output=True,text=True,timeout=60,check=False)
+        end=time.monotonic()+30
+        while time.monotonic()<end:
+            try:os.kill(pid,0)
+            except ProcessLookupError:break
+            time.sleep(.05)
+        try:os.kill(pid,0);pid_absent=False
+        except ProcessLookupError:pid_absent=True
+        file_absent=not sock.exists();connect_failed=absent(sock)
+        out["stop"]={"exit_code":stop.returncode,"stdout":stop.stdout,"stderr":stop.stderr,"pid_absent":pid_absent,"socket_file_absent":file_absent,"socket_connect_failed":connect_failed}
+        out["holders_after"]=sorted(p.name for p in sock.parent.iterdir() if re.fullmatch(re.escape(session)+r"\.holder\.[0-9a-f]+\.sock",p.name) and stat.S_ISSOCK(p.lstat().st_mode))
+        if stop.returncode!=0 or not pid_absent or not file_absent or not connect_failed:raise ValueError("allocated core changed and replacement cleanup failed")
+        raise ValueError("allocated core boot identity changed")
+except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:out["error"]=str(error)
+print(json.dumps(out,sort_keys=True))
+'''
+
+
 def editor_qa_join(run_id, fixture, spawned, events, owner_confirmation):
     """Join one editor check without claiming an unavailable emulator-mode signal."""
     if (not isinstance(run_id, str) or not run_id or not isinstance(fixture, dict)

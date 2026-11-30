@@ -40,7 +40,8 @@ OWNER_ACTIONS = [
 CONTROLLER_ALLOCATION_INPUTS = [
     "disposable host and core session", "effective 50.0 MB history configuration",
     "device and hardware identifiers", "device_machine and device execution prefix",
-    "host execution prefix", "mini build and M5 device slot", "memory metric if physical footprint is unavailable",
+    "host execution prefix, owner-only runtime/state directories, socket, protected sessions and observed core identity",
+    "mini build and M5 device slot", "memory metric if physical footprint is unavailable",
 ]
 
 
@@ -126,6 +127,69 @@ def bundle_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture=None, runner=None):
+    """Probe only the allocated namespace and invalidate any boot replacement."""
+    import subprocess
+    import time
+    capture = capture or capture_module()
+    bundle = bundle_module()
+    try:
+        namespace = bundle.validate_host_namespace(allocation)
+    except bundle.EvidenceError as error:
+        raise ValueError(str(error)) from error
+    if phase not in ("preflight", "before-attach", "after-fill", "after-returns"):
+        raise ValueError("invalid allocated core sample phase")
+    run = Path(run_dir).resolve(strict=True)
+    receipt = run / f"core-status-{phase}-receipt.json"
+    raw = run / f"core-status-{phase}.json"
+    if (run / "core-invalidation.json").exists():
+        raise ValueError("allocated core was invalidated; automatic retry is forbidden")
+    if receipt.exists() or raw.exists():
+        raise ValueError("refuse to reuse allocated core status")
+    expected = namespace["expected_host_core"]
+    start_wall = time.time_ns() // 1_000_000
+    start_mono = time.monotonic_ns() // 1_000_000
+    if phase != "preflight":
+        with (run / "core-status-preflight-receipt.json").open(encoding="utf-8") as stream:
+            baseline = json.load(stream)
+        if baseline.get("complete") is not True or not isinstance(baseline.get("identity"), dict):
+            raise ValueError("preflight core identity is missing")
+        expected = dict(baseline["identity"], elapsed_ms=max(0, start_mono - baseline["monotonic_start_ms"]))
+    command = ["python3", "-I", "-B", "-c", bundle.HOST_CORE_PROBE,
+               namespace["host_run_dir"], namespace["host_runtime_dir"], namespace["host_state_dir"],
+               namespace["host_socket"], namespace["core_session"], json.dumps(expected)]
+    outcome = {"phase":phase, "complete":False, "error":None}
+    try:
+        output = capture.run_literal(allocation["host_exec_prefix"], command,
+                                     run / f"core-status-{phase}-command.json", runner=runner or subprocess.run,
+                                     timeout=180)
+        probe = json.loads(output)
+        atomic_json(raw, probe)
+        if not isinstance(probe, dict) or probe.get("error") is not None or probe.get("connected") is not True:
+            raise ValueError(f"allocated core probe failed: {probe.get('error') if isinstance(probe, dict) else 'invalid response'}")
+        end_wall = time.time_ns() // 1_000_000
+        end_mono = time.monotonic_ns() // 1_000_000
+        identity = capture.core_identity(probe["status"], (start_wall + end_wall) // 2, hello_core_id)
+        if phase != "preflight":
+            capture.check_core_continuity(expected, identity, expected["elapsed_ms"])
+        outcome.update(complete=True, identity=identity, hello_verified=hello_core_id is not None,
+                       wall_start_ms=start_wall, wall_end_ms=end_wall,
+                       monotonic_start_ms=start_mono, monotonic_end_ms=end_mono)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+        atomic_json(run / "core-invalidation.json", {"phase":phase, "error":str(error), "resume_allowed":False})
+        if (run / "run-status.json").is_file():
+            state = status(run)
+            state.update(phase="incomplete", failure=f"core invalidated at {phase}: {error}",
+                         owner_action="wait for the controller; do not continue the run",
+                         updated_at=datetime.now(timezone.utc).isoformat())
+            atomic_json(run / "run-status.json", state)
+    atomic_json(receipt, outcome)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
 
 
 def validate_allocation(value, capture=None):
@@ -233,9 +297,7 @@ def bootstrap_preflight(run_dir, allocation, capture=None):
     try:
         capture.verify_literal_prefix(manifest["host_exec_prefix"], run / "host-prefix.json")
         capture.verify_literal_prefix(manifest["device_exec_prefix"], run / "device-prefix.json")
-        command = capture.literal_argv(manifest["host_exec_prefix"],
-                                       ["env", f"HC_SESSION={manifest['core_session']}", "hc", "server", "status", "--json"])
-        core = capture.collect_core_status(run, "preflight", command, None)
+        core = allocated_core_status(run, "preflight", manifest, None, capture)
         config = capture.collect_host_config(run, manifest["host_exec_prefix"], core["identity"]["pid"], phase="before-attach")
         if config["pid"] != core["identity"]["pid"]:
             raise ValueError("host config PID does not match allocated core")

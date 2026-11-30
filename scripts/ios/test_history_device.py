@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,152 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_host_namespace_refuses_unsafe_allocations_before_status(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "run-1"
+            run.mkdir(mode=0o700)
+            runtime = run / "runtime"
+            state = run / "state"
+            runtime.mkdir(mode=0o700)
+            state.mkdir(mode=0o700)
+            allocation = {"host_run_dir":str(run), "host_runtime_dir":str(runtime), "host_state_dir":str(state),
+                          "host_socket":str(runtime / "herdr-core/owned.sock"), "core_session":"owned",
+                          "protected_sessions":["default", "space-1795935329595", "owner"], "host_exec_prefix":[],
+                          "expected_host_core":{"core_id":"a"*32,"pid":99,"holder_instance":"b"*32,"observed_at_ms":1}}
+            calls = []
+            def runner(argv, **kwargs):
+                calls.append(argv)
+                return subprocess.run(argv, **kwargs)
+            for mutation in ("missing", "socket", "protected", "missing-expected", "malformed-expected"):
+                bad = dict(allocation)
+                if mutation == "missing": del bad["host_state_dir"]
+                elif mutation == "socket": bad["host_socket"] = str(runtime / "herdr-core/other.sock")
+                elif mutation == "protected": bad["core_session"] = "owner"; bad["host_socket"] = str(runtime / "herdr-core/owner.sock")
+                elif mutation == "missing-expected": del bad["expected_host_core"]
+                else: bad["expected_host_core"] = {"core_id":"bad","pid":99,"holder_instance":"b"*32,"observed_at_ms":1}
+                with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                    history_device.allocated_core_status(run, "preflight", bad, None, runner=runner)
+            self.assertEqual(calls, [])
+
+    def test_host_namespace_rejects_symlink_escape_before_status(self):
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root)
+            run = parent / "run-1"; run.mkdir(mode=0o700)
+            external = parent / "external"; external.mkdir(mode=0o700)
+            sockets = external / "herdr-core"; sockets.mkdir(mode=0o700)
+            server = socket.socket(socket.AF_UNIX)
+            self.addCleanup(server.close)
+            before = os.getcwd()
+            try:
+                os.chdir(sockets); server.bind("owned.sock"); server.listen(2)
+            finally:
+                os.chdir(before)
+            (run / "runtime").symlink_to(external, target_is_directory=True)
+            state = run / "state"; state.mkdir(mode=0o700)
+            allocation = {"host_run_dir":str(run), "host_runtime_dir":str(run / "runtime"), "host_state_dir":str(state),
+                          "host_socket":str(run / "runtime/herdr-core/owned.sock"), "core_session":"owned",
+                          "protected_sessions":["default", "space-1795935329595", "owner"], "host_exec_prefix":[],
+                          "expected_host_core":{"core_id":"a"*32,"pid":99,"holder_instance":"b"*32,"observed_at_ms":1}}
+            fakebin = run / "bin"; fakebin.mkdir(mode=0o700)
+            program = fakebin / "hc"
+            program.write_text('#!/usr/bin/env python3\nimport json,pathlib,sys\npathlib.Path(sys.argv[0]).with_name("called").write_text("called")\n'
+                'print(json.dumps({"core":{"id":"a"*32},"pid":99,"uptime_ms":1,"holder":{"current":True,"instance":"b"*32}}))\n')
+            program.chmod(0o700)
+            def runner(argv, **kwargs):
+                return subprocess.run(argv, env={**os.environ,"PATH":str(fakebin)+os.pathsep+os.environ["PATH"]}, **kwargs)
+            with self.assertRaisesRegex(ValueError, "escapes owned root"):
+                history_device.allocated_core_status(run, "preflight", allocation, None, runner=runner)
+            self.assertFalse((fakebin / "called").exists())
+
+    def test_host_probe_strips_selectors_and_stops_only_detected_replacement(self):
+        self._exercise_host_probe(first_mismatch=False)
+
+    def test_host_probe_rejects_replacement_on_first_sample(self):
+        self._exercise_host_probe(first_mismatch=True)
+
+    def _exercise_host_probe(self, first_mismatch):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "run-1"
+            run.mkdir(mode=0o700)
+            history_device.atomic_json(run / "run-status.json", {"run_id":"run-1", "phase":"created",
+                "updated_at":"2026-11-30T00:00:00+00:00", "pane_counts":[], "returns":0,
+                "owner_action":None, "failure":None})
+            runtime, state = run / "runtime", run / "state"
+            runtime.mkdir(mode=0o700); state.mkdir(mode=0o700)
+            sockets = runtime / "herdr-core"; sockets.mkdir(mode=0o700)
+            endpoint = sockets / "owned.sock"
+            holder_path = sockets / "owned.holder.abc.sock"
+            other_path = sockets / "owner.holder.def.sock"
+            server, holder, other = socket.socket(socket.AF_UNIX), socket.socket(socket.AF_UNIX), socket.socket(socket.AF_UNIX)
+            before = os.getcwd()
+            try:
+                os.chdir(sockets)
+                server.bind(endpoint.name); server.listen(8); holder.bind(holder_path.name); holder.listen(1)
+                other.bind(other_path.name); other.listen(1)
+            finally:
+                os.chdir(before)
+            self.addCleanup(server.close); self.addCleanup(holder.close); self.addCleanup(other.close)
+            fakebin = run / "bin"; fakebin.mkdir(mode=0o700)
+            program = fakebin / "hc"
+            program.write_text('#!/usr/bin/env python3\nimport json,os,sys\n'
+                'with open(os.environ["TEST_PROBE_LOG"],"a") as f: f.write(json.dumps({"argv":sys.argv[1:],"selectors":{k:v for k,v in os.environ.items() if k.startswith(("HC_","HERDR_"))}})+"\\n")\n'
+                'if sys.argv[2]=="status": print(os.environ["TEST_FAKE_STATUS"])\n'
+                'else:\n os.unlink(os.environ["TEST_SOCKET"]); print("{}")\n')
+            program.chmod(0o700)
+            allocation = {"host_run_dir":str(run), "host_runtime_dir":str(runtime), "host_state_dir":str(state),
+                          "host_socket":str(endpoint), "core_session":"owned", "host_exec_prefix":[],
+                          "protected_sessions":["default","space-1795935329595","owner"],
+                          "expected_host_core":{"core_id":"a"*32,"pid":99999998,"holder_instance":"b"*32,"observed_at_ms":1}}
+            marker = run / "calls.jsonl"
+            document = {"core":{"id":"a"*32},"pid":99999998,"uptime_ms":100000,
+                        "holder":{"current":True,"instance":"b"*32}}
+            if first_mismatch:
+                document["core"]["id"] = "c"*32
+                document["pid"] = 99999997
+            def runner(argv, **kwargs):
+                env = {**os.environ,"PATH":str(fakebin)+os.pathsep+os.environ["PATH"],
+                       "HC_SCOPE":"leak", "HC_TERMINAL_SOCKET":"leak", "HERDR_SECRET":"leak",
+                       "TEST_PROBE_LOG":str(marker), "TEST_SOCKET":str(endpoint), "TEST_FAKE_STATUS":json.dumps(document)}
+                return subprocess.run(argv, env=env, **kwargs)
+            if first_mismatch:
+                with self.assertRaisesRegex(ValueError, "boot identity changed"):
+                    history_device.allocated_core_status(run, "preflight", allocation, None, runner=runner)
+                invalid = json.loads((run / "core-invalidation.json").read_text())
+                self.assertEqual(invalid["phase"], "preflight")
+                self.assertFalse(invalid["resume_allowed"])
+                calls = [json.loads(line) for line in marker.read_text().splitlines()]
+                self.assertEqual([item["argv"] for item in calls], [["server","status","--json"],
+                                                                    ["server","stop","--json"]])
+                self.assertTrue(other_path.exists())
+                self.assertTrue(all(item["selectors"] == {"HC_SESSION":"owned"} for item in calls))
+                with self.assertRaisesRegex(ValueError, "invalidated"):
+                    history_device.allocated_core_status(run, "preflight", allocation, None, runner=runner)
+                self.assertEqual(len(marker.read_text().splitlines()), 2)
+                return
+            first = history_device.allocated_core_status(run, "preflight", allocation, None, runner=runner)
+            self.assertTrue(first["complete"])
+            raw = json.loads((run / "core-status-preflight.json").read_text())
+            self.assertEqual(raw["holders"], [holder_path.name])
+            document["core"]["id"] = "c"*32
+            document["pid"] = 99999997
+            with self.assertRaisesRegex(ValueError, "boot identity changed"):
+                history_device.allocated_core_status(run, "before-attach", allocation, "a"*32, runner=runner)
+            raw = json.loads((run / "core-status-before-attach.json").read_text())
+            self.assertEqual(raw["stop"]["exit_code"], 0)
+            self.assertTrue(raw["stop"]["pid_absent"] and raw["stop"]["socket_file_absent"]
+                            and raw["stop"]["socket_connect_failed"])
+            self.assertTrue(other_path.exists())
+            self.assertEqual(raw["holders_after"], [holder_path.name])
+            self.assertIn("core invalidated at before-attach", history_device.status(run)["failure"])
+            calls = [json.loads(line) for line in marker.read_text().splitlines()]
+            self.assertEqual([item["argv"] for item in calls], [["server","status","--json"],
+                                                                ["server","status","--json"],
+                                                                ["server","stop","--json"]])
+            self.assertTrue(all(item["selectors"] == {"HC_SESSION":"owned"} for item in calls))
+            with self.assertRaisesRegex(ValueError, "invalidated"):
+                history_device.allocated_core_status(run, "after-fill", allocation, "a"*32, runner=runner)
+            self.assertEqual(len(marker.read_text().splitlines()), 3)
+
     def test_coordinator_collects_ordered_snapshots_without_trusting_rewritten_data(self):
         real = history_device.capture_module()
         start = {"kind":"run-start", "run_id":"run-1", "pid":42, "launch_id":"launch-1",
@@ -449,16 +596,17 @@ class CoordinatorTests(unittest.TestCase):
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
                 fake = FakeCapture(bad)
                 history_device.prepare_coordinator(run, allocation, fake)
-                if bad is None:
-                    result = history_device.bootstrap_preflight(run, allocation, fake)
-                    self.assertTrue(result["complete"])
-                    self.assertEqual(len([call for call in fake.calls if call[0] == "pull"]), 7)
-                    self.assertIn("calibration samples are pending", history_device.status(run)["failure"])
-                else:
-                    with self.assertRaises(ValueError):
-                        history_device.bootstrap_preflight(run, allocation, fake)
-                    self.assertFalse(json.loads((run / "bootstrap-status.json").read_text())["complete"])
-                    self.assertTrue(history_device.status(run)["failure"])
+                with mock.patch.object(history_device, "allocated_core_status", return_value={"identity":{"core_id":"core-1", "pid":7}}):
+                    if bad is None:
+                        result = history_device.bootstrap_preflight(run, allocation, fake)
+                        self.assertTrue(result["complete"])
+                        self.assertEqual(len([call for call in fake.calls if call[0] == "pull"]), 7)
+                        self.assertIn("calibration samples are pending", history_device.status(run)["failure"])
+                    else:
+                        with self.assertRaises(ValueError):
+                            history_device.bootstrap_preflight(run, allocation, fake)
+                        self.assertFalse(json.loads((run / "bootstrap-status.json").read_text())["complete"])
+                        self.assertTrue(history_device.status(run)["failure"])
                 self.assertFalse((run / "bundle.json").exists())
 
     def test_device_preflight_retains_uncalibrated_state_and_never_retries(self):

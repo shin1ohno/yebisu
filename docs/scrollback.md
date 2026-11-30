@@ -96,7 +96,10 @@ and currently refuses to run; no device result has been collected. For an existi
 Status reports the missing or uncalibrated Activity Monitor, process-list, systemCrashLogs inventory and report samples. The controller
 must allocate the disposable host/core session, confirm its effective `history_mb = 50.0`,
 assign the mini build and M5 slots, select the device identifiers and provide the literal host
-and device execution prefixes plus the explicit `device_machine`. If the actual Activity
+and device execution prefixes plus the explicit `device_machine`. It also supplies the host's
+owner-only runtime and state directories, exact allocated socket, protected-session list and
+the allocated core's observed ID, PID and holder ID; an absent socket or changed core boot
+invalidates the run. If the actual Activity
 Monitor export has no physical-footprint column, the controller chooses the supported metric
 before the run. A real calibration sample of each kind is required; synthetic fixtures do not
 calibrate a physical parser.
@@ -116,6 +119,12 @@ the remaining cases stay unrun; the helper does not force termination or retry. 
 its own run and case identity, and none is a physical result until its evidence is collected.
 The helper records the measurements,
 markers and reports; the owner does not enter metrics by hand.
+
+The editor check joins the owned editor's captured alternate-screen entry, the returned pane's
+nonblank zero-history observation and the owner's physical confirmation. The emulator's own
+alternate-screen mode after reattachment is **unverified**: the pinned revision does not expose
+it. The owner decides whether that unverified element is acceptable; the helper never marks it
+as a pass.
 
 The intended run retains the same-emulator census and independently emitted fixture markers,
 the raw app/host receipts, process and crash inventories, build/install identity and a single
