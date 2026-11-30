@@ -3,6 +3,26 @@ use serde_json::json;
 use sheprd_core_client::{frame, wire};
 
 #[test]
+fn matrix_fill_finishes_without_manufacturing_returns() -> crate::Result<()> {
+    use crate::core::history_device::GateProgress;
+    use std::time::{Duration, Instant};
+    for panes in [1, 2, 4] {
+        let mut gate = GateProgress::for_case("target".into(), "parking".into(), panes, "matrix")?;
+        let now = Instant::now();
+        gate.start_scan()?;
+        for pane in 0..panes {
+            gate.pane_complete(pane, now)?;
+        }
+        assert!(!gate.tick(now + Duration::from_millis(2999))?);
+        assert!(gate.tick(now + Duration::from_secs(3))?);
+        assert!(gate.finished());
+        assert_eq!(gate.completed(), 0);
+    }
+    assert!(GateProgress::for_case("target".into(), "parking".into(), 1, "unknown").is_err());
+    Ok(())
+}
+
+#[test]
 fn completed_gate_leaves_finished_editor_to_normal_worker() -> crate::Result<()> {
     use crate::core::history_device::{GateDriver, GateProgress, fixture_workspace};
     use crate::core::worker::Active;

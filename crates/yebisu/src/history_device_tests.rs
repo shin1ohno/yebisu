@@ -95,6 +95,9 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         ("columns", json!(201)),
         ("panes", json!(3)),
         ("emitted_rows", json!(60001)),
+        ("emitted_rows", json!(59999)),
+        ("case", json!("unknown")),
+        ("columns", json!(120)),
         ("host", json!("bad\nhost")),
     ] {
         let mut invalid = good.clone();
@@ -102,4 +105,11 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         assert!(Manifest::parse(&invalid.to_string()).is_err(), "{name}");
     }
     assert!(Manifest::parse(&"a".repeat(8193)).is_err());
+    for (panes, columns) in [(1, 120), (2, 120), (4, 120), (1, 200), (2, 200)] {
+        let mut valid = good.clone();
+        valid["case"] = json!("matrix");
+        valid["panes"] = json!(panes);
+        valid["columns"] = json!(columns);
+        assert!(Manifest::parse(&valid.to_string()).is_ok());
+    }
 }

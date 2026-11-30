@@ -210,12 +210,20 @@ impl Manifest {
             .and_then(Value::as_u64)
             .filter(|value| (1..=60_000).contains(value))
             .ok_or(Error::HistoryConfig("invalid emitted rows"))? as u32;
+        let case = field(&value, "case")?;
+        if !matches!(
+            (case, panes, columns, emitted_rows),
+            ("primary", 4, 200, 60_000)
+        ) && !(case == "matrix" && [120, 200].contains(&columns) && (panes, columns) != (4, 200))
+        {
+            return Err(Error::HistoryConfig("invalid history case layout"));
+        }
         Ok(Self {
             run_id: run_id.to_owned(),
             host: field(&value, "host")?.to_owned(),
             core_session: field(&value, "core_session")?.to_owned(),
             fixture_script: fixture_script.to_owned(),
-            case: field(&value, "case")?.to_owned(),
+            case: case.to_owned(),
             panes,
             columns,
             emitted_rows,

@@ -671,7 +671,7 @@ fn driver_scans_full_private_emulator_with_injected_transport_receipts() -> crat
         accounting.feed(false, &request); accounting.feed(true, &answer);
         register(Arc::new(Mutex::new(accounting)), Arc::new(AtomicBool::new(false)))?;
         host.history().print(&id, 60_000);
-        let mut driver = super::GateDriver::new(super::GateProgress::new("target".into(), "parking".into(), 1)?);
+        let mut driver = super::GateDriver::new(super::GateProgress::for_case("target".into(), "parking".into(), 1, "matrix")?);
         driver.initial_recorded = true; // Test starts after the blank replay receipt.
         let deadline = Instant::now() + Duration::from_secs(120);
         let mut census = None;
@@ -688,6 +688,8 @@ fn driver_scans_full_private_emulator_with_injected_transport_receipts() -> crat
         }
         let census = census.ok_or(crate::Error::HistoryObservation("driver census missing"))?;
         assert!(interval);
+        assert!(driver.progress.finished());
+        assert_eq!(driver.progress.completed(), 0);
         assert_eq!(census["return_index"], 0);
         assert_eq!(census["history_rows"], 50_000);
         assert_eq!(census["oldest_seen"], format!("{id}:0009960"));

@@ -491,6 +491,7 @@ pub(super) struct GateProgress {
     parking: String,
     panes: usize,
     completed: u8,
+    returns_required: u8,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -525,7 +526,23 @@ impl GateProgress {
             parking,
             panes,
             completed: 0,
+            returns_required: 20,
         })
+    }
+
+    pub(super) fn for_case(
+        target: String,
+        parking: String,
+        panes: usize,
+        case: &str,
+    ) -> Result<Self> {
+        let mut progress = Self::new(target, parking, panes)?;
+        progress.returns_required = match case {
+            "primary" => 20,
+            "matrix" => 0,
+            _ => return Err(Error::HistoryConfig("invalid history case")),
+        };
+        Ok(progress)
     }
 
     pub(super) fn start_scan(&mut self) -> Result<usize> {
@@ -578,7 +595,7 @@ impl GateProgress {
                 .checked_add(1)
                 .ok_or(Error::HistoryObservation("return count overflow"))?;
         }
-        self.phase = if self.completed == 20 {
+        self.phase = if self.completed == self.returns_required {
             GatePhase::Finished
         } else {
             GatePhase::AwaitAway

@@ -106,10 +106,11 @@ pub(super) fn run(
             .id
             .clone();
         Some(super::history_device::GateDriver::new(
-            super::history_device::GateProgress::new(
+            super::history_device::GateProgress::for_case(
                 target,
                 parking,
                 usize::from(qa.manifest.panes),
+                &qa.manifest.case,
             )?,
         ))
     } else {
