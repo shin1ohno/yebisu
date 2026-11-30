@@ -31,22 +31,68 @@ def wait_phase(path, phase, process):
     raise AssertionError(f"fixture did not reach {phase}")
 
 
+def control(receipt, sequence, op, terminal=None):
+    argv = [sys.executable, "-I", "-B", str(SCRIPT), "control", "--control-dir",
+            str(receipt.with_suffix(".control")), "--run-id", "run-1",
+            "--sequence", str(sequence), "--op", op]
+    if terminal is not None:
+        argv += ["--terminal", terminal]
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+
+
 class FixtureTests(unittest.TestCase):
+    def test_wrong_run_and_control_timeout_fail_without_terminal_output(self):
+        for case in ("wrong-run", "unknown", "timeout"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                master, slave = os.openpty()
+                self.addCleanup(os.close, master)
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+                receipt = Path(root) / "fixture.json"
+                process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run",
+                                            "--run-id", "run-1", "--receipt", str(receipt),
+                                            "--columns", "120", "--rows", "8", "--timeout", "1"],
+                                           stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True)
+                os.close(slave)
+                self.addCleanup(lambda p=process: p.kill() if p.poll() is None else None)
+                wait_phase(receipt, "waiting", process)
+                if case == "wrong-run":
+                    result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "control",
+                                             "--control-dir", str(receipt.with_suffix(".control")),
+                                             "--run-id", "other-run", "--sequence", "1",
+                                             "--op", "init", "--terminal", "t1"],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                elif case == "unknown":
+                    directory = receipt.with_suffix(".control")
+                    temporary = directory / ".tmp-test"
+                    temporary.write_text(json.dumps({"run_id": "run-1", "sequence": 1,
+                                                     "op": "unknown", "terminal": "t1"}))
+                    temporary.replace(directory / "command-00000001.json")
+                self.assertNotEqual(process.wait(timeout=10), 0)
+                failure = json.loads(receipt.read_text())
+                self.assertEqual(failure["phase"], "failed")
+                message = {"wrong-run": "another run", "unknown": "invalid terminal", "timeout": "timed out"}[case]
+                self.assertIn(message, failure["error"])
+                self.assertEqual(failure["emitted"], 0)
+                process.stderr.close()
+
     def test_full_60000_row_fill_has_no_wrap_or_final_newline(self):
         with tempfile.TemporaryDirectory() as root:
             master, slave = os.openpty()
             self.addCleanup(os.close, master)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
             receipt = Path(root) / "fixture.json"
-            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "--receipt", str(receipt),
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1", "--receipt", str(receipt),
                                         "--columns", "200"], stdin=slave, stdout=slave,
                                        stderr=subprocess.PIPE, close_fds=True)
             os.close(slave)
             self.addCleanup(lambda: process.kill() if process.poll() is None else None)
             wait_phase(receipt, "waiting", process)
-            os.write(master, b'{"op":"init","terminal":"t7"}\n')
+            control(receipt, 1, "init", "t7")
             wait_phase(receipt, "ready", process)
-            os.write(master, b'{"op":"fill"}\n')
+            control(receipt, 2, "fill")
             expected_length = 60000 * 199 + 59999 * 2
             output = bytearray()
             deadline = time.monotonic() + 60
@@ -60,7 +106,7 @@ class FixtureTests(unittest.TestCase):
                 self.assertEqual(line, f"t7:{ordinal:07d}".encode().ljust(199, b" "))
             completed = wait_phase(receipt, "idle", process)
             self.assertEqual((completed["emitted"], completed["live_rows"]), (60000, 40))
-            os.write(master, b'{"op":"stop"}\n')
+            control(receipt, 3, "stop")
             self.assertEqual(process.wait(timeout=10), 0)
             process.stderr.close()
 
@@ -71,7 +117,7 @@ class FixtureTests(unittest.TestCase):
                 self.addCleanup(os.close, master)
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", live_rows, columns, 0, 0))
                 receipt = Path(root) / "fixture.json"
-                process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT),
+                process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1",
                                             "--receipt", str(receipt), "--columns", str(columns),
                                             "--rows", "8"], stdin=slave, stdout=slave,
                                            stderr=subprocess.PIPE, close_fds=True)
@@ -79,10 +125,10 @@ class FixtureTests(unittest.TestCase):
                 self.addCleanup(lambda p=process: p.kill() if p.poll() is None else None)
                 wait_phase(receipt, "waiting", process)
                 self.assertFalse(select.select([master], [], [], 0.05)[0], "fixture printed before attachment")
-                os.write(master, b'{"op":"init","terminal":"box/t7"}\n')
+                control(receipt, 1, "init", "box/t7")
                 ready = wait_phase(receipt, "ready", process)
                 self.assertEqual((ready["columns"], ready["live_rows"]), (columns, live_rows))
-                os.write(master, b'{"op":"fill"}\n')
+                control(receipt, 2, "fill")
                 expected = b"\r\n".join(f"box/t7:{i:07d}".encode().ljust(columns - 1, b" ") for i in range(8))
                 output = bytearray()
                 deadline = time.monotonic() + 10
@@ -93,7 +139,7 @@ class FixtureTests(unittest.TestCase):
                 result = wait_phase(receipt, "idle", process)
                 self.assertEqual((result["emitted"], result["first"], result["last"]), (8, 0, 7))
                 self.assertFalse(select.select([master], [], [], 0.05)[0], "fixture printed after fill")
-                os.write(master, b'{"op":"stop"}\n')
+                control(receipt, 3, "stop")
                 self.assertEqual(process.wait(timeout=10), 0, process.stderr.read().decode())
                 process.stderr.close()
 
@@ -103,13 +149,13 @@ class FixtureTests(unittest.TestCase):
             self.addCleanup(os.close, master)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
             receipt = Path(root) / "fixture.json"
-            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "--receipt", str(receipt),
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1", "--receipt", str(receipt),
                                         "--columns", "200", "--rows", "8"], stdin=slave, stdout=slave,
                                        stderr=subprocess.PIPE, close_fds=True)
             os.close(slave)
             self.addCleanup(lambda: process.kill() if process.poll() is None else None)
             wait_phase(receipt, "waiting", process)
-            os.write(master, b'{"op":"init","terminal":"t1"}\n')
+            control(receipt, 1, "init", "t1")
             self.assertNotEqual(process.wait(timeout=10), 0)
             self.assertIn("columns differ", json.loads(receipt.read_text())["error"])
             process.stderr.close()

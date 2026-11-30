@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silent PTY program for a disposable, owner-allocated history fixture."""
+"""Silent PTY fixture and bounded host-side control for an owned run."""
 
 import argparse
 import fcntl
@@ -11,6 +11,10 @@ import struct
 import sys
 import tempfile
 import termios
+import time
+
+
+RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 
 
 def geometry():
@@ -34,14 +38,47 @@ def atomic_receipt(path, receipt):
             os.unlink(temporary)
 
 
-def command():
-    raw = sys.stdin.buffer.readline(4097)
-    if not raw or len(raw) > 4096 or not raw.endswith(b"\n"):
-        raise ValueError("control command missing or too long")
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError("control command is not an object")
-    return value
+def wait_command(directory, run_id, sequence, timeout):
+    expected = f"command-{sequence:08d}.json"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        entries = [path for path in directory.iterdir() if not path.name.startswith(".tmp-")]
+        if any(path.name != expected or not path.is_file() or path.is_symlink() for path in entries):
+            raise ValueError("unknown or out-of-order control file")
+        if entries:
+            path = entries[0]
+            if path.stat().st_size > 4096:
+                raise ValueError("control command too long")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            path.unlink()
+            if (not isinstance(value, dict) or value.get("run_id") != run_id
+                    or type(value.get("sequence")) is not int or value["sequence"] != sequence):
+                raise ValueError("control command belongs to another run or sequence")
+            return value
+        time.sleep(0.05)
+    raise ValueError("control command timed out")
+
+
+def publish_control(directory, run_id, sequence, op, terminal=None):
+    directory = Path(directory).resolve(strict=True)
+    if not directory.is_dir() or not RUN_ID.fullmatch(run_id) or not 1 <= sequence <= 99999999:
+        raise ValueError("invalid control destination or identity")
+    if op not in ("init", "fill", "stop") or (op == "init") != (terminal is not None):
+        raise ValueError("invalid control operation")
+    value = {"run_id": run_id, "sequence": sequence, "op": op}
+    if terminal is not None:
+        value["terminal"] = terminal
+    fd, temporary = tempfile.mkstemp(prefix=".tmp-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, directory / f"command-{sequence:08d}.json")
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def write_all(data):
@@ -53,52 +90,63 @@ def write_all(data):
         view = view[count:]
 
 
-def run(receipt_path, columns, rows):
-    if columns < 16 or columns > 200 or rows < 1 or rows > 60000:
-        raise ValueError("fixture dimensions are out of range")
+def run(receipt_path, run_id, columns, rows, timeout, parking):
+    if not RUN_ID.fullmatch(run_id) or columns < 16 or columns > 200 or rows < 1 or rows > 60000:
+        raise ValueError("fixture identity or dimensions are invalid")
+    if timeout < 1 or timeout > 7200:
+        raise ValueError("fixture control timeout is out of range")
     receipt_path = Path(receipt_path)
-    if not receipt_path.is_absolute() or receipt_path.exists():
-        raise ValueError("fixture receipt must be a new absolute path")
+    control_dir = receipt_path.with_suffix(".control")
+    if not receipt_path.is_absolute() or receipt_path.exists() or control_dir.exists():
+        raise ValueError("fixture receipt and control directory must be new absolute paths")
     attrs = termios.tcgetattr(sys.stdin.fileno())
     attrs[3] &= ~(termios.ECHO | termios.ECHONL)
     attrs[1] &= ~termios.OPOST
     termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, attrs)
-    receipt = {"phase": "waiting", "emitted": 0, "error": None}
+    control_dir.mkdir(mode=0o700)
+    actual_columns, live_rows = geometry()
+    receipt = {"run_id": run_id, "phase": "waiting", "emitted": 0, "error": None,
+               "columns": actual_columns, "live_rows": live_rows, "control_dir": str(control_dir)}
     atomic_receipt(receipt_path, receipt)
     try:
-        init = command()
+        init = wait_command(control_dir, run_id, 1, timeout)
         terminal = init.get("terminal")
-        if (init.get("op") != "init" or not isinstance(terminal, str)
-                or not re.fullmatch(r"[!-~]{1,256}", terminal)):
+        if (set(init) != {"run_id", "sequence", "op", "terminal"} or init.get("op") != "init"
+                or not isinstance(terminal, str) or not re.fullmatch(r"[!-~]{1,256}", terminal)):
             raise ValueError("invalid terminal identity handshake")
         if len(terminal.encode("ascii")) + 1 + 7 > columns - 1:
             raise ValueError("terminal prefix exceeds the fixture width")
         actual_columns, live_rows = geometry()
         if actual_columns != columns:
             raise ValueError("PTY columns differ from requested geometry")
-        receipt.update(phase="ready", terminal=terminal, columns=actual_columns, live_rows=live_rows)
+        receipt.update(phase="parked" if parking else "ready", terminal=terminal,
+                       columns=actual_columns, live_rows=live_rows)
         atomic_receipt(receipt_path, receipt)
-        if command() != {"op": "fill"}:
-            raise ValueError("expected fill command")
-        if geometry() != (actual_columns, live_rows):
-            raise ValueError("PTY geometry changed before fill")
-        receipt["phase"] = "filling"
+        item = wait_command(control_dir, run_id, 2, timeout)
+        if parking:
+            if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop":
+                raise ValueError("unexpected parking control")
+        else:
+            if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "fill":
+                raise ValueError("expected fill command")
+            if geometry() != (actual_columns, live_rows):
+                raise ValueError("PTY geometry changed before fill")
+            receipt["phase"] = "filling"
+            atomic_receipt(receipt_path, receipt)
+            for ordinal in range(rows):
+                marker = f"{terminal}:{ordinal:07d}".encode("ascii")
+                line = marker.ljust(columns - 1, b" ")
+                write_all(line if ordinal == rows - 1 else line + b"\r\n")
+            if geometry() != (actual_columns, live_rows):
+                raise ValueError("PTY geometry changed during fill")
+            receipt.update(phase="idle", emitted=rows, first=0, last=rows - 1)
+            atomic_receipt(receipt_path, receipt)
+            item = wait_command(control_dir, run_id, 3, timeout)
+            if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop":
+                raise ValueError("unexpected input after fill")
+        receipt["phase"] = "stopped"
         atomic_receipt(receipt_path, receipt)
-        for ordinal in range(rows):
-            marker = f"{terminal}:{ordinal:07d}".encode("ascii")
-            line = marker.ljust(columns - 1, b" ")
-            write_all(line if ordinal == rows - 1 else line + b"\r\n")
-        if geometry() != (actual_columns, live_rows):
-            raise ValueError("PTY geometry changed during fill")
-        receipt.update(phase="idle", emitted=rows, first=0, last=rows - 1)
-        atomic_receipt(receipt_path, receipt)
-        while True:
-            item = command()
-            if item == {"op": "stop"}:
-                receipt["phase"] = "stopped"
-                atomic_receipt(receipt_path, receipt)
-                return 0
-            raise ValueError("unexpected input after fill")
+        return 0
     except (OSError, ValueError, json.JSONDecodeError) as error:
         receipt.update(phase="failed", error=str(error))
         atomic_receipt(receipt_path, receipt)
@@ -107,12 +155,26 @@ def run(receipt_path, columns, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipt", required=True, type=Path)
-    parser.add_argument("--columns", required=True, type=int)
-    parser.add_argument("--rows", type=int, default=60000)
+    commands = parser.add_subparsers(dest="command", required=True)
+    fixture = commands.add_parser("run")
+    fixture.add_argument("--receipt", required=True, type=Path)
+    fixture.add_argument("--run-id", required=True)
+    fixture.add_argument("--columns", required=True, type=int)
+    fixture.add_argument("--rows", type=int, default=60000)
+    fixture.add_argument("--timeout", type=int, default=3600)
+    fixture.add_argument("--parking", action="store_true")
+    control = commands.add_parser("control")
+    control.add_argument("--control-dir", required=True, type=Path)
+    control.add_argument("--run-id", required=True)
+    control.add_argument("--sequence", required=True, type=int)
+    control.add_argument("--op", required=True, choices=("init", "fill", "stop"))
+    control.add_argument("--terminal")
     args = parser.parse_args()
     try:
-        return run(args.receipt, args.columns, args.rows)
+        if args.command == "control":
+            publish_control(args.control_dir, args.run_id, args.sequence, args.op, args.terminal)
+            return 0
+        return run(args.receipt, args.run_id, args.columns, args.rows, args.timeout, args.parking)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

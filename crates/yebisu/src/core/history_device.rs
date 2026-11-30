@@ -191,19 +191,26 @@ pub(super) fn fixture_spawns(
             }
             .to_owned(),
         );
+        let mut argv = vec![
+            "python3".to_owned(),
+            "-I".to_owned(),
+            "-B".to_owned(),
+            manifest.fixture_script.clone(),
+            "run".to_owned(),
+            "--receipt".to_owned(),
+            receipt.to_owned(),
+            "--run-id".to_owned(),
+            manifest.run_id.clone(),
+            "--columns".to_owned(),
+            manifest.columns.to_string(),
+            "--rows".to_owned(),
+            manifest.emitted_rows.to_string(),
+        ];
+        if index == usize::from(manifest.panes) {
+            argv.push("--parking".to_owned());
+        }
         result.push(Spawn {
-            argv: vec![
-                "python3".to_owned(),
-                "-I".to_owned(),
-                "-B".to_owned(),
-                manifest.fixture_script.clone(),
-                "--receipt".to_owned(),
-                receipt.to_owned(),
-                "--columns".to_owned(),
-                manifest.columns.to_string(),
-                "--rows".to_owned(),
-                manifest.emitted_rows.to_string(),
-            ],
+            argv,
             labels,
             name: Some(format!("history-{}-{index}", manifest.run_id)),
             ..Spawn::default()
@@ -281,4 +288,25 @@ pub(super) fn fixture_workspace(
         ..super::store::Workspace::default()
     };
     Ok((workspace, lease))
+}
+
+pub(super) fn verify_fixture_list(
+    workspace: &super::store::Workspace,
+    available: &[sheprd_core_client::wire::Terminal],
+) -> Result<()> {
+    if workspace
+        .tabs
+        .iter()
+        .flat_map(|tab| &tab.layout.ids)
+        .any(|id| {
+            !available
+                .iter()
+                .any(|terminal| terminal.address == id.as_str())
+        })
+    {
+        return Err(Error::HistoryObservation(
+            "fixture terminal missing from core list",
+        ));
+    }
+    Ok(())
 }

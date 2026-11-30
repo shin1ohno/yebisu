@@ -512,8 +512,10 @@ impl Session {
                     });
                     // The official app's document is the `default` core's
                     // (#144 Design A); its reader is dropped with the worker.
-                    let doc_mailbox =
-                        (target.name == "default").then(herdr_doc_sync::DocMailbox::default);
+                    let use_doc = target.name == "default";
+                    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+                    let use_doc = use_doc && crate::history_device::active().is_none();
+                    let doc_mailbox = use_doc.then(herdr_doc_sync::DocMailbox::default);
                     let reader = match &doc_mailbox {
                         Some(mailbox) => herdr_doc_sync::DocSync::start(
                             doc,

@@ -46,6 +46,22 @@ pub(super) fn run(
         initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    let qa = crate::history_device::active().cloned();
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    let qa_active = qa.is_some();
+    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+    let qa_active = false;
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    if let Some(qa) = &qa
+        && (qa.manifest.host != host || qa.manifest.core_session != name)
+    {
+        return Err(crate::Error::HistoryConfig(
+            "worker target does not match allocation",
+        ));
+    }
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    let root = if qa_active { None } else { root };
     let (doc_mailbox, doc_writer) = doc_io.unzip();
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
@@ -58,12 +74,28 @@ pub(super) fn run(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    let (mut workspace, _fixture_lease) = if let Some(qa) = &qa {
+        let (workspace, lease) = super::history_device::fixture_workspace(&backend, &qa.manifest)?;
+        qa.record(serde_json::json!({
+            "kind": "fixture-spawned", "host": host, "core_id": backend.core().hello().core.id,
+            "connection_id": generation,
+            "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>()
+        }))?;
+        (workspace, Some(lease))
+    } else {
+        (store::load_workspace(root.as_deref(), &host, &name)?, None)
+    };
+    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
     let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
     let available = backend.core().list(false)?.terminals;
-    if expected_core_id.is_some() {
+    if qa_active {
+        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+        super::history_device::verify_fixture_list(&workspace, &available)?;
+    } else if expected_core_id.is_some() {
         tab_commands::reconcile_live(&mut workspace, &available);
     } else {
         tab_commands::reconcile(&mut workspace, &available);
@@ -82,19 +114,24 @@ pub(super) fn run(
     if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
     }
-    super::start_selection::apply(
-        initial_doc_selection,
-        &name,
-        focus.as_deref(),
-        &mut doc,
-        &mut workspace,
-    )?;
+    if !qa_active {
+        super::start_selection::apply(
+            initial_doc_selection,
+            &name,
+            focus.as_deref(),
+            &mut doc,
+            &mut workspace,
+        )?;
+    }
     #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
-    if let Some(address) = &focus {
+    if let Some(address) = &focus
+        && !qa_active
+    {
         doc.focus(address, &mut workspace);
     }
     if let Some(address) = focus
+        && !qa_active
         && !focus_address(&mut workspace, &address, &available)
     {
         return Err(crate::Error::Ssh(
@@ -175,6 +212,20 @@ pub(super) fn run(
         for command in commands.try_iter().take(256) {
             if stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            if qa_active
+                && !matches!(
+                    &command.command,
+                    Command::Input(..)
+                        | Command::Wheel { .. }
+                        | Command::Resize(_)
+                        | Command::SelectTab(_)
+                        | Command::Focus(_)
+                )
+            {
+                return Err(crate::Error::HistoryObservation(
+                    "unsupported action in history QA",
+                ));
             }
             let queued_epoch = command.input_epoch;
             // The user acts: a failed stop's notice has been seen.
@@ -538,7 +589,7 @@ pub(super) fn run(
             || (workspace.tabs.len() == 1
                 && !active.screens.is_empty()
                 && active.screens.iter().all(|screen| screen.ended));
-        if !vacate::protected(&name) && watch.due(gone, Instant::now()) {
+        if !qa_active && !vacate::protected(&name) && watch.due(gone, Instant::now()) {
             match vacate_space(&backend, &stopper, &name, connected_at)? {
                 Vacated::Busy => watch.busy(Instant::now()),
                 Vacated::Failed(message) => {
