@@ -804,3 +804,28 @@ class PreconnectCoreEvidenceTests(unittest.TestCase):
                     transcript["connect_prompt"]["before_sha256"] = digest
                     transcript["core_hello_join"]["before_sha256"] = digest
                 with self.assertRaises(bundle.EvidenceError): bundle.synthetic_candidate(transcript)
+
+
+class ProcessMonitorAdapterTests(unittest.TestCase):
+    def test_real_command_shape_is_retained_but_unmapped_process_is_not_live(self):
+        for case in ("success", "failed", "json-error"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                def runner(argv, **_kwargs):
+                    self.assertEqual(argv[:5], ["xcrun", "devicectl", "device", "info", "processes"])
+                    output = Path(argv[argv.index("--json-output") + 1])
+                    output.write_text(json.dumps({"info":{"outcome":"success"}, "error":"bad" if case == "json-error" else None}))
+                    return subprocess.CompletedProcess(argv, 1 if case == "failed" else 0, "stdout", "stderr")
+                if case == "success":
+                    result = capture.collect_process_sample(root, "device-id", 42, 1, runner)
+                    self.assertTrue(result["capture_complete"])
+                    self.assertFalse(result["calibrated"])
+                    self.assertIsNone(result["running"])
+                else:
+                    with self.assertRaises(capture.CaptureError):
+                        capture.collect_process_sample(root, "device-id", 42, 1, runner)
+                state = json.loads((Path(root) / "processes-monitor-000001-status.json").read_text())
+                self.assertEqual(state["capture_complete"], case == "success")
+                self.assertFalse(state["calibrated"])
+                self.assertIsNone(state["running"])
+                with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                    capture.collect_process_sample(root, "device-id", 42, 1, runner)

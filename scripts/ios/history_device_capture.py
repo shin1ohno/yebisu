@@ -854,3 +854,40 @@ def collect_host_config(run_dir, host_exec_prefix, core_pid, runner=subprocess.r
         return document
     except (ValueError, OSError, KeyError, TypeError) as error:
         raise CaptureError(f"host config evidence failed: {error}") from error
+
+
+def collect_process_sample(run_dir, device, pid, index, runner=subprocess.run):
+    """Retain one process listing; its real field mapping remains uncalibrated."""
+    path = Path(run_dir)
+    if path.is_symlink(): raise CaptureError("device run directory is a symlink")
+    run = path.resolve(strict=True)
+    metadata = run.stat()
+    if (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077 or not isinstance(device, str)
+            or not device or any(ord(char) < 32 for char in device) or type(pid) is not int or pid <= 0
+            or type(index) is not int or not 1 <= index <= 999999):
+        raise CaptureError("invalid owned process sample allocation")
+    output = run / f"processes-monitor-{index:06d}.json"
+    status = run / f"processes-monitor-{index:06d}-status.json"
+    if os.path.lexists(output) or os.path.lexists(status):
+        raise CaptureError("refuse to reuse process monitor evidence")
+    argv = ["xcrun", "devicectl", "device", "info", "processes", "--device", device, "--json-output", str(output)]
+    result = {"index":index, "device":device, "pid":pid, "argv":argv, "capture_complete":False,
+              "calibrated":False, "running":None, "error":None, "wall_start_ns":time.time_ns(),
+              "monotonic_start_ns":time.monotonic_ns()}
+    atomic_json(status, result)
+    try:
+        command = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+        result.update(exit_code=command.returncode, stdout=command.stdout, stderr=command.stderr,
+                      wall_end_ns=time.time_ns(), monotonic_end_ns=time.monotonic_ns())
+        if command.returncode != 0 or output.is_symlink() or not output.is_file():
+            raise CaptureError("process monitor command failed or omitted its output")
+        document = json.loads(output.read_text(encoding="utf-8"))
+        if (not isinstance(document, dict) or document.get("error") is not None
+                or not isinstance(document.get("info"), dict) or document["info"].get("outcome") != "success"):
+            raise CaptureError("process monitor JSON does not confirm success")
+        result["capture_complete"] = True
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        result["error"] = str(error)
+    atomic_json(status, result)
+    if not result["capture_complete"]: raise CaptureError(result["error"])
+    return result
