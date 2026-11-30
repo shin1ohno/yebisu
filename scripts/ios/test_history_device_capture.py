@@ -983,3 +983,9 @@ class TraceNotificationTests(unittest.TestCase):
                 self.assertEqual(observed["phase"], "incomplete")
                 self.assertEqual(observed["failure"], error or "xctrace start notification is uncalibrated")
                 self.assertIn("do not connect", observed["owner_action"])
+
+    def test_preconnect_probe_refuses_a_claimed_app_hello(self):
+        spec = importlib.util.spec_from_file_location("history_device_probe_cli", Path(__file__).with_name("history-device.py"))
+        cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
+        with self.assertRaisesRegex(ValueError, "pre-connect sample cannot claim an app hello"):
+            cli.allocated_core_status("/unused", "before-attach", {}, "a" * 32)

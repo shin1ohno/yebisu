@@ -185,6 +185,7 @@ def recorder_module():
 
 def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture=None, runner=None):
     """Probe only the allocated namespace and invalidate any boot replacement."""
+    if phase == "before-attach" and hello_core_id is not None: raise ValueError("pre-connect sample cannot claim an app hello")
     import subprocess
     import time
     capture = capture or capture_module()

@@ -169,7 +169,7 @@ class CoordinatorTests(unittest.TestCase):
             document["core"]["id"] = "c"*32
             document["pid"] = 99999997
             with self.assertRaisesRegex(ValueError, "boot identity changed"):
-                history_device.allocated_core_status(run, "before-attach", allocation, "a"*32, runner=runner)
+                history_device.allocated_core_status(run, "before-attach", allocation, None, runner=runner)
             raw = json.loads((run / "core-status-before-attach.json").read_text())
             self.assertEqual(raw["stop"]["exit_code"], 0)
             self.assertTrue(raw["stop"]["pid_absent"] and raw["stop"]["socket_file_absent"]
