@@ -1,8 +1,58 @@
-use super::{Event, STUCK_AFTER, Watch};
+use super::{Event, STUCK_AFTER, Transitions, Watch};
 use std::time::{Duration, Instant};
 
 fn after(start: Instant, seconds: u64) -> Instant {
     start + Duration::from_secs(seconds)
+}
+
+#[test]
+fn transition_samples_report_each_layer_key_start_and_end() {
+    let mut watch = Transitions::default();
+    let first = serde_json::json!({"layer_id":"one", "view":"Keyboard", "view_id":"view1", "keys":["fade", "move"]});
+    let second = serde_json::json!({"layer_id":"two", "view":"Keyboard", "view_id":"view2", "keys":["fade"]});
+    let started = watch.observe(&[first.clone(), second.clone()]);
+    assert_eq!(started.len(), 3);
+    assert!(
+        started
+            .iter()
+            .all(|event| event["kind"] == "animation-sample-start")
+    );
+    assert!(watch.observe(&[first.clone(), second]).is_empty());
+    let ended = watch.observe(&[first]);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0]["kind"], "animation-sample-end");
+    assert_eq!(ended[0]["animation"]["view_id"], "view2");
+    assert_eq!(watch.observe(&[]).len(), 2);
+}
+
+#[test]
+fn transition_samples_report_cap_once() {
+    let mut watch = Transitions::default();
+    let keys: Vec<_> = (0..300).map(|i| format!("key{i}")).collect();
+    let layer = serde_json::json!({"layer_id":"one", "keys":keys});
+    let events = watch.observe(&[layer]);
+    assert_eq!(events.len(), 257);
+    assert_eq!(events[256]["kind"], "animation-samples-capped");
+    assert!(watch.observe(&[]).is_empty());
+}
+
+#[test]
+fn replacement_under_the_same_key_is_a_new_sampled_animation() {
+    let mut watch = Transitions::default();
+    let layer = |id| serde_json::json!({"layer_id":"one", "keys":["fade"], "animations":[{"key":"fade", "animation_id":id}]});
+    assert_eq!(watch.observe(&[layer("old")]).len(), 1);
+    let events = watch.observe(&[layer("new")]);
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "animation-sample-start")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "animation-sample-end")
+    );
 }
 
 #[test]

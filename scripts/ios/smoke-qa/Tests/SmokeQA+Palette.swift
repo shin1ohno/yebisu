@@ -38,6 +38,9 @@ extension SmokeQA {
         app.terminate()
         app.launchEnvironment["YEBISU_PALETTE_QA"] = host
         app.launchEnvironment[core ? "YEBISU_CORE_QA" : "YEBISU_TERMINAL_QA"] = "1"
+        if ProcessInfo.processInfo.environment["PALETTE_ANIMATION_QA"] == "1" {
+            app.launchEnvironment["YEBISU_PALETTE_ANIMATION_QA"] = "1"
+        }
         app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
         app.launchEnvironment["YEBISU_INPUT_QA"] = "1"
         app.launchEnvironment["YEBISU_QA_AX"] = "1"

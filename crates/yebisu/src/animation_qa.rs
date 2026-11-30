@@ -9,6 +9,8 @@
 //! window, owning view and animations. When that stretch ends it writes
 //! `animations-ended` with how long it lasted, so a record without one means the
 //! animation never stopped on its own while the process ran.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 /// XCTest's own idle waits take 3 s to 11 s in a healthy run; past this the app is stuck.
@@ -69,15 +71,74 @@ impl Watch {
     }
 }
 
+/// Consecutive sampled identities, bounded so a diagnostic cannot flood the sink.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[derive(Default)]
+struct Transitions {
+    active: BTreeMap<String, serde_json::Value>,
+    records: usize,
+    capped: bool,
+}
+
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+impl Transitions {
+    fn observe(&mut self, layers: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        let mut next = BTreeMap::new();
+        for layer in layers {
+            let Some(id) = layer["layer_id"].as_str() else {
+                continue;
+            };
+            let Some(keys) = layer["keys"].as_array() else {
+                continue;
+            };
+            for key in keys {
+                let Some(key) = key.as_str() else { continue };
+                let animation = layer["animations"]
+                    .as_array()
+                    .and_then(|items| items.iter().find(|item| item["key"] == key));
+                let animation_id = animation.and_then(|item| item["animation_id"].as_str());
+                next.insert(format!("{id}:{key}:{animation_id:?}"), serde_json::json!({
+                    "layer_id": id, "view_id": layer["view_id"], "view": layer["view"],
+                    "window": layer["window"], "class": layer["class"], "key": key, "details": animation,
+                }));
+            }
+        }
+        let mut events = Vec::new();
+        for (id, value) in &next {
+            if !self.active.contains_key(id) {
+                events
+                    .push(serde_json::json!({"kind":"animation-sample-start", "animation":value}));
+            }
+        }
+        for (id, value) in &self.active {
+            if !next.contains_key(id) {
+                events.push(serde_json::json!({"kind":"animation-sample-end", "animation":value}));
+            }
+        }
+        self.active = next;
+        let remaining = 256usize.saturating_sub(self.records);
+        if events.len() > remaining {
+            events.truncate(remaining);
+            if !self.capped {
+                events.push(serde_json::json!({"kind":"animation-samples-capped"}));
+                self.capped = true;
+            }
+        }
+        self.records += events.len().min(remaining);
+        events
+    }
+}
+
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native {
-    use super::{Event, STUCK_AFTER, Watch};
+    use super::{Event, STUCK_AFTER, Transitions, Watch};
     use crate::observation::Observation;
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
     use objc2_foundation::{NSArray, NSString};
     use std::{sync::Mutex, time::Instant};
 
     static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
+    static TRANSITIONS: Mutex<Option<(Instant, Transitions, u64)>> = Mutex::new(None);
     const MAX_DEPTH: usize = 24;
     const MAX_LAYERS: usize = 32;
 
@@ -86,7 +147,7 @@ mod native {
         if std::env::var_os("YEBISU_CORE_QA").is_none() {
             return;
         }
-        let layers = running_animations();
+        let layers = running_animations(false);
         let Ok(mut watch) = WATCH.lock() else {
             return;
         };
@@ -101,6 +162,35 @@ mod native {
                 "kind": "animations-ended",
                 "seconds": lasted.as_secs_f64(),
             })),
+        }
+    }
+
+    /// The opt-in palette probe samples at most ten times a second.
+    pub(crate) fn sample_transitions(observation: &Observation) {
+        if std::env::var_os("YEBISU_PALETTE_ANIMATION_QA").is_none() {
+            return;
+        }
+        let Ok(mut state) = TRANSITIONS.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        let (last, watch, samples) = state.get_or_insert_with(|| {
+            (
+                now - std::time::Duration::from_millis(100),
+                Transitions::default(),
+                0,
+            )
+        });
+        if now.duration_since(*last) < std::time::Duration::from_millis(100) {
+            return;
+        }
+        *last = now;
+        *samples += 1;
+        if *samples == 1 || *samples % 100 == 0 {
+            observation.record_without_waiting(serde_json::json!({"kind":"animation-sampler-heartbeat", "samples":*samples, "interval_ms":100}));
+        }
+        for event in watch.observe(&running_animations(true)) {
+            observation.record_without_waiting(event);
         }
     }
 
@@ -124,12 +214,13 @@ mod native {
         unsafe_code,
         reason = "Simulator QA reads public CALayer properties on the main thread"
     )]
-    fn running_animations() -> Vec<serde_json::Value> {
+    fn running_animations(include_ids: bool) -> Vec<serde_json::Value> {
         // SAFETY: public CALayer methods with their declared signatures, called on the main thread.
         unsafe fn walk(
             window: &str,
             layer: &AnyObject,
             depth: usize,
+            include_ids: bool,
             found: &mut Vec<serde_json::Value>,
         ) {
             unsafe {
@@ -146,21 +237,30 @@ mod native {
                         };
                         let duration: f64 = msg_send![animation, duration];
                         let repeat: f32 = msg_send![animation, repeatCount];
-                        animations.push(serde_json::json!({
+                        let mut record = serde_json::json!({
                             "key": key.to_string(),
                             "class": animation.class().name().to_string_lossy(),
                             "duration": duration,
                             "repeat_count": if repeat.is_finite() { serde_json::json!(repeat) } else { serde_json::json!("inf") },
-                        }));
+                        });
+                        if include_ids {
+                            record["animation_id"] = format!("{animation:p}").into();
+                        }
+                        animations.push(record);
                     }
                     let delegate: *mut AnyObject = msg_send![layer, delegate];
-                    found.push(serde_json::json!({
+                    let mut record = serde_json::json!({
                         "window": window,
                         "view": class_name(delegate),
                         "class": layer.class().name().to_string_lossy(),
                         "keys": keys.iter().map(|key| key.to_string()).collect::<Vec<_>>(),
                         "animations": animations,
-                    }));
+                    });
+                    if include_ids {
+                        record["layer_id"] = format!("{layer:p}").into();
+                        record["view_id"] = format!("{delegate:p}").into();
+                    }
+                    found.push(record);
                 }
                 if depth >= MAX_DEPTH {
                     return;
@@ -168,7 +268,7 @@ mod native {
                 let children: Option<Retained<NSArray<AnyObject>>> = msg_send![layer, sublayers];
                 if let Some(children) = children {
                     for child in children.iter() {
-                        walk(window, &child, depth + 1, found);
+                        walk(window, &child, depth + 1, include_ids, found);
                     }
                 }
             }
@@ -181,7 +281,7 @@ mod native {
             for window in windows.iter() {
                 let name = window.class().name().to_string_lossy().into_owned();
                 let layer: Retained<AnyObject> = msg_send![&*window, layer];
-                walk(&name, &layer, 0, &mut found);
+                walk(&name, &layer, 0, include_ids, &mut found);
             }
         }
         found
@@ -189,7 +289,7 @@ mod native {
 }
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
-pub(crate) use native::sample;
+pub(crate) use native::{sample, sample_transitions};
 
 #[cfg(test)]
 mod tests;
