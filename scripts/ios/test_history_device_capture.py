@@ -76,6 +76,42 @@ class CalibrationTests(unittest.TestCase):
             self.assertFalse(json.loads((Path(root) / "calibration-status.json").read_text())["capture_complete"])
 
 
+class LaunchTests(unittest.TestCase):
+    def test_launch_uses_installed_identifier_and_never_terminates_or_attaches_console(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            # Synthetic CoreDevice-shaped payload; the physical launch sample is pending.
+            (run / "install.json").write_text(json.dumps({"result": {"launchServicesIdentifier": "installed-id"}}))
+            (run / "install-status.json").write_text(json.dumps({"complete": True}))
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"result": {"process": {"processIdentifier": 42}}}))
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            result = capture.launch_app(run, "physical-id", {"run_id": "run-1"}, runner=runner)
+            self.assertEqual(result["pid"], 42)
+            self.assertFalse(result["pid_verified"])
+            self.assertEqual(len(calls), 1)
+            self.assertNotIn("--terminate-existing", calls[0])
+            self.assertNotIn("--console", calls[0])
+            self.assertEqual(calls[0][calls[0].index("--launch-persistent-identifier") + 1], "installed-id")
+            environment = json.loads(calls[0][calls[0].index("--environment-variables") + 1])
+            self.assertEqual(json.loads(environment["YEBISU_HISTORY_QA"])["run_id"], "run-1")
+
+    def test_missing_install_identity_stops_before_launch(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "install.json").write_text(json.dumps({"result": {}}))
+            (run / "install-status.json").write_text(json.dumps({"complete": True}))
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+            with self.assertRaisesRegex(capture.CaptureError, "launch identifier"):
+                capture.launch_app(run, "physical-id", {}, runner=runner)
+            self.assertFalse(calls)
+            self.assertFalse(json.loads((run / "launch-status.json").read_text())["complete"])
+
+
 class InstallTests(unittest.TestCase):
     def run_case(self, response, exit_code):
         with tempfile.TemporaryDirectory() as root:

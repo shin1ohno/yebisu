@@ -225,3 +225,47 @@ def calibration_trace(run_dir, hardware_udid, pid, runner=subprocess.run):
     if not outcome["capture_complete"]:
         raise CaptureError(outcome["error"])
     return outcome
+
+
+def launch_app(run_dir, device, manifest, runner=subprocess.run):
+    """Launch the installed app once; PID remains unverified until process inventory."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    receipt = run_dir / "launch.json"
+    status = run_dir / "launch-status.json"
+    if receipt.exists() or status.exists():
+        raise CaptureError("refuse to reuse a launch receipt")
+    outcome = {"exit_code": None, "complete": False, "pid_verified": False, "error": None}
+    try:
+        with (run_dir / "install.json").open(encoding="utf-8") as stream:
+            installed = json.load(stream)
+        with (run_dir / "install-status.json").open(encoding="utf-8") as stream:
+            install_status = json.load(stream)
+        if install_status.get("complete") is not True:
+            raise CaptureError("install has no successful receipt")
+        reader = device_reader()
+        identifiers = list(reader.find_values(installed.get("result", {}), "launchServicesIdentifier"))
+        if len(identifiers) != 1 or not isinstance(identifiers[0], str) or not identifiers[0]:
+            raise CaptureError("installed app launch identifier is missing or ambiguous")
+        environment = json.dumps({"YEBISU_HISTORY_QA": json.dumps(manifest, separators=(",", ":"))},
+                                 separators=(",", ":"))
+        argv = ["xcrun", "devicectl", "device", "process", "launch", "--device", device,
+                "--environment-variables", environment, "--launch-persistent-identifier", identifiers[0],
+                "--json-output", str(receipt), "com.shin1ohno.yebisu"]
+        result = runner(argv, capture_output=True, text=True, timeout=120, check=False)
+        outcome.update(argv=argv, exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0 or not receipt.is_file():
+            raise CaptureError(f"device launch failed or receipt is missing (exit {result.returncode})")
+        with receipt.open(encoding="utf-8") as stream:
+            document = json.load(stream)
+        if document.get("error") is not None:
+            raise CaptureError("device launch JSON contains an error")
+        pids = list(reader.find_values(document.get("result", {}), "processIdentifier"))
+        if len(pids) != 1 or not isinstance(pids[0], int) or isinstance(pids[0], bool) or pids[0] <= 0:
+            raise CaptureError("launch PID is missing or ambiguous")
+        outcome.update(complete=True, pid=pids[0])
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
