@@ -116,3 +116,67 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         assert!(Manifest::parse(&valid.to_string()).is_ok());
     }
 }
+
+#[test]
+fn reconnect_permit_requires_same_fixture_and_explicit_one_time_arm() -> crate::Result<()> {
+    use super::{RECONNECT_LIMIT, ReconnectIdentity, ReconnectPermit};
+    use std::time::Instant;
+    let identity = ReconnectIdentity {
+        run_id: "run-1".into(),
+        host: "host".into(),
+        core_id: "core-1".into(),
+        terminals: vec!["t1".into(), "parking".into()],
+    };
+    let now = Instant::now();
+    let mut never_armed = ReconnectPermit::default();
+    never_armed.ready(identity.clone())?;
+    assert!(never_armed.claim(&identity, now).is_err());
+    let mut permit = ReconnectPermit::default();
+    assert!(permit.arm(now).is_err());
+    permit.ready(identity.clone())?;
+    permit.arm(now)?;
+    assert!(permit.arm(now).is_err());
+    permit.claim(&identity, now + RECONNECT_LIMIT)?;
+    assert!(permit.claim(&identity, now).is_err());
+    for bad in [
+        ReconnectIdentity {
+            run_id: "wrong".into(),
+            ..identity.clone()
+        },
+        ReconnectIdentity {
+            host: "wrong".into(),
+            ..identity.clone()
+        },
+        ReconnectIdentity {
+            core_id: "wrong".into(),
+            ..identity.clone()
+        },
+        ReconnectIdentity {
+            terminals: vec!["other".into()],
+            ..identity.clone()
+        },
+    ] {
+        let mut p = ReconnectPermit::default();
+        p.ready(identity.clone())?;
+        p.arm(now)?;
+        assert!(p.claim(&bad, now).is_err());
+        assert!(p.claim(&identity, now).is_err());
+    }
+    let mut expired = ReconnectPermit::default();
+    expired.ready(identity.clone())?;
+    expired.arm(now)?;
+    assert!(
+        expired
+            .claim(
+                &identity,
+                now + RECONNECT_LIMIT + std::time::Duration::from_nanos(1)
+            )
+            .is_err()
+    );
+    let mut background = ReconnectPermit::default();
+    background.ready(identity.clone())?;
+    background.arm(now)?;
+    background.invalidate();
+    assert!(background.claim(&identity, now).is_err());
+    Ok(())
+}

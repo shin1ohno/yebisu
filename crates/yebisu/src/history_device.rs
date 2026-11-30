@@ -244,6 +244,88 @@ impl Manifest {
     }
 }
 
+/// The owner has five minutes to reconnect the same post-gate fixture.
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+pub(crate) const RECONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct ReconnectIdentity {
+    pub(crate) run_id: String,
+    pub(crate) host: String,
+    pub(crate) core_id: String,
+    pub(crate) terminals: Vec<String>,
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[derive(Default)]
+#[allow(dead_code)]
+pub(crate) struct ReconnectPermit {
+    identity: Option<ReconnectIdentity>,
+    deadline: Option<std::time::Instant>,
+    claimed: bool,
+    invalid: bool,
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+impl ReconnectPermit {
+    pub(crate) fn ready(&mut self, identity: ReconnectIdentity) -> Result<()> {
+        let unique = identity
+            .terminals
+            .iter()
+            .collect::<std::collections::HashSet<_>>();
+        if self.identity.is_some()
+            || self.invalid
+            || identity.run_id.is_empty()
+            || identity.host.is_empty()
+            || identity.core_id.is_empty()
+            || identity.terminals.is_empty()
+            || identity.terminals.iter().any(String::is_empty)
+            || unique.len() != identity.terminals.len()
+        {
+            return Err(Error::HistoryObservation(
+                "invalid reconnect fixture identity",
+            ));
+        }
+        self.identity = Some(identity);
+        Ok(())
+    }
+
+    pub(crate) fn arm(&mut self, now: std::time::Instant) -> Result<()> {
+        if self.invalid || self.claimed || self.identity.is_none() || self.deadline.is_some() {
+            return Err(Error::HistoryObservation("reconnect is not available"));
+        }
+        self.deadline = Some(now + RECONNECT_LIMIT);
+        Ok(())
+    }
+
+    pub(crate) fn claim(
+        &mut self,
+        identity: &ReconnectIdentity,
+        now: std::time::Instant,
+    ) -> Result<()> {
+        if self.invalid
+            || self.claimed
+            || self.deadline.is_none_or(|deadline| now > deadline)
+            || self.identity.as_ref() != Some(identity)
+        {
+            self.invalid = true;
+            return Err(Error::HistoryObservation(
+                "reconnect identity or deadline mismatch",
+            ));
+        }
+        self.claimed = true;
+        Ok(())
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.invalid = true;
+    }
+}
+
 #[cfg(test)]
 #[path = "history_device_tests.rs"]
 mod tests;
