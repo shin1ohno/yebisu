@@ -41,6 +41,20 @@ fn oversized_replacement_is_refused_before_mutating_the_field(cx: &mut TestAppCo
 fn closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input(
     cx: &mut TestAppContext,
 ) {
+    const CHILD: &str = "YEBISU_FIELD_RETIRE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => panic!("test executable: {error}"),
+        };
+        let status = std::process::Command::new(executable)
+            .arg("--exact")
+            .arg("p15_settings_view::field::tests::closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input")
+            .env(CHILD, "1")
+            .status();
+        assert!(status.is_ok_and(|status| status.success()));
+        return;
+    }
     use crate::{app::Smoke, hosts::Store, mock_peer, settings_pages::Page};
     use gpui::{px, size};
     use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
