@@ -102,6 +102,10 @@ CASES = [
     ("M-F5-terminal-focus", "palette/controller.rs", "                    this.close_palette_for(window, cx, \"keyboard\");",
      "                    if this.terminal_focus.is_focused(window) { this.close_palette_for(window, cx, \"keyboard\"); }",
      "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F5-close-press", "palette/controller.rs",
+     "        self.actions.palette.retire();\n        self.terminal.input.fence();\n        self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\");",
+     "        self.actions.palette.retire();\n        if !self.actions.consumed.contains(\"escape\") { self.terminal.input.fence(); self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\"); }",
+     "actions::tests::palette_escape_press_repeats_and_release_send_nothing"),
     ("M-F9-small", "palette/controller.rs", "            || width < 192.\n            || height < 252.;",
      ";", "palette::tests::lifecycle::unusable_viewport_retires_session"),
     ("M-F2-fold", "palette/model.rs", "            if usize::from(*number) + members.len() == 10 {",
@@ -158,6 +162,14 @@ CASES = [
 ]
 
 EXTRA_EDITS = {
+    "M-F5-close-press": [
+        ("terminal_controls.rs",
+         "        if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {",
+         "        if event.is_held && event.keystroke.key != \"escape\" && self.actions.consumed.contains(&event.keystroke.key) {"),
+        ("terminal_controls.rs",
+         "        if self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())",
+         "        if event.keystroke.key != \"escape\" && self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())"),
+    ],
     "M-F12-settings-close": [
         ("settings_sheet.rs", "        self.actions.palette.retire();\n", ""),
         ("palette/controller.rs",
@@ -218,21 +230,25 @@ def main():
                                        cwd=ROOT, check=True, capture_output=True).stdout
             if path.read_bytes() != head_file:
                 raise SystemExit(f"{name}: source differs from HEAD before mutation")
-        extra = []
+        extra = {}
         for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
             extra_path = SRC / extra_filename
-            extra_original = extra_path.read_text()
-            if extra_original.count(extra_old) != 1:
+            if extra_path in extra:
+                extra_original, extra_modified = extra[extra_path]
+            else:
+                extra_original = extra_path.read_text()
+                extra_modified = extra_original
+            if extra_modified.count(extra_old) != 1:
                 raise SystemExit(f"{name}: extra source anchor must occur exactly once")
-            extra.append((extra_path, extra_original, extra_old, extra_new))
+            extra[extra_path] = (extra_original, extra_modified.replace(extra_old, extra_new))
         code, output = run(name + "-baseline", test)
         passed = "Ran 1 test" in output and "\nOK\n" in output if test.startswith("python:") else "1 passed; 0 failed" in output
         if code or not passed:
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
         try:
             path.write_text(original.replace(old, new))
-            for extra_path, extra_original, extra_old, extra_new in extra:
-                extra_path.write_text(extra_original.replace(extra_old, extra_new))
+            for extra_path, (_, extra_modified) in extra.items():
+                extra_path.write_text(extra_modified)
             code, output = run(name, test)
             python_test = test.startswith("python:")
             failed = ("FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
@@ -244,7 +260,7 @@ def main():
             results.append({"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion})
         finally:
             path.write_text(original)
-            for extra_path, extra_original, _, _ in extra:
+            for extra_path, (extra_original, _) in extra.items():
                 extra_path.write_text(extra_original)
             if name in {"M-F11-stale-ticket", "M-F9-inline"}:
                 restored = path.read_bytes()
