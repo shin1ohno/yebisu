@@ -125,3 +125,75 @@ fn missing_legacy_tab_is_derived_from_the_focused_workspace() {
         Some(UnavailableReason::MissingTab { number: 9, count })
     );
 }
+
+#[test]
+fn legacy_availability_follows_request_target_and_host_state() {
+    use super::availability::evaluate;
+    use crate::board::{Navigation, Target, snapshot};
+    use sheprd_client::{ClientEvent, VersionMismatch, protocol::ClientShellSnapshot};
+    use std::sync::Arc;
+
+    let Ok(fixture) = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+    else {
+        panic!("invalid recorded snapshot")
+    };
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    terminal.live.connected = true;
+    terminal
+        .live
+        .apply(ClientEvent::Snapshot(Arc::new(fixture)));
+    let Some(shown) = snapshot(&terminal.live) else {
+        panic!("snapshot missing")
+    };
+    let Some((method, _)) = sheprd_commands::request(Command::NextTab, shown) else {
+        panic!("pinned request builder refused single-tab cycle")
+    };
+    terminal.live.methods.push(method.as_str().to_owned());
+    assert!(
+        evaluate(&terminal, Command::NextTab, None).is_ok(),
+        "Herdr 1 cycles a single tab when the request is supported"
+    );
+    terminal.live.methods.clear();
+    assert_eq!(
+        evaluate(&terminal, Command::NextTab, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+    terminal.live.connected = false;
+    assert_eq!(
+        evaluate(&terminal, Command::NextTab, None),
+        Err(UnavailableReason::Disconnected)
+    );
+    assert!(evaluate(&terminal, Command::ToggleSidebar, None).is_ok());
+    terminal.live.connected = true;
+    terminal.reconnect.suspended = true;
+    assert_eq!(
+        evaluate(&terminal, Command::NextTab, None),
+        Err(UnavailableReason::Suspended)
+    );
+    terminal.reconnect.suspended = false;
+    terminal.navigating = Some(Navigation {
+        boot: "boot-v1".into(),
+        revision: 7,
+        target: Target::Command,
+        request: "pending".into(),
+    });
+    assert_eq!(
+        evaluate(&terminal, Command::NextTab, None),
+        Err(UnavailableReason::Pending)
+    );
+    terminal.navigating = None;
+    let _ = terminal
+        .live
+        .version_mismatch
+        .set(VersionMismatch::DaemonOutdated {
+            server_version: None,
+        });
+    assert_eq!(
+        evaluate(&terminal, Command::NextTab, None),
+        Err(UnavailableReason::Version)
+    );
+    assert!(evaluate(&terminal, Command::ToggleSidebar, None).is_ok());
+}
