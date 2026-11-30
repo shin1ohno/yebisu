@@ -176,7 +176,9 @@ def build_app(run_dir, source, team, runner=subprocess.run):
             raise CaptureError("signed bundle differs from build receipt")
         with plist.open("rb") as stream:
             info = plistlib.load(stream)
-        if (info.get("YebisuHistoryGitSHA") != signed.get("app_sha")
+        if (info.get("CFBundleIdentifier") != "com.shin1ohno.yebisu"
+                or info.get("YebisuHistoryBuildTarget") != "aarch64-apple-ios"
+                or info.get("YebisuHistoryGitSHA") != signed.get("app_sha")
                 or info.get("YebisuHistoryForkRevision") != signed.get("fork_revision")):
             raise CaptureError("signed bundle metadata differs from build receipt")
         outcome.update(complete=True, app=str(app), app_sha=signed["app_sha"],

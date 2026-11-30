@@ -165,7 +165,9 @@ class BuildTests(unittest.TestCase):
                 app.mkdir(parents=True)
                 executable, plist = app / "yebisu", app / "Info.plist"
                 executable.write_bytes(b"signed binary")
-                plist.write_bytes(plistlib.dumps({"YebisuHistoryGitSHA": "a" * 40,
+                plist.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.shin1ohno.yebisu",
+                                                  "YebisuHistoryBuildTarget": "aarch64-apple-ios",
+                                                  "YebisuHistoryGitSHA": "a" * 40,
                                                   "YebisuHistoryForkRevision": "b" * 40}))
                 receipt = {"app": str(app), "bundle_id": "com.shin1ohno.yebisu",
                            "app_sha": "a" * 40, "fork_revision": "b" * 40,
