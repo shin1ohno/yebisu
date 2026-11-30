@@ -66,3 +66,25 @@ class SourceTests(unittest.TestCase):
         message["target"]["src_path"] = str(self.root / "foreign.rs")
         with self.assertRaisesRegex(ValueError, "foreign source"):
             identity.select_artifact([json.dumps(message)], self.root, executable)
+
+
+class RuntimeBindingTests(unittest.TestCase):
+    def test_each_identity_mismatch_is_rejected(self):
+        binding = {"app_sha": "a" * 40, "fork_revision": "b" * 40,
+                   "bundle_id": "com.shin1ohno.yebisu", "executable_sha256": "c" * 64,
+                   "macho_uuid": "uuid"}
+        installed = dict(binding)
+        runtime = {**binding, "target": "aarch64-apple-ios"}
+        identity.verify_runtime(binding, installed, runtime)
+        for field in ("app_sha", "fork_revision", "bundle_id"):
+            with self.subTest(field=field):
+                bad = {**runtime, field: "wrong"}
+                with self.assertRaisesRegex(ValueError, field):
+                    identity.verify_runtime(binding, installed, bad)
+        for field in ("executable_sha256", "macho_uuid"):
+            with self.subTest(field=field):
+                bad = {**installed, field: "wrong"}
+                with self.assertRaisesRegex(ValueError, field):
+                    identity.verify_runtime(binding, bad, runtime)
+        with self.assertRaisesRegex(ValueError, "physical device"):
+            identity.verify_runtime(binding, installed, {**runtime, "target": "aarch64-apple-ios-sim"})

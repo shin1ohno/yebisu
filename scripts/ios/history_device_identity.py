@@ -78,3 +78,21 @@ def select_artifact(lines, source, selected):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return {"artifact": item, "executable": str(executable), "sha256": digest.hexdigest()}
+
+
+def verify_runtime(binding, installed, runtime):
+    """Join runtime claims to the selected build and installation receipts."""
+    for field in ("app_sha", "fork_revision", "bundle_id"):
+        value = binding.get(field)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"build receipt missing {field}")
+        if installed.get(field) != value or runtime.get(field) != value:
+            raise ValueError(f"installed/runtime {field} mismatch")
+    for field in ("executable_sha256", "macho_uuid"):
+        value = binding.get(field)
+        if not isinstance(value, str) or not value or installed.get(field) != value:
+            raise ValueError(f"installed {field} mismatch")
+    if runtime.get("target") != "aarch64-apple-ios":
+        raise ValueError("runtime is not a physical device build")
+    if binding["bundle_id"] != "com.shin1ohno.yebisu":
+        raise ValueError("unexpected application bundle identifier")
