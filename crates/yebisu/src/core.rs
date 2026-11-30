@@ -34,13 +34,11 @@ pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
+#[cfg(test)]
+mod history_tests;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_transport;
-#[cfg(target_os = "ios")]
-mod ssh_stream;
-#[cfg(test)]
-mod history_tests;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]
@@ -66,6 +64,8 @@ mod saved_space_tests;
 mod screen;
 #[cfg(all(test, unix))]
 mod space_fleet;
+#[cfg(target_os = "ios")]
+mod ssh_stream;
 pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
