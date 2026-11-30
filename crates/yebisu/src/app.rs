@@ -428,7 +428,10 @@ pub(crate) fn run() {
         match raw.to_str().map(crate::history_device::Manifest::parse) {
             Some(Ok(_)) => {
                 let _sizes = crate::history_device::layout_sizes();
-                eprintln!("history QA collector is not ready");
+                match crate::history_device::runtime_identity() {
+                    Ok(_) => eprintln!("history QA collector is not ready"),
+                    Err(error) => eprintln!("{error}"),
+                }
             }
             Some(Err(error)) => eprintln!("{error}"),
             None => eprintln!("invalid history QA configuration encoding"),

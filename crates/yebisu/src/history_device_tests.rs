@@ -18,6 +18,29 @@ fn layout_uses_the_real_emulator_types() {
 }
 
 #[test]
+fn dedicated_writer_persists_the_received_record() -> Result<(), Box<dyn std::error::Error>> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let directory = std::env::temp_dir().join(format!(
+        "history-{}-{}",
+        std::process::id(),
+        stamp.as_nanos()
+    ));
+    std::fs::create_dir(&directory)?;
+    let path = directory.join("history-run.jsonl");
+    let observation = crate::observation::Observation::history_at(path.clone());
+    assert!(observation.try_record(json!({"kind": "run-start", "sequence": 1})));
+    assert!(observation.flush(std::time::Duration::from_secs(3)).is_ok());
+    let contents = std::fs::read_to_string(&path)?;
+    let record: serde_json::Value = serde_json::from_str(contents.trim())?;
+    assert_eq!(record["kind"], "run-start");
+    assert_eq!(record["sequence"], 1);
+    drop(observation);
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(directory)?;
+    Ok(())
+}
+
+#[test]
 fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
     let good = manifest();
     let parsed = Manifest::parse(&good.to_string());

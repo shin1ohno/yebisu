@@ -24,6 +24,40 @@ pub(crate) fn layout_sizes() -> LayoutSizes {
     }
 }
 
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+pub(crate) fn runtime_identity() -> Result<Value> {
+    use objc2_foundation::{NSBundle, NSString};
+    let bundle = NSBundle::mainBundle();
+    let field = |key: &str| -> Result<String> {
+        let value = bundle
+            .objectForInfoDictionaryKey(&NSString::from_str(key))
+            .ok_or(Error::HistoryConfig("missing signed bundle identity"))?;
+        value
+            .downcast_ref::<NSString>()
+            .map(ToString::to_string)
+            .ok_or(Error::HistoryConfig("invalid signed bundle identity"))
+    };
+    let bundle_id = bundle
+        .bundleIdentifier()
+        .map(|value| value.to_string())
+        .ok_or(Error::HistoryConfig("missing bundle identifier"))?;
+    let app_sha = field("YebisuHistoryGitSHA")?;
+    let fork_revision = field("YebisuHistoryForkRevision")?;
+    let target = field("YebisuHistoryBuildTarget")?;
+    if bundle_id != "com.shin1ohno.yebisu"
+        || target != "aarch64-apple-ios"
+        || [&app_sha, &fork_revision]
+            .iter()
+            .any(|sha| sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(Error::HistoryConfig("signed bundle identity mismatch"));
+    }
+    Ok(serde_json::json!({
+        "bundle_id": bundle_id, "app_sha": app_sha,
+        "fork_revision": fork_revision, "target": target
+    }))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Manifest {
     pub(crate) run_id: String,

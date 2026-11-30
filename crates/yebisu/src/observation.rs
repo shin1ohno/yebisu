@@ -57,6 +57,41 @@ pub(crate) struct Progress {
 static NEXT_OBSERVATION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl Observation {
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    #[allow(dead_code)]
+    pub(crate) fn history(run_id: &str) -> crate::Result<Self> {
+        let home = std::env::var_os("HOME").ok_or(crate::Error::LogHome)?;
+        let path = std::path::PathBuf::from(home)
+            .join("Documents")
+            .join(format!("history-{run_id}.jsonl"));
+        Ok(Self::history_at(path))
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(crate) fn history_at(path: std::path::PathBuf) -> Self {
+        let (sender, receiver) = sync_channel::<Value>(QUEUE);
+        let progress = Arc::new(Progress::default());
+        let writer_progress = progress.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> std::io::Result<()> {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                write_records_limited(&mut file, receiver, WRITE_LIMIT, Some(&writer_progress))
+            })();
+            if let Err(error) = result {
+                eprintln!("history observation writer: {error}");
+            }
+        });
+        let mut observation = Self::with_sender(Some(sender), 0, Duration::ZERO);
+        observation.progress = Some(progress);
+        observation
+    }
+
     fn with_sender(sender: Option<SyncSender<Value>>, window: usize, full_wait: Duration) -> Self {
         let report = sender
             .is_some()
