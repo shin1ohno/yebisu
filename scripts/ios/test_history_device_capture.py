@@ -46,12 +46,12 @@ class HostFixtureCommandTests(unittest.TestCase):
                     Path(receipt).write_text(json.dumps({"argv":argv, "stdout":json.dumps(value)}))
                     return json.dumps(value)
             bundle = cli_module.bundle_module()
-            with mock.patch.object(cli_module, "validate_allocation", return_value=allocation), \
-                 mock.patch.object(cli_module, "app_manifest", return_value=manifest), \
-                 mock.patch.object(cli_module, "matrix_cases", return_value=[]), \
+            with mock.patch.object(cli_module._runtime, "validate_allocation", return_value=allocation), \
+                 mock.patch.object(cli_module._runtime, "app_manifest", return_value=manifest), \
+                 mock.patch.object(cli_module._runtime, "matrix_cases", return_value=[]), \
                  mock.patch.object(bundle, "validate_host_namespace", return_value=namespace), \
-                 mock.patch.object(cli_module, "bundle_module", return_value=bundle), \
-                 mock.patch.object(cli_module, "allocated_core_status", return_value={"identity":{"core_id":"a" * 32}}) as probe:
+                 mock.patch.object(cli_module._runtime, "bundle_module", return_value=bundle), \
+                 mock.patch.object(cli_module._runtime, "allocated_core_status", return_value={"identity":{"core_id":"a" * 32}}) as probe:
                 result = cli_module.cleanup_fixtures(run, allocation, manifest, capture=FakeCapture)
             self.assertTrue(result["complete"])
             self.assertGreaterEqual(probe.call_count, 4)

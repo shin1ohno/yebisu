@@ -632,7 +632,7 @@ class CoordinatorTests(unittest.TestCase):
                               "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"], "device_status_prefix":["hc", "get", "--json"], "device_remove_prefix":["hc", "rm", "--json"]}
                 fake = FakeCapture(bad)
                 history_device.prepare_coordinator(run, allocation, fake)
-                with mock.patch.object(history_device, "allocated_core_status", return_value={"identity":{"core_id":"core-1", "pid":7}}):
+                with mock.patch.object(history_device._runtime, "allocated_core_status", return_value={"identity":{"core_id":"core-1", "pid":7}}):
                     if bad is None:
                         result = history_device.bootstrap_preflight(run, allocation, fake)
                         self.assertTrue(result["complete"])
