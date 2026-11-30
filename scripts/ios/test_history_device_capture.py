@@ -53,7 +53,7 @@ class CoreIdentityTests(unittest.TestCase):
         later = capture.core_identity({**self.sample, "uptime_ms": 310000}, 1_700_000_010_000, "sanitized-core")
         capture.check_core_continuity(first, later, 10000)
         for changed in ({**later, "pid": 2}, {**later, "holder_instance": "other"},
-                        {**later, "uptime_ms": 9999}):
+                        {**later, "uptime_ms": 9999}, {**later, "uptime_ms": 200000}):
             with self.assertRaisesRegex(capture.CaptureError, "restarted"):
                 capture.check_core_continuity(first, changed, 10000)
         with self.assertRaisesRegex(capture.CaptureError, "identity"):

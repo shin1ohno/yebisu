@@ -109,7 +109,8 @@ def core_identity(document, wall_ms, hello_core_id):
 def check_core_continuity(first, later, elapsed_ms):
     if (later["core_id"] != first["core_id"] or later["pid"] != first["pid"]
             or later["holder_instance"] != first["holder_instance"]
-            or type(elapsed_ms) is not int or elapsed_ms < 0 or later["uptime_ms"] < elapsed_ms):
+            or type(elapsed_ms) is not int or elapsed_ms < 0 or later["uptime_ms"] < elapsed_ms
+            or later["uptime_ms"] < first["uptime_ms"]):
         raise CaptureError("core restarted or boot identity changed")
 
 
