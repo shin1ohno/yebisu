@@ -333,7 +333,7 @@ def cleanup_owned_fixtures(manifest, core_probe, cli, sleep):
                     break
                 sleep(0.25)
             else:
-                raise ValueError("owned fixture did not finish within five seconds")
+                raise ValueError("owned fixture did not finish within 20 bounded probes")
         core_probe()
         cli(["rm", "--json", name])
         cleaned.append(name)

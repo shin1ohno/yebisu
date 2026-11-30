@@ -834,7 +834,7 @@ class CoordinatorTests(unittest.TestCase):
         name = "history-run-1-0"
         argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", "/owned/fixture-run-1-0.json",
                 "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
-        for case in ("success", "replacement", "label", "argv"):
+        for case in ("success", "replacement", "label", "argv", "stuck"):
             with self.subTest(case=case):
                 calls, live, removed = [], [True], [False]
                 def core_probe(): return None
@@ -848,7 +848,8 @@ class CoordinatorTests(unittest.TestCase):
                                 "labels":{"yebisu.history.run":"other" if case == "label" else "run-1", "yebisu.history.role":"target"}}
                     if args[0] == "kill":
                         if case == "replacement": raise ValueError("name not found in replacement core")
-                        live[0] = False; return {"state":"finished"}
+                        if case != "stuck": live[0] = False
+                        return {"state":"finished"}
                     if args[0] == "rm": removed[0] = True; return {"removed":name}
                     raise AssertionError(args)
                 if case == "success":
@@ -858,7 +859,7 @@ class CoordinatorTests(unittest.TestCase):
                 for args in calls:
                     if args[0] in ("kill", "rm"): self.assertEqual(args[-1], name)
                 if case in ("label", "argv"): self.assertFalse(any(args[0] == "kill" for args in calls))
-                if case == "replacement": self.assertFalse(any(args[0] == "rm" for args in calls))
+                if case in ("replacement", "stuck"): self.assertFalse(any(args[0] == "rm" for args in calls))
 
     def test_cleanup_plan_accepts_only_owned_labelled_spawn_commands(self):
         coordinator = history_device.coordinator_module()
