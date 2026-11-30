@@ -29,10 +29,12 @@ def xctrace_online(output, udid):
         raise CaptureError("selected physical device is not uniquely online in xctrace")
 
 
-def check_device_readiness(device, xctrace_output):
+def check_listed_readiness(device, xctrace_output):
+    """Reject observed blockers; process and copy probes still have to pass."""
     if device.get("ddi_available") is not True:
         raise CaptureError("developer disk image services are unavailable; connect and unlock the device")
-    if device.get("connection_state") != "connected" or device.get("tunnel") != "connected":
+    states = (device.get("connection_state"), device.get("tunnel"))
+    if any(not state or state in ("disconnected", "unavailable") for state in states):
         raise CaptureError("device connection or tunnel is not connected; connect and unlock the device")
     xctrace_online(xctrace_output, device["udid"])
 
