@@ -83,6 +83,12 @@ def fixture():
                        menuClosed=True))
         choose(case, clock)
         clock += 2
+        if case == "palette":
+            ui.append(dict(kind="palette-paint", case="palette", time=clock-.5, palette=dict(
+                open=True, session=1, painted_session=1, painted_frame=3, field_focused=True,
+                panel_bounds=[10., 10., 500., 500.], field_bounds=[20., 40., 480., 44.],
+                selected_bounds=[20., 100., 480., 44.])))
+            state["palette"] = False
         if case in remotes.values():
             setup("release")
             records.append(dict(kind="p12-release", released=True, time=clock-1.5))
@@ -818,6 +824,29 @@ class P12RetryTests(unittest.TestCase):
         records, messages, ui, shots = fixture()
         self.assertEqual([r["step"] for r in ui if r.get("kind") == "fixture-control"], p12.STEPS)
 
+
+
+class PalettePaintTests(unittest.TestCase):
+    def test_paint_receipt_positive_and_negative_controls(self):
+        records, messages, ui, shots = fixture()
+        p12.validate(records, messages, ui, shots)
+        original = next(entry for entry in ui if entry.get("kind") == "palette-paint")
+        for field, value, expected in [
+            ("painted_session", None, "stale session"),
+            ("painted_session", 99, "stale session"),
+            ("panel_bounds", [0, 0, 0, 0], "panel_bounds"),
+            ("field_bounds", None, "field_bounds"),
+            ("selected_bounds", [0, 0, 0, 0], "selected_bounds"),
+        ]:
+            mutated = copy.deepcopy(ui)
+            receipt = next(entry for entry in mutated if entry.get("kind") == "palette-paint")
+            receipt["palette"][field] = value
+            with self.assertRaisesRegex(ValueError, expected):
+                p12.validate(records, messages, mutated, shots)
+        with self.assertRaisesRegex(ValueError, "missing or duplicated"):
+            p12.validate(records, messages, [entry for entry in ui if entry is not original], shots)
+        with self.assertRaisesRegex(ValueError, "missing or duplicated"):
+            p12.validate(records, messages, ui + [copy.deepcopy(original)], shots)
 
 if __name__ == "__main__":
     unittest.main()

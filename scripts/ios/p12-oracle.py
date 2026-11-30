@@ -1,4 +1,5 @@
 """Joint installed-GUI, consumer and private-peer oracle. No model-only UI pass."""
+import math
 import re
 
 CASES = ["remote", "sidebar", "rearm", "palette", "host", "pane", "boot", "focus", "capability"]
@@ -83,10 +84,35 @@ def after_launch_retry(messages, ui):
     return messages[starts[0]:]
 
 
+def validate_palette_paint(ui, picks):
+    """The native palette case must produce a current painted field, not just an open flag."""
+    receipts = [entry for entry in ui if entry.get("kind") == "palette-paint" and entry.get("case") == "palette"]
+    require(len(receipts) == 1, "palette paint receipt missing or duplicated")
+    receipt = receipts[0]
+    palette = receipt.get("palette")
+    require(isinstance(palette, dict), "palette paint is not an object")
+    require(palette.get("open") is True and palette.get("field_focused") is True,
+            "palette was not open with its field focused")
+    session = palette.get("session")
+    require(type(session) is int and session > 0 and palette.get("painted_session") == session,
+            "palette paint belongs to a stale session")
+    require(type(palette.get("painted_frame")) is int and palette["painted_frame"] > 0,
+            "palette frame missing")
+    for key in ("panel_bounds", "field_bounds", "selected_bounds"):
+        rect = palette.get(key)
+        require(isinstance(rect, list) and len(rect) == 4 and all(type(n) in (int, float) and math.isfinite(n) for n in rect)
+                and rect[2] > 0 and rect[3] > 0, f"invalid palette {key}")
+    pick = next(entry for entry in picks if entry.get("case") == "palette")
+    release = next(entry for entry in ui if entry.get("kind") == "fixture-control" and entry.get("step") == "release"
+                   and entry["started"] > pick["ended"])
+    require(pick["ended"] <= receipt.get("time", 0) < release["started"], "palette paint outside held case")
+
+
 def validate(records, messages, ui, screenshots):
     messages = after_launch_retry(messages, ui)
     picks = [r for r in ui if r.get("kind") == "os-menu-pick"]
     require([r.get("case") for r in picks] == CASES, "actual OS menu cases missing/duplicated")
+    validate_palette_paint(ui, picks)
     validate_fixture_taps(records, ui)
     retries = validate_retries(ui)
     validate_menu_retries(records, ui)
