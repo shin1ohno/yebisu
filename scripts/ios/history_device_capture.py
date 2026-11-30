@@ -774,8 +774,10 @@ def collect_host_config(run_dir, host_exec_prefix, core_pid, runner=subprocess.r
     suffix = f"-{phase}" if phase else ""
     receipt = run_dir / f"host-config{suffix}-command.json"
     result_path = run_dir / f"host-config{suffix}.json"
-    if receipt.exists() or result_path.exists():
+    prefix_receipt = run_dir / f"host-config{suffix}-prefix.json"
+    if receipt.exists() or result_path.exists() or prefix_receipt.exists():
         raise CaptureError("refuse to reuse host config evidence")
+    verify_literal_prefix(host_exec_prefix, prefix_receipt, runner=runner)
     try:
         result = run_literal(host_exec_prefix, ["python3", "-I", "-B", "-c", HOST_CONFIG_PROBE, str(core_pid)],
                              receipt, runner=runner)
