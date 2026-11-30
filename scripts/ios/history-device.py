@@ -546,6 +546,82 @@ def prepare_matrix_case(primary_dir, previous_dir, case_dir, device, manifest):
     return status
 
 
+def coordinate_matrix_case(run_dir, index, capture=None):
+    """Prepare and launch one ordered case after the prior owned PID exited."""
+    capture = capture or capture_module()
+    run = Path(run_dir).resolve(strict=True)
+    with (run / "manifest.json").open(encoding="utf-8") as stream:
+        primary = validate_allocation(json.load(stream), capture)
+    with (run / "bootstrap-status.json").open(encoding="utf-8") as stream:
+        bootstrap = json.load(stream)
+    if (type(index) is not int or not 1 <= index <= 5 or bootstrap.get("complete") is not True
+            or not isinstance(bootstrap.get("device"), dict) or not bootstrap["device"].get("identifier")):
+        raise ValueError("case index or initial device binding is invalid")
+    device = bootstrap["device"]["identifier"]
+    cases = matrix_cases(primary)
+    chosen = cases[index - 1]
+    previous = primary if index == 1 else cases[index - 2]["allocation"]
+    case = chosen["allocation"]
+    matrix_root = run / "matrix"
+    matrix_root.mkdir(mode=0o700, exist_ok=True)
+    matrix_metadata = matrix_root.lstat()
+    if matrix_root.is_symlink() or matrix_metadata.st_uid != os.getuid() or matrix_metadata.st_mode & 0o077:
+        raise ValueError("matrix coordinator directory must be owner-only")
+    case_run = matrix_root / chosen["manifest"]["case_id"]
+    case_run.mkdir(mode=0o700)
+    outcome = {"case_id":chosen["manifest"]["case_id"], "run_id":case["run_id"], "complete":False,
+               "physical_result":"pending", "error":None}
+    try:
+        evidence = case_run / "previous"
+        for name in ("launch-status.json", "planned-end.json"):
+            capture.pull_text(case_run, Path(previous["device_run_dir"]) / name, evidence / name,
+                              primary["device_machine"], primary["device_exec_prefix"])
+        launch = json.loads((evidence / "launch-status.json").read_text(encoding="utf-8"))
+        ended = json.loads((evidence / "planned-end.json").read_text(encoding="utf-8"))
+        if (type(launch.get("pid")) is not int or launch["pid"] <= 0 or launch.get("complete") is not True
+                or ended.get("pid") != launch["pid"] or ended.get("device") != device
+                or ended.get("reason") != "post-inspection case transition"
+                or ended.get("complete") is not True or ended.get("exit_observed") is not True):
+            raise ValueError("previous owned process exit is not verified")
+        checkout = Path(primary["device_run_dir"]).parents[2]
+        prefix = primary["device_exec_prefix"]
+        revision = capture.run_literal(prefix, ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                                       case_run / "device-revision.json").strip()
+        dirty = capture.run_literal(prefix, ["git", "-C", str(checkout), "status", "--porcelain"],
+                                    case_run / "device-status.json")
+        if revision != primary["expected_app_sha"] or dirty.strip():
+            raise ValueError("device checkout is dirty or differs from installed build")
+        committed = capture.run_literal(prefix, ["git", "-C", str(checkout), "show",
+                                                  f"{revision}:scripts/ios/history-fixture.py"],
+                                        case_run / "device-fixture-source.json")
+        mkdir = "import os,sys;os.mkdir(sys.argv[1],0o700)"
+        capture.run_literal(primary["host_exec_prefix"], ["python3", "-I", "-B", "-c", mkdir, case["host_run_dir"]],
+                            case_run / "host-directory.json")
+        digest = stage_host_fixture(case_run, case, capture)
+        if digest != hashlib.sha256(committed.encode("utf-8")).hexdigest():
+            raise ValueError("case fixture differs from installed source commit")
+        command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"), "device-case",
+                   "--primary-dir", primary["device_run_dir"], "--previous-dir", previous["device_run_dir"],
+                   "--run-dir", case["device_run_dir"], "--device", device,
+                   "--manifest-json", json.dumps(chosen["manifest"], separators=(",", ":"))]
+        capture.run_literal(prefix, command, case_run / "device-case-command.json", timeout=600)
+        for name in ("case-status.json", "device-preflight-status.json", "launch.json", "launch-status.json",
+                     "preflight-status.json", "processes-before.json", "crashes-before.json",
+                     "history-copy.json", "history-start.jsonl"):
+            capture.pull_text(case_run, Path(case["device_run_dir"]) / name, case_run / "device" / name,
+                              primary["device_machine"], prefix)
+        preflight = json.loads((case_run / "device/device-preflight-status.json").read_text(encoding="utf-8"))
+        if preflight.get("capture_complete") is not True or preflight.get("calibrated") is not False:
+            raise ValueError("case preflight is missing or claims unverified calibration")
+        outcome["complete"] = True
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(case_run / "coordinator-status.json", outcome)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()
@@ -593,11 +669,17 @@ def main(argv=None):
     device_case.add_argument("--run-dir", type=Path, required=True)
     device_case.add_argument("--device", required=True)
     device_case.add_argument("--manifest-json", required=True)
+    matrix_case = commands.add_parser("matrix-case")
+    matrix_case.add_argument("--run-dir", type=Path, required=True)
+    matrix_case.add_argument("--index", type=int, required=True)
     for name in ("run", "status", "collect", "validate"):
         command = commands.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "matrix-case":
+            print(json.dumps(coordinate_matrix_case(args.run_dir, args.index), sort_keys=True))
+            return 0
         if args.command == "device-case":
             manifest = json.loads(args.manifest_json)
             prepared = prepare_matrix_case(args.primary_dir, args.previous_dir, args.run_dir, args.device, manifest)

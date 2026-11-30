@@ -17,6 +17,61 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_matrix_case_cli_dispatches_exact_run_and_index(self):
+        with mock.patch.object(history_device, "coordinate_matrix_case", return_value={"physical_result":"pending"}) as call:
+            with mock.patch("builtins.print"):
+                result = history_device.main(["matrix-case", "--run-dir", "/owned/run", "--index", "2"])
+            self.assertEqual(result, 0)
+            call.assert_called_once_with(Path("/owned/run"), 2)
+
+    def test_matrix_coordinator_requires_exit_and_launches_one_case_once(self):
+        real = history_device.capture_module()
+        class FakeCapture:
+            CaptureError = real.CaptureError
+            literal_argv = staticmethod(real.literal_argv)
+            def __init__(self, invalid): self.invalid = invalid; self.commands = []
+            def pull_text(self, run, source, destination, machine, prefix):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if str(source).endswith("launch-status.json"):
+                    value = {"pid":42, "complete":True}
+                elif str(source).endswith("planned-end.json"):
+                    value = {"pid":42, "device":"device-id", "reason":"post-inspection case transition",
+                             "complete":True, "exit_observed":not self.invalid}
+                else:
+                    value = {"capture_complete":True, "calibrated":False}
+                destination.write_text(json.dumps(value))
+            def run_literal(self, prefix, command, receipt, **kwargs):
+                self.commands.append(command)
+                if "rev-parse" in command: return "a" * 40
+                if "--porcelain" in command: return ""
+                if "show" in command: return SCRIPT.with_name("history-fixture.py").read_text()
+                if "-c" in command and command[-2].endswith("history-fixture.py"):
+                    import base64, hashlib
+                    return hashlib.sha256(base64.b64decode(command[-1])).hexdigest()
+                return ""
+        for invalid in (False, True):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "run-1"
+                allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                              "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
+                              "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                              "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                              "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+                fake = FakeCapture(invalid)
+                history_device.prepare_coordinator(run, allocation, fake)
+                history_device.atomic_json(run / "bootstrap-status.json", {"complete":True,"device":{"identifier":"device-id"}})
+                if invalid:
+                    with self.assertRaisesRegex(ValueError, "exit is not verified"):
+                        history_device.coordinate_matrix_case(run, 1, fake)
+                    self.assertEqual(fake.commands, [])
+                else:
+                    result = history_device.coordinate_matrix_case(run, 1, fake)
+                    self.assertEqual(result["physical_result"], "pending")
+                    self.assertEqual(len([cmd for cmd in fake.commands if "device-case" in cmd]), 1)
+                with self.assertRaises(FileExistsError):
+                    history_device.coordinate_matrix_case(run, 1, fake)
+
     def test_device_case_cli_prepares_before_single_launch_and_stops_on_failure(self):
         args = ["device-case", "--primary-dir", "/owned/primary", "--previous-dir", "/owned/previous",
                 "--run-dir", "/owned/next", "--device", "device-id", "--manifest-json", '{"case":"matrix"}']
