@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("settings file worker unavailable")]
+    SettingsFileWorker,
     #[error("settings file mutation guard unavailable")]
     SettingsFileGuard,
     #[error("settings file target changed or was deleted")]
