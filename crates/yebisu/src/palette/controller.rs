@@ -368,17 +368,22 @@ impl Smoke {
         }
         self.actions.consumed.insert("enter".into());
         if command == Command::Find {
-            if self.terminal.link.inbox.try_lock().is_err() {
+            self.open_find(window, cx);
+            if self.find.is_none() {
+                // A retry belongs to this still-visible palette, not a later
+                // terminal owner. A fresh activation will recheck the inbox.
+                self.find_open_retry = None;
                 if let Some(session) = self.actions.palette.session.as_mut() {
-                    session.notice = Some("Find: host state busy".into());
+                    session.notice = Some("Find: host state unavailable".into());
                 }
                 return;
             }
-            self.retire_palette_in_window(cx);
+            // open_find has installed its successor and moved the old session
+            // to retiring; prepare its field before returning to native input.
+            self.reconcile_palette(window, cx);
             self.actions.palette.last_activation = Some(row.info.name);
             self.actions.palette.activations = self.actions.palette.activations.saturating_add(1);
             self.actions.palette.last_close = Some("command");
-            self.open_find(window, cx);
         } else {
             match self.run_action(command) {
                 Ok(()) => {

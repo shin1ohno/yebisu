@@ -2,6 +2,156 @@ use crate::palette::{controller::selections, model::Selection};
 use gpui::{AppContext, TestAppContext};
 
 #[gpui::test]
+fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
+    use crate::palette::tests::support::Wire;
+    use sheprd_commands::Command;
+    use std::time::{Duration, Instant};
+    let (view, cx) = cx.add_window_view(|_, cx| crate::app::Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    let Ok((client, received)) = crate::find::peer::connect_quiet(false) else {
+        panic!("peer unavailable")
+    };
+    let wire = Wire::Legacy(received);
+    view.update(cx, |this, _| {
+        this.select_host("find-refusal");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    cx.update(|window, _| window.activate_window());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        let ready = cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                this.poll_terminal(cx);
+                this.terminal.size = None;
+                this.refresh_terminal_input();
+                crate::find_view::available(&this.terminal) && this.terminal.input.ready
+            })
+        });
+        if ready {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Find fixture did not connect");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(
+                crate::find_view::available(&this.terminal),
+                "cached Find unavailable"
+            );
+            let inbox = this.terminal.link.inbox.clone();
+            let Ok(mut live) = inbox.try_lock() else {
+                panic!("inbox busy")
+            };
+            let methods = live.methods.clone();
+            live.methods.clear();
+            drop(live);
+            let Some(session) = this.actions.palette.session.as_mut() else {
+                panic!("palette missing")
+            };
+            session.selected = Some(Selection::Command(Command::Find));
+            this.activate_palette(window, cx);
+            let Ok(mut live) = inbox.try_lock() else {
+                panic!("inbox busy after refusal")
+            };
+            live.methods = methods;
+            assert!(this.find.is_none());
+            assert!(this.find_open_retry.is_none());
+            assert!(
+                this.actions.palette.is_open(),
+                "Find refusal hid the input field"
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("action-palette").is_some());
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        assert_eq!(state["field_focused"], true, "{state}");
+        assert_eq!(state["session"], state["painted_session"], "{state}");
+    });
+    cx.simulate_input("private-find-query");
+    view.update(cx, |this, _| this.terminal.size = None);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        this.terminal.size = None;
+        this.refresh_terminal_input();
+    });
+    cx.update(|window, cx| {
+        let this = view.read(cx);
+        assert!(
+            this.terminal_focus.is_focused(window),
+            "terminal focus missing"
+        );
+        assert!(
+            this.terminal.input.ready,
+            "terminal not ready: connected={} navigation={}",
+            this.terminal.live.connected,
+            this.terminal.navigating.is_some()
+        );
+    });
+    assert!(!wire.observed_contains("private-find-query"));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            use gpui::EntityInputHandler;
+            this.controlled_text_retirement();
+            this.replace_text_in_range(None, "find-sentinel", window, cx);
+            this.replace_text_in_range(None, "find-fifo-fence", window, cx);
+        })
+    });
+    let Wire::Legacy(received) = wire else {
+        panic!("wrong peer")
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut text = String::new();
+    while Instant::now() < deadline && !text.contains("find-fifo-fence") {
+        cx.run_until_parked();
+        for message in received.try_iter() {
+            if let sheprd_client::protocol::ClientMessage::ClientShellPaneInput { events, .. } =
+                message
+            {
+                for event in events {
+                    if let sheprd_client::protocol::ClientPaneInputEvent::TextCommit(value) = event
+                    {
+                        text.push_str(&value);
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        text, "find-sentinelfind-fifo-fence",
+        "incorrect terminal FIFO"
+    );
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(
+                this.toggle_palette(window, cx).is_ok(),
+                "cannot reopen palette"
+            );
+            let Some(session) = this.actions.palette.session.as_mut() else {
+                panic!("palette missing")
+            };
+            session.selected = Some(Selection::Command(Command::Find));
+            this.activate_palette(window, cx);
+            assert!(this.find.is_some(), "valid Find successor missing");
+            assert!(
+                !this.actions.palette.is_open(),
+                "palette survived successful Find"
+            );
+        })
+    });
+}
+
+#[gpui::test]
 fn arrows_wrap_and_scroll_selection(cx: &mut TestAppContext) {
     let (view, cx, wire) = super::support::connected(cx, false);
     cx.simulate_keystrokes("cmd-shift-p");
