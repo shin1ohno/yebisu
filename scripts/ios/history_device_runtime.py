@@ -803,10 +803,17 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
         for phase in ("after", "final"):
             coordinator.collect_owned_crash_inventory(run, allocation, device["identifier"], pid, phase, last, capture)
         signed = json.loads((run / "device-evidence/build/build-signed.json").read_text())
-        inspection = {"source":"physical", "device":device["identifier"], "run_id":allocation["run_id"], "pid":pid,
-                      "end_sequence":result["last_sequence"], "trace_complete":True, "process_complete":True,
-                      "crash_complete":False, "raw_joins_complete":False}
-        qa_module().finalize_primary_evidence(run, {"source":"physical"}, last, signed, inspection, bundle_module(), capture, atomic_json)
+        spec = importlib.util.spec_from_file_location("history_device_postgate", Path(__file__).with_name("history_device_postgate.py"))
+        postgate = importlib.util.module_from_spec(spec); spec.loader.exec_module(postgate)
+        transcript, inspection = postgate.prepare_primary_evidence(run, allocation, device["identifier"], pid, started, last,
+                                                                    qa=qa_module(), capture=capture, write_status=atomic_json)
+        finalized = qa_module().finalize_primary_evidence(run, transcript, last, signed, inspection, bundle_module(), capture, atomic_json)
+        if isinstance(finalized, dict) and finalized.get("gate", {}).get("accepted") is True:
+            from types import SimpleNamespace
+            runtime = SimpleNamespace(**{name:globals()[name] for name in ("status", "app_manifest", "atomic_json", "coordinate_snapshot",
+                "allocated_core_status", "cleanup_fixtures", "matrix_cases", "coordinate_matrix_case", "validate_allocation")})
+            return postgate.run_verified_primary(run, allocation, device["identifier"], device["udid"], pid, cursor["index"],
+                runtime=runtime, qa=qa_module(), coordinator=coordinator, recorder=recorder, bundle=bundle_module(), capture=capture, runner=subprocess.run)
         raise ValueError("physical trace and crash report adapters are uncalibrated; retained evidence requires inspection")
     except BaseException as error:
         if prompted:

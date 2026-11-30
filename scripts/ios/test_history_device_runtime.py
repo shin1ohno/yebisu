@@ -86,11 +86,16 @@ class PrimaryCoordinatorAdapterTests(unittest.TestCase):
                 return {"complete":True,"physical_accepted":False,"last_sequence":10}
             coordinator.drive_primary_snapshots.side_effect = drive
             qa_adapter = mock.Mock()
+            postgate = mock.Mock(); postgate.prepare_primary_evidence.return_value = ({"source":"synthetic"},{"source":"synthetic"})
+            spec = mock.Mock()
             with mock.patch.object(self.cli._runtime, "validate_allocation", return_value=allocation), \
                  mock.patch.object(self.cli._runtime, "allocated_core_status", return_value=before) as core, \
                  mock.patch.object(self.cli._runtime, "app_manifest", return_value={"run_id":run.name}), \
                  mock.patch.object(self.cli._runtime, "coordinate_snapshot", return_value={"complete":True}), \
                  mock.patch.object(self.cli._runtime, "qa_module", return_value=qa_adapter), \
+                 mock.patch.object(self.cli._runtime, "bundle_module", return_value=mock.Mock()), \
+                 mock.patch.object(self.cli._runtime.importlib.util, "spec_from_file_location", return_value=spec), \
+                 mock.patch.object(self.cli._runtime.importlib.util, "module_from_spec", return_value=postgate), \
                  mock.patch.object(self.cli._runtime, "status", side_effect=lambda path:json.loads((Path(path) / "run-status.json").read_text())), \
                  mock.patch.object(self.cli._runtime, "cleanup_fixtures") as cleanup:
                 with self.assertRaisesRegex(ValueError, "adapters are uncalibrated"):
@@ -120,6 +125,37 @@ class PrimaryCoordinatorAdapterTests(unittest.TestCase):
             recorder.verify_listener_stopped.assert_called_once()
             recorder.wait_main_trace.assert_not_called()
             cleanup.assert_not_called()
+
+    def test_verified_gate_dispatches_to_postgate_adapter(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = self.prepare(root); capture = mock.Mock(); coordinator = mock.Mock(); recorder = mock.Mock()
+            recorder.start_listener.return_value = {"owned":"listener"}
+            recorder.start_main_trace.return_value = ({"pid":7}, object())
+            recorder.wait_trace_ready.return_value = {"ready":True,"calibrated":True,"physical_ready":True}
+            coordinator.collect_owned_process_sample.return_value = {"calibrated":True,"pid":42,"running":True}
+            coordinator.probe_gate_recorder.return_value = {"recorder_live":True}
+            coordinator.gate_owner_status.return_value = json.loads((run / "run-status.json").read_text())
+            coordinator.drive_primary_snapshots.return_value = {"complete":True,"last_sequence":10}
+            first = {"identity":{"core_id":"core","pid":10,"holder_instance":"holder"},"monotonic_start_ms":100}
+            before = {"identity":first["identity"],"monotonic_start_ms":120}
+            (run / "core-status-preflight-receipt.json").write_text(json.dumps(first))
+            (run / "device-evidence/build").mkdir(); (run / "device-evidence/build/build-signed.json").write_text("{}")
+            allocation = {"run_id":run.name,"expected_host_core":first["identity"],"host_exec_prefix":[],"recorder_time_limit":30}
+            qa_adapter = mock.Mock(); qa_adapter.finalize_primary_evidence.return_value = {"gate":{"accepted":True}}
+            postgate = mock.Mock(); postgate.prepare_primary_evidence.return_value = ({"source":"synthetic"},{"source":"synthetic"})
+            postgate.run_verified_primary.return_value = {"state":"synthetic-review"}
+            spec = mock.Mock()
+            with mock.patch.object(self.cli._runtime, "validate_allocation", return_value=allocation), \
+                 mock.patch.object(self.cli._runtime, "allocated_core_status", return_value=before), \
+                 mock.patch.object(self.cli._runtime, "app_manifest", return_value={"run_id":run.name}), \
+                 mock.patch.object(self.cli._runtime, "qa_module", return_value=qa_adapter), \
+                 mock.patch.object(self.cli._runtime, "bundle_module", return_value=mock.Mock()), \
+                 mock.patch.object(self.cli._runtime.importlib.util, "spec_from_file_location", return_value=spec), \
+                 mock.patch.object(self.cli._runtime.importlib.util, "module_from_spec", return_value=postgate):
+                result = self.cli.run_prepared_primary(run, capture=capture, coordinator=coordinator, recorder=recorder)
+            self.assertEqual(result["state"], "synthetic-review")
+            self.assertEqual(postgate.run_verified_primary.call_args.args[1:5], (allocation,"device-id","udid",42))
 
     def test_incomplete_snapshot_loop_never_starts_trace_inspection(self):
         from unittest import mock

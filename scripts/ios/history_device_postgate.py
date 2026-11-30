@@ -3,6 +3,15 @@
 from pathlib import Path
 
 
+def heartbeat_postgate(run, qa, write_status):
+    path = run / "postgate-status.json"
+    if not path.exists() and not path.is_symlink(): return
+    state = qa._qa_json(qa._qa_read_owned(path)[0])
+    if not isinstance(state, dict) or state.get("run_id") != run.name or state.get("state") != "running":
+        raise ValueError("post-gate heartbeat status changed")
+    write_status(path, state)
+
+
 REMOTE_TERMINATE = r'''
 import importlib.util,json,sys
 spec=importlib.util.spec_from_file_location("history_device_capture",sys.argv[1])
@@ -454,6 +463,7 @@ class PrimaryAdapter:
         state = self.runtime.status(self.run)
         state["updated_at"] = datetime.now(timezone.utc).isoformat()
         self.runtime.atomic_json(self.run / "run-status.json", state)
+        heartbeat_postgate(self.run, self.qa, self.runtime.atomic_json)
 
     def finish(self, state):
         return self.qa.emit_retained_device_qa(self.run, [case["qa"] for case in state["cases"]],
@@ -535,7 +545,7 @@ def drive_postgate(run_dir, allocation, device, adapter, *, qa, coordinator, val
             pause(min(0.2, max(0, deadline - current)))
         else:
             result = {"run_id":run.name, "state":"incomplete", "reason":"post-gate run timed out"}
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+    except Exception as error:
         result = {"run_id":run.name, "state":"incomplete", "reason":str(error)}
     write_status(status_path, result)
     return result
@@ -569,6 +579,227 @@ def wait_matrix_connect(run_dir, manifest, expected_core, readiness, clock, obse
         result = {"run_id":run.name, "result":"incomplete", "reason":str(error)}
     write_status(result_path, result)
     return result
+
+
+def coordinate_matrix_snapshot(case_dir, allocation, pid, index, *, qa, capture, write_status):
+    """Pull one matrix receipt prefix without applying the primary four-pane gate."""
+    import json
+    import os
+    case = qa._qa_root(case_dir)
+    remote = Path(allocation.get("device_run_dir", ""))
+    if (allocation.get("run_id") != case.name or not remote.is_absolute() or ".." in remote.parts
+            or tuple(remote.parts[-3:]) != ("target", "history-runs", case.name)
+            or type(pid) is not int or pid <= 0 or type(index) is not int or not 1 <= index <= 999999):
+        raise ValueError("matrix snapshot identity is invalid")
+    root = case / "snapshots"; root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError("matrix snapshot directory is not owner-only")
+    previous = case / "device/history-start.jsonl" if index == 1 else root / f"{index-1:06d}/history.jsonl"
+    capture.parse_receipt_prefix(previous, case.name, pid)
+    destination = root / f"{index:06d}"; destination.mkdir(mode=0o700)
+    outcome = {"run_id":case.name, "index":index, "complete":False, "error":None}
+    try:
+        checkout = remote.parents[2]
+        command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"), "device-snapshot",
+                   "--run-dir", str(remote), "--index", str(index)]
+        capture.run_literal(allocation["device_exec_prefix"], command, destination / "command.json")
+        names = {f"history-snapshot-{index:06d}.jsonl":"history.jsonl", f"history-snapshot-{index:06d}-copy.json":"copy.json",
+                 f"history-snapshot-{index:06d}-status.json":"status.json"}
+        for source, target in names.items():
+            capture.pull_text(case, remote / source, destination / target, allocation["device_machine"], allocation["device_exec_prefix"])
+        observed = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+        records = capture.parse_receipt_prefix(destination / "history.jsonl", case.name, pid)
+        if (not isinstance(observed, dict) or observed.get("complete") is not True or observed.get("index") != index
+                or observed.get("last_sequence") != records[-1]["sequence"]
+                or not (destination / "history.jsonl").read_bytes().startswith(previous.read_bytes())
+                or any(row.get("kind") == "qa-background" for row in records)):
+            raise ValueError("matrix snapshot is incomplete, rewritten or backgrounded")
+        outcome.update(complete=True, last_sequence=records[-1]["sequence"])
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    write_status(destination / "coordinator-status.json", outcome)
+    if not outcome["complete"]: raise ValueError(outcome["error"])
+    return records
+
+
+class MatrixCaptureAdapter:
+    """Use the existing device and fixture adapters for one fresh matrix process."""
+
+    def __init__(self, primary, case, primary_allocation, selected, device, udid, identity, calibration, measure,
+                 *, runtime, qa, coordinator, recorder, bundle, capture, runner):
+        self.primary, self.case = qa._qa_root(primary), qa._qa_root(case)
+        self.primary_allocation, self.allocation, self.manifest = primary_allocation, selected["allocation"], selected["manifest"]
+        self.device, self.udid, self.identity, self.calibration, self.measure = device, udid, identity, calibration, measure
+        self.runtime, self.qa, self.coordinator, self.recorder, self.bundle, self.capture, self.runner = runtime, qa, coordinator, recorder, bundle, capture, runner
+        self.index, self.complete, self.records, self.fixtures = 0, False, [], []
+        self.listener, self.started, self.process, self.readiness = None, None, None, None
+        self.first, self.before = None, None
+        runtime.atomic_json(self.case / "run-status.json", {"run_id":self.case.name, "phase":"calibrating", "updated_at":__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "pane_counts":[], "returns":0, "owner_action":"wait", "failure":None})
+
+    def launch_receipt(self):
+        return self.qa._qa_json(self.qa._qa_read_owned(self.case / "device/launch-status.json")[0])
+
+    def start_trace(self, launch):
+        import subprocess
+        import time
+        self.listener = self.recorder.start_listener(self.case, self.allocation)
+        try:
+            self.started, self.process = self.recorder.start_main_trace(self.case, self.allocation, self.udid, launch["pid"],
+                self.identity, self.calibration, listener=self.listener)
+        except BaseException:
+            if self.recorder.listener_owned(self.listener) and self.listener["process"].poll() is None:
+                self.recorder.stop_listener(self.listener)
+                self.recorder.verify_listener_stopped(self.case, self.allocation, self.listener["registration"], subprocess.run, time.sleep)
+            raise
+        self.readiness = self.recorder.wait_trace_ready(self.case, self.allocation, self.started, self.process, self.listener)
+        return self.readiness
+
+    def prepare_before_attach(self, readiness):
+        import time
+        pid = self.launch_receipt()["pid"]
+        sample = self.coordinator.collect_owned_process_sample(self.case, self.allocation, self.device, pid, 1, self.capture)
+        if sample.get("calibrated") is not True or sample.get("running") is not True: raise ValueError("matrix process is not verified live")
+        self.first = self.runtime.allocated_core_status(self.case, "preflight", self.primary_allocation, None, self.capture, self.runner)
+        self.before = self.runtime.allocated_core_status(self.case, "before-attach", self.primary_allocation, None, self.capture, self.runner)
+        directory = self.case / "preconnect"; directory.mkdir(mode=0o700)
+        live = self.coordinator.probe_gate_recorder(self.case, directory, self.allocation, readiness, self.capture)
+        expected = self.primary_allocation["expected_host_core"]
+        self.coordinator.prepare_connect_prompt(self.case, self.case.name, expected, live,
+                                                time.monotonic_ns() // 1_000_000, self.runtime.atomic_json)
+        return expected
+
+    def _snapshot(self):
+        self.index += 1
+        pid = self.launch_receipt()["pid"]
+        self.records = coordinate_matrix_snapshot(self.case, self.allocation, pid, self.index, qa=self.qa,
+                                                   capture=self.capture, write_status=self.runtime.atomic_json)
+        process = self.coordinator.collect_owned_process_sample(self.case, self.allocation, self.device, pid, self.index + 1, self.capture)
+        if process.get("calibrated") is not True or process.get("running") is not True: raise ValueError("matrix app process was lost")
+        return self.records
+
+    def observe(self):
+        return self._snapshot()
+
+    def publish(self, target):
+        from datetime import datetime, timezone
+        state = self.runtime.status(self.primary)
+        state.update(phase="matrix", owner_action=f"In the Hosts list, tap {target['host']} once for {self.manifest['case_id']}.",
+                     updated_at=datetime.now(timezone.utc).isoformat())
+        self.runtime.atomic_json(self.primary / "run-status.json", state)
+
+    def wire_ok(self, event, targets, columns=200):
+        return self.bundle.observed_wire_ok(event, targets, columns)
+
+    def capture_after_connection(self):
+        manifest = dict(self.manifest, host_exec_prefix=self.allocation["host_exec_prefix"])
+        def progress():
+            from datetime import datetime, timezone
+            state = self.runtime.status(self.primary)
+            state["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self.runtime.atomic_json(self.primary / "run-status.json", state)
+            heartbeat_postgate(self.primary, self.qa, self.runtime.atomic_json)
+            records = self._snapshot()
+            if any(row.get("kind") == "fixture-spawned" for row in records):
+                destination = self.case / "snapshots" / f"{self.index:06d}" / "host-fixtures.json"
+                self.fixtures = self.coordinator.read_host_fixtures(self.allocation, manifest, destination, self.capture, self.runner)
+                elapsed = self.before["monotonic_start_ms"] - self.first["monotonic_start_ms"]
+                self.coordinator.advance_fixture_fill(self.case, manifest, records, self.fixtures, self.before["identity"],
+                    self.first["identity"], elapsed, self.bundle, self.capture, self.runner)
+                if any(row.get("kind") == "run-end" for row in records):
+                    self.coordinator.matrix_qa_join(self.manifest, records, self.fixtures, self.wire_ok)
+                    self.complete = True
+            return 0
+        self.recorder.wait_main_trace(self.case, self.allocation, self.started, self.process, progress,
+                                     expected_returns=0, completion_at_close=lambda:self.complete)
+        ends = [row for row in self.records if row.get("kind") == "run-end"]
+        if not self.complete or len(ends) != 1: raise ValueError("matrix fill is incomplete")
+        return {"records":self.records, "fixtures":self.fixtures, "end_sequence":ends[0]["sequence"]}
+
+    def measure_and_inspect(self, captured):
+        pid = self.launch_receipt()["pid"]
+        process = self.coordinator.collect_owned_process_sample(self.case, self.allocation, self.device, pid, self.index + 2, self.capture)
+        if process.get("calibrated") is not True or process.get("running") is not True:
+            raise ValueError("matrix app was lost before inspection")
+        evidence = self.case / "device-evidence"; evidence.mkdir(mode=0o700, exist_ok=True)
+        if evidence.is_symlink() or evidence.stat().st_uid != __import__("os").getuid() or evidence.stat().st_mode & 0o077:
+            raise ValueError("matrix evidence directory is not owner-only")
+        self.qa._qa_write_once(evidence / "launch-status.json", self.launch_receipt())
+        snapshot = self.case / "snapshots" / f"{self.index:06d}" / "history.jsonl"
+        for phase in ("after", "final"):
+            self.coordinator.collect_owned_crash_inventory(self.case, self.allocation, self.device, pid, phase, snapshot,
+                                                            self.capture, expected_returns=0)
+        return self.measure(self, captured)
+
+    def terminate(self, run_id, device, pid):
+        return terminate_remote_owned(self.primary, self.primary_allocation, self.allocation["device_run_dir"], run_id, device, pid, capture=self.capture)
+
+    def finish_incomplete(self):
+        if self.started is None or (self.case / "main-recorder-end.json").exists(): return
+        def progress():
+            from datetime import datetime, timezone
+            state = self.runtime.status(self.primary)
+            state["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self.runtime.atomic_json(self.primary / "run-status.json", state)
+            heartbeat_postgate(self.primary, self.qa, self.runtime.atomic_json)
+            return 0
+        self.recorder.wait_main_trace(self.case, self.allocation, self.started, self.process, progress,
+                                     expected_returns=0, completion_at_close=lambda:False)
+
+
+def physical_case_calibration(_case, _selected, _device, _udid):
+    raise ValueError("matrix process and clock mappings require real hardware calibration")
+
+
+def physical_case_measurement(_adapter, _captured):
+    raise ValueError("matrix trace and crash mappings require real hardware calibration")
+
+
+def physical_primary_extraction(_run, _allocation, _device, _pid, _trace, _snapshot):
+    raise ValueError("primary trace, process and crash mappings require real hardware calibration")
+
+
+def prepare_primary_evidence(run_dir, allocation, device, pid, trace, snapshot, *, qa, capture, write_status):
+    """Collect independently inspected device evidence before the coordinator gate."""
+    run = qa._qa_root(run_dir)
+    if not qa.PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED: raise ValueError("physical evidence adapters are uncalibrated")
+    extracted = physical_primary_extraction(run, allocation, device, pid, trace, snapshot)
+    if not isinstance(extracted, dict) or not isinstance(extracted.get("transcript"), dict) or not isinstance(extracted.get("inspection"), dict):
+        raise ValueError("primary physical extraction is incomplete")
+    transcript, inspection = extracted["transcript"], extracted["inspection"]
+    if (transcript.get("source") != "physical" or inspection.get("source") != "physical"
+            or inspection.get("run_id") != run.name or inspection.get("pid") != pid or inspection.get("device") != device
+            or type(inspection.get("end_sequence")) is not int or inspection["end_sequence"] <= 0):
+        raise ValueError("primary physical extraction has a different identity")
+    expected = {key:inspection[key] for key in ("run_id", "pid", "device", "end_sequence")}
+    result = collect_device_inspection(run, allocation, expected, allocation["device_run_dir"], extracted.get("remote_artifacts"),
+                                       qa=qa, capture=capture, write_status=write_status)
+    if result.get("complete") is not True: raise ValueError(result.get("error") or "device inspection is incomplete")
+    return transcript, inspection
+
+
+def run_verified_primary(run_dir, allocation, device, udid, pid, start_index, *, runtime, qa, coordinator, recorder, bundle, capture, runner):
+    """Wire the owned primary sampler and sequential matrix lifecycle after the gate."""
+    run = qa._qa_root(run_dir)
+    gate = qa._qa_json(qa._qa_read_owned(run / "gate-pass.json")[0])
+    qa._physical_gate(gate, run.name)
+    if gate["pid"] != pid: raise ValueError("post-gate PID differs from the verified primary")
+    sampler = PrimarySampler(run, allocation, device, pid, start_index, runtime=runtime, qa=qa, coordinator=coordinator,
+                             bundle=bundle, capture=capture, runner=runner)
+    def factory(case, selected):
+        identity, calibration, clock = physical_case_calibration(case, selected, device, udid)
+        adapter = MatrixCaptureAdapter(run, case, allocation, selected, device, udid, identity, calibration,
+                                       physical_case_measurement, runtime=runtime, qa=qa, coordinator=coordinator,
+                                       recorder=recorder, bundle=bundle, capture=capture, runner=runner)
+        return adapter, clock
+    lifecycle = MatrixLifecycle(run, allocation, device, sampler, factory, qa=qa, coordinator=coordinator,
+                                runtime=runtime, bundle=bundle, capture=capture, runner=runner)
+    manifest = dict(runtime.app_manifest(allocation), host_exec_prefix=allocation["host_exec_prefix"])
+    adapter = PrimaryAdapter(run, manifest, sampler, lifecycle.read_state, lifecycle.perform, runtime=runtime, qa=qa,
+                             coordinator=coordinator, bundle=bundle, capture=capture, runner=runner)
+    return drive_postgate(run, allocation, device, adapter, qa=qa, coordinator=coordinator,
+                          validate_allocation=runtime.validate_allocation, write_status=runtime.atomic_json,
+                          timeout=allocation["post_gate_reserve"])
 
 
 def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, coordinator, write_status,
@@ -631,8 +862,11 @@ def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, c
             if ended.get("complete") is not True: raise ValueError(ended.get("error") or "matrix process exit is incomplete")
             joined.update(memory_result="pass", physical_result="pass", measurement=measurement)
             outcome.update(state="complete", launch=launch, inspection=receipt, qa=joined, planned_end=ended["receipt"])
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+    except Exception as error:
         outcome["error"] = str(error)
+        if source == "physical" and callable(getattr(adapter, "finish_incomplete", None)):
+            try: adapter.finish_incomplete()
+            except Exception as cleanup_error: outcome["error"] += f"; recorder: {cleanup_error}"
     write_status(status, outcome)
     return outcome
 

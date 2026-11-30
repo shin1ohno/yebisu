@@ -11,6 +11,193 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_matrix_inspection_checks_live_process_then_collects_crash_inventories(self):
+        from unittest import mock
+        for running in (False, True):
+            with self.subTest(running=running), tempfile.TemporaryDirectory() as root:
+                primary = Path(root); case = primary / "case-run"; case.mkdir(mode=0o700); (case / "device").mkdir(mode=0o700)
+                qa._qa_write_once(case / "device/launch-status.json", {"pid":77,"complete":True})
+                selected = {"allocation":{"run_id":case.name},"manifest":{"run_id":case.name}}
+                coordinator = mock.Mock(); coordinator.collect_owned_process_sample.return_value = {"calibrated":True,"running":running}
+                measure = mock.Mock(return_value=("measurement","inspection"))
+                adapter = postgate.MatrixCaptureAdapter(primary, case, {}, selected, "device", "udid", {}, {}, measure,
+                    runtime=mock.Mock(), qa=qa, coordinator=coordinator, recorder=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+                if running:
+                    self.assertEqual(adapter.measure_and_inspect({}), ("measurement","inspection"))
+                    self.assertEqual([call.args[4] for call in coordinator.collect_owned_crash_inventory.call_args_list], ["after","final"])
+                    self.assertTrue(all(call.kwargs["expected_returns"] == 0 for call in coordinator.collect_owned_crash_inventory.call_args_list))
+                else:
+                    with self.assertRaisesRegex(ValueError, "lost before inspection"): adapter.measure_and_inspect({})
+                    coordinator.collect_owned_crash_inventory.assert_not_called(); measure.assert_not_called()
+
+    def test_matrix_crash_inventory_requires_zero_return_end(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        for returns in (0, 20):
+            with self.subTest(returns=returns), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "case-run"; run.mkdir(mode=0o700); (run / "device-evidence").mkdir(mode=0o700)
+                runtime.atomic_json(run / "device-evidence/launch-status.json", {"pid":77,"complete":True})
+                snapshot = run / "history.jsonl"; snapshot.write_text("synthetic")
+                allocation = {"run_id":run.name,"device_run_dir":"/checkout/target/history-runs/" + run.name,
+                              "device_exec_prefix":[],"device_machine":""}
+                status = {"phase":"after","device":"device","capture_complete":True,"calibrated":False,
+                          "reports_complete":False,"monotonic_start_ns":1,"monotonic_end_ns":2}
+                capture = mock.Mock(); capture.parse_receipt_prefix.return_value = [{"kind":"run-end","completed_returns":returns}]
+                capture.run_literal.return_value = json.dumps(status)
+                def pull(_run, source, target, *_args):
+                    target.write_text(json.dumps(status if str(source).endswith("-status.json") else {}))
+                capture.pull_text.side_effect = pull
+                if returns == 0:
+                    result = coordinator.collect_owned_crash_inventory(run, allocation, "device", 77, "after", snapshot, capture, expected_returns=0)
+                    self.assertTrue(result["capture_complete"]); capture.parse_completed_receipts.assert_not_called()
+                else:
+                    with self.assertRaisesRegex(ValueError, "matrix end"):
+                        coordinator.collect_owned_crash_inventory(run, allocation, "device", 77, "after", snapshot, capture, expected_returns=0)
+                    capture.run_literal.assert_not_called()
+
+    def test_matrix_trace_failure_reaps_only_owned_recorder_naturally(self):
+        from unittest import mock
+        class RecorderFailure(Exception): pass
+        with tempfile.TemporaryDirectory() as root:
+            primary = Path(root); case = primary / "case-run"; case.mkdir(mode=0o700)
+            qa._qa_write_once(primary / "gate-pass.json", {"run_id":primary.name})
+            manifest = {"run_id":case.name,"case":"matrix"}
+            adapter = mock.Mock(); adapter.launch_receipt.return_value = {"pid":77,"complete":True}
+            adapter.start_trace.side_effect = RecorderFailure("trace failed")
+            coordinator = mock.Mock(); coordinator.validate_app_manifest.return_value = manifest
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                result = postgate.drive_matrix_case(primary, case, manifest, "device", adapter, qa=qa, coordinator=coordinator,
+                    write_status=runtime.atomic_json, clock={})
+            self.assertEqual(result["state"], "incomplete"); self.assertEqual(result["error"], "trace failed")
+            adapter.finish_incomplete.assert_called_once(); adapter.terminate.assert_not_called()
+
+    def test_postgate_persists_adapter_specific_failures(self):
+        from unittest import mock
+        class AdapterFailure(Exception): pass
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); qa._qa_write_once(run / "gate-pass.json", {"run_id":run.name})
+            adapter = mock.Mock(); adapter.read_state.side_effect = AdapterFailure("device read failed")
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                result = postgate.drive_postgate(run, {}, "device", adapter, qa=qa, coordinator=mock.Mock(),
+                    validate_allocation=lambda value:value, write_status=runtime.atomic_json)
+            self.assertEqual(result["state"], "incomplete"); self.assertEqual(result["reason"], "device read failed")
+            self.assertEqual(json.loads((run / "postgate-status.json").read_text()), result)
+
+    def test_primary_evidence_requires_calibration_and_same_physical_identity(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); extractor = mock.Mock()
+            with mock.patch.object(postgate, "physical_primary_extraction", extractor):
+                with self.assertRaisesRegex(ValueError, "uncalibrated"):
+                    postgate.prepare_primary_evidence(run, {}, "device", 42, {}, run / "snapshot", qa=qa, capture=mock.Mock(), write_status=runtime.atomic_json)
+            extractor.assert_not_called()
+            extractor.return_value = {"transcript":{"source":"synthetic"},"inspection":{"source":"synthetic"}}
+            with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True), \
+                 mock.patch.object(postgate, "physical_primary_extraction", extractor), \
+                 mock.patch.object(postgate, "collect_device_inspection") as collect:
+                with self.assertRaisesRegex(ValueError, "different identity"):
+                    postgate.prepare_primary_evidence(run, {}, "device", 42, {}, run / "snapshot", qa=qa, capture=mock.Mock(), write_status=runtime.atomic_json)
+                collect.assert_not_called()
+            inspection = {"source":"physical","run_id":run.name,"pid":42,"device":"device","end_sequence":10}
+            extraction = {"transcript":{"source":"physical"},"inspection":inspection,"remote_artifacts":{"trace":"t","process":"p","crashes":"c"}}
+            allocation = {"device_run_dir":"/device/run"}
+            with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True), \
+                 mock.patch.object(postgate, "physical_primary_extraction", return_value=extraction), \
+                 mock.patch.object(postgate, "collect_device_inspection", return_value={"complete":True}) as collect:
+                transcript, observed = postgate.prepare_primary_evidence(run, allocation, "device", 42, {}, run / "snapshot",
+                    qa=qa, capture=mock.Mock(), write_status=runtime.atomic_json)
+            self.assertEqual(transcript["source"], "physical"); self.assertEqual(observed, inspection)
+            self.assertEqual(collect.call_args.args[2], {"run_id":run.name,"pid":42,"device":"device","end_sequence":10})
+
+    def test_long_running_action_refreshes_only_its_running_status(self):
+        import os
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); path = run / "postgate-status.json"
+            qa._qa_write_once(path, {"run_id":run.name,"state":"running","reason":None}); os.utime(path, (1, 1))
+            postgate.heartbeat_postgate(run, qa, runtime.atomic_json)
+            self.assertGreater(path.stat().st_mtime, 1)
+            runtime.atomic_json(path, {"run_id":run.name,"state":"incomplete"})
+            with self.assertRaisesRegex(ValueError, "status changed"): postgate.heartbeat_postgate(run, qa, runtime.atomic_json)
+
+    def test_matrix_capture_blocks_prompt_until_owned_process_is_calibrated(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            primary = Path(root); case = primary / "case-run"; case.mkdir(mode=0o700); (case / "device").mkdir(mode=0o700)
+            qa._qa_write_once(case / "device/launch-status.json", {"pid":77,"complete":True})
+            selected = {"allocation":{"run_id":case.name},"manifest":{"run_id":case.name,"case_id":"matrix-1x120"}}
+            runtime_adapter, coordinator, recorder = (mock.Mock() for _ in range(3))
+            runtime_adapter.allocated_core_status.side_effect = ValueError("unexpected core probe")
+            listener = {"registration":{}}; recorder.start_listener.return_value = listener
+            recorder.start_main_trace.return_value = ({"pid":9}, object())
+            recorder.wait_trace_ready.return_value = {key:True for key in ("ready","calibrated","physical_ready","recorder_live")}
+            coordinator.collect_owned_process_sample.return_value = {"calibrated":False,"running":None}
+            adapter = postgate.MatrixCaptureAdapter(primary, case, {}, selected, "device", "udid", {}, {}, mock.Mock(),
+                runtime=runtime_adapter, qa=qa, coordinator=coordinator, recorder=recorder, bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+            ready = adapter.start_trace(adapter.launch_receipt())
+            with self.assertRaisesRegex(ValueError, "not verified live"): adapter.prepare_before_attach(ready)
+            runtime_adapter.allocated_core_status.assert_not_called(); coordinator.prepare_connect_prompt.assert_not_called()
+
+    def test_matrix_capture_waits_for_real_fill_while_recorder_is_live(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            primary = Path(root); case = primary / "case-run"; case.mkdir(mode=0o700)
+            selected = {"allocation":{"run_id":case.name,"host_exec_prefix":[]},"manifest":{"run_id":case.name,"case_id":"matrix-1x120"}}
+            runtime_adapter, coordinator, recorder = (mock.Mock() for _ in range(3))
+            runtime_adapter.status.return_value = {"phase":"matrix"}
+            adapter = postgate.MatrixCaptureAdapter(primary, case, {}, selected, "device", "udid", {}, {}, mock.Mock(),
+                runtime=runtime_adapter, qa=qa, coordinator=coordinator, recorder=recorder, bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+            adapter.started, adapter.process = {}, object()
+            adapter.first = {"monotonic_start_ms":1,"identity":{}}; adapter.before = {"monotonic_start_ms":2,"identity":{}}
+            records = [{"kind":"fixture-spawned"},{"kind":"run-end","sequence":10}]
+            def snapshot(): adapter.index = 1; adapter.records = records; return records
+            adapter._snapshot = snapshot
+            coordinator.read_host_fixtures.return_value = [{"terminal":"t1"}]
+            def wait(_case, _allocation, _started, _process, progress, **kwargs):
+                self.assertFalse(kwargs["completion_at_close"]()); self.assertEqual(progress(), 0)
+                self.assertTrue(kwargs["completion_at_close"]()); self.assertEqual(kwargs["expected_returns"], 0)
+            recorder.wait_main_trace.side_effect = wait
+            result = adapter.capture_after_connection()
+            self.assertEqual(result["end_sequence"], 10)
+            coordinator.advance_fixture_fill.assert_called_once(); coordinator.matrix_qa_join.assert_called_once()
+
+    def test_postgate_factory_refuses_uncalibrated_primary_before_sampling(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); qa._qa_write_once(run / "gate-pass.json", {"run_id":run.name})
+            runtime_adapter = mock.Mock()
+            with self.assertRaisesRegex(ValueError, "not verified"):
+                postgate.run_verified_primary(run, {}, "device", "udid", 42, 1, runtime=runtime_adapter, qa=qa,
+                    coordinator=mock.Mock(), recorder=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+            runtime_adapter.app_manifest.assert_not_called()
+
+    def test_matrix_snapshot_accepts_one_pane_and_rejects_changed_prefix(self):
+        for rewritten in (False, True):
+            with self.subTest(rewritten=rewritten), tempfile.TemporaryDirectory() as root:
+                case = Path(root) / "case-run"; case.mkdir(mode=0o700); (case / "device").mkdir(mode=0o700)
+                first = {"kind":"run-start","run_id":case.name,"pid":77,"sequence":1}
+                spawned = {"kind":"fixture-spawned","run_id":case.name,"pid":77,"sequence":2,"terminal_ids":["t1","parking"]}
+                previous = (json.dumps(first) + "\n").encode(); (case / "device/history-start.jsonl").write_bytes(previous)
+                snapshot = (json.dumps({**first,"pid":78} if rewritten else first) + "\n" + json.dumps(spawned) + "\n").encode()
+                allocation = {"run_id":case.name,"device_run_dir":"/checkout/target/history-runs/" + case.name,
+                              "device_exec_prefix":["device"],"device_machine":"mini"}
+                class FakeCapture:
+                    CaptureError = ValueError
+                    def parse_receipt_prefix(self, path, _run, _pid): return [json.loads(line) for line in path.read_text().splitlines()]
+                    def run_literal(self, prefix, argv, destination): self.argv = argv
+                    def pull_text(self, _case, source, target, machine, prefix):
+                        if str(source).endswith(".jsonl"): data = snapshot
+                        elif str(source).endswith("-status.json"): data = json.dumps({"complete":True,"index":1,"last_sequence":2}).encode()
+                        else: data = b"{}"
+                        target.write_bytes(data)
+                capture = FakeCapture()
+                if rewritten:
+                    with self.assertRaisesRegex(ValueError, "rewritten"):
+                        postgate.coordinate_matrix_snapshot(case, allocation, 77, 1, qa=qa, capture=capture, write_status=runtime.atomic_json)
+                else:
+                    records = postgate.coordinate_matrix_snapshot(case, allocation, 77, 1, qa=qa, capture=capture, write_status=runtime.atomic_json)
+                    self.assertEqual(records[-1]["terminal_ids"], ["t1","parking"])
+                    self.assertIn("device-snapshot", capture.argv)
+
     def test_matrix_lifecycle_requires_primary_exit_and_stops_on_case_failure(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as root:
