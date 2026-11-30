@@ -641,7 +641,7 @@ def coordinate_matrix_case(run_dir, index, capture=None):
         raise ValueError("matrix coordinator directory must be owner-only")
     case_run = matrix_root / chosen["manifest"]["case_id"]
     case_run.mkdir(mode=0o700)
-    outcome = {"case_id":chosen["manifest"]["case_id"], "run_id":case["run_id"], "complete":False,
+    outcome = {"case_id":chosen["manifest"]["case_id"], "run_id":case["run_id"], "preflight_capture_complete":False,
                "physical_result":"pending", "error":None}
     try:
         evidence = case_run / "previous"
@@ -687,11 +687,11 @@ def coordinate_matrix_case(run_dir, index, capture=None):
         if (retained_manifest != chosen["manifest"] or preflight.get("capture_complete") is not True
                 or preflight.get("calibrated") is not False):
             raise ValueError("case preflight is missing or claims unverified calibration")
-        outcome["complete"] = True
+        outcome["preflight_capture_complete"] = True
     except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         outcome["error"] = str(error)
     atomic_json(case_run / "coordinator-status.json", outcome)
-    if not outcome["complete"]:
+    if not outcome["preflight_capture_complete"]:
         raise ValueError(outcome["error"])
     return outcome
 

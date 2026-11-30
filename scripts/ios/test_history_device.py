@@ -170,6 +170,8 @@ class CoordinatorTests(unittest.TestCase):
                 else:
                     result = history_device.coordinate_matrix_case(run, 1, fake)
                     self.assertEqual(result["physical_result"], "pending")
+                    self.assertTrue(result["preflight_capture_complete"])
+                    self.assertNotIn("complete", result)
                     self.assertEqual(len([cmd for cmd in fake.commands if "device-case" in cmd]), 1)
                 with self.assertRaises(FileExistsError):
                     history_device.coordinate_matrix_case(run, 1, fake)
