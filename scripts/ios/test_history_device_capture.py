@@ -112,6 +112,36 @@ class LaunchTests(unittest.TestCase):
             self.assertFalse(json.loads((run / "launch-status.json").read_text())["complete"])
 
 
+class PreflightTests(unittest.TestCase):
+    def test_probes_retain_raw_data_without_claiming_unseen_formats_are_verified(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info": {"outcome": "success"}, "result": {}}))
+                if "--destination" in argv:
+                    Path(argv[argv.index("--destination") + 1]).write_text('{"kind":"run-start"}\n')
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            result = capture.collect_preflight(root, "device-id", "run-1", runner=runner)
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(result["probes_complete"])
+            self.assertFalse(result["process_format_verified"])
+            self.assertFalse(result["crash_format_verified"])
+            self.assertTrue((Path(root) / "history-start.jsonl").is_file())
+
+    def test_crash_inventory_failure_stops_before_copy(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info": {"outcome": "success"}, "result": {}}))
+                return subprocess.CompletedProcess(argv, 1 if len(calls) == 2 else 0, "", "failure")
+            with self.assertRaisesRegex(capture.CaptureError, "preflight probe failed"):
+                capture.collect_preflight(root, "device-id", "run-1", runner=runner)
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(json.loads((Path(root) / "preflight-status.json").read_text())["probes_complete"])
+
+
 class InstallTests(unittest.TestCase):
     def run_case(self, response, exit_code):
         with tempfile.TemporaryDirectory() as root:

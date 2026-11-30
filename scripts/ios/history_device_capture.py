@@ -76,7 +76,7 @@ def select_device(run_dir, wanted, runner=subprocess.run):
             raise CaptureError(f"device listing failed or is missing (exit {result.returncode})")
         with listing.open(encoding="utf-8") as stream:
             document = json.load(stream)
-        if document.get("error") is not None:
+        if not isinstance(document, dict) or document.get("error") is not None:
             raise CaptureError("device listing contains an error")
         reader = device_reader()
         try:
@@ -84,7 +84,7 @@ def select_device(run_dir, wanted, runner=subprocess.run):
         except reader.Unresolved as error:
             raise CaptureError(str(error)) from error
         outcome.update(complete=True, device=selected)
-    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (CaptureError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         outcome["error"] = str(error)
     atomic_json(status, outcome)
     if not outcome["complete"]:
@@ -240,7 +240,7 @@ def launch_app(run_dir, device, manifest, runner=subprocess.run):
             installed = json.load(stream)
         with (run_dir / "install-status.json").open(encoding="utf-8") as stream:
             install_status = json.load(stream)
-        if install_status.get("complete") is not True:
+        if not isinstance(installed, dict) or not isinstance(install_status, dict) or install_status.get("complete") is not True:
             raise CaptureError("install has no successful receipt")
         reader = device_reader()
         identifiers = list(reader.find_values(installed.get("result", {}), "launchServicesIdentifier"))
@@ -257,7 +257,7 @@ def launch_app(run_dir, device, manifest, runner=subprocess.run):
             raise CaptureError(f"device launch failed or receipt is missing (exit {result.returncode})")
         with receipt.open(encoding="utf-8") as stream:
             document = json.load(stream)
-        if document.get("error") is not None:
+        if not isinstance(document, dict) or document.get("error") is not None:
             raise CaptureError("device launch JSON contains an error")
         pids = list(reader.find_values(document.get("result", {}), "processIdentifier"))
         if len(pids) != 1 or not isinstance(pids[0], int) or isinstance(pids[0], bool) or pids[0] <= 0:
@@ -267,5 +267,55 @@ def launch_app(run_dir, device, manifest, runner=subprocess.run):
         outcome["error"] = str(error)
     atomic_json(status, outcome)
     if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
+
+
+def collect_preflight(run_dir, device, run_id, runner=subprocess.run):
+    """Retain operational probes; real process and crash formats remain unverified."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    if not device or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+        raise CaptureError("invalid device or run identifier")
+    output_names = ("processes-before.json", "crashes-before.json", "history-start.jsonl")
+    status = run_dir / "preflight-status.json"
+    if status.exists() or any((run_dir / name).exists() for name in output_names):
+        raise CaptureError("refuse to reuse preflight outputs")
+    processes, crashes, history = [run_dir / name for name in output_names]
+    copy_json = run_dir / "history-copy.json"
+    if copy_json.exists():
+        raise CaptureError("refuse to reuse copy receipt")
+    commands = [
+        ["xcrun", "devicectl", "device", "info", "processes", "--device", device,
+         "--json-output", str(processes)],
+        ["xcrun", "devicectl", "device", "info", "files", "--device", device,
+         "--domain-type", "systemCrashLogs", "--json-output", str(crashes)],
+        ["xcrun", "devicectl", "device", "copy", "from", "--device", device,
+         "--domain-type", "appDataContainer", "--domain-identifier", "com.shin1ohno.yebisu",
+         "--source", f"Documents/history-{run_id}.jsonl", "--destination", str(history),
+         "--json-output", str(copy_json)],
+    ]
+    outcome = {"commands": [], "probes_complete": False, "process_format_verified": False,
+               "crash_format_verified": False, "error": None}
+    try:
+        for argv, output in zip(commands, (processes, crashes, copy_json), strict=True):
+            result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+            outcome["commands"].append({"argv": argv, "exit_code": result.returncode,
+                                        "stdout": result.stdout, "stderr": result.stderr})
+            if result.returncode != 0 or not output.is_file():
+                raise CaptureError(f"preflight probe failed or missing output (exit {result.returncode})")
+            with output.open(encoding="utf-8") as stream:
+                document = json.load(stream)
+            if not isinstance(document, dict) or document.get("error") is not None:
+                raise CaptureError("preflight probe JSON contains an error")
+            info = document.get("info")
+            if not isinstance(info, dict) or info.get("outcome") != "success":
+                raise CaptureError("preflight probe JSON does not confirm success")
+        if not history.is_file() or history.stat().st_size == 0:
+            raise CaptureError("run-start receipt was not copied")
+        outcome["probes_complete"] = True
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["probes_complete"]:
         raise CaptureError(outcome["error"])
     return outcome
