@@ -30,6 +30,9 @@ mod herdr_doc_remove_tests;
 pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
+pub(crate) mod history;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]
@@ -776,10 +779,7 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
     stream.set_read_timeout(Some(Duration::from_millis(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let stream = SshStream { stream, tunnel };
-    Ok(sheprd_core_client::CoreBackend::new(
-        sheprd_core_client::Core::over(stream)?,
-        10000,
-    ))
+    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
 }
 #[cfg(target_os = "ios")]
 struct SshStream {

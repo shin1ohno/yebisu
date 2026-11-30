@@ -1,0 +1,242 @@
+{
+  "schema": 2,
+  "device": {
+    "kind": "physical",
+    "name": "owner iPad",
+    "model": "iPad mini",
+    "os": "27.2"
+  },
+  "app": {
+    "bundle_id": "com.shin1ohno.yebisu",
+    "git_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "fork": {
+    "revision": "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea"
+  },
+  "host": {
+    "name": "pro-dev",
+    "history_mb": 50.0
+  },
+  "scenario": {
+    "panes": 4,
+    "columns": 200,
+    "filled_rows": 50000
+  },
+  "memory": {
+    "metric": "phys_footprint",
+    "tool": "Instruments Activity Monitor",
+    "arm64_cell_bytes": 24,
+    "arm64_row_bytes": 32,
+    "baseline_bytes": 300000000,
+    "peak_bytes": 1200000000
+  },
+  "fill": {
+    "connection_kept": true,
+    "memory_bytes": 1150000000,
+    "panes": [
+      {
+        "terminal": "t1",
+        "columns": 200,
+        "history_rows": 50000,
+        "oldest_expected": "t1:0000000",
+        "oldest_seen": "t1:0000000",
+        "newest_expected": "t1:0049999",
+        "newest_seen": "t1:0049999",
+        "contiguous": true,
+        "duplicates": 0
+      },
+      {
+        "terminal": "t2",
+        "columns": 200,
+        "history_rows": 50000,
+        "oldest_expected": "t2:0000000",
+        "oldest_seen": "t2:0000000",
+        "newest_expected": "t2:0049999",
+        "newest_seen": "t2:0049999",
+        "contiguous": true,
+        "duplicates": 0
+      },
+      {
+        "terminal": "t3",
+        "columns": 200,
+        "history_rows": 50000,
+        "oldest_expected": "t3:0000000",
+        "oldest_seen": "t3:0000000",
+        "newest_expected": "t3:0049999",
+        "newest_seen": "t3:0049999",
+        "contiguous": true,
+        "duplicates": 0
+      },
+      {
+        "terminal": "t4",
+        "columns": 200,
+        "history_rows": 50000,
+        "oldest_expected": "t4:0000000",
+        "oldest_seen": "t4:0000000",
+        "newest_expected": "t4:0049999",
+        "newest_seen": "t4:0049999",
+        "contiguous": true,
+        "duplicates": 0
+      }
+    ]
+  },
+  "returns": [
+    {
+      "index": 1,
+      "history_rows": 10000,
+      "memory_bytes": 1200000000,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 2,
+      "history_rows": 10000,
+      "memory_bytes": 1200000000,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 3,
+      "history_rows": 10000,
+      "memory_bytes": 1200000000,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 4,
+      "history_rows": 10000,
+      "memory_bytes": 900000000,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 5,
+      "history_rows": 10000,
+      "memory_bytes": 905242880,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 6,
+      "history_rows": 10000,
+      "memory_bytes": 910485760,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 7,
+      "history_rows": 10000,
+      "memory_bytes": 915728640,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 8,
+      "history_rows": 10000,
+      "memory_bytes": 920971520,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 9,
+      "history_rows": 10000,
+      "memory_bytes": 926214400,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 10,
+      "history_rows": 10000,
+      "memory_bytes": 931457280,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 11,
+      "history_rows": 10000,
+      "memory_bytes": 936700160,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 12,
+      "history_rows": 10000,
+      "memory_bytes": 941943040,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 13,
+      "history_rows": 10000,
+      "memory_bytes": 947185920,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 14,
+      "history_rows": 10000,
+      "memory_bytes": 952428800,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 15,
+      "history_rows": 10000,
+      "memory_bytes": 957671680,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 16,
+      "history_rows": 10000,
+      "memory_bytes": 962914560,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 17,
+      "history_rows": 10000,
+      "memory_bytes": 968157440,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 18,
+      "history_rows": 10000,
+      "memory_bytes": 973400320,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 19,
+      "history_rows": 10000,
+      "memory_bytes": 978643200,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    },
+    {
+      "index": 20,
+      "history_rows": 10000,
+      "memory_bytes": 983886080,
+      "transfer_bytes": 8080000,
+      "markers_ok": true
+    }
+  ],
+  "markers": {
+    "oldest_expected": "t3:0009960",
+    "oldest_seen": "t3:0009960",
+    "newest_expected": "t3:0059999",
+    "newest_seen": "t3:0059999",
+    "contiguous": true,
+    "duplicates": 0
+  },
+  "transfer": {
+    "attaches": 24,
+    "total_bytes": 200000000
+  },
+  "crash": {
+    "terminated": false,
+    "jetsam": false,
+    "crash_reports": 0
+  }
+}
