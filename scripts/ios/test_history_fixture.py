@@ -18,8 +18,8 @@ import unittest
 SCRIPT = Path(__file__).with_name("history-fixture.py")
 
 
-def wait_phase(path, phase, process):
-    deadline = time.monotonic() + 10
+def wait_phase(path, phase, process, *, drain_fd=None, timeout=10):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.is_file():
             data = json.loads(path.read_text())
@@ -29,6 +29,8 @@ def wait_phase(path, phase, process):
                 raise AssertionError(data)
         if process.poll() is not None:
             raise AssertionError(f"fixture exited {process.returncode}")
+        if drain_fd is not None and select.select([drain_fd], [], [], 0)[0]:
+            os.read(drain_fd, 65536)
         time.sleep(0.01)
     raise AssertionError(f"fixture did not reach {phase}")
 
@@ -104,7 +106,7 @@ class FixtureTests(unittest.TestCase):
                 if select.select([master], [], [], .1)[0]: output.extend(os.read(master, 65536))
             self.assertIn(b"\x1b[?1049h", output)
             control(receipt, 4, "stop-editor")
-            stopped = wait_phase(receipt, "editor-stopped", process)
+            stopped = wait_phase(receipt, "editor-stopped", process, drain_fd=master, timeout=20)
             self.assertIsInstance(stopped["editor_exit"], int)
             with self.assertRaises(ProcessLookupError): os.kill(running["editor_pid"], 0)
             control(receipt, 5, "stop")
