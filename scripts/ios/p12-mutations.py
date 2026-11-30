@@ -118,6 +118,11 @@ CASES = [
      "", "palette::tests::view::outside_and_close_button_retire_palette"),
     ("M-F9-height", "palette/view.rs", "        let max_height = (usable_height - 32.).min(780.);",
      "        let max_height = 780.;", "palette::tests::view::palette_controls_remain_inside_usable_viewport"),
+    # The removed inline palette list reserved 200 px (base action_view.rs:72).
+    ("M-F9-inline", "terminal_view.rs",
+     "            .child(\n                div()\n                    .id(\"terminal-input\")",
+     "            .when(self.actions.palette.is_open(), |view| view.child(div().h(gpui::px(200.))))\n            .child(\n                div()\n                    .id(\"terminal-input\")",
+     "palette::tests::view::overlay_preserves_terminal_geometry_and_publishes_paint"),
     ("M-F12-count", "palette/model.rs", "    let total = commands.clone().count();",
      "    let total = commands.clone().filter(|row| row.available).count();",
      "palette::tests::model::available_total_uses_unfiltered_catalog"),
@@ -205,8 +210,8 @@ def main():
         original = path.read_text()
         if original.count(old) != 1:
             raise SystemExit(f"{name}: source anchor must occur exactly once")
-        if name == "M-F11-stale-ticket":
-            head_file = subprocess.run(["git", "show", "HEAD:crates/yebisu/src/input_retirement.rs"],
+        if name in {"M-F11-stale-ticket", "M-F9-inline"}:
+            head_file = subprocess.run(["git", "show", f"HEAD:crates/yebisu/src/{filename}"],
                                        cwd=ROOT, check=True, capture_output=True).stdout
             if path.read_bytes() != head_file:
                 raise SystemExit(f"{name}: source differs from HEAD before mutation")
@@ -238,7 +243,7 @@ def main():
             path.write_text(original)
             for extra_path, extra_original, _, _ in extra:
                 extra_path.write_text(extra_original)
-            if name == "M-F11-stale-ticket":
+            if name in {"M-F11-stale-ticket", "M-F9-inline"}:
                 restored = path.read_bytes()
                 if restored != head_file:
                     raise SystemExit(f"{name}: source differs from HEAD after restoration")

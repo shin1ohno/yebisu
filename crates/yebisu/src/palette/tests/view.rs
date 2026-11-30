@@ -51,6 +51,7 @@ fn overlay_preserves_terminal_geometry_and_publishes_paint(cx: &mut TestAppConte
         }
         assert_eq!(state["field_focused"], true);
     });
+    let insets_before = view.read_with(cx, |this, _| this.shell.fit.insets.clone());
     view.update(cx, |this, cx| {
         this.shell.fit.insets = Some(gpui::WindowInsets {
             ime: gpui::Edges {
@@ -78,6 +79,18 @@ fn overlay_preserves_terminal_geometry_and_publishes_paint(cx: &mut TestAppConte
             "panel overlaps docked keyboard: {state}"
         );
     });
+    view.update(cx, |this, cx| {
+        this.shell.fit.insets = insets_before;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| view.update(cx, |this, cx| this.close_palette(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("terminal-input"),
+        before,
+        "terminal changed after palette close"
+    );
 }
 
 #[gpui::test]
