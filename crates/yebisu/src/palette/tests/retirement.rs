@@ -3,6 +3,42 @@ use gpui::{Bounds, ElementInputHandler, EntityInputHandler, InputHandler, TestAp
 use std::time::{Duration, Instant};
 
 #[gpui::test]
+fn stale_ticket_is_rejected_by_native_retirement_callbacks(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, _) = super::support::connected(cx, core);
+        view.update(cx, |this, _| {
+            this.terminal.input.fence();
+            let host = this.terminal.reconnect.target.clone();
+            let Some(stale) = this.begin_text_retirement(70) else {
+                panic!("no retirement ticket for prepare")
+            };
+            this.terminal.reconnect.target.push_str("-other");
+            assert!(
+                !this.prepare_text_retirement(&stale),
+                "stale prepare accepted"
+            );
+            assert!(this.terminal.input.requires_gesture());
+            this.terminal.reconnect.target = host.clone();
+
+            let Some(stale) = this.begin_text_retirement(71) else {
+                panic!("no retirement ticket for acknowledgement")
+            };
+            assert!(
+                this.prepare_text_retirement(&stale),
+                "current prepare refused"
+            );
+            this.terminal.reconnect.target.push_str("-other");
+            assert!(
+                !this.acknowledge_text_retirement(&stale),
+                "stale acknowledgement accepted"
+            );
+            assert!(this.terminal.input.requires_gesture());
+            this.terminal.reconnect.target = host;
+        });
+    }
+}
+
+#[gpui::test]
 fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let Ok((client, wire)) = crate::mock_peer::connect_recorded(1) else {

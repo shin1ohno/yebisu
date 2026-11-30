@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run real Rust source mutations, requiring the named regression to fail."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -23,6 +24,10 @@ CASES = [
      "native_menus::tests::palette_parity::menu_settings_palette_share_command_availability_on_both_hosts"),
     ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
      "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
+    ("M-F11-stale-ticket", "input_retirement.rs",
+     "        self.retirement.pending.as_ref() == Some(ticket) && ticket.owner == self.retirement_owner()",
+     "        let _ = ticket; true",
+     "palette::tests::retirement::stale_ticket_is_rejected_by_native_retirement_callbacks"),
     ("M-F11-schedule", "palette/controller.rs", "                self.retire_palette_in_window(cx);\n                self.terminal.restore_keys = true;",
      "                self.retire_palette_in_window(cx);", "palette::tests::lifecycle::inactive_palette_defers_restore_until_the_terminal_is_ready"),
     ("availability", "actions.rs", "                available,", "                available: true,",
@@ -125,6 +130,10 @@ CASES = [
     ("M-F7-reason", "palette/view.rs", "                    .children(row.reason.as_ref().map(|reason| {",
      "                    .children(row.reason.as_ref().filter(|_| false).map(|reason| {",
      "palette::tests::view::disabled_row_stays_visible_and_explains_its_reason"),
+    ("M-F7-prefix", "palette/view.rs",
+     "        let shortcuts = actions::presentation::shortcut_labels(&self.terminal, &self.actions, row);",
+     "        let shortcuts = vec![String::from(\"ctrl+b c\")];",
+     "palette::tests::view::palette_paints_loaded_host_shortcut_on_both_hosts"),
     ("M-F10-return", "palette/field.rs", "        } else if key == \"enter\" && self.input.marked.is_none() {",
      "        } else if key == \"enter\" {", "palette::tests::input::marked_keys_do_not_activate_or_leak"),
     # SH1-157 L6 (plan v2 7.11, S-10): Host / Space picks compare the shown
@@ -191,6 +200,11 @@ def main():
         original = path.read_text()
         if original.count(old) != 1:
             raise SystemExit(f"{name}: source anchor must occur exactly once")
+        if name == "M-F11-stale-ticket":
+            head_file = subprocess.run(["git", "show", "HEAD:crates/yebisu/src/input_retirement.rs"],
+                                       cwd=ROOT, check=True, capture_output=True).stdout
+            if path.read_bytes() != head_file:
+                raise SystemExit(f"{name}: source differs from HEAD before mutation")
         extra = []
         for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
             extra_path = SRC / extra_filename
@@ -219,6 +233,11 @@ def main():
             path.write_text(original)
             for extra_path, extra_original, _, _ in extra:
                 extra_path.write_text(extra_original)
+            if name == "M-F11-stale-ticket":
+                restored = path.read_bytes()
+                if restored != head_file:
+                    raise SystemExit(f"{name}: source differs from HEAD after restoration")
+                (OUT / (name + "-sha256.txt")).write_text(hashlib.sha256(restored).hexdigest() + "\n")
         restored_code, restored_output = run(name + "-restored", test)
         restored = ("Ran 1 test" in restored_output and "\nOK\n" in restored_output
                     if test.startswith("python:") else "1 passed; 0 failed" in restored_output)

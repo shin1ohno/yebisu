@@ -341,11 +341,12 @@ impl Smoke {
             .as_ref()
             .map(|session| session.qa.clone());
         let shortcuts = actions::presentation::shortcut_labels(&self.terminal, &self.actions, row);
-        let keys = if shortcuts.is_empty() {
+        let keys: String = if shortcuts.is_empty() {
             "—".into()
         } else {
             shortcuts.join(" / ")
         };
+        let key_selector = keys.clone();
         div()
             .id(name)
             .relative()
@@ -399,6 +400,7 @@ impl Smoke {
             )
             .child(
                 div()
+                    .debug_selector(move || format!("palette-keycap-{name}-{key_selector}"))
                     .when(!row.available, |keycap| keycap.line_through())
                     .child(keys),
             )

@@ -195,6 +195,27 @@ fn disabled_row_stays_visible_and_explains_its_reason(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn palette_paints_loaded_host_shortcut_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, _) = super::support::connected(cx, core);
+        view.update(cx, |this, _| {
+            this.actions.herdr_prefix = true;
+            this.actions.host_keys.set_test_config(
+                &this.terminal,
+                "[keys]\nprefix = 'ctrl+a'\nnew_tab = ['prefix+c', 'alt+t']",
+            );
+        });
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("palette-keycap-new_tab-ctrl+a c / alt+t")
+                .is_some(),
+            "loaded host shortcut was not painted for core={core}"
+        );
+    }
+}
+
+#[gpui::test]
 fn palette_controls_remain_inside_usable_viewport(cx: &mut TestAppContext) {
     for core in [false, true] {
         let (view, cx, _wire) = super::support::connected(cx, core);
