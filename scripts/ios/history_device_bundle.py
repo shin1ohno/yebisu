@@ -69,11 +69,29 @@ def attachment_join(manifest, spawned, ready_events, core_before, core_first, el
     return run_id, panes, columns, ids, events, script, directory
 
 
-def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms):
+def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms, replay=None):
     """Plan fills only after the same four attached and blank panes match PTYs."""
     run_id, panes, columns, ids, events, script, directory = attachment_join(
         manifest, spawned, ready_events, core_before, core_first, elapsed_ms
     )
+    if (not isinstance(replay, dict) or replay.get("kind") != "initial-replay"
+            or replay.get("run_id") != run_id or replay.get("connection_id") != spawned.get("connection_id")
+            or type(replay.get("epoch")) is not int
+            or any(event.get("epoch") != replay["epoch"] for event in events.values())):
+        raise EvidenceError("missing or mismatched initial replay receipt")
+    replay_panes = replay.get("panes")
+    if not isinstance(replay_panes, list) or len(replay_panes) != panes:
+        raise EvidenceError("initial replay does not cover four panes")
+    replay_ids, requests = set(), set()
+    for item in replay_panes:
+        if (not isinstance(item, dict) or item.get("terminal_id") not in ids[:panes]
+                or type(item.get("request_id")) is not int or item["request_id"] <= 0
+                or type(item.get("payload_bytes")) is not int or item["payload_bytes"] < 0):
+            raise EvidenceError("invalid initial replay measurement")
+        replay_ids.add(item["terminal_id"])
+        requests.add(item["request_id"])
+    if len(replay_ids) != panes or len(requests) != panes:
+        raise EvidenceError("duplicate initial replay attachment")
     if not isinstance(fixtures, list) or len(fixtures) != panes:
         raise EvidenceError("missing four PTY readiness receipts")
     controls = []
@@ -118,7 +136,7 @@ def init_controls(manifest, spawned, ready_events, waiting, core_before, core_fi
 
 
 def send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
-                  elapsed_ms, capture, runner, *, phase):
+                  elapsed_ms, capture, runner, *, phase, replay=None):
     """Validate all evidence before sending any one-shot owned control."""
     from pathlib import Path
     if phase not in ("init", "fill"):
@@ -130,7 +148,8 @@ def send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_befor
     outcome = {"complete": False, "sent": receipts, "error": None}
     try:
         validator = init_controls if phase == "init" else fill_controls
-        controls = validator(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms)
+        controls = validator(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms, replay) if phase == "fill" else validator(
+            manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms)
         prefix = manifest.get("host_exec_prefix")
         if not isinstance(prefix, list):
             raise EvidenceError("host execution prefix is missing")
@@ -150,6 +169,6 @@ def send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_befor
 
 
 def send_fill_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
-                       elapsed_ms, capture, runner):
+                       elapsed_ms, capture, runner, replay=None):
     return send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
-                         elapsed_ms, capture, runner, phase="fill")
+                         elapsed_ms, capture, runner, phase="fill", replay=replay)

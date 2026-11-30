@@ -502,7 +502,7 @@ pub(super) fn register(
     })
 }
 
-pub(super) fn current_snapshot() -> crate::Result<Snapshot> {
+pub(super) fn current_snapshot() -> crate::Result<Option<Snapshot>> {
     CURRENT.with(|current| {
         let current = current.borrow();
         let (accounting, lost) = current.as_ref().ok_or(crate::Error::HistoryObservation(
@@ -513,10 +513,13 @@ pub(super) fn current_snapshot() -> crate::Result<Snapshot> {
                 "transport observations dropped",
             ));
         }
-        let accounting = accounting
-            .try_lock()
-            .map_err(|_| crate::Error::HistoryObservation("transport observer busy"))?;
-        Ok(accounting.snapshot())
+        match accounting.try_lock() {
+            Ok(accounting) => Ok(Some(accounting.snapshot())),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => Err(crate::Error::HistoryObservation(
+                "transport observer poisoned",
+            )),
+        }
     })
 }
 

@@ -225,7 +225,7 @@ fn observer_registration_is_thread_scoped_and_loss_fails_closed() {
         assert!(
             current_snapshot()
                 .unwrap_or_else(|e| panic!("snapshot: {e}"))
-                .incomplete
+                .is_some_and(|snapshot| snapshot.incomplete)
         );
         assert!(register(accounting, lost.clone()).is_err());
         lost.store(true, Ordering::Release);

@@ -161,6 +161,77 @@ impl Active {
     }
 
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn census_index(&self) -> Option<usize> {
+        self.census.as_ref().map(|(index, _)| *index)
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn census_ids(&self) -> &[String] {
+        &self.qa_ids
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn census_blank(&self, panes: usize, columns: u16, rows: u16) -> bool {
+        self.qa_ids.len() == panes
+            && self.screens.len() == panes
+            && self.screens.iter().all(|screen| {
+                let (Some(frame), Some(scroll)) = (&screen.frame, screen.scroll) else {
+                    return false;
+                };
+                !screen.ended
+                    && frame.width == columns
+                    && frame.height == rows
+                    && scroll.rows == rows
+                    && scroll.history == 0
+                    && scroll.offset == 0
+                    && frame.cells.len() == usize::from(columns) * usize::from(rows)
+                    && frame
+                        .cells
+                        .iter()
+                        .all(|cell| cell.symbol == " " && !cell.skip)
+            })
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn census_ready(
+        &self,
+        panes: usize,
+        history: usize,
+        emitted: usize,
+    ) -> bool {
+        if self.qa_ids.len() != panes || self.screens.len() != panes || emitted == 0 {
+            return false;
+        }
+        self.screens.iter().zip(&self.qa_ids).all(|(screen, id)| {
+            let (Some(frame), Some(scroll)) = (&screen.frame, screen.scroll) else {
+                return false;
+            };
+            if screen.ended
+                || frame.width == 0
+                || scroll.history != history
+                || scroll.offset != 0
+                || scroll.rows != frame.height
+                || frame.cells.len() != usize::from(frame.width) * usize::from(frame.height)
+            {
+                return false;
+            }
+            let last = frame
+                .cells
+                .chunks(usize::from(frame.width))
+                .rev()
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| cell.symbol.as_str())
+                        .collect::<String>()
+                })
+                .find(|row| !row.trim_end_matches(' ').is_empty());
+            last.is_some_and(|line| {
+                line.trim_end_matches(' ') == format!("{id}:{:07}", emitted - 1)
+            })
+        })
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     pub(in crate::core) fn start_census(
         &mut self,
         index: usize,

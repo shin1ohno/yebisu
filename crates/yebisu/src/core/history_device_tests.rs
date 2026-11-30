@@ -297,6 +297,12 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
         initial_doc_selection: None,
     };
     let worker = std::thread::spawn(move || {
+        crate::core::history_transport::register(
+            Arc::new(Mutex::new(
+                crate::core::history_transport::Accounting::default(),
+            )),
+            Arc::new(AtomicBool::new(false)),
+        )?;
         crate::history_device::set_test_active(Some(qa));
         let inbox = Arc::new(Mutex::new(Live::default()));
         let sessions = Arc::new(Mutex::new(SessionLists::default()));
@@ -523,7 +529,8 @@ fn gate_progress_requires_all_panes_intervals_and_twenty_real_returns() -> crate
         assert_eq!(gate.completed(), number);
     }
     assert!(gate.finished());
-    assert!(gate.transition("target", "parking").is_err());
+    gate.transition("target", "parking")?;
+    assert_eq!(gate.completed(), 20);
     Ok(())
 }
 
@@ -595,4 +602,201 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
         .map_err(|_| crate::Error::HistoryObservation("test stopper panicked"))?;
     assert!(result.is_err_and(|error| error.to_string().contains("premature tab transition")));
     Ok(())
+}
+
+#[test]
+fn replay_bytes_require_unique_live_channels_without_fallback() -> crate::Result<()> {
+    use crate::core::history_transport::{Attachment, Snapshot};
+    let ids = vec!["t1".to_owned(), "t2".to_owned()];
+    let item = |id: &str, request_id| Attachment {
+        request_id,
+        terminal: id.into(),
+        history: 10_000,
+        columns: 200,
+        rows: 40,
+        channel: Some(request_id as u32),
+        inbound_payload: 100,
+        inbound_wire: 109,
+        outbound_wire: 0,
+        closed: false,
+        refused: false,
+    };
+    let mut snapshot = Snapshot {
+        attachments: vec![item("t1", 1), item("t2", 2)],
+        ..Snapshot::default()
+    };
+    assert_eq!(
+        super::target_bytes(&snapshot, &ids, 200)?,
+        Some(vec![(1, 100), (2, 100)])
+    );
+    snapshot.incomplete = true;
+    assert_eq!(super::target_bytes(&snapshot, &ids, 200)?, None);
+    snapshot.incomplete = false;
+    snapshot.attachments[0].history = 0;
+    assert!(super::target_bytes(&snapshot, &ids, 200).is_err());
+    snapshot.attachments[0].history = 10_000;
+    snapshot.attachments.push(item("t1", 3));
+    assert_eq!(super::target_bytes(&snapshot, &ids, 200)?, None);
+    Ok(())
+}
+
+#[test]
+fn driver_scans_full_private_emulator_with_injected_transport_receipts() -> crate::Result<()> {
+    std::thread::spawn(|| -> crate::Result<()> {
+        use crate::core::history_transport::{Accounting, register};
+        use crate::core::worker::Active;
+        use crate::core_mock::Host;
+        use sheprd_backend::Size;
+        use sheprd_core_client::frame::{Kind, encode};
+        use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
+        use std::time::{Duration, Instant};
+        let host = Host::default();
+        host.history().enable(100_000);
+        let (backend, _) = host.recorded(false)?;
+        let manifest = crate::history_device::Manifest::parse(
+            r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000}"#,
+        )?;
+        let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+        let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
+        let (events, received) = mpsc::sync_channel(32);
+        let qa = crate::history_device::HistoryQa { manifest,
+            observation: crate::observation::Observation::injected(events), launch_id: "test".into() };
+        let mut active = Active::attach_fixed(&backend, &mut workspace, Size::new(120, 40)?, None, Some(120))?;
+        let mut accounting = Accounting::default();
+        accounting.feed(false, b"{}\n"); accounting.feed(true, b"{}\n");
+        let request = serde_json::json!({"id":1,"method":"terminal.attach","params":{"terminal":id,"cols":120,"rows":40,"history":10000}});
+        let answer = serde_json::json!({"id":1,"result":{"channel":7,"terminal":{"address":id}}});
+        let request = encode(0, Kind::Data, request.to_string().as_bytes()).map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+        let answer = encode(0, Kind::Data, answer.to_string().as_bytes()).map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+        accounting.feed(false, &request); accounting.feed(true, &answer);
+        register(Arc::new(Mutex::new(accounting)), Arc::new(AtomicBool::new(false)))?;
+        host.history().print(&id, 60_000);
+        let mut driver = super::GateDriver::new(super::GateProgress::new("target".into(), "parking".into(), 1)?);
+        driver.initial_recorded = true; // Test starts after the blank replay receipt.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut census = None;
+        let mut interval = false;
+        while Instant::now() < deadline && !interval {
+            driver.poll(&mut active, &qa, 7, 1, Some(40))?;
+            for event in received.try_iter() {
+                match event["kind"].as_str() {
+                    Some("pane-census") => census = Some(event),
+                    Some("interval-complete") => interval = true,
+                    _ => (),
+                }
+            }
+        }
+        let census = census.ok_or(crate::Error::HistoryObservation("driver census missing"))?;
+        assert!(interval);
+        assert_eq!(census["return_index"], 0);
+        assert_eq!(census["history_rows"], 50_000);
+        assert_eq!(census["oldest_seen"], format!("{id}:0009960"));
+        assert_eq!(census["newest_seen"], format!("{id}:0059999"));
+        assert_eq!(active.screens[0].scroll.map(|p| p.offset), Some(0));
+        Ok(())
+    }).join().map_err(|_| crate::Error::HistoryObservation("driver test panicked"))?
+}
+
+#[test]
+fn driver_restores_pane_when_transport_changes_during_scan() -> crate::Result<()> {
+    std::thread::spawn(|| -> crate::Result<()> {
+        use crate::core::history_transport::{Accounting, register};
+        use crate::core::worker::Active;
+        use crate::core_mock::Host;
+        use sheprd_backend::{Size, Terminal as _};
+        use sheprd_core_client::frame::{Kind, encode};
+        use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
+        use std::time::{Duration, Instant};
+        let host = Host::default(); host.history().enable(100_000);
+        let (backend, _) = host.recorded(false)?;
+        let manifest = crate::history_device::Manifest::parse(
+            r#"{"run_id":"run-2","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+        )?;
+        let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+        let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
+        let (events, _received) = mpsc::sync_channel(32);
+        let qa = crate::history_device::HistoryQa { manifest,
+            observation: crate::observation::Observation::injected(events), launch_id: "test".into() };
+        let mut active = Active::attach_fixed(&backend, &mut workspace, Size::new(120, 40)?, None, Some(120))?;
+        host.history().print(&id, 1000);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while active.screens[0].scroll.is_none_or(|p| p.history != 960) {
+            for update in active.terminals[0].next(Duration::from_millis(5))? { active.screens[0].apply(update); }
+            if Instant::now() >= deadline { return Err(crate::Error::HistoryObservation("fixture timeout")); }
+        }
+        let visible = active.screens[0].frame.clone();
+        let mut accounting = Accounting::default();
+        accounting.feed(false, b"{}\n"); accounting.feed(true, b"{}\n");
+        let request = serde_json::json!({"id":1,"method":"terminal.attach","params":{"terminal":id,"cols":120,"rows":40,"history":10000}});
+        let answer = serde_json::json!({"id":1,"result":{"channel":7,"terminal":{"address":id}}});
+        for (inbound, value) in [(false, request), (true, answer)] {
+            let frame = encode(0, Kind::Data, value.to_string().as_bytes()).map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+            accounting.feed(inbound, &frame);
+        }
+        let accounting = Arc::new(Mutex::new(accounting));
+        register(accounting.clone(), Arc::new(AtomicBool::new(false)))?;
+        let mut driver = super::GateDriver::new(super::GateProgress::new("target".into(), "parking".into(), 1)?);
+        driver.progress.start_scan()?;
+        driver.baseline = Some(vec![(1, 0)]);
+        active.start_census(0, 1000, 960)?;
+        let data = encode(7, Kind::Data, b"late").map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+        accounting.lock().map_err(|_| crate::Error::HistoryObservation("test lock failed"))?.feed(true, &data);
+        loop {
+            match driver.poll(&mut active, &qa, 7, 1, Some(40)) {
+                Err(error) => {
+                    assert!(error.to_string().contains("census invalidated"));
+                    assert_eq!(active.screens[0].frame, visible);
+                    break;
+                }
+                Ok(_) => (),
+            }
+            if Instant::now() >= deadline { return Err(crate::Error::HistoryObservation("cancel timeout")); }
+        }
+        Ok(())
+    }).join().map_err(|_| crate::Error::HistoryObservation("driver test panicked"))?
+}
+
+#[test]
+fn driver_records_blank_replay_before_fill_is_released() -> crate::Result<()> {
+    std::thread::spawn(|| -> crate::Result<()> {
+        use crate::core::history_transport::{Accounting, register};
+        use crate::core::worker::Active;
+        use crate::core_mock::Host;
+        use sheprd_backend::Size;
+        use sheprd_core_client::frame::{Kind, encode};
+        use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
+        use std::time::{Duration, Instant};
+        let host = Host::default(); host.history().enable(100_000);
+        let (backend, _) = host.recorded(false)?;
+        let manifest = crate::history_device::Manifest::parse(
+            r#"{"run_id":"run-3","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":60000}"#,
+        )?;
+        let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+        let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
+        let (events, received) = mpsc::sync_channel(32);
+        let qa = crate::history_device::HistoryQa { manifest,
+            observation: crate::observation::Observation::injected(events), launch_id: "test".into() };
+        let mut active = Active::attach_fixed(&backend, &mut workspace, Size::new(120, 40)?, None, Some(120))?;
+        let mut accounting = Accounting::default();
+        accounting.feed(false, b"{}\n"); accounting.feed(true, b"{}\n");
+        let request = serde_json::json!({"id":1,"method":"terminal.attach","params":{"terminal":id,"cols":120,"rows":40,"history":10000}});
+        let answer = serde_json::json!({"id":1,"result":{"channel":7,"terminal":{"address":id}}});
+        for (inbound, value) in [(false, request), (true, answer)] {
+            let frame = encode(0, Kind::Data, value.to_string().as_bytes()).map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+            accounting.feed(inbound, &frame);
+        }
+        register(Arc::new(Mutex::new(accounting)), Arc::new(AtomicBool::new(false)))?;
+        let mut driver = super::GateDriver::new(super::GateProgress::new("target".into(), "parking".into(), 1)?);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let event = loop {
+            driver.poll(&mut active, &qa, 7, 1, Some(40))?;
+            if let Some(event) = received.try_iter().find(|event| event["kind"] == "initial-replay") { break event; }
+            if Instant::now() >= deadline { return Err(crate::Error::HistoryObservation("blank replay timeout")); }
+        };
+        assert_eq!(event["connection_id"], 7);
+        assert_eq!(event["panes"][0]["terminal_id"], id);
+        assert_eq!(event["panes"][0]["request_id"], 1);
+        assert_eq!(event["panes"][0]["payload_bytes"], 0);
+        Ok(())
+    }).join().map_err(|_| crate::Error::HistoryObservation("driver test panicked"))?
 }

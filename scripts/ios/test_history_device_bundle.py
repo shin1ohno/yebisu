@@ -29,6 +29,12 @@ def evidence():
     return manifest, spawned, events, fixtures, later, first, 2000
 
 
+def replay():
+    return {"kind": "initial-replay", "run_id": "run-1", "connection_id": 3, "epoch": 0,
+            "panes": [{"terminal_id": f"t{i}", "request_id": i, "payload_bytes": 10}
+                      for i in range(1, 5)]}
+
+
 class FillGateTests(unittest.TestCase):
     def test_init_uses_actual_spawned_ids_only_after_app_attachments(self):
         args = list(evidence())
@@ -56,11 +62,38 @@ class FillGateTests(unittest.TestCase):
             calls.append(argv)
             return subprocess.CompletedProcess(argv, 0, "", "")
         with tempfile.TemporaryDirectory() as root:
-            result = bundle.send_fill_controls(root, *args, capture, runner)
+            result = bundle.send_fill_controls(root, *args, capture, runner, replay())
             self.assertEqual(len(result), 4)
             self.assertEqual(len(calls), 4)
             self.assertTrue(all(call[-2:] == ["--op", "fill"] for call in calls))
             self.assertTrue(all(Path(path).is_file() for path in result))
+
+    def test_missing_initial_replay_never_sends_fill(self):
+        calls = []
+        def runner(argv, **_options):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(bundle.EvidenceError, "initial replay"):
+                bundle.send_fill_controls(root, *evidence(), capture, runner)
+            self.assertEqual(calls, [])
+
+    def test_wrong_initial_replay_never_sends_fill(self):
+        for mutation in ("wrong-connection", "wrong-epoch", "missing-pane", "duplicate-request", "negative-bytes"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
+                initial = replay()
+                if mutation == "wrong-connection": initial["connection_id"] += 1
+                elif mutation == "wrong-epoch": initial["epoch"] += 1
+                elif mutation == "missing-pane": initial["panes"].pop()
+                elif mutation == "duplicate-request": initial["panes"][1]["request_id"] = initial["panes"][0]["request_id"]
+                elif mutation == "negative-bytes": initial["panes"][0]["payload_bytes"] = -1
+                calls = []
+                def runner(argv, **_options):
+                    calls.append(argv)
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                with self.assertRaises(bundle.EvidenceError):
+                    bundle.send_fill_controls(root, *evidence(), capture, runner, initial)
+                self.assertEqual(calls, [])
 
     def test_missing_or_mismatched_evidence_never_sends_fill(self):
         for mutation in ("missing-c", "missing-p", "wrong-run", "wrong-core", "wrong-size", "duplicate-id", "late-input"):
@@ -78,6 +111,6 @@ class FillGateTests(unittest.TestCase):
                     calls.append(argv)
                     return subprocess.CompletedProcess(argv, 0, "", "")
                 with self.assertRaises(bundle.EvidenceError):
-                    bundle.send_fill_controls(root, *args, capture, runner)
+                    bundle.send_fill_controls(root, *args, capture, runner, replay())
                 self.assertEqual(calls, [])
                 self.assertFalse(json.loads((Path(root) / "fill-status.json").read_text())["complete"])

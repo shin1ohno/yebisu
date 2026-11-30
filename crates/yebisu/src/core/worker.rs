@@ -105,11 +105,13 @@ pub(super) fn run(
             .ok_or(crate::Error::HistoryObservation("parking tab missing"))?
             .id
             .clone();
-        Some(super::history_device::GateProgress::new(
-            target,
-            parking,
-            usize::from(qa.manifest.panes),
-        )?)
+        Some(super::history_device::GateDriver::new(
+            super::history_device::GateProgress::new(
+                target,
+                parking,
+                usize::from(qa.manifest.panes),
+            )?,
+        ))
     } else {
         None
     };
@@ -252,6 +254,20 @@ pub(super) fn run(
             {
                 return Err(crate::Error::HistoryObservation(
                     "unsupported action in history QA",
+                ));
+            }
+            #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+            if let Some(gate) = &mut gate
+                && !gate.progress.finished()
+                && (matches!(&command.command, Command::Input(..) | Command::Wheel { .. })
+                    || (gate.started() && matches!(&command.command, Command::Focus(_)))
+                    || matches!(&command.command, Command::Resize(next) if gate.started() && *next != size))
+            {
+                if gate.cancel(&mut active)? {
+                    continue;
+                }
+                return Err(crate::Error::HistoryObservation(
+                    "input or geometry changed during gate",
                 ));
             }
             let queued_epoch = command.input_epoch;
@@ -456,7 +472,12 @@ pub(super) fn run(
                         let from = previous
                             .as_deref()
                             .ok_or(crate::Error::HistoryObservation("current tab missing"))?;
-                        gate.transition(from, &id)?;
+                        if let Err(error) = gate.progress.transition(from, &id) {
+                            if gate.cancel(&mut active)? {
+                                continue;
+                            }
+                            return Err(error);
+                        }
                     }
                     if let Some(next) = tab_commands::select(
                         &backend,
@@ -617,16 +638,27 @@ pub(super) fn run(
             if changed {
                 active.resize(saved, size, column.latest())?;
             }
-            for (terminal, screen) in active.terminals.iter_mut().zip(&mut active.screens) {
-                if screen.ended {
-                    continue;
-                }
-                for update in terminal.next(Duration::from_millis(8))? {
-                    if matches!(update, SurfaceUpdate::Ended(_)) {
-                        epoch += 1;
+            #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+            let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate) {
+                changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
+                true
+            } else {
+                false
+            };
+            #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
+            let qa_drained = false;
+            if !qa_drained {
+                for (terminal, screen) in active.terminals.iter_mut().zip(&mut active.screens) {
+                    if screen.ended {
+                        continue;
                     }
-                    screen.apply(update);
-                    changed = true;
+                    for update in terminal.next(Duration::from_millis(8))? {
+                        if matches!(update, SurfaceUpdate::Ended(_)) {
+                            epoch += 1;
+                        }
+                        screen.apply(update);
+                        changed = true;
+                    }
                 }
             }
         }
