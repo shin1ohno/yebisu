@@ -45,16 +45,26 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
                 "cached Find unavailable"
             );
             let inbox = this.terminal.link.inbox.clone();
+            let Some(session) = this.actions.palette.session.as_mut() else {
+                panic!("palette missing")
+            };
+            session.selected = Some(Selection::Command(Command::Find));
+            let Ok(held) = inbox.try_lock() else {
+                panic!("inbox busy")
+            };
+            this.activate_palette(window, cx);
+            assert!(
+                this.find.is_none() && this.find_open_retry.is_none(),
+                "busy retry escaped palette"
+            );
+            assert!(this.actions.palette.is_open(), "busy Find hid the palette");
+            drop(held);
             let Ok(mut live) = inbox.try_lock() else {
                 panic!("inbox busy")
             };
             let methods = live.methods.clone();
             live.methods.clear();
             drop(live);
-            let Some(session) = this.actions.palette.session.as_mut() else {
-                panic!("palette missing")
-            };
-            session.selected = Some(Selection::Command(Command::Find));
             this.activate_palette(window, cx);
             let Ok(mut live) = inbox.try_lock() else {
                 panic!("inbox busy after refusal")
