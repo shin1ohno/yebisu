@@ -81,7 +81,10 @@ class CoordinatorTests(unittest.TestCase):
     def test_host_probe_rejects_replacement_on_first_sample(self):
         self._exercise_host_probe(first_mismatch=True)
 
-    def _exercise_host_probe(self, first_mismatch):
+    def test_host_probe_reports_failed_replacement_cleanup(self):
+        self._exercise_host_probe(first_mismatch=True, stop_fails=True)
+
+    def _exercise_host_probe(self, first_mismatch, stop_fails=False):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root) / "run-1"
             run.mkdir(mode=0o700)
@@ -108,7 +111,7 @@ class CoordinatorTests(unittest.TestCase):
             program.write_text('#!/usr/bin/env python3\nimport json,os,sys\n'
                 'with open(os.environ["TEST_PROBE_LOG"],"a") as f: f.write(json.dumps({"argv":sys.argv[1:],"selectors":{k:v for k,v in os.environ.items() if k.startswith(("HC_","HERDR_"))}})+"\\n")\n'
                 'if sys.argv[2]=="status": print(os.environ["TEST_FAKE_STATUS"])\n'
-                'else:\n os.unlink(os.environ["TEST_SOCKET"]); print("{}")\n')
+                'else:\n if os.environ.get("TEST_STOP_FAIL")=="1": sys.exit(4)\n os.unlink(os.environ["TEST_SOCKET"]); print("{}")\n')
             program.chmod(0o700)
             allocation = {"host_run_dir":str(run), "host_runtime_dir":str(runtime), "host_state_dir":str(state),
                           "host_socket":str(endpoint), "core_session":"owned", "host_exec_prefix":[],
@@ -123,14 +126,18 @@ class CoordinatorTests(unittest.TestCase):
             def runner(argv, **kwargs):
                 env = {**os.environ,"PATH":str(fakebin)+os.pathsep+os.environ["PATH"],
                        "HC_SCOPE":"leak", "HC_TERMINAL_SOCKET":"leak", "HERDR_SECRET":"leak",
-                       "TEST_PROBE_LOG":str(marker), "TEST_SOCKET":str(endpoint), "TEST_FAKE_STATUS":json.dumps(document)}
+                       "TEST_PROBE_LOG":str(marker), "TEST_SOCKET":str(endpoint), "TEST_FAKE_STATUS":json.dumps(document),
+                       "TEST_STOP_FAIL":"1" if stop_fails else "0"}
                 return subprocess.run(argv, env=env, **kwargs)
             if first_mismatch:
-                with self.assertRaisesRegex(ValueError, "boot identity changed"):
+                message = "replacement cleanup failed" if stop_fails else "boot identity changed"
+                with self.assertRaisesRegex(ValueError, message):
                     history_device.allocated_core_status(run, "preflight", allocation, None, runner=runner)
                 invalid = json.loads((run / "core-invalidation.json").read_text())
                 self.assertEqual(invalid["phase"], "preflight")
                 self.assertFalse(invalid["resume_allowed"])
+                stopped = json.loads((run / "core-status-preflight.json").read_text())["stop"]
+                self.assertEqual(stopped["exit_code"], 4 if stop_fails else 0)
                 calls = [json.loads(line) for line in marker.read_text().splitlines()]
                 self.assertEqual([item["argv"] for item in calls], [["server","status","--json"],
                                                                     ["server","stop","--json"]])
