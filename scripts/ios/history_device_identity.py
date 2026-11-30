@@ -78,8 +78,9 @@ def select_artifact(lines, source, selected):
             or Path(item["target"]["src_path"]).resolve() != source / "crates/yebisu/src/main.rs"):
         raise ValueError("foreign source identity")
     executable = Path(item["executable"]).resolve(strict=True)
-    if executable != selected or "aarch64-apple-ios" not in executable.parts:
-        raise ValueError("selected executable is not the device artifact")
+    if (executable != selected or len(executable.parts) < 3
+            or executable.parts[-3:-1] != ("aarch64-apple-ios", "release")):
+        raise ValueError("selected executable is not the release device artifact")
     if item.get("profile", {}).get("test") is not False:
         raise ValueError("test or unknown build profile")
     digest = hashlib.sha256()

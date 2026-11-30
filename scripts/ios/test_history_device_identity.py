@@ -70,6 +70,13 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(identity.select_artifact(lines, self.root, executable)["executable"], str(executable))
         with self.assertRaisesRegex(ValueError, "exactly one"):
             identity.select_artifact(lines + lines, self.root, executable)
+        simulator = self.root / "target/aarch64-apple-ios-sim/release/yebisu"
+        simulator.parent.mkdir(parents=True)
+        simulator.write_bytes(b"simulator binary")
+        message["executable"] = str(simulator)
+        with self.assertRaisesRegex(ValueError, "release device artifact"):
+            identity.select_artifact([json.dumps(message)], self.root, simulator)
+        message["executable"] = str(executable)
         message["target"]["src_path"] = str(self.root / "foreign.rs")
         with self.assertRaisesRegex(ValueError, "foreign source"):
             identity.select_artifact([json.dumps(message)], self.root, executable)
