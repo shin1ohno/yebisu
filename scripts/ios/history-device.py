@@ -69,7 +69,8 @@ def main(argv=None):
         if args.command == "status":
             print(json.dumps(data, indent=2, sort_keys=True))
             return 0
-        message = "physical run collector is not yet available; no device action was performed"
+        message = ("physical run collector and real M5 calibration are pending; "
+                   "no device action was performed")
         data.update(phase="incomplete", failure=message,
                     updated_at=datetime.now(timezone.utc).isoformat())
         atomic_json(run / "run-status.json", data)

@@ -30,6 +30,7 @@ class CoordinatorTests(unittest.TestCase):
             rejected = invoke("run", "--run-dir", path)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn("no device action", rejected.stderr)
+            self.assertIn("real M5 calibration are pending", rejected.stderr)
             self.assertFalse((Path(path) / "bundle.json").exists())
             recorded = json.loads(invoke("status", "--run-dir", path).stdout)
             self.assertEqual(recorded["phase"], "incomplete")
