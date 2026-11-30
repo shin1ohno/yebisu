@@ -16,6 +16,29 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_allocation_requires_explicit_literal_topology_and_owned_paths(self):
+        import copy
+        valid = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                 "host_run_dir":"/owned/run-1", "device_run_dir":"/checkout/target/history-runs/run-1",
+                 "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                 "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                 "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+        self.assertEqual(history_device.validate_allocation(valid)["device_machine"], "mini")
+        local = dict(valid, device_exec_prefix=[], device_machine="", device_run_prefix=[],
+                     device_read_prefix=[], device_kill_prefix=[])
+        self.assertEqual(history_device.validate_allocation(local)["device_machine"], "")
+        for mutation in ("missing-machine", "wrong-machine", "ssh", "no-kill", "traversal", "wrong-run"):
+            with self.subTest(mutation=mutation):
+                bad = copy.deepcopy(valid)
+                if mutation == "missing-machine": del bad["device_machine"]
+                elif mutation == "wrong-machine": bad["device_machine"] = ""
+                elif mutation == "ssh": bad["host_exec_prefix"] = ["ssh", "host"]
+                elif mutation == "no-kill": bad["device_kill_prefix"] = []
+                elif mutation == "traversal": bad["host_run_dir"] = "/owned/../other"
+                elif mutation == "wrong-run": bad["device_run_dir"] = "/checkout/target/history-runs/other"
+                with self.assertRaises(ValueError):
+                    history_device.validate_allocation(bad)
+
     def test_named_run_is_owned_and_never_reused(self):
         with tempfile.TemporaryDirectory() as root:
             run = history_device.new_run(Path(root), "run-1")

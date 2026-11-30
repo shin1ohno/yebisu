@@ -119,6 +119,45 @@ def capture_module():
     return module
 
 
+def validate_allocation(value, capture=None):
+    """Check controller-supplied identities and literal host/device routing."""
+    capture = capture or capture_module()
+    if not isinstance(value, dict):
+        raise ValueError("allocation is not an object")
+    run_id = value.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+        raise ValueError("invalid allocated run identifier")
+    for field in ("host", "core_session", "device", "device_run_dir", "host_run_dir"):
+        if not isinstance(value.get(field), str) or not value[field] or "\x00" in value[field]:
+            raise ValueError(f"missing or invalid allocation {field}")
+    for field in ("host_exec_prefix", "device_exec_prefix", "device_run_prefix",
+                  "device_read_prefix", "device_kill_prefix"):
+        prefix = value.get(field)
+        if not isinstance(prefix, list):
+            raise ValueError(f"missing allocation {field}")
+        try:
+            capture.literal_argv(prefix, ["true"])
+        except capture.CaptureError as error:
+            raise ValueError(f"invalid allocation {field}: {error}") from error
+    machine = value.get("device_machine")
+    if not isinstance(machine, str) or "\x00" in machine:
+        raise ValueError("device_machine must be explicitly provided")
+    remote = bool(value["device_exec_prefix"])
+    if remote != bool(machine):
+        raise ValueError("device_machine and device execution location disagree")
+    if remote and any(not value[field] for field in ("device_run_prefix", "device_read_prefix", "device_kill_prefix")):
+        raise ValueError("remote recorder requires run, read and kill prefixes")
+    if not remote and any(value[field] for field in ("device_run_prefix", "device_read_prefix", "device_kill_prefix")):
+        raise ValueError("local recorder must use local process ownership")
+    device_dir = Path(value["device_run_dir"])
+    host_dir = Path(value["host_run_dir"])
+    if (not device_dir.is_absolute() or ".." in device_dir.parts
+            or tuple(device_dir.parts[-3:]) != ("target", "history-runs", run_id)
+            or not host_dir.is_absolute() or ".." in host_dir.parts):
+        raise ValueError("allocated run directory is unsafe")
+    return dict(value)
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()

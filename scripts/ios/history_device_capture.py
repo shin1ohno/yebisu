@@ -170,8 +170,13 @@ def literal_argv(prefix, command):
     if (not isinstance(prefix, list) or not isinstance(command, list) or not command
             or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in prefix + command)):
         raise CaptureError("command and prefix must be argv lists of nonempty strings")
-    if prefix and Path(prefix[0]).name.lower() in ("ssh", "ssh.exe"):
+    names = [Path(arg).name.lower() for arg in prefix]
+    if any(name in ("ssh", "ssh.exe") for name in names):
         raise CaptureError("ssh prefixes do not preserve literal argv")
+    shells = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+    if any(name in shells and any(flag in ("-c", "--command") for flag in prefix[index + 1:])
+           for index, name in enumerate(names)):
+        raise CaptureError("shell-command prefixes are not literal argv wrappers")
     return prefix + command
 
 

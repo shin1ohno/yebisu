@@ -22,6 +22,10 @@ class LiteralWrapperTests(unittest.TestCase):
             capture.verify_literal_prefix([sys.executable, str(wrapper)], root / "wrapper.json")
             with self.assertRaisesRegex(capture.CaptureError, "ssh"):
                 capture.literal_argv(["/usr/bin/ssh", "host"], ["true"])
+            with self.assertRaisesRegex(capture.CaptureError, "ssh"):
+                capture.literal_argv(["env", "ssh", "host"], ["true"])
+            with self.assertRaisesRegex(capture.CaptureError, "shell-command"):
+                capture.literal_argv(["bash", "-c", "exec $*"], ["true"])
 
     def test_wrapper_failure_keeps_its_output(self):
         with tempfile.TemporaryDirectory() as root:
