@@ -188,3 +188,47 @@ fn status_and_overflow_open_on_both_hosts(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn native_menu_opens_visible_palette_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        native_menu_opens(cx, core);
+    }
+}
+
+#[gpui::test]
+fn ipad_command_shift_p_opens_visible_palette_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        app_chord_opens(cx, core, false, "cmd-shift-p");
+    }
+}
+
+#[gpui::test]
+fn prefix_command_shift_p_opens_visible_palette_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        app_chord_opens(cx, core, true, "cmd-shift-p");
+    }
+}
+
+#[gpui::test]
+fn overflow_opens_visible_palette_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        touch_entry_opens(cx, core, true);
+    }
+}
+
+#[gpui::test]
+fn status_bar_path_opens_visible_palette_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        touch_entry_opens(cx, core, false);
+    }
+}
+
+#[gpui::test]
+fn command_slash_follows_owner_decision_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        for prefix in [false, true] {
+            app_chord_opens(cx, core, prefix, "cmd-/");
+        }
+    }
+}
