@@ -1,5 +1,6 @@
 """Coordinator command and persistent status tests; no physical device."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,36 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("history-device.py")
+SPEC = importlib.util.spec_from_file_location("history_device", SCRIPT)
+history_device = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_install_handoff_stops_and_keeps_failed_status(self):
+        calls = []
+        class FakeCapture:
+            class CaptureError(Exception):
+                pass
+            @staticmethod
+            def select_device(_run, wanted):
+                calls.append(("select", wanted))
+                return {"identifier": "physical-id"}
+            @staticmethod
+            def build_app(_run, _source, team):
+                calls.append(("build", team))
+                return {"app": "/owned/yebisu.app", "app_sha": "a" * 40}
+            @staticmethod
+            def install_app(_run, device, _app):
+                calls.append(("install", device))
+                raise FakeCapture.CaptureError("CoreDevice error 3002")
+        with tempfile.TemporaryDirectory() as root:
+            run, result = history_device.owner_install(Path(root), "M5", "TEAMID1234", FakeCapture)
+            self.assertEqual(calls, [("select", "M5"), ("build", "TEAMID1234"), ("install", "physical-id")])
+            self.assertEqual(result["phase"], "failed")
+            self.assertIn("3002", result["failure"])
+            self.assertEqual(history_device.status(run)["owner_action"], "rerun the install step")
+
     def test_unique_status_survives_process_and_run_refuses_until_collector_exists(self):
         with tempfile.TemporaryDirectory() as root:
             def invoke(*args):
@@ -49,3 +77,13 @@ class CoordinatorTests(unittest.TestCase):
                                      "--run-dir", root], capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("status is missing", result.stderr)
+
+    def test_install_entrypoint_refuses_before_calibration_coordinator_exists(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "not-created"
+            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "install",
+                                     "--root", str(target), "--team", "TEAMID1234"],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("no device action", result.stderr)
+            self.assertFalse(target.exists())

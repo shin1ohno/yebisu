@@ -1,6 +1,7 @@
 """Owned process execution and retained device evidence for history QA."""
 
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,13 @@ import tempfile
 
 class CaptureError(Exception):
     """The requested observation could not be retained or verified."""
+
+
+def device_reader():
+    spec = importlib.util.spec_from_file_location("history_devicectl", Path(__file__).with_name("devicectl.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def atomic_json(path, data):
@@ -26,6 +34,38 @@ def atomic_json(path, data):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def select_device(run_dir, wanted, runner=subprocess.run):
+    """Retain the actual listing and resolve one paired physical iOS device."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    listing = run_dir / "devices.json"
+    status = run_dir / "device-selection.json"
+    if listing.exists() or status.exists():
+        raise CaptureError("refuse to reuse device selection")
+    argv = ["xcrun", "devicectl", "list", "devices", "--json-output", str(listing)]
+    outcome = {"argv": argv, "exit_code": None, "complete": False, "error": None}
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+        outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0 or not listing.is_file():
+            raise CaptureError(f"device listing failed or is missing (exit {result.returncode})")
+        with listing.open(encoding="utf-8") as stream:
+            document = json.load(stream)
+        if document.get("error") is not None:
+            raise CaptureError("device listing contains an error")
+        reader = device_reader()
+        try:
+            selected = reader.resolve(document, wanted)
+        except reader.Unresolved as error:
+            raise CaptureError(str(error)) from error
+        outcome.update(complete=True, device=selected)
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome["device"]
 
 
 def install_app(run_dir, device, app, runner=subprocess.run):
@@ -75,6 +115,8 @@ def build_app(run_dir, source, team, runner=subprocess.run):
     source = Path(source).resolve(strict=True)
     if not run_dir.is_dir() or run_dir.is_relative_to(source):
         raise CaptureError("build run directory must be outside the source tree")
+    if run_dir.stat().st_dev != source.stat().st_dev:
+        raise CaptureError("build run directory is outside the guarded filesystem")
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise CaptureError("invalid signing team")
     evidence = run_dir / "build"

@@ -11,6 +11,22 @@ import unittest
 import history_device_capture as capture
 
 
+class DeviceSelectionTests(unittest.TestCase):
+    def test_selection_uses_retained_current_coredevice_listing(self):
+        fixture = Path(__file__).with_name("fixtures") / "history-device/device-list.json"
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                Path(argv[argv.index("--json-output") + 1]).write_text(fixture.read_text())
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            selected = capture.select_device(root, "M5", runner=runner)
+            self.assertEqual(selected["name"], "M5")
+            self.assertEqual(len(calls), 1)
+            self.assertTrue((Path(root) / "devices.json").is_file())
+            self.assertTrue(json.loads((Path(root) / "device-selection.json").read_text())["complete"])
+
+
 class InstallTests(unittest.TestCase):
     def run_case(self, response, exit_code):
         with tempfile.TemporaryDirectory() as root:

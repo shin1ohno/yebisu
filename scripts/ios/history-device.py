@@ -2,6 +2,7 @@
 """Coordinate a retained physical-iPad history measurement run."""
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -54,16 +55,54 @@ def new_run(root):
     return run
 
 
+def capture_module():
+    spec = importlib.util.spec_from_file_location("history_device_capture", Path(__file__).with_name("history_device_capture.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def owner_install(root, wanted, team, capture=None):
+    """Prepare an owned run, build, and install once without launching."""
+    capture = capture or capture_module()
+    run = new_run(root)
+    state = status(run)
+    try:
+        state.update(phase="selecting-device", updated_at=datetime.now(timezone.utc).isoformat())
+        atomic_json(run / "run-status.json", state)
+        selected = capture.select_device(run, wanted)
+        state.update(phase="building", device=selected)
+        atomic_json(run / "run-status.json", state)
+        build = capture.build_app(run, Path(__file__).resolve().parents[2], team)
+        state.update(phase="installing", app=build["app"], app_sha=build["app_sha"])
+        atomic_json(run / "run-status.json", state)
+        capture.install_app(run, selected["identifier"], build["app"])
+        state.update(phase="installed", failure=None,
+                     owner_action="wait for automatic calibration before connecting")
+    except (capture.CaptureError, OSError, ValueError, KeyError) as error:
+        state.update(phase="failed", failure=str(error), owner_action="rerun the install step")
+    state["updated_at"] = datetime.now(timezone.utc).isoformat()
+    atomic_json(run / "run-status.json", state)
+    return run, state
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--root", type=Path, required=True)
+    install = commands.add_parser("install")
+    install.add_argument("--root", type=Path, required=True)
+    install.add_argument("--device", default="M5")
+    install.add_argument("--team", required=True)
     for name in ("run", "status", "collect", "validate"):
         command = commands.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "install":
+            print("error: calibration coordinator is not yet available; no device action was performed", file=sys.stderr)
+            return 1
         if args.command == "preflight":
             run = new_run(args.root)
             data = status(run)
