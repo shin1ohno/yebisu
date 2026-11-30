@@ -159,6 +159,7 @@ UNRELATED = {
     "notification_view": "outside the checks: notification banner, called from app.rs",
     "notifications": "delivery and sound; only notifications/preferences.rs is matched",
     "offline_doc_qa": "YEBISU_CORE_OFFLINE_DOC_QA + YEBISU_CORE_QA opt-in fixture; no edit-menu check sets that combination",
+    "palette": "the hosted edit-menu checks do not open the palette; its Simulator checks are local gates in docs",
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",

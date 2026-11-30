@@ -158,10 +158,10 @@ CASES = [
      "        each.rows < least_rows",
      "        false",
      "core::screen::tests::minimum::per_pane_size_never_below_minimum"),
-    # L6 (plan v2 7.11): the Shortcuts rows are the catalog's; narrowing the catalog drops a row.
-    ("l6-catalog-filter", "shell/shortcuts.rs", "    catalog\n        .into_iter()\n",
-     "    catalog\n        .into_iter()\n        .skip(1)\n",
-     "shell::shortcuts::tests::rows::shortcuts_rows_come_from_catalog"),
+    # L6: the palette retains every command from the catalog in browse mode.
+    ("l6-catalog-filter", "palette/model.rs", "        .filter_map(|(index, row)| browse_order(row.info.command).map(|order| (order, index)))\n",
+     "        .filter_map(|(index, row)| browse_order(row.info.command).map(|order| (order, index)))\n        .skip(1)\n",
+     "palette::tests::model::browse_groups_and_missing_tabs"),
     # L6: long press of a space row lists the Space menu's items (Q8), plus the
     # row-only Close Space (#231); dropping Rename leaves the menus unequal.
     ("l6-long-press-match", "shell/host_menus.rs",
