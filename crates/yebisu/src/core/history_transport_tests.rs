@@ -313,3 +313,193 @@ fn unrelated_channels_have_a_bounded_route_table() {
     assert!(a.snapshot().incomplete);
     assert_eq!(a.routes.len(), MAX_TRACKED);
 }
+
+/// Captures only a task-owned core and dummy fixture; never run against a user's session.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the controller-allocated disposable core and fixture"]
+fn disposable_core_exchange_records_real_attach_and_reattach()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::{
+        fs::{self, OpenOptions},
+        os::unix::net::UnixStream,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    struct Capture {
+        stream: UnixStream,
+        incoming: fs::File,
+        outgoing: fs::File,
+    }
+    impl Read for Capture {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.stream.read(output)?;
+            self.incoming.write_all(&output[..count])?;
+            Ok(count)
+        }
+    }
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let count = self.stream.write(bytes)?;
+            self.outgoing.write_all(&bytes[..count])?;
+            Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.stream.flush()
+        }
+    }
+    fn fixture_control(
+        script: &str,
+        directory: &str,
+        op: &str,
+        sequence: &str,
+        terminal: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut command = Command::new("python3");
+        command.args([
+            "-I",
+            "-B",
+            script,
+            "control",
+            "--control-dir",
+            directory,
+            "--run-id",
+            "t5",
+            "--sequence",
+            sequence,
+            "--op",
+            op,
+        ]);
+        if let Some(id) = terminal {
+            command.args(["--terminal", id]);
+        }
+        if !command.status()?.success() {
+            return Err("fixture control failed".into());
+        }
+        Ok(())
+    }
+    fn read_until(
+        attachment: &sheprd_core_client::Attachment,
+        marker: &[u8],
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut received = Vec::new();
+        while Instant::now() < deadline {
+            let chunk = attachment.read(Duration::from_millis(100))?;
+            if chunk.end.is_some() {
+                return Err("fixture stream closed".into());
+            }
+            received.extend(chunk.bytes);
+            if received
+                .windows(marker.len())
+                .any(|window| window == marker)
+            {
+                return Ok(received);
+            }
+            if received.len() > 4 * 1024 * 1024 {
+                return Err("fixture stream exceeded bound".into());
+            }
+        }
+        Err("fixture DATA timed out".into())
+    }
+    let root = std::env::var("YEBISU_T5_OUTPUT_DIR")?;
+    let terminal = std::env::var("YEBISU_T5_TERMINAL")?;
+    let script = std::env::var("YEBISU_T5_SCRIPT")?;
+    let control = std::env::var("YEBISU_T5_CONTROL")?;
+    if std::env::var("HC_SESSION")? != "cos-7be92c11-t5"
+        || !std::path::Path::new(&root).is_absolute()
+    {
+        return Err("wrong disposable core or output directory".into());
+    }
+    let incoming = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(format!("{root}/t5-incoming.bin"))?;
+    let outgoing = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(format!("{root}/t5-outgoing.bin"))?;
+    let (stream, peer) = UnixStream::pair()?;
+    stream.set_read_timeout(Some(Duration::from_millis(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let peer_in = std::os::fd::OwnedFd::from(peer.try_clone()?);
+    let peer_out = std::os::fd::OwnedFd::from(peer);
+    let mut child = Command::new("timeout")
+        .args(["60s", "hc", "connect"])
+        .stdin(Stdio::from(peer_in))
+        .stdout(Stdio::from(peer_out))
+        .stderr(Stdio::null())
+        .spawn()?;
+    let (observed, accounting, lost) = Observed::new(Capture {
+        stream,
+        incoming,
+        outgoing,
+    });
+    let core = sheprd_core_client::Core::over(observed)?;
+    let request = wire::Attach {
+        terminal: &terminal,
+        cols: 200,
+        rows: 120,
+        history: 10_000,
+        ..Default::default()
+    };
+    let first = core.attach(&request)?;
+    let first_channel = first.channel();
+    fixture_control(&script, &control, "init", "1", Some(&terminal))?;
+    let receipt = format!("{root}/t5-fixture.json");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+        if value["phase"] == "ready" {
+            break;
+        }
+        if value["phase"] == "failed" || Instant::now() >= deadline {
+            return Err("fixture readiness failed".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fixture_control(&script, &control, "fill", "2", None)?;
+    let marker = format!("{terminal}:0000019");
+    let first_bytes = read_until(&first, marker.as_bytes())?;
+    drop(first);
+    core.list(false)?;
+    let second = core.attach(&request)?;
+    let second_channel = second.channel();
+    let second_bytes = read_until(&second, marker.as_bytes())?;
+    drop(second);
+    core.list(false)?;
+    let snapshot = accounting
+        .lock()
+        .map_err(|_| "observer lock poisoned")?
+        .snapshot();
+    if snapshot.incomplete
+        || lost.load(Ordering::Acquire)
+        || snapshot.attachments.len() != 2
+        || first_channel == second_channel
+        || !snapshot
+            .attachments
+            .iter()
+            .all(|item| item.closed && item.history == 10_000)
+        || snapshot.attachments[0].inbound_payload < first_bytes.len() as u64
+        || snapshot.attachments[1].inbound_payload < second_bytes.len() as u64
+    {
+        return Err("actual transport accounting did not reconcile".into());
+    }
+    let evidence = json!({"core_id":core.hello().core.id, "terminal":terminal,
+        "channels":[first_channel,second_channel], "inbound_wire":snapshot.inbound_wire,
+        "outbound_wire":snapshot.outbound_wire, "other_wire":snapshot.other_wire,
+        "attachment_payloads":snapshot.attachments.iter().map(|item| item.inbound_payload).collect::<Vec<_>>(),
+        "consumed_payloads":[first_bytes.len(),second_bytes.len()], "incomplete":snapshot.incomplete});
+    fs::write(
+        format!("{root}/t5-observed.json"),
+        serde_json::to_vec_pretty(&evidence)?,
+    )?;
+    core.disconnect();
+    drop(core);
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(format!("owned hc connect exited {status}").into());
+    }
+    Ok(())
+}
