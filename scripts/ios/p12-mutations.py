@@ -23,6 +23,8 @@ CASES = [
      "native_menus::tests::palette_parity::menu_settings_palette_share_command_availability_on_both_hosts"),
     ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
      "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
+    ("M-F11-schedule", "palette/controller.rs", "                self.retire_palette_in_window(cx);\n                self.terminal.restore_keys = true;",
+     "                self.retire_palette_in_window(cx);", "palette::tests::lifecycle::inactive_palette_defers_restore_until_the_terminal_is_ready"),
     ("availability", "actions.rs", "                available,", "                available: true,",
      "native_menus::tests::recognition_survives_capability_loss_but_preserves_policy_exclusions"),
     ("duplicate-dispatch", "native_menus.rs",
