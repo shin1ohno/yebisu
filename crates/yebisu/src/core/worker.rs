@@ -145,7 +145,13 @@ pub(super) fn run(
     }
     let size = Size::new(80, 24)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-    let size = resume_size.map_or(size, |saved| saved);
+    let size = {
+        let mut initial = size;
+        if let Some(saved) = resume_size {
+            initial = saved;
+        }
+        initial
+    };
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
