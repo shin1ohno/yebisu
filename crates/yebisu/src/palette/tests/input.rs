@@ -149,6 +149,7 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
     for core in [false, true] {
         let (view, cx, wire) = super::support::connected(cx, core);
         cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("palette-only-query");
         cx.run_until_parked();
         let Some(settings) = cx.debug_bounds("palette-settings") else {
             panic!("palette Settings control not painted")
@@ -174,7 +175,7 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
                 "terminal focus not restored"
             );
         });
-        assert!(!wire.observed_contains("palette-only-query"));
+        super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
     }
 }
 
