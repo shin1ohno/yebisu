@@ -93,3 +93,24 @@ fn corrupt_sidecar_is_reported_without_overwrite() -> Result<()> {
     fs::remove_dir_all(&store.root)?;
     Ok(())
 }
+
+#[test]
+fn full_or_disconnected_worker_reports_a_fixed_failure() -> Result<()> {
+    let (_, identity) = fixture("bounded");
+    let (input, requests) = mpsc::sync_channel(1);
+    let (replies, output) = mpsc::sync_channel(1);
+    let worker = Worker { input, output };
+    worker.submit(Request::Load(identity.clone()))?;
+    assert!(matches!(
+        worker.submit(Request::Load(identity.clone())),
+        Err(Error::SettingsFileWorker)
+    ));
+    drop(requests);
+    assert!(matches!(
+        worker.submit(Request::Load(identity)),
+        Err(Error::SettingsFileWorker)
+    ));
+    drop(replies);
+    assert!(matches!(worker.poll(), Err(Error::SettingsFileWorker)));
+    Ok(())
+}

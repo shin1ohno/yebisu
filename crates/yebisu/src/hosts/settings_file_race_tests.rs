@@ -138,3 +138,74 @@ fn completed_save_is_forgotten_by_later_delete() -> Result<()> {
     fs::remove_dir_all(&store.root)?;
     Ok(())
 }
+
+#[test]
+fn concurrent_add_delete_and_old_save_leave_no_orphan_approval() -> Result<()> {
+    let store = fixture("parallel-mutations");
+    store.save("a@h:22")?;
+    let (token, _) = store.load_settings_file("a@h:22")?;
+    let barrier = Arc::new(Barrier::new(4));
+    let mut workers = Vec::new();
+    for operation in 0..3 {
+        let root = store.root.clone();
+        let gate = barrier.clone();
+        let token = token.clone();
+        workers.push(thread::spawn(move || {
+            let store = Store { root };
+            gate.wait();
+            match operation {
+                0 => store.save("b@h:22"),
+                1 => store.delete("a@h:22", None).map(|_| ()),
+                _ => match store.set_settings_file(
+                    &token,
+                    &SettingsFile {
+                        path: "/tmp/config".into(),
+                        reader_approved: true,
+                    },
+                ) {
+                    Ok(()) | Err(crate::Error::SettingsFileStale) => Ok(()),
+                    Err(error) => Err(error),
+                },
+            }
+        }));
+    }
+    barrier.wait();
+    for worker in workers {
+        worker
+            .join()
+            .map_err(|_| std::io::Error::other("worker panicked"))??;
+    }
+    let reopened = Store {
+        root: store.root.clone(),
+    };
+    let hosts = reopened.load_hosts()?;
+    assert!(!hosts.targets.iter().any(|target| target == "a@h:22"));
+    assert!(hosts.targets.iter().any(|target| target == "b@h:22"));
+    assert!(reopened.settings_file("a@h:22")?.is_none());
+    assert!(
+        !store
+            .root
+            .join("yebisu-host-settings-files.pending")
+            .exists()
+    );
+    fs::remove_dir_all(&store.root)?;
+    Ok(())
+}
+
+#[test]
+fn forgetting_an_absent_entry_preserves_other_approval() -> Result<()> {
+    let store = fixture("forget-absent");
+    store.save("a@h:22")?;
+    let file = SettingsFile {
+        path: "/tmp/config".into(),
+        reader_approved: true,
+    };
+    save_fixture(&store, "a@h:22", &file)?;
+    {
+        let guard = super::settings_file_guard::lock()?;
+        store.forget_settings_file_locked("absent@h:22", &guard)?;
+    }
+    assert_eq!(store.settings_file("a@h:22")?, Some(file));
+    fs::remove_dir_all(&store.root)?;
+    Ok(())
+}

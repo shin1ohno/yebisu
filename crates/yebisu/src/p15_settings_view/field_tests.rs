@@ -154,3 +154,29 @@ fn closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input(
     }
     let _ = fs::remove_dir_all(root);
 }
+
+#[gpui::test]
+fn candidate_bounds_and_hit_testing_use_the_painted_line(cx: &mut TestAppContext) {
+    use gpui::{Bounds, point, px};
+    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus.focus(window, cx);
+            field.replace_text_in_range(None, "/tmp/a  b-c", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            let first = field.bounds_for_range(0..1, Bounds::default(), window, cx);
+            let next = field.bounds_for_range(1..2, Bounds::default(), window, cx);
+            let (Some(first), Some(next)) = (first, next) else {
+                panic!("painted line bounds missing");
+            };
+            assert!(first.size.width > px(0.));
+            assert!(next.left() > first.left());
+            let origin = point(first.left(), first.top());
+            assert_eq!(field.character_index_for_point(origin, window, cx), Some(0));
+        });
+    });
+}
