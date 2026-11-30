@@ -4,6 +4,25 @@
 use super::*;
 
 #[test]
+fn core_data_frames_count_once_and_preserve_paste_receipts() {
+    let mut received = Received::default();
+    received.wire_data(b"");
+    assert_eq!(received.inputs, 0, "empty frames are not input");
+    received.wire_data(b"plain");
+    assert_eq!(received.inputs, 1);
+    received.wire_data(b"\x1b[200~paste\x1b[201~");
+    assert_eq!(received.inputs, 2);
+    assert_eq!(
+        received
+            .pastes
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["paste"]
+    );
+}
+
+#[test]
 fn a_bracketed_paste_on_the_wire_is_one_text() {
     let mut wire = b"ls\r\x1b[200~sh1-152-clip-E1-core-0\x1b[201~".to_vec();
     wire.extend_from_slice(b"\x1b[200~\xe6\x97\xa5\x1b[201~");
