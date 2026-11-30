@@ -95,6 +95,14 @@ fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppCont
             format!("frame={:?}/{} owner={:?}/{:?} reason={:?} fenced={} focus={} active={} modal={} find={} native={} ready={}", retiring.retirement_frame, state.actions.palette.frames, retiring.owner, state.palette_owner(), state.retirement.reason, state.terminal.input.requires_gesture(), state.terminal_focus.is_focused(window), window.is_window_active(), state.input_modal(), state.find.is_some(), state.native_field_open(), state.terminal.input.ready)
         };
         assert!(handler.accepts_text_input(window, cx), "{details}");
+        view.update(cx, |this, _| this.terminal.reconnect.target.push_str("-stale"));
+        assert!(!handler.accepts_text_input(window, cx), "old client followed a changed owner");
+        handler.replace_text_in_range(None, "wrong-host", window, cx);
+        assert!(view.read(cx).terminal.input.composition.text.is_empty());
+        view.update(cx, |this, _| {
+            this.terminal.reconnect.target.truncate(this.terminal.reconnect.target.len() - "-stale".len());
+        });
+        assert!(handler.accepts_text_input(window, cx));
         handler.replace_and_mark_text_in_range(None, "accepted", None, window, cx);
         assert_eq!(view.read(cx).terminal.input.composition.text, "accepted");
         handler.replace_text_in_range(None, "accepted", window, cx);

@@ -21,6 +21,8 @@ CASES = [
     ("M-F8-palette", "palette/controller.rs", "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        )",
      "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        ).into_iter().map(|mut row| { row.available = true; row }).collect()",
      "native_menus::tests::palette_parity::menu_settings_palette_share_command_availability_on_both_hosts"),
+    ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
+     "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
     ("availability", "actions.rs", "                available,", "                available: true,",
      "native_menus::tests::recognition_survives_capability_loss_but_preserves_policy_exclusions"),
     ("duplicate-dispatch", "native_menus.rs",
