@@ -16,7 +16,7 @@ class PrimaryGateReceiptTests(unittest.TestCase):
         transcript = synthetic_transcript()
         for case in ("synthetic", "forged-physical", "rejected"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
-                run = Path(root)
+                run = Path(root) / "synthetic-run"; run.mkdir()
                 candidate = bundle.synthetic_candidate(transcript)
                 if case == "rejected": candidate["scenario"]["panes"] = 3
                 candidate_path = run / "bundle.synthetic.json"
@@ -45,7 +45,7 @@ class PrimaryGateReceiptTests(unittest.TestCase):
     def test_incomplete_receipt_never_reaches_validator(self):
         transcript = synthetic_transcript()
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root); candidate = run / "candidate.json"; candidate.write_text("{}")
+            run = Path(root) / "synthetic-run"; run.mkdir(); candidate = run / "candidate.json"; candidate.write_text("{}")
             snapshot = run / "history.jsonl"
             snapshot.write_text("".join(json.dumps(row) + "\n" for row in transcript["records"][:-1]))
             def runner(*_args, **_kwargs): raise AssertionError("validator must not run")
@@ -59,7 +59,7 @@ class PrimaryGateReceiptTests(unittest.TestCase):
         from datetime import datetime, timezone
         transcript = synthetic_transcript()
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root); snapshot = run / "history.jsonl"
+            run = Path(root) / "synthetic-run"; run.mkdir(); snapshot = run / "history.jsonl"
             snapshot.write_text("".join(json.dumps(row) + "\n" for row in transcript["records"]))
             (run / "run-status.json").write_text(json.dumps({"phase":"collecting", "updated_at":datetime.now(timezone.utc).isoformat(),
                                                              "pane_counts":[], "returns":20, "owner_action":"wait", "failure":None}))
@@ -164,3 +164,25 @@ class MatrixAssemblyTests(unittest.TestCase):
         records[1]["duplicates"] = 1
         with self.assertRaisesRegex(ValueError, "measurements disagree"):
             qa.assemble_matrix_results(allocation, [observation], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+
+
+class RetainedQaAdapterTests(unittest.TestCase):
+    def test_actual_synthetic_producer_validator_and_report_never_create_physical_pass(self):
+        transcript = synthetic_transcript()
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir()
+            produced = bundle.produce_candidate(run, transcript, "a" * 40, "b" * 40)
+            self.assertEqual(produced["validator_exit"], 0)
+            snapshot = run / "history.jsonl"
+            snapshot.write_text("".join(json.dumps(row) + "\n" for row in transcript["records"]))
+            inspection = {"source":"synthetic", "run_id":"synthetic-run", "pid":42,
+                          "end_sequence":len(transcript["records"])}
+            gate = qa.record_primary_gate(run, "synthetic-run", 42, Path(produced["candidate"]), snapshot,
+                                          transcript["signed"], inspection, capture, capture.atomic_json)
+            self.assertFalse(gate["accepted"])
+            report = qa.emit_retained_device_qa(run, [], None, None, None, None)
+            content = report.read_text()
+            self.assertIn("Synthetic fixture; no physical result", content)
+            self.assertEqual(content.count("- [ ] "), 8)
+            self.assertNotIn("- [x]", content)
+            self.assertFalse((run / "gate-pass.json").exists())

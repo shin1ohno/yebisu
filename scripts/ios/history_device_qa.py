@@ -145,11 +145,13 @@ def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, sig
     status_path, pass_path = run / "primary-gate-status.json", run / "gate-pass.json"
     if status_path.exists() or pass_path.exists():
         raise ValueError("primary gate receipt is already present")
-    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id) or run.name != run_id
             or type(pid) is not int or pid <= 0 or not isinstance(signed, dict)):
         raise ValueError("primary gate identity is invalid")
     candidate, snapshot = Path(candidate_path), Path(snapshot_path)
-    result = {"run_id":run_id, "validator_exit":None, "crash_complete":False, "accepted":False,
+    evidence_source = inspection.get("source") if isinstance(inspection, dict) else None
+    result = {"run_id":run_id, "candidate":str(candidate), "evidence_source":evidence_source,
+              "validator_exit":None, "crash_complete":False, "accepted":False,
               "last_sequence":None, "failure":None, "source":"unverified"}
     atomic_json(status_path, result)
     try:
@@ -295,3 +297,21 @@ def assemble_matrix_results(allocation, observations, source, gate, coordinator,
             raise ValueError("uncalibrated matrix join claimed a physical result")
         results.append(joined)
     return results
+
+
+
+def emit_retained_device_qa(run_dir, cases, reconnect, scroll, editor, inputs):
+    """Render the retained candidate and gate status, never choosing a prior run."""
+    from pathlib import Path
+    run = Path(run_dir).resolve(strict=True)
+    gate = json.loads((run / "primary-gate-status.json").read_text(encoding="utf-8"))
+    if (not isinstance(gate, dict) or gate.get("run_id") != run.name
+            or gate.get("evidence_source") not in ("synthetic", "physical")):
+        raise ValueError("QA report lacks a same-run classified evidence source")
+    candidate = Path(gate.get("candidate", ""))
+    if candidate.is_symlink() or not candidate.is_file() or not candidate.resolve().is_relative_to(run):
+        raise ValueError("QA candidate is not retained inside this run")
+    document = json.loads(candidate.read_text(encoding="utf-8"))
+    report = assemble_device_qa(gate.get("run_id"), gate["evidence_source"], document, gate,
+                                cases, reconnect, scroll, editor, inputs)
+    return write_device_qa(run, report)
