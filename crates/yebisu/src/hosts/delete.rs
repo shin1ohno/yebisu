@@ -1,7 +1,7 @@
 //! Deleting a saved host (#250): every record this iPad keeps for it.
 //!
 //! The order makes a crash or a failed step safe. The records beside the
-//! hosts file go first (the host-key pin, then the Herdr 2 layouts); the
+//! hosts file go first (settings-file approval, host-key pin, then Herdr 2 layouts); the
 //! hosts file is rewritten last, through the same pending file and rename as
 //! a save, so it is either the old file or the new one. Until that rename the
 //! host is still listed: a stop before it leaves a saved host whose pin may
@@ -25,10 +25,13 @@ impl Store {
     /// is not saved changes nothing.
     pub(crate) fn delete(&self, target: &str, layouts: Option<&Path>) -> Result<SavedHosts> {
         let parsed = parse(target)?;
+        let guard = super::settings_file_guard::lock()?;
+        guard.retire()?;
         let mut hosts = self.load_hosts()?;
         let Some(index) = hosts.targets.iter().position(|saved| saved == target) else {
             return Ok(hosts);
         };
+        self.forget_settings_file_locked(target, &guard)?;
         hosts.targets.remove(index);
         hosts.names.remove(target);
         if hosts.selected == target {
@@ -50,7 +53,6 @@ impl Store {
         }
         crate::core::forget_host_layouts(layouts, target)?;
         self.write(&hosts)?;
-        self.forget_settings_file(target)?;
         self.forget_legacy_target(target);
         Ok(hosts)
     }

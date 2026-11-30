@@ -105,3 +105,41 @@ fn debug_output_carries_no_key_pin_or_host_text() {
         assert!(!text.contains(secret), "{secret}");
     }
 }
+
+#[test]
+fn view_stamp_changes_on_each_authority_and_view_invalidation() {
+    for bump in [Owner::bump_credential, Owner::bump_trust] {
+        let owner = ready_owner();
+        let before = owner.view_stamp();
+        assert_eq!(
+            before.as_ref().and_then(|stamp| stamp.bound_generation),
+            Some(5)
+        );
+        bump(owner);
+        assert_ne!(owner.view_stamp(), before);
+        assert_eq!(
+            owner.view_stamp().and_then(|stamp| stamp.bound_generation),
+            None
+        );
+    }
+    let owner = ready_owner();
+    let before = owner.view_stamp();
+    owner.deselect();
+    assert_ne!(owner.view_stamp(), before);
+    let before = owner.view_stamp();
+    assert!(owner.select(selection(HOST, Some(PATH), true)).is_ok());
+    assert_ne!(owner.view_stamp(), before);
+    owner.retire(5);
+    assert_eq!(
+        owner.view_stamp().and_then(|stamp| stamp.bound_generation),
+        None
+    );
+}
+
+#[test]
+fn view_stamp_rejects_exhausted_owner() {
+    let owner = ready_owner();
+    owner.set_revisions_for_test(u64::MAX, 0);
+    owner.bump_credential();
+    assert!(owner.view_stamp().is_none());
+}

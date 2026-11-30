@@ -299,6 +299,14 @@ class CodeIdentity(unittest.TestCase):
         self.reject('empty outside file', fixture(data_sections=[section(b'e', b'__DATA', VM + 8192, 0, 8200, 3, 0)])[0],
                     'section file outside parent')
 
+    def test_tlv_flag_requires_a_thread_local_variables_section(self):
+        tlv = section(b'__thread_vars', b'__DATA', VM + 4096, 64, 4096, 3, 0x13)
+        valid, _ = fixture(data_sections=[tlv])
+        m.code_identity(changed(valid, 24, 0x00a00085))
+        missing, _ = fixture()
+        self.reject('TLV flag without section', changed(missing, 24, 0x00a00085),
+                    'Mach-O TLV flag requires a thread-local variables section')
+
     def test_N09_caps_framing_strings_versions(self):
         data, ix = fixture()
         cases = [('header cap', 20, 1048576, 'load command byte cap'),
@@ -318,7 +326,7 @@ class CodeIdentity(unittest.TestCase):
         self.reject('header kind', changed(data, 12, 6), 'requires thin little-endian ARM64 MH_EXECUTE')
         for off in (8, 28):
             self.reject(f'header subset {off}', changed(data, off, 1), 'Unsupported Mach-O subtype/reserved/flags')
-        self.reject('header flags', changed(data, 24, 0x800000), 'Unsupported Mach-O subtype/reserved/flags')
+        self.reject('header flags', changed(data, 24, 0x400000), 'Unsupported Mach-O subtype/reserved/flags')
         self.reject('unknown command', fixture(extra=[command(0x777, [])])[0], 'Unsupported load command')
         for cmd, fixed in [(0xe, 12), (0xc, 24), (0x80000018, 24), (0x8000001c, 12)]:
             size = (fixed + 8 + 7) // 8 * 8

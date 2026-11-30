@@ -67,7 +67,7 @@ fn appearance_page_routes_to_real_theme_handler_and_current_host_status(cx: &mut
         view.update(cx, |this, cx| {
             this.terminal.reconnect.target = target.into();
             this.terminal.live.connected = connected;
-            this.begin_host_settings_read(cx);
+            this.open_host_entry(cx);
         });
         cx.run_until_parked();
         view.update(cx, |this, cx| {
