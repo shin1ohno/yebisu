@@ -481,3 +481,26 @@ class UncalibratedSyntheticAdapterTests(unittest.TestCase):
         for invalid in ([{}], entries * 2, [{"name": "../report", "size": 10}], None):
             with self.subTest(invalid=invalid), self.assertRaises(capture.CaptureError):
                 capture.validate_synthetic_inventory(invalid)
+
+
+class CompletedReceiptTests(unittest.TestCase):
+    def test_requires_a_unique_final_run_end_after_the_same_launch(self):
+        start = {"kind": "run-start", "run_id": "run-1", "pid": 42, "launch_id": "launch-1",
+                 "sequence": 1, "history_attached": False}
+        end = {"kind": "run-end", "run_id": "run-1", "pid": 42, "launch_id": "launch-1",
+               "sequence": 2, "completed_returns": 20}
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "receipt.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in (start, end)))
+            self.assertEqual(len(capture.parse_completed_receipts(path, "run-1", 42)), 2)
+            for mutation in ("missing", "nineteen", "later", "wrong-launch", "truncated"):
+                rows = [dict(start), dict(end)]
+                if mutation == "missing": rows.pop()
+                elif mutation == "nineteen": rows[-1]["completed_returns"] = 19
+                elif mutation == "later": rows.append({**end, "kind": "later", "sequence": 3})
+                elif mutation == "wrong-launch": rows[-1]["launch_id"] = "other"
+                text = "".join(json.dumps(row) + "\n" for row in rows)
+                if mutation == "truncated": text = text[:-1]
+                path.write_text(text)
+                with self.subTest(mutation=mutation), self.assertRaises(capture.CaptureError):
+                    capture.parse_completed_receipts(path, "run-1", 42)
