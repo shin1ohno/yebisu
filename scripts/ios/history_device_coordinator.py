@@ -163,6 +163,8 @@ def matrix_qa_join(manifest, records, fixtures, wire_ok):
         raise ValueError("matrix pane identities are invalid")
     target = ids[:panes]
     connection = spawned[0].get("connection_id")
+    if spawned[0].get("host") != manifest["host"]:
+        raise ValueError("matrix host differs from allocation")
     if type(connection) is not int or connection <= 0:
         raise ValueError("matrix connection is missing")
     censuses = [row for row in records if row.get("kind") == "pane-census"]
@@ -175,6 +177,9 @@ def matrix_qa_join(manifest, records, fixtures, wire_ok):
             or not all(spawned[0]["sequence"] < row["sequence"] < intervals[0]["sequence"] for row in censuses)
             or intervals[0]["sequence"] >= endings[0]["sequence"]):
         raise ValueError("matrix fill or transport evidence is incomplete")
+    epoch = intervals[0].get("epoch")
+    if type(epoch) is not int or epoch < 0 or any(row.get("epoch") != epoch for row in censuses + endings):
+        raise ValueError("matrix attachment epoch changed")
     results = []
     for terminal in target:
         sample = [row for row in censuses if row.get("terminal_id") == terminal]
