@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+from datetime import datetime, timezone
 
 
 def app_manifest(allocation, validate_allocation):
@@ -898,3 +899,68 @@ def collect_owned_crash_inventory(run_dir, allocation, device, pid, phase, snaps
             or (previous is not None and retained["monotonic_start_ns"] < previous.get("monotonic_end_ns", 0))):
         raise ValueError("retained uncalibrated crash inventory is inconsistent")
     return retained
+
+
+def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture, runner, *, bundle_loader, status_reader, write_status):
+    """Probe only the allocated namespace and invalidate any boot replacement."""
+    if phase == "before-attach" and hello_core_id is not None: raise ValueError("pre-connect sample cannot claim an app hello")
+    import subprocess
+    import time
+    bundle = bundle_loader()
+    try:
+        namespace = bundle.validate_host_namespace(allocation)
+    except bundle.EvidenceError as error:
+        raise ValueError(str(error)) from error
+    if phase not in ("preflight", "before-attach", "after-fill", "after-returns") and not re.fullmatch(r"cleanup-[A-Za-z0-9_-]{1,64}-[0-9]{6}", phase):
+        raise ValueError("invalid allocated core sample phase")
+    run = Path(run_dir).resolve(strict=True)
+    receipt = run / f"core-status-{phase}-receipt.json"
+    raw = run / f"core-status-{phase}.json"
+    if (run / "core-invalidation.json").exists():
+        raise ValueError("allocated core was invalidated; automatic retry is forbidden")
+    if receipt.exists() or raw.exists():
+        raise ValueError("refuse to reuse allocated core status")
+    expected = namespace["expected_host_core"]
+    start_wall = time.time_ns() // 1_000_000
+    start_mono = time.monotonic_ns() // 1_000_000
+    if phase != "preflight":
+        with (run / "core-status-preflight-receipt.json").open(encoding="utf-8") as stream:
+            baseline = json.load(stream)
+        if baseline.get("complete") is not True or not isinstance(baseline.get("identity"), dict):
+            raise ValueError("preflight core identity is missing")
+        expected = dict(baseline["identity"], elapsed_ms=max(0, start_mono - baseline["monotonic_start_ms"]))
+    command = ["python3", "-I", "-B", "-c", bundle.HOST_CORE_PROBE,
+               namespace["host_run_dir"], namespace["host_runtime_dir"], namespace["host_state_dir"],
+               namespace["host_socket"], namespace["core_session"], json.dumps(expected)]
+    outcome = {"phase":phase, "complete":False, "error":None}
+    try:
+        output = capture.run_literal(allocation["host_exec_prefix"], command,
+                                     run / f"core-status-{phase}-command.json", runner=runner or subprocess.run,
+                                     timeout=180)
+        probe = json.loads(output)
+        write_status(raw, probe)
+        if not isinstance(probe, dict) or probe.get("error") is not None or probe.get("connected") is not True:
+            raise ValueError(f"allocated core probe failed: {probe.get('error') if isinstance(probe, dict) else 'invalid response'}")
+        end_wall = time.time_ns() // 1_000_000
+        end_mono = time.monotonic_ns() // 1_000_000
+        identity = capture.core_identity(probe["status"], (start_wall + end_wall) // 2, hello_core_id)
+        identity["core_id"] = identity["core_id"].lower()
+        identity["holder_instance"] = identity["holder_instance"].lower()
+        if phase != "preflight":
+            capture.check_core_continuity(expected, identity, expected["elapsed_ms"])
+        outcome.update(complete=True, identity=identity, hello_verified=hello_core_id is not None,
+                       wall_start_ms=start_wall, wall_end_ms=end_wall,
+                       monotonic_start_ms=start_mono, monotonic_end_ms=end_mono)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+        write_status(run / "core-invalidation.json", {"phase":phase, "error":str(error), "resume_allowed":False})
+        if (run / "run-status.json").is_file():
+            state = status_reader(run)
+            state.update(phase="incomplete", failure=f"core invalidated at {phase}: {error}",
+                         owner_action="wait for the controller; do not continue the run",
+                         updated_at=datetime.now(timezone.utc).isoformat())
+            write_status(run / "run-status.json", state)
+    write_status(receipt, outcome)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
