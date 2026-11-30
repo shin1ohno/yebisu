@@ -14,7 +14,7 @@ class MatrixConnectTests(unittest.TestCase):
     def test_matrix_uses_primary_metric_with_its_gate_bound_digests(self):
         import hashlib
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root); candidate = run / "bundle.physical.json"
+            run = Path(root).resolve(strict=True); candidate = run / "bundle.physical.json"
             qa._qa_write_once(candidate, {"memory":{"metric":"observed-schema:column:bytes"}})
             digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
             qa._qa_write_once(run / "validator-status.json", {"source":"physical","candidate":str(candidate),"candidate_sha256":digest})
@@ -553,7 +553,7 @@ class MatrixConnectTests(unittest.TestCase):
     def test_primary_sampler_uses_the_owned_fixture_and_host_shaped_inputs(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch","last_sequence":10}
+            run = Path(root).resolve(strict=True); gate = {"run_id":run.name,"pid":42,"launch_id":"launch","last_sequence":10}
             qa._qa_write_once(run / "gate-pass.json", gate)
             allocation = {"run_id":run.name,"host_exec_prefix":["literal-host"]}
             namespace = {"expected_host_core":{"core_id":"core"},"host_run_dir":"/owned","host_runtime_dir":"/owned/runtime",
