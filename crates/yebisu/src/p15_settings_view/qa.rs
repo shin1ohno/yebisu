@@ -10,7 +10,52 @@ use crate::{app::Smoke, p15_settings_view::editor::IoState};
 use gpui::Window;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+thread_local! {
+    static TEST_PUBLISHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_publisher_enabled() -> bool {
+    TEST_PUBLISHER.with(std::cell::Cell::get)
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+pub(super) fn enable_test_publisher(value: bool) {
+    TEST_PUBLISHER.with(|enabled| enabled.set(value));
+}
+
 impl Smoke {
+    pub(crate) fn host_settings_qa(&self) -> (Value, Value) {
+        if !self.host_entry_current()
+            || self.host_entry.draft.as_ref().is_none_or(|draft| {
+                draft.token.as_ref().is_none_or(|token| {
+                    crate::hosts::settings_file_guard::current_epoch() != Some(token.epoch)
+                })
+            })
+        {
+            return (Value::Null, json!([]));
+        }
+        let status =
+            crate::host_settings::service::Service::global().status(std::time::Instant::now());
+        if self.host_entry_fence.as_ref().is_some_and(|fence| {
+            !fence.current(
+                &self.host_entry,
+                self.terminal.live.connected,
+                &self.terminal.reconnect.target,
+                self.terminal.link.generation,
+                &status,
+            )
+        }) {
+            return (Value::Null, json!([]));
+        }
+        let (target, shown) = self.host_settings_status();
+        (
+            json!(super::host_line(&target)),
+            json!(super::host_settings_texts(&shown)),
+        )
+    }
+
     pub(crate) fn host_entry_qa(&self, window: &Window) -> Value {
         if !self.host_entry_current() {
             return Value::Null;

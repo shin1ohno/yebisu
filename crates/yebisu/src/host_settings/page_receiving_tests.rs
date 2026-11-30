@@ -103,6 +103,208 @@ pub(super) fn read_via_controls(
 
 #[gpui::test]
 #[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
+fn qa_publisher_forgets_completed_value_after_each_invalidation(cx: &mut TestAppContext) {
+    assert!(enabled());
+    const CASE: &str = "YEBISU_QA_RETIRE_CASE";
+    if std::env::var_os(CASE).is_none() {
+        for case in ["close", "page", "host", "delete", "trust", "key"] {
+            let executable = value(std::env::current_exe());
+            let status = value(std::process::Command::new(executable)
+                .arg("--exact")
+                .arg("p15_settings_view::host_settings_receiving_tests::qa_publisher_forgets_completed_value_after_each_invalidation")
+                .arg("--ignored")
+                .env(CASE, case)
+                .status());
+            assert!(status.success(), "{case}");
+        }
+        return;
+    }
+    super::qa::enable_test_publisher(true);
+    let selected = value(std::env::var(CASE));
+    for case in [selected.as_str()] {
+        let (key, signer) = value(counted_key(81, Duration::ZERO));
+        let mut peer = value(Peer::start(&format!("qa-retire-{case}"), &key));
+        peer.signer = Some(signer);
+        let path = peer.files().join("config.toml");
+        value(fs::write(&path, b"[experimental]\npane_history = true\n"));
+        let root =
+            std::env::temp_dir().join(format!("p15-qa-retire-{case}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let store = Store { root: root.clone() };
+        value(store.save_with_name(&peer.host, None));
+        set_root(Some(root.clone()));
+        let (view, window) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        window.simulate_resize(size(px(1100.), px(1000.)));
+        let generation = view.update(window, |this, _| {
+            this.terminal.reconnect.target = peer.host.clone();
+            this.terminal.live.connected = true;
+            this.settings_page = Page::Appearance;
+            this.terminal.link.generation
+        });
+        connect(&peer, &key, generation);
+        click(window, "open-settings");
+        let path = path.display().to_string();
+        read_via_controls(
+            &view,
+            window,
+            &peer,
+            &path,
+            "experimental.pane_history = true",
+        );
+        view.update(window, |_, cx| cx.notify());
+        window.run_until_parked();
+        let Some((_, before)) = crate::qa_ax::layer::published() else {
+            panic!("QA publisher")
+        };
+        let before = crate::qa_ax::layer::state_json(&before, None);
+        assert!(
+            before.contains(&peer.host)
+                && before.contains(&path)
+                && before.contains("experimental.pane_history = true"),
+            "{case}: {before}"
+        );
+        view.update(window, |this, cx| {
+            match case {
+                "close" => this.settings_modal = false,
+                "page" => this.settings_page = Page::Fonts,
+                "host" => this.terminal.reconnect.target = "other@invalid".into(),
+                "delete" => {
+                    value(store.delete(&peer.host, None));
+                }
+                "trust" => owner().bump_trust(),
+                "key" => owner().bump_credential(),
+                _ => unreachable!(),
+            }
+            cx.notify();
+        });
+        window.run_until_parked();
+        let Some((_, after)) = crate::qa_ax::layer::published() else {
+            panic!("QA publisher")
+        };
+        let line = after.fields.get("settings_host_line");
+        let texts = after.fields.get("settings_host_texts");
+        let receipt = format!("{line:?}{texts:?}");
+        assert!(
+            !receipt.contains(&peer.host)
+                && !receipt.contains(&path)
+                && !receipt.contains("experimental.pane_history = true"),
+            "{case}: {receipt}"
+        );
+        Service::global().cancel();
+        set_root(None);
+        let _ = fs::remove_dir_all(root);
+    }
+    super::qa::enable_test_publisher(false);
+}
+
+#[gpui::test]
+#[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
+fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    use std::sync::atomic::Ordering;
+    const CHILD: &str = "YEBISU_INVALID_SAVE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for input in ["newline", "oversize"] {
+            let status = value(std::process::Command::new(value(std::env::current_exe()))
+                .arg("--exact")
+                .arg("p15_settings_view::host_settings_receiving_tests::rejected_input_during_pending_save_never_dispatches_again")
+                .arg("--ignored")
+                .env(CHILD, input)
+                .status());
+            assert!(status.success(), "{input}");
+        }
+        return;
+    }
+    assert!(enabled());
+    let (key, signer) = value(counted_key(82, Duration::ZERO));
+    let mut peer = value(Peer::start("invalid-during-save", &key));
+    peer.signer = Some(signer);
+    let path = peer.files().join("config.toml");
+    value(fs::write(&path, b"[experimental]\npane_history = true\n"));
+    let root = std::env::temp_dir().join(format!("p15-invalid-save-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let store = Store { root: root.clone() };
+    value(store.save_with_name(&peer.host, None));
+    set_root(Some(root.clone()));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1100.), px(1000.)));
+    let generation = view.update(cx, |this, _| {
+        this.terminal.reconnect.target = peer.host.clone();
+        this.terminal.live.connected = true;
+        this.settings_page = Page::Appearance;
+        this.terminal.link.generation
+    });
+    connect(&peer, &key, generation);
+    click(cx, "open-settings");
+    let path = path.display().to_string();
+    read_via_controls(&view, cx, &peer, &path, "experimental.pane_history = true");
+    let before = peer.count("exec");
+    let intents = view.update(cx, |this, _| this.host_entry_read_count);
+    super::worker::PAUSE_SAVE.store(true, Ordering::Release);
+    click(cx, "host-settings-save");
+    assert!(view.update(cx, |this, _| {
+        this.host_entry
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.state == IoState::Saving)
+    }));
+    let until = Instant::now() + Duration::from_secs(5);
+    while !super::worker::SAVE_PAUSED.load(Ordering::Acquire) {
+        assert!(Instant::now() < until, "save did not reach the pause");
+        std::thread::yield_now();
+    }
+    let (field, focus) = view.update(cx, |this, _| {
+        (this.host_entry_field.clone(), this.host_entry_focus.clone())
+    });
+    let (Some(field), Some(focus)) = (field, focus) else {
+        panic!("path field")
+    };
+    let text = if std::env::var(CHILD).ok().as_deref() == Some("oversize") {
+        "x".repeat(4097)
+    } else {
+        "rejected\ninput".to_owned()
+    };
+    cx.update(|window, cx| {
+        focus.focus(window, cx);
+        field.update(cx, |field, cx| {
+            field.replace_text_in_range(None, &text, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.update(cx, |this, _| this.host_entry_invalid));
+    super::worker::PAUSE_SAVE.store(false, Ordering::Release);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        view.update(cx, |this, cx| this.poll_host_entry(cx));
+        if view.update(cx, |this, _| {
+            this.host_entry
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.state != IoState::Saving)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    let saved = value(store.load_settings_file(&peer.host)).1;
+    assert!(saved.is_some_and(|file| file.path == path && file.reader_approved));
+    assert_eq!(peer.count("exec"), before);
+    view.update(cx, |this, _| {
+        assert_eq!(
+            this.host_entry_read_count, intents,
+            "rejected input dispatched a read"
+        );
+        assert!(this.host_entry.ready_read.is_none());
+        assert_eq!(this.host_settings_status().1.detail, None);
+    });
+    Service::global().cancel();
+    set_root(None);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[gpui::test]
+#[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
 fn explicit_entry_reads_each_peers_own_file_once(cx: &mut TestAppContext) {
     assert!(enabled());
     let (key_a, signer_a) = value(counted_key(41, Duration::ZERO));

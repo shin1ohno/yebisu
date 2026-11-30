@@ -9,6 +9,13 @@ use std::{
     thread,
 };
 
+#[cfg(all(test, not(target_os = "ios")))]
+pub(super) static PAUSE_SAVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(all(test, not(target_os = "ios")))]
+pub(super) static SAVE_PAUSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Identity {
     pub root: PathBuf,
@@ -75,6 +82,17 @@ fn execute(request: Request) -> Reply {
     };
     let result = (|| {
         if let Some((token, file)) = operation {
+            #[cfg(all(test, not(target_os = "ios")))]
+            if PAUSE_SAVE.load(std::sync::atomic::Ordering::Acquire) {
+                SAVE_PAUSED.store(true, std::sync::atomic::Ordering::Release);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while PAUSE_SAVE.load(std::sync::atomic::Ordering::Acquire) {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(Error::SettingsFileWorker);
+                    }
+                    thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
             #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
             if super::entry_fixture_enabled()
                 && !file.reader_approved

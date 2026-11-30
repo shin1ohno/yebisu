@@ -4,11 +4,13 @@ Settings > Appearance stores a separately known absolute file path and consent f
 
 OFF immediately hides the current value and denies further reads in this process while the durable revocation is written and read back. A failure is **Not saved** and can be retried; the denial survives editor closure and host switches for this app process. If the app exits before a failed revocation is repaired, the last durable approval may still be ON on relaunch, but relaunch does not read automatically. Deleting a host forgets its approval before removing the host, and a newly added target cannot inherit an orphan approval. The reader creates a new read-only SSH connection using the already-retained connection authority; it never recovers or creates a key or changes the host.
 
-## Controller preparation before merge
+## Controller preparation before the owner device check
 
-- **M4 path observer — PLACEHOLDER:** controller assigns a read-only observer, records the host, exact independently known path, complete per-component `lstat`/`namei` commands and the file value. Resolve any link off-band and recheck the resulting path; the production reader keeps NOFOLLOW. Compare the same stable file during the owner read.
-- **M5 daemon observer — PLACEHOLDER:** controller records the actual service/process, baseline/end commands and timestamps, process identity, restart counters and independently proven reload-record coverage over the owner's exact read window. Unchanged PID or unverified log silence does not establish no reload. If reload coverage is unavailable, the no-reload device claim remains UNVERIFIED.
-- **Disposable host — PLACEHOLDER:** owner and controller identify a saved test target with no other saved target sharing its host/port pin and no valuable layouts. Record the actual host and preparation without changing the real host from this task.
+The controller fills the following items before the owner's P15 device check. The device check is blocked until this preparation is complete; device results remain UNVERIFIED.
+
+- **M4 path observer:** controller assigns a read-only observer, records the host, exact independently known path, complete per-component `lstat`/`namei` commands and the file value. Resolve any link off-band and recheck the resulting path; the production reader keeps NOFOLLOW. Compare the same stable file during the owner read.
+- **M5 daemon observer:** controller records the actual service/process, baseline/end commands and timestamps, process identity, restart counters and independently proven reload-record coverage over the owner's exact read window. Unchanged PID or unverified log silence does not establish no reload. If reload coverage is unavailable, the no-reload device claim remains UNVERIFIED.
+- **Disposable host:** owner and controller identify a saved test target with no other saved target sharing its host/port pin and no valuable layouts. Record the actual host and preparation without changing the real host from this task.
 
 ## Owner device sequence after the merged build is installed
 

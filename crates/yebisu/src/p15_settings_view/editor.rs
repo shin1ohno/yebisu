@@ -124,6 +124,19 @@ impl Coordinator {
         self.ready_read = None;
         Ok(())
     }
+    pub(super) fn reject_input(&mut self) -> Result<()> {
+        self.ready_read = None;
+        if let Some(Flight::Save(_, read)) = self.flight.as_mut() {
+            *read = false;
+        }
+        let path = self
+            .draft
+            .as_ref()
+            .ok_or(Error::SettingsFileStale)?
+            .path
+            .clone();
+        self.edit_path(path)
+    }
     pub(super) fn approve(&mut self, approved: bool) -> Result<()> {
         let draft = self.draft.as_mut().ok_or(Error::SettingsFileStale)?;
         let key = Self::key(&draft.identity);

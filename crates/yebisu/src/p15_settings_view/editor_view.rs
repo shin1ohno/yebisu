@@ -59,6 +59,7 @@ impl Smoke {
                 }
                 FieldEvent::Invalid => {
                     this.invalidate_host_entry();
+                    let _ = this.host_entry.reject_input();
                     this.host_entry_invalid = true;
                 }
             }
@@ -165,6 +166,7 @@ impl Smoke {
         if !self.host_entry_current()
             || !self.terminal.live.connected
             || self.host_entry_marked
+            || self.host_entry_invalid
             || !self.host_entry.is_current_approved(&identity)
         {
             return;

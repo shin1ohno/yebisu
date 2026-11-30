@@ -73,12 +73,6 @@ impl Smoke {
     pub(crate) fn render_p15_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let (target, shown) = self.host_settings_status();
         let host_line = host_line(&target);
-        // The line as painted, for the Simulator test (qa.state `settings_host_line`).
-        crate::qa_ax::report("settings_host_line", || host_line.clone().into());
-        // The texts under it, exactly as painted (qa.state `settings_host_texts`).
-        crate::qa_ax::report("settings_host_texts", || {
-            serde_json::json!(host_settings_texts(&shown))
-        });
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
             content = content.children(SUPPORTED.iter().copied().map(|palette| {

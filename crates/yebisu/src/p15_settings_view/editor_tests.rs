@@ -106,6 +106,23 @@ fn loading_an_approved_entry_never_mints_read_intent() -> Result<()> {
 }
 
 #[test]
+fn rejected_input_discards_an_already_ready_read() -> Result<()> {
+    isolated("rejected_input_discards_an_already_ready_read", || {
+        let (store, mut editor) = fixture("invalid-ready")?;
+        editor.edit_path("/tmp/config".into())?;
+        editor.approve(true)?;
+        editor.save(true)?;
+        settle(&mut editor)?;
+        assert!(editor.ready_read.is_some());
+        editor.reject_input()?;
+        assert!(editor.ready_read.is_none());
+        assert!(editor.read_again().is_err());
+        fs::remove_dir_all(&store.root)?;
+        Ok(())
+    })
+}
+
+#[test]
 fn failed_revoke_stays_denied_across_close_and_retry() -> Result<()> {
     isolated("failed_revoke_stays_denied_across_close_and_retry", || {
         let (store, mut editor) = fixture("failed-revoke")?;
