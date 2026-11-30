@@ -103,11 +103,14 @@ fn marked_keys_do_not_activate_or_leak(cx: &mut TestAppContext) {
         });
         cx.update(|window, cx| {
             field.update(cx, |field, cx| {
-                field.replace_and_mark_text_in_range(None, "変換😀", None, window, cx);
+                field.replace_and_mark_text_in_range(None, "New Tab", None, window, cx);
             });
         });
         cx.run_until_parked();
-        cx.simulate_keystrokes("down enter");
+        cx.update(|window, cx| {
+            assert_eq!(view.read(cx).palette_qa(window)["selected_id"], "new_tab");
+        });
+        cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         cx.update(|window, cx| {
             let state = view.read(cx).palette_qa(window);
@@ -128,7 +131,7 @@ fn marked_keys_do_not_activate_or_leak(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.debug_bounds("action-palette").is_none());
-        assert!(!wire.observed_contains("変換😀"));
+        assert!(!wire.observed_contains("New Tab"));
     }
 }
 
@@ -245,4 +248,87 @@ fn settings_footer_summarizes_both_shortcut_styles(cx: &mut TestAppContext) {
             "Shortcut style: Herdr prefix · keys from pro-dev's Herdr config"
         );
     });
+}
+
+#[gpui::test]
+fn return_runs_exactly_once(cx: &mut TestAppContext) {
+    use crate::palette::tests::support::Wire;
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+    use sheprd_client::protocol::ClientMessage;
+    use std::time::{Duration, Instant};
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        let tabs_before = view.read_with(cx, |this, _| this.core_tabs().len());
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("New Tab");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert_eq!(view.read(cx).palette_qa(window)["selected_id"], "new_tab")
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("action-palette").is_none());
+        let Ok(key) = Keystroke::parse("enter") else {
+            panic!("invalid Return key")
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_key_down(
+                    &KeyDownEvent {
+                        keystroke: key.clone(),
+                        is_held: true,
+                        prefer_character_input: false,
+                    },
+                    window,
+                    cx,
+                );
+                this.terminal_key_up(
+                    &KeyUpEvent {
+                        keystroke: key.clone(),
+                    },
+                    window,
+                    cx,
+                );
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        match wire {
+            Wire::Legacy(rx) => {
+                let mut found = 0;
+                loop {
+                    cx.run_until_parked();
+                    for message in rx.try_iter() {
+                        if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
+                            let Ok(value) = serde_json::from_str::<serde_json::Value>(&request)
+                            else {
+                                panic!("invalid request")
+                            };
+                            if value["method"] == "tab.create" {
+                                found += 1;
+                            }
+                        }
+                    }
+                    if found > 0 {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "no new-tab request reached peer");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(found, 1);
+            }
+            Wire::Core(_) => loop {
+                cx.run_until_parked();
+                let count = view.update(cx, |this, cx| {
+                    this.poll_terminal(cx);
+                    this.core_tabs().len()
+                });
+                if count > tabs_before {
+                    assert_eq!(count, tabs_before + 1);
+                    break;
+                }
+                assert!(Instant::now() < deadline, "core did not publish a new tab");
+                std::thread::sleep(Duration::from_millis(5));
+            },
+        }
+    }
 }

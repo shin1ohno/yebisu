@@ -40,14 +40,7 @@ impl Smoke {
                 .map(|row| row.info.name),
             super::model::Selection::MissingTabs(_) => None,
         });
-        let available = rows
-            .iter()
-            .filter(|row| row.info.command != sheprd_commands::Command::Palette && row.available)
-            .count();
-        let total = rows
-            .iter()
-            .filter(|row| row.info.command != sheprd_commands::Command::Palette)
-            .count();
+        let (available, total) = super::model::counts(&rows);
         let matching = if paint.query.trim().is_empty() {
             total
         } else {

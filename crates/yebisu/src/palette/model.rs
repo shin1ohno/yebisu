@@ -93,6 +93,16 @@ pub(super) fn browse(rows: &[Action]) -> Vec<(u8, BrowseRow)> {
     result
 }
 
+/// The footer counts the unfiltered command catalog, excluding the palette itself.
+pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
+    let commands = rows
+        .iter()
+        .filter(|row| row.info.command != Command::Palette);
+    let total = commands.clone().count();
+    let available = commands.filter(|row| row.available).count();
+    (available, total)
+}
+
 fn score(label: &str, query: &str) -> u8 {
     let label = label.to_lowercase();
     if label.starts_with(query) {

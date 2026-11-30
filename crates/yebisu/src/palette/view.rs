@@ -169,14 +169,7 @@ impl Smoke {
         } else {
             list = list.child(div().px_4().py_3().child("Query is too long"));
         }
-        let available = rows
-            .iter()
-            .filter(|row| row.info.command != Command::Palette && row.available)
-            .count();
-        let total = rows
-            .iter()
-            .filter(|row| row.info.command != Command::Palette)
-            .count();
+        let (available, total) = super::model::counts(&rows);
         let notice = session.notice.clone().map_or_else(
             || "↑ ↓ move · Return runs · Esc closes".to_owned(),
             |notice| notice,

@@ -159,3 +159,38 @@ fn disabled_row_stays_visible_and_explains_its_reason(cx: &mut TestAppContext) {
         assert!(!wire.observed_contains("Tab 9"));
     }
 }
+
+#[gpui::test]
+fn palette_controls_remain_inside_usable_viewport(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, _wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        for (width, height) in [(1366., 1024.), (500., 720.), (1024., 768.), (340., 600.)] {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            let Some(panel) = cx.debug_bounds("action-palette") else {
+                panic!("panel missing at {width}x{height}")
+            };
+            assert!(
+                panel.left() >= px(16.) && panel.right() <= px(width - 16.),
+                "{panel:?}"
+            );
+            assert!(
+                panel.top() >= px(16.) && panel.bottom() <= px(height - 16.),
+                "{panel:?}"
+            );
+            for selector in ["palette-field", "palette-close", "palette-settings"] {
+                let Some(control) = cx.debug_bounds(selector) else {
+                    panic!("{selector} missing at {width}x{height}")
+                };
+                assert!(
+                    control.top() >= panel.top() && control.bottom() <= panel.bottom(),
+                    "{selector}: {control:?} / {panel:?}"
+                );
+                assert!(control.size.height >= px(44.), "{selector}: {control:?}");
+            }
+            view.read_with(cx, |this, _| assert!(this.actions.palette.is_open()));
+        }
+    }
+}

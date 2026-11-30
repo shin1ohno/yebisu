@@ -77,3 +77,38 @@ fn field_clipboard_stays_local(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let field = view.read_with(cx, |this, _| {
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("missing field")
+            };
+            session.field.clone()
+        });
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_text_in_range(None, "Split", window, cx)
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            let rows = this.palette_catalog();
+            let ranked = crate::palette::model::rank_matches(&rows, "Split");
+            let Some(index) = ranked.first() else {
+                panic!("missing Split result")
+            };
+            let qa = this.palette_qa(window);
+            assert_eq!(qa["query"], "Split", "{qa}");
+            assert_eq!(qa["selected_id"], rows[*index].info.name, "{qa}");
+            assert_eq!(qa["session"], qa["painted_session"], "{qa}");
+            assert!(qa["selected_bounds"].is_array(), "{qa}");
+        });
+        assert!(!wire.observed_contains("Split"));
+    }
+}

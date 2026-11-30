@@ -424,6 +424,13 @@ impl Smoke {
             Route::Consume(command) => command,
             Route::Native if !self.actions.herdr_prefix => {
                 crate::actions::shortcut_candidate(&self.terminal, &self.actions, &event.keystroke)
+                    // Palette application chords are handled above in both styles.
+                    .filter(|command| {
+                        !matches!(
+                            command,
+                            sheprd_commands::Command::Palette | sheprd_commands::Command::Keybinds
+                        )
+                    })
             }
             Route::Native | Route::Terminal | Route::Replay => None,
         };
