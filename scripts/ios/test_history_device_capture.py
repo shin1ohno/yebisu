@@ -327,6 +327,16 @@ class CalibrationTests(unittest.TestCase):
             self.assertFalse(json.loads((Path(root) / "calibration-status.json").read_text())["capture_complete"])
 
 
+def registered_listener():
+    class Owner:
+        pid = 9
+        args = ["listener"]
+        def poll(self): return None
+    process = Owner()
+    return {"process":process, "pid":9, "argv":process.args, "run_id":"run-1", "key":"key",
+            "registration":{"run_id":"run-1", "key":"key", "registered":True}}
+
+
 class MainRecorderTests(unittest.TestCase):
     def test_unparented_nonnotifying_prefix_is_required_before_launch(self):
         good = ["hc","run","--json","--bg","--no-parent","--no-notify","--on","mini","--"]
@@ -355,7 +365,7 @@ class MainRecorderTests(unittest.TestCase):
         for case in ("success", "signal", "nonzero", "live", "nineteen", "address", "missing-trace", "truncated-output", "progress-error"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 run = Path(root)
-                allocation = {"recorder_time_limit":1, "device_run_dir":"/checkout/target/history-runs/run-1",
+                allocation = {"run_id":"run-1", "recorder_time_limit":1, "device_run_dir":"/checkout/target/history-runs/run-1",
                               "device_exec_prefix":["device"], "device_machine":"mini",
                               "device_run_prefix":["hc","run","--json","--bg","--no-parent","--no-notify","--on","mini","--"],
                               "device_read_prefix":["hc","read"],"device_status_prefix":["hc","get","--json"], "device_remove_prefix":["hc","rm","--json"]}
@@ -371,6 +381,7 @@ class MainRecorderTests(unittest.TestCase):
                     self.assertNotIn("kill", argv)
                     if argv[:2] == ["hc","run"]:
                         trace_argv = argv[argv.index("--") + 1:]
+                        self.assertEqual(trace_argv[trace_argv.index("--notify-tracing-started") + 1], "key")
                         return subprocess.CompletedProcess(argv, 0, json.dumps({"address":"mini/t1"}), "")
                     if argv[:2] == ["hc","get"]:
                         gets += 1
@@ -387,7 +398,7 @@ class MainRecorderTests(unittest.TestCase):
                         return subprocess.CompletedProcess(argv, 0, '[hc] incomplete' if case == "truncated-output" else 'recorder output', '')
                     return subprocess.CompletedProcess(argv, 0, '', '')
                 started, process = recorder.start_main_trace(run, allocation, "udid", 42, identity, calibration,
-                                                             runner=runner, monotonic=clock.now)
+                                                             runner=runner, monotonic=clock.now, listener=registered_listener())
                 self.assertIsNone(process)
                 def inventory(*_args):
                     if case == "missing-trace": raise recorder.CaptureError("trace is missing or unreadable")
@@ -421,13 +432,13 @@ class MainRecorderTests(unittest.TestCase):
             def terminate(self): raise AssertionError("recorder must not be terminated")
         with tempfile.TemporaryDirectory() as root:
             run = Path(root)
-            allocation = {"recorder_time_limit":5,"device_run_dir":str(run),"device_exec_prefix":[]}
+            allocation = {"run_id":"run-1", "recorder_time_limit":5,"device_run_dir":str(run),"device_exec_prefix":[]}
             identity = {"calibrated":True,"pid":42,"udid":"udid","bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}
             calibration = {"mapping_verified":True,"pid":42,"device":"udid"}
             def runner(argv, **_kwargs): return subprocess.CompletedProcess(argv, 0, '', '')
             def popen(_argv, **_kwargs): return Process()
             started, process = recorder.start_main_trace(run, allocation, "udid", 42, identity, calibration,
-                                                         runner=runner, popen=popen, monotonic=lambda:0)
+                                                         runner=runner, popen=popen, monotonic=lambda:0, listener=registered_listener())
             result = recorder.wait_main_trace(run, allocation, started, process, lambda:20, runner=runner,
                 monotonic=lambda:0, sleep=lambda _seconds:None, inventory=lambda *_args: {})
             self.assertTrue(result["complete"])
@@ -877,3 +888,80 @@ class HostConfigProbeTests(unittest.TestCase):
             finally:
                 child.terminate()
                 child.wait(timeout=5)
+
+
+class TraceNotificationTests(unittest.TestCase):
+    class Owner:
+        def __init__(self): self.pid, self.args, self.stopped = 9, ["owner"], False
+        def poll(self): return 0 if self.stopped else None
+        def terminate(self): self.stopped = True
+        def wait(self, timeout): return 0
+        def kill(self): raise AssertionError("unexpected forced kill")
+
+    def test_ordering_identity_timeout_and_liveness(self):
+        for case in ("valid", "before", "tie", "regression", "wrong-key", "exited", "timeout", "owner"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                owner = self.Owner()
+                reg = {"run_id":"run-1", "key":"real", "registered_ns":1000000,
+                       "supervisor_pid":17, "listener_pid":18}
+                listener = {"process":owner, "pid":9, "argv":owner.args, "run_id":"run-1", "key":"real",
+                            "registration":reg, "index":0}
+                if case == "owner": listener["pid"] = 8
+                notification = {"run_id":"run-1", "key":"real", "count":1, "notification_ns":3000000,
+                                "supervisor_pid":17, "listener_pid":18}
+                if case == "before": notification["notification_ns"] = 1500000
+                if case == "tie": notification["notification_ns"] = 2000000
+                if case == "regression": reg["registered_ns"] = 2500000
+                if case == "wrong-key": notification["key"] = "other"
+                started = {"monotonic_start":0, "address":"mini/t9", "pid":42, "argv":["xctrace"]}
+                detail = {"address":"mini/t9", "pid":42, "argv":["xctrace"], "created_ms":2,
+                          "state":"finished" if case == "exited" else "live"}
+                clock = [0]
+                def sleep(value): clock[0] += value
+                def read(*_args): return None if case == "timeout" else notification
+                with mock.patch.object(recorder, "read_listener_receipt", side_effect=read), \
+                     mock.patch.object(recorder, "run_literal", return_value=json.dumps(detail)):
+                    result = recorder.wait_trace_ready(root, {"device_status_prefix":[]}, started, None, listener,
+                                                       monotonic=lambda:clock[0], sleep=sleep)
+                self.assertEqual(result["ready"], case == "valid")
+                self.assertFalse(result["physical_ready"])
+                self.assertFalse(result["calibrated"])
+                self.assertEqual(owner.stopped, case != "owner")
+                self.assertEqual(json.loads((Path(root) / "main-recorder-readiness.json").read_text()), result)
+
+    def test_barrier_missing_never_starts_a_recorder(self):
+        with tempfile.TemporaryDirectory() as root:
+            owner, clock = self.Owner(), [0]
+            def popen(argv, **_kwargs): owner.args = argv; return owner
+            def sleep(value): clock[0] += value
+            allocation = {"run_id":"run-1", "device_run_dir":"/owned/run-1", "device_exec_prefix":[]}
+            with mock.patch.object(recorder, "read_listener_receipt", return_value=None):
+                with self.assertRaisesRegex(recorder.CaptureError, "barrier timed out"):
+                    recorder.start_listener(root, allocation, popen=popen, monotonic=lambda:clock[0], sleep=sleep)
+            self.assertTrue(owner.stopped)
+
+    def test_recorder_requires_registered_listener_before_launch(self):
+        with tempfile.TemporaryDirectory() as root:
+            allocation = {"run_id":"run-1", "recorder_time_limit":1, "device_run_dir":root, "device_exec_prefix":[]}
+            identity = {"calibrated":True,"pid":42,"udid":"udid","bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}
+            calibration = {"mapping_verified":True,"pid":42,"device":"udid"}
+            with mock.patch.object(recorder, "run_literal") as run:
+                with self.assertRaisesRegex(recorder.CaptureError, "listener must be registered"):
+                    recorder.start_main_trace(root, allocation, "udid", 42, identity, calibration)
+                run.assert_not_called()
+
+    def test_barrier_receipt_precedes_recorder_launch(self):
+        with tempfile.TemporaryDirectory() as root:
+            owner = self.Owner()
+            def popen(argv, **_kwargs): owner.args = argv; return owner
+            def read(*_args):
+                run_id, key, barrier = owner.args[-3:]
+                return {"run_id":run_id, "key":key, "barrier":barrier, "registered":True,
+                        "registered_ns":1, "supervisor_pid":17, "listener_pid":18}
+            allocation = {"run_id":"run-1", "device_run_dir":"/owned/run-1", "device_exec_prefix":[]}
+            with mock.patch.object(recorder, "read_listener_receipt", side_effect=read):
+                listener = recorder.start_listener(root, allocation, popen=popen)
+            self.assertEqual(listener["registration"]["key"], listener["key"])
+            self.assertIn("-c", owner.args)
+            recorder.stop_listener(listener)
+            self.assertTrue(owner.stopped)

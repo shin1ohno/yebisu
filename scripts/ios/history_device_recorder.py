@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import math
+import os
+import secrets
 from pathlib import Path
 import re
 import subprocess
@@ -29,7 +31,7 @@ def require_remote_prefix(prefix, machine):
 
 
 def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, runner=subprocess.run, popen=subprocess.Popen,
-                     monotonic=time.monotonic):
+                     monotonic=time.monotonic, listener=None):
     """Start one bounded trace; retain a live local handle or an owned hc address."""
     run, limit = Path(run_dir).resolve(strict=True), allocation.get("recorder_time_limit")
     status, remote = run / "main-recorder-start.json", bool(allocation.get("device_exec_prefix"))
@@ -48,8 +50,15 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
         raise CaptureError("recorder status and removal must not signal")
     if remote:
         require_remote_prefix(allocation.get("device_run_prefix"), allocation.get("device_machine"))
+    if (not isinstance(listener, dict) or not listener_owned(listener) or listener["process"].poll() is not None
+            or not isinstance(listener.get("registration"), dict) or listener.get("run_id") != allocation.get("run_id")
+            or listener["registration"].get("run_id") != listener["run_id"]
+            or listener["registration"].get("key") != listener.get("key")
+            or listener["registration"].get("registered") is not True):
+        raise CaptureError("listener must be registered before recorder launch")
     argv = ["xcrun", "xctrace", "record", "--device", udid, "--template", "Activity Monitor",
-            "--attach", str(pid), "--time-limit", f"{limit}s", "--output", str(target)]
+            "--attach", str(pid), "--time-limit", f"{limit}s", "--output", str(target),
+            "--notify-tracing-started", listener["key"]]
     result = {"complete":False, "ready":False, "pid":None, "address":None, "argv":argv,
               "limit_seconds":limit, "trace":str(target), "monotonic_start":monotonic(), "error":None}
     atomic_json(status, result)
@@ -58,6 +67,7 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
         check = "import os,sys;sys.exit(1 if os.path.lexists(sys.argv[1]) else 0)"
         run_literal(allocation["device_exec_prefix"], ["python3", "-I", "-B", "-c", check, str(target)],
                     run / "main-recorder-new-path.json", runner=runner)
+        result["monotonic_start"] = monotonic()
         if remote:
             output = run_literal(allocation["device_run_prefix"], argv, run / "main-recorder-launch.json", runner=runner)
             started = json.loads(output)
@@ -73,6 +83,7 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
                 raise CaptureError("recorder did not start as the owned command")
             result["pid"] = detail["pid"]
         else:
+            result["local_created_ns"] = time.time_ns()
             with (run / "main-recorder-output.log").open("xb") as output:
                 process = popen(argv, stdout=output, stderr=subprocess.STDOUT)
             if type(process.pid) is not int or process.pid <= 0:
@@ -83,6 +94,8 @@ def start_main_trace(run_dir, allocation, udid, pid, identity, calibration, *, r
         result["error"] = str(error)
     atomic_json(status, result)
     if not result["complete"]:
+        if listener_owned(listener):
+            stop_listener(listener)
         raise CaptureError(result["error"])
     return result, process
 
@@ -166,3 +179,204 @@ def wait_main_trace(run_dir, allocation, started, process, returns_at_close, *, 
     if not result["complete"]:
         raise CaptureError(result["error"])
     return result
+
+
+LISTENER_SUPERVISOR = r'''
+import json,os,select,signal,stat,subprocess,sys,tempfile,time
+from pathlib import Path
+root=Path(sys.argv[1]);run_id,key,barrier=sys.argv[2:5]
+registration=root/'listener-registration.json';notification=root/'listener-notification.json';status=root/'listener-supervisor-status.json'
+child=None
+
+def write_once(path,value):
+    fd,name=tempfile.mkstemp(prefix='.listener-',dir=root)
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,'w',encoding='utf-8') as stream:
+            json.dump(value,stream,sort_keys=True);stream.write('\n');stream.flush();os.fsync(stream.fileno())
+        os.link(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
+def stopped(_signum,_frame):
+    raise RuntimeError('owned listener supervisor stopped')
+
+try:
+    metadata=root.lstat()
+    if root.is_symlink() or not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid!=os.getuid() or metadata.st_mode&0o077:
+        raise ValueError('listener directory is not owner-only')
+    if any(os.path.lexists(path) for path in (registration,notification,status)):
+        raise ValueError('listener receipts already exist')
+    signal.signal(signal.SIGTERM,stopped)
+    child=subprocess.Popen(['/usr/bin/notifyutil','-1',key,'-1',barrier],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+    time.sleep(.5)
+    post=subprocess.run(['/usr/bin/notifyutil','-p',barrier],capture_output=True,text=True,timeout=5,check=False)
+    if post.returncode!=0:raise ValueError('listener barrier post failed')
+    if not select.select([child.stdout],[],[],5)[0] or child.stdout.readline()!=barrier+'\n':
+        raise ValueError('listener barrier missing or mismatched')
+    registered=time.time_ns()
+    write_once(registration,{'run_id':run_id,'key':key,'barrier':barrier,'registered':True,
+                             'registered_ns':registered,'supervisor_pid':os.getpid(),'listener_pid':child.pid})
+    if not select.select([child.stdout],[],[],30)[0]:raise TimeoutError('start notification timed out')
+    line=child.stdout.readline(); observed=time.time_ns()
+    if line!=key+'\n':raise ValueError('start notification name mismatch')
+    rest,errors=child.communicate(timeout=3)
+    if child.returncode!=0 or rest or errors:raise ValueError('listener exit or output is invalid')
+    write_once(notification,{'run_id':run_id,'key':key,'count':1,'notification_ns':observed,
+                             'supervisor_pid':os.getpid(),'listener_pid':child.pid})
+    write_once(status,{'run_id':run_id,'complete':True,'error':None})
+except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+    if root.is_dir() and not os.path.lexists(status):
+        try:write_once(status,{'run_id':run_id,'complete':False,'error':str(error)})
+        except OSError:pass
+    sys.exit(1)
+finally:
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill();child.wait(timeout=3)
+'''
+
+LISTENER_READ = r"""
+import json,os,stat,sys
+from pathlib import Path
+root=Path(sys.argv[1]); name=sys.argv[2]
+if name not in ('listener-registration.json','listener-notification.json','listener-supervisor-status.json'):
+    raise ValueError('invalid listener receipt')
+meta=root.lstat()
+if root.is_symlink() or not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode&0o077:
+    raise ValueError('listener directory is not owner-only')
+path=root/name
+try:
+    fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    print('null');sys.exit(0)
+with os.fdopen(fd,'r',encoding='utf-8') as stream:
+    info=os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_size>16384:
+        raise ValueError('listener receipt is not an owner-only regular file')
+    print(json.dumps(json.load(stream)))
+"""
+
+
+def listener_owned(listener):
+    process = listener.get("process")
+    return (process is not None and type(listener.get("pid")) is int and listener["pid"] > 0
+            and process.pid == listener["pid"] and process.args == listener.get("argv"))
+
+
+def stop_listener(listener):
+    """Stop only the locally held listener supervisor, never the recorder."""
+    if not listener_owned(listener):
+        raise CaptureError("listener supervisor owner handle changed")
+    process = listener["process"]
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def read_listener_receipt(run, allocation, name, index, runner):
+    command = ["python3", "-I", "-B", "-c", LISTENER_READ, allocation["device_run_dir"], name]
+    output = run_literal(allocation["device_exec_prefix"], command,
+                         run / f"listener-read-{index:04d}.json", runner=runner, timeout=10)
+    return json.loads(output)
+
+
+def start_listener(run_dir, allocation, *, runner=subprocess.run, popen=subprocess.Popen,
+                   monotonic=time.monotonic, sleep=time.sleep):
+    """Register both keys and observe the barrier before any recorder exists."""
+    run = Path(run_dir).resolve(strict=True)
+    run_id = allocation.get("run_id")
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or Path(allocation.get("device_run_dir", "")).name != run_id):
+        raise CaptureError("listener run identity is invalid")
+    token = secrets.token_hex(16)
+    key = f"com.shin1ohno.yebisu.history.{run_id}.{token}.started"
+    barrier = f"com.shin1ohno.yebisu.history.{run_id}.{token}.barrier"
+    argv = _capture.literal_argv(allocation["device_exec_prefix"], ["python3", "-I", "-B", "-c",
+                                  LISTENER_SUPERVISOR, allocation["device_run_dir"], run_id, key, barrier])
+    process = popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    listener = {"process":process, "pid":process.pid, "argv":argv, "key":key, "barrier":barrier,
+                "run_id":run_id, "index":0, "registration":None}
+    try:
+        deadline = monotonic() + 10
+        while monotonic() < deadline:
+            if not listener_owned(listener) or process.poll() is not None:
+                raise CaptureError("listener supervisor exited before registration")
+            record = read_listener_receipt(run, allocation, "listener-registration.json", listener["index"], runner)
+            listener["index"] += 1
+            if record is not None:
+                if (not isinstance(record, dict) or record.get("run_id") != run_id or record.get("key") != key
+                        or record.get("barrier") != barrier or record.get("registered") is not True
+                        or type(record.get("registered_ns")) is not int or record["registered_ns"] <= 0
+                        or type(record.get("supervisor_pid")) is not int or record["supervisor_pid"] <= 0
+                        or type(record.get("listener_pid")) is not int or record["listener_pid"] <= 0):
+                    raise CaptureError("listener registration receipt is invalid")
+                listener["registration"] = record
+                return listener
+            sleep(0.1)
+        raise CaptureError("listener registration barrier timed out")
+    except BaseException:
+        if listener_owned(listener): stop_listener(listener)
+        raise
+
+
+def wait_trace_ready(run_dir, allocation, started, process, listener, *, runner=subprocess.run,
+                     monotonic=time.monotonic, sleep=time.sleep):
+    """Accept one ordered notification from a live recorder; calibration remains pending."""
+    run = Path(run_dir).resolve(strict=True)
+    outcome = {"ready":False, "calibrated":False, "physical_ready":False, "error":None}
+    deadline = started["monotonic_start"] + 30
+    try:
+        registration = listener.get("registration")
+        if not listener_owned(listener) or not isinstance(registration, dict):
+            raise CaptureError("listener supervisor owner or registration changed")
+        while monotonic() < deadline:
+            record = read_listener_receipt(run, allocation, "listener-notification.json", listener["index"], runner)
+            listener["index"] += 1
+            if record is not None:
+                if monotonic() >= deadline or not listener_owned(listener):
+                    raise CaptureError("notification arrived after deadline or listener owner changed")
+                if (not isinstance(record, dict) or record.get("run_id") != listener["run_id"]
+                        or record.get("key") != listener["key"] or record.get("count") != 1
+                        or record.get("supervisor_pid") != registration["supervisor_pid"]
+                        or record.get("listener_pid") != registration["listener_pid"]
+                        or type(record.get("notification_ns")) is not int):
+                    raise CaptureError("listener notification receipt is invalid")
+                if started.get("address") is not None:
+                    detail = json.loads(run_literal(allocation["device_status_prefix"], [started["address"]],
+                                            run / "main-recorder-ready-status.json", runner=runner, timeout=10))
+                    if (detail.get("address") != started["address"] or detail.get("pid") != started["pid"]
+                            or detail.get("argv") != started["argv"] or detail.get("state") != "live"
+                            or type(detail.get("created_ms")) is not int):
+                        raise CaptureError("owned recorder is not live at notification")
+                    created_ns = detail["created_ms"] * 1000000
+                else:
+                    if process is None or process.pid != started["pid"] or process.poll() is not None:
+                        raise CaptureError("owned recorder is not live at notification")
+                    created_ns = started["local_created_ns"]
+                if not registration["registered_ns"] < created_ns < record["notification_ns"]:
+                    raise CaptureError("listener and recorder timestamps are not strictly ordered")
+                outcome.update(ready=True, notification=record, recorder_created_ns=created_ns)
+                break
+            if not listener_owned(listener) or listener["process"].poll() is not None:
+                raise CaptureError("listener exited before its notification")
+            sleep(0.1)
+        if not outcome["ready"]:
+            raise CaptureError("listener notification timed out")
+    except (CaptureError, OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    finally:
+        if listener_owned(listener):
+            try: stop_listener(listener)
+            except (OSError, subprocess.SubprocessError, CaptureError) as error:
+                outcome.update(ready=False, error=f"listener cleanup failed: {error}")
+        else:
+            outcome.update(ready=False, error="listener supervisor owner handle changed")
+        atomic_json(run / "main-recorder-readiness.json", outcome)
+    return outcome
