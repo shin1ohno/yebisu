@@ -802,3 +802,45 @@ def require_app_hello_join(run, spawned, expected):
             or type(join.get("joined_mono_ms")) is not int or join["joined_mono_ms"] < prompt["issued_mono_ms"]):
         raise ValueError("recorded app hello join is inconsistent")
     return join
+
+
+REMOTE_PROCESS_SAMPLE = r'''
+import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location("history_device_capture",sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+result=module.collect_process_sample(sys.argv[2],sys.argv[3],int(sys.argv[4]),int(sys.argv[5]))
+print(json.dumps(result,sort_keys=True))
+'''
+
+
+def collect_owned_process_sample(run_dir, allocation, device, pid, index, capture):
+    """Retain matching device-side process output and command receipt on the host."""
+    run = Path(run_dir).resolve(strict=True)
+    remote = Path(allocation.get("device_run_dir", ""))
+    run_id = allocation.get("run_id")
+    if (not remote.is_absolute() or ".." in remote.parts or remote.name != run_id
+            or tuple(remote.parts[-3:]) != ("target", "history-runs", run_id)
+            or not isinstance(device, str) or not device or type(pid) is not int or pid <= 0
+            or type(index) is not int or not 1 <= index <= 999999):
+        raise ValueError("process monitor allocation is invalid")
+    parent = run / "process-monitor"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    metadata = parent.lstat()
+    if parent.is_symlink() or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("process monitor directory is not owner-only")
+    destination = parent / f"{index:06d}"
+    destination.mkdir(mode=0o700)
+    module = remote.parents[2] / "scripts/ios/history_device_capture.py"
+    output = capture.run_literal(allocation["device_exec_prefix"], ["python3", "-I", "-B", "-c", REMOTE_PROCESS_SAMPLE,
+                                 str(module), str(remote), device, str(pid), str(index)], destination / "command.json", timeout=120)
+    returned = json.loads(output)
+    for suffix, local in (("", "processes.json"), ("-status", "status.json")):
+        name = f"processes-monitor-{index:06d}{suffix}.json"
+        capture.pull_text(run, remote / name, destination / local, allocation["device_machine"], allocation["device_exec_prefix"])
+    retained = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+    if (not isinstance(returned, dict) or retained != returned or retained.get("index") != index
+            or retained.get("pid") != pid or retained.get("device") != device
+            or retained.get("capture_complete") is not True or retained.get("calibrated") is not False
+            or retained.get("running") is not None):
+        raise ValueError("retained uncalibrated process sample does not match command output")
+    return retained

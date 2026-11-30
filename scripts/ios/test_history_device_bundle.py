@@ -829,3 +829,26 @@ class ProcessMonitorAdapterTests(unittest.TestCase):
                 self.assertIsNone(state["running"])
                 with self.assertRaisesRegex(capture.CaptureError, "reuse"):
                     capture.collect_process_sample(root, "device-id", 42, 1, runner)
+
+    def test_host_retains_matching_device_process_sample_without_calibrating_it(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            allocation = {"run_id":"run-1", "device_run_dir":"/checkout/target/history-runs/run-1",
+                          "device_exec_prefix":["device"], "device_machine":"mini"}
+            result = {"index":1,"device":"device-id","pid":42,"capture_complete":True,"calibrated":False,"running":None}
+            adapter = mock.Mock(); adapter.run_literal.return_value = json.dumps(result)
+            def pull(_run, _source, destination, *_args):
+                destination.write_text(json.dumps(result if destination.name == "status.json" else {"info":{"outcome":"success"}}))
+            adapter.pull_text.side_effect = pull
+            retained = coordinator.collect_owned_process_sample(root, allocation, "device-id", 42, 1, adapter)
+            self.assertEqual(retained, result)
+            self.assertEqual(adapter.pull_text.call_count, 2)
+            with self.assertRaises(FileExistsError):
+                coordinator.collect_owned_process_sample(root, allocation, "device-id", 42, 1, adapter)
+            second = {**result, "index":2}
+            adapter.run_literal.return_value = json.dumps(second)
+            def altered(_run, _source, destination, *_args):
+                destination.write_text(json.dumps({**second, "pid":99} if destination.name == "status.json" else {}))
+            adapter.pull_text.side_effect = altered
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                coordinator.collect_owned_process_sample(root, allocation, "device-id", 42, 2, adapter)
