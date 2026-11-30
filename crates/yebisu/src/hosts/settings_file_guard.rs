@@ -68,7 +68,7 @@ impl Drop for Guard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(super) fn exhaust_for_test() {
     EPOCH.store(u64::MAX, Ordering::Release);
 }
