@@ -68,6 +68,18 @@ fn arrows_wrap_and_scroll_selection(cx: &mut TestAppContext) {
     });
     assert_eq!(selected, Some(first), "down did not wrap");
     assert!(matches!(selected, Some(Selection::Command(_))));
+    cx.simulate_input("no-such-palette-command-817");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("up down enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        assert_eq!(state["matching"], 0, "{state}");
+        assert!(state["selected_id"].is_null(), "{state}");
+        assert_eq!(state["activation_count"], 0, "{state}");
+        assert_eq!(state["open"], true, "{state}");
+    });
+    assert!(!wire.observed_contains("no-such-palette-command-817"));
     assert!(!wire.observed_contains("palette-only-query"));
 }
 
@@ -158,9 +170,9 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
         cx.simulate_click(settings.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         view.read_with(cx, |this, _| {
-            assert!(!this.actions.palette.is_open());
             assert!(this.settings_modal);
             assert_eq!(this.settings_page, crate::settings_pages::Page::Input);
+            assert!(!this.actions.palette.is_open());
             assert_eq!(this.actions.palette.last_close, Some("settings"));
         });
         let Some(close) = cx.debug_bounds("settings-close") else {
@@ -328,7 +340,7 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
             })
         });
         let deadline = Instant::now() + Duration::from_secs(5);
-        match wire {
+        match &wire {
             Wire::Legacy(rx) => {
                 let mut found = 0;
                 loop {
@@ -366,5 +378,24 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
                 std::thread::sleep(Duration::from_millis(5));
             },
         }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            let ready = view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.terminal.size = None;
+                this.refresh_terminal_input();
+                this.terminal.navigating.is_none() && this.terminal.input.ready
+            });
+            if ready {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "new-tab destination did not become ready (core={core})"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        super::support::assert_fresh_input(&view, cx, &wire, "New Tab");
     }
 }
