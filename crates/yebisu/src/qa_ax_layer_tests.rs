@@ -14,7 +14,7 @@ const ID: &str = "qa.test.target";
 fn control(x: f32) -> Control {
     Control {
         id: ID,
-        label: "Target",
+        label: "Target".into(),
         frame: [x, 24.0, 44.0, 36.0],
     }
 }
@@ -37,6 +37,24 @@ fn qa_state_seq_moves_only_with_content() {
         panic!("press not republished");
     };
     assert_eq!(pressed.1.seq, 2);
+}
+
+#[test]
+fn dynamic_labels_republish_without_losing_identity_or_presses() {
+    let mut state = State::default();
+    state.presses.insert(ID, 3);
+    let Some(first) = next(None, vec![control(10.0)], state.clone()) else {
+        panic!("first publish missing")
+    };
+    let mut renamed = control(10.0);
+    renamed.label = String::from("新しい名前").into();
+    let Some(next) = next(Some(&first), vec![renamed], state) else {
+        panic!("label change not published")
+    };
+    assert_eq!(next.0[0].id, ID);
+    assert_eq!(next.0[0].label, "新しい名前");
+    assert_eq!(next.1.presses.get(ID), Some(&3));
+    assert!(!next.0.iter().any(|item| item.label == "Target"));
 }
 
 #[test]
@@ -101,7 +119,7 @@ fn report_from_a_thread_without_the_publisher_is_refused() {
 fn collapse_keeps_the_first_mark_of_an_identifier() {
     let other = Control {
         id: "qa.test.other",
-        label: "Other",
+        label: "Other".into(),
         frame: [0.0; 4],
     };
     let (controls, duplicates) = collapse(vec![control(1.0), other.clone(), control(2.0)]);
@@ -113,7 +131,7 @@ fn collapse_keeps_the_first_mark_of_an_identifier() {
 fn a_moved_control_keeps_its_published_element() {
     let other = |frame: f32| Control {
         id: "qa.test.other",
-        label: "Other",
+        label: "Other".into(),
         frame: [frame; 4],
     };
     let published = [ID, "qa.test.gone", "qa.test.other"];
@@ -121,7 +139,7 @@ fn a_moved_control_keeps_its_published_element() {
     // the moved one keeps its own too, and only a new identifier gets one.
     let fresh = Control {
         id: "qa.test.fresh",
-        label: "Fresh",
+        label: "Fresh".into(),
         frame: [0.0; 4],
     };
     assert_eq!(
@@ -198,6 +216,51 @@ fn state(cx: &mut VisualTestContext) -> (Vec<Control>, State) {
 
 fn press(cx: &mut VisualTestContext) {
     cx.simulate_click(point(px(140.), px(120.)), Modifiers::none());
+}
+
+struct DynamicLabel {
+    label: String,
+}
+impl Render for DynamicLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .id("dynamic-label")
+                    .absolute()
+                    .left(px(100.))
+                    .top(px(100.))
+                    .w(px(80.))
+                    .h(px(40.))
+                    .on_click(|_, _, _| {})
+                    .child(marker(ID, self.label.clone())),
+            )
+            .child(publisher(|_, _| Vec::new()))
+    }
+}
+
+#[gpui::test]
+fn dynamic_label_repaints_with_same_press_counter(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| DynamicLabel {
+        label: "前".into()
+    });
+    cx.simulate_resize(size(px(600.), px(400.)));
+    let (before, _) = state(cx);
+    assert_eq!(before[0].label, "前");
+    press(cx);
+    let (_, pressed) = state(cx);
+    assert_eq!(pressed.presses.get(ID), Some(&1));
+    view.update(cx, |this, cx| {
+        this.label = "後".into();
+        cx.notify();
+    });
+    let (after, updated) = state(cx);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, ID);
+    assert_eq!(after[0].label, "後");
+    assert_eq!(updated.presses.get(ID), Some(&1));
 }
 
 #[gpui::test]

@@ -76,7 +76,7 @@ pub(crate) fn launch_drag_select() -> bool {
 /// constant from `ids`; `label` is the same constant the control paints, so
 /// the accessibility label and the drawn text cannot drift apart. `None`
 /// unless the layer is on.
-pub(crate) fn mark(id: &'static str, label: &'static str) -> Option<AnyElement> {
+pub(crate) fn mark(id: &'static str, label: impl Into<gpui::SharedString>) -> Option<AnyElement> {
     if !enabled() {
         return None;
     }

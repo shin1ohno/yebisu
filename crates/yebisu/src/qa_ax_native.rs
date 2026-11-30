@@ -212,13 +212,13 @@ pub(crate) fn apply(
                     let control_element = match found {
                         Some(index) => {
                             let kept_element = layer.elements[index].1.clone();
-                            update(&kept_element, control.label, frame);
+                            update(&kept_element, &control.label, frame);
                             kept_element
                         }
                         None => element(
                             &layer.view,
                             control.id,
-                            control.label,
+                            &control.label,
                             UIAccessibilityTraitButton,
                             frame,
                         ),

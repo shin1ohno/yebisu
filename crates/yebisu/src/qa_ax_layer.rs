@@ -8,7 +8,7 @@
 //! with the root fields and hands the result to UIKit when it changed.
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, HitboxBehavior, MouseDownEvent, MouseUpEvent, Pixels,
-    Window, canvas, deferred, prelude::*,
+    SharedString, Window, canvas, deferred, prelude::*,
 };
 use serde_json::Value;
 use std::{
@@ -24,7 +24,7 @@ pub(crate) const RESERVED: [&str; 5] = ["seq", "launch", "presses", "duplicates"
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Control {
     pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) label: SharedString,
     pub(crate) frame: [f32; 4],
 }
 
@@ -204,14 +204,15 @@ fn frame(bounds: Bounds<Pixels>) -> [f32; 4] {
 
 /// The mark element (see `qa_ax::mark`). Its hitbox never blocks the
 /// control's own; it only tells whether GPUI's hit test reached the control.
-pub(crate) fn marker(id: &'static str, label: &'static str) -> AnyElement {
+pub(crate) fn marker(id: &'static str, label: impl Into<SharedString>) -> AnyElement {
+    let label = label.into();
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
             REGISTRY.with(|registry| {
                 registry.borrow_mut().painted.push(Control {
                     id,
-                    label,
+                    label: label.clone(),
                     frame: frame(bounds),
                 });
             });
