@@ -789,6 +789,35 @@ class CoordinatorTests(unittest.TestCase):
             self.assertFalse(status["stale"])
             self.assertEqual(status["failure"], "retained failure")
 
+    def test_matrix_join_checks_every_pane_without_claiming_physical_result(self):
+        coordinator = history_device.coordinator_module()
+        manifest = {"run_id":"matrix-1", "host":"owned-host", "core_session":"own", "fixture_script":"/owned/fixture.py",
+                    "case":"matrix", "case_id":"matrix-2x120", "panes":2, "columns":120, "emitted_rows":60000}
+        records = [{"kind":"fixture-spawned", "run_id":"matrix-1", "sequence":1,
+                    "connection_id":3, "terminal_ids":["t1", "t2", "parking"]}]
+        fixtures = []
+        for index, terminal in enumerate(("t1", "t2"), 2):
+            records.append({"kind":"pane-census", "run_id":"matrix-1", "sequence":index, "terminal_id":terminal,
+                            "connection_id":3, "return_index":0, "history_rows":50000, "columns":120, "live_rows":40,
+                            "oldest_seen":f"{terminal}:0009960", "newest_seen":f"{terminal}:0059999", "contiguous":True, "duplicates":0})
+            fixtures.append({"run_id":"matrix-1", "terminal":terminal, "phase":"idle", "error":None, "emitted":60000,
+                             "first":0, "last":59999, "columns":120, "live_rows":40})
+        records.extend([{"kind":"interval-complete", "run_id":"matrix-1", "sequence":4, "connection_id":3, "return_index":0},
+                        {"kind":"run-end", "run_id":"matrix-1", "sequence":5, "connection_id":3, "completed_returns":0}])
+        def wire(_interval, ids, width): return ids == ["t1", "t2"] and width == 120
+        result = coordinator.matrix_qa_join(manifest, records, fixtures, wire)
+        self.assertEqual(len(result["panes"]), 2)
+        self.assertEqual((result["physical_result"], result["memory_result"]), ("pending", "pending"))
+        import copy
+        for mutation in ("missing", "geometry", "wrong-marker", "reconnect", "wire"):
+            bad = copy.deepcopy(records)
+            if mutation == "missing": bad.pop(2)
+            elif mutation == "geometry": bad[2]["columns"] = 200
+            elif mutation == "wrong-marker": bad[2]["oldest_seen"] = "wrong"
+            elif mutation == "reconnect": bad[3]["connection_id"] = 4
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                coordinator.matrix_qa_join(manifest, bad, fixtures, (lambda *_:False) if mutation == "wire" else wire)
+
     def test_input_qa_join_requires_owned_ordered_bursts_and_physical_acknowledgement(self):
         coordinator = history_device.coordinator_module()
         spawned = {"kind":"fixture-spawned", "run_id":"run-1", "terminal_ids":["t1", "parking"]}

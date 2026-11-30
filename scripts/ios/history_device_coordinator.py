@@ -141,3 +141,62 @@ def input_qa_join(run_id, spawned, fixture, confirmations):
     return {"run_id": run_id, "terminal": terminal, "input_observations": observations,
             "physical_results": {key: "pass" if confirmations[key] is True else
                                  "fail" if confirmations[key] is False else "pending" for key in keys}}
+
+
+def matrix_qa_join(manifest, records, fixtures, wire_ok):
+    """Join a completed matrix fill without manufacturing a physical result."""
+    manifest = validate_app_manifest(manifest)
+    if manifest["case"] != "matrix" or "case_id" not in manifest or not isinstance(records, list) or not isinstance(fixtures, list):
+        raise ValueError("matrix manifest and observations are required")
+    if any(not isinstance(row, dict) or row.get("run_id") != manifest["run_id"] for row in records):
+        raise ValueError("matrix observation run mismatch")
+    sequences = [row.get("sequence") for row in records]
+    if any(type(value) is not int for value in sequences) or sequences != list(range(1, len(records) + 1)):
+        raise ValueError("matrix receipt sequence is incomplete")
+    spawned = [row for row in records if row.get("kind") == "fixture-spawned"]
+    if len(spawned) != 1:
+        raise ValueError("matrix fixture identity missing or duplicated")
+    ids = spawned[0].get("terminal_ids")
+    panes, columns = manifest["panes"], manifest["columns"]
+    if (not isinstance(ids, list) or len(ids) != panes + 1
+            or any(not isinstance(item, str) or not item for item in ids) or len(set(ids)) != len(ids)):
+        raise ValueError("matrix pane identities are invalid")
+    target = ids[:panes]
+    connection = spawned[0].get("connection_id")
+    if type(connection) is not int or connection <= 0:
+        raise ValueError("matrix connection is missing")
+    censuses = [row for row in records if row.get("kind") == "pane-census"]
+    intervals = [row for row in records if row.get("kind") == "interval-complete"]
+    endings = [row for row in records if row.get("kind") == "run-end"]
+    if (len(censuses) != panes or len(intervals) != 1 or len(endings) != 1
+            or len(fixtures) != panes or any(row.get("kind") == "tab-transition" for row in records)
+            or intervals[0].get("return_index") != 0 or endings[0].get("completed_returns") != 0
+            or not wire_ok(intervals[0], sorted(target), columns)
+            or not all(spawned[0]["sequence"] < row["sequence"] < intervals[0]["sequence"] for row in censuses)
+            or intervals[0]["sequence"] >= endings[0]["sequence"]):
+        raise ValueError("matrix fill or transport evidence is incomplete")
+    results = []
+    for terminal in target:
+        sample = [row for row in censuses if row.get("terminal_id") == terminal]
+        fixture = [row for row in fixtures if isinstance(row, dict) and row.get("terminal") == terminal]
+        if len(sample) != 1 or len(fixture) != 1:
+            raise ValueError("matrix pane evidence missing or duplicated")
+        row, host = sample[0], fixture[0]
+        live = row.get("live_rows")
+        if (row.get("connection_id") != connection or row.get("return_index") != 0
+                or row.get("history_rows") != 50_000 or row.get("columns") != columns
+                or type(live) is not int or not 0 < live <= 10_000
+                or row.get("oldest_seen") != f"{terminal}:{60_000 - 50_000 - live:07d}"
+                or row.get("newest_seen") != f"{terminal}:0059999"
+                or row.get("contiguous") is not True or type(row.get("duplicates")) is not int or row["duplicates"] != 0
+                or host.get("run_id") != manifest["run_id"] or host.get("phase") != "idle"
+                or host.get("error") is not None or host.get("emitted") != 60_000
+                or host.get("first") != 0 or host.get("last") != 59_999
+                or host.get("columns") != columns or host.get("live_rows") != live):
+            raise ValueError("matrix pane measurements disagree")
+        results.append({"terminal": terminal, "columns": columns, "history_rows": 50_000,
+                        "live_rows": live, "oldest_seen": row["oldest_seen"], "newest_seen": row["newest_seen"]})
+    if any(row.get("connection_id") != connection for row in intervals + endings):
+        raise ValueError("matrix connection changed")
+    return {"run_id":manifest["run_id"], "case_id":manifest["case_id"], "panes":results,
+            "memory_result":"pending", "physical_result":"pending"}

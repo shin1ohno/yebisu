@@ -444,7 +444,7 @@ def synthetic_memory(memory, start, records):
              "baseline_bytes": values[0], "peak_bytes": max(row["bytes"] for row in samples)}, values[1], values[2:])
 
 
-def observed_wire_ok(event, target_ids):
+def observed_wire_ok(event, target_ids, columns=200):
     """Check framed-byte reconciliation and the pane/channel receipt join."""
     wire, panes = event.get("wire"), event.get("panes")
     if not isinstance(wire, dict) or wire.get("incomplete") is not False or not isinstance(panes, list):
@@ -467,7 +467,7 @@ def observed_wire_ok(event, target_ids):
                 or type(row.get("refused")) is not bool
                 or (not row["refused"] and (type(row.get("channel")) is not int or row["channel"] <= 0))):
             return False
-        if row.get("terminal_id") in target_ids and (row["history"] != 10_000 or row["columns"] != 200 or row["refused"]):
+        if row.get("terminal_id") in target_ids and (row["history"] != 10_000 or row["columns"] != columns or row["refused"]):
             return False
     if sum(row["inbound_wire"] + row["outbound_wire"] for row in attempts) + totals[2] != totals[0] + totals[1]:
         return False
