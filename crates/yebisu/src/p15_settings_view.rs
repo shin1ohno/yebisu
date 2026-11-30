@@ -147,6 +147,7 @@ fn settings_root() -> Option<std::path::PathBuf> {
         .clone()
 }
 
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 fn host_settings_texts(shown: &Display) -> Vec<&str> {
     std::iter::once(shown.path.as_str())
         .chain(std::iter::once(shown.status.as_str()))
