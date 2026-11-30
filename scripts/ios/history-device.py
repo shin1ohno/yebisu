@@ -135,7 +135,7 @@ def owner_install(root, wanted, team, capture=None, run_id=None):
         atomic_json(run / "run-status.json", state)
         capture.install_app(run, selected["identifier"], build["app"])
         state.update(phase="installed", failure=None,
-                     owner_action="wait for automatic calibration before connecting")
+                     owner_action="wait for the controller; the calibration coordinator is not yet available")
     except (capture.CaptureError, OSError, ValueError, KeyError) as error:
         state.update(phase="failed", failure=str(error), owner_action="rerun the install step")
     state["updated_at"] = datetime.now(timezone.utc).isoformat()
