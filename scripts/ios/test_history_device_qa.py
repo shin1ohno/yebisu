@@ -73,6 +73,20 @@ class PrimaryGateReceiptTests(unittest.TestCase):
 
 
 class DeviceQaReportTests(unittest.TestCase):
+    def test_post_gate_and_matrix_stale_status_is_visible(self):
+        from datetime import datetime, timedelta, timezone
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            for phase in ("physical-qa", "matrix", "incomplete"):
+                for age in (0, 121):
+                    with self.subTest(phase=phase, age=age):
+                        stamp = datetime.now(timezone.utc) - timedelta(seconds=age)
+                        (run / "run-status.json").write_text(json.dumps({"phase":phase, "updated_at":stamp.isoformat(),
+                            "pane_counts":[], "returns":20, "owner_action":"wait", "failure":None}))
+                        observed = qa.status(run)
+                        self.assertEqual(observed["stale"], age == 121 and phase != "incomplete")
+                        if observed["stale"]: self.assertIn("stale", observed["stale_detail"])
+
     def test_synthetic_measurements_are_labeled_and_all_physical_checks_remain_pending(self):
         transcript = synthetic_transcript(); candidate = bundle.synthetic_candidate(transcript)
         gate = {"run_id":"synthetic-run", "accepted":True, "source":"physical", "validator_exit":0, "crash_complete":True}

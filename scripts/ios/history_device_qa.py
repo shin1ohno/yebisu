@@ -66,7 +66,7 @@ def status(run):
     except (TypeError, ValueError) as error:
         raise ValueError(f"invalid status timestamp: {error}") from error
     active = data["phase"] in {"selecting-device", "building", "installing", "calibrating",
-                               "filling", "returning", "collecting"}
+                               "filling", "returning", "collecting", "physical-qa", "matrix"}
     data["stale"] = bool(active and age > 120)
     if data["stale"]:
         data["stale_detail"] = "latest active-run receipt is stale; inspect the retained evidence"
