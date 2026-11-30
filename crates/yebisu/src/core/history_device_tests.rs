@@ -800,3 +800,142 @@ fn driver_records_blank_replay_before_fill_is_released() -> crate::Result<()> {
         Ok(())
     }).join().map_err(|_| crate::Error::HistoryObservation("driver test panicked"))?
 }
+
+#[test]
+fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
+    use crate::core::history_transport::{Accounting, register};
+    use crate::core::{Command, Queued, SessionLists, SessionTarget, vacate::Removal};
+    use sheprd_core_client::frame::{Kind, encode};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    };
+    use std::time::{Duration, Instant};
+    let host = crate::core_mock::Host::default();
+    host.history().enable(100_000);
+    let (backend, _) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-four","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"primary","panes":4,"columns":200,"emitted_rows":60000}"#,
+    )?;
+    let (observed, events) = mpsc::sync_channel(128);
+    let qa = Arc::new(crate::history_device::HistoryQa {
+        manifest,
+        observation: crate::observation::Observation::injected(observed),
+        launch_id: "test".into(),
+    });
+    let accounting = Arc::new(Mutex::new(Accounting::default()));
+    let worker_accounting = accounting.clone();
+    let (commands, receive) = mpsc::channel();
+    commands
+        .send(Queued {
+            command: Command::Resize(sheprd_backend::Size::new(300, 40)?),
+            input_epoch: 0,
+        })
+        .map_err(|_| crate::Error::HistoryObservation("test command failed"))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let worker = std::thread::spawn(move || -> crate::Result<()> {
+        register(worker_accounting, Arc::new(AtomicBool::new(false)))?;
+        crate::history_device::set_test_active(Some(qa));
+        let live = Arc::new(Mutex::new(crate::live::Live::default()));
+        let sessions = Arc::new(Mutex::new(SessionLists::default()));
+        let removal = Mutex::<Option<Removal>>::new(None);
+        let epoch = AtomicU64::new(0);
+        let column = crate::shell::single_pane::Mailbox::detached();
+        let ready = AtomicBool::new(false);
+        let target = SessionTarget {
+            host: "host".into(),
+            name: "owned".into(),
+            focus: None,
+            expected_core_id: None,
+            initial_doc_selection: None,
+        };
+        let result = super::super::worker::run(
+            backend,
+            target,
+            7,
+            (&live, &sessions, &removal),
+            (&stopped, &epoch, &column, &ready),
+            (receive, None),
+            None,
+        );
+        crate::history_device::set_test_active(None);
+        result
+    });
+    let timeout = if std::env::var_os("YEBISU_HISTORY_TEST_MUTATION").is_some() {
+        5
+    } else {
+        360
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let mut ids = Vec::<String>::new();
+    let mut seeded = false;
+    let mut filled = false;
+    let mut censuses = Vec::new();
+    let mut complete = false;
+    while Instant::now() < deadline && !complete {
+        let event = match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(event) => event,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        match event["kind"].as_str() {
+            Some("fixture-spawned") => {
+                ids = event["terminal_ids"]
+                    .as_array()
+                    .ok_or(crate::Error::HistoryObservation("spawn IDs missing"))?
+                    .iter()
+                    .take(4)
+                    .map(|id| id.as_str().unwrap_or_default().to_owned())
+                    .collect();
+                let mut telemetry = accounting
+                    .lock()
+                    .map_err(|_| crate::Error::HistoryObservation("test lock failed"))?;
+                telemetry.feed(false, b"{}\n");
+                telemetry.feed(true, b"{}\n");
+                for (index, id) in ids.iter().enumerate() {
+                    let number = index + 1;
+                    let request = serde_json::json!({"id":number,"method":"terminal.attach","params":{"terminal":id,"cols":200,"rows":40,"history":10000}});
+                    let answer = serde_json::json!({"id":number,"result":{"channel":number,"terminal":{"address":id}}});
+                    for (inbound, value) in [(false, request), (true, answer)] {
+                        let frame = encode(0, Kind::Data, value.to_string().as_bytes())
+                            .map_err(|_| crate::Error::HistoryObservation("test frame failed"))?;
+                        telemetry.feed(inbound, &frame);
+                    }
+                }
+                seeded = true;
+            }
+            Some("initial-replay") if seeded && !filled => {
+                for id in &ids {
+                    host.history().print(id, 60_000);
+                }
+                filled = true;
+            }
+            Some("pane-census") => censuses.push(event),
+            Some("interval-complete") => complete = true,
+            _ => (),
+        }
+    }
+    stop.store(true, Ordering::Release);
+    let result = worker
+        .join()
+        .map_err(|_| crate::Error::HistoryObservation("worker panicked"))?;
+    result?;
+    assert!(
+        seeded && filled && complete,
+        "worker did not complete fill census"
+    );
+    assert_eq!(censuses.len(), 4);
+    for id in ids {
+        let rows = censuses
+            .iter()
+            .filter(|event| event["terminal_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["history_rows"], 50_000);
+        assert_eq!(rows[0]["oldest_seen"], format!("{id}:0009960"));
+        assert_eq!(rows[0]["newest_seen"], format!("{id}:0059999"));
+    }
+    Ok(())
+}
