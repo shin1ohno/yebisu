@@ -11,11 +11,13 @@ use sheprd_core_client::{CoreBackend, CoreTerminal};
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
-    pub(super) terminals: Vec<CoreTerminal>,
-    pub(super) screens: Vec<Screen>,
+    pub(in crate::core) terminals: Vec<CoreTerminal>,
+    pub(in crate::core) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    census: Option<(usize, crate::core::history_device::PagedCensus)>,
 }
 
 impl Active {
@@ -82,6 +84,8 @@ impl Active {
                     fixed_columns,
                     qa_ids,
                     qa_announced,
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    census: None,
                 });
             };
             tracing::info!(terminal = %id.as_str(), "Herdr 2 terminal finished; its pane closes");
@@ -154,6 +158,75 @@ impl Active {
             self.terminals[next].focus(true)?;
         }
         Ok(())
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn start_census(
+        &mut self,
+        index: usize,
+        emitted: usize,
+        history: usize,
+    ) -> crate::Result<()> {
+        if self.census.is_some() {
+            return Err(crate::Error::HistoryObservation("census already active"));
+        }
+        let terminal = self
+            .terminals
+            .get_mut(index)
+            .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
+        let screen = self
+            .screens
+            .get(index)
+            .ok_or(crate::Error::HistoryObservation("census screen missing"))?;
+        let id = self
+            .qa_ids
+            .get(index)
+            .ok_or(crate::Error::HistoryObservation("census identity missing"))?;
+        let scanner = crate::core::history_device::PagedCensus::start(
+            terminal, screen, id, emitted, history,
+        )?;
+        self.census = Some((index, scanner));
+        Ok(())
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn cancel_census(&mut self) -> crate::Result<()> {
+        let (index, scanner) = self
+            .census
+            .as_mut()
+            .ok_or(crate::Error::HistoryObservation("census not active"))?;
+        scanner.cancel(
+            self.terminals
+                .get_mut(*index)
+                .ok_or(crate::Error::HistoryObservation("census terminal missing"))?,
+        )
+    }
+
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn drain_census(
+        &mut self,
+        index: usize,
+        updates: Vec<sheprd_backend::SurfaceUpdate>,
+    ) -> crate::Result<Option<crate::core::history_device::CensusResult>> {
+        let Some((active, scanner)) = self.census.as_mut() else {
+            return Err(crate::Error::HistoryObservation("census not active"));
+        };
+        if *active != index {
+            return Err(crate::Error::HistoryObservation("census pane mismatch"));
+        }
+        let terminal = self
+            .terminals
+            .get_mut(index)
+            .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
+        if let Some((screen, result)) = scanner.advance(terminal, updates)? {
+            *self
+                .screens
+                .get_mut(index)
+                .ok_or(crate::Error::HistoryObservation("census screen missing"))? = screen;
+            self.census = None;
+            return Ok(Some(result));
+        }
+        Ok(None)
     }
 
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]

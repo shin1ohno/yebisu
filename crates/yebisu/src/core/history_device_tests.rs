@@ -441,3 +441,52 @@ fn paged_census_keeps_published_screen_and_restores_offset() -> crate::Result<()
     }
     Ok(())
 }
+
+#[test]
+fn active_adapter_drains_scan_without_publishing_pages() -> crate::Result<()> {
+    use crate::core::worker::Active;
+    use crate::core_mock::Host;
+    use sheprd_backend::{Size, Terminal as _};
+    use std::time::{Duration, Instant};
+    let host = Host::default();
+    host.history().enable(100_000);
+    let (backend, _) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"run-1","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+    )?;
+    let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+    let id = workspace.tabs[0].layout.ids[0].as_str().to_owned();
+    let mut active = Active::attach_fixed(
+        &backend,
+        &mut workspace,
+        Size::new(120, 40)?,
+        None,
+        Some(120),
+    )?;
+    host.history().print(&id, 1000);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while active.screens[0].scroll.is_none_or(|p| p.history != 960) {
+        for update in active.terminals[0].next(Duration::from_millis(5))? {
+            active.screens[0].apply(update);
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("fixture timeout"));
+        }
+    }
+    let visible = active.screens[0].frame.clone();
+    active.start_census(0, 1000, 960)?;
+    loop {
+        let updates = active.terminals[0].next(Duration::from_millis(5))?;
+        let result = active.drain_census(0, updates)?;
+        assert_eq!(active.screens[0].frame, visible);
+        if let Some(result) = result {
+            assert_eq!(result.first, format!("{id}:0000000"));
+            assert_eq!(result.last, format!("{id}:0000999"));
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("adapter timeout"));
+        }
+    }
+    Ok(())
+}
