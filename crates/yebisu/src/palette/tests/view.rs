@@ -144,6 +144,14 @@ fn disabled_row_stays_visible_and_explains_its_reason(cx: &mut TestAppContext) {
     for core in [false, true] {
         let (view, cx, wire) = super::support::connected(cx, core);
         cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let Some(first_row) = cx.debug_bounds("palette-row-new_tab") else {
+            panic!("first command row not painted")
+        };
+        assert!(
+            first_row.size.height >= px(44.),
+            "single-line command row is too small"
+        );
         cx.simulate_input("Tab 9");
         cx.run_until_parked();
         let (name, reason) = view.read_with(cx, |this, _| {
