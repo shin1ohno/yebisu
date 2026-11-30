@@ -15,6 +15,7 @@ APP = "a" * 40
 FORK = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea"
 GIB = 1_073_741_824
 BASELINE = 300_000_000
+FIXTURES = Path(__file__).with_name("fixtures")
 
 
 def sample(number, memory=BASELINE + 800_000_000):
@@ -239,13 +240,58 @@ class ReturnTests(unittest.TestCase):
         bundle = good()
         set_returns(bundle, [BASELINE + 800_000_000]
                     + [BASELINE + 600_000_000 + n * 8 * 1024 * 1024 for n in range(19)])
-        with self.assertRaisesRegex(ValueError, "kept growing"):
+        with self.assertRaisesRegex(ValueError, "spread"):
             check(bundle)
 
-    def test_accepts_returns_that_settle_after_a_warm_up(self):
+    def test_rejects_the_reviewed_early_high_then_rising_bundle(self):
+        # masked-growth.json: three early samples 300 MB above the rest hid
+        # an 80 MiB rise from the old half-maximum and first-five baselines.
+        bundle = json.loads((FIXTURES / "history-masked-growth.json").read_text())
+        series = [row["memory_bytes"] for row in bundle["returns"]]
+        self.assertEqual(series[3:], [900_000_000 + n * 5 * 1024 * 1024 for n in range(17)])
+        self.assertGreater(series[-1] - series[3], module.GROWTH_TOLERANCE_BYTES)
+        with self.assertRaisesRegex(ValueError, "spread"):
+            check(bundle, bundle["app"]["git_sha"], bundle["fork"]["revision"])
+
+    def test_rejects_a_rise_after_any_number_of_early_high_samples(self):
+        tolerance = module.GROWTH_TOLERANCE_BYTES
+        for early in (1, 3, 5, 8):
+            with self.subTest(early=early):
+                bundle = good()
+                series = ([BASELINE + 900_000_000] * early
+                          + [BASELINE + 500_000_000 + n * 3 * 1024 * 1024 for n in range(20 - early)])
+                self.assertGreater(series[-1] - series[early], tolerance)
+                set_returns(bundle, series)
+                with self.assertRaisesRegex(ValueError, "spread"):
+                    check(bundle)
+
+    def test_rejects_early_high_samples_even_when_the_rest_stays_flat(self):
+        # The spread covers every return: three samples 100 MB above a flat
+        # remainder are not one steady level.
         bundle = good()
-        set_returns(bundle, [BASELINE + 600_000_000 + min(n, 3) * 10 * 1024 * 1024 for n in range(20)])
+        set_returns(bundle, [BASELINE + 700_000_000] * 3 + [BASELINE + 600_000_000] * 17)
+        with self.assertRaisesRegex(ValueError, "spread"):
+            check(bundle)
+
+    def test_rejects_a_fall_then_rise_that_ends_above_where_it_started(self):
+        bundle = good()
+        set_returns(bundle, [BASELINE + 700_000_000 - n * 4 * 1024 * 1024 for n in range(5)]
+                    + [BASELINE + 700_000_000 + n * 4 * 1024 * 1024 for n in range(15)])
+        with self.assertRaisesRegex(ValueError, "growing|spread"):
+            check(bundle)
+
+    def test_accepts_returns_that_stay_within_the_tolerance_of_each_other(self):
+        tolerance = module.GROWTH_TOLERANCE_BYTES
+        bundle = good()
+        set_returns(bundle, [BASELINE + 600_000_000 + min(n, 3) * 5 * 1024 * 1024 for n in range(20)])
         check(bundle)
+        bundle = good()
+        set_returns(bundle, [BASELINE + 600_000_000 + (tolerance if n % 2 else 0) for n in range(20)])
+        check(bundle)
+        bundle = good()
+        set_returns(bundle, [BASELINE + 600_000_000 + (tolerance + 1 if n % 2 == 0 else 0) for n in range(20)])
+        with self.assertRaisesRegex(ValueError, "spread"):
+            check(bundle)
 
     def test_rejects_a_return_that_replays_fewer_rows_than_the_attach_asks(self):
         bundle = good()

@@ -156,11 +156,11 @@ The gate (owner decision, 2026-11-29): `peak_bytes - baseline_bytes` at most 1,0
 duplicates, filled while the connection was kept, with `fill.memory_bytes` between the
 baseline and the peak: a bundle that only declares the scenario fails. At least 20 returns,
 each replaying the same number of rows (at least 10,000: compare like-for-like histories,
-never an empty history with a filled one), all `markers_ok`; the returns must stabilize: the
-late half's peak does not exceed the early half's, and the median of the last five does not
-exceed the median of the first five, by more than 16 MiB (a proposed allowance for allocator
-noise, not an owner decision or an OS limit; it needs the owner's approval before it is
-final); `transfer.total_bytes` at least the sum of the returns; no termination, jetsam or
+never an empty history with a filled one), all `markers_ok`; the returns must stabilize once B is full: the
+largest and smallest `memory_bytes` of the returns differ by at most 16 MiB, and the last
+return is not above the first by more than 16 MiB (owner decision, 2026-11-29: the allowance
+for allocator noise; it is not an OS limit, and the 1 GiB cap is unchanged), so an early high
+sample cannot hide a later rise; `transfer.total_bytes` at least the sum of the returns; no termination, jetsam or
 crash report. If the memory limit is exceeded or
 jetsam happens, stop and return a revised policy (for example 25,000 local rows) to the
 owner. Do not lower the value silently and do not raise a fork cap.
@@ -203,7 +203,7 @@ lines injected into the old connection (before and after the reconnect) never sh
 one, a server that holds less returning only its tail, and the worker's published scroll
 metrics and boot/revision after a tab return and after a detach and reconnect.
 `scripts/ios/test_history_check.py` covers the evidence validator, including the one-byte
-boundary at 1,073,741,824, the four-pane fill measurement and the stabilization of the returns.
+boundary at 1,073,741,824, the four-pane fill measurement and the stabilization of the returns (including an early-high-then-rising bundle).
 
 ## Rollback
 

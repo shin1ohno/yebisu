@@ -33,11 +33,9 @@ FILLED_ROWS = 50_000
 MIN_RETURNS = 20
 # A tab return replays this many history rows (the attach request, C).
 RETURN_ROWS = 10_000
-# Allocator noise allowed between the early and the late returns; growth past
-# it is a leak (`docs/scrollback.md`: a proposal, not an owner decision).
+# Allocator noise allowed across the returns of one full history; movement
+# past it is a leak (owner decision, 2026-11-29: 16 MiB).
 GROWTH_TOLERANCE_BYTES = 16 * 1024 * 1024
-# Returns per window of the early/late median comparison.
-WINDOW = 5
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -183,24 +181,20 @@ def check_returns(bundle, peak):
     return sum(sample["transfer_bytes"] for sample in returns)
 
 
-def median(values):
-    ordered = sorted(values)
-    return ordered[len(ordered) // 2]
-
-
 def check_stable(memory):
-    """Returns of one full history must not keep raising memory.
+    """Returns of one full history must hold memory steady.
 
-    Two readings of the same series: the late half's peak against the early
-    half's, and the median of the last WINDOW returns against the first
-    WINDOW (an early spike cannot hide a later rise).
+    After B is full every return replays the same rows, so the samples of
+    one run stay within the tolerance of each other (no early high sample
+    can set a baseline that hides a later rise) and the last sample is not
+    above the first by more than the tolerance (no steady climb).
     """
-    half = len(memory) // 2
-    peak_growth = max(memory[half:]) - max(memory[:half])
-    median_growth = median(memory[-WINDOW:]) - median(memory[:WINDOW])
-    growth = max(peak_growth, median_growth)
-    if growth > GROWTH_TOLERANCE_BYTES:
-        raise ValueError(f"memory kept growing across returns by {growth} bytes")
+    rise = memory[-1] - memory[0]
+    if rise > GROWTH_TOLERANCE_BYTES:
+        raise ValueError(f"memory kept growing across returns by {rise} bytes")
+    spread = max(memory) - min(memory)
+    if spread > GROWTH_TOLERANCE_BYTES:
+        raise ValueError(f"memory spread {spread} bytes across returns, over {GROWTH_TOLERANCE_BYTES}")
 
 
 def check_markers(bundle):
