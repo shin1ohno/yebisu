@@ -91,6 +91,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("Flight::Save(_, true)", editor)
         self.assertIn("fn read_again(", editor)
         self.assertNotIn("begin_host_settings_read", text("p15_settings_view.rs"))
+        opening = wiring[wiring.index("pub(crate) fn open_host_entry("):wiring.index("pub(super) fn host_entry_current(")]
+        self.assertNotIn("dispatch_host_entry_read(", opening)
+        self.assertNotIn("Service::global().begin(", opening)
+
+    def test_qa_and_painted_values_share_the_fenced_projection(self):
+        source = text("p15_settings_view.rs")
+        self.assertIn("let shown = publication::projected_display(", source)
+        self.assertIn("serde_json::json!(host_settings_texts(&shown))", source)
 
     def test_entry_sources_are_complete_guarded_and_cannot_dial(self):
         entry = [SRC / "p15_settings_view.rs"] + sorted((SRC / "p15_settings_view").rglob("*.rs"))
