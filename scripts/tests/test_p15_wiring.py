@@ -97,8 +97,15 @@ class WiringTests(unittest.TestCase):
 
     def test_qa_and_painted_values_share_the_fenced_projection(self):
         source = text("p15_settings_view.rs")
+        qa = text("p15_settings_view/qa.rs")
+        root = text("qa_ax_root.rs")
         self.assertIn("let shown = publication::projected_display(", source)
-        self.assertIn("serde_json::json!(host_settings_texts(&shown))", source)
+        self.assertIn("let (target, shown) = self.host_settings_status();", qa)
+        self.assertIn("json!(super::host_settings_texts(&shown))", qa)
+        self.assertIn('("settings_host_line", settings_host_line)', root)
+        self.assertIn('("settings_host_texts", settings_host_texts)', root)
+        self.assertNotIn('qa_ax::report("settings_host_line"', source)
+        self.assertNotIn('qa_ax::report("settings_host_texts"', source)
 
     def test_entry_sources_are_complete_guarded_and_cannot_dial(self):
         entry = [SRC / "p15_settings_view.rs"] + sorted((SRC / "p15_settings_view").rglob("*.rs"))
