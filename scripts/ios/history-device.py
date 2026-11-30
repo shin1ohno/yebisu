@@ -325,6 +325,66 @@ def bootstrap_preflight(run_dir, allocation, capture=None):
     return outcome
 
 
+def app_manifest(allocation):
+    allocation = validate_allocation(allocation)
+    return {"run_id": allocation["run_id"], "host": allocation["host"],
+            "core_session": allocation["core_session"],
+            "fixture_script": str(Path(allocation["host_run_dir"]) / "history-fixture.py"),
+            "case": "primary", "panes": 4, "columns": 200, "emitted_rows": 60_000}
+
+
+def validate_app_manifest(manifest):
+    """Validate the primary-run shape before a device launch is attempted."""
+    fields = {"run_id", "host", "core_session", "fixture_script", "case", "panes", "columns", "emitted_rows"}
+    if not isinstance(manifest, dict) or set(manifest) != fields:
+        raise ValueError("invalid app manifest fields")
+    if len(json.dumps(manifest, ensure_ascii=False).encode("utf-8")) > 8192:
+        raise ValueError("app manifest is too large")
+    for field in ("run_id", "host", "core_session", "fixture_script", "case"):
+        text = manifest[field]
+        if (not isinstance(text, str) or not text or len(text.encode("utf-8")) > 1024
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in text)):
+            raise ValueError(f"invalid app manifest {field}")
+    path = Path(manifest["fixture_script"])
+    if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", manifest["run_id"])
+            or not path.is_absolute() or ".." in path.parts
+            or manifest["case"] != "primary" or type(manifest["panes"]) is not int or manifest["panes"] != 4
+            or type(manifest["columns"]) is not int or manifest["columns"] != 200
+            or type(manifest["emitted_rows"]) is not int or manifest["emitted_rows"] != 60_000):
+        raise ValueError("invalid primary app manifest")
+    return dict(manifest)
+
+
+def device_calibration_preflight(run_dir, device, manifest, capture=None):
+    """Capture an owner-installed app's initial device evidence once, without running the gate."""
+    capture = capture or capture_module()
+    manifest = validate_app_manifest(manifest)
+    if not isinstance(device, str) or not device or len(device) > 1024 or any(ord(char) < 32 for char in device):
+        raise ValueError("invalid selected device identifier")
+    run = Path(run_dir).resolve(strict=True)
+    metadata = run.stat()
+    if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("device run directory must be owner-only")
+    if tuple(run.parts[-3:]) != ("target", "history-runs", manifest["run_id"]):
+        raise ValueError("device preflight run directory does not match manifest")
+    status_path = run / "device-preflight-status.json"
+    if status_path.exists():
+        raise ValueError("refuse to reuse device preflight")
+    outcome = {"capture_complete": False, "calibrated": False, "error": None,
+               "pending": ["Activity Monitor memory export", "process listing mapping",
+                           "systemCrashLogs inventory mapping", "device crash report mapping"]}
+    try:
+        launch = capture.launch_app(run, device, manifest)
+        initial = capture.collect_preflight(run, device, manifest["run_id"], launch["pid"])
+        outcome.update(capture_complete=True, launch=launch, preflight=initial)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status_path, outcome)
+    if not outcome["capture_complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()

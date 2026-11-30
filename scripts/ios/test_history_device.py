@@ -148,6 +148,47 @@ class CoordinatorTests(unittest.TestCase):
                     self.assertTrue(history_device.status(run)["failure"])
                 self.assertFalse((run / "bundle.json").exists())
 
+    def test_device_preflight_retains_uncalibrated_state_and_never_retries(self):
+        class FakeCapture:
+            class CaptureError(Exception):
+                pass
+            def __init__(self, fail=False): self.fail = fail; self.calls = []
+            def launch_app(self, run, device, manifest):
+                self.calls.append(("launch", device, manifest["run_id"]))
+                return {"pid":42, "pid_verified":False}
+            def collect_preflight(self, run, device, run_id, pid):
+                self.calls.append(("preflight", device, run_id, pid))
+                if self.fail: raise self.CaptureError("device copy failed")
+                return {"probes_complete":True, "process_format_verified":False, "crash_format_verified":False}
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "target/history-runs/run-1"
+                run.mkdir(parents=True, mode=0o700)
+                manifest = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned",
+                            "fixture_script":"/owned/run-1/history-fixture.py", "case":"primary",
+                            "panes":4, "columns":200, "emitted_rows":60000}
+                fake = FakeCapture(fail)
+                for bad in (dict(manifest, fixture_script="/owned/../bad"), dict(manifest, panes=True),
+                            dict(manifest, case="matrix"), dict(manifest, host="bad\nname")):
+                    with self.assertRaises(ValueError):
+                        history_device.device_calibration_preflight(run, "device-id", bad, fake)
+                with self.assertRaises(ValueError):
+                    history_device.device_calibration_preflight(run, "", manifest, fake)
+                self.assertEqual(fake.calls, [])
+                if fail:
+                    with self.assertRaisesRegex(ValueError, "device copy failed"):
+                        history_device.device_calibration_preflight(run, "device-id", manifest, fake)
+                else:
+                    result = history_device.device_calibration_preflight(run, "device-id", manifest, fake)
+                    self.assertTrue(result["capture_complete"])
+                    self.assertFalse(result["calibrated"])
+                receipt = json.loads((run / "device-preflight-status.json").read_text())
+                self.assertFalse(receipt["calibrated"])
+                self.assertEqual(len(fake.calls), 2)
+                with self.assertRaisesRegex(ValueError, "reuse"):
+                    history_device.device_calibration_preflight(run, "device-id", manifest, fake)
+                self.assertEqual(len(fake.calls), 2)
+
     def test_named_run_is_owned_and_never_reused(self):
         with tempfile.TemporaryDirectory() as root:
             run = history_device.new_run(Path(root), "run-1")
