@@ -9,6 +9,7 @@ import plistlib
 import re
 import subprocess
 import tempfile
+import time
 
 
 class CaptureError(Exception):
@@ -86,6 +87,62 @@ def check_start_identity(start, signed):
     for field in ("cell_bytes", "row_bytes"):
         if type(start.get(field)) is not int or start[field] <= 0:
             raise CaptureError(f"run-start lacks measured {field}")
+
+
+def core_identity(document, wall_ms, hello_core_id):
+    """Bind a host server.status sample to the app's permanent core ID."""
+    if not isinstance(document, dict):
+        raise CaptureError("core status is not an object")
+    core, holder = document.get("core"), document.get("holder")
+    if not isinstance(core, dict) or not isinstance(holder, dict):
+        raise CaptureError("core status is missing core or holder")
+    core_id, pid, uptime, instance = core.get("id"), document.get("pid"), document.get("uptime_ms"), holder.get("instance")
+    if (not isinstance(core_id, str) or not core_id or (hello_core_id is not None and core_id != hello_core_id)
+            or type(pid) is not int or pid <= 0 or type(uptime) is not int or uptime < 0
+            or not isinstance(instance, str) or not instance or holder.get("current") is not True
+            or type(wall_ms) is not int or wall_ms < uptime):
+        raise CaptureError("core status identity is missing, invalid, or differs from app hello")
+    return {"core_id": core_id, "pid": pid, "holder_instance": instance,
+            "uptime_ms": uptime, "started_ms": ((wall_ms - uptime) // 1000) * 1000}
+
+
+def check_core_continuity(first, later, elapsed_ms):
+    if (later["core_id"] != first["core_id"] or later["pid"] != first["pid"]
+            or later["holder_instance"] != first["holder_instance"]
+            or type(elapsed_ms) is not int or elapsed_ms < 0 or later["uptime_ms"] < elapsed_ms):
+        raise CaptureError("core restarted or boot identity changed")
+
+
+def collect_core_status(run_dir, phase, argv, hello_core_id, runner=subprocess.run):
+    """Run the controller-allocated exact argv once and retain unmodified output."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    if phase not in ("preflight", "before-attach", "after-fill", "after-returns"):
+        raise CaptureError("invalid core status phase")
+    if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg for arg in argv):
+        raise CaptureError("core status command must be a nonempty argv")
+    raw, status = run_dir / f"core-status-{phase}.json", run_dir / f"core-status-{phase}-receipt.json"
+    if raw.exists() or status.exists():
+        raise CaptureError("refuse to reuse core status output")
+    start_wall, start_mono = time.time_ns() // 1_000_000, time.monotonic_ns() // 1_000_000
+    outcome = {"phase": phase, "argv": argv, "exit_code": None, "complete": False, "error": None}
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+        end_wall, end_mono = time.time_ns() // 1_000_000, time.monotonic_ns() // 1_000_000
+        with raw.open("x", encoding="utf-8") as stream:
+            stream.write(result.stdout)
+        outcome.update(exit_code=result.returncode, stderr=result.stderr, wall_start_ms=start_wall,
+                       wall_end_ms=end_wall, monotonic_start_ms=start_mono, monotonic_end_ms=end_mono)
+        if result.returncode != 0:
+            raise CaptureError(f"core status command exited {result.returncode}")
+        document = json.loads(result.stdout)
+        identity = core_identity(document, (start_wall + end_wall) // 2, hello_core_id)
+        outcome.update(complete=True, identity=identity, hello_verified=hello_core_id is not None)
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
 
 
 def device_reader():

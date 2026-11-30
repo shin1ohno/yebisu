@@ -42,6 +42,40 @@ class DeviceSelectionTests(unittest.TestCase):
             self.assertTrue(json.loads((Path(root) / "device-selection.json").read_text())["complete"])
 
 
+class CoreIdentityTests(unittest.TestCase):
+    def setUp(self):
+        fixture = Path(__file__).with_name("fixtures") / "history-device/core-status.json"
+        self.sample = json.loads(fixture.read_text())
+
+    def test_real_shape_identity_and_continuity(self):
+        first = capture.core_identity(self.sample, 1_700_000_000_000, "sanitized-core")
+        self.assertEqual(first["started_ms"], 1_699_999_700_000)
+        later = capture.core_identity({**self.sample, "uptime_ms": 310000}, 1_700_000_010_000, "sanitized-core")
+        capture.check_core_continuity(first, later, 10000)
+        for changed in ({**later, "pid": 2}, {**later, "holder_instance": "other"},
+                        {**later, "uptime_ms": 9999}):
+            with self.assertRaisesRegex(capture.CaptureError, "restarted"):
+                capture.check_core_continuity(first, changed, 10000)
+        with self.assertRaisesRegex(capture.CaptureError, "identity"):
+            capture.core_identity(self.sample, 1_700_000_000_000, "another-core")
+        missing = dict(self.sample)
+        del missing["uptime_ms"]
+        with self.assertRaisesRegex(capture.CaptureError, "identity"):
+            capture.core_identity(missing, 1_700_000_000_000, "sanitized-core")
+
+    def test_failed_command_is_not_retried_and_output_is_retained(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 1, "raw failure", "error")
+            with self.assertRaisesRegex(capture.CaptureError, "exited 1"):
+                capture.collect_core_status(root, "preflight", ["hc", "server", "status", "--json"], None, runner=runner)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual((Path(root) / "core-status-preflight.json").read_text(), "raw failure")
+            self.assertFalse(json.loads((Path(root) / "core-status-preflight-receipt.json").read_text())["complete"])
+
+
 class CalibrationTests(unittest.TestCase):
     def test_capture_keeps_trace_and_toc_but_does_not_claim_a_verified_schema(self):
         with tempfile.TemporaryDirectory() as root:

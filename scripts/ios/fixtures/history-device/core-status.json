@@ -1,0 +1,26 @@
+{
+  "core": {
+    "id": "sanitized-core",
+    "name": "sanitized-host"
+  },
+  "finished": 2,
+  "holder": {
+    "current": true,
+    "instance": "sanitized-holder",
+    "pid": 1002,
+    "terminals": 4
+  },
+  "holders": [
+    {
+      "current": true,
+      "instance": "sanitized-holder",
+      "pid": 1002,
+      "terminals": 4
+    }
+  ],
+  "installed_by": null,
+  "live": 4,
+  "pid": 1001,
+  "uptime_ms": 300000,
+  "version": "0.1.13"
+}
