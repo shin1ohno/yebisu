@@ -72,6 +72,22 @@ def parse_receipt_prefix(path, run_id, pid):
     return records
 
 
+def check_start_identity(start, signed):
+    identity = start.get("identity")
+    if not isinstance(identity, dict) or not isinstance(signed, dict):
+        raise CaptureError("run-start lacks signed bundle identity")
+    for field in ("bundle_id", "app_sha", "fork_revision"):
+        if not isinstance(signed.get(field), str) or not signed[field] or identity.get(field) != signed[field]:
+            raise CaptureError(f"run-start {field} differs from signed build")
+    if identity.get("target") != "aarch64-apple-ios" or start.get("architecture") != "aarch64":
+        raise CaptureError("run-start is not a physical arm64 build")
+    if start.get("pointer_bits") != 64:
+        raise CaptureError("run-start pointer width is not 64 bits")
+    for field in ("cell_bytes", "row_bytes"):
+        if type(start.get(field)) is not int or start[field] <= 0:
+            raise CaptureError(f"run-start lacks measured {field}")
+
+
 def device_reader():
     spec = importlib.util.spec_from_file_location("history_devicectl", Path(__file__).with_name("devicectl.py"))
     module = importlib.util.module_from_spec(spec)
@@ -349,6 +365,9 @@ def collect_preflight(run_dir, device, run_id, pid, runner=subprocess.run):
         if not history.is_file() or history.stat().st_size == 0:
             raise CaptureError("run-start receipt was not copied")
         records = parse_receipt_prefix(history, run_id, pid)
+        with (run_dir / "build" / "build-signed.json").open(encoding="utf-8") as stream:
+            signed = json.load(stream)
+        check_start_identity(records[0], signed)
         outcome["launch_id"] = records[0]["launch_id"]
         outcome["probes_complete"] = True
     except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:

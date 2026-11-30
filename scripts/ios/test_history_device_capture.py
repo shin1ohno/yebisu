@@ -113,6 +113,16 @@ class LaunchTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_runtime_identity_and_sizes_cannot_be_substituted(self):
+        signed = {"bundle_id": "com.shin1ohno.yebisu", "app_sha": "a" * 40, "fork_revision": "b" * 40}
+        start = {"identity": {**signed, "target": "aarch64-apple-ios"}, "architecture": "aarch64",
+                 "pointer_bits": 64, "cell_bytes": 1, "row_bytes": 1}
+        capture.check_start_identity(start, signed)
+        with self.assertRaisesRegex(capture.CaptureError, "app_sha"):
+            capture.check_start_identity({**start, "identity": {**start["identity"], "app_sha": "wrong"}}, signed)
+        with self.assertRaisesRegex(capture.CaptureError, "row_bytes"):
+            capture.check_start_identity({**start, "row_bytes": 0}, signed)
+
     def test_receipt_prefix_rejects_gaps_truncation_and_writer_drops(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "receipt.jsonl"
@@ -139,12 +149,19 @@ class PreflightTests(unittest.TestCase):
 
     def test_probes_retain_raw_data_without_claiming_unseen_formats_are_verified(self):
         with tempfile.TemporaryDirectory() as root:
+            build = Path(root) / "build"
+            build.mkdir()
+            signed = {"bundle_id": "com.shin1ohno.yebisu", "app_sha": "a" * 40, "fork_revision": "b" * 40}
+            (build / "build-signed.json").write_text(json.dumps(signed))
             calls = []
             def runner(argv, **_options):
                 calls.append(argv)
                 Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info": {"outcome": "success"}, "result": {}}))
                 if "--destination" in argv:
-                    Path(argv[argv.index("--destination") + 1]).write_text(json.dumps({"kind": "run-start", "run_id": "run-1", "launch_id": "launch-1", "pid": 42, "sequence": 1, "history_attached": False}) + "\n")
+                    record = {"kind": "run-start", "run_id": "run-1", "launch_id": "launch-1", "pid": 42,
+                              "sequence": 1, "history_attached": False, "identity": {**signed, "target": "aarch64-apple-ios"},
+                              "architecture": "aarch64", "pointer_bits": 64, "cell_bytes": 1, "row_bytes": 1}
+                    Path(argv[argv.index("--destination") + 1]).write_text(json.dumps(record) + "\n")
                 return subprocess.CompletedProcess(argv, 0, "", "")
             result = capture.collect_preflight(root, "device-id", "run-1", 42, runner=runner)
             self.assertEqual(len(calls), 3)
