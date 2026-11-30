@@ -31,6 +31,9 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 pub(crate) mod history;
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+mod history_device;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]

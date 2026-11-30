@@ -2,6 +2,8 @@
 pub enum Error {
     #[error("invalid history QA configuration: {0}")]
     HistoryConfig(&'static str),
+    #[error("incomplete history observation: {0}")]
+    HistoryObservation(&'static str),
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]

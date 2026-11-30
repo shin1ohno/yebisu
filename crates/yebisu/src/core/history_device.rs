@@ -1,0 +1,167 @@
+//! Bounded page-by-page census of the same terminal emulator the user sees.
+use crate::{Error, Result};
+use sha2::{Digest, Sha256};
+use sheprd_backend::{FrameData, ScrollPosition};
+
+pub(super) struct Census {
+    terminal: String,
+    columns: u16,
+    live_rows: u16,
+    history_rows: usize,
+    first_ordinal: usize,
+    emitted: usize,
+    next_position: usize,
+    expected_offset: usize,
+    seen: Vec<bool>,
+    digest: Sha256,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CensusResult {
+    pub(super) first: String,
+    pub(super) last: String,
+    pub(super) history_rows: usize,
+    pub(super) live_rows: u16,
+    pub(super) digest: String,
+}
+
+impl Census {
+    pub(super) fn new(
+        terminal: &str,
+        columns: u16,
+        live_rows: u16,
+        history_rows: usize,
+        emitted: usize,
+    ) -> Result<Self> {
+        let retained = history_rows
+            .checked_add(usize::from(live_rows))
+            .ok_or(Error::HistoryObservation("row count overflow"))?;
+        if terminal.is_empty()
+            || terminal.len() + 8 > usize::from(columns.saturating_sub(1))
+            || !terminal.bytes().all(|byte| byte.is_ascii_graphic())
+            || !(16..=200).contains(&columns)
+            || live_rows == 0
+            || history_rows > 50_000
+            || emitted > 60_000
+            || emitted < retained
+        {
+            return Err(Error::HistoryObservation("invalid census bounds"));
+        }
+        Ok(Self {
+            terminal: terminal.to_owned(),
+            columns,
+            live_rows,
+            history_rows,
+            first_ordinal: emitted - retained,
+            emitted,
+            next_position: 0,
+            expected_offset: history_rows,
+            seen: vec![false; emitted],
+            digest: Sha256::new(),
+        })
+    }
+
+    /// Consumes only rows whose absolute physical position has not been seen.
+    /// Returns the next page size, or `None` after reaching the live bottom.
+    pub(super) fn page(
+        &mut self,
+        frame: &FrameData,
+        scroll: ScrollPosition,
+    ) -> Result<Option<u16>> {
+        if frame.width != self.columns
+            || frame.height != self.live_rows
+            || frame.cells.len() != usize::from(self.columns) * usize::from(self.live_rows)
+            || scroll.history != self.history_rows
+            || scroll.rows != self.live_rows
+            || scroll.offset != self.expected_offset
+            || !frame.hyperlinks.is_empty()
+            || !frame.graphics.is_empty()
+        {
+            return Err(Error::HistoryObservation(
+                "census geometry or offset changed",
+            ));
+        }
+        let top = self.history_rows - scroll.offset;
+        if top > self.next_position {
+            return Err(Error::HistoryObservation("missing physical page"));
+        }
+        for (index, cells) in frame.cells.chunks(usize::from(self.columns)).enumerate() {
+            let position = top + index;
+            if position < self.next_position {
+                continue;
+            }
+            if position != self.next_position {
+                return Err(Error::HistoryObservation("missing physical row"));
+            }
+            if cells.iter().any(|cell| {
+                cell.skip
+                    || cell.modifier != 0
+                    || cell.hyperlink.is_some()
+                    || cell.symbol.len() != 1
+                    || !cell.symbol.as_bytes()[0].is_ascii_graphic()
+                        && cell.symbol.as_bytes()[0] != b' '
+            }) {
+                return Err(Error::HistoryObservation("non-fixture cell"));
+            }
+            let text = cells
+                .iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>();
+            let marker = text.trim_end_matches(' ');
+            let Some(number) = marker.strip_prefix(&format!("{}:", self.terminal)) else {
+                return Err(Error::HistoryObservation("non-fixture row"));
+            };
+            if number.len() != 7 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(Error::HistoryObservation("invalid marker ordinal"));
+            }
+            let ordinal = number
+                .parse::<usize>()
+                .map_err(|_| Error::HistoryObservation("invalid marker ordinal"))?;
+            if ordinal >= self.seen.len() || self.seen[ordinal] {
+                return Err(Error::HistoryObservation(
+                    "duplicate or out-of-range marker",
+                ));
+            }
+            if ordinal != self.first_ordinal + position {
+                return Err(Error::HistoryObservation("missing or reordered marker"));
+            }
+            self.seen[ordinal] = true;
+            self.digest.update(marker.as_bytes());
+            self.digest.update(b"\n");
+            self.next_position += 1;
+        }
+        if scroll.offset == 0 {
+            if self.next_position != self.history_rows + usize::from(self.live_rows) {
+                return Err(Error::HistoryObservation("incomplete census"));
+            }
+            return Ok(None);
+        }
+        let step = scroll.offset.min(usize::from(self.live_rows));
+        self.expected_offset = scroll.offset - step;
+        Ok(Some(step as u16))
+    }
+
+    pub(super) fn finish(self) -> Result<CensusResult> {
+        if self.expected_offset != 0
+            || self.next_position != self.history_rows + usize::from(self.live_rows)
+        {
+            return Err(Error::HistoryObservation("census not complete"));
+        }
+        Ok(CensusResult {
+            first: format!("{}:{:07}", self.terminal, self.first_ordinal),
+            last: format!("{}:{:07}", self.terminal, self.emitted - 1),
+            history_rows: self.history_rows,
+            live_rows: self.live_rows,
+            digest: self
+                .digest
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "history_device_tests.rs"]
+mod tests;
