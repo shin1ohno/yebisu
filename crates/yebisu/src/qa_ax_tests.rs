@@ -59,8 +59,6 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
         [
             "screen",
             "sheet",
-            "host_settings_entry",
-            "host_entry_late_callback",
             "menu",
             "taps",
             "settings_page",
@@ -89,6 +87,8 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
             "row_menu_space",
             "agent_menu",
             "space_close",
+            "host_settings_entry",
+            "host_entry_late_callback",
         ]
     );
     assert_eq!(fields[0].1, "p0");

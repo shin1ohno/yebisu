@@ -79,11 +79,6 @@ impl Smoke {
         vec![
             ("screen", json!(screen)),
             ("sheet", sheet),
-            ("host_settings_entry", self.host_entry_qa(window)),
-            (
-                "host_entry_late_callback",
-                crate::p15_settings_view::qa::late_callback_state(),
-            ),
             ("menu", menu),
             ("taps", json!(self.taps)),
             // The open settings page (`Page::id`), null with the sheet closed.
@@ -220,6 +215,11 @@ impl Smoke {
                             "title": confirm.question.title(),
                         })
                     }),
+            ),
+            ("host_settings_entry", self.host_entry_qa(window)),
+            (
+                "host_entry_late_callback",
+                crate::p15_settings_view::qa::late_callback_state(),
             ),
         ]
     }
