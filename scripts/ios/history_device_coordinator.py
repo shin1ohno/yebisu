@@ -205,3 +205,34 @@ def matrix_qa_join(manifest, records, fixtures, wire_ok):
         raise ValueError("matrix connection changed")
     return {"run_id":manifest["run_id"], "case_id":manifest["case_id"], "panes":results,
             "memory_result":"pending", "physical_result":"pending"}
+
+
+def scroll_qa_join(run_id, terminal, events, confirmation):
+    """Join offset changes, a return to bottom and the owner's physical check."""
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or not isinstance(terminal, str) or not terminal or not isinstance(events, list)
+            or len(events) < 3 or (confirmation is not None and type(confirmation) is not bool)):
+        raise ValueError("invalid scroll evidence or confirmation")
+    if any(not isinstance(row, dict) for row in events):
+        raise ValueError("invalid scroll receipt")
+    first = events[0]
+    connection, epoch, tab = first.get("connection_id"), first.get("epoch"), first.get("tab_id")
+    if type(connection) is not int or connection <= 0 or type(epoch) is not int or epoch < 0 or not isinstance(tab, str) or not tab:
+        raise ValueError("scroll attachment identity missing")
+    previous_sequence = 0
+    offsets = []
+    for row in events:
+        seq, history, offset = row.get("sequence"), row.get("history_rows"), row.get("offset")
+        if (row.get("kind") not in ("post-gate-visible", "post-gate-scroll") or row.get("run_id") != run_id
+                or row.get("terminal_id") != terminal or row.get("connection_id") != connection
+                or row.get("epoch") != epoch or row.get("tab_id") != tab
+                or type(seq) is not int or seq <= previous_sequence or type(history) is not int or history <= 0
+                or type(offset) is not int or not 0 <= offset <= history
+                or type(row.get("live_rows")) is not int or row["live_rows"] <= 0):
+            raise ValueError("scroll evidence identity, order or geometry mismatch")
+        previous_sequence = seq
+        offsets.append(offset)
+    if offsets[0] != 0 or offsets[-1] != 0 or not any(offset > 0 for offset in offsets[1:-1]):
+        raise ValueError("scroll and return to bottom are not observed")
+    return {"run_id":run_id, "terminal":terminal, "offsets":offsets,
+            "physical_result":"pass" if confirmation is True else "fail" if confirmation is False else "pending"}

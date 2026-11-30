@@ -827,6 +827,24 @@ class CoordinatorTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 coordinator.matrix_qa_join(manifest, bad, fixtures, wire)
 
+    def test_scroll_qa_join_requires_scrolling_and_return_on_same_attachment(self):
+        coordinator = history_device.coordinator_module()
+        events = [{"kind":"post-gate-scroll", "run_id":"run-1", "terminal_id":"t1", "connection_id":3,
+                   "epoch":1, "tab_id":"target", "sequence":index, "history_rows":100, "live_rows":40, "offset":offset}
+                  for index, offset in enumerate((0, 8, 20, 0), 1)]
+        result = coordinator.scroll_qa_join("run-1", "t1", events, None)
+        self.assertEqual(result["physical_result"], "pending")
+        self.assertEqual(result["offsets"], [0, 8, 20, 0])
+        import copy
+        for mutation in ("no-scroll", "no-bottom", "connection", "sequence"):
+            bad = copy.deepcopy(events)
+            if mutation == "no-scroll": bad[1]["offset"] = bad[2]["offset"] = 0
+            elif mutation == "no-bottom": bad[-1]["offset"] = 5
+            elif mutation == "connection": bad[2]["connection_id"] = 4
+            else: bad[2]["sequence"] = bad[1]["sequence"]
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                coordinator.scroll_qa_join("run-1", "t1", bad, True)
+
     def test_input_qa_join_requires_owned_ordered_bursts_and_physical_acknowledgement(self):
         coordinator = history_device.coordinator_module()
         spawned = {"kind":"fixture-spawned", "run_id":"run-1", "terminal_ids":["t1", "parking"]}
