@@ -35,6 +35,13 @@ class CoordinatorTests(unittest.TestCase):
             recorded = json.loads(invoke("status", "--run-dir", path).stdout)
             self.assertEqual(recorded["phase"], "incomplete")
             self.assertIn("no device action", recorded["failure"])
+            (Path(path) / "install-status.json").write_text(json.dumps({
+                "complete": False, "error": "device install exited 1",
+                "owner_action": "rerun the install step",
+            }))
+            failed = json.loads(invoke("status", "--run-dir", path).stdout)
+            self.assertIn("device install exited 1", failed["failure"])
+            self.assertEqual(failed["owner_action"], "rerun the install step")
 
     def test_missing_status_is_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as root:

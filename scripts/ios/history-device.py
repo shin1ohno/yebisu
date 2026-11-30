@@ -34,6 +34,13 @@ def status(run):
     for key in ("phase", "updated_at", "pane_counts", "returns", "owner_action", "failure"):
         if key not in data:
             raise ValueError(f"run status lacks {key}")
+    install_status = run / "install-status.json"
+    if install_status.is_file():
+        with install_status.open(encoding="utf-8") as stream:
+            install = json.load(stream)
+        if not install.get("complete"):
+            data.update(phase="incomplete", failure=install.get("error") or "install failed",
+                        owner_action=install.get("owner_action") or "rerun the install step")
     return data
 
 
