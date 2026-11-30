@@ -151,7 +151,7 @@ def observed_gate_progress(records):
         raise EvidenceError("missing app receipt prefix")
     spawned = [row for row in records if row.get("kind") == "fixture-spawned"]
     if not spawned:
-        return {"pane_counts":[], "returns":0, "fill_complete":False}
+        return {"pane_counts":[], "returns":0, "fill_complete":False, "fixture_spawned":False}
     if len(spawned) != 1:
         raise EvidenceError("fixture spawn receipt is ambiguous")
     ids = spawned[0].get("terminal_ids")
@@ -216,7 +216,7 @@ def observed_gate_progress(records):
             transitions = []
     displayed = current if current else last
     return {"pane_counts":[{"terminal_id":item, "history_rows":displayed[item]} for item in ids[:4] if item in displayed],
-            "returns":max(completed, 0), "fill_complete":completed >= 0}
+            "returns":max(completed, 0), "fill_complete":completed >= 0, "fixture_spawned":True}
 
 
 def attachment_join(manifest, spawned, ready_events, core_before, core_first, elapsed_ms):

@@ -452,3 +452,51 @@ def record_reconnect_qa(run_dir, gate, spawned, records, fixtures, cleanup, wire
         atomic_json(status_path, status)
     atomic_json(receipt, result)
     return result
+
+
+def gate_owner_status(state, progress, readiness, updated_at):
+    """Issue each return prompt only after the prior observed interval completed."""
+    if not isinstance(state, dict) or not isinstance(progress, dict):
+        raise ValueError("gate status inputs are invalid")
+    count, prompted = progress.get("returns"), state.get("prompted_return", 0)
+    if (type(count) is not int or not 0 <= count <= 20 or type(prompted) is not int
+            or not 0 <= prompted <= 20 or type(progress.get("fill_complete")) is not bool):
+        raise ValueError("gate progress or prior prompt is invalid")
+    if count < state.get("returns", 0) or count > prompted:
+        raise ValueError("return occurred without its prior owner prompt")
+    result = dict(state, pane_counts=progress["pane_counts"], returns=count, updated_at=updated_at)
+    if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live")):
+        result["owner_action"] = "wait for the controller to verify memory and the retained receipts"
+    elif not progress["fill_complete"]:
+        result.update(phase="filling", owner_action=("wait for the fill" if progress.get("fixture_spawned") is True
+                                                    else "connect the allocated target once and wait for the fill"))
+    elif count < 20:
+        result.update(phase="returning", prompted_return=count + 1,
+                      owner_action=f"return {count + 1}/20: select parking, then target; wait for completion")
+    else:
+        result.update(phase="collecting", owner_action="wait for trace and crash evidence inspection")
+    return result
+
+
+
+def probe_gate_recorder(run, destination, allocation, readiness, capture):
+    """Require a fresh identity-matched remote recorder status before each prompt."""
+    if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready")):
+        return readiness
+    import json
+    run, destination = Path(run), Path(destination)
+    start = json.loads((run / "main-recorder-start.json").read_text(encoding="utf-8"))
+    address = start.get("address")
+    if (not isinstance(address, str) or not address or start.get("complete") is not True
+            or type(start.get("pid")) is not int or start["pid"] <= 0
+            or not isinstance(start.get("argv"), list) or not start["argv"]
+            or allocation.get("device_status_prefix") != ["hc", "get", "--json"]):
+        raise ValueError("verified remote recorder identity is unavailable")
+    detail = json.loads(capture.run_literal(allocation["device_status_prefix"], [address],
+                                             destination / "recorder-live.json", timeout=10))
+    if (not isinstance(detail, dict) or detail.get("address") != address or detail.get("pid") != start.get("pid")
+            or detail.get("argv") != start.get("argv") or detail.get("state") != "live"
+            or type(detail.get("created_ms")) is not int
+            or detail["created_ms"] * 1_000_000 != readiness.get("recorder_created_ns")):
+        raise ValueError("owned recorder is not live with the registered identity")
+    return dict(readiness, recorder_live=True)

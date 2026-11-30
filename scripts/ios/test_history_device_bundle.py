@@ -575,3 +575,65 @@ class ListenerCleanupEvidenceTests(unittest.TestCase):
                 self.assertTrue(calls)
                 self.assertTrue(all(command[-2:] == ["17", "18"] for command in calls))
                 self.assertTrue(all("os.kill(pid,0)" in command[4] for command in calls))
+
+
+class OwnerGateProgressTests(unittest.TestCase):
+    def test_prompts_follow_validated_intervals_and_never_skip_a_return(self):
+        transcript = synthetic_transcript()
+        records = transcript["records"]
+        ends = [row["sequence"] for row in records if row.get("kind") == "interval-complete"]
+        state = {"returns":0}
+        ready = {"ready":True, "calibrated":True, "physical_ready":True, "recorder_live":True}
+        for expected, end in enumerate(ends):
+            progress = bundle.observed_gate_progress(records[:end])
+            state = coordinator.gate_owner_status(state, progress, ready, "now")
+            self.assertEqual(state["returns"], expected)
+            if expected < 20:
+                self.assertEqual(state["prompted_return"], expected + 1)
+                self.assertIn(f"{expected + 1}/20", state["owner_action"])
+            else:
+                self.assertEqual(state["phase"], "collecting")
+        fill = bundle.observed_gate_progress(records[:ends[0]])
+        initial = coordinator.gate_owner_status({"returns":0}, fill, ready, "now")
+        skipped = bundle.observed_gate_progress(records[:ends[2]])
+        with self.assertRaisesRegex(ValueError, "without its prior owner prompt"):
+            coordinator.gate_owner_status(initial, skipped, ready, "now")
+
+    def test_uncalibrated_trace_never_produces_a_connect_or_return_prompt(self):
+        records = synthetic_transcript()["records"]
+        end = next(row["sequence"] for row in records if row.get("kind") == "interval-complete")
+        progress = bundle.observed_gate_progress(records[:end])
+        state = coordinator.gate_owner_status({"returns":0}, progress,
+                    {"ready":True, "calibrated":False, "physical_ready":False}, "now")
+        self.assertNotIn("prompted_return", state)
+        self.assertNotIn("select parking", state["owner_action"])
+
+    def test_each_prompt_requires_fresh_matching_live_recorder(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            start = {"complete":True,"address":"mini/t1","pid":12,"argv":["xctrace"]}
+            (run / "main-recorder-start.json").write_text(json.dumps(start))
+            allocation = {"device_status_prefix":["hc","get","--json"]}
+            ready = {"ready":True,"calibrated":True,"physical_ready":True,"recorder_created_ns":7_000_000}
+            detail = {"address":"mini/t1","pid":12,"argv":["xctrace"],"state":"live","created_ms":7}
+            for field, value in ((None, None), ("state", "finished"), ("pid", 99), ("created_ms", 8)):
+                changed = dict(detail)
+                if field: changed[field] = value
+                adapter = mock.Mock(); adapter.run_literal.return_value = json.dumps(changed)
+                if field:
+                    with self.assertRaisesRegex(ValueError, "recorder is not live"):
+                        coordinator.probe_gate_recorder(run, run, allocation, ready, adapter)
+                else:
+                    result = coordinator.probe_gate_recorder(run, run, allocation, ready, adapter)
+                    self.assertTrue(result["recorder_live"])
+                adapter.run_literal.assert_called_once()
+
+    def test_spawned_fixture_changes_connect_prompt_to_wait(self):
+        rows = synthetic_transcript()["records"]
+        spawned = next(row["sequence"] for row in rows if row.get("kind") == "fixture-spawned")
+        ready = {"ready":True,"calibrated":True,"physical_ready":True,"recorder_live":True}
+        before = coordinator.gate_owner_status({"returns":0}, bundle.observed_gate_progress(rows[:spawned-1]), ready, "now")
+        after = coordinator.gate_owner_status(before, bundle.observed_gate_progress(rows[:spawned]), ready, "now")
+        self.assertIn("connect", before["owner_action"])
+        self.assertEqual(after["owner_action"], "wait for the fill")
