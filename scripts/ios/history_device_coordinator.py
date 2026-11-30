@@ -617,3 +617,44 @@ def advance_fixture_fill(run_dir, manifest, records, host_receipts, core_before,
     bundle.send_fill_controls(run, manifest, spawned[0], attachments, host_receipts, core_before, core_first,
                               elapsed_ms, capture, runner, replay[0])
     return "filling"
+
+
+HOST_FIXTURE_READ = r'''
+import json,os,stat,sys
+from pathlib import Path
+root=Path(sys.argv[1]);run_id=sys.argv[2];count=int(sys.argv[3])
+meta=root.lstat()
+if root.is_symlink() or not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode&0o077:
+    raise ValueError("fixture directory is not owner-only")
+rows=[]
+for index in range(count):
+    path=root/f"fixture-{run_id}-{index}.json"
+    try: fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError: continue
+    with os.fdopen(fd,"r",encoding="utf-8") as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_size>65536:
+            raise ValueError("fixture receipt is not an owner-only regular file")
+        item=json.load(stream)
+        if not isinstance(item,dict) or item.get("run_id")!=run_id:
+            raise ValueError("fixture receipt run identity differs")
+        rows.append(item)
+print(json.dumps(rows,sort_keys=True))
+'''
+
+
+def read_host_fixtures(allocation, manifest, destination, capture, runner):
+    """Retain the current small, owner-only PTY receipts over literal argv."""
+    run_id, panes = manifest.get("run_id"), manifest.get("panes")
+    root = Path(allocation.get("host_run_dir", ""))
+    script = Path(manifest.get("fixture_script", ""))
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or type(panes) is not int or panes not in (1, 2, 4) or not root.is_absolute()
+            or ".." in root.parts or root.name != run_id or script != root / "history-fixture.py"):
+        raise ValueError("fixture receipt paths or run identity are invalid")
+    output = capture.run_literal(allocation["host_exec_prefix"], ["python3", "-I", "-B", "-c", HOST_FIXTURE_READ,
+                                 str(root), run_id, str(panes)], Path(destination), runner=runner, timeout=10)
+    rows = json.loads(output)
+    if not isinstance(rows, list) or len(rows) > panes:
+        raise ValueError("host fixture receipt collection is invalid")
+    return rows

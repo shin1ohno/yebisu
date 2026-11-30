@@ -720,3 +720,23 @@ class FixtureAdvancementTests(unittest.TestCase):
                                                       core_before, core_first, elapsed, bundle, capture, runner)
         self.assertEqual(result, "waiting-attachments")
         self.assertEqual(calls, [])
+
+
+class HostFixtureReceiptTests(unittest.TestCase):
+    def test_reads_real_owner_only_receipts_and_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as outer:
+            root = Path(outer) / "run-1"; root.mkdir(mode=0o700)
+            allocation = {"host_run_dir":str(root), "host_exec_prefix":[]}
+            manifest = {"run_id":"run-1", "panes":2, "fixture_script":str(root / "history-fixture.py")}
+            receipt = root / "fixture-run-1-0.json"
+            receipt.write_text(json.dumps({"run_id":"run-1", "phase":"waiting"})); receipt.chmod(0o600)
+            rows = coordinator.read_host_fixtures(allocation, manifest, Path(outer)/"first.json", capture, subprocess.run)
+            self.assertEqual(len(rows), 1)
+            receipt2 = root / "fixture-run-1-1.json"
+            receipt2.symlink_to(receipt)
+            with self.assertRaises(capture.CaptureError):
+                coordinator.read_host_fixtures(allocation, manifest, Path(outer)/"second.json", capture, subprocess.run)
+            receipt2.unlink()
+            receipt2.write_text(json.dumps({"run_id":"different"})); receipt2.chmod(0o600)
+            with self.assertRaises(capture.CaptureError):
+                coordinator.read_host_fixtures(allocation, manifest, Path(outer)/"third.json", capture, subprocess.run)
