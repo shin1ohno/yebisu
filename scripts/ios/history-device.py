@@ -2,6 +2,8 @@
 """Coordinate a retained physical-iPad history measurement run."""
 
 import argparse
+import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -385,6 +387,36 @@ def device_calibration_preflight(run_dir, device, manifest, capture=None):
     return outcome
 
 
+def stage_host_fixture(run_dir, allocation, capture):
+    """Install exactly this checkout's fixture into the allocated owned directory."""
+    source = Path(__file__).with_name("history-fixture.py").read_bytes()
+    if not source or len(source) > 1024 * 1024:
+        raise ValueError("fixture source is empty or too large")
+    digest = hashlib.sha256(source).hexdigest()
+    destination = Path(allocation["host_run_dir"]) / "history-fixture.py"
+    code = """import base64,hashlib,os,stat,sys
+p=sys.argv[1]
+parent=os.stat(os.path.dirname(p),follow_symlinks=False)
+if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+    raise ValueError('fixture directory must be owner-only')
+data=base64.b64decode(sys.argv[2],validate=True)
+fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+with os.fdopen(fd,'wb') as stream:
+    stream.write(data)
+    stream.flush()
+    os.fsync(stream.fileno())
+with open(p,'rb') as stream:
+    print(hashlib.sha256(stream.read()).hexdigest())
+"""
+    output = capture.run_literal(allocation["host_exec_prefix"],
+                                 ["python3", "-I", "-B", "-c", code, str(destination),
+                                  base64.b64encode(source).decode("ascii")],
+                                 Path(run_dir) / "host-fixture-stage.json")
+    if output.strip() != digest:
+        raise ValueError("staged host fixture digest mismatch")
+    return digest
+
+
 def start_calibration_preflight(run_dir, capture=None):
     """Invoke the installed checkout once and retain its still-uncalibrated evidence."""
     capture = capture or capture_module()
@@ -409,6 +441,7 @@ def start_calibration_preflight(run_dir, capture=None):
                                     run / "device-checkout-status.json")
         if revision != allocation["expected_app_sha"] or dirty.strip():
             raise ValueError("device checkout is dirty or differs from the installed build")
+        outcome["fixture_sha256"] = stage_host_fixture(run, allocation, capture)
         manifest = app_manifest(allocation)
         command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"),
                    "device-preflight", "--run-dir", str(remote), "--device", bootstrap["device"]["identifier"],

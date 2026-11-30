@@ -17,6 +17,27 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_host_fixture_stage_is_exact_and_refuses_reuse(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            allocation = {"host_run_dir":root, "host_exec_prefix":[]}
+            capture = history_device.capture_module()
+            digest = history_device.stage_host_fixture(run, allocation, capture)
+            self.assertEqual(digest, hashlib.sha256((run / "history-fixture.py").read_bytes()).hexdigest())
+            self.assertEqual((run / "history-fixture.py").read_bytes(), SCRIPT.with_name("history-fixture.py").read_bytes())
+            second = run / "second-receipts"
+            second.mkdir()
+            with self.assertRaises(capture.CaptureError):
+                history_device.stage_host_fixture(second, allocation, capture)
+            unsafe = run / "unsafe"
+            unsafe.mkdir(mode=0o755)
+            third = run / "third-receipts"
+            third.mkdir()
+            with self.assertRaises(capture.CaptureError):
+                history_device.stage_host_fixture(third, {"host_run_dir":str(unsafe), "host_exec_prefix":[]}, capture)
+            self.assertFalse((unsafe / "history-fixture.py").exists())
+
     def test_calibration_handoff_checks_checkout_and_stays_incomplete(self):
         real = history_device.capture_module()
         class FakeCapture:
@@ -27,6 +48,10 @@ class CoordinatorTests(unittest.TestCase):
                 self.calls.append(command)
                 if "rev-parse" in command: return "b" * 40 if self.failure == "sha" else "a" * 40
                 if "--porcelain" in command: return " M file" if self.failure == "dirty" else ""
+                if "-c" in command:
+                    import base64
+                    import hashlib
+                    return hashlib.sha256(base64.b64decode(command[-1])).hexdigest()
                 if self.failure == "launch": raise self.CaptureError("launch failed")
                 self.assert_timeout = kwargs.get("timeout")
                 return ""
