@@ -777,3 +777,23 @@ class PhysicalPromptReadinessTests(unittest.TestCase):
             displayed = qa.status(run)
             self.assertEqual(displayed["phase"], "incomplete")
             self.assertEqual(displayed["failure"], "owned fixture refused control")
+
+
+class PostGateSnapshotTests(unittest.TestCase):
+    def test_synthetic_post_gate_snapshot_uses_primary_end_without_requiring_live_recorder(self):
+        from unittest import mock
+        transcript = synthetic_transcript(); records = transcript["records"]
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir(mode=0o700)
+            gate = {"run_id":run.name,"source":"synthetic","last_sequence":records[-1]["sequence"]}
+            path = run / "gate-pass.json"; path.write_text(json.dumps(gate)); path.chmod(0o600)
+            progress = bundle.observed_gate_progress(records)
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                result = qa.status_after_gate(run, progress, records, {"owner_action":None})
+                self.assertEqual(result["phase"], "physical-qa")
+                with self.assertRaisesRegex(ValueError, "primary end"):
+                    qa.status_after_gate(run, progress, records[:-1], {"owner_action":None})
+                bad = [*records[:-1], {**records[-1], "sequence":records[-1]["sequence"] + 1}]
+                with self.assertRaisesRegex(ValueError, "primary end"):
+                    qa.status_after_gate(run, progress, bad, {"owner_action":None})
+            self.assertFalse((run / "run-status.json").exists())

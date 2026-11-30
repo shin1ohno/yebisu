@@ -835,3 +835,21 @@ def next_editor_action(run_id, spawned, fixture, controls, events):
     if len(transitions) == 1: return {"owner_action":"select the target once to finish the editor return", "automatic":None}
     if not visible: return {"owner_action":"wait for the editor return observation", "automatic":None}
     return {"owner_action":"wait while the helper closes its owned editor", "automatic":"stop-editor"}
+
+
+def status_after_gate(run_dir, progress, records, state):
+    """Keep post-gate snapshots available after the owned trace has closed."""
+    from datetime import datetime, timezone
+    run = _qa_root(run_dir)
+    gate_raw, _ = _qa_read_owned(run / "gate-pass.json")
+    gate = _qa_json(gate_raw)
+    _physical_gate(gate, run.name)
+    endings = [row for row in records if isinstance(row, dict) and row.get("kind") == "run-end"] if isinstance(records, list) else []
+    if (not isinstance(progress, dict) or progress.get("returns") != 20 or len(endings) != 1
+            or endings[0].get("run_id") != run.name or endings[0].get("sequence") != gate["last_sequence"]
+            or endings[0].get("completed_returns") != 20 or not isinstance(state, dict)):
+        raise ValueError("post-gate snapshot does not match the accepted primary end")
+    result = dict(state, phase="physical-qa", pane_counts=progress["pane_counts"], returns=20,
+                  updated_at=datetime.now(timezone.utc).isoformat())
+    if not result.get("owner_action"): result["owner_action"] = "wait for post-gate QA instructions"
+    return result

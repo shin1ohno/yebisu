@@ -700,7 +700,7 @@ def coordinate_snapshot(run_dir, index, capture=None):
         gate_records = capture.parse_completed_receipts(destination / "history.jsonl", allocation["run_id"], pid) if any(
             row.get("kind") == "run-end" for row in records) else records
         progress = bundle.observed_gate_progress(gate_records)
-        state = status_for_snapshot(run, progress, allocation, destination, capture)
+        state = status_for_snapshot(run, progress, allocation, destination, capture, records)
         atomic_json(run / "run-status.json", state)
         outcome.update(complete=True, last_sequence=records[-1]["sequence"])
     except (bundle.EvidenceError, capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
@@ -716,8 +716,9 @@ def coordinate_snapshot(run_dir, index, capture=None):
     return outcome
 
 
-def status_for_snapshot(run_dir, progress, allocation, destination, capture):
+def status_for_snapshot(run_dir, progress, allocation, destination, capture, records):
     run = Path(run_dir)
+    if (run / "gate-pass.json").is_file(): return qa_module().status_after_gate(run, progress, records, status(run))
     readiness = run / "main-recorder-readiness.json"
     evidence = json.loads(readiness.read_text(encoding="utf-8")) if readiness.is_file() else None
     return coordinator_module().gate_owner_status(status(run), progress, coordinator_module().probe_gate_recorder(run, destination, allocation, evidence, capture), datetime.now(timezone.utc).isoformat())
