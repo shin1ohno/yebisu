@@ -310,3 +310,173 @@ pub(super) fn verify_fixture_list(
     }
     Ok(())
 }
+
+/// A single-pane scan driven by the worker's normal drain loop. The published
+/// screen remains untouched while this private view follows local scrolls.
+pub(super) struct PagedCensus {
+    screen: super::screen::Screen,
+    census: Option<Census>,
+    expected_offset: usize,
+    original_offset: usize,
+    restore_needs_damage: bool,
+    phase: ScanPhase,
+    deadline: std::time::Instant,
+}
+
+enum ScanPhase {
+    Pages,
+    Restore(std::result::Result<CensusResult, &'static str>),
+}
+
+impl PagedCensus {
+    pub(super) fn start(
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        visible: &super::screen::Screen,
+        id: &str,
+        emitted: usize,
+        expected_history: usize,
+    ) -> Result<Self> {
+        let frame = visible
+            .frame
+            .as_ref()
+            .ok_or(Error::HistoryObservation("census frame missing"))?;
+        let position = visible
+            .scroll
+            .ok_or(Error::HistoryObservation("census scroll missing"))?;
+        if visible.ended || position.history != expected_history || frame.height != position.rows {
+            return Err(Error::HistoryObservation("census start mismatch"));
+        }
+        let census = Census::new(id, frame.width, frame.height, expected_history, emitted)?;
+        let screen = super::screen::Screen {
+            frame: visible.frame.clone(),
+            keys: visible.keys,
+            ended: visible.ended,
+            title: visible.title.clone(),
+            scroll: visible.scroll,
+            mouse_reporting: visible.mouse_reporting,
+        };
+        scroll_terminal(terminal, true, u16::MAX)?;
+        Ok(Self {
+            screen,
+            census: Some(census),
+            expected_offset: expected_history,
+            original_offset: position.offset,
+            restore_needs_damage: false,
+            phase: ScanPhase::Pages,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(300),
+        })
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        updates: Vec<sheprd_backend::SurfaceUpdate>,
+    ) -> Result<Option<(super::screen::Screen, CensusResult)>> {
+        use sheprd_backend::SurfaceUpdate;
+        let mut damaged = false;
+        for update in updates {
+            if matches!(update, SurfaceUpdate::Ended(_)) {
+                return Err(Error::HistoryObservation("terminal ended during census"));
+            }
+            damaged |= matches!(update, SurfaceUpdate::Frame(_) | SurfaceUpdate::Rows { .. });
+            self.screen.apply(update);
+        }
+        if std::time::Instant::now() >= self.deadline {
+            if matches!(self.phase, ScanPhase::Pages) {
+                self.restore(terminal, Err("census timeout"))?;
+                self.deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            } else {
+                return Err(Error::HistoryObservation("census restoration timed out"));
+            }
+        }
+        let Some(position) = self.screen.scroll else {
+            return Ok(None);
+        };
+        if position.offset != self.expected_offset
+            || (!damaged && (matches!(self.phase, ScanPhase::Pages) || self.restore_needs_damage))
+        {
+            return Ok(None);
+        }
+        if matches!(self.phase, ScanPhase::Pages) {
+            let Some(frame) = self.screen.frame.as_ref() else {
+                return Ok(None);
+            };
+            let Some(census) = self.census.as_mut() else {
+                return Err(Error::HistoryObservation("census state missing"));
+            };
+            match census.page(frame, position) {
+                Ok(Some(step)) => {
+                    self.expected_offset = position.offset - usize::from(step);
+                    scroll_terminal(terminal, false, step)?;
+                }
+                Ok(None) => {
+                    let Some(census) = self.census.take() else {
+                        return Err(Error::HistoryObservation("census state missing"));
+                    };
+                    let result = census.finish().map_err(|_| "census incomplete");
+                    self.restore(terminal, result)?;
+                }
+                Err(_) => self.restore(terminal, Err("census invalid"))?,
+            }
+        }
+        if self.expected_offset == position.offset && matches!(self.phase, ScanPhase::Restore(_)) {
+            let phase = std::mem::replace(&mut self.phase, ScanPhase::Pages);
+            if let ScanPhase::Restore(result) = phase {
+                let result = result.map_err(Error::HistoryObservation)?;
+                return Ok(Some((std::mem::take(&mut self.screen), result)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn cancel(&mut self, terminal: &mut sheprd_core_client::CoreTerminal) -> Result<()> {
+        self.restore(terminal, Err("census cancelled"))?;
+        self.deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        Ok(())
+    }
+
+    fn restore(
+        &mut self,
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        result: std::result::Result<CensusResult, &'static str>,
+    ) -> Result<()> {
+        // Input changes the emulator synchronously; its next damage update can
+        // still be in flight when a user cancels the scan.
+        let offset = self.expected_offset;
+        let delta = self.original_offset.abs_diff(offset);
+        self.restore_needs_damage = delta > 0;
+        if delta > 0 {
+            scroll_terminal(
+                terminal,
+                self.original_offset > offset,
+                u16::try_from(delta)
+                    .map_err(|_| Error::HistoryObservation("restore offset too large"))?,
+            )?;
+        }
+        self.expected_offset = self.original_offset;
+        self.phase = ScanPhase::Restore(result);
+        Ok(())
+    }
+}
+
+fn scroll_terminal(
+    terminal: &mut sheprd_core_client::CoreTerminal,
+    up: bool,
+    lines: u16,
+) -> Result<()> {
+    use sheprd_backend::{
+        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Terminal as _,
+    };
+    terminal.input(&ClientPaneInputEvent::Mouse {
+        kind: if up {
+            ClientMouseKind::ScrollUp
+        } else {
+            ClientMouseKind::ScrollDown
+        },
+        position: ClientMousePosition::Cell { column: 0, row: 0 },
+        geometry: None,
+        modifiers: 0,
+        lines,
+    })?;
+    Ok(())
+}

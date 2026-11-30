@@ -356,3 +356,88 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
         && event["blank"] == true));
     Ok(())
 }
+
+#[test]
+fn paged_census_keeps_published_screen_and_restores_offset() -> crate::Result<()> {
+    use crate::core::screen::Screen;
+    use crate::core_mock::Host;
+    use sheprd_backend::{Backend as _, Role, Size, Terminal as _, TerminalId};
+    use std::time::{Duration, Instant};
+    let host = Host::default();
+    host.history().enable(100_000);
+    let (backend, _) = host.recorded(false)?;
+    let mut terminal =
+        backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?, Role::Active)?;
+    host.history().print("t1", 1_000);
+    let mut visible = Screen::default();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while visible.scroll.is_none_or(|p| p.history != 960) {
+        for update in terminal.next(Duration::from_millis(5))? {
+            visible.apply(update);
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("fixture timeout"));
+        }
+    }
+    super::scroll_terminal(&mut terminal, true, 80)?;
+    while visible.scroll.is_none_or(|p| p.offset != 80) {
+        for update in terminal.next(Duration::from_millis(5))? {
+            visible.apply(update);
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("scroll timeout"));
+        }
+    }
+    let before = visible.frame.clone();
+    let mut scan = super::PagedCensus::start(&mut terminal, &visible, "t1", 1_000, 960)?;
+    loop {
+        let updates = terminal.next(Duration::from_millis(5))?;
+        assert_eq!(visible.frame, before);
+        if let Some((restored, result)) = scan.advance(&mut terminal, updates)? {
+            assert_eq!(restored.scroll.map(|p| p.offset), Some(80));
+            assert_eq!(restored.frame, before);
+            assert_eq!(result.first, "t1:0000000");
+            assert_eq!(result.last, "t1:0000999");
+            visible = restored;
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("scan timeout"));
+        }
+    }
+    let mut cancelled = super::PagedCensus::start(&mut terminal, &visible, "t1", 1_000, 960)?;
+    cancelled.cancel(&mut terminal)?;
+    loop {
+        let updates = terminal.next(Duration::from_millis(5))?;
+        match cancelled.advance(&mut terminal, updates) {
+            Err(error) => {
+                assert!(error.to_string().contains("census cancelled"));
+                assert_eq!(cancelled.screen.scroll.map(|p| p.offset), Some(80));
+                assert_eq!(cancelled.screen.frame, before);
+                break;
+            }
+            Ok(Some(_)) => return Err(crate::Error::HistoryObservation("cancelled scan passed")),
+            Ok(None) => (),
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("cancel timeout"));
+        }
+    }
+    let mut invalid = super::PagedCensus::start(&mut terminal, &visible, "wrong", 1_000, 960)?;
+    loop {
+        let updates = terminal.next(Duration::from_millis(5))?;
+        match invalid.advance(&mut terminal, updates) {
+            Err(error) => {
+                assert!(error.to_string().contains("census invalid"));
+                assert_eq!(invalid.screen.scroll.map(|p| p.offset), Some(80));
+                break;
+            }
+            Ok(Some(_)) => return Err(crate::Error::HistoryObservation("invalid scan passed")),
+            Ok(None) => (),
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("restore timeout"));
+        }
+    }
+    Ok(())
+}
