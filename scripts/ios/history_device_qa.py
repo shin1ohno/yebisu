@@ -364,8 +364,8 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
     produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha)
     gate = record_primary_gate(run, inspection.get("run_id"), inspection.get("pid"), produced["candidate"], snapshot,
                                signed, inspection, capture, atomic_json)
-    report = emit_retained_device_qa(run, [], None, None, None, None)
-    return {"validator_exit":produced["validator_exit"], "gate":gate, "report":str(report)}
+    report = None if gate.get("accepted") is True else emit_retained_device_qa(run, [], None, None, None, None)
+    return {"validator_exit":produced["validator_exit"], "gate":gate, "report":str(report) if report is not None else None}
 
 
 def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnect, primary_end,

@@ -11,6 +11,103 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_primary_adapter_builds_planner_input_from_owned_receipts(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch","last_sequence":10}
+            qa._qa_write_once(run / "gate-pass.json", gate)
+            (run / "device-evidence").mkdir(mode=0o700)
+            qa._qa_write_once(run / "device-evidence/launch-status.json", {"pid":42})
+            event = {"kind":"post-gate-scroll","terminal_id":"t1","sequence":11,"offset":0}
+            evidence = {"run_id":run.name,"pid":42,"launch_id":"launch","calibrated":True,"running":True,
+                        "fixture_current":True,"backgrounded":False,"events":[event],"event_cursor":11,
+                        "spawned":{"terminal_ids":["t1"]},"fixture":{"terminal":"t1","run_id":run.name}}
+            sampler = mock.Mock(return_value=evidence); runtime_adapter = mock.Mock(); cases = mock.Mock(return_value={"cases":[]})
+            adapter = postgate.PrimaryAdapter(run, {}, sampler, cases, mock.Mock(), runtime=runtime_adapter,
+                qa=qa, coordinator=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock(), runner=mock.Mock())
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                state = adapter.read_state()
+                cases.return_value = {"cases":[], "primary_end":{"pid":42}}
+                self.assertEqual(adapter.read_state()["primary_end"], {"pid":42})
+                self.assertEqual(sampler.call_count, 1)
+                qa._qa_write_once(run / "scroll-qa.json", {"run_id":run.name})
+                with self.assertRaisesRegex(ValueError, "evidence changed"): adapter.read_state()
+            self.assertEqual(state["scroll_state"], {"terminal":"t1","events":[event]})
+            self.assertEqual(state["launch"], {"pid":42}); self.assertEqual(state["cases"], [])
+            sampler.assert_called_once_with("state")
+            with mock.patch.object(postgate, "perform_primary_action", return_value={"complete":True}) as action:
+                self.assertTrue(adapter.perform("start-japanese-input")["complete"])
+            self.assertEqual(action.call_args.args[1], "start-japanese-input")
+
+    def test_primary_sampler_uses_the_owned_fixture_and_host_shaped_inputs(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch","last_sequence":10}
+            qa._qa_write_once(run / "gate-pass.json", gate)
+            allocation = {"run_id":run.name,"host_exec_prefix":["literal-host"]}
+            namespace = {"expected_host_core":{"core_id":"core"},"host_run_dir":"/owned","host_runtime_dir":"/owned/runtime",
+                         "host_state_dir":"/owned/state","host_socket":"/owned/runtime/core.sock","core_session":"space"}
+            records = [{"kind":"fixture-spawned","run_id":run.name,"pid":42,"launch_id":"launch","sequence":1,"terminal_ids":["t1"]},
+                       {"kind":"post-gate-scroll","run_id":run.name,"terminal_id":"t1","sequence":11,"offset":0}]
+            runtime_adapter, capture, coordinator, bundle = (mock.Mock() for _ in range(4))
+            runtime_adapter.app_manifest.return_value = {"run_id":run.name}
+            bundle.validate_host_namespace.return_value = namespace
+            capture.parse_receipt_prefix.return_value = records
+            capture.run_literal.side_effect = [json.dumps({"terminals":[{"name":"owned","address":"t1"}]}), json.dumps({"name":"owned"})]
+            coordinator.collect_owned_process_sample.return_value = {"calibrated":True,"running":True}
+            coordinator.read_host_fixtures.return_value = [{"run_id":run.name,"terminal":"t1"}]
+            coordinator.owned_fixture_cleanup_plan.return_value = [{"index":0,"address":"t1","state":"live"}]
+            sampler = postgate.PrimarySampler(run, allocation, "device", 42, 4, runtime=runtime_adapter, qa=qa,
+                coordinator=coordinator, bundle=bundle, capture=capture, runner=mock.Mock())
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"):
+                result = sampler("request-scroll-confirmation")
+            self.assertTrue(result["fixture_current"]); self.assertEqual(result["event_cursor"], 10)
+            self.assertEqual(result["events"], records[1:])
+            runtime_adapter.coordinate_snapshot.assert_called_once_with(run, 5, capture)
+            self.assertEqual(capture.run_literal.call_args_list[0].args[1][-3:], ["--json", "--label", f"yebisu.history.run={run.name}"])
+            self.assertEqual(coordinator.collect_owned_process_sample.call_args.args[4], 7)
+
+    def test_primary_action_passes_host_shaped_evidence_to_owned_control(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch"}
+            qa._qa_write_once(run / "gate-pass.json", gate)
+            sample = {"run_id":run.name,"pid":42,"launch_id":"launch","calibrated":True,"running":True,
+                      "fixture_current":True,"backgrounded":False,"events":[],"event_cursor":20,
+                      "spawned":{"terminal_ids":["target"]},"fixture":{"terminal":"target"}}
+            collect = mock.Mock(return_value=sample)
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"), \
+                 mock.patch.object(qa, "post_gate_fixture_control", return_value={"complete":True}) as control:
+                result = postgate.perform_primary_action(run, "start-japanese-input", {"run_id":run.name}, collect,
+                    mock.Mock(), mock.Mock(), qa=qa, coordinator=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock())
+                self.assertTrue(result["complete"])
+                collect.assert_called_once_with("start-japanese-input")
+                self.assertEqual(control.call_args.args[4], "japanese")
+                self.assertEqual(control.call_args.kwargs["event_cursor"], 20)
+                collect.return_value = {**sample, "pid":43}
+                with self.assertRaisesRegex(ValueError, "continuity"):
+                    postgate.perform_primary_action(run, "start-japanese-input", {}, collect, mock.Mock(), mock.Mock(),
+                        qa=qa, coordinator=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock())
+                control.assert_called_once()
+
+    def test_confirmation_wait_never_joins_if_owned_process_was_replaced(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); gate = {"run_id":run.name,"pid":42,"launch_id":"launch"}
+            qa._qa_write_once(run / "gate-pass.json", gate)
+            sample = {"run_id":run.name,"pid":42,"launch_id":"launch","calibrated":True,"running":True,
+                      "fixture_current":True,"backgrounded":False,"events":[],"event_cursor":20,
+                      "spawned":{},"fixture":{"terminal":"target"}}
+            collect = mock.Mock(side_effect=[sample, {**sample,"launch_id":"replacement"}])
+            with mock.patch.object(qa, "_physical_gate", return_value="physical"), \
+                 mock.patch.object(qa, "create_qa_request", return_value={"nonce":"nonce"}), \
+                 mock.patch.object(qa, "wait_qa_response", return_value={"state":"confirmed"}), \
+                 mock.patch.object(qa, "record_scroll_qa") as join:
+                with self.assertRaisesRegex(ValueError, "continuity"):
+                    postgate.perform_primary_action(run, "request-scroll-confirmation", {}, collect, mock.Mock(), mock.Mock(),
+                        qa=qa, coordinator=mock.Mock(), bundle=mock.Mock(), capture=mock.Mock())
+                join.assert_not_called()
+
     def test_actual_planner_exposes_scroll_first_then_times_out(self):
         from unittest import mock
         import history_device_coordinator as coordinator
@@ -46,6 +143,8 @@ class MatrixConnectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root); gate = {"run_id":run.name}; qa._qa_write_once(run / "gate-pass.json", gate)
             adapter = mock.Mock(); adapter.read_state.return_value = {"gate":gate, "cases":[]}
+            report = run / "device-qa.md"; report.write_text("synthetic review")
+            adapter.finish.return_value = report
             decisions = [{"phase":"physical-qa", "automatic":"start-japanese-input", "owner_action":"wait"},
                          {"phase":"matrix", "automatic":"run-case-1", "owner_action":"wait"},
                          {"phase":"qa-review", "automatic":None, "owner_action":"review"}]

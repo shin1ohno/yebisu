@@ -280,6 +280,19 @@ class RetainedQaAdapterTests(unittest.TestCase):
 
 
 class PrimaryFinalizationTests(unittest.TestCase):
+    def test_accepted_gate_leaves_report_destination_for_completed_qa(self):
+        from unittest import mock
+        transcript = synthetic_transcript()
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir(); snapshot = run / "history.jsonl"; snapshot.write_text("")
+            inspection = {"source":"synthetic", "run_id":run.name, "pid":42}
+            fake_bundle = mock.Mock(); fake_bundle.produce_candidate.return_value = {"candidate":"synthetic", "validator_exit":0}
+            with mock.patch.object(qa, "record_primary_gate", return_value={"accepted":True}):
+                result = qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection,
+                                                       fake_bundle, capture, capture.atomic_json)
+            self.assertIsNone(result["report"])
+            self.assertFalse((run / "device-qa.md").exists())
+
     def test_actual_producer_validator_and_report_join_remains_synthetic(self):
         transcript = synthetic_transcript()
         with tempfile.TemporaryDirectory() as root:
