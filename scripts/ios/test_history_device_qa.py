@@ -110,3 +110,57 @@ class DeviceQaReportTests(unittest.TestCase):
             self.assertEqual(notification()["state"], "missing")
             path.write_text(json.dumps({"ready":True,"notification":{"synthetic":True}}))
             self.assertEqual(notification()["state"], "file present, parser uncalibrated")
+
+
+class MatrixAssemblyTests(unittest.TestCase):
+    def allocation(self):
+        return {"run_id":"primary", "host":"owned-host", "core_session":"own",
+                "host_run_dir":"/owned/primary", "device_run_dir":"/device/primary",
+                "recorder_time_limit":600, "post_gate_reserve":600}
+
+    def test_missing_cases_remain_pending_and_unallocated_or_early_cases_fail(self):
+        import history_device_coordinator as coordinator
+        allocation = self.allocation(); gate = {"run_id":"primary","accepted":False}
+        expected = coordinator.matrix_cases(allocation, lambda value:value)
+        results = qa.assemble_matrix_results(allocation, [], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+        self.assertEqual([row["case_id"] for row in results], [case["manifest"]["case_id"] for case in expected])
+        self.assertTrue(all(row["physical_result"] == "pending" and row["panes"] == [] for row in results))
+        wrong = {"run_id":"foreign"}
+        with self.assertRaisesRegex(ValueError, "outside"):
+            qa.assemble_matrix_results(allocation, [wrong], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+        with self.assertRaisesRegex(ValueError, "precede"):
+            qa.assemble_matrix_results(allocation, [wrong], "physical", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+        known = {"run_id":expected[0]["manifest"]["run_id"], "manifest":{}}
+        with self.assertRaisesRegex(ValueError, "manifest differs"):
+            qa.assemble_matrix_results(allocation, [known], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+
+    def test_synthetic_case_runs_actual_matrix_join_and_stays_pending(self):
+        import history_device_coordinator as coordinator
+        allocation = self.allocation(); gate = {"run_id":"primary","accepted":False}
+        manifest = coordinator.matrix_cases(allocation, lambda value:value)[0]["manifest"]
+        run_id = manifest["run_id"]
+        records = [
+            {"kind":"fixture-spawned","run_id":run_id,"sequence":1,"host":"owned-host","connection_id":3,"terminal_ids":["t1","parking"]},
+            {"kind":"pane-census","run_id":run_id,"sequence":2,"connection_id":3,"epoch":0,"return_index":0,
+             "terminal_id":"t1","history_rows":50000,"columns":120,"live_rows":40,"oldest_seen":"t1:0009960",
+             "newest_seen":"t1:0059999","contiguous":True,"duplicates":0},
+            {"kind":"interval-complete","run_id":run_id,"sequence":3,"connection_id":3,"epoch":0,"return_index":0,
+             "panes":[{"terminal_id":"t1","request_id":1,"payload_bytes":100}],
+             "wire":{"incomplete":False,"inbound_wire":109,"outbound_wire":0,"other_wire":0,
+                     "attempts":[{"terminal_id":"t1","request_id":1,"channel":1,"history":10000,"columns":120,"rows":40,
+                                  "inbound_payload":100,"inbound_wire":109,"outbound_wire":0,"closed":False,"refused":False}]}},
+            {"kind":"run-end","run_id":run_id,"sequence":4,"connection_id":3,"epoch":0,"completed_returns":0}]
+        fixtures = [{"run_id":run_id,"terminal":"t1","phase":"idle","error":None,"emitted":60000,
+                     "first":0,"last":59999,"columns":120,"live_rows":40}]
+        observation = {"run_id":run_id,"manifest":manifest,"records":records,"fixtures":fixtures}
+        results = qa.assemble_matrix_results(allocation, [observation], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+        self.assertEqual(results[0]["panes"][0]["history_rows"], 50000)
+        self.assertEqual(results[0]["physical_result"], "pending")
+        self.assertEqual(results[0]["memory_result"], "pending")
+        observation["manifest"] = {**manifest, "case_id":"other-case"}
+        with self.assertRaisesRegex(ValueError, "manifest differs"):
+            qa.assemble_matrix_results(allocation, [observation], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)
+        observation["manifest"] = manifest
+        records[1]["duplicates"] = 1
+        with self.assertRaisesRegex(ValueError, "measurements disagree"):
+            qa.assemble_matrix_results(allocation, [observation], "synthetic", gate, coordinator, lambda value:value, bundle.observed_wire_ok)

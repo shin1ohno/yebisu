@@ -259,3 +259,39 @@ def write_device_qa(run_dir, report):
     finally:
         if os.path.exists(temporary): os.unlink(temporary)
     return path
+
+
+def assemble_matrix_results(allocation, observations, source, gate, coordinator, validate_allocation, wire_ok):
+    """Join only the five allocated cases, leaving missing and synthetic results pending."""
+    if source not in ("physical", "synthetic") or not isinstance(observations, list) or not isinstance(gate, dict):
+        raise ValueError("matrix evidence source is invalid")
+    expected = coordinator.matrix_cases(allocation, validate_allocation)
+    primary_run = allocation.get("run_id")
+    if gate.get("run_id") != primary_run:
+        raise ValueError("matrix gate belongs to another run")
+    if source == "physical" and (not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED or gate.get("accepted") is not True):
+        if observations: raise ValueError("matrix evidence cannot precede a verified primary gate")
+    by_run = {}
+    for observation in observations:
+        if (not isinstance(observation, dict) or not isinstance(observation.get("run_id"), str)
+                or observation["run_id"] in by_run):
+            raise ValueError("matrix case identity is missing or repeated")
+        by_run[observation["run_id"]] = observation
+    expected_runs = {case["manifest"]["run_id"] for case in expected}
+    if set(by_run) - expected_runs:
+        raise ValueError("matrix case is outside the primary allocation")
+    results = []
+    for case in expected:
+        manifest = case["manifest"]
+        observation = by_run.get(manifest["run_id"])
+        if observation is None:
+            results.append({"run_id":manifest["run_id"], "case_id":manifest["case_id"], "panes":[],
+                            "memory_result":"pending", "physical_result":"pending"})
+            continue
+        if observation.get("manifest") != manifest:
+            raise ValueError("matrix case manifest differs from allocation")
+        joined = coordinator.matrix_qa_join(manifest, observation.get("records"), observation.get("fixtures"), wire_ok)
+        if joined.get("physical_result") != "pending" or joined.get("memory_result") != "pending":
+            raise ValueError("uncalibrated matrix join claimed a physical result")
+        results.append(joined)
+    return results
