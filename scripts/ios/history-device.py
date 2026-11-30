@@ -858,6 +858,8 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
                         snapshot, process_check, advance, capture, atomic_json, monotonic=time.monotonic, sleep=time.sleep)
         if not isinstance(result, dict) or result.get("complete") is not True: raise ValueError("primary collection is incomplete")
         recorder.wait_main_trace(run, allocation, started, process, lambda:status(run)["returns"])
+        final_process = coordinator.collect_owned_process_sample(run, allocation, device["identifier"], pid, cursor["index"] + 2, capture)
+        if final_process.get("calibrated") is not True or final_process.get("running") is not True: raise ValueError("final owned app process is not verified live")
         last = run / "snapshots" / f"{cursor['index']:06d}" / "history.jsonl"
         for phase in ("after", "final"):
             coordinator.collect_owned_crash_inventory(run, allocation, device["identifier"], pid, phase, last, capture)
