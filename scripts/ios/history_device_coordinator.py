@@ -465,7 +465,7 @@ def gate_owner_status(state, progress, readiness, updated_at):
     if count < state.get("returns", 0) or count > prompted:
         raise ValueError("return occurred without its prior owner prompt")
     result = dict(state, pane_counts=progress["pane_counts"], returns=count, updated_at=updated_at)
-    if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live")):
+    if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live", "preconnect_authorized")):
         result["owner_action"] = "wait for the controller to verify memory and the retained receipts"
     elif not progress["fill_complete"]:
         result.update(phase="filling", owner_action=("wait for the fill" if progress.get("fixture_spawned") is True
@@ -499,7 +499,11 @@ def probe_gate_recorder(run, destination, allocation, readiness, capture):
             or type(detail.get("created_ms")) is not int
             or detail["created_ms"] * 1_000_000 != readiness.get("recorder_created_ns")):
         raise ValueError("owned recorder is not live with the registered identity")
-    return dict(readiness, recorder_live=True)
+    result = dict(readiness, recorder_live=True, preconnect_authorized=False)
+    if (run / "connect-prompt.json").exists():
+        validate_connect_prompt(run, allocation.get("expected_host_core"))
+        result["preconnect_authorized"] = True
+    return result
 
 
 def drive_primary_snapshots(run_dir, run_id, pid, time_limit, snapshot, process_check, advance_fill, capture, atomic_json,
@@ -593,6 +597,12 @@ def advance_fixture_fill(run_dir, manifest, records, host_receipts, core_before,
         raise ValueError("fixture attachment evidence is ambiguous")
     if not spawned or len(attachments) < panes or not replay:
         return "waiting-attachments"
+    import time
+    expected = {key:core_first.get(key) for key in ("core_id", "pid", "holder_instance")} if isinstance(core_first, dict) else {}
+    join_path = run / "core-hello-join.json"
+    if not join_path.exists():
+        join_app_hello(run, spawned[0], expected, time.monotonic_ns() // 1_000_000, capture.atomic_json)
+    require_app_hello_join(run, spawned[0], expected)
     if not isinstance(host_receipts, list) or len(host_receipts) < panes:
         return "waiting-fixtures"
     if len(host_receipts) != panes:
@@ -658,3 +668,137 @@ def read_host_fixtures(allocation, manifest, destination, capture, runner):
     if not isinstance(rows, list) or len(rows) > panes:
         raise ValueError("host fixture receipt collection is invalid")
     return rows
+
+
+def preconnect_identity(preflight, before, expected, prompt_ms):
+    """Check the controller identity and two unmodified pre-connect observations."""
+    fields = ("core_id", "pid", "holder_instance")
+    if not all(isinstance(item, dict) for item in (preflight, before, expected)) or type(prompt_ms) is not int:
+        raise ValueError("pre-connect core evidence is missing")
+    first, second = preflight.get("identity"), before.get("identity")
+    if (preflight.get("phase") != "preflight" or before.get("phase") != "before-attach"
+            or preflight.get("complete") is not True or before.get("complete") is not True
+            or preflight.get("hello_verified") is not False or before.get("hello_verified") is not False
+            or not isinstance(first, dict) or not isinstance(second, dict)
+            or not isinstance(first.get("core_id"), str) or not first["core_id"]
+            or not isinstance(first.get("holder_instance"), str) or not first["holder_instance"]
+            or type(first.get("pid")) is not int or first["pid"] <= 0
+            or any(first.get(key) is None or first.get(key) != second.get(key) or first.get(key) != expected.get(key) for key in fields)):
+        raise ValueError("pre-connect sample differs from the allocated core")
+    times = [preflight.get("monotonic_start_ms"), preflight.get("monotonic_end_ms"),
+             before.get("monotonic_start_ms"), before.get("monotonic_end_ms"), prompt_ms]
+    if any(type(value) is not int or value < 0 for value in times) or times != sorted(times) or times[3] >= times[4]:
+        raise ValueError("before-attach observation was not completed before the connect prompt")
+    if (type(first.get("uptime_ms")) is not int or type(second.get("uptime_ms")) is not int
+            or second["uptime_ms"] < max(first["uptime_ms"], times[2] - times[0])):
+        raise ValueError("allocated core continuity before connection is invalid")
+    return {key:first[key] for key in fields}
+
+
+def prepare_connect_prompt(run_dir, run_id, expected, readiness, issued_ms, atomic_json):
+    """Bind the actual pre-connect sample bytes before exposing the connect action."""
+    run = Path(run_dir).resolve(strict=True)
+    prompt = run / "connect-prompt.json"
+    if prompt.exists() or not isinstance(run_id, str) or run.name != run_id:
+        raise ValueError("connect prompt is reused or has the wrong run identity")
+    if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live")):
+        raise ValueError("connect prompt requires a calibrated live recorder")
+    first = json.loads((run / "core-status-preflight-receipt.json").read_text(encoding="utf-8"))
+    raw = (run / "core-status-before-attach-receipt.json").read_bytes()
+    before = json.loads(raw)
+    identity = preconnect_identity(first, before, expected, issued_ms)
+    result = {"run_id":run_id, "issued_mono_ms":issued_ms, "before_sha256":hashlib.sha256(raw).hexdigest(),
+              "expected_host_core":identity, "connect_authorized":True}
+    atomic_json(prompt, result)
+    return result
+
+
+def validate_connect_prompt(run, expected):
+    prompt = json.loads((run / "connect-prompt.json").read_text(encoding="utf-8"))
+    first = json.loads((run / "core-status-preflight-receipt.json").read_text(encoding="utf-8"))
+    raw = (run / "core-status-before-attach-receipt.json").read_bytes()
+    before = json.loads(raw)
+    if (not isinstance(prompt, dict) or prompt.get("run_id") != run.name or prompt.get("connect_authorized") is not True
+            or prompt.get("before_sha256") != hashlib.sha256(raw).hexdigest()):
+        raise ValueError("pre-connect observation was rewritten or prompt is invalid")
+    identity = preconnect_identity(first, before, expected, prompt.get("issued_mono_ms"))
+    if prompt.get("expected_host_core") != identity:
+        raise ValueError("connect prompt does not match the allocated core")
+    return prompt, before
+
+
+def join_app_hello(run_dir, spawned, expected, joined_ms, atomic_json):
+    """Join the actual app hello without changing the earlier observation."""
+    run = Path(run_dir).resolve(strict=True)
+    path = run / "core-hello-join.json"
+    if path.exists(): raise ValueError("app hello join is already recorded")
+    prompt, before = validate_connect_prompt(run, expected)
+    if (not isinstance(spawned, dict) or spawned.get("kind") != "fixture-spawned"
+            or spawned.get("run_id") != run.name or type(spawned.get("sequence")) is not int
+            or spawned["sequence"] <= 0 or spawned.get("core_id") != before["identity"]["core_id"]
+            or type(joined_ms) is not int or joined_ms < prompt["issued_mono_ms"]):
+        raise ValueError("app hello does not match the pre-connect core sample")
+    result = {"run_id":run.name, "core_id":spawned["core_id"], "spawn_sequence":spawned["sequence"],
+              "before_sha256":prompt["before_sha256"], "joined_mono_ms":joined_ms, "verified":True}
+    atomic_json(path, result)
+    return result
+
+
+def validate_core_evidence(transcript, spawned):
+    """Join immutable pre-connect bytes, the real app hello, and later core samples."""
+    cores = transcript.get("core_samples")
+    phases = ("preflight", "before-attach", "after-fill", "after-returns")
+    expected, prompt, join = (transcript.get(name) for name in ("expected_host_core", "connect_prompt", "core_hello_join"))
+    raw = transcript.get("core_before_raw")
+    if (not isinstance(cores, list) or len(cores) != len(phases) or not isinstance(raw, str)
+            or not isinstance(prompt, dict) or not isinstance(join, dict) or not isinstance(expected, dict)):
+        raise ValueError("pre-connect core evidence or hello join is missing")
+    raw_bytes = raw.encode("utf-8")
+    if len(raw_bytes) > 65536 or json.loads(raw) != cores[1]:
+        raise ValueError("pre-connect observation was rewritten")
+    identity = preconnect_identity(cores[0], cores[1], expected, prompt.get("issued_mono_ms"))
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    if (prompt.get("run_id") != spawned.get("run_id") or prompt.get("connect_authorized") is not True
+            or prompt.get("before_sha256") != digest or prompt.get("expected_host_core") != identity
+            or join.get("verified") is not True or join.get("run_id") != spawned.get("run_id")
+            or join.get("core_id") != spawned.get("core_id") or join.get("core_id") != identity["core_id"]
+            or join.get("spawn_sequence") != spawned.get("sequence") or join.get("before_sha256") != digest
+            or type(join.get("joined_mono_ms")) is not int or join["joined_mono_ms"] < prompt["issued_mono_ms"]
+            or not isinstance(cores[2], dict) or type(cores[2].get("monotonic_start_ms")) is not int
+            or join["joined_mono_ms"] > cores[2]["monotonic_start_ms"]):
+        raise ValueError("app hello join or pre-connect sample binding is invalid")
+    previous, previous_time = None, None
+    for phase, receipt in zip(phases, cores, strict=True):
+        if (not isinstance(receipt, dict) or receipt.get("phase") != phase or receipt.get("complete") is not True
+                or type(receipt.get("monotonic_start_ms")) is not int or type(receipt.get("monotonic_end_ms")) is not int
+                or receipt["monotonic_start_ms"] < 0 or receipt["monotonic_end_ms"] < receipt["monotonic_start_ms"]):
+            raise ValueError("core status receipt invalid")
+        core = receipt.get("identity")
+        if (not isinstance(core, dict) or core.get("core_id") != spawned.get("core_id")
+                or type(core.get("pid")) is not int or core["pid"] <= 0
+                or not isinstance(core.get("holder_instance"), str) or not core["holder_instance"]
+                or type(core.get("uptime_ms")) is not int or core["uptime_ms"] < 0
+                or type(core.get("started_ms")) is not int or core["started_ms"] < 0
+                or (phase in ("after-fill", "after-returns") and receipt.get("hello_verified") is not True)):
+            raise ValueError("core boot observation invalid")
+        midpoint = (receipt["monotonic_start_ms"] + receipt["monotonic_end_ms"]) // 2
+        if previous and (any(core[key] != previous[key] for key in ("core_id", "pid", "holder_instance"))
+                         or midpoint < previous_time or core["uptime_ms"] < midpoint - previous_time
+                         or core["uptime_ms"] < previous["uptime_ms"]
+                         or abs(core["started_ms"] - previous["started_ms"]) > 1000):
+            raise ValueError("core boot changed")
+        previous, previous_time = core, midpoint
+    return cores
+
+
+
+def require_app_hello_join(run, spawned, expected):
+    prompt, before = validate_connect_prompt(Path(run), expected)
+    join = json.loads((Path(run) / "core-hello-join.json").read_text(encoding="utf-8"))
+    if (not isinstance(join, dict) or join.get("verified") is not True or join.get("run_id") != Path(run).name
+            or spawned.get("run_id") != Path(run).name or join.get("core_id") != before["identity"]["core_id"]
+            or join.get("core_id") != spawned.get("core_id") or join.get("spawn_sequence") != spawned.get("sequence")
+            or join.get("before_sha256") != prompt["before_sha256"]
+            or type(join.get("joined_mono_ms")) is not int or join["joined_mono_ms"] < prompt["issued_mono_ms"]):
+        raise ValueError("recorded app hello join is inconsistent")
+    return join

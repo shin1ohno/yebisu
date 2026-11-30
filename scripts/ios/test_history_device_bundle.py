@@ -1,6 +1,7 @@
 """Evidence joins use the app and host producer shapes, not device results."""
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -210,14 +211,14 @@ def synthetic_transcript():
     samples = [{"pid": pid, "metric": "synthetic", "unit": "bytes", "time": time,
                 "bytes": 300_000_000 if index == 0 else 400_000_000}
                for index, window in enumerate(windows) for time in (window["start"], window["end"])]
-    return {"source": "synthetic", "records": records, "fixtures": fixtures, "signed": dict(identity),
+    transcript = {"source": "synthetic", "records": records, "fixtures": fixtures, "signed": dict(identity),
             "device": {"kind": "physical", "name": "synthetic", "model": "synthetic", "os": "synthetic"},
             "host": {"name": "synthetic-host", "history_mb": 50.0, "config_path": "/synthetic/config",
                      "config_sha256": "c" * 64, "effective": True, "pid": 7,
                      "process_start_ticks": "1234", "history_line": "history_mb = 50.0"},
             "host_config_after": {"config_path": "/synthetic/config", "config_sha256": "c" * 64,
                                   "effective": True, "pid": 7, "process_start_ticks": "1234", "history_mb": 50.0},
-            "core_samples": [{"phase": phase, "complete": True, "hello_verified": i > 0,
+            "core_samples": [{"phase": phase, "complete": True, "hello_verified": i > 1,
                               "monotonic_start_ms": i * 1000, "monotonic_end_ms": i * 1000 + 1,
                               "identity": {"core_id": "synthetic-core", "pid": 7,
                                            "holder_instance": "synthetic-holder", "uptime_ms": 1000 + i * 1000,
@@ -229,6 +230,18 @@ def synthetic_transcript():
                                    "before": ["old-report"], "after": ["old-report"], "before_time": 0, "after_time": 90, "reports": [],
                                    "processes": [{"pid": pid, "bundle_id": "com.shin1ohno.yebisu", "executable": "Yebisu",
                                                   "time": time, "running": True} for time in range(0, 91, 10)]}}
+
+
+    before = transcript["core_samples"][1]
+    raw = json.dumps(before, sort_keys=True) + "\n"
+    expected = {key:before["identity"][key] for key in ("core_id", "pid", "holder_instance")}
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    transcript.update(expected_host_core=expected, core_before_raw=raw,
+        connect_prompt={"run_id":run_id,"issued_mono_ms":1100,"before_sha256":digest,
+                        "expected_host_core":expected,"connect_authorized":True},
+        core_hello_join={"run_id":run_id,"core_id":"synthetic-core","spawn_sequence":2,
+                         "before_sha256":digest,"joined_mono_ms":1500,"verified":True})
+    return transcript
 
 
 def validator(candidate, directory):
@@ -583,7 +596,7 @@ class OwnerGateProgressTests(unittest.TestCase):
         records = transcript["records"]
         ends = [row["sequence"] for row in records if row.get("kind") == "interval-complete"]
         state = {"returns":0}
-        ready = {"ready":True, "calibrated":True, "physical_ready":True, "recorder_live":True}
+        ready = {"ready":True, "calibrated":True, "physical_ready":True, "recorder_live":True, "preconnect_authorized":True}
         for expected, end in enumerate(ends):
             progress = bundle.observed_gate_progress(records[:end])
             state = coordinator.gate_owner_status(state, progress, ready, "now")
@@ -627,12 +640,13 @@ class OwnerGateProgressTests(unittest.TestCase):
                 else:
                     result = coordinator.probe_gate_recorder(run, run, allocation, ready, adapter)
                     self.assertTrue(result["recorder_live"])
+                    self.assertFalse(result["preconnect_authorized"])
                 adapter.run_literal.assert_called_once()
 
     def test_spawned_fixture_changes_connect_prompt_to_wait(self):
         rows = synthetic_transcript()["records"]
         spawned = next(row["sequence"] for row in rows if row.get("kind") == "fixture-spawned")
-        ready = {"ready":True,"calibrated":True,"physical_ready":True,"recorder_live":True}
+        ready = {"ready":True,"calibrated":True,"physical_ready":True,"recorder_live":True,"preconnect_authorized":True}
         before = coordinator.gate_owner_status({"returns":0}, bundle.observed_gate_progress(rows[:spawned-1]), ready, "now")
         after = coordinator.gate_owner_status(before, bundle.observed_gate_progress(rows[:spawned]), ready, "now")
         self.assertIn("connect", before["owner_action"])
@@ -690,18 +704,29 @@ class FixtureAdvancementTests(unittest.TestCase):
         for bad in (False, True):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as root:
                 manifest, spawned, attachments, fixtures, core_before, core_first, elapsed = evidence()
+                run = Path(root) / "run-1"; run.mkdir()
+                spawned["sequence"] = 2
+                first = {"phase":"preflight", "complete":True, "hello_verified":False, "identity":core_first,
+                         "monotonic_start_ms":0, "monotonic_end_ms":1}
+                before = {"phase":"before-attach", "complete":True, "hello_verified":False, "identity":core_before,
+                          "monotonic_start_ms":1000, "monotonic_end_ms":1001}
+                (run / "core-status-preflight-receipt.json").write_text(json.dumps(first))
+                (run / "core-status-before-attach-receipt.json").write_text(json.dumps(before))
+                expected = {key:core_first[key] for key in ("core_id", "pid", "holder_instance")}
+                ready = {key:True for key in ("ready", "calibrated", "physical_ready", "recorder_live")}
+                coordinator.prepare_connect_prompt(run, "run-1", expected, ready, 1100, capture.atomic_json)
                 events = [spawned, replay(), *attachments]
                 waiting = [{"run_id":"run-1", "phase":"waiting", "error":None, "emitted":0,
                             "control_dir":f"/owned/fixture-run-1-{index}.control"} for index in range(4)]
                 calls = []
                 def runner(argv, **_kwargs): calls.append(argv); return subprocess.CompletedProcess(argv, 0, "", "")
-                args = (root, manifest, events, waiting, core_before, core_first, elapsed, bundle, capture, runner)
+                args = (run, manifest, events, waiting, core_before, core_first, elapsed, bundle, capture, runner)
                 self.assertEqual(coordinator.advance_fixture_fill(*args), "initializing")
                 self.assertEqual(len(calls), 4)
                 self.assertEqual(coordinator.advance_fixture_fill(*args), "waiting-ready")
                 self.assertEqual(len(calls), 4)
                 if bad: fixtures[0]["columns"] = 199
-                ready_args = (root, manifest, events, fixtures, core_before, core_first, elapsed, bundle, capture, runner)
+                ready_args = (run, manifest, events, fixtures, core_before, core_first, elapsed, bundle, capture, runner)
                 if bad:
                     with self.assertRaises(bundle.EvidenceError): coordinator.advance_fixture_fill(*ready_args)
                     self.assertEqual(len(calls), 4)
@@ -740,3 +765,42 @@ class HostFixtureReceiptTests(unittest.TestCase):
             receipt2.write_text(json.dumps({"run_id":"different"})); receipt2.chmod(0o600)
             with self.assertRaises(capture.CaptureError):
                 coordinator.read_host_fixtures(allocation, manifest, Path(outer)/"third.json", capture, subprocess.run)
+
+
+class PreconnectCoreEvidenceTests(unittest.TestCase):
+    def test_immutable_preconnect_sample_is_joined_only_to_actual_app_hello(self):
+        transcript = synthetic_transcript(); spawned = transcript["records"][1]
+        with tempfile.TemporaryDirectory() as parent:
+            run = Path(parent) / "synthetic-run"; run.mkdir()
+            (run / "core-status-preflight-receipt.json").write_text(json.dumps(transcript["core_samples"][0]))
+            before = run / "core-status-before-attach-receipt.json"; before.write_text(transcript["core_before_raw"])
+            original = before.read_bytes()
+            ready = {key:True for key in ("ready", "calibrated", "physical_ready", "recorder_live")}
+            prompt = coordinator.prepare_connect_prompt(run, run.name, transcript["expected_host_core"], ready, 1100, capture.atomic_json)
+            with self.assertRaisesRegex(ValueError, "app hello"):
+                coordinator.join_app_hello(run, {**spawned,"core_id":"different"}, transcript["expected_host_core"], 1500, capture.atomic_json)
+            join = coordinator.join_app_hello(run, spawned, transcript["expected_host_core"], 1500, capture.atomic_json)
+            self.assertTrue(join["verified"])
+            self.assertEqual(join["before_sha256"], prompt["before_sha256"])
+            self.assertEqual(before.read_bytes(), original)
+            self.assertFalse(json.loads(before.read_text())["hello_verified"])
+            before.write_bytes(original + b" ")
+            with self.assertRaisesRegex(ValueError, "rewritten"):
+                coordinator.validate_connect_prompt(run, transcript["expected_host_core"])
+
+    def test_producer_refuses_missing_join_post_prompt_sample_and_false_hello(self):
+        for case in ("missing", "post-prompt", "rewritten", "premature-hello"):
+            with self.subTest(case=case):
+                transcript = synthetic_transcript()
+                if case == "missing": transcript.pop("core_hello_join")
+                elif case == "rewritten": transcript["core_before_raw"] += " "
+                else:
+                    before = transcript["core_samples"][1]
+                    if case == "post-prompt": before["monotonic_end_ms"] = 1200
+                    else: before["hello_verified"] = True
+                    raw = json.dumps(before, sort_keys=True) + "\n"
+                    digest = hashlib.sha256(raw.encode()).hexdigest()
+                    transcript["core_before_raw"] = raw
+                    transcript["connect_prompt"]["before_sha256"] = digest
+                    transcript["core_hello_join"]["before_sha256"] = digest
+                with self.assertRaises(bundle.EvidenceError): bundle.synthetic_candidate(transcript)

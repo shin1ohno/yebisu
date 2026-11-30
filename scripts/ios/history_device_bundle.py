@@ -658,31 +658,13 @@ def synthetic_candidate(transcript):
             or not isinstance(host.get("history_line"), str) or not host["history_line"]
             or spawned.get("host") != host["name"] or start.get("host") != host["name"]):
         raise EvidenceError("allocated host or history budget mismatch")
-    cores = transcript.get("core_samples")
-    phases = ("preflight", "before-attach", "after-fill", "after-returns")
-    if not isinstance(cores, list) or len(cores) != len(phases):
-        raise EvidenceError("core boot observations missing")
-    previous, previous_time = None, None
-    for phase, receipt in zip(phases, cores, strict=True):
-        if (not isinstance(receipt, dict) or receipt.get("phase") != phase or receipt.get("complete") is not True
-                or type(receipt.get("monotonic_start_ms")) is not int or type(receipt.get("monotonic_end_ms")) is not int
-                or receipt["monotonic_start_ms"] < 0 or receipt["monotonic_end_ms"] < receipt["monotonic_start_ms"]):
-            raise EvidenceError("core status receipt invalid")
-        core = receipt.get("identity")
-        if (not isinstance(core, dict) or core.get("core_id") != spawned.get("core_id")
-                or type(core.get("pid")) is not int or core["pid"] <= 0
-                or not isinstance(core.get("holder_instance"), str) or not core["holder_instance"]
-                or type(core.get("uptime_ms")) is not int or core["uptime_ms"] < 0
-                or type(core.get("started_ms")) is not int or core["started_ms"] < 0
-                or (phase != "preflight" and receipt.get("hello_verified") is not True)):
-            raise EvidenceError("core boot observation invalid")
-        midpoint = (receipt["monotonic_start_ms"] + receipt["monotonic_end_ms"]) // 2
-        if previous and (any(core[key] != previous[key] for key in ("core_id", "pid", "holder_instance"))
-                         or midpoint < previous_time or core["uptime_ms"] < midpoint - previous_time
-                         or core["uptime_ms"] < previous["uptime_ms"]
-                         or abs(core["started_ms"] - previous["started_ms"]) > 1000):
-            raise EvidenceError("core boot changed")
-        previous, previous_time = core, midpoint
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("history_device_coordinator", __import__("pathlib").Path(__file__).with_name("history_device_coordinator.py"))
+    coordinator = importlib.util.module_from_spec(spec); spec.loader.exec_module(coordinator)
+    try:
+        cores = coordinator.validate_core_evidence(transcript, spawned)
+    except (ValueError, TypeError, KeyError) as error:
+        raise EvidenceError(str(error)) from error
     if host["pid"] != cores[0]["identity"]["pid"]:
         raise EvidenceError("host config PID differs from allocated core")
     after_config = transcript.get("host_config_after")
