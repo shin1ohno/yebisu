@@ -16,6 +16,11 @@ CASES = [
     ("M-F10-offset", "palette/field.rs", "Some(Bounds::new(bounds.origin, size(px(1.), px(20.))))",
      "Some(Bounds::new(point(px(0.), px(0.)), size(px(1.), px(20.))))",
      "palette::tests::field::composition_bounds_follow_the_painted_field_after_resize"),
+    # Observable equivalent of sharing the field's query with terminal composition.
+    ("M-F10-shared-buffer", "palette/controller.rs",
+     "                    let query = field.read(cx).query().map(str::to_owned);",
+     "                    let query = field.read(cx).query().map(str::to_owned);\n                    if let Some(text) = &query { this.terminal.input.composition.text = text.clone(); }",
+     "palette::tests::field::native_insert_updates_results_without_keydown"),
     ("M-F7-height", "palette/view.rs", "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(metric::TOUCH))",
      "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(36.))",
      "palette::tests::view::disabled_row_stays_visible_and_explains_its_reason"),

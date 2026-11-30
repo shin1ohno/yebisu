@@ -142,6 +142,16 @@ fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
             };
             session.field.clone()
         });
+        let _composition_probe = view.update(cx, |_, cx| {
+            cx.subscribe(&field, |this, _, event, _| {
+                if matches!(event, crate::palette::field::Event::Changed) {
+                    assert!(
+                        this.terminal.input.composition.text.is_empty(),
+                        "palette text reached terminal composition"
+                    );
+                }
+            })
+        });
         view.update(cx, |this, _| {
             let Some(session) = this.actions.palette.session.as_mut() else {
                 panic!("missing session")
@@ -152,6 +162,12 @@ fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
             field.update(cx, |field, cx| {
                 field.replace_text_in_range(None, "Split", window, cx)
             });
+        });
+        view.read_with(cx, |this, _| {
+            assert!(
+                this.terminal.input.composition.text.is_empty(),
+                "palette text reached terminal composition"
+            );
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -170,6 +186,10 @@ fn native_insert_updates_results_without_keydown(cx: &mut TestAppContext) {
                 "query change must clear the previous notice"
             );
             assert_eq!(qa["query"], "Split", "{qa}");
+            assert!(
+                this.terminal.input.composition.text.is_empty(),
+                "palette text reached terminal composition"
+            );
             assert_eq!(qa["selected_id"], rows[*index].info.name, "{qa}");
             assert_eq!(qa["session"], qa["painted_session"], "{qa}");
             assert!(qa["selected_bounds"].is_array(), "{qa}");
