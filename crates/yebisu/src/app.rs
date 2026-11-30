@@ -423,6 +423,15 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
     use gpui::{App, WindowOptions};
+    #[cfg(not(target_abi = "sim"))]
+    if let Some(raw) = std::env::var_os("YEBISU_HISTORY_QA") {
+        match raw.to_str().map(crate::history_device::Manifest::parse) {
+            Some(Ok(_)) => eprintln!("history QA collector is not ready"),
+            Some(Err(error)) => eprintln!("{error}"),
+            None => eprintln!("invalid history QA configuration encoding"),
+        }
+        return;
+    }
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::p11_observer::capture::start().is_err() {
         return; // A requested capture that failed cannot run QA.

@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid history QA configuration: {0}")]
+    HistoryConfig(&'static str),
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]

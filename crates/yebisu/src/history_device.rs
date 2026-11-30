@@ -1,0 +1,74 @@
+//! Opt-in configuration for the physical history collector.
+use crate::{Error, Result};
+use serde_json::Value;
+use std::path::Path;
+
+const MAX_MANIFEST_BYTES: usize = 8192;
+const MAX_TEXT_BYTES: usize = 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Manifest {
+    pub(crate) run_id: String,
+    pub(crate) host: String,
+    pub(crate) core_session: String,
+    pub(crate) fixture_script: String,
+    pub(crate) case: String,
+    pub(crate) columns: u16,
+    pub(crate) emitted_rows: u32,
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
+    let text = value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or(Error::HistoryConfig("missing text field"))?;
+    if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.chars().any(char::is_control) {
+        return Err(Error::HistoryConfig("invalid text field"));
+    }
+    Ok(text)
+}
+
+impl Manifest {
+    pub(crate) fn parse(raw: &str) -> Result<Self> {
+        if raw.len() > MAX_MANIFEST_BYTES {
+            return Err(Error::HistoryConfig("manifest is too large"));
+        }
+        let value: Value =
+            serde_json::from_str(raw).map_err(|_| Error::HistoryConfig("manifest is not JSON"))?;
+        let run_id = field(&value, "run_id")?;
+        if run_id.len() > 64
+            || !run_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err(Error::HistoryConfig("invalid run identifier"));
+        }
+        let fixture_script = field(&value, "fixture_script")?;
+        if !Path::new(fixture_script).is_absolute() {
+            return Err(Error::HistoryConfig("fixture path is not absolute"));
+        }
+        let columns = value
+            .get("columns")
+            .and_then(Value::as_u64)
+            .filter(|value| (1..=200).contains(value))
+            .ok_or(Error::HistoryConfig("invalid columns"))? as u16;
+        let emitted_rows = value
+            .get("emitted_rows")
+            .and_then(Value::as_u64)
+            .filter(|value| (1..=60_000).contains(value))
+            .ok_or(Error::HistoryConfig("invalid emitted rows"))? as u32;
+        Ok(Self {
+            run_id: run_id.to_owned(),
+            host: field(&value, "host")?.to_owned(),
+            core_session: field(&value, "core_session")?.to_owned(),
+            fixture_script: fixture_script.to_owned(),
+            case: field(&value, "case")?.to_owned(),
+            columns,
+            emitted_rows,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "history_device_tests.rs"]
+mod tests;

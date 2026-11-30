@@ -29,6 +29,9 @@ fn main() {
 #[cfg(any(target_os = "ios", test))]
 mod observation;
 
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+mod history_device;
+
 #[cfg(any(target_os = "ios", test))]
 mod link;
 #[cfg(any(target_os = "ios", test))]
