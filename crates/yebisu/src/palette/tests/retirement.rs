@@ -52,6 +52,29 @@ fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppCont
         assert!(!handler.accepts_text_input(window, cx));
         handler.replace_and_mark_text_in_range(None, "late", None, window, cx);
         assert!(view.read(cx).terminal.input.composition.text.is_empty());
+        for change in 0..3 {
+            view.update(cx, |this, _| {
+                let Some(ticket) = this.begin_text_retirement(30 + change) else {
+                    panic!("no retirement owner for changed host")
+                };
+                let host = this.terminal.reconnect.target.clone();
+                let generation = this.terminal.link.generation;
+                let destination = this.terminal.input.destination.clone();
+                match change {
+                    0 => this.terminal.reconnect.target.push_str("-other"),
+                    1 => this.terminal.link.generation = generation.wrapping_add(1),
+                    _ => this.terminal.input.destination = None,
+                }
+                assert!(!this.complete_text_retirement(&ticket, 30 + change, 31 + change));
+                assert!(this.terminal.input.requires_gesture());
+                this.terminal.reconnect.target = host;
+                this.terminal.link.generation = generation;
+                this.terminal.input.destination = destination;
+            });
+            assert!(!handler.accepts_text_input(window, cx));
+            handler.replace_text_in_range(None, "stale-owner", window, cx);
+            assert!(view.read(cx).terminal.input.composition.text.is_empty());
+        }
         view.update(cx, |this, _| {
             let Some(ticket) = this.begin_text_retirement(40) else {
                 panic!("no retirement owner")
