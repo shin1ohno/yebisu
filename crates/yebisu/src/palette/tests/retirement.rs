@@ -1,0 +1,121 @@
+use crate::app::Smoke;
+use gpui::{Bounds, ElementInputHandler, EntityInputHandler, InputHandler, TestAppContext};
+use std::time::{Duration, Instant};
+
+#[gpui::test]
+fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let Ok((client, wire)) = crate::mock_peer::connect_recorded(1) else {
+        panic!("peer unavailable")
+    };
+    view.update(cx, |this, _| {
+        this.select_host("sandbox");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    cx.update(|window, _| window.activate_window());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        let ready = view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            this.terminal.live.connected && this.terminal.input.ready
+        });
+        if ready {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal readiness timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let field = cx.update(|window, cx| {
+        let field = view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
+            let Some(field) = this
+                .actions
+                .palette
+                .session
+                .as_ref()
+                .map(|session| session.field.clone())
+            else {
+                panic!("field missing")
+            };
+            this.terminal.size = None;
+            this.close_palette(window, cx);
+            assert!(this.terminal.input.requires_gesture());
+            field
+        });
+        let mut handler = ElementInputHandler::new(Bounds::default(), field.clone());
+        assert!(!handler.accepts_text_input(window, cx));
+        handler.replace_and_mark_text_in_range(None, "late", None, window, cx);
+        assert!(view.read(cx).terminal.input.composition.text.is_empty());
+        view.update(cx, |this, _| {
+            let Some(ticket) = this.begin_text_retirement(40) else {
+                panic!("no retirement owner")
+            };
+            let selection = this.board.selection;
+            this.board.selection = selection.wrapping_add(1);
+            assert!(!this.complete_text_retirement(&ticket, 40, 41), "stale selection acknowledged");
+            assert!(this.terminal.input.requires_gesture());
+            this.board.selection = selection;
+            let Some(current) = this.begin_text_retirement(42) else { panic!("no current retirement owner") };
+            assert!(this.complete_text_retirement(&current, 42, 43));
+        });
+        let details = {
+            let state = view.read(cx);
+            let Some(retiring) = state.actions.palette.retiring.as_ref() else {
+                panic!("retiring session disappeared");
+            };
+            format!("frame={:?}/{} owner={:?}/{:?} reason={:?} fenced={} focus={} active={} modal={} find={} native={} ready={}", retiring.retirement_frame, state.actions.palette.frames, retiring.owner, state.palette_owner(), state.retirement.reason, state.terminal.input.requires_gesture(), state.terminal_focus.is_focused(window), window.is_window_active(), state.input_modal(), state.find.is_some(), state.native_field_open(), state.terminal.input.ready)
+        };
+        assert!(handler.accepts_text_input(window, cx), "{details}");
+        handler.replace_and_mark_text_in_range(None, "accepted", None, window, cx);
+        assert_eq!(view.read(cx).terminal.input.composition.text, "accepted");
+        handler.replace_text_in_range(None, "accepted", window, cx);
+        field
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let before = view.read(cx).terminal.input.composition.text.clone();
+        let mut handler = ElementInputHandler::new(Bounds::default(), field);
+        assert!(!handler.accepts_text_input(window, cx));
+        handler.replace_and_mark_text_in_range(None, "stale", None, window, cx);
+        handler.replace_text_in_range(None, "stale", window, cx);
+        assert_eq!(view.read(cx).terminal.input.composition.text, before);
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            assert!(
+                this.terminal.input.ready,
+                "terminal input not ready for fence"
+            );
+            this.replace_text_in_range(None, "after-draw", window, cx);
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut commits = Vec::new();
+    while Instant::now() < deadline {
+        match wire.recv_timeout(Duration::from_millis(50)) {
+            Ok(sheprd_client::protocol::ClientMessage::ClientShellPaneInput { events, .. }) => {
+                for event in events {
+                    if let sheprd_client::protocol::ClientPaneInputEvent::TextCommit(text) = event {
+                        commits.push(text);
+                    }
+                }
+                if commits.iter().any(|text| text == "after-draw") {
+                    break;
+                }
+            }
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    assert_eq!(
+        commits,
+        ["accepted", "after-draw"],
+        "the peer must receive the acknowledged callback and later fence exactly once"
+    );
+}

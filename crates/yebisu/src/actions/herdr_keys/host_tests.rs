@@ -275,13 +275,14 @@ fn herdr_settings_shortcut_over_palette(cx: &mut TestAppContext) {
     let _receipts = connect_shortcut_peer(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.actions.palette = true;
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
             window.blur(cx);
             cx.notify();
         });
     });
     command_comma_opens_settings(&view, cx);
-    view.update(cx, |this, _| assert!(!this.actions.palette));
+    view.update(cx, |this, _| assert!(!this.actions.palette.is_open()));
 }
 
 #[gpui::test]
@@ -349,7 +350,7 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
                     cx,
                 );
                 assert!(!this.actions.consumed.contains(&keystroke.key), "{binding}");
-                assert!(!this.actions.palette, "{binding}");
+                assert!(!this.actions.palette.is_open(), "{binding}");
                 assert!(this.find.is_none(), "{binding}");
                 assert!(!this.shell.shortcuts.open, "{binding}");
                 this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);

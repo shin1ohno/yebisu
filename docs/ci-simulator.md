@@ -747,3 +747,23 @@ or more after the key, so the test waits on it rather than sleeping. The keys
 are XCUITest hardware keys: Shift puts the Simulator in the hardware keyboard
 state and Control-Space switches the input source. The result does not prove real IME or hardware keyboard
 behaviour; the owner's iPad checks D1-D7 (PR) do.
+
+## SH1-399 command palette checks
+
+The option A palette is checked locally on the authorized Mac Simulator host;
+PR Simulator jobs remain subject to the existing policy above. The planned
+`scripts/ios/palette-check.py` driver must use a fresh checkout-owned output
+and temporary directory, the existing Simulator lease, and bounded runs for
+both Herdr 1 and Herdr 2. It must pair real marked controls and `qa.state`
+paint/session/field evidence with the respective peer's received input and
+commands, including a fresh post-close sentinel and no palette-input leak.
+The separate P12, P9 and P11 local drivers remain required regressions for
+native menus, Herdr 2 input and Settings. Do not infer their result from a green
+host test or a PR check whose Simulator job was skipped.
+
+The palette's QA layer is available only to a Simulator with `YEBISU_QA_AX`;
+control IDs are shared by the app and Swift tests. The intended receipt records
+painted bounds, current session and focused field separately from the model's
+open state. A captured screenshot is appearance evidence, not a receiver or
+input-focus oracle. The owner still performs the physical device checklist in
+[device-check.md](device-check.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending).

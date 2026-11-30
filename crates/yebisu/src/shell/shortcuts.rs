@@ -449,7 +449,7 @@ impl Smoke {
             // The popover and the palette exclude each other (S6); the
             // terminal stops taking text while it is open (S1, the
             // L6 part; the key guards are integrator patch 05).
-            self.actions.palette = false;
+            self.actions.palette.retire();
             self.terminal.input.detach();
             // As opening Settings or the Hosts sheet does (Integration 2
             // review adf0 SF1): no selection or handoff stamp stays behind.
@@ -489,7 +489,7 @@ impl Smoke {
         if self.settings_modal
             || self.hosts_sheet_modal()
             || self.forward_sheet_open()
-            || self.actions.palette
+            || self.actions.palette.is_open()
         {
             self.shell.shortcuts.open = false;
         }

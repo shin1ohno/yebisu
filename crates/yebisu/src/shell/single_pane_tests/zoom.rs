@@ -1,6 +1,13 @@
 //! Rule: a narrow column with a two-pane tab sends Zoom, once.
 use super::support::{connected, measure, ready, show_zoomed, snapshot, zoom_requests};
-use gpui::TestAppContext;
+use gpui::{Context, Entity, IntoElement, ParentElement, Render, TestAppContext, Window, div};
+
+struct Root(Entity<crate::app::Smoke>);
+impl Render for Root {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.0.clone())
+    }
+}
 
 #[gpui::test]
 fn herdr1_narrow_column_requests_zoom_once(cx: &mut TestAppContext) {
@@ -29,27 +36,31 @@ fn herdr1_narrow_column_requests_zoom_once(cx: &mut TestAppContext) {
 fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
     let peer = connected(cx);
     // run_action would close the palette and cancel a selection: wait.
-    peer.view.update(cx, |this, _| {
-        measure(this, 400.0);
-        this.actions.palette = true;
-        this.enforce_herdr1(400.0);
-        this.actions.palette = false;
-        this.handoff.select_mode = true;
-        this.enforce_herdr1(400.0);
-        this.handoff.select_mode = false;
-        this.terminal.input.mark("かな", None);
-        this.enforce_herdr1(400.0);
-        // The Hosts sheet over the terminal takes the typing (review S1).
-        this.terminal.input.discard();
-        this.shell.hosts_sheet.open_list();
-        assert!(this.hosts_sheet_modal());
-        this.enforce_herdr1(400.0);
-        this.shell.hosts_sheet.close();
-        // The Shortcuts popover holds the input too (review adf0 SF2).
-        this.shell.shortcuts.open = true;
-        assert!(this.terminal.input.ready, "the popover is the only blocker");
-        this.enforce_herdr1(400.0);
-        this.shell.shortcuts.open = false;
+    let (_, cx) = cx.add_window_view(|_, _| Root(peer.view.clone()));
+    cx.update(|window, cx| {
+        peer.view.update(cx, |this, cx| {
+            measure(this, 400.0);
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
+            this.enforce_herdr1(400.0);
+            this.actions.palette.retire();
+            this.handoff.select_mode = true;
+            this.enforce_herdr1(400.0);
+            this.handoff.select_mode = false;
+            this.terminal.input.mark("かな", None);
+            this.enforce_herdr1(400.0);
+            // The Hosts sheet over the terminal takes the typing (review S1).
+            this.terminal.input.discard();
+            this.shell.hosts_sheet.open_list();
+            assert!(this.hosts_sheet_modal());
+            this.enforce_herdr1(400.0);
+            this.shell.hosts_sheet.close();
+            // The Shortcuts popover holds the input too (review adf0 SF2).
+            this.shell.shortcuts.open = true;
+            assert!(this.terminal.input.ready, "the popover is the only blocker");
+            this.enforce_herdr1(400.0);
+            this.shell.shortcuts.open = false;
+        })
     });
     assert!(zoom_requests(&peer).is_empty(), "nothing is sent meanwhile");
     // Keys typed while the surface is still resizing wait in the input queue.

@@ -155,17 +155,20 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
         received(&replies),
         ClientPaneInputEvent::TextCommit("/".into())
     );
-    assert!(!view.read_with(cx, |app, _| app.shell.shortcuts.open));
+    assert!(!view.read_with(cx, |app, _| app.actions.palette.is_open()));
     // The hardware chord, for the expected effect.
     cx.simulate_keystrokes("cmd-/");
     cx.run_until_parked();
     assert!(
-        view.read_with(cx, |app, _| app.shell.shortcuts.open),
+        view.read_with(cx, |app, _| app.actions.palette.is_open()),
         "hardware ⌘/"
     );
-    view.update(cx, |app, cx| {
-        app.shell.shortcuts.open = false;
-        cx.notify();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    view.update(cx, |app, _| {
+        if app.terminal.input.requires_gesture() {
+            app.controlled_text_retirement();
+        }
     });
     cx.run_until_parked();
 
@@ -174,7 +177,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     cx.simulate_input("/");
     cx.run_until_parked();
     assert!(
-        view.read_with(cx, |app, _| app.shell.shortcuts.open),
+        view.read_with(cx, |app, _| app.actions.palette.is_open()),
         "bar ⌘ then /"
     );
     assert_eq!(selected(&view, cx), Vec::<&str>::new());

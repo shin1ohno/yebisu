@@ -34,6 +34,12 @@ impl Smoke {
                 .find
                 .as_ref()
                 .is_some_and(|bar| bar.owns_text_editing(window))
+            || self
+                .actions
+                .palette
+                .session
+                .as_ref()
+                .is_some_and(|session| session.focus.is_focused(window))
         {
             return None;
         }
@@ -41,7 +47,7 @@ impl Smoke {
             let focused = !self.input_modal()
                 && self.terminal_focus.is_focused(window)
                 && self.terminal.navigating.is_none()
-                && !self.actions.palette
+                && !self.actions.palette.is_open()
                 && !self.shell.shortcuts.open
                 && !self.terminal.reconnect.suspended
                 && self.handoff.stamp.is_some();
@@ -109,7 +115,7 @@ impl Smoke {
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             || self.shell.shortcuts.open
         {
             return;
@@ -166,7 +172,7 @@ impl Smoke {
         if modal
             || self.find.is_some()
             || terminal.navigating.is_some()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             || self.shell.shortcuts.open
         {
             terminal.input.detach();
@@ -220,7 +226,7 @@ impl Smoke {
         }
         if self.input_modal()
             || self.terminal.navigating.is_some()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             || self.shell.shortcuts.open
         {
             self.terminal.input.detach();
@@ -332,6 +338,13 @@ impl Smoke {
             self.actions.host_keys.clear_press();
             return;
         }
+        if self.actions.palette.retiring.is_some()
+            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if !event.is_held {
             self.actions.key_status = None;
         }
@@ -387,9 +400,26 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        if self.actions.palette && event.keystroke.key == "escape" {
-            self.actions.palette = false;
+        let app_palette_key = ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
+            Keystroke::parse(shortcut).is_ok_and(|binding| {
+                binding.key == event.keystroke.key && binding.modifiers == event.keystroke.modifiers
+            })
+        });
+        if app_palette_key
+            && crate::actions::catalog_context_available(&self.terminal)
+            && !crate::actions::command_priority_masked(&self.terminal, &self.actions)
+            && !self.input_modal()
+            && self.find.is_none()
+            && window.is_window_active()
+        {
             self.actions.consumed.insert(event.keystroke.key.clone());
+            if !event.is_held {
+                if let Err(error) =
+                    self.toggle_palette_from(window, cx, crate::palette::Entry::Keyboard)
+                {
+                    self.terminal.live.status = error.to_string();
+                }
+            }
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
@@ -485,7 +515,7 @@ impl Smoke {
         self.actions.herdr_prefix
             && self.terminal.live.connected
             && !self.terminal.reconnect.suspended
-            && !self.actions.palette
+            && !self.actions.palette.is_open()
             && self.terminal.navigating.is_none()
             && crate::actions::catalog_context_available(&self.terminal)
     }
@@ -504,7 +534,13 @@ impl Smoke {
         match command {
             Command::Keybinds => {
                 if !held {
-                    self.toggle_shortcuts(window, cx);
+                    if let Err(error) = if herdr {
+                        self.toggle_palette_from_prefix(window, cx)
+                    } else {
+                        self.toggle_palette(window, cx)
+                    } {
+                        self.terminal.live.status = error.to_string();
+                    }
                 }
                 true
             }
@@ -518,7 +554,7 @@ impl Smoke {
                 if !held {
                     // A live update replaces the live status at once, so
                     // the reason stays visible until the next key (L57).
-                    let failure = self.run_shortcut(command, herdr, window).err();
+                    let failure = self.run_shortcut(command, herdr, window, cx).err();
                     self.actions.key_status = failure.map(|error| {
                         crate::actions::KeyStatus::new(
                             format!("{}: {error}", command_name(command)),
@@ -543,10 +579,11 @@ impl Smoke {
         &mut self,
         command: sheprd_commands::Command,
         herdr: bool,
-        window: &Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> crate::Result<()> {
         if !herdr {
-            return self.run_catalog_command(command, None, window.is_window_active());
+            return self.run_catalog_command(command, None, window.is_window_active(), window, cx);
         }
         if !window.is_window_active() {
             return Err(crate::Error::NativeMenu("inactive terminal focus"));

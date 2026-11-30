@@ -1,0 +1,222 @@
+use crate::palette::{controller::selections, model::Selection};
+use gpui::TestAppContext;
+
+#[gpui::test]
+fn arrows_wrap_and_scroll_selection(cx: &mut TestAppContext) {
+    let (view, cx, wire) = super::support::connected(cx, false);
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    let (first, last) = view.read_with(cx, |this, _| {
+        let rows = this.palette_catalog();
+        let choices = selections(&rows, "");
+        let Some(first) = choices.first().copied() else {
+            panic!("no palette rows")
+        };
+        let Some(last) = choices.last().copied() else {
+            panic!("no palette rows")
+        };
+        (first, last)
+    });
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    let selected = view.read_with(cx, |this, _| {
+        this.actions
+            .palette
+            .session
+            .as_ref()
+            .and_then(|session| session.selected)
+    });
+    assert_eq!(selected, Some(last), "up did not wrap");
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        let Some(rect) = state["selected_bounds"].as_array() else {
+            panic!("selection not painted: {state}")
+        };
+        let Some(panel) = state["panel_bounds"].as_array() else {
+            panic!("panel not painted: {state}")
+        };
+        let (Some(y), Some(height), Some(panel_y), Some(panel_height)) = (
+            rect[1].as_f64(),
+            rect[3].as_f64(),
+            panel[1].as_f64(),
+            panel[3].as_f64(),
+        ) else {
+            panic!("invalid bounds: {state}")
+        };
+        assert!(
+            y >= panel_y && y + height <= panel_y + panel_height,
+            "selection escaped panel: {state}"
+        );
+    });
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let selected = view.read_with(cx, |this, _| {
+        this.actions
+            .palette
+            .session
+            .as_ref()
+            .and_then(|session| session.selected)
+    });
+    assert_eq!(selected, Some(first), "down did not wrap");
+    assert!(matches!(selected, Some(Selection::Command(_))));
+    assert!(!wire.observed_contains("palette-only-query"));
+}
+
+#[gpui::test]
+fn return_runs_local_command_once_and_closes(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        let before = view.read_with(cx, |this, _| this.actions.board_hidden);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("Toggle Sidebar");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let qa = view.read(cx).palette_qa(window);
+            assert_eq!(qa["selected_id"], "toggle_sidebar", "{qa}");
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("action-palette").is_none());
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            assert_ne!(this.actions.board_hidden, before);
+            let qa = this.palette_qa(window);
+            assert_eq!(qa["activation_count"], 1, "{qa}");
+            assert_eq!(qa["last_activation"], "toggle_sidebar", "{qa}");
+        });
+        assert!(!wire.observed_contains("Toggle Sidebar"));
+    }
+}
+
+#[gpui::test]
+fn marked_keys_do_not_activate_or_leak(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let field = view.read_with(cx, |this, _| {
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("missing palette")
+            };
+            session.field.clone()
+        });
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "変換😀", None, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let state = view.read(cx).palette_qa(window);
+            assert_eq!(state["open"], true, "{state}");
+            assert_eq!(state["activation_count"], 0, "{state}");
+            assert!(state["marked_len"].as_u64().is_some_and(|len| len > 0));
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let state = view.read(cx).palette_qa(window);
+            assert_eq!(
+                state["open"], true,
+                "first Escape must cancel composition: {state}"
+            );
+            assert_eq!(state["marked_len"], 0);
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("action-palette").is_none());
+        assert!(!wire.observed_contains("変換😀"));
+    }
+}
+
+#[gpui::test]
+fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let Some(settings) = cx.debug_bounds("palette-settings") else {
+            panic!("palette Settings control not painted")
+        };
+        assert!(settings.size.height >= gpui::px(44.));
+        cx.simulate_click(settings.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert!(!this.actions.palette.is_open());
+            assert!(this.settings_modal);
+            assert_eq!(this.settings_page, crate::settings_pages::Page::Input);
+        });
+        let Some(close) = cx.debug_bounds("settings-close") else {
+            panic!("Settings close control not painted")
+        };
+        cx.simulate_click(close.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            assert!(!this.settings_modal);
+            assert!(
+                this.terminal_focus.is_focused(window),
+                "terminal focus not restored"
+            );
+        });
+        assert!(!wire.observed_contains("palette-only-query"));
+    }
+}
+
+#[gpui::test]
+fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
+    use crate::palette::tests::support::Wire;
+    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
+    use std::time::{Duration, Instant};
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("private-palette-query");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("action-palette").is_none());
+        cx.update(|window, cx| assert!(view.read(cx).terminal_focus.is_focused(window)));
+        // Host GPUI has no UIKit retirement adapter. Exercise its controlled
+        // acknowledgement boundary before sending the fresh platform input.
+        view.update(cx, |this, _| this.controlled_text_retirement());
+        cx.run_until_parked();
+        cx.simulate_input("fresh-after-escape");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut received = String::new();
+        loop {
+            cx.run_until_parked();
+            match &wire {
+                Wire::Legacy(rx) => {
+                    for message in rx.try_iter() {
+                        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+                            for event in events {
+                                if let ClientPaneInputEvent::TextCommit(text) = event {
+                                    received.push_str(&text);
+                                }
+                            }
+                        }
+                    }
+                }
+                Wire::Core(rx) => {
+                    for (_, bytes) in rx.try_iter() {
+                        received.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                }
+            }
+            if received.contains("fresh-after-escape") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fresh input did not reach peer: {received:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(received.matches("fresh-after-escape").count(), 1);
+        assert!(!received.contains("private-palette-query"));
+    }
+}

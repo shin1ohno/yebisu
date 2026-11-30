@@ -68,7 +68,7 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
             "core": menu.core,
             "rename_reason": app.tab_menu_rename(menu).1,
         })),
-        "palette": app.actions.palette.then(|| palette_rows(app)),
+        "palette": app.actions.palette.is_open().then(|| palette_rows(app)),
     })
 }
 

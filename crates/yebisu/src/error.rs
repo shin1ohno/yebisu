@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("the command palette requires a window and UI context")]
+    PaletteUiContext,
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]

@@ -1,0 +1,118 @@
+use crate::app::Smoke;
+use gpui::{TestAppContext, px, size};
+use std::time::{Duration, Instant};
+
+#[gpui::test]
+fn overlay_preserves_terminal_geometry_and_publishes_paint(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1366.), px(1024.)));
+    let Ok((client, _wire)) = crate::mock_peer::connect_recorded(1) else {
+        panic!("peer unavailable")
+    };
+    view.update(cx, |this, _| {
+        this.select_host("sandbox");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    cx.update(|window, _| window.activate_window());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        if view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            this.terminal.live.connected && this.terminal.live.surface.is_some()
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal readiness timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = cx.debug_bounds("terminal-input");
+    assert!(before.is_some(), "terminal was not painted");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("terminal-input"), before);
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        assert_eq!(state["open"], true);
+        assert_eq!(state["session"], state["painted_session"]);
+        for name in ["panel_bounds", "field_bounds", "selected_bounds"] {
+            let Some(bounds) = state[name].as_array() else {
+                panic!("missing painted {name}: {state}")
+            };
+            assert!(bounds[2].as_f64().is_some_and(|value| value > 0.));
+            assert!(bounds[3].as_f64().is_some_and(|value| value > 0.));
+        }
+        assert_eq!(state["field_focused"], true);
+    });
+    view.update(cx, |this, cx| {
+        this.shell.fit.insets = Some(gpui::WindowInsets {
+            ime: gpui::Edges {
+                bottom: px(400.),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        let Some(bounds) = state["panel_bounds"].as_array() else {
+            panic!("panel not painted with keyboard")
+        };
+        let Some(top) = bounds[1].as_f64() else {
+            panic!("panel top missing")
+        };
+        let Some(height) = bounds[3].as_f64() else {
+            panic!("panel height missing")
+        };
+        assert!(
+            top + height <= 624.,
+            "panel overlaps docked keyboard: {state}"
+        );
+    });
+}
+
+#[gpui::test]
+fn outside_and_close_button_retire_palette(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        for outside in [false, true] {
+            let (view, cx, wire) = super::support::connected(cx, core);
+            cx.simulate_keystrokes("cmd-shift-p");
+            cx.run_until_parked();
+            let Some(field) = cx.debug_bounds("palette-field") else {
+                panic!("palette field not painted")
+            };
+            cx.simulate_click(field.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("action-palette").is_some(),
+                "inside click closed palette"
+            );
+            let at = if outside {
+                gpui::point(px(2.), px(2.))
+            } else {
+                let Some(close) = cx.debug_bounds("palette-close") else {
+                    panic!("close button not painted")
+                };
+                assert!(close.size.height >= px(44.));
+                close.center()
+            };
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("action-palette").is_none(),
+                "close path left palette visible"
+            );
+            view.read_with(cx, |this, _| assert!(!this.actions.palette.is_open()));
+            assert!(!wire.observed_contains("palette-only-query"));
+        }
+    }
+}

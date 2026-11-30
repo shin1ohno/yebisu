@@ -101,11 +101,12 @@ fn a_restore_waits_while_the_palette_owns_the_keys(cx: &mut TestAppContext) {
             start_switch(this, window, cx);
             this.terminal.live.failed_request = Some("switch-1".into());
             crate::board::finish_navigation(&mut this.terminal);
-            this.actions.palette = true;
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
             this.restore_pending_terminal_keys(window, cx);
             assert!(!this.terminal_focus.is_focused(window));
             assert!(this.terminal.restore_keys, "still pending");
-            this.actions.palette = false;
+            this.actions.palette.retire();
             this.restore_pending_terminal_keys(window, cx);
             assert!(this.terminal_focus.is_focused(window));
             assert!(this.accepts_text_input(window, cx));

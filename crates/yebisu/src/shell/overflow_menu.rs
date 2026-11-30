@@ -150,6 +150,7 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
             items.extend(paste);
             items.extend([
                 reconnect,
+                entry(OverflowItem::CommandPalette, true, NOT_CONNECTED),
                 entry(OverflowItem::Detach, online, NOT_CONNECTED),
             ]);
             // Preserve selection and the existing pane controls. The view
@@ -206,8 +207,16 @@ impl Smoke {
                 .iter()
                 .any(|tab| tab.active && tab.panes.len() > 1);
         let mut rows = Vec::new();
-        for menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
+        for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
             let item = menu_entry.item;
+            if item == OverflowItem::CommandPalette {
+                menu_entry.enabled = !self.input_modal()
+                    && self
+                        .palette_catalog()
+                        .iter()
+                        .any(|row| row.info.command == Command::Palette && row.available);
+                menu_entry.reason = (!menu_entry.enabled).then_some(COMMAND_UNAVAILABLE);
+            }
             if herdr2
                 && !split
                 && matches!(
@@ -355,7 +364,9 @@ impl Smoke {
                 self.open_find(window, cx);
                 Ok(())
             }
-            OverflowItem::CommandPalette => self.run_action(Command::Palette),
+            OverflowItem::CommandPalette => {
+                self.toggle_palette_from(window, cx, crate::palette::Entry::Overflow)
+            }
             OverflowItem::Reconnect => {
                 self.reconnect_from_chrome(cx);
                 Ok(())

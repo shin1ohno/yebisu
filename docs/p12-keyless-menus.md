@@ -6,26 +6,23 @@ The pinned SDK emits UICommand without a key input, so selection enters the
 action handler. Hardware keys retain the terminal adapter and never borrow a
 menu action's identity. Command-hold is deferred by the owner decision.
 
-`actions::catalog_effective(terminal, actions, focused)` is the one availability
-every consumer reads: supported IDs, localized labels, default shortcuts and
-current availability, with the entry policy applied once (no terminal focus, or
-terminal priority over Command-held control, makes every command unavailable).
-`native_menus::catalog_rows` (the OS menu's rows and its execution gate) and the
-Settings Keyboard page (`settings_pages::keyboard::shortcut_rows`, which shows
-the terminal it returns to, so with focus) both read it, so the page and the
-menu cannot disagree: `native_menus::tests::menu_rows_match_settings_keyboard_*`
-compares them over connection, priority and Command-as-Control, and two source
-mutations (`settings-availability`, `effective-mask`) must fail it. The page
-follows the key path it displays: a Herdr prefix chord holds no ⌘ and
-`run_shortcut` never applies the priority mask to it (L57), so with the prefix
-style `actions::catalog_for_keys` masks by focus alone (`key_path_masked`),
-while the OS menu keeps `catalog_effective`. The mutations `prefix-bypass`,
-`help-row-mask` (the "Keyboard shortcuts" row's own mask), `menu-focus` and
-`keys-focus` (each focus condition alone) must fail their named tests. Local
-sidebar/palette commands work offline; remote commands additionally require
-connection, compatible version, no suspension or pending navigation, a snapshot
-target, and the method capability. RPC execution also revalidates the inbox
-snapshot and capability before sending.
+`actions::presentation::command_rows` applies the shared UI context to the
+catalog: scene and logical terminal-command focus, terminal-priority policy,
+and the width-forced sidebar restriction. The OS menu and Settings project the
+same command availability and reason; Settings projects the terminal context it
+returns to, while the real OS menu stays disabled under a Settings sheet. The
+palette field is logical terminal-command focus for its own live terminal, so a
+second native Palette selection can close it.
+
+Settings reports command availability separately from displayed-key eligibility.
+Under Herdr prefix style a prefix chord holds no ⌘ and bypasses the
+Command-as-Control priority mask; the OS menu keeps that mask. The app keys
+⌘⇧P and ⌘/ open the palette in either style, subject to the app-key policy.
+Local Sidebar/Palette remain usable offline when their UI context exists;
+remote commands require their actual host capabilities and target. RPC
+execution revalidates the inbox snapshot and capability before sending. The
+expanded three-surface and focused mutation verification is required before
+claiming this change complete; see [command-palette.md](command-palette.md).
 
 Menu selection checks the installed scope against current host, boot, link
 generation, input epoch, pane/tab/workspace, focus, palette and availability.

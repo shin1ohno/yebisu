@@ -192,6 +192,7 @@ impl Render for Smoke {
         // A draw has begun: a retired search field is no longer GPUI's input
         // handler, so it stops forwarding (find/field.rs).
         self.find_handoff.frames = self.find_handoff.frames.wrapping_add(1);
+        self.actions.palette.frames = self.actions.palette.frames.wrapping_add(1);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_tick(window, cx);
         self.front_layers.clear();
@@ -206,6 +207,7 @@ impl Render for Smoke {
         }
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
+        self.reconcile_palette(window, cx);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -213,7 +215,7 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
-            .children(self.render_shortcuts_popover(window, cx))
+            .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))

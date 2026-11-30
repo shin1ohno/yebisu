@@ -246,7 +246,7 @@ impl Smoke {
             self.shell.shortcuts.status_detail_open = None;
         }
         let show_details = self.shell.shortcuts.status_detail_open.is_some();
-        let shortcuts_selected = self.shell.shortcuts.open;
+        let shortcuts_selected = self.actions.palette.is_open();
         Some(
             div()
                 .id("shell-status-bar")
@@ -384,6 +384,10 @@ impl Smoke {
                 .when(!software_keyboard, |view| {
                     view.child(
                         chip("shell-status-shortcuts", SHORTCUTS, Some(Icon::Keyboard))
+                            .children(crate::qa_ax::mark(
+                                crate::qa_ax::ids::PALETTE_STATUS,
+                                SHORTCUTS,
+                            ))
                             .w(px(SHORTCUTS_WIDTH))
                             .h(px(SHORTCUTS_HEIGHT))
                             .justify_center()
@@ -393,11 +397,11 @@ impl Smoke {
                                 chip.bg(gpui::Rgba::from(tint::SELECTED))
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
-                                // L6 fills the popover; until then Shortcuts opens the
-                                // command palette (plan v2 5.2, L2a column).
-                                if !this.toggle_shortcuts(window, cx)
-                                    && let Err(e) = this.run_action(Command::Palette)
-                                {
+                                if let Err(e) = this.toggle_palette_from(
+                                    window,
+                                    cx,
+                                    crate::palette::Entry::Status,
+                                ) {
                                     this.terminal.live.status = e.to_string();
                                 }
                                 cx.notify();

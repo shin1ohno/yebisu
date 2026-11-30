@@ -58,22 +58,16 @@ impl LegacyBands {
 }
 
 impl Smoke {
-    /// The retired bands, except one: while the command palette is open
-    /// (the ... menu's "Command palette", review ab783fbc2a944abc B1) the
-    /// actions band slot draws the palette list (`render_actions`), so
-    /// `actions.palette` is never true without a list on screen. L6's
-    /// Shortcuts popover takes the list over.
+    /// The palette is a root overlay; it does not occupy a terminal band.
     pub(crate) fn legacy_bands(&self) -> LegacyBands {
         LegacyBands {
-            actions: self.palette_list_shown(),
+            actions: false,
             ..LegacyBands::current()
         }
     }
 
-    /// `render_terminal` draws the palette list now (Herdr 1 only: the
-    /// palette is a Herdr 1 command, `actions::catalog_context_available`).
     pub(crate) fn palette_list_shown(&self) -> bool {
-        self.actions.palette && !self.terminal.core_mode
+        self.actions.palette.is_open()
     }
 }
 

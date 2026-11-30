@@ -39,11 +39,11 @@ fn palette_runs_locally_and_shortcuts_opens_the_popover(cx: &mut TestAppContext)
             this.terminal = terminal(&[]);
             this.terminal.live.connected = false;
             assert!(this.run_action(Command::Palette).is_ok());
-            assert!(this.actions.palette);
+            assert!(this.actions.palette.is_open());
             // Shortcuts opens the popover and closes the palette.
             assert!(this.open_shortcuts(cx));
             assert!(this.shell.shortcuts.open);
-            assert!(!this.actions.palette);
+            assert!(!this.actions.palette.is_open());
             // A second tap closes it; a sheet keeps it from opening.
             assert!(this.open_shortcuts(cx));
             assert!(!this.shell.shortcuts.open);
@@ -52,7 +52,7 @@ fn palette_runs_locally_and_shortcuts_opens_the_popover(cx: &mut TestAppContext)
             this.settings_modal = true;
             assert!(this.open_shortcuts(cx));
             assert!(!this.shell.shortcuts.open);
-            assert!(!this.actions.palette);
+            assert!(!this.actions.palette.is_open());
             // So does the Hosts sheet (L7), which is modal too.
             this.settings_modal = false;
             assert!(this.open_hosts(cx));
@@ -74,7 +74,7 @@ fn popover_and_palette_exclude_each_other(cx: &mut TestAppContext) {
             // Opening the popover closes the palette...
             assert!(this.run_action(Command::Palette).is_ok());
             assert!(this.open_shortcuts(cx));
-            assert!(!this.actions.palette);
+            assert!(!this.actions.palette.is_open());
             assert!(this.shortcuts_shown());
             // ...and the palette opened from anywhere else closes the popover.
             assert!(this.run_action(Command::Palette).is_ok());

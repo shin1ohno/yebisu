@@ -513,9 +513,6 @@ impl Smoke {
                 board_in_band && !self.terminal.core_mode && !self.actions.board_hidden,
                 |view| view.child(self.render_board(cx)),
             )
-            .when(legacy.actions && !self.terminal.core_mode, |view| {
-                view.child(self.render_actions(cx))
-            })
             .when(core_band && self.terminal.core_mode, |view| {
                 view.child(self.render_core_controls(cx))
             })

@@ -450,23 +450,33 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
                 this.terminal.size = None;
                 this.refresh_terminal_input();
                 assert!(this.terminal.input.ready);
-                this.actions.palette = true;
+                assert!(this.toggle_palette(window, cx).is_ok());
                 let key = Keystroke {
                     key: "escape".into(),
                     key_char: None,
                     modifiers: Modifiers::default(),
                 };
                 for is_held in [false, true, true, true] {
-                    this.terminal_key_down(
-                        &KeyDownEvent {
-                            keystroke: key.clone(),
-                            is_held,
-                            prefer_character_input: false,
-                        },
-                        window,
-                        cx,
-                    );
-                    assert!(!this.actions.palette);
+                    let event = KeyDownEvent {
+                        keystroke: key.clone(),
+                        is_held,
+                        prefer_character_input: false,
+                    };
+                    if !is_held {
+                        let Some(field) = this
+                            .actions
+                            .palette
+                            .session
+                            .as_ref()
+                            .map(|session| session.field.clone())
+                        else {
+                            panic!("palette field missing")
+                        };
+                        field.update(cx, |field, cx| field.key(&event, window, cx));
+                    } else {
+                        this.terminal_key_down(&event, window, cx);
+                    }
+                    assert!(!this.actions.palette.is_open());
                     assert!(this.actions.consumed.contains("escape"));
                 }
                 if lose_release {

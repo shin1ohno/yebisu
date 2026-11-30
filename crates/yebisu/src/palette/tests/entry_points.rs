@@ -1,0 +1,190 @@
+use crate::{actions, app::Smoke, native_menus::NativeCommand};
+use gpui::{TestAppContext, px, size};
+use sheprd_commands::Command;
+use std::time::{Duration, Instant};
+
+fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let mut core_wire = None;
+    let mut legacy_wire = None;
+    if core {
+        let Ok((backend, wire)) = crate::core_mock::recorded(false) else {
+            panic!("core peer creation failed");
+        };
+        core_wire = Some(wire);
+        view.update(cx, |this, cx| {
+            this.select_host("private-core");
+            this.connect_core_using(cx, move |_| Ok(backend));
+        });
+    } else {
+        let Ok((client, wire)) = crate::mock_peer::connect_recorded(1) else {
+            panic!("Herdr 1 peer creation failed");
+        };
+        legacy_wire = Some(wire);
+        view.update(cx, |this, _| {
+            this.select_host("sandbox");
+            let generation = this.terminal.link.reset();
+            this.terminal.link.install(generation, Ok(client));
+            this.terminal.open = true;
+        });
+    }
+    cx.update(|window, _| window.activate_window());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        let ready = cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                this.poll_terminal(cx);
+                this.refresh_terminal_input();
+                this.terminal.live.connected
+                    && this.terminal.live.surface.is_some()
+                    && this.terminal.input.ready
+            })
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "connected terminal input readiness timed out"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.install_native_menus(window, cx);
+            let Some(name) = actions::catalog(&this.terminal)
+                .into_iter()
+                .find(|row| row.info.command == Command::Palette)
+                .map(|row| row.info.name.to_owned())
+            else {
+                panic!("palette catalog row missing")
+            };
+            this.native_command_action(&NativeCommand::named(name), window, cx);
+            assert!(
+                !this.terminal.input.ready,
+                "native menu action did not fence terminal input"
+            );
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let Some(bounds) = cx.debug_bounds("action-palette") else {
+        panic!("accepted native menu action has no visible palette");
+    };
+    assert!(
+        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+        "palette has empty bounds"
+    );
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.install_native_menus(window, cx);
+            let Some(name) = actions::catalog(&this.terminal)
+                .into_iter()
+                .find(|row| row.info.command == Command::Palette)
+                .map(|row| row.info.name.to_owned())
+            else {
+                panic!("palette catalog row missing")
+            };
+            this.native_command_action(&NativeCommand::named(name), window, cx);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("action-palette").is_none(),
+        "second native menu selection did not close the palette"
+    );
+    drop((core_wire, legacy_wire));
+}
+
+#[gpui::test]
+fn native_menu_herdr1_positive_control(cx: &mut TestAppContext) {
+    native_menu_opens(cx, false);
+}
+
+#[gpui::test]
+fn native_menu_herdr2_reveals_palette(cx: &mut TestAppContext) {
+    native_menu_opens(cx, true);
+}
+
+fn app_chord_opens(cx: &mut TestAppContext, core: bool, prefix: bool, chord: &str) {
+    let (view, cx, wire) = super::support::connected(cx, core);
+    view.update(cx, |this, _| this.actions.herdr_prefix = prefix);
+    cx.simulate_keystrokes(chord);
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("action-palette").is_some(),
+        "{chord}: missing painted overlay"
+    );
+    cx.simulate_input("palette-only-query");
+    cx.run_until_parked();
+    view.read_with(cx, |this, cx| {
+        let Some(session) = this.actions.palette.session.as_ref() else {
+            panic!("{chord}: missing session")
+        };
+        assert_eq!(session.field.read(cx).query(), Some("palette-only-query"));
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("action-palette").is_none(),
+        "{chord}: Escape left overlay visible"
+    );
+    assert!(
+        !wire.observed_contains("palette-only-query"),
+        "{chord}: query leaked to peer"
+    );
+    drop(wire);
+}
+
+#[gpui::test]
+fn app_chords_open_both_hosts_and_styles(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        for prefix in [false, true] {
+            for chord in ["cmd-shift-p", "cmd-/"] {
+                app_chord_opens(cx, core, prefix, chord);
+            }
+        }
+    }
+}
+
+fn touch_entry_opens(cx: &mut TestAppContext, core: bool, overflow: bool) {
+    let (view, cx, wire) = super::support::connected(cx, core);
+    cx.run_until_parked();
+    let selector = if overflow {
+        "shell-more"
+    } else {
+        "shell-status-shortcuts"
+    };
+    let Some(control) = cx.debug_bounds(selector) else {
+        panic!("{selector} not painted")
+    };
+    cx.simulate_click(control.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    if overflow {
+        let Some(item) = cx.debug_bounds("shell-overflow-item-Command palette") else {
+            panic!("overflow palette entry not painted")
+        };
+        cx.simulate_click(item.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    let Some(panel) = cx.debug_bounds("action-palette") else {
+        panic!("touch entry did not paint palette")
+    };
+    assert!(panel.size.width > px(0.) && panel.size.height > px(0.));
+    view.read_with(cx, |this, _| assert!(this.actions.palette.is_open()));
+    assert!(!wire.observed_contains("palette-only-query"));
+}
+
+#[gpui::test]
+fn status_and_overflow_open_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        for overflow in [false, true] {
+            touch_entry_opens(cx, core, overflow);
+        }
+    }
+}

@@ -41,7 +41,7 @@ impl Smoke {
                             if step >= 10 {
                                 return;
                             }
-                            this.actions.palette = false;
+                            this.actions.palette.retire();
                             this.terminal_focus.focus(window, cx);
                             if step < 5 {
                                 window.request_virtual_keyboard();

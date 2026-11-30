@@ -106,7 +106,17 @@ fn menu_rows_match_settings_keyboard_labels_shortcuts_and_availability() {
             let case =
                 format!("{name} priority={priority} control={control} connected={connected}");
             assert_eq!(page.available, *enabled, "availability {case}");
-            assert_eq!(page.shortcuts, row.shortcuts, "shortcuts {case}");
+            assert_eq!(
+                page.shortcuts,
+                actions::presentation::shortcut_labels(&t, &a, row),
+                "shortcuts {case}"
+            );
+            assert_eq!(page.command_id, Some(row.info.name), "id {case}");
+            let menu_context = catalog_rows(&t, &a, true);
+            let Some(menu_row) = menu_context.iter().find(|item| item.info.name == name) else {
+                panic!("menu context lacks {name}");
+            };
+            assert_eq!(page.reason, menu_row.reason, "reason {case}");
             assert_eq!(menu_label(row, &t, &a), *label, "label {case}");
             assert!(!matches!(name.as_str(), "copy" | "paste" | "new_window"));
             if row.info.command == Command::SplitRight {
@@ -127,6 +137,55 @@ fn menu_rows_match_settings_keyboard_labels_shortcuts_and_availability() {
         assert!(menus.rows.iter().all(|(_, _, enabled)| !enabled));
         assert!(catalog_rows(&t, &a, false).iter().all(|row| !row.available));
     }
+}
+
+#[test]
+fn forced_sidebar_reason_matches_settings_and_invalidates_menu_scope() {
+    let terminal = terminal();
+    let actions = actions::Actions::default();
+    let mut menus = NativeMenus::default();
+    menus.refresh_in_context(&terminal, &actions, true, false);
+    assert!(
+        menus
+            .command_gate_in_context(
+                Command::ToggleSidebar,
+                true,
+                &terminal,
+                &actions,
+                true,
+                false
+            )
+            .is_ok()
+    );
+    assert!(
+        menus
+            .command_gate_in_context(
+                Command::ToggleSidebar,
+                true,
+                &terminal,
+                &actions,
+                true,
+                true
+            )
+            .is_err()
+    );
+    let rows = catalog_rows_in_context(&terminal, &actions, true, true);
+    let Some(menu) = rows
+        .iter()
+        .find(|row| row.info.command == Command::ToggleSidebar)
+    else {
+        panic!("sidebar missing")
+    };
+    let settings =
+        crate::settings_pages::keyboard::shortcut_rows_in_context(&terminal, &actions, true);
+    let Some(page) = settings
+        .iter()
+        .find(|row| row.command_id == Some(menu.info.name))
+    else {
+        panic!("Settings sidebar missing")
+    };
+    assert!(!menu.available);
+    assert_eq!(menu.reason, page.reason);
 }
 
 #[test]
@@ -670,3 +729,6 @@ fn hint_native_menu_refreshes_after_read_and_omits_unbound_and_disconnected_keys
     assert_eq!(copy_as_one_line_row(true, true).1, COPY_ONE_LINE_LABEL);
     assert_eq!(copy_as_one_line_row(true, false).1, "Copy as One Line　⌥⌘C");
 }
+
+#[path = "native_menus_palette_tests.rs"]
+mod palette_parity;

@@ -123,7 +123,7 @@ impl Smoke {
             || !self.terminal.open
             || self.terminal.reconnect.suspended
             || self.terminal.navigating.is_some()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             // The settings sheet, not the settings store: `settings` holds the
             // SettingsHost loaded at startup and is Some for the app's lifetime.
             || self.input_modal()

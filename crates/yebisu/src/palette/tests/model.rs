@@ -1,0 +1,152 @@
+use crate::{
+    actions::{self, availability::UnavailableReason},
+    palette::model::{BrowseRow, browse, rank_matches},
+    terminal_view::TerminalView,
+};
+use sheprd_commands::Command;
+
+#[test]
+fn rank_matches_like_a() {
+    let terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    let mut rows = actions::catalog(&terminal);
+    let Some(prefix) = rows
+        .iter()
+        .position(|row| row.info.command == Command::CloseTab)
+    else {
+        panic!("Close Tab missing");
+    };
+    let Some(words) = rows
+        .iter()
+        .position(|row| row.info.command == Command::NextTab)
+    else {
+        panic!("Next Tab missing");
+    };
+    rows[prefix].label = "Tab action".into();
+    rows[prefix].available = false;
+    rows[words].label = "Next tab".into();
+    rows[words].available = true;
+    let ranked = rank_matches(&rows, "  TaB ");
+    let Some(prefix_rank) = ranked.iter().position(|index| *index == prefix) else {
+        panic!("prefix missing")
+    };
+    let Some(word_rank) = ranked.iter().position(|index| *index == words) else {
+        panic!("word missing")
+    };
+    assert!(prefix_rank < word_rank, "score precedes availability");
+    assert_eq!(rank_matches(&rows, "next ta").first(), Some(&words));
+    assert!(rank_matches(&rows, "not-a-command-at-all").is_empty());
+}
+
+#[test]
+fn browse_groups_and_missing_tabs() {
+    let terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    for count in [1usize, 3, 9] {
+        let mut rows = actions::catalog(&terminal);
+        for row in &mut rows {
+            if let Command::TabNumber(number) = row.info.command {
+                row.available = false;
+                row.unavailable_reason = if usize::from(number) > count {
+                    Some(UnavailableReason::MissingTab { number, count })
+                } else {
+                    Some(UnavailableReason::Disconnected)
+                };
+            }
+        }
+        let grouped = browse(&rows);
+        assert!(grouped.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        let mut folded = 0;
+        let all: Vec<_> = grouped
+            .iter()
+            .flat_map(|(_, row)| match row {
+                BrowseRow::Command(index) => vec![*index],
+                BrowseRow::MissingTabs {
+                    members,
+                    count: actual,
+                } => {
+                    assert_eq!(*actual, count);
+                    assert_eq!(members.len(), 9 - count);
+                    folded += 1;
+                    members.clone()
+                }
+            })
+            .collect();
+        assert_eq!(folded, usize::from(count < 9));
+        assert_eq!(
+            all.len(),
+            rows.iter()
+                .filter(|row| row.info.command != Command::Palette)
+                .count()
+        );
+        let unique: std::collections::BTreeSet<_> = all.iter().copied().collect();
+        assert_eq!(unique.len(), all.len());
+        for number in 1..=count as u8 {
+            assert!(grouped.iter().any(|(_, row)| matches!(row, BrowseRow::Command(index) if rows[*index].info.command == Command::TabNumber(number))), "present but disconnected tab {number} was folded");
+        }
+        for number in (count + 1)..=9 {
+            let label = &rows
+                .iter()
+                .find(|row| row.info.command == Command::TabNumber(number as u8))
+                .unwrap_or_else(|| panic!("tab missing"))
+                .label;
+            assert!(
+                rank_matches(&rows, label)
+                    .iter()
+                    .any(|index| rows[*index].info.command == Command::TabNumber(number as u8)),
+                "search lost tab {number}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn available_total_uses_unfiltered_catalog(cx: &mut gpui::TestAppContext) {
+    use gpui::EntityInputHandler;
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let before = cx.update(|window, cx| {
+            let smoke = view.read(cx);
+            let rows = smoke.palette_catalog();
+            let expected_total = rows
+                .iter()
+                .filter(|row| row.info.command != Command::Palette)
+                .count();
+            let expected_available = rows
+                .iter()
+                .filter(|row| row.info.command != Command::Palette && row.available)
+                .count();
+            let qa = smoke.palette_qa(window);
+            assert_eq!(qa["total"], expected_total);
+            assert_eq!(qa["available"], expected_available);
+            (expected_total, expected_available)
+        });
+        let field = view.read_with(cx, |this, _| {
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("palette did not open")
+            };
+            session.field.clone()
+        });
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_text_in_range(None, "next", window, cx)
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let qa = view.read(cx).palette_qa(window);
+            assert_eq!(qa["query"], "next");
+            assert_eq!(qa["total"], before.0);
+            assert_eq!(qa["available"], before.1);
+            assert!(qa["matching"].as_u64().is_some_and(|n| n < before.0 as u64));
+            assert_eq!(qa["session"], qa["painted_session"]);
+        });
+        assert!(!wire.observed_contains("next"));
+    }
+}

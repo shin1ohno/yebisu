@@ -106,7 +106,7 @@ impl EntityInputHandler for Smoke {
             focused,
             destination,
             navigating: self.terminal.navigating.is_some(),
-            palette: self.actions.palette,
+            palette: self.actions.palette.is_open(),
             shortcuts: self.shell.shortcuts.open,
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });

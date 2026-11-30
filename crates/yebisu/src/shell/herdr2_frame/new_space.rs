@@ -136,7 +136,7 @@ impl Smoke {
             this.terminal.input.detach();
             this.terminal.input.fence();
             this.terminal.needs_focus = false;
-            this.actions.palette = false;
+            this.actions.palette.retire();
             this.actions.consumed.clear();
             this.handoff.sync(None);
             this.handoff.cancel();

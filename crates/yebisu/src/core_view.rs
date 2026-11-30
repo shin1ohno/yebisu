@@ -205,7 +205,7 @@ impl Smoke {
         + 'static,
     ) -> crate::Result<()> {
         self.select_host_kind(&target.host, HerdrKind::Herdr2);
-        self.actions.palette = false;
+        self.actions.palette.retire();
         let column = self.shell.single_pane.mailbox();
         self.terminal.start_core(target, column, connect)?;
         cx.notify();

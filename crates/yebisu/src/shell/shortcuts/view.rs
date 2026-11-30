@@ -34,7 +34,7 @@ pub(crate) const TITLE: &str = "Keyboard shortcuts";
 pub(crate) const CHANGE_IN_SETTINGS: &str = "Change in Settings › Input";
 
 impl Smoke {
-    pub(in crate::shell::shortcuts) fn shortcuts_settings_line(&self) -> String {
+    pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
             let host = self.setup.host_name(&self.terminal.reconnect.target);
             return if host.display().is_empty() {

@@ -31,10 +31,16 @@ struct Scope {
     methods: Vec<String>,
     palette: bool,
     focused: bool,
+    sidebar_forced: bool,
     availability: Vec<bool>,
 }
 impl Scope {
-    fn current(terminal: &TerminalView, actions: &actions::Actions, focused: bool) -> Self {
+    fn current(
+        terminal: &TerminalView,
+        actions: &actions::Actions,
+        focused: bool,
+        sidebar_forced: bool,
+    ) -> Self {
         let s = snapshot(&terminal.live);
         Self {
             host: terminal.reconnect.target.clone(),
@@ -45,9 +51,10 @@ impl Scope {
             pane: s.and_then(|s| s.focused_pane_id.clone()),
             epoch: terminal.live.input_epoch,
             methods: terminal.live.methods.clone(),
-            palette: actions.palette,
+            palette: actions.palette.is_open(),
             focused,
-            availability: catalog_rows(terminal, actions, focused)
+            sidebar_forced,
+            availability: catalog_rows_in_context(terminal, actions, focused, sidebar_forced)
                 .iter()
                 .map(|row| row.available)
                 .collect(),
@@ -105,10 +112,26 @@ pub(crate) fn catalog_rows(
     actions: &actions::Actions,
     focused: bool,
 ) -> Vec<actions::Action> {
-    actions::catalog_effective(terminal, actions, focused)
-        .into_iter()
-        .filter(in_os_menu)
-        .collect()
+    catalog_rows_in_context(terminal, actions, focused, false)
+}
+
+pub(crate) fn catalog_rows_in_context(
+    terminal: &TerminalView,
+    actions: &actions::Actions,
+    focused: bool,
+    sidebar_forced: bool,
+) -> Vec<actions::Action> {
+    actions::presentation::command_rows(
+        terminal,
+        actions,
+        actions::presentation::UiContext {
+            focused,
+            sidebar_forced,
+        },
+    )
+    .into_iter()
+    .filter(in_os_menu)
+    .collect()
 }
 
 /// Menu glyphs for catalog shortcuts ("cmd-d" -> "⌘D"), joined by " / ".
@@ -116,14 +139,7 @@ pub(crate) fn catalog_rows(
 pub(crate) fn shortcut_glyphs(shortcuts: &[&str]) -> String {
     shortcuts
         .iter()
-        .map(|shortcut| {
-            shortcut
-                .replace("cmd-", "⌘")
-                .replace("ctrl-", "⌃")
-                .replace("alt-", "⌥")
-                .replace("shift-", "⇧")
-                .to_uppercase()
-        })
+        .map(|shortcut| actions::presentation::glyphs(shortcut))
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -133,14 +149,14 @@ fn menu_label(
     terminal: &TerminalView,
     actions: &actions::Actions,
 ) -> String {
-    let shortcuts = if actions.herdr_prefix {
-        actions
-            .host_shortcut_labels(terminal, row.info.command)
+    let labels = actions::presentation::shortcut_labels(terminal, actions, row);
+    let shortcuts = if actions.herdr_prefix && row.info.command != Command::Palette {
+        labels
             .into_iter()
             .next()
-            .unwrap_or_default()
+            .map_or_else(String::new, |label| label)
     } else {
-        shortcut_glyphs(row.shortcuts)
+        labels.join(" / ")
     };
     with_shortcut(&row.label, &shortcuts)
 }
@@ -211,14 +227,25 @@ pub(crate) struct NativeMenus {
     menu_scope: MenuScope,
 }
 impl NativeMenus {
+    #[cfg(test)]
     fn refresh(
         &mut self,
         terminal: &TerminalView,
         actions: &actions::Actions,
         focused: bool,
     ) -> bool {
-        let scope = Scope::current(terminal, actions, focused);
-        let rows = catalog_rows(terminal, actions, focused)
+        self.refresh_in_context(terminal, actions, focused, false)
+    }
+
+    fn refresh_in_context(
+        &mut self,
+        terminal: &TerminalView,
+        actions: &actions::Actions,
+        focused: bool,
+        sidebar_forced: bool,
+    ) -> bool {
+        let scope = Scope::current(terminal, actions, focused, sidebar_forced);
+        let rows = catalog_rows_in_context(terminal, actions, focused, sidebar_forced)
             .iter()
             .map(|row| {
                 (
@@ -280,6 +307,7 @@ impl NativeMenus {
         })
     }
 
+    #[cfg(test)]
     fn command_gate(
         &self,
         command: Command,
@@ -288,15 +316,30 @@ impl NativeMenus {
         actions: &actions::Actions,
         focused: bool,
     ) -> crate::Result<()> {
+        self.command_gate_in_context(command, from_menu, terminal, actions, focused, false)
+    }
+
+    fn command_gate_in_context(
+        &self,
+        command: Command,
+        from_menu: bool,
+        terminal: &TerminalView,
+        actions: &actions::Actions,
+        focused: bool,
+        sidebar_forced: bool,
+    ) -> crate::Result<()> {
         if !focused {
             return Err(crate::Error::NativeMenu("inactive terminal focus"));
         }
         // Approach C: only a menu selection carries displayed-scope authority.
         // A physical key is a new intent and uses the current catalog state.
-        if from_menu && self.scope.as_ref() != Some(&Scope::current(terminal, actions, focused)) {
+        if from_menu
+            && self.scope.as_ref()
+                != Some(&Scope::current(terminal, actions, focused, sidebar_forced))
+        {
             return Err(crate::Error::NativeMenu("displayed menu scope changed"));
         }
-        if !catalog_rows(terminal, actions, focused)
+        if !catalog_rows_in_context(terminal, actions, focused, sidebar_forced)
             .iter()
             .any(|row| row.info.command == command && row.available)
         {
@@ -312,15 +355,22 @@ impl Smoke {
         command: Command,
         menu: Option<&NativeCommand>,
         focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        self.native_menus.command_gate(
+        self.native_menus.command_gate_in_context(
             command,
             menu.is_some(),
             &self.terminal,
             &self.actions,
             focused,
+            self.chrome_state().sidebar_forced,
         )?;
-        self.run_action(command)
+        if command == Command::Palette {
+            self.toggle_palette_from(window, cx, crate::palette::Entry::Menu)
+        } else {
+            self.run_action(command)
+        }
     }
 
     pub(crate) fn install_native_menus(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -328,10 +378,25 @@ impl Smoke {
         if self.p12_qa.freeze {
             return;
         }
-        let focused = self.terminal_focus.is_focused(window) && window.is_window_active();
-        let terminal_menu = self
-            .native_menus
-            .refresh(&self.terminal, &self.actions, focused);
+        let focused = (self.terminal_focus.is_focused(window)
+            || self
+                .actions
+                .palette
+                .session
+                .as_ref()
+                .is_some_and(|session| session.focus.is_focused(window)))
+            && window.is_window_active()
+            && !self.input_modal()
+            && self.find.is_none()
+            && !self.search_open()
+            && !self.rename_open();
+        let sidebar_forced = self.chrome_state().sidebar_forced;
+        let terminal_menu = self.native_menus.refresh_in_context(
+            &self.terminal,
+            &self.actions,
+            focused,
+            sidebar_forced,
+        );
         let (scope, state) = (self.current_menu_scope(), self.menu_chrome_state());
         let space_name = self.menu_space_name().unwrap_or_default();
         let host_menus = self
@@ -434,7 +499,12 @@ impl Smoke {
         if !self.native_copy_as_one_line_available(focused)
             || !self.native_menus.copy_as_one_line
             || self.native_menus.scope.as_ref()
-                != Some(&Scope::current(&self.terminal, &self.actions, focused))
+                != Some(&Scope::current(
+                    &self.terminal,
+                    &self.actions,
+                    focused,
+                    self.chrome_state().sidebar_forced,
+                ))
         {
             return Err(crate::Error::NativeMenu("Copy as One Line unavailable"));
         }
@@ -463,7 +533,18 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let focused = self.terminal_focus.is_focused(window) && window.is_window_active();
+        let focused = (self.terminal_focus.is_focused(window)
+            || self
+                .actions
+                .palette
+                .session
+                .as_ref()
+                .is_some_and(|session| session.focus.is_focused(window)))
+            && window.is_window_active()
+            && !self.input_modal()
+            && self.find.is_none()
+            && !self.search_open()
+            && !self.rename_open();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = self.p12_menu_begin(&action.name, "native_action", window);
         let result = if action.name == COPY_ONE_LINE {
@@ -485,7 +566,9 @@ impl Smoke {
                 .find(|row| row.info.name == action.name)
                 .map(|row| row.info.command)
                 .ok_or(crate::Error::NativeMenu("unsupported command"))
-                .and_then(|command| self.run_catalog_command(command, Some(action), focused))
+                .and_then(|command| {
+                    self.run_catalog_command(command, Some(action), focused, window, cx)
+                })
         };
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_menu_end(Some(receipt), result.is_ok(), "command_gate");

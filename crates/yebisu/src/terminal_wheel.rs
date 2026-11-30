@@ -55,7 +55,7 @@ impl Smoke {
             || self.terminal.input.composition.marked.is_some()
             || self.input_modal()
             || self.terminal.navigating.is_some()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             || self.shell.shortcuts.open
         {
             return;

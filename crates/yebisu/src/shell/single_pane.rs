@@ -480,7 +480,7 @@ impl Smoke {
             // Settings or the Hosts sheet over the terminal (L2c patch 03, A6).
             || self.input_modal()
             || self.find.is_some()
-            || self.actions.palette
+            || self.actions.palette.is_open()
             // The Shortcuts popover holds the input too (review adf0 SF2).
             || self.shell.shortcuts.open
             || !self.terminal.input.composition.text.is_empty()

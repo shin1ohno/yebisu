@@ -114,7 +114,7 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
             );
             this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
             assert!(
-                !this.actions.palette,
+                !this.actions.palette.is_open(),
                 "core shortcut opened an invisible palette"
             );
             this.replace_text_in_range(None, "TEXT", window, cx);
