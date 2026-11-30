@@ -180,3 +180,33 @@ fn candidate_bounds_and_hit_testing_use_the_painted_line(cx: &mut TestAppContext
         });
     });
 }
+
+#[gpui::test]
+fn candidate_bounds_follow_the_scrolled_caret(cx: &mut TestAppContext) {
+    use gpui::{Bounds, point, px, size};
+    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
+    cx.simulate_resize(size(px(120.), px(60.)));
+    let path = format!("/tmp/{}", "x".repeat(100));
+    let length = path.encode_utf16().count();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus.focus(window, cx);
+            field.replace_text_in_range(None, &path, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            let Some(caret) = field.bounds_for_range(length..length, Bounds::default(), window, cx)
+            else {
+                panic!("scrolled caret bounds missing");
+            };
+            assert!(caret.left() >= px(0.));
+            assert!(caret.right() <= px(120.));
+            assert_eq!(
+                field.character_index_for_point(point(caret.left(), caret.top()), window, cx),
+                Some(length)
+            );
+        });
+    });
+}
