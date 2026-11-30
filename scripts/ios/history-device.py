@@ -44,6 +44,11 @@ def main(argv=None):
     device_case.add_argument("--run-dir", type=Path, required=True)
     device_case.add_argument("--device", required=True)
     device_case.add_argument("--manifest-json", required=True)
+    device_inspection = commands.add_parser("device-inspection")
+    device_inspection.add_argument("--run-dir", type=Path, required=True)
+    device_inspection.add_argument("--device", required=True)
+    for name in ("trace", "process", "crashes"):
+        device_inspection.add_argument(f"--{name}", type=Path, required=True)
     matrix_case = commands.add_parser("matrix-case")
     matrix_case.add_argument("--run-dir", type=Path, required=True)
     matrix_case.add_argument("--index", type=int, required=True)
@@ -54,6 +59,13 @@ def main(argv=None):
             command.add_argument("--index", type=int, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "device-inspection":
+            spec = importlib.util.spec_from_file_location("history_device_postgate", Path(__file__).with_name("history_device_postgate.py"))
+            module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+            outcome = module.inspect_device_evidence(args.run_dir, args.device, {name:getattr(args, name) for name in ("trace", "process", "crashes")},
+                module.physical_device_inspection, qa=qa_module(), write_status=atomic_json)
+            print(json.dumps(outcome, sort_keys=True))
+            return 0 if outcome["complete"] else 1
         if args.command == "device-snapshot":
             print(json.dumps(device_history_snapshot(args.run_dir, args.index), sort_keys=True))
             return 0

@@ -3,6 +3,245 @@
 from pathlib import Path
 
 
+REMOTE_TERMINATE = r'''
+import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location("history_device_capture",sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+with open(sys.argv[2]+"/launch-status.json",encoding="utf-8") as stream: launch=json.load(stream)
+if launch.get("pid")!=int(sys.argv[4]) or launch.get("complete") is not True: raise ValueError("owned launch PID changed")
+validator=getattr(module,"validate_calibrated_process_exit",None)
+print(json.dumps(module.terminate_after_inspection(sys.argv[2],sys.argv[3],exit_validator=validator),sort_keys=True))
+'''
+
+
+def terminate_remote_owned(run_dir, allocation, remote_run, run_id, device, pid, *, capture):
+    """Ask the device host to end its own inspected PID and pull the exit proof."""
+    import json
+    import re
+    run, remote = Path(run_dir).resolve(strict=True), Path(remote_run)
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or not remote.is_absolute() or ".." in remote.parts or tuple(remote.parts[-3:]) != ("target", "history-runs", run_id)
+            or not isinstance(device, str) or not device or type(pid) is not int or pid <= 0):
+        raise ValueError("owned termination target is invalid")
+    destination = run / "device-inspections" / run_id
+    if not destination.is_dir() or destination.is_symlink(): raise ValueError("device inspection directory is missing")
+    module = remote.parents[2] / "scripts/ios/history_device_capture.py"
+    command = ["python3", "-I", "-B", "-c", REMOTE_TERMINATE, str(module), str(remote), device, str(pid)]
+    output = capture.run_literal(allocation["device_exec_prefix"], command, destination / "terminate-command.json", timeout=180)
+    returned = json.loads(output)
+    for name in ("planned-end.json", "processes-after-planned-end.json"):
+        capture.pull_text(run, remote / name, destination / name, allocation["device_machine"], allocation["device_exec_prefix"])
+    retained = json.loads((destination / "planned-end.json").read_text(encoding="utf-8"))
+    if returned != retained or retained.get("pid") != pid or retained.get("device") != device:
+        raise ValueError("owned termination output differs from retained proof")
+    return retained
+
+
+def physical_device_inspection(_run, _device, _pid, _artifacts):
+    raise ValueError("device inspection parsers require real hardware calibration")
+
+
+def inspect_device_evidence(run_dir, device, artifacts, inspect, *, qa, write_status, source="physical"):
+    """On the device host, inspect and bind only its own trace/process/crash files."""
+    import hashlib
+    import os
+    import stat
+    run = qa._qa_root(run_dir)
+    if source not in ("physical", "synthetic") or not isinstance(device, str) or not device:
+        raise ValueError("device inspection identity is invalid")
+    status = run / ("device-inspection-status.json" if source == "physical" else "device-inspection-synthetic-status.json")
+    receipt = run / ("case-inspection.json" if (run / "case-status.json").is_file() else "primary-inspection.json")
+    if source == "synthetic": receipt = run / "device-inspection-synthetic.json"
+    if any(path.exists() or path.is_symlink() for path in (status, receipt)): raise ValueError("device inspection already attempted")
+    qa._qa_write_once(status, {"run_id":run.name, "complete":False, "error":"device inspection interrupted"})
+    outcome = {"run_id":run.name, "complete":False, "error":None, "source":source}
+    try:
+        if source == "physical" and not qa.PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED:
+            raise ValueError("device inspection parsers are uncalibrated")
+        launch_raw, launch_id = qa._qa_read_owned(run / "launch-status.json")
+        identity_raw, identity_id = qa._qa_read_owned(run / "process-identity.json")
+        launch, identity = qa._qa_json(launch_raw), qa._qa_json(identity_raw)
+        if (not isinstance(launch, dict) or launch.get("complete") is not True or type(launch.get("pid")) is not int
+                or launch["pid"] <= 0 or not isinstance(identity, dict) or identity.get("pid") != launch["pid"]
+                or identity.get("device") != device or identity.get("calibrated") is not True
+                or identity.get("bundle_id") != "com.shin1ohno.yebisu" or identity.get("executable") != "yebisu"):
+            raise ValueError("device process identity is incomplete")
+        if not isinstance(artifacts, dict) or set(artifacts) != {"trace", "process", "crashes"}:
+            raise ValueError("device inspection artifact set is invalid")
+        def digest_files():
+            hashes = {}
+            for label, name in artifacts.items():
+                path = Path(name)
+                if path.is_symlink() or not path.resolve(strict=True).is_relative_to(run): raise ValueError("device artifact is outside the owned run")
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(fd, "rb") as stream:
+                    before = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_mode & 0o077:
+                        raise ValueError("device artifact is not owner-only")
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda:stream.read(1024 * 1024), b""): digest.update(chunk)
+                    after = os.fstat(stream.fileno())
+                current = path.lstat()
+                ident = lambda item:(item.st_dev, item.st_ino, item.st_mtime_ns, item.st_size)
+                if ident(before) != ident(after) or ident(before) != ident(current): raise ValueError("device artifact changed during inspection")
+                hashes[label] = digest.hexdigest()
+            return hashes
+        hashes = digest_files()
+        result = inspect(run, device, launch["pid"], dict(artifacts))
+        if (not isinstance(result, dict) or result.get("run_id") != run.name or result.get("pid") != launch["pid"]
+                or result.get("device") != device or type(result.get("end_sequence")) is not int or result["end_sequence"] <= 0
+                or result.get("calibrated") is not True or any(result.get(key) is not True for key in ("trace_complete", "process_complete", "crash_complete"))
+                or digest_files() != hashes or qa._qa_read_owned(run / "launch-status.json") != (launch_raw, launch_id)
+                or qa._qa_read_owned(run / "process-identity.json") != (identity_raw, identity_id)):
+            raise ValueError("device inspection evidence is incomplete or changed")
+        document = {key:result[key] for key in ("run_id", "pid", "device", "end_sequence", "trace_complete", "process_complete", "crash_complete")}
+        document.update(source=source, artifacts=hashes)
+        qa._qa_write_once(receipt, document)
+        outcome.update(complete=True, receipt=str(receipt))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        outcome["error"] = str(error)
+    write_status(status, outcome)
+    return outcome
+
+
+def verify_pulled_inspection(run_dir, receipt_path, expected, artifacts, *, qa):
+    """Verify the independently produced device receipt and its pulled artifact bytes."""
+    import hashlib
+    import os
+    import stat
+    run = qa._qa_root(run_dir)
+    path = Path(receipt_path)
+    if path.is_symlink() or not path.resolve(strict=True).is_relative_to(run): raise ValueError("device inspection is outside the owned run")
+    raw, identity = qa._qa_read_owned(path)
+    receipt = qa._qa_json(raw)
+    if (not isinstance(expected, dict) or not isinstance(receipt, dict) or receipt.get("source") != "physical"
+            or any(receipt.get(key) != expected.get(key) for key in ("run_id", "pid", "device", "end_sequence"))
+            or not isinstance(expected.get("run_id"), str) or not expected["run_id"]
+            or type(expected.get("pid")) is not int or expected["pid"] <= 0
+            or not isinstance(expected.get("device"), str) or not expected["device"]
+            or type(expected.get("end_sequence")) is not int or expected["end_sequence"] <= 0
+            or any(receipt.get(key) is not True for key in ("trace_complete", "process_complete", "crash_complete"))):
+        raise ValueError("device inspection identity or completeness is invalid")
+    if not isinstance(artifacts, dict) or set(artifacts) != {"trace", "process", "crashes"} or not isinstance(receipt.get("artifacts"), dict) or set(receipt["artifacts"]) != set(artifacts):
+        raise ValueError("device inspection artifact set is invalid")
+    fingerprints = []
+    for label, filename in artifacts.items():
+        artifact = Path(filename)
+        if artifact.is_symlink() or not artifact.resolve(strict=True).is_relative_to(run): raise ValueError("device artifact is outside the owned run")
+        fd = os.open(artifact, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_mode & 0o077:
+                raise ValueError("device artifact is not an owner-only regular file")
+            digest = hashlib.sha256()
+            for chunk in iter(lambda:stream.read(1024 * 1024), b""): digest.update(chunk)
+            after = os.fstat(stream.fileno())
+        current = artifact.lstat()
+        if ((before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size)
+                or (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_size)
+                or digest.hexdigest() != receipt["artifacts"][label]):
+            raise ValueError("device inspection artifact digest differs")
+        fingerprints.append((artifact, (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size)))
+    if qa._qa_read_owned(path) != (raw, identity): raise ValueError("device inspection changed during validation")
+    return path, raw, identity, fingerprints
+
+
+def authorize_termination(run_dir, receipt_path, expected, artifacts, terminate, *, qa, write_status):
+    """Require both the local gate and pulled device evidence before one termination."""
+    import re
+    run = qa._qa_root(run_dir)
+    if not isinstance(expected, dict) or not isinstance(expected.get("run_id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", expected["run_id"]):
+        raise ValueError("termination run identity is invalid")
+    status = run / f"termination-authorization-{expected['run_id']}.json"
+    if status.exists() or status.is_symlink(): raise ValueError("termination was already attempted")
+    qa._qa_write_once(status, {"run_id":expected.get("run_id"), "complete":False, "error":"termination interrupted"})
+    outcome = {"run_id":expected.get("run_id"), "complete":False, "error":None}
+    try:
+        gate_raw, gate_identity = qa._qa_read_owned(run / "gate-pass.json")
+        gate = qa._qa_json(gate_raw)
+        qa._physical_gate(gate, run.name)
+        if expected["run_id"] == run.name and (expected.get("pid") != gate["pid"] or expected.get("end_sequence") != gate["last_sequence"]):
+            raise ValueError("primary termination differs from the coordinator gate")
+        path, raw, identity, fingerprints = verify_pulled_inspection(run, receipt_path, expected, artifacts, qa=qa)
+        if qa._qa_read_owned(path) != (raw, identity) or qa._qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_identity):
+            raise ValueError("inspection or coordinator gate changed before termination")
+        for artifact, fingerprint in fingerprints:
+            current = artifact.lstat()
+            if (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_size) != fingerprint:
+                raise ValueError("device artifact changed before termination")
+        ended = terminate(expected["run_id"], expected["device"], expected["pid"])
+        if (not isinstance(ended, dict) or ended.get("pid") != expected["pid"] or ended.get("device") != expected["device"]
+                or ended.get("reason") != "post-inspection case transition" or ended.get("complete") is not True or ended.get("exit_observed") is not True):
+            raise ValueError("owned process exit is not verified")
+        outcome.update(complete=True, receipt=ended)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        outcome["error"] = str(error)
+    write_status(status, outcome)
+    return outcome
+
+
+def collect_device_inspection(run_dir, allocation, expected, remote_run, remote_artifacts, *, qa, capture, write_status):
+    """Pull and verify device-local inspection before the coordinator builds its gate."""
+    import json
+    import re
+    run = qa._qa_root(run_dir)
+    run_id = expected.get("run_id") if isinstance(expected, dict) else None
+    remote = Path(remote_run)
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or not remote.is_absolute() or ".." in remote.parts or remote.name != run_id
+            or tuple(remote.parts[-3:]) != ("target", "history-runs", run_id)
+            or not isinstance(remote_artifacts, dict) or set(remote_artifacts) != {"trace", "process", "crashes"}):
+        raise ValueError("device inspection allocation is invalid")
+    for path in remote_artifacts.values():
+        item = Path(path)
+        if not item.is_absolute() or ".." in item.parts or not item.is_relative_to(remote):
+            raise ValueError("device inspection artifact escapes its run")
+    parent = run / "device-inspections"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    if parent.is_symlink() or parent.stat().st_uid != __import__("os").getuid() or parent.stat().st_mode & 0o077:
+        raise ValueError("device inspection directory is not owner-only")
+    destination = parent / run_id
+    destination.mkdir(mode=0o700)
+    outcome = {"run_id":run_id, "complete":False, "error":None}
+    try:
+        checkout = remote.parents[2]
+        command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"), "device-inspection",
+                   "--run-dir", str(remote), "--device", expected["device"]]
+        for label in ("trace", "process", "crashes"): command.extend([f"--{label}", str(remote_artifacts[label])])
+        output = capture.run_literal(allocation["device_exec_prefix"], command, destination / "command.json", timeout=600)
+        result = json.loads(output)
+        def pull(source, target):
+            capture.pull_text(run, source, target, allocation["device_machine"], allocation["device_exec_prefix"])
+        pull(remote / "device-inspection-status.json", destination / "status.json")
+        retained = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+        if result != retained or result.get("run_id") != run_id or result.get("source") != "physical" or result.get("complete") is not True:
+            raise ValueError("device inspection command and receipt differ or are incomplete")
+        receipt_name = "primary-inspection.json" if run_id == run.name else "case-inspection.json"
+        pull(remote / receipt_name, destination / "inspection.json")
+        local = {}
+        for label, source in remote_artifacts.items():
+            local[label] = destination / f"{label}.txt"
+            pull(Path(source), local[label])
+        verify_pulled_inspection(run, destination / "inspection.json", expected, local, qa=qa)
+        outcome.update(complete=True, inspection=str(destination / "inspection.json"),
+                       artifacts={label:str(path) for label,path in local.items()})
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    write_status(destination / "coordinator-status.json", outcome)
+    return outcome
+
+
+def inspect_and_terminate(run_dir, allocation, expected, remote_run, remote_artifacts, terminate=None, *, qa, capture, write_status):
+    """Pull device evidence first; require the coordinator gate before termination."""
+    result = collect_device_inspection(run_dir, allocation, expected, remote_run, remote_artifacts,
+                                       qa=qa, capture=capture, write_status=write_status)
+    if result.get("complete") is not True: return result
+    run, remote = Path(run_dir).resolve(strict=True), Path(remote_run)
+    if terminate is None:
+        terminate = lambda case_id, device, pid:terminate_remote_owned(run, allocation, remote, case_id, device, pid, capture=capture)
+    return authorize_termination(run, result["inspection"], expected, result["artifacts"], terminate, qa=qa, write_status=write_status)
+
+
 class PrimarySampler:
     """Capture app, process and owned host-fixture evidence for each QA step."""
 

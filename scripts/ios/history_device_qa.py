@@ -357,6 +357,21 @@ def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection,
         raise ValueError("signed build revisions are missing")
     if inspection.get("run_id") != run.name or type(inspection.get("pid")) is not int or inspection["pid"] <= 0:
         raise ValueError("primary inspection identity differs from the owned run")
+    if transcript["source"] == "physical":
+        import importlib.util
+        from types import SimpleNamespace
+        status_path = run / "device-inspections" / run.name / "coordinator-status.json"
+        pulled = _qa_json(_qa_read_owned(status_path)[0])
+        if not isinstance(pulled, dict) or pulled.get("run_id") != run.name or pulled.get("complete") is not True:
+            raise ValueError("pulled device inspection is incomplete")
+        spec = importlib.util.spec_from_file_location("history_device_postgate", Path(__file__).with_name("history_device_postgate.py"))
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        expected = {key:inspection.get(key) for key in ("run_id", "pid", "device", "end_sequence")}
+        access = SimpleNamespace(_qa_root=_qa_root, _qa_read_owned=_qa_read_owned, _qa_json=_qa_json)
+        module.verify_pulled_inspection(run, pulled.get("inspection"), expected, pulled.get("artifacts"), qa=access)
+        device_receipt = _qa_json(_qa_read_owned(Path(pulled["inspection"]))[0])
+        if any(inspection.get(key) != device_receipt.get(key) for key in ("trace_complete", "process_complete", "crash_complete")):
+            raise ValueError("coordinator inspection differs from device evidence")
     inspection_path = run / "primary-inspection.json"
     if inspection_path.exists() or inspection_path.is_symlink():
         raise ValueError("primary inspection receipt already exists")

@@ -11,6 +11,132 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_remote_termination_checks_expected_pid_before_calling_capture(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); (run / "launch-status.json").write_text(json.dumps({"pid":42,"complete":True}))
+            marker = run / "called"; module = run / "capture.py"
+            module.write_text("from pathlib import Path\ndef validate_calibrated_process_exit(*args): return {}\n"
+                              "def terminate_after_inspection(run, device, exit_validator=None):\n"
+                              " Path(run, 'called').write_text(device)\n return {'complete': True}\n")
+            command = [sys.executable,"-I","-B","-c",postgate.REMOTE_TERMINATE,str(module),str(run),"device"]
+            denied = subprocess.run([*command,"43"], capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(denied.returncode, 0); self.assertFalse(marker.exists())
+            accepted = subprocess.run([*command,"42"], capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr); self.assertEqual(marker.read_text(), "device")
+
+    def test_inspection_adapter_runs_on_device_and_pulls_before_termination(self):
+        import hashlib
+        from unittest import mock
+        for case in ("injected", "missing", "default", "nogate"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root); expected = {"run_id":run.name,"pid":42,"device":"device","end_sequence":99}
+                gate = {"run_id":run.name,"source":"physical","accepted":True,"validator_exit":0,"crash_complete":True,
+                        "pid":42,"launch_id":"launch","last_sequence":99}
+                if case != "nogate": qa._qa_write_once(run / "gate-pass.json", gate)
+                remote = Path("/checkout/target/history-runs") / run.name
+                paths = {key:remote / f"{key}.txt" for key in ("trace","process","crashes")}
+                blobs = {key:key.encode() for key in paths}
+                receipt = {**expected,"source":"physical","trace_complete":True,"process_complete":True,"crash_complete":True,
+                           "artifacts":{key:hashlib.sha256(value).hexdigest() for key,value in blobs.items()}}
+                status = {"run_id":run.name,"source":"physical","complete":True,"error":None,"receipt":str(remote / "primary-inspection.json")}
+                ended = {"pid":42,"device":"device","reason":"post-inspection case transition","complete":True,"exit_observed":True}
+                calls = []
+                class FakeCapture:
+                    CaptureError = ValueError
+                    def run_literal(self, prefix, argv, destination, **kwargs):
+                        calls.append(("run", prefix, argv)); return json.dumps(status if "device-inspection" in argv else ended)
+                    def pull_text(self, _run, source, target, machine, prefix):
+                        calls.append(("pull", str(source)))
+                        if case == "missing" and Path(source).name == "process.txt": raise ValueError("missing process artifact")
+                        if Path(source).name == "device-inspection-status.json": data = json.dumps(status).encode()
+                        elif Path(source).name == "primary-inspection.json": data = json.dumps(receipt).encode()
+                        elif Path(source).name == "planned-end.json": data = json.dumps(ended).encode()
+                        elif Path(source).name == "processes-after-planned-end.json": data = b"{}"
+                        else: data = blobs[Path(source).stem]
+                        target.write_bytes(data); target.chmod(0o600)
+                terminate = mock.Mock(return_value=ended)
+                allocation = {"device_machine":"mini","device_exec_prefix":["hc","exec","--on","mini","--"]}
+                with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+                    outcome = postgate.inspect_and_terminate(run, allocation, expected, remote, paths, None if case == "default" else terminate,
+                        qa=qa, capture=FakeCapture(), write_status=runtime.atomic_json)
+                self.assertEqual(outcome["complete"], case in ("injected", "default"))
+                self.assertEqual(terminate.call_count, 1 if case == "injected" else 0)
+                self.assertEqual(calls[0][0], "run"); self.assertIn("device-inspection", calls[0][2])
+                if case == "nogate": self.assertTrue((run / "device-inspections" / run.name / "inspection.json").is_file())
+                if case == "default":
+                    remote_commands = [call for call in calls if call[0] == "run"]
+                    self.assertEqual(len(remote_commands), 2)
+                    self.assertEqual(remote_commands[1][2][-1], "42")
+                else:
+                    self.assertTrue(all(call[0] == "pull" for call in calls[1:]))
+
+    def test_device_inspection_cli_fails_before_uncalibrated_capture(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("history-device.py")),
+                       "device-inspection", "--run-dir", str(run), "--device", "device"]
+            for name in ("trace", "process", "crashes"): command.extend([f"--{name}", str(run / name)])
+            result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("uncalibrated", json.loads(result.stdout)["error"])
+            self.assertFalse((run / "primary-inspection.json").exists())
+
+    def test_device_inspection_is_local_bound_and_synthetic_is_not_physical(self):
+        from unittest import mock
+        for case in ("physical-uncalibrated", "synthetic", "changed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root); qa._qa_write_once(run / "launch-status.json", {"pid":42,"complete":True})
+                qa._qa_write_once(run / "process-identity.json", {"pid":42,"device":"device","calibrated":True,
+                    "bundle_id":"com.shin1ohno.yebisu", "executable":"yebisu"})
+                artifacts = {}
+                for name in ("trace", "process", "crashes"):
+                    path = run / f"{name}.txt"; path.write_bytes(name.encode()); path.chmod(0o600); artifacts[name] = path
+                result = {"run_id":run.name,"pid":42,"device":"device","end_sequence":99,"calibrated":True,
+                          "trace_complete":True,"process_complete":True,"crash_complete":True}
+                def inspect(_run, _device, _pid, _artifacts):
+                    if case == "changed": artifacts["trace"].write_text("changed")
+                    return result
+                probe = mock.Mock(side_effect=inspect)
+                outcome = postgate.inspect_device_evidence(run, "device", artifacts, probe, qa=qa, write_status=runtime.atomic_json,
+                    source="physical" if case == "physical-uncalibrated" else "synthetic")
+                self.assertEqual(outcome["complete"], case == "synthetic")
+                self.assertFalse((run / "primary-inspection.json").exists())
+                if case == "physical-uncalibrated": probe.assert_not_called()
+                if case == "synthetic":
+                    receipt = json.loads((run / "device-inspection-synthetic.json").read_text())
+                    self.assertEqual(receipt["source"], "synthetic")
+                    self.assertEqual(set(receipt["artifacts"]), {"trace","process","crashes"})
+
+    def test_termination_requires_both_gate_and_matching_device_artifacts(self):
+        import hashlib
+        from unittest import mock
+        for case in ("missing", "run", "digest", "gate", "both"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root); expected = {"run_id":run.name,"pid":42,"device":"device","end_sequence":99}
+                gate = {"run_id":run.name,"source":"physical","accepted":case != "gate","validator_exit":0,"crash_complete":True,
+                        "pid":42,"launch_id":"launch","last_sequence":99}
+                qa._qa_write_once(run / "gate-pass.json", gate)
+                artifacts, hashes = {}, {}
+                for name in ("trace", "process", "crashes"):
+                    path = run / f"{name}.txt"; path.write_bytes(name.encode()); path.chmod(0o600)
+                    artifacts[name] = path; hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+                receipt = {**expected,"source":"physical","trace_complete":True,"process_complete":True,"crash_complete":True,"artifacts":hashes}
+                if case == "run": receipt["run_id"] = "other"
+                if case == "digest": receipt["artifacts"]["trace"] = "0" * 64
+                path = run / "device-inspection.json"
+                if case != "missing": qa._qa_write_once(path, receipt)
+                terminated = {"pid":42,"device":"device","reason":"post-inspection case transition","complete":True,"exit_observed":True}
+                terminate = mock.Mock(return_value=terminated)
+                with mock.patch.object(qa, "PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED", True):
+                    result = postgate.authorize_termination(run, path, expected, artifacts, terminate, qa=qa, write_status=runtime.atomic_json)
+                self.assertEqual(result["complete"], case == "both")
+                self.assertEqual(terminate.call_count, 1 if case == "both" else 0)
+                if case == "both": terminate.assert_called_once_with(run.name, "device", 42)
+
     def test_primary_adapter_builds_planner_input_from_owned_receipts(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as root:

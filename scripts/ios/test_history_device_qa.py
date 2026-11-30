@@ -280,6 +280,50 @@ class RetainedQaAdapterTests(unittest.TestCase):
 
 
 class PrimaryFinalizationTests(unittest.TestCase):
+    def test_physical_gate_uses_pulled_inspection_and_checks_artifact_digests(self):
+        import hashlib
+        from unittest import mock
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "synthetic-run"; run.mkdir(mode=0o700); snapshot = run / "history.jsonl"; snapshot.write_text("")
+                transcript = {**synthetic_transcript(), "source":"physical"}
+                inspection = {"source":"physical", "run_id":run.name, "pid":42, "device":"device", "end_sequence":10,
+                              "trace_complete":True, "process_complete":True, "crash_complete":True}
+                dest = run / "device-inspections" / run.name; dest.mkdir(parents=True, mode=0o700)
+                (run / "device-inspections").chmod(0o700)
+                artifacts, hashes = {}, {}
+                for name in ("trace", "process", "crashes"):
+                    path = dest / name; path.write_bytes(name.encode()); path.chmod(0o600)
+                    artifacts[name] = str(path); hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+                if corrupt: hashes["trace"] = "0" * 64
+                receipt = {**inspection, "artifacts":hashes}; qa._qa_write_once(dest / "inspection.json", receipt)
+                qa._qa_write_once(dest / "coordinator-status.json", {"run_id":run.name,"complete":True,
+                    "inspection":str(dest / "inspection.json"),"artifacts":artifacts})
+                fake_bundle = mock.Mock(); fake_bundle.produce_candidate.return_value = {"candidate":"fake", "validator_exit":0}
+                with mock.patch.object(qa, "record_primary_gate", return_value={"accepted":False}), \
+                     mock.patch.object(qa, "emit_retained_device_qa", return_value=run / "synthetic-report"):
+                    if corrupt:
+                        with self.assertRaisesRegex(ValueError, "digest"):
+                            qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection, fake_bundle, capture, capture.atomic_json)
+                        fake_bundle.produce_candidate.assert_not_called()
+                    else:
+                        result = qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection, fake_bundle, capture, capture.atomic_json)
+                        self.assertFalse(result["gate"]["accepted"])
+                        fake_bundle.produce_candidate.assert_called_once()
+
+    def test_physical_gate_refuses_missing_device_inspection_before_producer(self):
+        from unittest import mock
+        transcript = {**synthetic_transcript(), "source":"physical"}
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir(); snapshot = run / "history.jsonl"; snapshot.write_text("")
+            inspection = {"source":"physical", "run_id":run.name, "pid":42, "device":"device", "end_sequence":10}
+            fake_bundle = mock.Mock()
+            with self.assertRaises(OSError):
+                qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection,
+                                             fake_bundle, capture, capture.atomic_json)
+            fake_bundle.produce_candidate.assert_not_called()
+            self.assertFalse((run / "primary-inspection.json").exists())
+
     def test_accepted_gate_leaves_report_destination_for_completed_qa(self):
         from unittest import mock
         transcript = synthetic_transcript()
