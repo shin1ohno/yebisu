@@ -31,7 +31,7 @@ def observed_gate_progress(records):
             index, terminal = row.get("return_index"), row.get("terminal_id")
             expected = completed + 1
             rows = 50_000 if expected == 0 else 10_000
-            if (type(index) is not int or index != expected or expected > 20 or terminal not in target
+            if (type(index) is not int or index != expected or expected > 20 or not isinstance(terminal, str) or terminal not in target
                     or terminal in current or row.get("history_rows") != rows or row.get("columns") != 200
                     or type(row.get("live_rows")) is not int or row["live_rows"] <= 0
                     or row.get("contiguous") is not True or type(row.get("duplicates")) is not int or row["duplicates"] != 0):

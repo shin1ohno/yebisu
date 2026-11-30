@@ -255,6 +255,10 @@ class SyntheticProducerTests(unittest.TestCase):
         damaged.pop(target)
         with self.assertRaisesRegex(bundle.EvidenceError, "missing one or more pane"):
             bundle.observed_gate_progress(damaged)
+        malformed = copy.deepcopy(records[:first + 1])
+        next(row for row in malformed if row.get("kind") == "pane-census")["terminal_id"] = []
+        with self.assertRaisesRegex(bundle.EvidenceError, "pane census"):
+            bundle.observed_gate_progress(malformed)
 
     def test_planned_end_after_inspection_is_not_a_crash(self):
         raw = synthetic_transcript()
