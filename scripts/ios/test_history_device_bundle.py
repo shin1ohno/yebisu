@@ -270,6 +270,16 @@ class SyntheticProducerTests(unittest.TestCase):
                 with self.assertRaises(bundle.EvidenceError):
                     bundle.editor_qa_join("run-1", bad_fixture, spawned, bad_events, confirmation)
 
+    def test_wire_validation_uses_measured_matrix_width(self):
+        records = synthetic_transcript()["records"]
+        interval = copy.deepcopy(next(row for row in records if row.get("kind") == "interval-complete"))
+        ids = sorted(item["terminal_id"] for item in interval["panes"])
+        for attempt in interval["wire"]["attempts"]:
+            if attempt["terminal_id"] in ids:
+                attempt["columns"] = 120
+        self.assertTrue(bundle.observed_wire_ok(interval, ids, 120))
+        self.assertFalse(bundle.observed_wire_ok(interval, ids, 200))
+
     def test_status_counts_only_complete_four_pane_intervals(self):
         records = synthetic_transcript()["records"]
         completed = bundle.observed_gate_progress(records)
