@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -43,6 +44,42 @@ def control(receipt, sequence, op, terminal=None):
 
 
 class FixtureTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("vi"), "vi is unavailable")
+    def test_live_editor_runs_in_owned_pty_and_stops_on_control(self):
+        with tempfile.TemporaryDirectory() as root:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+            receipt = Path(root) / "fixture.json"
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-id", "run-1",
+                                        "--receipt", str(receipt), "--columns", "120", "--rows", "1"],
+                                       stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True,
+                                       env={**os.environ, "TERM": "xterm-256color"})
+            os.close(slave)
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+            wait_phase(receipt, "waiting", process)
+            control(receipt, 1, "init", "t1")
+            wait_phase(receipt, "ready", process)
+            control(receipt, 2, "fill")
+            self.assertTrue(select.select([master], [], [], 10)[0])
+            self.assertTrue(os.read(master, 4096).startswith(b"t1:0000000"))
+            wait_phase(receipt, "idle", process)
+            control(receipt, 3, "editor")
+            running = wait_phase(receipt, "editor", process)
+            self.assertGreater(running["editor_pid"], 0)
+            output = bytearray()
+            deadline = time.monotonic() + 10
+            while b"\x1b[?1049h" not in output and time.monotonic() < deadline:
+                if select.select([master], [], [], .1)[0]: output.extend(os.read(master, 65536))
+            self.assertIn(b"\x1b[?1049h", output)
+            control(receipt, 4, "stop-editor")
+            stopped = wait_phase(receipt, "editor-stopped", process)
+            self.assertIsInstance(stopped["editor_exit"], int)
+            with self.assertRaises(ProcessLookupError): os.kill(running["editor_pid"], 0)
+            control(receipt, 5, "stop")
+            self.assertEqual(process.wait(timeout=10), 0)
+            process.stderr.close()
+
     def test_wrong_run_and_control_timeout_fail_without_terminal_output(self):
         for case in ("wrong-run", "unknown", "timeout"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:

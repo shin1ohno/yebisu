@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -63,7 +65,7 @@ def publish_control(directory, run_id, sequence, op, terminal=None):
     directory = Path(directory).resolve(strict=True)
     if not directory.is_dir() or not RUN_ID.fullmatch(run_id) or not 1 <= sequence <= 99999999:
         raise ValueError("invalid control destination or identity")
-    if op not in ("init", "fill", "stop") or (op == "init") != (terminal is not None):
+    if op not in ("init", "fill", "editor", "stop-editor", "stop") or (op == "init") != (terminal is not None):
         raise ValueError("invalid control operation")
     value = {"run_id": run_id, "sequence": sequence, "op": op}
     if terminal is not None:
@@ -142,12 +144,39 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
             receipt.update(phase="idle", emitted=rows, first=0, last=rows - 1)
             atomic_receipt(receipt_path, receipt)
             item = wait_command(control_dir, run_id, 3, timeout)
+            if set(item) != {"run_id", "sequence", "op"}:
+                raise ValueError("unexpected input after fill")
+            if item.get("op") == "editor":
+                editor = shutil.which("vi")
+                if editor is None:
+                    raise ValueError("vi is unavailable for the live editor check")
+                version = subprocess.run([editor, "--version"], capture_output=True, text=True, timeout=5, check=False)
+                if version.returncode != 0 or not version.stdout.startswith("VIM - Vi IMproved"):
+                    raise ValueError("the available vi does not support the isolated Vim arguments")
+                process = subprocess.Popen([editor, "-u", "NONE", "-i", "NONE", "-n", "-N"])
+                try:
+                    receipt.update(phase="editor", editor_pid=process.pid, editor=editor)
+                    atomic_receipt(receipt_path, receipt)
+                    item = wait_command(control_dir, run_id, 4, timeout)
+                    if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop-editor":
+                        raise ValueError("expected stop-editor command")
+                    if process.poll() is not None:
+                        raise ValueError("live editor exited before the stop command")
+                    process.terminate()
+                    process.wait(timeout=10)
+                    receipt.update(phase="editor-stopped", editor_exit=process.returncode)
+                    atomic_receipt(receipt_path, receipt)
+                    item = wait_command(control_dir, run_id, 5, timeout)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=10)
             if set(item) != {"run_id", "sequence", "op"} or item.get("op") != "stop":
                 raise ValueError("unexpected input after fill")
         receipt["phase"] = "stopped"
         atomic_receipt(receipt_path, receipt)
         return 0
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as error:
         receipt.update(phase="failed", error=str(error))
         atomic_receipt(receipt_path, receipt)
         return 1
@@ -167,7 +196,7 @@ def main():
     control.add_argument("--control-dir", required=True, type=Path)
     control.add_argument("--run-id", required=True)
     control.add_argument("--sequence", required=True, type=int)
-    control.add_argument("--op", required=True, choices=("init", "fill", "stop"))
+    control.add_argument("--op", required=True, choices=("init", "fill", "editor", "stop-editor", "stop"))
     control.add_argument("--terminal")
     args = parser.parse_args()
     try:
