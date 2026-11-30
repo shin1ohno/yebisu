@@ -67,6 +67,7 @@ def describe(device):
     hardware = properties.get("hardware", {})
     state = properties.get("state", {})
     connection = properties.get("connection", {})
+    software = properties.get("software", {})
     old_hardware = device.get("hardwareProperties", {})
     old_state = device.get("deviceProperties", {})
     old_connection = device.get("connectionProperties", {})
@@ -80,6 +81,13 @@ def describe(device):
         "pairing": consistent(connection.get("pairingState"), old_connection.get("pairingState"), "pairing"),
         "developer_mode": consistent(developer_mode(state.get("developerModeStatus")),
                                      old_state.get("developerModeStatus"), "Developer Mode"),
+        "marketing_name": consistent(hardware.get("marketingName"), old_hardware.get("marketingName"), "marketing name"),
+        "product_type": consistent(hardware.get("productType"), old_hardware.get("productType"), "product type"),
+        "os_version": consistent(software.get("osVersionNumber", {}).get("stringValue"),
+                                 old_state.get("osVersionNumber"), "OS version"),
+        "os_build": consistent(software.get("osBuildVersions", {}).get("buildVersion", {}).get("name"),
+                               old_state.get("osBuildUpdate"), "OS build"),
+        "ddi_available": old_state.get("ddiServicesAvailable"),
     }
 
 

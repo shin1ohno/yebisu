@@ -11,7 +11,9 @@
             "reality": "physical",
             "platform": "iOS",
             "deviceType": "iPad",
-            "udid": "00000000-0000000000000001"
+            "udid": "00000000-0000000000000001",
+            "marketingName": "iPad Pro 13-inch (M5)",
+            "productType": "iPad17,4"
           },
           "state": {
             "name": "M5",
@@ -24,17 +26,75 @@
           "connection": {
             "state": "disconnected",
             "pairingState": "paired"
+          },
+          "software": {
+            "osVersionNumber": {
+              "components": [
+                27,
+                3,
+                0,
+                0,
+                0
+              ],
+              "originalComponentsCount": 2,
+              "stringValue": "27.3"
+            },
+            "osBuildVersions": {
+              "buildVersion": {
+                "majorLetterComponent": "C",
+                "majorNumberComponent": 24,
+                "name": "24C5049f",
+                "revisionVersion": {
+                  "components": [
+                    24,
+                    3,
+                    49,
+                    5,
+                    6
+                  ],
+                  "originalComponentsCount": 5,
+                  "stringValue": "24.3.49.5.6"
+                },
+                "trainProgram": "iOS",
+                "updateLetterComponent": "f",
+                "updateNumberComponent": 5049
+              },
+              "supplementalBuildVersion": {
+                "majorLetterComponent": "C",
+                "majorNumberComponent": 24,
+                "name": "24C5049f",
+                "revisionVersion": {
+                  "components": [
+                    24,
+                    3,
+                    49,
+                    5,
+                    6
+                  ],
+                  "originalComponentsCount": 5,
+                  "stringValue": "24.3.49.5.6"
+                },
+                "trainProgram": "iOS",
+                "updateLetterComponent": "f",
+                "updateNumberComponent": 5049
+              }
+            }
           }
         },
         "hardwareProperties": {
           "reality": "physical",
           "platform": "iOS",
           "deviceType": "iPad",
-          "udid": "00000000-0000000000000001"
+          "udid": "00000000-0000000000000001",
+          "marketingName": "iPad Pro 13-inch (M5)",
+          "productType": "iPad17,4"
         },
         "deviceProperties": {
           "name": "M5",
-          "developerModeStatus": "enabled"
+          "developerModeStatus": "enabled",
+          "osVersionNumber": "27.3",
+          "osBuildUpdate": "24C5049f",
+          "ddiServicesAvailable": false
         },
         "connectionProperties": {
           "pairingState": "paired",
@@ -48,7 +108,9 @@
             "reality": "simulated",
             "platform": "iOS",
             "deviceType": "iPad",
-            "udid": "00000000-0000000000000001"
+            "udid": "00000000-0000000000000001",
+            "marketingName": "iPad Pro 13-inch (M5)",
+            "productType": "iPad17,4"
           },
           "state": {
             "name": "iPad Pro 13-inch (M5)"
@@ -56,16 +118,53 @@
           "connection": {
             "state": "disconnected",
             "pairingState": "paired"
+          },
+          "software": {
+            "osVersionNumber": {
+              "components": [
+                26,
+                5,
+                0,
+                0,
+                0
+              ],
+              "originalComponentsCount": 2,
+              "stringValue": "26.5"
+            },
+            "osBuildVersions": {
+              "buildVersion": {
+                "majorLetterComponent": "F",
+                "majorNumberComponent": 23,
+                "name": "23F77",
+                "revisionVersion": {
+                  "components": [
+                    23,
+                    6,
+                    77,
+                    0,
+                    0
+                  ],
+                  "originalComponentsCount": 5,
+                  "stringValue": "23.6.77.0.0"
+                },
+                "updateNumberComponent": 77
+              }
+            }
           }
         },
         "hardwareProperties": {
           "reality": "simulated",
           "platform": "iOS",
           "deviceType": "iPad",
-          "udid": "00000000-0000000000000001"
+          "udid": "00000000-0000000000000001",
+          "marketingName": "iPad Pro 13-inch (M5)",
+          "productType": "iPad17,4"
         },
         "deviceProperties": {
-          "name": "iPad Pro 13-inch (M5)"
+          "name": "iPad Pro 13-inch (M5)",
+          "osVersionNumber": "26.5",
+          "osBuildUpdate": "23F77",
+          "ddiServicesAvailable": false
         },
         "connectionProperties": {
           "pairingState": "paired",

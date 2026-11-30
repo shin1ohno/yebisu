@@ -61,6 +61,10 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(selected["name"], "M5")
         self.assertEqual(selected["connection_state"], "disconnected")
         self.assertEqual(selected["developer_mode"], "enabled")
+        self.assertEqual(selected["product_type"], "iPad17,4")
+        self.assertEqual(selected["os_version"], "27.3")
+        self.assertEqual(selected["os_build"], "24C5049f")
+        self.assertIs(selected["ddi_available"], False)
         device = document["result"]["devices"][0]
         device.pop("deviceProperties")
         device.pop("hardwareProperties")
