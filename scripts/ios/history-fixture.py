@@ -95,27 +95,27 @@ def write_all(data):
 
 
 def observe_input(timeout):
-    """Retain bounded facts about one fresh line from the disposable PTY."""
+    """Retain bounded facts about a fresh input burst without requiring Return."""
     descriptor = sys.stdin.fileno()
     deadline = time.monotonic() + timeout
     received = bytearray()
+    quiet_since = None
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([descriptor], [], [], max(0, min(0.25, deadline - time.monotonic())))
-        if not ready:
-            continue
-        chunk = os.read(descriptor, 4097 - len(received))
-        if not chunk:
-            raise ValueError("fixture input stream closed")
-        received.extend(chunk)
-        if len(received) > 4096:
-            raise ValueError("fixture input exceeds limit")
-        if received.endswith(b"\n"):
+        now = time.monotonic()
+        if quiet_since is not None and now - quiet_since >= 2:
             text = received.decode("utf-8")
-            if len(received) <= 1:
-                raise ValueError("fixture input is empty")
             return {"bytes": len(received), "sha256": hashlib.sha256(received).hexdigest(),
                     "non_ascii": any(ord(char) > 127 for char in text)}
-    raise ValueError("fixture input timed out")
+        ready, _, _ = select.select([descriptor], [], [], max(0, min(0.25, deadline - now)))
+        if ready:
+            chunk = os.read(descriptor, 4097 - len(received))
+            if not chunk:
+                raise ValueError("fixture input stream closed")
+            received.extend(chunk)
+            if len(received) > 4096:
+                raise ValueError("fixture input exceeds limit")
+            quiet_since = time.monotonic()
+    raise ValueError("fixture input timed out before a complete burst")
 
 
 def run(receipt_path, run_id, columns, rows, timeout, parking):
@@ -178,9 +178,18 @@ def run(receipt_path, run_id, columns, rows, timeout, parking):
                     if len(receipt.get("input_observations", [])) >= 2:
                         raise ValueError("too many physical input observations")
                     termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-                    receipt["phase"] = "waiting-input"
-                    atomic_receipt(receipt_path, receipt)
-                    observation = observe_input(timeout)
+                    old_attrs = termios.tcgetattr(sys.stdin.fileno())
+                    raw_attrs = termios.tcgetattr(sys.stdin.fileno())
+                    raw_attrs[3] &= ~termios.ICANON
+                    raw_attrs[6][termios.VMIN] = 1
+                    raw_attrs[6][termios.VTIME] = 0
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, raw_attrs)
+                    try:
+                        receipt["phase"] = "waiting-input"
+                        atomic_receipt(receipt_path, receipt)
+                        observation = observe_input(timeout)
+                    finally:
+                        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, old_attrs)
                     receipt.setdefault("input_observations", []).append(observation)
                     receipt["phase"] = "input-observed"
                     atomic_receipt(receipt_path, receipt)

@@ -63,7 +63,7 @@ class FixtureTests(unittest.TestCase):
             self.assertTrue(select.select([master], [], [], 10)[0])
             os.read(master, 4096)
             wait_phase(receipt, "idle", process)
-            for sequence, typed, non_ascii in ((3, "日本語\n".encode(), True), (4, b"keyboard\n", False)):
+            for sequence, typed, non_ascii in ((3, "日本語".encode(), True), (4, b"keyboard", False)):
                 control(receipt, sequence, "input")
                 wait_phase(receipt, "waiting-input", process)
                 os.write(master, typed)
