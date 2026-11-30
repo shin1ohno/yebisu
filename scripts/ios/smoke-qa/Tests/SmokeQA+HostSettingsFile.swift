@@ -104,9 +104,8 @@ extension SmokeQA {
         keep("reopen-approved", state)
         _ = try qa.press(QAIds.settingsHostFilePath, what: "path focused for invalid edit") { entry($0)["focus"] as? Bool == true }
         qa.keyboardMayMove("invalid path edit")
-        app.typeKey("a", modifierFlags: .command)
-        app.typeText("relative")
-        state = try qa.waitState("invalid path visible") { entry($0)["draft_path"] as? String == "relative" && entry($0)["valid"] as? Bool == false }
+        app.typeText("$")
+        state = try qa.waitState("invalid path visible") { entry($0)["draft_path"] as? String == pathA + "$" && entry($0)["valid"] as? Bool == false }
         keep("invalid-draft", state)
         try close()
         try open(alpha)
