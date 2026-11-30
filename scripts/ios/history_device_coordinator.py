@@ -293,8 +293,78 @@ def owned_fixture_cleanup_plan(manifest, listing, details):
                 break
         else:
             raise ValueError("fixture command differs from owned spawn")
-        if index in by_index:
-            raise ValueError("fixture spawn index is duplicated")
+        name = f"history-{manifest['run_id']}-{index}"
+        listed = next(item for item in rows if item["address"] == address)
+        if index in by_index or row.get("name") != name or listed.get("name") != name:
+            raise ValueError("fixture name or spawn index is invalid")
         by_index.add(index)
-        plan.append({"address":address, "state":state, "index":index})
+        plan.append({"address":address, "name":name, "state":state, "index":index})
     return plan
+
+
+def cleanup_owned_fixtures(manifest, core_probe, cli, sleep):
+    """Inspect and clean one namespace, addressing only verified unique names."""
+    manifest = validate_app_manifest(manifest)
+    core_probe()
+    label = f"yebisu.history.run={manifest['run_id']}"
+    listing = cli(["ls", "--json", "--label", label])
+    rows = listing.get("terminals") if isinstance(listing, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in rows):
+        raise ValueError("owned fixture listing is invalid")
+    names = [row["name"] for row in rows]
+    allowed = {f"history-{manifest['run_id']}-{index}" for index in range(manifest["panes"] + 1)}
+    if len(set(names)) != len(names) or any(name not in allowed for name in names):
+        raise ValueError("fixture listing contains an unexpected name")
+    details = [cli(["get", "--json", name]) for name in names]
+    plan = owned_fixture_cleanup_plan(manifest, listing, details)
+    cleaned = []
+    for target in plan:
+        name = target["name"]
+        core_probe()
+        current = cli(["get", "--json", name])
+        owned_fixture_cleanup_plan(manifest, {"terminals":[{"address":target["address"], "name":name}]}, [current])
+        if current["state"] == "live":
+            core_probe()
+            cli(["kill", "--json", name])
+            for _ in range(20):
+                current = cli(["get", "--json", name])
+                owned_fixture_cleanup_plan(manifest, {"terminals":[{"address":target["address"], "name":name}]}, [current])
+                if current["state"] == "finished":
+                    break
+                sleep(0.25)
+            else:
+                raise ValueError("owned fixture did not finish within five seconds")
+        core_probe()
+        cli(["rm", "--json", name])
+        cleaned.append(name)
+    core_probe()
+    remaining = cli(["ls", "--json", "--label", label])
+    if not isinstance(remaining, dict) or remaining.get("terminals") != []:
+        raise ValueError("owned fixture inventory is not empty after cleanup")
+    return cleaned
+
+
+# Executed as literal Python argv on the allocated host; never uses a shell.
+HOST_HC_COMMAND = r'''
+import os,socket,stat,subprocess,sys
+from pathlib import Path
+root,runtime,state,sock=map(Path,sys.argv[1:5]);session=sys.argv[5];args=sys.argv[6:]
+for path in (root,runtime,state,sock.parent):
+    if not path.resolve(strict=True).is_relative_to(root.resolve(strict=True)): raise ValueError("namespace escapes root")
+    cursor=root
+    for component in (None,*path.relative_to(root).parts):
+        if component is not None: cursor=cursor/component
+        meta=cursor.lstat()
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode&0o077: raise ValueError("namespace is not owner-only")
+if sock != runtime/"herdr-core"/(session+".sock") or sock.is_symlink(): raise ValueError("invalid core socket")
+meta=sock.lstat()
+if not stat.S_ISSOCK(meta.st_mode) or meta.st_uid!=os.getuid(): raise ValueError("invalid socket owner")
+client=socket.socket(socket.AF_UNIX)
+try:
+    os.chdir(sock.parent);client.settimeout(2);client.connect(sock.name)
+finally:client.close()
+env={key:value for key,value in os.environ.items() if not key.startswith(("HC_","HERDR_"))}
+env.update(HC_SESSION=session,XDG_RUNTIME_DIR=str(runtime),XDG_STATE_HOME=str(state))
+result=subprocess.run(["hc",*args],env=env,capture_output=True,text=True,timeout=30,check=False)
+sys.stdout.write(result.stdout);sys.stderr.write(result.stderr);sys.exit(result.returncode)
+'''

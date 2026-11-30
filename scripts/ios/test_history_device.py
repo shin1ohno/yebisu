@@ -827,17 +827,50 @@ class CoordinatorTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 coordinator.matrix_qa_join(manifest, bad, fixtures, wire)
 
+    def test_cleanup_uses_names_and_aborts_on_replacement_or_wrong_labels(self):
+        coordinator = history_device.coordinator_module()
+        manifest = {"run_id":"run-1", "host":"host", "core_session":"own", "fixture_script":"/owned/fixture.py",
+                    "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+        name = "history-run-1-0"
+        argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", "/owned/fixture-run-1-0.json",
+                "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+        for case in ("success", "replacement", "label", "argv"):
+            with self.subTest(case=case):
+                calls, live, removed = [], [True], [False]
+                def core_probe(): return None
+                def cli(args):
+                    calls.append(args)
+                    if args[0] == "ls":
+                        return {"terminals":[] if removed[0] else [{"address":"t1", "name":name}]}
+                    if args[0] == "get":
+                        return {"address":"t1", "name":name, "state":"live" if live[0] else "finished",
+                                "argv":(["bad"] if case == "argv" else argv),
+                                "labels":{"yebisu.history.run":"other" if case == "label" else "run-1", "yebisu.history.role":"target"}}
+                    if args[0] == "kill":
+                        if case == "replacement": raise ValueError("name not found in replacement core")
+                        live[0] = False; return {"state":"finished"}
+                    if args[0] == "rm": removed[0] = True; return {"removed":name}
+                    raise AssertionError(args)
+                if case == "success":
+                    self.assertEqual(coordinator.cleanup_owned_fixtures(manifest, core_probe, cli, lambda _:None), [name])
+                else:
+                    with self.assertRaises(ValueError): coordinator.cleanup_owned_fixtures(manifest, core_probe, cli, lambda _:None)
+                for args in calls:
+                    if args[0] in ("kill", "rm"): self.assertEqual(args[-1], name)
+                if case in ("label", "argv"): self.assertFalse(any(args[0] == "kill" for args in calls))
+                if case == "replacement": self.assertFalse(any(args[0] == "rm" for args in calls))
+
     def test_cleanup_plan_accepts_only_owned_labelled_spawn_commands(self):
         coordinator = history_device.coordinator_module()
         manifest = {"run_id":"matrix-1", "host":"owned-host", "core_session":"own", "fixture_script":"/owned/fixture.py",
                     "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
-        listing = {"terminals":[{"address":"t1"}, {"address":"t2"}]}
+        listing = {"terminals":[{"address":"t1", "name":"history-matrix-1-0"}, {"address":"t2", "name":"history-matrix-1-1"}]}
         details = []
         for index, address in enumerate(("t1", "t2")):
             argv = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", f"/owned/fixture-matrix-1-{index}.json",
                     "--run-id", "matrix-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
             if index == 1: argv.append("--parking")
-            details.append({"address":address, "state":"live", "argv":argv,
+            details.append({"address":address, "name":f"history-matrix-1-{index}", "state":"live", "argv":argv,
                             "labels":{"yebisu.history.run":"matrix-1", "yebisu.history.role":"parking" if index else "target"}})
         self.assertEqual([row["address"] for row in coordinator.owned_fixture_cleanup_plan(manifest, listing, details)], ["t1", "t2"])
         import copy

@@ -175,7 +175,7 @@ def allocated_core_status(run_dir, phase, allocation, hello_core_id, capture=Non
         namespace = bundle.validate_host_namespace(allocation)
     except bundle.EvidenceError as error:
         raise ValueError(str(error)) from error
-    if phase not in ("preflight", "before-attach", "after-fill", "after-returns"):
+    if phase not in ("preflight", "before-attach", "after-fill", "after-returns") and not re.fullmatch(r"cleanup-[A-Za-z0-9_-]{1,64}-[0-9]{6}", phase):
         raise ValueError("invalid allocated core sample phase")
     run = Path(run_dir).resolve(strict=True)
     receipt = run / f"core-status-{phase}-receipt.json"
@@ -793,6 +793,53 @@ def status_for_snapshot(run_dir, progress):
                  updated_at=datetime.now(timezone.utc).isoformat(),
                  owner_action="wait for the controller to verify memory and the retained receipts")
     return state
+
+
+def cleanup_fixtures(run_dir, allocation, manifest, capture=None, runner=None):
+    """Clean only verified owned names in the allocated host namespace."""
+    import subprocess
+    import time
+    capture = capture or capture_module()
+    coordinator = coordinator_module()
+    bundle = bundle_module()
+    run = Path(run_dir).resolve(strict=True)
+    allocation = validate_allocation(allocation, capture)
+    namespace = bundle.validate_host_namespace(allocation)
+    manifest = validate_app_manifest(manifest)
+    allowed = [app_manifest(allocation), *(case["manifest"] for case in matrix_cases(allocation))]
+    if manifest not in allowed:
+        raise ValueError("fixture cleanup manifest is outside this allocation")
+    path = run / f"fixture-cleanup-{manifest['run_id']}.json"
+    if path.exists():
+        raise ValueError("fixture cleanup was already attempted")
+    outcome = {"run_id":manifest["run_id"], "complete":False, "cleaned":None, "error":None}
+    atomic_json(path, outcome)
+    serial = 0
+    checks = 0
+    def probe():
+        nonlocal checks
+        checks += 1
+        return allocated_core_status(run, f"cleanup-{manifest['run_id']}-{checks:06d}", allocation,
+                                     namespace["expected_host_core"]["core_id"], capture, runner)
+    def cli(args):
+        nonlocal serial
+        serial += 1
+        command = ["python3", "-I", "-B", "-c", coordinator.HOST_HC_COMMAND,
+                   namespace["host_run_dir"], namespace["host_runtime_dir"], namespace["host_state_dir"],
+                   namespace["host_socket"], namespace["core_session"], *args]
+        output = capture.run_literal(allocation["host_exec_prefix"], command,
+                                     run / f"fixture-cleanup-command-{manifest['run_id']}-{serial:06d}.json",
+                                     runner=runner or subprocess.run, timeout=40)
+        return json.loads(output)
+    try:
+        outcome["cleaned"] = coordinator.cleanup_owned_fixtures(manifest, probe, cli, time.sleep)
+        outcome["complete"] = True
+    except (bundle.EvidenceError, capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(path, outcome)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
 
 
 def owner_install(root, wanted, team, capture=None, run_id=None):

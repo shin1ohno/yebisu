@@ -1,16 +1,93 @@
 """Install adapter tests: synthetic CoreDevice-shaped data, no device use."""
 
 import hashlib
+import importlib.util
 import json
+import os
+import socket
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import history_device_capture as capture
+import history_device_coordinator as coordinator
 import history_device_recorder as recorder
+
+
+class HostFixtureCommandTests(unittest.TestCase):
+    def test_cleanup_adapter_keeps_receipts_and_uses_allocated_probe(self):
+        spec = importlib.util.spec_from_file_location("history_device_cli", Path(__file__).with_name("history-device.py"))
+        cli_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli_module)
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            manifest = {"run_id":"run-1", "host":"host", "core_session":"own", "fixture_script":"/owned/fixture.py",
+                        "case":"matrix", "case_id":"matrix-1x120", "panes":1, "columns":120, "emitted_rows":60000}
+            namespace = {"host_run_dir":"/owned", "host_runtime_dir":"/owned/runtime", "host_state_dir":"/owned/state",
+                         "host_socket":"/owned/runtime/herdr-core/own.sock", "core_session":"own",
+                         "expected_host_core":{"core_id":"a" * 32}}
+            allocation = {"host_exec_prefix":[]}; name = "history-run-1-0"
+            command = ["python3", "-I", "-B", "/owned/fixture.py", "run", "--receipt", "/owned/fixture-run-1-0.json",
+                       "--run-id", "run-1", "--columns", "120", "--rows", "60000", "--timeout", "7200"]
+            calls, live, removed = [], [True], [False]
+            class FakeCapture:
+                CaptureError = capture.CaptureError
+                @staticmethod
+                def run_literal(_prefix, argv, receipt, **_kwargs):
+                    args = argv[argv.index("own") + 1:]; calls.append(args)
+                    if args[0] == "ls": value = {"terminals":[] if removed[0] else [{"address":"t1", "name":name}]}
+                    elif args[0] == "get": value = {"address":"t1", "name":name, "state":"live" if live[0] else "finished", "argv":command,
+                        "labels":{"yebisu.history.run":"run-1", "yebisu.history.role":"target"}}
+                    elif args[0] == "kill": live[0] = False; value = {"state":"finished"}
+                    else: removed[0] = True; value = {"removed":name}
+                    Path(receipt).write_text(json.dumps({"argv":argv, "stdout":json.dumps(value)}))
+                    return json.dumps(value)
+            bundle = cli_module.bundle_module()
+            with mock.patch.object(cli_module, "validate_allocation", return_value=allocation), \
+                 mock.patch.object(cli_module, "app_manifest", return_value=manifest), \
+                 mock.patch.object(cli_module, "matrix_cases", return_value=[]), \
+                 mock.patch.object(bundle, "validate_host_namespace", return_value=namespace), \
+                 mock.patch.object(cli_module, "bundle_module", return_value=bundle), \
+                 mock.patch.object(cli_module, "allocated_core_status", return_value={"identity":{"core_id":"a" * 32}}) as probe:
+                result = cli_module.cleanup_fixtures(run, allocation, manifest, capture=FakeCapture)
+            self.assertTrue(result["complete"])
+            self.assertGreaterEqual(probe.call_count, 4)
+            self.assertEqual(json.loads((run / "fixture-cleanup-run-1.json").read_text())["cleaned"], [name])
+            self.assertTrue(all(args[-1] == name for args in calls if args[0] in ("kill", "rm")))
+            self.assertTrue(list(run.glob("fixture-cleanup-command-*.json")))
+
+    def test_host_command_uses_owner_namespace_and_strips_inherited_selectors(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root); runtime = root / "runtime"; state = root / "state"
+            runtime.mkdir(mode=0o700); state.mkdir(mode=0o700)
+            sockets = runtime / "herdr-core"; sockets.mkdir(mode=0o700)
+            endpoint = sockets / "owned.sock"
+            server = socket.socket(socket.AF_UNIX); self.addCleanup(server.close)
+            old = os.getcwd()
+            try:
+                os.chdir(sockets); server.bind(endpoint.name); server.listen(4)
+            finally:
+                os.chdir(old)
+            fakebin = root / "bin"; fakebin.mkdir(mode=0o700)
+            fake = fakebin / "hc"
+            fake.write_text('#!/usr/bin/env python3\nimport json,os,sys\nprint(json.dumps({"argv":sys.argv[1:],"selectors":{k:v for k,v in os.environ.items() if k.startswith(("HC_","HERDR_"))}}))\n')
+            fake.chmod(0o700)
+            args = [sys.executable, "-I", "-B", "-c", coordinator.HOST_HC_COMMAND, str(root), str(runtime), str(state),
+                    str(endpoint), "owned", "get", "--json", "history-run-1-0"]
+            env = {**os.environ, "PATH":str(fakebin) + os.pathsep + os.environ["PATH"],
+                   "HC_SCOPE":"leak", "HERDR_SECRET":"leak"}
+            result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = json.loads(result.stdout)
+            self.assertEqual(result["argv"], ["get", "--json", "history-run-1-0"])
+            self.assertEqual(result["selectors"], {"HC_SESSION":"owned"})
+            runtime.chmod(0o755)
+            result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("namespace is not owner-only", result.stderr)
 
 
 class LiteralWrapperTests(unittest.TestCase):
