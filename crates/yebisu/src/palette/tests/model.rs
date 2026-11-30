@@ -85,6 +85,44 @@ fn browse_groups_and_missing_tabs() {
         );
         let unique: std::collections::BTreeSet<_> = all.iter().copied().collect();
         assert_eq!(unique.len(), all.len());
+        let mut expected = vec![
+            (0, Command::Tab),
+            (0, Command::CloseTab),
+            (0, Command::NextTab),
+            (0, Command::PreviousTab),
+            (0, Command::RenameTab),
+        ];
+        expected.extend((1..=9).map(|number| (0, Command::TabNumber(number))));
+        expected.extend([
+            (1, Command::SplitRight),
+            (1, Command::SplitDown),
+            (1, Command::ClosePane),
+            (1, Command::NextPane),
+            (1, Command::PreviousPane),
+            (1, Command::FocusLeft),
+            (1, Command::FocusRight),
+            (1, Command::FocusUp),
+            (1, Command::FocusDown),
+            (1, Command::Zoom),
+            (1, Command::RenamePane),
+            (2, Command::Workspace),
+            (2, Command::RenameWorkspace),
+            (2, Command::Find),
+            (2, Command::ToggleSidebar),
+        ]);
+        let actual: Vec<_> = grouped
+            .iter()
+            .flat_map(|(group, row)| {
+                let indexes: Vec<_> = match row {
+                    BrowseRow::Command(index) => vec![*index],
+                    BrowseRow::MissingTabs { members, .. } => members.clone(),
+                };
+                indexes
+                    .into_iter()
+                    .map(|index| (*group, rows[index].info.command))
+            })
+            .collect();
+        assert_eq!(actual, expected, "prototype group and command order");
         for number in 1..=count as u8 {
             assert!(grouped.iter().any(|(_, row)| matches!(row, BrowseRow::Command(index) if rows[*index].info.command == Command::TabNumber(number))), "present but disconnected tab {number} was folded");
         }
