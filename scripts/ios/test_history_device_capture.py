@@ -1,7 +1,9 @@
 """Install adapter tests: synthetic CoreDevice-shaped data, no device use."""
 
+import hashlib
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -80,3 +82,44 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(capture.CaptureError, "reuse"):
                 capture.install_app(run, "DEVICE-ID", app)
             self.assertEqual((run / "install.json").read_text(), "previous")
+
+
+class BuildTests(unittest.TestCase):
+    def test_build_uses_isolated_target_and_rejects_substituted_bundle(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            source, run = base / "source", base / "run"
+            source.mkdir()
+            run.mkdir()
+            calls = []
+            tamper = [False]
+            def runner(argv, **options):
+                calls.append(argv)
+                target = Path(options["env"]["CARGO_TARGET_DIR"])
+                app = target / "aarch64-apple-ios/release/yebisu.app"
+                app.mkdir(parents=True)
+                executable, plist = app / "yebisu", app / "Info.plist"
+                executable.write_bytes(b"signed binary")
+                plist.write_bytes(plistlib.dumps({"YebisuHistoryGitSHA": "a" * 40,
+                                                  "YebisuHistoryForkRevision": "b" * 40}))
+                receipt = {"app": str(app), "bundle_id": "com.shin1ohno.yebisu",
+                           "app_sha": "a" * 40, "fork_revision": "b" * 40,
+                           "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                           "plist_sha256": hashlib.sha256(plist.read_bytes()).hexdigest()}
+                (Path(options["env"]["YEBISU_HISTORY_BUILD_DIR"]) / "build-signed.json").write_text(json.dumps(receipt))
+                if tamper[0]:
+                    executable.write_bytes(b"substituted")
+                return subprocess.CompletedProcess(argv, 0, str(app) + "\n", "")
+            result = capture.build_app(run, source, "TEAMID1234", runner=runner)
+            self.assertTrue(result["complete"])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("--release", calls[0])
+            self.assertNotIn("--dev", calls[0])
+            with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                capture.build_app(run, source, "TEAMID1234", runner=runner)
+            second = base / "second"
+            second.mkdir()
+            tamper[0] = True
+            with self.assertRaisesRegex(capture.CaptureError, "differs from build receipt"):
+                capture.build_app(second, source, "TEAMID1234", runner=runner)
+            self.assertFalse(json.loads((second / "build-status.json").read_text())["complete"])

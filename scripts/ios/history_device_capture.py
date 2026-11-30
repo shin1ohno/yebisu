@@ -1,8 +1,11 @@
 """Owned process execution and retained device evidence for history QA."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import subprocess
 import tempfile
 
@@ -61,6 +64,60 @@ def install_app(run_dir, device, app, runner=subprocess.run):
     except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
         outcome["error"] = str(error)
     atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
+
+
+def build_app(run_dir, source, team, runner=subprocess.run):
+    """Build once into an isolated target and validate the signed build receipt."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    source = Path(source).resolve(strict=True)
+    if not run_dir.is_dir() or run_dir.is_relative_to(source):
+        raise CaptureError("build run directory must be outside the source tree")
+    if not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise CaptureError("invalid signing team")
+    evidence = run_dir / "build"
+    target = run_dir / "target"
+    if evidence.exists() or target.exists():
+        raise CaptureError("refuse to reuse build inputs")
+    evidence.mkdir()
+    target.mkdir()
+    argv = ["bash", str(source / "scripts/ios/bundle.sh"), "--package", "yebisu",
+            "--bin", "yebisu", "--target", "aarch64-apple-ios", "--release",
+            "--bundle-id", "com.shin1ohno.yebisu", "--team", team]
+    env = {**os.environ, "YEBISU_HISTORY_BUILD_DIR": str(evidence), "CARGO_TARGET_DIR": str(target)}
+    outcome = {"argv": argv, "exit_code": None, "complete": False, "error": None}
+    try:
+        result = runner(argv, cwd=source, env=env, capture_output=True, text=True,
+                        timeout=3600, check=False)
+        outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0:
+            raise CaptureError(f"device build exited {result.returncode}")
+        output = result.stdout.strip().splitlines()
+        if not output:
+            raise CaptureError("device build returned no app path")
+        app = Path(output[-1]).resolve(strict=True)
+        if not app.is_relative_to(target) or app.name != "yebisu.app":
+            raise CaptureError("device build returned an unexpected app path")
+        with (evidence / "build-signed.json").open(encoding="utf-8") as stream:
+            signed = json.load(stream)
+        if signed.get("app") != str(app) or signed.get("bundle_id") != "com.shin1ohno.yebisu":
+            raise CaptureError("signed build receipt names another app")
+        executable, plist = app / "yebisu", app / "Info.plist"
+        if (hashlib.sha256(executable.read_bytes()).hexdigest() != signed.get("executable_sha256")
+                or hashlib.sha256(plist.read_bytes()).hexdigest() != signed.get("plist_sha256")):
+            raise CaptureError("signed bundle differs from build receipt")
+        with plist.open("rb") as stream:
+            info = plistlib.load(stream)
+        if (info.get("YebisuHistoryGitSHA") != signed.get("app_sha")
+                or info.get("YebisuHistoryForkRevision") != signed.get("fork_revision")):
+            raise CaptureError("signed bundle metadata differs from build receipt")
+        outcome.update(complete=True, app=str(app), app_sha=signed["app_sha"],
+                       fork_revision=signed["fork_revision"])
+    except (CaptureError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(run_dir / "build-status.json", outcome)
     if not outcome["complete"]:
         raise CaptureError(outcome["error"])
     return outcome
