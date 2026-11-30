@@ -438,6 +438,32 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
     });
     cx.simulate_keystrokes("escape");
     view.update(cx, |this, _| assert!(!this.actions.palette.is_open()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let ready = cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.refresh_terminal_input();
+                cx.notify();
+                this.terminal.input.ready && this.terminal_focus.is_focused(window)
+            })
+        });
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "palette close did not restore terminal focus"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |this, _| {
+        if this.terminal.input.requires_gesture() {
+            this.controlled_text_retirement();
+        }
+    });
+    cx.run_until_parked();
     command_comma_opens_settings(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| this.end_settings_modal(window, cx));
