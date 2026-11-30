@@ -409,6 +409,38 @@ def device_calibration_preflight(run_dir, device, manifest, capture=None):
     return outcome
 
 
+def device_calibration_trace(run_dir, capture=None):
+    """Capture a bounded idle trace only after real process identity calibration."""
+    capture = capture or capture_module()
+    run = Path(run_dir).resolve(strict=True)
+    try:
+        with (run / "device-preflight-status.json").open(encoding="utf-8") as stream:
+            preflight = json.load(stream)
+        with (run / "launch-status.json").open(encoding="utf-8") as stream:
+            launch = json.load(stream)
+        with (run / "process-identity.json").open(encoding="utf-8") as stream:
+            identity = json.load(stream)
+        with (run / "device-selection.json").open(encoding="utf-8") as stream:
+            selection = json.load(stream)
+        device = selection["device"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"calibration identity evidence is unavailable: {error}") from error
+    pid = launch.get("pid") if isinstance(launch, dict) else None
+    if (not isinstance(preflight, dict) or preflight.get("capture_complete") is not True
+            or not isinstance(launch, dict) or launch.get("complete") is not True or type(pid) is not int or pid <= 0
+            or not isinstance(selection, dict) or selection.get("complete") is not True
+            or not isinstance(device, dict) or device.get("type") != "iPad"
+            or not isinstance(device.get("udid"), str) or not device["udid"]
+            or not isinstance(identity, dict) or identity.get("calibrated") is not True or identity.get("pid") != pid
+            or identity.get("device") != device.get("identifier")
+            or identity.get("bundle_id") != "com.shin1ohno.yebisu" or identity.get("executable") != "yebisu"):
+        raise ValueError("calibration needs verified owned process and physical device identity")
+    try:
+        return capture.calibration_trace(run, device["udid"], pid)
+    except capture.CaptureError as error:
+        raise ValueError(str(error)) from error
+
+
 def stage_host_fixture(run_dir, allocation, capture):
     """Install exactly this checkout's fixture into the allocated owned directory."""
     source = Path(__file__).with_name("history-fixture.py").read_bytes()
@@ -663,6 +695,8 @@ def main(argv=None):
     device_preflight.add_argument("--run-dir", type=Path, required=True)
     device_preflight.add_argument("--device", required=True)
     device_preflight.add_argument("--manifest-json", required=True)
+    calibrate = commands.add_parser("device-calibration")
+    calibrate.add_argument("--run-dir", type=Path, required=True)
     device_case = commands.add_parser("device-case")
     device_case.add_argument("--primary-dir", type=Path, required=True)
     device_case.add_argument("--previous-dir", type=Path, required=True)
@@ -677,6 +711,9 @@ def main(argv=None):
         command.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "device-calibration":
+            print(json.dumps(device_calibration_trace(args.run_dir), sort_keys=True))
+            return 0
         if args.command == "matrix-case":
             print(json.dumps(coordinate_matrix_case(args.run_dir, args.index), sort_keys=True))
             return 0

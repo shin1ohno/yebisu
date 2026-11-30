@@ -17,6 +17,35 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_calibration_capture_requires_verified_owned_pid_and_physical_device(self):
+        class FakeCapture:
+            class CaptureError(Exception): pass
+            def __init__(self): self.calls = []
+            def calibration_trace(self, run, udid, pid):
+                self.calls.append((run, udid, pid))
+                return {"capture_complete":True, "mapping_verified":False}
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            values = {"device-preflight-status.json":{"capture_complete":True},
+                      "launch-status.json":{"complete":True,"pid":42},
+                      "device-selection.json":{"complete":True,"device":{"type":"iPad","identifier":"device-id","udid":"hardware-id"}},
+                      "process-identity.json":{"pid":42,"calibrated":False,"device":"device-id",
+                                               "bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}}
+            for name, value in values.items(): history_device.atomic_json(run / name, value)
+            fake = FakeCapture()
+            with self.assertRaisesRegex(ValueError, "verified owned process"):
+                history_device.device_calibration_trace(run, fake)
+            self.assertEqual(fake.calls, [])
+            values["process-identity.json"]["calibrated"] = True
+            values["process-identity.json"]["pid"] = 43
+            history_device.atomic_json(run / "process-identity.json", values["process-identity.json"])
+            with self.assertRaises(ValueError): history_device.device_calibration_trace(run, fake)
+            values["process-identity.json"]["pid"] = 42
+            history_device.atomic_json(run / "process-identity.json", values["process-identity.json"])
+            result = history_device.device_calibration_trace(run, fake)
+            self.assertFalse(result["mapping_verified"])
+            self.assertEqual(fake.calls, [(run, "hardware-id", 42)])
+
     def test_matrix_case_cli_dispatches_exact_run_and_index(self):
         with mock.patch.object(history_device, "coordinate_matrix_case", return_value={"physical_result":"pending"}) as call:
             with mock.patch("builtins.print"):
