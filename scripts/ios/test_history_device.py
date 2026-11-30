@@ -20,6 +20,7 @@ class CoordinatorTests(unittest.TestCase):
         import copy
         valid = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                  "host_run_dir":"/owned/run-1", "device_run_dir":"/checkout/target/history-runs/run-1",
+                 "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
                  "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                  "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
                  "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
@@ -44,15 +45,13 @@ class CoordinatorTests(unittest.TestCase):
             run = Path(root) / "run-1"
             allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                           "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                          "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
                           "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
                           "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
                           "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
-            source = Path(root) / "allocation.json"
-            source.write_text(json.dumps(allocation))
-            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "preflight", "--run-dir", str(run),
-                                     "--allocation", str(source)], capture_output=True, text=True, timeout=10)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("collectors are pending", result.stderr)
+            prepared, data = history_device.prepare_coordinator(run, allocation)
+            self.assertEqual(prepared, run)
+            self.assertIn("collectors are pending", data["failure"])
             self.assertEqual(json.loads((run / "manifest.json").read_text()), allocation)
             status = history_device.status(run)
             self.assertEqual(status["run_id"], "run-1")
@@ -60,6 +59,74 @@ class CoordinatorTests(unittest.TestCase):
             self.assertFalse((run / "bundle.json").exists())
             with self.assertRaisesRegex(ValueError, "reuse"):
                 history_device.prepare_coordinator(run, allocation)
+
+    def test_bootstrap_joins_installed_build_and_retains_failures_without_device_actions(self):
+        reader = history_device.capture_module().device_reader()
+        listing = json.loads((SCRIPT.parent / "fixtures/history-device/device-list.json").read_text())
+        selected_device = reader.resolve(listing, "M5")
+        class FakeCapture:
+            class CaptureError(Exception):
+                pass
+            def __init__(self, bad):
+                self.bad = bad
+                self.calls = []
+            def literal_argv(self, prefix, command): return prefix + command
+            def device_reader(self): return reader
+            def verify_literal_prefix(self, prefix, receipt):
+                self.calls.append(("prefix", prefix))
+                Path(receipt).write_text("{}")
+            def collect_core_status(self, run, phase, command, hello):
+                self.calls.append(("core", command))
+                return {"identity":{"core_id":"core-1", "pid":7}}
+            def collect_host_config(self, run, prefix, pid, *, phase):
+                return {"pid":pid, "history_mb":50.0, "effective":True}
+            def pull_text(self, run, source, destination, machine, prefix):
+                self.calls.append(("pull", str(source)))
+                name = str(source).removeprefix("/checkout/target/history-runs/run-1/")
+                app = "/checkout/target/history-runs/run-1/target/aarch64-apple-ios/release/yebisu.app"
+                signed = {"app":app, "bundle_id":"com.shin1ohno.yebisu", "target":"aarch64-apple-ios",
+                          "app_sha":"a" * 40, "fork_revision":"b" * 40,
+                          "executable_sha256":"c" * 64, "plist_sha256":"d" * 64,
+                          "macho_uuid":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"}
+                if self.bad == "sha": signed["app_sha"] = "e" * 40
+                if self.bad == "uuid": signed["macho_uuid"] = "missing"
+                install_argv = ["xcrun", "devicectl", "device", "install", "app", "--device", selected_device["identifier"],
+                                app, "--json-output", "/checkout/target/history-runs/run-1/install.json"]
+                if self.bad == "install": install_argv[6] = "other-device"
+                selected = dict(selected_device)
+                if self.bad == "device": selected["udid"] = "wrong-udid"
+                data = {"devices.json":listing, "device-selection.json":{"complete":True,"device":selected},
+                        "build/build-signed.json":signed, "build-status.json":{"complete":True,"app":app,
+                                                                           "app_sha":signed["app_sha"],"fork_revision":signed["fork_revision"]},
+                        "install.json":{"error":None,"info":{"outcome":"success"},"result":{"launchServicesIdentifier":"app-id"}},
+                        "install-status.json":{"complete":True,"exit_code":0,"argv":install_argv}}[name]
+                destination = Path(destination); destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(json.dumps(data))
+            def inventory_binary_directory(self, run, app, label, prefix):
+                binary = "f" * 64 if self.bad == "binary" else "c" * 64
+                return {"files":[{"path":"yebisu","sha256":binary},{"path":"Info.plist","sha256":"d" * 64}]}
+        for bad in (None, "sha", "install", "binary", "uuid", "device"):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "run-1"
+                allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                              "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
+                              "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                              "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                              "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+                fake = FakeCapture(bad)
+                history_device.prepare_coordinator(run, allocation, fake)
+                if bad is None:
+                    result = history_device.bootstrap_preflight(run, allocation, fake)
+                    self.assertTrue(result["complete"])
+                    self.assertEqual(len([call for call in fake.calls if call[0] == "pull"]), 6)
+                    self.assertIn("calibration samples are pending", history_device.status(run)["failure"])
+                else:
+                    with self.assertRaises(ValueError):
+                        history_device.bootstrap_preflight(run, allocation, fake)
+                    self.assertFalse(json.loads((run / "bootstrap-status.json").read_text())["complete"])
+                    self.assertTrue(history_device.status(run)["failure"])
+                self.assertFalse((run / "bundle.json").exists())
 
     def test_named_run_is_owned_and_never_reused(self):
         with tempfile.TemporaryDirectory() as root:

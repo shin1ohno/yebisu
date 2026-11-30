@@ -130,6 +130,9 @@ def validate_allocation(value, capture=None):
     for field in ("host", "core_session", "device", "device_run_dir", "host_run_dir"):
         if not isinstance(value.get(field), str) or not value[field] or "\x00" in value[field]:
             raise ValueError(f"missing or invalid allocation {field}")
+    for field in ("expected_app_sha", "expected_fork_sha"):
+        if not isinstance(value.get(field), str) or not re.fullmatch(r"[0-9a-f]{40}", value[field]):
+            raise ValueError(f"missing or invalid allocation {field}")
     for field in ("host_exec_prefix", "device_exec_prefix", "device_run_prefix",
                   "device_read_prefix", "device_kill_prefix"):
         prefix = value.get(field)
@@ -198,6 +201,104 @@ def prepare_coordinator(run_dir, allocation, capture=None):
     return run, data
 
 
+def bootstrap_preflight(run_dir, allocation, capture=None):
+    """Read the allocated core and pull the owner's retained install evidence."""
+    capture = capture or capture_module()
+    manifest = validate_allocation(allocation, capture)
+    run = Path(run_dir).resolve(strict=True)
+    try:
+        with (run / "manifest.json").open(encoding="utf-8") as stream:
+            retained = json.load(stream)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"retained allocation is unavailable: {error}") from error
+    if retained != manifest:
+        raise ValueError("allocation differs from the retained manifest")
+    outcome_path = run / "bootstrap-status.json"
+    if outcome_path.exists():
+        raise ValueError("refuse to reuse bootstrap evidence")
+    outcome = {"complete": False, "error": None}
+    try:
+        capture.verify_literal_prefix(manifest["host_exec_prefix"], run / "host-prefix.json")
+        capture.verify_literal_prefix(manifest["device_exec_prefix"], run / "device-prefix.json")
+        command = capture.literal_argv(manifest["host_exec_prefix"],
+                                       ["env", f"HC_SESSION={manifest['core_session']}", "hc", "server", "status", "--json"])
+        core = capture.collect_core_status(run, "preflight", command, None)
+        config = capture.collect_host_config(run, manifest["host_exec_prefix"], core["identity"]["pid"], phase="before-attach")
+        if config["pid"] != core["identity"]["pid"]:
+            raise ValueError("host config PID does not match allocated core")
+        remote = Path(manifest["device_run_dir"])
+        pulled = run / "device-evidence"
+        names = ("devices.json", "device-selection.json", "build/build-signed.json", "build-status.json", "install.json", "install-status.json")
+        for name in names:
+            capture.pull_text(run, remote / name, pulled / name, manifest["device_machine"], manifest["device_exec_prefix"])
+        def read(name):
+            with (pulled / name).open(encoding="utf-8") as stream:
+                value = json.load(stream)
+            if not isinstance(value, dict):
+                raise ValueError(f"{name} is not an object")
+            return value
+        listing = read("devices.json")
+        selected, signed = read("device-selection.json"), read("build/build-signed.json")
+        build, installed, install = read("build-status.json"), read("install.json"), read("install-status.json")
+        reader = capture.device_reader()
+        if listing.get("error") is not None or not isinstance(listing.get("info"), dict) or listing["info"].get("outcome") != "success":
+            raise ValueError("device listing does not confirm success")
+        try:
+            device = reader.resolve(listing, manifest["device"])
+        except reader.Unresolved as error:
+            raise ValueError(f"selected device cannot be resolved: {error}") from error
+        if device != selected.get("device"):
+            raise ValueError("selected device differs from the retained listing")
+        app = signed.get("app")
+        if (selected.get("complete") is not True or not isinstance(device, dict)
+                or device.get("type") != "iPad" or not device.get("identifier") or not device.get("udid")
+                or manifest["device"] not in (device.get("name"), device.get("identifier"), device.get("udid"))):
+            raise ValueError("selected physical device does not match allocation")
+        if (build.get("complete") is not True or install.get("complete") is not True
+                or build.get("app") != app or build.get("app_sha") != signed.get("app_sha")
+                or build.get("fork_revision") != signed.get("fork_revision")
+                or not isinstance(app, str) or Path(app) != remote / "target/aarch64-apple-ios/release/yebisu.app"
+                or signed.get("bundle_id") != "com.shin1ohno.yebisu" or signed.get("target") != "aarch64-apple-ios"
+                or signed.get("app_sha") != manifest["expected_app_sha"]
+                or signed.get("fork_revision") != manifest["expected_fork_sha"]):
+            raise ValueError("signed build identity does not match allocation")
+        for field in ("executable_sha256", "plist_sha256"):
+            if not isinstance(signed.get(field), str) or not re.fullmatch(r"[0-9a-f]{64}", signed[field]):
+                raise ValueError(f"signed build lacks {field}")
+        if not isinstance(signed.get("macho_uuid"), str) or not re.fullmatch(r"[0-9A-Fa-f-]{36}", signed["macho_uuid"]):
+            raise ValueError("signed build lacks Mach-O UUID")
+        identifiers = list(reader.find_values(installed.get("result", {}), "launchServicesIdentifier"))
+        if len(identifiers) != 1 or not isinstance(identifiers[0], str) or not identifiers[0]:
+            raise ValueError("install receipt lacks a unique launch identifier")
+        expected_install = ["xcrun", "devicectl", "device", "install", "app", "--device", device["identifier"],
+                            app, "--json-output", str(remote / "install.json")]
+        if (install.get("argv") != expected_install or type(install.get("exit_code")) is not int or install["exit_code"] != 0
+                or installed.get("error") is not None or not isinstance(installed.get("info"), dict)
+                or installed["info"].get("outcome") != "success"):
+            raise ValueError("install receipt does not match the selected build and device")
+        inventory = capture.inventory_binary_directory(run, app, "app", manifest["device_exec_prefix"])
+        files = inventory.get("files") if isinstance(inventory, dict) else None
+        if not isinstance(files, list):
+            raise ValueError("signed app inventory is missing")
+        for name, field in (("yebisu", "executable_sha256"), ("Info.plist", "plist_sha256")):
+            matches = [item for item in files if isinstance(item, dict) and item.get("path") == name]
+            if len(matches) != 1 or matches[0].get("sha256") != signed[field]:
+                raise ValueError(f"signed app inventory differs for {name}")
+        outcome.update(complete=True, core=core["identity"], host_config=config, device=device,
+                       app=app, app_inventory=inventory, error=None)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(outcome_path, outcome)
+    data = status(run)
+    data.update(phase="incomplete", updated_at=datetime.now(timezone.utc).isoformat(),
+                failure=("physical calibration samples are pending" if outcome["complete"] else outcome["error"]),
+                owner_action="wait for the controller; do not connect the target yet")
+    atomic_json(run / "run-status.json", data)
+    if not outcome["complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()
@@ -254,6 +355,9 @@ def main(argv=None):
                 with args.allocation.open(encoding="utf-8") as stream:
                     allocation = json.load(stream)
                 run, data = prepare_coordinator(args.run_dir, allocation)
+                data = bootstrap_preflight(run, allocation)
+                print(run, file=sys.stderr)
+                raise ValueError("physical calibration samples are pending")
             else:
                 if args.root is None:
                     raise ValueError("--run-dir requires a controller allocation")
