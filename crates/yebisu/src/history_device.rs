@@ -10,6 +10,16 @@ pub(crate) fn restore_allowed(history_qa: bool) -> bool {
     !history_qa
 }
 
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn seed_selected_session(
+    state: &mut crate::shell::herdr2_frame::Herdr2State,
+    manifest: Option<&Manifest>,
+) {
+    if let Some(manifest) = manifest {
+        state.confirm_session(&manifest.host, &manifest.core_session);
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LayoutSizes {
     pub(crate) cell_bytes: usize,
@@ -133,6 +143,20 @@ impl HistoryQa {
             .map_err(|_| Error::HistoryConfig("history QA was already started"))?;
         Ok(qa)
     }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn record_connect_request(
+    qa: Option<&HistoryQa>,
+    host: &str,
+    session: &str,
+) -> Result<()> {
+    if let Some(qa) = qa {
+        qa.record(
+            serde_json::json!({"kind":"qa-connect-request", "host":host, "core_session":session}),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]

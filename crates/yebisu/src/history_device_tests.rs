@@ -24,6 +24,57 @@ fn normal_launch_restores_and_history_mode_starts_disconnected() {
 }
 
 #[test]
+fn qa_session_seed_is_in_memory_and_normal_launch_is_unchanged() -> crate::Result<()> {
+    let mut state = crate::shell::herdr2_frame::Herdr2State::default();
+    super::seed_selected_session(&mut state, None);
+    assert_eq!(state.selected_session("example"), "default");
+    let manifest = Manifest::parse(&manifest().to_string())?;
+    super::seed_selected_session(&mut state, Some(&manifest));
+    assert_eq!(state.selected_session("example"), "owned-session");
+    assert_eq!(state.selected_session("other"), "default");
+    Ok(())
+}
+
+#[test]
+fn connect_request_is_recorded_only_for_qa() -> Result<(), Box<dyn std::error::Error>> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let directory = std::env::temp_dir().join(format!(
+        "history-connect-{}-{}",
+        std::process::id(),
+        stamp.as_nanos()
+    ));
+    std::fs::create_dir(&directory)?;
+    let path = directory.join("history.jsonl");
+    super::record_connect_request(None, "example", "owned-session")?;
+    assert!(!path.exists());
+    let observation = crate::observation::Observation::history_at(
+        path.clone(),
+        "run-123".into(),
+        "launch-1".into(),
+    );
+    let qa = super::HistoryQa {
+        manifest: Manifest::parse(&manifest().to_string())?,
+        observation,
+        launch_id: "launch-1".into(),
+    };
+    super::record_connect_request(Some(&qa), "example", "owned-session")?;
+    assert!(
+        qa.observation
+            .flush(std::time::Duration::from_secs(3))
+            .is_ok()
+    );
+    let value: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&path)?.trim())?;
+    assert_eq!(value["kind"], "qa-connect-request");
+    assert_eq!(value["host"], "example");
+    assert_eq!(value["core_session"], "owned-session");
+    assert!(value["time"].as_f64().is_some());
+    drop(qa);
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(directory)?;
+    Ok(())
+}
+
+#[test]
 fn dedicated_writer_persists_the_received_record() -> Result<(), Box<dyn std::error::Error>> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
     let directory = std::env::temp_dir().join(format!(

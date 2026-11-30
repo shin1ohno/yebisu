@@ -88,6 +88,12 @@ impl Smoke {
         target: SessionTarget,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        crate::history_device::record_connect_request(
+            crate::history_device::current().as_deref(),
+            &target.host,
+            &target.name,
+        )?;
         let result = self.start_named_core(target, cx);
         if let Err(error) = &result {
             self.terminal.live.status = error.to_string();

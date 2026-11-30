@@ -494,6 +494,10 @@ pub(crate) fn run() {
             entity.update(cx, |this, cx| {
                 #[cfg(not(target_abi = "sim"))]
                 {
+                    crate::history_device::seed_selected_session(
+                        &mut this.shell.herdr2,
+                        history_qa.as_ref().map(|qa| &qa.manifest),
+                    );
                     this.history_qa = history_qa;
                 }
                 #[cfg(target_abi = "sim")]
