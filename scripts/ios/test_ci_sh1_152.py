@@ -142,6 +142,7 @@ UNRELATED = {
     "forwards": "outside the checks: port forwards (issue 140), polled from app.rs and paused from reconnect.rs; no edit-menu check starts one",
     "front_layer": "outside the checks: P12 front layer, called from app.rs",
     "handoff_qa": "YEBISU_HANDOFF_QA is set only by testSH154CoreImage (SmokeQA.swift:532), which none of the four checks runs",
+    "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
                      "no edit-menu check opens that page or reads a host file",
     "hosts": "outside the checks: host list, called from terminal_view.rs",

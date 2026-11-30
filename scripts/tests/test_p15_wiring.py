@@ -68,8 +68,10 @@ class WiringTests(unittest.TestCase):
 
     def test_the_tunnel_of_a_core_link_ends_with_a_receipt_not_a_bare_drop(self):
         core = text("core.rs")
-        self.assertRegex(core, r"impl Drop for SshStream")
-        self.assertIn("crate::tunnel_end::end(&self.tunnel)", core)
+        self.assertIn("mod ssh_stream;", core)
+        stream = text("core/ssh_stream.rs")
+        self.assertRegex(stream, r"impl Drop for SshStream")
+        self.assertIn("crate::tunnel_end::end(&self.tunnel)", stream)
 
     def test_the_page_never_reads_before_it_is_open_and_always_ends_the_read(self):
         sheet = text("settings_sheet.rs")
