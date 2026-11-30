@@ -1,5 +1,6 @@
 //! P15 content mounted inside P11's production modal. Remote reads fail closed.
 mod editor;
+mod field;
 mod worker;
 use crate::{
     app::Smoke,
