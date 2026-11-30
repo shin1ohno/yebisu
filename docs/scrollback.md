@@ -99,7 +99,9 @@ assign the mini build and M5 slots, select the device identifiers and provide th
 and device execution prefixes plus the explicit `device_machine`. It also supplies the host's
 owner-only runtime and state directories, exact allocated socket, protected-session list and
 the allocated core's observed ID, PID and holder ID; an absent socket or changed core boot
-invalidates the run. If the actual Activity
+invalidates the run. The main recorder's allocation includes a limit from 1 to 7,200 seconds
+and literal run/read/status/remove prefixes. It exits naturally at that limit; a live recorder
+at the limit plus 60 seconds is left for the controller to inspect. If the actual Activity
 Monitor export has no physical-footprint column, the controller chooses the supported metric
 before the run. A real calibration sample of each kind is required; synthetic fixtures do not
 calibrate a physical parser.

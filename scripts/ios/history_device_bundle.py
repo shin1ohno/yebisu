@@ -886,3 +886,81 @@ def produce_candidate(run_dir, transcript, app_sha, fork_sha, runner=None):
         if os.path.exists(temporary):
             os.unlink(temporary)
     return status
+
+
+def validate_synthetic_report(report, expected_pid, executable):
+    """Reject unknown normalized report shapes; real IPS mapping is uncalibrated."""
+    if not isinstance(report, dict) or report.get("kind") not in ("crash", "jetsam"):
+        raise EvidenceError("unknown report format")
+    if type(report.get("pid")) is not int or report["pid"] != expected_pid:
+        raise EvidenceError("report PID mismatch")
+    if report.get("executable") != executable or not isinstance(report.get("timestamp"), str) or not report["timestamp"]:
+        raise EvidenceError("report identity or time missing")
+    return {"calibrated": False, "kind": report["kind"]}
+
+
+def validate_synthetic_inventory(entries):
+    """Validate normalized synthetic inventory rows; the device mapping is uncalibrated."""
+    if not isinstance(entries, list):
+        raise EvidenceError("invalid crash inventory")
+    seen = set()
+    for row in entries:
+        if not isinstance(row, dict):
+            raise EvidenceError("invalid crash inventory entry")
+        name, size = row.get("name"), row.get("size")
+        if (not isinstance(name, str) or not name or name in seen or "/" in name
+                or name in (".", "..") or type(size) is not int or size < 0):
+            raise EvidenceError("invalid or duplicate crash inventory entry")
+        seen.add(name)
+    return {"calibrated": False, "names": sorted(seen)}
+
+def validate_synthetic_process_rows(rows, expected_pid, bundle_id, executable):
+    """Validate normalized synthetic rows; the real devicectl mapping is uncalibrated."""
+    if type(expected_pid) is not int or expected_pid <= 0:
+        raise EvidenceError("invalid expected PID")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise EvidenceError("invalid synthetic process rows")
+    matches = [row for row in rows if row.get("pid") == expected_pid]
+    if len(matches) != 1 or type(matches[0].get("pid")) is not int:
+        raise EvidenceError("target PID is missing or ambiguous")
+    if matches[0].get("bundle_id") != bundle_id or matches[0].get("executable") != executable:
+        raise EvidenceError("process identity mismatch")
+    return {"calibrated": False, "pid": expected_pid}
+
+
+
+def validate_synthetic_memory_rows(rows, expected_pid, metric, unit, start, end, max_gap):
+    """Check normalized synthetic samples without asserting an xctrace schema."""
+    import math
+    if unit != "bytes":
+        raise EvidenceError("memory unit mismatch")
+    if not isinstance(metric, str) or not metric:
+        raise EvidenceError("missing memory column")
+    if type(expected_pid) is not int or expected_pid <= 0 or not isinstance(rows, list):
+        raise EvidenceError("invalid memory sample input")
+    if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+            for value in (start, end, max_gap)) or end <= start or max_gap <= 0):
+        raise EvidenceError("invalid memory interval")
+    selected = []
+    first, previous = None, None
+    for row in rows:
+        if not isinstance(row, dict) or row.get("pid") != expected_pid:
+            raise EvidenceError("memory PID mismatch")
+        if row.get("metric") != metric or row.get("unit") != unit:
+            raise EvidenceError("memory column or unit mismatch")
+        timestamp, value = row.get("time"), row.get("bytes")
+        if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
+                or not math.isfinite(timestamp) or type(value) is not int or value <= 0):
+            raise EvidenceError("invalid memory sample")
+        if previous is not None and (timestamp <= previous or timestamp - previous > max_gap):
+            raise EvidenceError("memory clock gap or ordering")
+        if first is None:
+            first = timestamp
+        previous = timestamp
+        if start <= timestamp <= end:
+            selected.append(value)
+    if not selected:
+        raise EvidenceError("empty memory interval")
+    if first > start or previous < end:
+        raise EvidenceError("memory interval coverage missing")
+    return {"calibrated": False, "maximum": max(selected)}

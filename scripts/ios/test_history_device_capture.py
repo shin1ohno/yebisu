@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import history_device_capture as capture
+import history_device_recorder as recorder
 
 
 class LiteralWrapperTests(unittest.TestCase):
@@ -247,6 +248,109 @@ class CalibrationTests(unittest.TestCase):
                 capture.calibration_trace(root, "DEVICE-UDID", 42, runner=runner)
             self.assertEqual(len(calls), 1)
             self.assertFalse(json.loads((Path(root) / "calibration-status.json").read_text())["capture_complete"])
+
+
+class MainRecorderTests(unittest.TestCase):
+    def test_unparented_nonnotifying_prefix_is_required_before_launch(self):
+        good = ["hc","run","--json","--bg","--no-parent","--no-notify","--on","mini","--"]
+        for mutation in ("parent", "notify", "explicit-parent"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
+                prefix = list(good)
+                if mutation == "parent": prefix.remove("--no-parent")
+                elif mutation == "notify": prefix.remove("--no-notify")
+                else: prefix.insert(-1, "--parent=t1")
+                allocation = {"recorder_time_limit":1,"device_run_dir":"/checkout/target/history-runs/run-1",
+                              "device_exec_prefix":["device"],"device_machine":"mini","device_run_prefix":prefix,
+                              "device_read_prefix":["hc","read"],"device_status_prefix":["hc","get","--json"],"device_remove_prefix":["hc","rm","--json"]}
+                identity = {"calibrated":True,"pid":42,"udid":"udid","bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}
+                calibration = {"mapping_verified":True,"pid":42,"device":"udid"}
+                calls = []
+                def runner(argv, **_kwargs): calls.append(argv); return subprocess.CompletedProcess(argv, 0, '', '')
+                with self.assertRaises(recorder.CaptureError):
+                    recorder.start_main_trace(root, allocation, "udid", 42, identity, calibration, runner=runner)
+                self.assertEqual(calls, [])
+
+    def test_remote_recorder_waits_for_natural_exit_and_never_signals(self):
+        class Clock:
+            value = 0
+            def now(self): return self.value
+            def sleep(self, seconds): self.value += seconds
+        for case in ("success", "signal", "nonzero", "live", "nineteen", "address", "missing-trace", "truncated-output"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                run = Path(root)
+                allocation = {"recorder_time_limit":1, "device_run_dir":"/checkout/target/history-runs/run-1",
+                              "device_exec_prefix":["device"], "device_machine":"mini",
+                              "device_run_prefix":["hc","run","--json","--bg","--no-parent","--no-notify","--on","mini","--"],
+                              "device_read_prefix":["hc","read"],"device_status_prefix":["hc","get","--json"], "device_remove_prefix":["hc","rm","--json"]}
+                identity = {"calibrated":True,"pid":42,"udid":"udid","bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}
+                calibration = {"mapping_verified":True,"pid":42,"device":"udid"}
+                calls = []
+                clock = Clock()
+                trace_argv = None
+                gets = 0
+                def runner(argv, **_kwargs):
+                    nonlocal trace_argv, gets
+                    calls.append(argv)
+                    self.assertNotIn("kill", argv)
+                    if argv[:2] == ["hc","run"]:
+                        trace_argv = argv[argv.index("--") + 1:]
+                        return subprocess.CompletedProcess(argv, 0, json.dumps({"address":"mini/t1"}), "")
+                    if argv[:2] == ["hc","get"]:
+                        gets += 1
+                        state = "live" if gets <= 2 or case == "live" else "finished"
+                        address = "mini/t2" if case == "address" and gets > 1 else "mini/t1"
+                        code = 3 if case == "nonzero" and state == "finished" else (0 if state == "finished" else None)
+                        signal = "SIGTERM" if case == "signal" and state == "finished" else None
+                        return subprocess.CompletedProcess(argv, 0, json.dumps({"address":address,"pid":123,
+                            "state":state,"exit_code":code,"signal":signal,"argv":trace_argv}), "")
+                    if argv[:2] == ["hc","rm"]:
+                        self.assertGreater(gets, 2, "cannot remove a live recorder")
+                        return subprocess.CompletedProcess(argv, 0, '{}', '')
+                    if argv[:2] == ["hc","read"]:
+                        return subprocess.CompletedProcess(argv, 0, '[hc] incomplete' if case == "truncated-output" else 'recorder output', '')
+                    return subprocess.CompletedProcess(argv, 0, '', '')
+                started, process = recorder.start_main_trace(run, allocation, "udid", 42, identity, calibration,
+                                                             runner=runner, monotonic=clock.now)
+                self.assertIsNone(process)
+                def inventory(*_args):
+                    if case == "missing-trace": raise recorder.CaptureError("trace is missing or unreadable")
+                    return {"files":[{"path":"recorded"}]}
+                def progress(): return 19 if case == "nineteen" else 20
+                if case == "success":
+                    result = recorder.wait_main_trace(run, allocation, started, process, progress, runner=runner,
+                                                     monotonic=clock.now, sleep=clock.sleep, inventory=inventory)
+                    self.assertTrue(result["complete"])
+                else:
+                    with self.assertRaises(recorder.CaptureError):
+                        recorder.wait_main_trace(run, allocation, started, process, progress, runner=runner,
+                                                monotonic=clock.now, sleep=clock.sleep, inventory=inventory)
+                end = json.loads((run / "main-recorder-end.json").read_text())
+                if case == "live":
+                    self.assertEqual((end["state"], end["last_observed_state"], end["pid"]), ("failed", "live", 123))
+                if case == "nineteen": self.assertEqual(end["state"], "incomplete")
+                removed = [argv for argv in calls if argv[:2] == ["hc","rm"]]
+                self.assertEqual(len(removed), 0 if case in ("live", "address", "truncated-output", "signal", "nonzero") else 1)
+                self.assertTrue(all(argv[-1] == "mini/t1" for argv in removed))
+
+    def test_local_recorder_keeps_its_handle_and_never_signals(self):
+        class Process:
+            pid = 321
+            states = iter((None, 0))
+            def poll(self): return next(self.states)
+            def kill(self): raise AssertionError("recorder must not be killed")
+            def terminate(self): raise AssertionError("recorder must not be terminated")
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            allocation = {"recorder_time_limit":5,"device_run_dir":str(run),"device_exec_prefix":[]}
+            identity = {"calibrated":True,"pid":42,"udid":"udid","bundle_id":"com.shin1ohno.yebisu","executable":"yebisu"}
+            calibration = {"mapping_verified":True,"pid":42,"device":"udid"}
+            def runner(argv, **_kwargs): return subprocess.CompletedProcess(argv, 0, '', '')
+            def popen(_argv, **_kwargs): return Process()
+            started, process = recorder.start_main_trace(run, allocation, "udid", 42, identity, calibration,
+                                                         runner=runner, popen=popen, monotonic=lambda:0)
+            result = recorder.wait_main_trace(run, allocation, started, process, lambda:20, runner=runner,
+                monotonic=lambda:0, sleep=lambda _seconds:None, inventory=lambda *_args: {})
+            self.assertTrue(result["complete"])
 
 
 class LaunchTests(unittest.TestCase):

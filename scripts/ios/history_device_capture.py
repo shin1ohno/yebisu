@@ -760,80 +760,29 @@ def terminate_after_inspection(run_dir, device, runner=subprocess.run, exit_vali
 
 
 def validate_synthetic_process_rows(rows, expected_pid, bundle_id, executable):
-    """Validate normalized synthetic rows; the real devicectl mapping is uncalibrated."""
-    if type(expected_pid) is not int or expected_pid <= 0:
-        raise CaptureError("invalid expected PID")
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        raise CaptureError("invalid synthetic process rows")
-    matches = [row for row in rows if row.get("pid") == expected_pid]
-    if len(matches) != 1 or type(matches[0].get("pid")) is not int:
-        raise CaptureError("target PID is missing or ambiguous")
-    if matches[0].get("bundle_id") != bundle_id or matches[0].get("executable") != executable:
-        raise CaptureError("process identity mismatch")
-    return {"calibrated": False, "pid": expected_pid}
+    return synthetic_bundle_adapter("validate_synthetic_process_rows", rows, expected_pid, bundle_id, executable)
 
 
 def validate_synthetic_memory_rows(rows, expected_pid, metric, unit, start, end, max_gap):
-    """Check normalized synthetic samples without asserting an xctrace schema."""
-    if unit != "bytes":
-        raise CaptureError("memory unit mismatch")
-    if not isinstance(metric, str) or not metric:
-        raise CaptureError("missing memory column")
-    if type(expected_pid) is not int or expected_pid <= 0 or not isinstance(rows, list):
-        raise CaptureError("invalid memory sample input")
-    if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
-            for value in (start, end, max_gap)) or end <= start or max_gap <= 0):
-        raise CaptureError("invalid memory interval")
-    selected = []
-    first, previous = None, None
-    for row in rows:
-        if not isinstance(row, dict) or row.get("pid") != expected_pid:
-            raise CaptureError("memory PID mismatch")
-        if row.get("metric") != metric or row.get("unit") != unit:
-            raise CaptureError("memory column or unit mismatch")
-        timestamp, value = row.get("time"), row.get("bytes")
-        if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
-                or not math.isfinite(timestamp) or type(value) is not int or value <= 0):
-            raise CaptureError("invalid memory sample")
-        if previous is not None and (timestamp <= previous or timestamp - previous > max_gap):
-            raise CaptureError("memory clock gap or ordering")
-        if first is None:
-            first = timestamp
-        previous = timestamp
-        if start <= timestamp <= end:
-            selected.append(value)
-    if not selected:
-        raise CaptureError("empty memory interval")
-    if first > start or previous < end:
-        raise CaptureError("memory interval coverage missing")
-    return {"calibrated": False, "maximum": max(selected)}
+    return synthetic_bundle_adapter("validate_synthetic_memory_rows", rows, expected_pid, metric, unit, start, end, max_gap)
+
+
+def synthetic_bundle_adapter(name, *args):
+    spec = importlib.util.spec_from_file_location("history_device_bundle", Path(__file__).with_name("history_device_bundle.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return getattr(module, name)(*args)
+    except module.EvidenceError as error:
+        raise CaptureError(str(error)) from error
 
 
 def validate_synthetic_report(report, expected_pid, executable):
-    """Reject unknown normalized report shapes; real IPS mapping is uncalibrated."""
-    if not isinstance(report, dict) or report.get("kind") not in ("crash", "jetsam"):
-        raise CaptureError("unknown report format")
-    if type(report.get("pid")) is not int or report["pid"] != expected_pid:
-        raise CaptureError("report PID mismatch")
-    if report.get("executable") != executable or not isinstance(report.get("timestamp"), str) or not report["timestamp"]:
-        raise CaptureError("report identity or time missing")
-    return {"calibrated": False, "kind": report["kind"]}
+    return synthetic_bundle_adapter("validate_synthetic_report", report, expected_pid, executable)
 
 
 def validate_synthetic_inventory(entries):
-    """Validate normalized synthetic inventory rows; the device mapping is uncalibrated."""
-    if not isinstance(entries, list):
-        raise CaptureError("invalid crash inventory")
-    seen = set()
-    for row in entries:
-        if not isinstance(row, dict):
-            raise CaptureError("invalid crash inventory entry")
-        name, size = row.get("name"), row.get("size")
-        if (not isinstance(name, str) or not name or name in seen or "/" in name
-                or name in (".", "..") or type(size) is not int or size < 0):
-            raise CaptureError("invalid or duplicate crash inventory entry")
-        seen.add(name)
-    return {"calibrated": False, "names": sorted(seen)}
+    return synthetic_bundle_adapter("validate_synthetic_inventory", entries)
 
 
 HOST_CONFIG_PROBE = r'''
