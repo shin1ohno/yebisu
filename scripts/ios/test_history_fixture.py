@@ -32,6 +32,38 @@ def wait_phase(path, phase, process):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_full_60000_row_fill_has_no_wrap_or_final_newline(self):
+        with tempfile.TemporaryDirectory() as root:
+            master, slave = os.openpty()
+            self.addCleanup(os.close, master)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
+            receipt = Path(root) / "fixture.json"
+            process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "--receipt", str(receipt),
+                                        "--columns", "200"], stdin=slave, stdout=slave,
+                                       stderr=subprocess.PIPE, close_fds=True)
+            os.close(slave)
+            self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+            wait_phase(receipt, "waiting", process)
+            os.write(master, b'{"op":"init","terminal":"t7"}\n')
+            wait_phase(receipt, "ready", process)
+            os.write(master, b'{"op":"fill"}\n')
+            expected_length = 60000 * 199 + 59999 * 2
+            output = bytearray()
+            deadline = time.monotonic() + 60
+            while len(output) < expected_length and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    output.extend(os.read(master, 65536))
+            self.assertEqual(len(output), expected_length)
+            lines = bytes(output).split(b"\r\n")
+            self.assertEqual(len(lines), 60000)
+            for ordinal, line in enumerate(lines):
+                self.assertEqual(line, f"t7:{ordinal:07d}".encode().ljust(199, b" "))
+            completed = wait_phase(receipt, "idle", process)
+            self.assertEqual((completed["emitted"], completed["live_rows"]), (60000, 40))
+            os.write(master, b'{"op":"stop"}\n')
+            self.assertEqual(process.wait(timeout=10), 0)
+            process.stderr.close()
+
     def test_exact_silent_pty_output_and_retained_geometry(self):
         for columns, live_rows in ((120, 24), (200, 40)):
             with self.subTest(columns=columns), tempfile.TemporaryDirectory() as root:
