@@ -25,6 +25,7 @@ use std::{
 };
 
 mod active;
+mod tab_commands;
 
 use active::Active;
 
@@ -63,9 +64,9 @@ pub(super) fn run(
     }
     let available = backend.core().list(false)?.terminals;
     if expected_core_id.is_some() {
-        reconcile_live(&mut workspace, &available);
+        tab_commands::reconcile_live(&mut workspace, &available);
     } else {
-        reconcile(&mut workspace, &available);
+        tab_commands::reconcile(&mut workspace, &available);
     }
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
@@ -353,20 +354,21 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    workspace.tabs.push(spawn_tab(&backend)?);
-                    workspace.active = workspace.tabs.len() - 1;
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
                     persist = true;
                     changed = true;
                     epoch += 1;
                 }
                 Command::SelectTab(id) => {
-                    if let Some(index) = workspace.tabs.iter().position(|tab| tab.id == id)
-                        && index != workspace.active
-                    {
-                        workspace.active = index;
-                        doc.note_tab(&mut workspace);
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    if let Some(next) = tab_commands::select(
+                        &backend,
+                        &mut workspace,
+                        &mut doc,
+                        &id,
+                        size,
+                        column.latest(),
+                    )? {
+                        active = next;
                         persist = true;
                         changed = true;
                         epoch += 1;
@@ -421,25 +423,17 @@ pub(super) fn run(
                     persist = true;
                 }
                 Command::FocusAddress(address) => {
-                    let switched = doc.focus(&address, &mut workspace);
-                    if let Some((tab, pane)) = locate(&workspace, &address) {
-                        if switched || tab != workspace.active {
-                            workspace.active = tab;
-                            workspace.tabs[tab].layout.active = pane;
-                            active =
-                                Active::attach(&backend, &mut workspace, size, column.latest())?;
-                        } else {
-                            let saved = &mut workspace.tabs[tab].layout;
-                            active.focus(saved, pane)?;
-                        }
-                    } else {
-                        let available = backend.core().list(false)?.terminals;
-                        if !focus_address(&mut workspace, &address, &available) {
-                            continue;
-                        }
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    if !tab_commands::focus_address(
+                        &backend,
+                        &mut workspace,
+                        &mut doc,
+                        &mut active,
+                        &address,
+                        size,
+                        column.latest(),
+                    )? {
+                        continue;
                     }
-                    doc.note_tab(&mut workspace);
                     persist = true;
                     changed = true;
                     epoch += 1;
@@ -859,62 +853,6 @@ fn label(info: &ListedTerminal) -> String {
         .unwrap_or_else(|| "Shell".to_owned())
 }
 
-fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
-    let active = workspace
-        .tabs
-        .get(workspace.active)
-        .map(|tab| tab.id.clone());
-    for tab in &mut workspace.tabs {
-        let focus = tab.layout.ids.get(tab.layout.active).cloned();
-        tab.layout
-            .ids
-            .retain(|id| available.iter().any(|info| info.address == id.as_str()));
-        tab.layout.active = tab
-            .layout
-            .ids
-            .iter()
-            .position(|id| Some(id) == focus.as_ref())
-            .unwrap_or(0);
-        if let Some(info) = available.iter().find(|info| {
-            tab.layout
-                .ids
-                .first()
-                .is_some_and(|id| id.as_str() == info.address)
-        }) {
-            tab.label = label(info);
-        }
-    }
-    workspace.tabs.retain(|tab| !tab.layout.ids.is_empty());
-    workspace.active = workspace
-        .tabs
-        .iter()
-        .position(|tab| Some(&tab.id) == active.as_ref())
-        .unwrap_or(0);
-}
-
-fn reconcile_live(workspace: &mut Workspace, available: &[ListedTerminal]) {
-    reconcile(workspace, available);
-    let mut seen = workspace
-        .tabs
-        .iter()
-        .flat_map(|tab| tab.layout.ids.iter().map(|id| id.as_str().to_owned()))
-        .collect::<std::collections::HashSet<_>>();
-    for info in available {
-        if info.state == TerminalState::Live
-            && !seen.contains(&info.address)
-            && let Ok(mut tab) = new_tab(info)
-        {
-            // The first pane of a surviving split may have exited. Never reuse
-            // the split's stored tab id for an independently discovered pane.
-            while workspace.tabs.iter().any(|existing| existing.id == tab.id) {
-                tab.id.push('+');
-            }
-            seen.insert(info.address.clone());
-            workspace.tabs.push(tab);
-        }
-    }
-}
-
 pub(super) fn catalog_sessions(
     root: Option<&Path>,
     host: &str,
@@ -931,7 +869,7 @@ pub(super) fn catalog_sessions(
                 .inspect_err(|error| tracing::warn!(%error, %name, "Read Herdr 2 layout"))
                 .unwrap_or_default();
             if let Some(Some(row)) = observed.remove(&name) {
-                reconcile_live(&mut saved, &row.terminals);
+                tab_commands::reconcile_live(&mut saved, &row.terminals);
                 let statuses = row
                     .terminals
                     .iter()
