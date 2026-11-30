@@ -162,12 +162,12 @@ fn host_settings_texts(shown: &Display) -> Vec<&str> {
 }
 
 #[cfg(any(
-    test,
+    all(test, not(target_os = "ios")),
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
 ))]
 pub(crate) const ENTRY_ALPHA: &str = "qa@alpha.p15-entry.invalid";
 #[cfg(any(
-    test,
+    all(test, not(target_os = "ios")),
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
 ))]
 pub(crate) const ENTRY_BETA: &str = "qa@beta.p15-entry.invalid";
@@ -176,7 +176,7 @@ pub(crate) fn entry_fixture_enabled() -> bool {
     std::env::var_os("YEBISU_P15_ENTRY_QA").is_some()
 }
 #[cfg(any(
-    test,
+    all(test, not(target_os = "ios")),
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
 ))]
 pub(crate) fn entry_fixture_connect<T>(

@@ -29,6 +29,7 @@ fn request(status: &Status) -> Option<&Identity> {
 }
 
 impl Fence {
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(super) fn request_id(&self) -> u64 {
         self.request.request_id
     }
