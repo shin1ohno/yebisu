@@ -470,14 +470,14 @@ class PostGateFixtureControlTests(unittest.TestCase):
             with self.subTest(action=action), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
                 manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
-                spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"tab_ids":["target","parking"],"connection_id":3}
+                spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"tab_ids":["target","parking"],"connection_id":3,"pid":42,"sequence":1}
                 fixture = {"run_id":run.name,"terminal":"t1","phase":phase,"error":None,"emitted":60000,
                            "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":observations[:count],"editor_alt_entry":True}
-                events = [{"kind":"tab-transition","run_id":run.name,"sequence":1,"from":"target","to":"parking","connection_id":3},
-                          {"kind":"tab-transition","run_id":run.name,"sequence":2,"from":"parking","to":"target","connection_id":3},
-                          {"kind":"post-gate-visible","run_id":run.name,"sequence":3,"terminal_id":"t1","tab_id":"target",
+                events = [{"kind":"tab-transition","run_id":run.name,"sequence":11,"from":"target","to":"parking","connection_id":3},
+                          {"kind":"tab-transition","run_id":run.name,"sequence":12,"from":"parking","to":"target","connection_id":3},
+                          {"kind":"post-gate-visible","run_id":run.name,"sequence":13,"terminal_id":"t1","tab_id":"target",
                            "blank":False,"history_rows":0,"offset":0,"connection_id":3}]
-                gate = {"run_id":run.name,"source":"synthetic"}
+                gate = {"run_id":run.name,"source":"synthetic","pid":42,"last_sequence":10}
                 scroll = {"run_id":run.name,"terminal":"t1","physical_result":"pass"}
                 input_qa = {"run_id":run.name,"terminal":"t1","physical_results":{"japanese":"pass","hardware_keyboard":"pass","candidate_cursor":"pass"}}
                 def read(path):
@@ -488,13 +488,18 @@ class PostGateFixtureControlTests(unittest.TestCase):
                     if action == "editor-stop":
                         with self.assertRaisesRegex(ValueError, "editor return"):
                             qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events[:-1], adapter, None,
-                                                         gate_verifier=lambda _gate,_run:"synthetic")
+                                                         event_cursor=10, gate_verifier=lambda _gate,_run:"synthetic")
+                        adapter.run_literal.assert_not_called()
+                        stale = [{**events[0], "sequence":10}, *events[1:]]
+                        with self.assertRaisesRegex(ValueError, "editor return"):
+                            qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, stale, adapter, None,
+                                                         event_cursor=10, gate_verifier=lambda _gate,_run:"synthetic")
                         adapter.run_literal.assert_not_called()
                     result = qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events, adapter, None,
-                                                          gate_verifier=lambda _gate,_run:"synthetic")
+                                                          event_cursor=10, gate_verifier=lambda _gate,_run:"synthetic")
                     with self.assertRaisesRegex(ValueError, "already attempted"):
                         qa.post_gate_fixture_control(run, manifest, spawned, fixture, action, events, adapter, None,
-                                                     gate_verifier=lambda _gate,_run:"synthetic")
+                                                     event_cursor=10, gate_verifier=lambda _gate,_run:"synthetic")
                 self.assertEqual(adapter.run_literal.call_count, 1)
                 command = adapter.run_literal.call_args.args[1]
                 self.assertEqual(command[command.index("--sequence") + 1], str(sequence))
@@ -508,17 +513,17 @@ class PostGateFixtureControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
             manifest = {"run_id":run.name,"case":"primary","fixture_script":"/owned/qa-run/history-fixture.py","host_exec_prefix":[]}
-            spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"]}
+            spawned = {"run_id":run.name,"terminal_ids":["t1","t2","t3","t4","park"],"pid":42,"sequence":1}
             fixture = {"run_id":run.name,"terminal":"foreign","phase":"idle","error":None,"emitted":60000,
                        "control_dir":"/owned/qa-run/fixture-qa-run-0.control","input_observations":[]}
-            gate = {"run_id":run.name,"source":"synthetic"}
+            gate = {"run_id":run.name,"source":"synthetic","pid":42,"last_sequence":10}
             scroll = {"run_id":run.name,"terminal":"foreign","physical_result":"pass"}
             def read(path): return json.dumps(gate if path.name == "gate-pass.json" else scroll).encode(), (1,2,3,4)
             adapter = mock.Mock(); adapter.CaptureError = capture.CaptureError; adapter.atomic_json = capture.atomic_json
             with mock.patch.object(qa, "_qa_read_owned", side_effect=read):
                 with self.assertRaisesRegex(ValueError, "original owned target"):
                     qa.post_gate_fixture_control(run, manifest, spawned, fixture, "japanese", [], adapter, None,
-                                                 gate_verifier=lambda _gate,_run:"synthetic")
+                                                 event_cursor=10, gate_verifier=lambda _gate,_run:"synthetic")
             adapter.run_literal.assert_not_called()
 
 

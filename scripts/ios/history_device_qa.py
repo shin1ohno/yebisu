@@ -677,12 +677,12 @@ def record_editor_qa(run_dir, fixture, spawned, events, bundle):
     return joined
 
 
-def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, events, capture, runner, *, gate_verifier=None):
+def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, events, capture, runner, *, event_cursor, gate_verifier=None):
     """Send one ordered control only to the original primary target fixture."""
     from pathlib import Path
     import re
     run = _qa_root(run_dir)
-    gate_raw, _ = _qa_read_owned(run / "gate-pass.json")
+    gate_raw, gate_identity = _qa_read_owned(run / "gate-pass.json")
     gate = _qa_json(gate_raw)
     source = (gate_verifier or _physical_gate)(gate, run.name)
     if source not in ("physical", "synthetic") or not isinstance(manifest, dict) or not isinstance(spawned, dict) or not isinstance(fixture, dict):
@@ -690,6 +690,9 @@ def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, event
     ids, terminal = spawned.get("terminal_ids"), fixture.get("terminal")
     script = Path(manifest.get("fixture_script", ""))
     if (manifest.get("case") != "primary" or manifest.get("run_id") != run.name or spawned.get("run_id") != run.name
+            or type(gate.get("last_sequence")) is not int or type(event_cursor) is not int or event_cursor < gate["last_sequence"]
+            or type(gate.get("pid")) is not int or gate["pid"] <= 0 or spawned.get("pid") != gate["pid"]
+            or type(spawned.get("sequence")) is not int or not 0 < spawned["sequence"] < gate["last_sequence"]
             or fixture.get("run_id") != run.name or not isinstance(ids, list) or len(ids) != 5
             or any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != 5
             or terminal != ids[0] or fixture.get("error") is not None or fixture.get("emitted") != 60_000
@@ -738,7 +741,7 @@ def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, event
                     or (transitions[0].get("from"), transitions[0].get("to")) != (tabs[0], tabs[1])
                     or (transitions[1].get("from"), transitions[1].get("to")) != (tabs[1], tabs[0])
                     or any(type(row.get("sequence")) is not int for row in transitions + visible)
-                    or not transitions[0]["sequence"] < transitions[1]["sequence"] < visible[0]["sequence"]
+                    or not event_cursor < transitions[0]["sequence"] < transitions[1]["sequence"] < visible[0]["sequence"]
                     or visible[0].get("tab_id") != tabs[0] or visible[0].get("blank") is not False
                     or type(visible[0].get("history_rows")) is not int or visible[0]["history_rows"] != 0
                     or type(visible[0].get("offset")) is not int or visible[0]["offset"] != 0
@@ -751,9 +754,13 @@ def post_gate_fixture_control(run_dir, manifest, spawned, fixture, action, event
     if status.exists() or status.is_symlink(): raise ValueError("post-gate fixture control already attempted")
     command = ["python3", "-I", "-B", str(script), "control", "--control-dir", fixture["control_dir"],
                "--run-id", run.name, "--sequence", str(sequence), "--op", operation]
-    outcome = {"run_id":run.name, "action":action, "evidence_source":source, "complete":False, "error":None}
+    import hashlib
+    outcome = {"run_id":run.name, "action":action, "evidence_source":source, "event_cursor":event_cursor,
+               "gate_sha256":hashlib.sha256(gate_raw).hexdigest(), "complete":False, "error":None}
     _qa_write_once(status, outcome)
     try:
+        if _qa_read_owned(run / "gate-pass.json") != (gate_raw, gate_identity):
+            raise ValueError("primary gate receipt changed before fixture control")
         capture.run_literal(manifest.get("host_exec_prefix"), command, run / f"qa-control-{action}-command.json", runner=runner)
         outcome["complete"] = True
     except (capture.CaptureError, OSError, ValueError) as error:
