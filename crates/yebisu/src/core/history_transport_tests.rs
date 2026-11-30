@@ -3,6 +3,74 @@ use serde_json::json;
 use sheprd_core_client::{frame, wire};
 
 #[test]
+fn post_gate_records_nonblank_zero_history_without_rejecting_editor() -> crate::Result<()> {
+    use crate::core::history_device::fixture_workspace;
+    use crate::core::worker::Active;
+    use sheprd_backend::{Size, Terminal as _};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let host = crate::core_mock::Host::default();
+    let (backend, _) = host.recorded(false)?;
+    let manifest = crate::history_device::Manifest::parse(
+        r#"{"run_id":"editor","host":"host","core_session":"owned","fixture_script":"/owned/history-fixture.py","case":"matrix","panes":1,"columns":120,"emitted_rows":1000}"#,
+    )?;
+    let (mut workspace, _lease) = fixture_workspace(&backend, &manifest)?;
+    let (events, received) = mpsc::sync_channel(8);
+    let qa = crate::history_device::HistoryQa {
+        manifest,
+        observation: crate::observation::Observation::injected(events),
+        launch_id: "test".into(),
+    };
+    let mut active = Active::attach_fixed(
+        &backend,
+        &mut workspace,
+        Size::new(120, 40)?,
+        None,
+        Some(120),
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while active.screens[0]
+        .frame
+        .as_ref()
+        .is_none_or(|frame| frame.width != 120 || frame.height != 40)
+        || active.screens[0]
+            .scroll
+            .is_none_or(|scroll| scroll.rows != 40)
+    {
+        for update in active.terminals[0].next(Duration::from_millis(5))? {
+            active.screens[0].apply(update);
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::Error::HistoryObservation("blank screen timed out"));
+        }
+    }
+    let frame = active.screens[0]
+        .frame
+        .as_mut()
+        .ok_or(crate::Error::HistoryObservation("frame missing"))?;
+    frame.cells[0].symbol = "x".into();
+    let scroll = active.screens[0]
+        .scroll
+        .as_mut()
+        .ok_or(crate::Error::HistoryObservation("scroll missing"))?;
+    scroll.history = 0;
+    scroll.offset = 0;
+    assert!(
+        active
+            .observe_history(&qa, "target", 1, 1, Some(40), false)
+            .is_err()
+    );
+    active.observe_history(&qa, "target", 1, 1, Some(40), true)?;
+    let record = received
+        .try_recv()
+        .map_err(|_| crate::Error::HistoryObservation("post-gate receipt missing"))?;
+    assert_eq!(record["kind"], "post-gate-visible");
+    assert_eq!(record["history_rows"], 0);
+    assert_eq!(record["blank"], false);
+    Ok(())
+}
+
+#[test]
 fn matrix_fill_finishes_without_manufacturing_returns() -> crate::Result<()> {
     use crate::core::history_device::GateProgress;
     use std::time::{Duration, Instant};

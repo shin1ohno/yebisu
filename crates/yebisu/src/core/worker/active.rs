@@ -301,13 +301,14 @@ impl Active {
     }
 
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-    pub(super) fn observe_history(
+    pub(in crate::core) fn observe_history(
         &mut self,
         qa: &crate::history_device::HistoryQa,
         tab_id: &str,
         connection_id: u64,
         epoch: u64,
         ui_rows: Option<u16>,
+        post_gate: bool,
     ) -> crate::Result<()> {
         let Some(ui_rows) = ui_rows else {
             return Ok(());
@@ -343,13 +344,13 @@ impl Active {
                     .cells
                     .iter()
                     .all(|cell| cell.symbol == " " && !cell.skip);
-            if scroll.history == 0 && !blank {
+            if scroll.history == 0 && !blank && !post_gate {
                 return Err(crate::Error::HistoryObservation(
                     "fixture was not blank at attachment",
                 ));
             }
             qa.record(serde_json::json!({
-                "kind": if blank { "attachment-ready" } else { "replay-visible" },
+                "kind": if post_gate { "post-gate-visible" } else if blank { "attachment-ready" } else { "replay-visible" },
                 "host": qa.manifest.host, "connection_id": connection_id, "epoch": epoch,
                 "tab_id": tab_id, "terminal_id": terminal_id,
                 "attachment_id": format!("{connection_id}:{epoch}:{terminal_id}"),

@@ -669,7 +669,8 @@ pub(super) fn run(
         if let Some(qa) = &qa
             && let Some(tab) = workspace.tabs.get(workspace.active)
         {
-            active.observe_history(qa, &tab.id, generation, epoch, qa_rows)?;
+            let post_gate = gate.as_ref().is_some_and(|gate| gate.progress.finished());
+            active.observe_history(qa, &tab.id, generation, epoch, qa_rows, post_gate)?;
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)
