@@ -30,6 +30,25 @@ def evidence():
 
 
 class FillGateTests(unittest.TestCase):
+    def test_init_uses_actual_spawned_ids_only_after_app_attachments(self):
+        args = list(evidence())
+        args[3] = [{"run_id": "run-1", "phase": "waiting", "error": None, "emitted": 0,
+                    "control_dir": f"/owned/fixture-run-1-{index}.control"} for index in range(4)]
+        calls = []
+        def runner(argv, **_options):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with tempfile.TemporaryDirectory() as root:
+            bundle.send_controls(root, *args, capture, runner, phase="init")
+            self.assertEqual(len(calls), 4)
+            self.assertEqual([call[-1] for call in calls], ["t1", "t2", "t3", "t4"])
+        args[2].pop()
+        calls.clear()
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(bundle.EvidenceError):
+                bundle.send_controls(root, *args, capture, runner, phase="init")
+            self.assertFalse(calls)
+
     def test_all_observations_are_joined_before_the_first_control(self):
         args = evidence()
         calls = []

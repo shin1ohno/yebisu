@@ -8,8 +8,8 @@ class EvidenceError(Exception):
     """Raw observations do not establish the required experiment."""
 
 
-def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms):
-    """Plan fills only after the same four attached and blank panes match PTYs."""
+def attachment_join(manifest, spawned, ready_events, core_before, core_first, elapsed_ms):
+    """Join the allocated core and four blank, distinct app attachments."""
     if not isinstance(manifest, dict) or not isinstance(spawned, dict):
         raise EvidenceError("missing run manifest or spawn receipt")
     run_id = manifest.get("run_id")
@@ -43,8 +43,6 @@ def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_f
         raise EvidenceError("fixture spawn identity does not match allocation")
     if not isinstance(ready_events, list) or len(ready_events) != panes:
         raise EvidenceError("missing four blank attachment receipts")
-    if not isinstance(fixtures, list) or len(fixtures) != panes:
-        raise EvidenceError("missing four PTY readiness receipts")
     attachments, seen, events = set(), set(), {}
     for event in ready_events:
         if not isinstance(event, dict):
@@ -68,6 +66,16 @@ def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_f
     if not isinstance(script, str) or not PurePosixPath(script).is_absolute() or ".." in PurePosixPath(script).parts:
         raise EvidenceError("invalid owned fixture script")
     directory = PurePosixPath(script).parent
+    return run_id, panes, columns, ids, events, script, directory
+
+
+def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms):
+    """Plan fills only after the same four attached and blank panes match PTYs."""
+    run_id, panes, columns, ids, events, script, directory = attachment_join(
+        manifest, spawned, ready_events, core_before, core_first, elapsed_ms
+    )
+    if not isinstance(fixtures, list) or len(fixtures) != panes:
+        raise EvidenceError("missing four PTY readiness receipts")
     controls = []
     for index, terminal in enumerate(ids[:panes]):
         matches = [row for row in fixtures if isinstance(row, dict) and row.get("terminal") == terminal]
@@ -86,23 +94,49 @@ def fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_f
     return controls
 
 
-def send_fill_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
-                       elapsed_ms, capture, runner):
+def init_controls(manifest, spawned, ready_events, waiting, core_before, core_first, elapsed_ms):
+    """Bind returned terminal IDs to four already-attached silent host fixtures."""
+    run_id, panes, _columns, ids, _events, script, directory = attachment_join(
+        manifest, spawned, ready_events, core_before, core_first, elapsed_ms
+    )
+    if not isinstance(waiting, list) or len(waiting) != panes:
+        raise EvidenceError("missing four waiting PTY receipts")
+    controls = []
+    for index, terminal in enumerate(ids[:panes]):
+        expected_dir = str(directory / f"fixture-{run_id}-{index}.control")
+        matches = [row for row in waiting if isinstance(row, dict) and row.get("control_dir") == expected_dir]
+        if len(matches) != 1:
+            raise EvidenceError("missing or duplicate waiting PTY control")
+        item = matches[0]
+        if (item.get("run_id") != run_id or item.get("phase") != "waiting"
+                or "error" not in item or item["error"] is not None
+                or type(item.get("emitted")) is not int or item["emitted"] != 0):
+            raise EvidenceError("waiting PTY does not belong to this run")
+        controls.append(["python3", "-I", "-B", script, "control", "--control-dir", expected_dir,
+                         "--run-id", run_id, "--sequence", "1", "--op", "init", "--terminal", terminal])
+    return controls
+
+
+def send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
+                  elapsed_ms, capture, runner, *, phase):
     """Validate all evidence before sending any one-shot owned control."""
     from pathlib import Path
-    status = Path(run_dir) / "fill-status.json"
+    if phase not in ("init", "fill"):
+        raise EvidenceError("invalid fixture control phase")
+    status = Path(run_dir) / f"{phase}-status.json"
     if status.exists():
-        raise EvidenceError("refuse to reuse fill status")
+        raise EvidenceError("refuse to reuse fixture control status")
     receipts = []
     outcome = {"complete": False, "sent": receipts, "error": None}
     try:
-        controls = fill_controls(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms)
+        validator = init_controls if phase == "init" else fill_controls
+        controls = validator(manifest, spawned, ready_events, fixtures, core_before, core_first, elapsed_ms)
         prefix = manifest.get("host_exec_prefix")
         if not isinstance(prefix, list):
             raise EvidenceError("host execution prefix is missing")
         capture.atomic_json(status, outcome)
         for index, command in enumerate(controls):
-            receipt = Path(run_dir) / f"fixture-fill-{index}.json"
+            receipt = Path(run_dir) / f"fixture-{phase}-{index}.json"
             capture.run_literal(prefix, command, receipt, runner=runner)
             receipts.append(str(receipt))
             capture.atomic_json(status, outcome)
@@ -113,3 +147,9 @@ def send_fill_controls(run_dir, manifest, spawned, ready_events, fixtures, core_
         raise
     capture.atomic_json(status, outcome)
     return receipts
+
+
+def send_fill_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
+                       elapsed_ms, capture, runner):
+    return send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
+                         elapsed_ms, capture, runner, phase="fill")
