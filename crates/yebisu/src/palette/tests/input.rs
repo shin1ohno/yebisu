@@ -161,6 +161,7 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
             assert!(!this.actions.palette.is_open());
             assert!(this.settings_modal);
             assert_eq!(this.settings_page, crate::settings_pages::Page::Input);
+            assert_eq!(this.actions.palette.last_close, Some("settings"));
         });
         let Some(close) = cx.debug_bounds("settings-close") else {
             panic!("Settings close control not painted")

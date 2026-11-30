@@ -111,6 +111,10 @@ CASES = [
     ("M-F12-count", "palette/model.rs", "    let total = commands.clone().count();",
      "    let total = commands.clone().filter(|row| row.available).count();",
      "palette::tests::model::available_total_uses_unfiltered_catalog"),
+    ("M-F12-settings-close", "palette/view.rs",
+     "                                this.retire_palette_in_window(cx);\n                                this.actions.palette.last_close = Some(\"settings\");",
+     "                                this.actions.palette.last_close = Some(\"settings\");",
+     "palette::tests::input::settings_footer_transfers_focus_to_input_page"),
     ("M-F1-rank", "palette/model.rs", "std::cmp::Reverse(*score)", "*score",
      "palette::tests::model::rank_matches_like_a"),
     ("M-F2-search", "palette/model.rs", "            if row.info.command == Command::Palette {",
@@ -130,6 +134,15 @@ CASES = [
      "        && true\n        && true\n",
      "shell::host_menus::tests::scope::host_menu_item_refused_after_host_switch"),
 ]
+
+EXTRA_EDITS = {
+    "M-F12-settings-close": [
+        ("settings_sheet.rs", "        self.actions.palette.retire();\n", ""),
+        ("palette/controller.rs",
+         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n",
+         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n        if self.settings_modal { return; }\n"),
+    ],
+}
 
 
 # The boot exception must not allow geometry in unrelated fixture windows.
@@ -178,12 +191,21 @@ def main():
         original = path.read_text()
         if original.count(old) != 1:
             raise SystemExit(f"{name}: source anchor must occur exactly once")
+        extra = []
+        for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
+            extra_path = SRC / extra_filename
+            extra_original = extra_path.read_text()
+            if extra_original.count(extra_old) != 1:
+                raise SystemExit(f"{name}: extra source anchor must occur exactly once")
+            extra.append((extra_path, extra_original, extra_old, extra_new))
         code, output = run(name + "-baseline", test)
         passed = "Ran 1 test" in output and "\nOK\n" in output if test.startswith("python:") else "1 passed; 0 failed" in output
         if code or not passed:
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
         try:
             path.write_text(original.replace(old, new))
+            for extra_path, extra_original, extra_old, extra_new in extra:
+                extra_path.write_text(extra_original.replace(extra_old, extra_new))
             code, output = run(name, test)
             python_test = test.startswith("python:")
             failed = ("FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
@@ -195,6 +217,8 @@ def main():
             results.append({"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion})
         finally:
             path.write_text(original)
+            for extra_path, extra_original, _, _ in extra:
+                extra_path.write_text(extra_original)
         restored_code, restored_output = run(name + "-restored", test)
         restored = ("Ran 1 test" in restored_output and "\nOK\n" in restored_output
                     if test.startswith("python:") else "1 passed; 0 failed" in restored_output)
