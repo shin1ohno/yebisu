@@ -1,10 +1,20 @@
-use crate::{actions::catalog, app::Smoke, board::snapshot};
+#[cfg(test)]
+use crate::actions::catalog;
+use crate::{app::Smoke, board::snapshot};
+#[cfg(any(
+    test,
+    all(target_os = "ios", target_abi = "sim", feature = "test-support")
+))]
 use sheprd_commands::Command;
 
 impl Smoke {
     /// The small line under a disabled palette row (issue #143 AC15): on
     /// Herdr 2 the Rename rows say why they are disabled (Rename Pane
     /// always; Rename Space and Rename Tab without the document's, #144 D3).
+    #[cfg(any(
+        test,
+        all(target_os = "ios", target_abi = "sim", feature = "test-support")
+    ))]
     pub(crate) fn palette_reason(&self, command: Command, enabled: bool) -> Option<&'static str> {
         let rename = matches!(
             command,
@@ -19,6 +29,7 @@ impl Smoke {
 
     /// The commands the palette list shows (the whole supported catalog
     /// but the palette itself).
+    #[cfg(test)]
     pub(crate) fn palette_commands(&self) -> Vec<Command> {
         catalog(&self.terminal)
             .into_iter()

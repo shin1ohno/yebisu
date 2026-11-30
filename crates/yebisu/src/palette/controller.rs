@@ -27,7 +27,7 @@ impl Smoke {
         let mut usable_width = (width - left - right).max(0.);
         let mut usable_height = (height - top - bottom.max(docked)).max(0.);
         if let Some(keyboard) = keyboard.filter(|_| docked == 0.) {
-            let panel_width = (usable_width - 32.).min(680.).max(0.);
+            let panel_width = (usable_width - 32.).clamp(0., 680.);
             let panel_left = left + (usable_width - panel_width) / 2.;
             let horizontal_overlap =
                 panel_left < keyboard.right() && keyboard.x < panel_left + panel_width;
@@ -52,17 +52,17 @@ impl Smoke {
     pub(crate) fn reconcile_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let frame = self.actions.palette.frames;
         let successor = cx.entity().downgrade();
-        if let Some(retiring) = self.actions.palette.retiring.as_mut() {
-            if !retiring.retirement_prepared {
-                retiring
-                    .field
-                    .update(cx, |field, _| field.retire(successor, frame));
-                retiring.retirement_prepared = true;
-                retiring.retirement_frame = Some(frame);
-                self.terminal.input.fence();
-                self.retirement.reason = Some("Text input paused · retiring palette keyboard");
-                self.terminal.restore_keys = true;
-            }
+        if let Some(retiring) = self.actions.palette.retiring.as_mut()
+            && !retiring.retirement_prepared
+        {
+            retiring
+                .field
+                .update(cx, |field, _| field.retire(successor, frame));
+            retiring.retirement_prepared = true;
+            retiring.retirement_frame = Some(frame);
+            self.terminal.input.fence();
+            self.retirement.reason = Some("Text input paused · retiring palette keyboard");
+            self.terminal.restore_keys = true;
         }
         if self
             .actions
@@ -110,10 +110,10 @@ impl Smoke {
         let available = query
             .as_deref()
             .map_or_else(Vec::new, |query| selections(&rows, query));
-        if !current.is_some_and(|selected| available.contains(&selected)) {
-            if let Some(session) = self.actions.palette.session.as_mut() {
-                session.selected = available.first().copied();
-            }
+        if !current.is_some_and(|selected| available.contains(&selected))
+            && let Some(session) = self.actions.palette.session.as_mut()
+        {
+            session.selected = available.first().copied();
         }
     }
     pub(crate) fn toggle_palette(
@@ -271,10 +271,10 @@ impl Smoke {
         };
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
-            if let Some(selected) = session.selected {
-                if let Some(index) = visual_index(&rows, &query, selected) {
-                    session.scroll.scroll_to_item(index);
-                }
+            if let Some(selected) = session.selected
+                && let Some(index) = visual_index(&rows, &query, selected)
+            {
+                session.scroll.scroll_to_item(index);
             }
             session.notice = None;
         }

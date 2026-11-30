@@ -113,10 +113,10 @@ impl Field {
         if text.contains(['\r', '\n']) {
             return;
         }
-        let chosen = range
-            .clone()
-            .or(self.input.marked.clone())
-            .map_or_else(|| self.input.selected.clone(), |range| range);
+        let mut chosen = range.clone().or(self.input.marked.clone());
+        let chosen = chosen
+            .get_or_insert_with(|| self.input.selected.clone())
+            .clone();
         let removed = self
             .input
             .byte(chosen.end.max(chosen.start))

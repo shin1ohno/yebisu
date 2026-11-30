@@ -402,12 +402,11 @@ impl Smoke {
             && window.is_window_active()
         {
             self.actions.consumed.insert(event.keystroke.key.clone());
-            if !event.is_held {
-                if let Err(error) =
+            if !event.is_held
+                && let Err(error) =
                     self.toggle_palette_from(window, cx, crate::palette::Entry::Keyboard)
-                {
-                    self.terminal.live.status = error.to_string();
-                }
+            {
+                self.terminal.live.status = error.to_string();
             }
             cx.stop_propagation();
             window.prevent_default();
@@ -529,14 +528,14 @@ impl Smoke {
         use sheprd_commands::Command;
         match command {
             Command::Keybinds => {
-                if !held {
-                    if let Err(error) = if herdr {
+                if !held
+                    && let Err(error) = if herdr {
                         self.toggle_palette_from_prefix(window, cx)
                     } else {
                         self.toggle_palette(window, cx)
-                    } {
-                        self.terminal.live.status = error.to_string();
                     }
+                {
+                    self.terminal.live.status = error.to_string();
                 }
                 true
             }

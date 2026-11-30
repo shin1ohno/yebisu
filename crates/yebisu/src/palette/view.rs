@@ -170,10 +170,10 @@ impl Smoke {
             list = list.child(div().px_4().py_3().child("Query is too long"));
         }
         let (available, total) = super::model::counts(&rows);
-        let notice = session.notice.clone().map_or_else(
-            || "↑ ↓ move · Return runs · Esc closes".to_owned(),
-            |notice| notice,
-        );
+        let mut notice = session.notice.clone();
+        let notice = notice
+            .get_or_insert_with(|| "↑ ↓ move · Return runs · Esc closes".to_owned())
+            .clone();
         let field = session.field.clone();
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         let panel_paint = session.qa.clone();
@@ -349,7 +349,7 @@ impl Smoke {
         div()
             .id(name)
             .relative()
-            .debug_selector(move || format!("palette-row-{name}").into())
+            .debug_selector(move || format!("palette-row-{name}"))
             .min_h(px(metric::TOUCH))
             .px_4()
             .py_2()
@@ -393,7 +393,7 @@ impl Smoke {
                     })
                     .children(row.reason.as_ref().map(|reason| {
                         div()
-                            .debug_selector(move || format!("palette-reason-{name}").into())
+                            .debug_selector(move || format!("palette-reason-{name}"))
                             .child(reason.clone())
                     })),
             )

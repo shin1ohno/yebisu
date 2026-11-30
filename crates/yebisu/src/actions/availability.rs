@@ -134,21 +134,21 @@ pub(super) fn evaluate(
     }
     let shown = snapshot(&terminal.live).ok_or(R::MissingSnapshot)?;
     let request = sheprd_commands::request(command, shown);
-    if request.is_none() {
-        if let Command::TabNumber(number @ 1..=9) = command {
-            let workspace = shown
-                .workspaces
-                .iter()
-                .find(|item| Some(&item.workspace_id) == shown.focused_workspace_id.as_ref())
-                .ok_or(R::MissingTarget)?;
-            let count = shown
-                .tabs
-                .iter()
-                .filter(|tab| tab.workspace_id == workspace.workspace_id)
-                .count();
-            if usize::from(number) > count {
-                return Err(R::MissingTab { number, count });
-            }
+    if request.is_none()
+        && let Command::TabNumber(number @ 1..=9) = command
+    {
+        let workspace = shown
+            .workspaces
+            .iter()
+            .find(|item| Some(&item.workspace_id) == shown.focused_workspace_id.as_ref())
+            .ok_or(R::MissingTarget)?;
+        let count = shown
+            .tabs
+            .iter()
+            .filter(|tab| tab.workspace_id == workspace.workspace_id)
+            .count();
+        if usize::from(number) > count {
+            return Err(R::MissingTab { number, count });
         }
     }
     let (method, _) = request.ok_or(R::MissingTarget)?;

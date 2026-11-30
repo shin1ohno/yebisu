@@ -107,6 +107,7 @@ pub(crate) fn rename_subtitles(
         .collect()
 }
 /// The Settings sheet supplies its intended terminal focus/scene context.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) fn catalog_rows(
     terminal: &TerminalView,
     actions: &actions::Actions,
@@ -141,10 +142,7 @@ fn menu_label(
 ) -> String {
     let labels = actions::presentation::shortcut_labels(terminal, actions, row);
     let shortcuts = if actions.herdr_prefix && row.info.command != Command::Palette {
-        labels
-            .into_iter()
-            .next()
-            .map_or_else(String::new, |label| label)
+        labels.into_iter().take(1).collect()
     } else {
         labels.join(" / ")
     };
