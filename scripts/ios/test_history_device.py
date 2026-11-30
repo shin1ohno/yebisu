@@ -17,6 +17,58 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_matrix_preparation_requires_previous_owned_exit_and_never_claims_physical_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            runs = Path(root) / "target/history-runs"
+            primary = runs / "primary"
+            primary.mkdir(parents=True, mode=0o700)
+            (primary / "build").mkdir(mode=0o700)
+            (primary / "install.json").write_text('{"synthetic":true}')
+            (primary / "install-status.json").write_text('{"complete":true}')
+            (primary / "build/build-signed.json").write_text('{"synthetic":true}')
+            (primary / "launch-status.json").write_text('{"complete":true,"pid":42}')
+            manifest = {"run_id":"case-1", "case_id":"matrix-1x120", "host":"pro-dev", "core_session":"owned",
+                        "fixture_script":"/owned/case-1/history-fixture.py", "case":"matrix",
+                        "panes":1, "columns":120, "emitted_rows":60000}
+            case = runs / "case-1"
+            with self.assertRaises(OSError):
+                history_device.prepare_matrix_case(primary, primary, case, "device-id", manifest)
+            self.assertFalse(case.exists())
+            end = {"pid":42, "device":"device-id", "reason":"post-inspection case transition",
+                   "exit_observed":False, "complete":True}
+            history_device.atomic_json(primary / "planned-end.json", end)
+            with self.assertRaisesRegex(ValueError, "exit is not verified"):
+                history_device.prepare_matrix_case(primary, primary, case, "device-id", manifest)
+            self.assertFalse(case.exists())
+            end["exit_observed"] = True
+            history_device.atomic_json(primary / "planned-end.json", end)
+            status = history_device.prepare_matrix_case(primary, primary, case, "device-id", manifest)
+            self.assertEqual((status["phase"], status["physical_result"], status["complete"]), ("prepared", "pending", False))
+            self.assertEqual(json.loads((case / "manifest.json").read_text()), manifest)
+            self.assertEqual((case / "install.json").read_bytes(), (primary / "install.json").read_bytes())
+            with self.assertRaisesRegex(ValueError, "paths"):
+                history_device.prepare_matrix_case(primary, primary, case, "device-id", manifest)
+
+    def test_matrix_cases_have_distinct_owned_runs_and_layouts(self):
+        allocation = {"run_id":"r" * 64, "host":"pro-dev", "core_session":"owned", "device":"M5",
+                      "host_run_dir":"/owned/" + "r" * 64,
+                      "device_run_dir":"/checkout/target/history-runs/" + "r" * 64,
+                      "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
+                      "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                      "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                      "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+        cases = history_device.matrix_cases(allocation)
+        self.assertEqual([(row["manifest"]["panes"], row["manifest"]["columns"]) for row in cases],
+                         [(1,120), (2,120), (4,120), (1,200), (2,200)])
+        self.assertEqual(len({row["manifest"]["run_id"] for row in cases}), 5)
+        self.assertEqual(len({row["manifest"]["case_id"] for row in cases}), 5)
+        for row in cases:
+            run_id = row["manifest"]["run_id"]
+            self.assertNotEqual(run_id, allocation["run_id"])
+            self.assertEqual(Path(row["allocation"]["device_run_dir"]).name, run_id)
+            self.assertEqual(Path(row["manifest"]["fixture_script"]).parent.name, run_id)
+            self.assertEqual(row["manifest"]["emitted_rows"], 60000)
+
     def test_host_fixture_stage_is_exact_and_refuses_reuse(self):
         import hashlib
         with tempfile.TemporaryDirectory() as root:

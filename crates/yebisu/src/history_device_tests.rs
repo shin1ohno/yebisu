@@ -97,6 +97,7 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         ("emitted_rows", json!(60001)),
         ("emitted_rows", json!(59999)),
         ("case", json!("unknown")),
+        ("case_id", json!("../escape")),
         ("columns", json!(120)),
         ("host", json!("bad\nhost")),
     ] {
@@ -110,6 +111,8 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         valid["case"] = json!("matrix");
         valid["panes"] = json!(panes);
         valid["columns"] = json!(columns);
+        assert!(Manifest::parse(&valid.to_string()).is_ok());
+        valid["case_id"] = json!(format!("matrix-{panes}x{columns}"));
         assert!(Manifest::parse(&valid.to_string()).is_ok());
     }
 }

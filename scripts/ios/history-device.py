@@ -335,10 +335,27 @@ def app_manifest(allocation):
             "case": "primary", "panes": 4, "columns": 200, "emitted_rows": 60_000}
 
 
+def matrix_cases(primary):
+    """Derive five distinct, owned case identities without launching a device."""
+    primary = validate_allocation(primary)
+    prefix = primary["run_id"][:48]
+    digest = hashlib.sha256(primary["run_id"].encode("ascii")).hexdigest()[:8]
+    cases = []
+    for index, (panes, columns) in enumerate(((1, 120), (2, 120), (4, 120), (1, 200), (2, 200)), 1):
+        run_id = f"{prefix}-{digest}-m{index}"
+        allocation = dict(primary, run_id=run_id,
+                          host_run_dir=str(Path(primary["host_run_dir"]).parent / run_id),
+                          device_run_dir=str(Path(primary["device_run_dir"]).parent / run_id))
+        manifest = app_manifest(allocation)
+        manifest.update(case="matrix", case_id=f"matrix-{panes}x{columns}", panes=panes, columns=columns)
+        cases.append({"allocation":allocation, "manifest":validate_app_manifest(manifest)})
+    return cases
+
+
 def validate_app_manifest(manifest):
-    """Validate the primary-run shape before a device launch is attempted."""
+    """Validate the primary or matrix shape before a device launch is attempted."""
     fields = {"run_id", "host", "core_session", "fixture_script", "case", "panes", "columns", "emitted_rows"}
-    if not isinstance(manifest, dict) or set(manifest) != fields:
+    if not isinstance(manifest, dict) or set(manifest) not in (fields, fields | {"case_id"}):
         raise ValueError("invalid app manifest fields")
     if len(json.dumps(manifest, ensure_ascii=False).encode("utf-8")) > 8192:
         raise ValueError("app manifest is too large")
@@ -348,12 +365,17 @@ def validate_app_manifest(manifest):
                 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in text)):
             raise ValueError(f"invalid app manifest {field}")
     path = Path(manifest["fixture_script"])
+    case_id = manifest.get("case_id", manifest["run_id"])
+    primary = manifest["case"] == "primary" and manifest["panes"] == 4 and manifest["columns"] == 200
+    matrix = (manifest["case"] == "matrix" and manifest["panes"] in (1, 2, 4)
+              and manifest["columns"] in (120, 200) and (manifest["panes"], manifest["columns"]) != (4, 200))
     if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", manifest["run_id"])
+            or not isinstance(case_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", case_id)
             or not path.is_absolute() or ".." in path.parts
-            or manifest["case"] != "primary" or type(manifest["panes"]) is not int or manifest["panes"] != 4
-            or type(manifest["columns"]) is not int or manifest["columns"] != 200
+            or type(manifest["panes"]) is not int or type(manifest["columns"]) is not int
+            or not (primary or matrix)
             or type(manifest["emitted_rows"]) is not int or manifest["emitted_rows"] != 60_000):
-        raise ValueError("invalid primary app manifest")
+        raise ValueError("invalid app manifest layout")
     return dict(manifest)
 
 
@@ -467,6 +489,56 @@ def start_calibration_preflight(run_dir, capture=None):
     if not outcome["capture_complete"]:
         raise ValueError(outcome["error"])
     return outcome
+
+
+def prepare_matrix_case(primary_dir, previous_dir, case_dir, device, manifest):
+    """Prepare fresh case evidence only after the previous owned app exited."""
+    import shutil
+    manifest = validate_app_manifest(manifest)
+    if manifest["case"] != "matrix":
+        raise ValueError("a matrix case manifest is required")
+    primary, previous = (Path(path).resolve(strict=True) for path in (primary_dir, previous_dir))
+    case = Path(case_dir)
+    if (not case.is_absolute() or case.exists() or case.is_symlink()
+            or case.name != manifest["run_id"] or case.parent.resolve(strict=True) != primary.parent
+            or previous.parent != primary.parent or tuple(primary.parent.parts[-2:]) != ("target", "history-runs")):
+        raise ValueError("matrix run paths do not share the owned device run root")
+    for directory in (primary, previous):
+        metadata = directory.stat()
+        if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+            raise ValueError("prior run directory must be owner-only")
+    with (previous / "launch-status.json").open(encoding="utf-8") as stream:
+        launch = json.load(stream)
+    with (previous / "planned-end.json").open(encoding="utf-8") as stream:
+        ended = json.load(stream)
+    if (not isinstance(device, str) or not device or not isinstance(launch, dict) or not isinstance(ended, dict)
+            or type(launch.get("pid")) is not int or launch["pid"] <= 0 or launch.get("complete") is not True
+            or ended.get("pid") != launch["pid"] or ended.get("device") != device
+            or ended.get("reason") != "post-inspection case transition"
+            or ended.get("exit_observed") is not True or ended.get("complete") is not True):
+        raise ValueError("previous owned process exit is not verified")
+    inputs = ("install.json", "install-status.json", "build/build-signed.json")
+    if (primary / "build").is_symlink():
+        raise ValueError("primary build evidence directory cannot be a symlink")
+    for name in inputs:
+        source = primary / name
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"primary install evidence is missing: {name}")
+    case.mkdir(mode=0o700)
+    try:
+        for name in inputs:
+            destination = case / name
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (primary / name).open("rb") as source, destination.open("xb") as output:
+                shutil.copyfileobj(source, output, length=65536)
+        atomic_json(case / "manifest.json", manifest)
+        status = {"case_id":manifest.get("case_id", manifest["run_id"]), "run_id":manifest["run_id"],
+                  "previous_run":previous.name, "previous_pid":launch["pid"], "phase":"prepared",
+                  "physical_result":"pending", "complete":False}
+        atomic_json(case / "case-status.json", status)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"matrix case preparation failed; inspect {case}: {error}") from error
+    return status
 
 
 def owner_install(root, wanted, team, capture=None, run_id=None):

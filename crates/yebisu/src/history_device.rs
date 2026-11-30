@@ -114,7 +114,7 @@ impl HistoryQa {
             "kind": "run-start", "run_id": manifest.run_id, "launch_id": launch_id,
             "pid": std::process::id(), "host": manifest.host,
             "core_session": manifest.core_session, "identity": identity,
-            "case": manifest.case, "panes": manifest.panes, "columns": manifest.columns,
+            "case": manifest.case, "case_id": manifest.case_id, "panes": manifest.panes, "columns": manifest.columns,
             "planned_emitted_rows": manifest.emitted_rows,
             "cell_bytes": size.cell_bytes, "row_bytes": size.row_bytes,
             "pointer_bits": size.pointer_bits, "architecture": size.architecture,
@@ -155,6 +155,7 @@ pub(crate) struct Manifest {
     pub(crate) core_session: String,
     pub(crate) fixture_script: String,
     pub(crate) case: String,
+    pub(crate) case_id: String,
     pub(crate) panes: u8,
     pub(crate) columns: u16,
     pub(crate) emitted_rows: u32,
@@ -187,6 +188,17 @@ impl Manifest {
             return Err(Error::HistoryConfig("invalid run identifier"));
         }
         let fixture_script = field(&value, "fixture_script")?;
+        let case_id = match value.get("case_id") {
+            Some(_) => field(&value, "case_id")?,
+            None => run_id,
+        };
+        if case_id.len() > 64
+            || !case_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err(Error::HistoryConfig("invalid case identifier"));
+        }
         let path = Path::new(fixture_script);
         if !path.is_absolute()
             || path
@@ -224,6 +236,7 @@ impl Manifest {
             core_session: field(&value, "core_session")?.to_owned(),
             fixture_script: fixture_script.to_owned(),
             case: case.to_owned(),
+            case_id: case_id.to_owned(),
             panes,
             columns,
             emitted_rows,
