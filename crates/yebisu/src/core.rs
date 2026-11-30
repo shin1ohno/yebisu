@@ -37,6 +37,8 @@ mod history_device;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_transport;
+#[cfg(target_os = "ios")]
+mod ssh_stream;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
@@ -805,42 +807,14 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
     let (stream, tunnel) = dial::dial(host, &command)?;
     stream.set_read_timeout(Some(Duration::from_millis(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let stream = SshStream { stream, tunnel };
+    let stream = ssh_stream::SshStream { stream, tunnel };
+    #[cfg(not(target_abi = "sim"))]
+    if crate::history_device::active().is_some() {
+        let (stream, accounting, lost) = history_transport::Observed::new(stream);
+        history_transport::register(accounting, lost)?;
+        return Ok(history::backend(sheprd_core_client::Core::over(stream)?));
+    }
     Ok(history::backend(sheprd_core_client::Core::over(stream)?))
-}
-#[cfg(target_os = "ios")]
-struct SshStream {
-    stream: sheprd_client::Stream,
-    tunnel: herdr_ssh::Tunnel,
-}
-/// Ends the link's tunnel with the SDK's teardown receipt, never by dropping
-/// it alone, and records only the fixed outcome. This runs on the thread that
-/// drops the core client (never the UI thread) and waits at most the SDK's
-/// own teardown bounds.
-#[cfg(target_os = "ios")]
-impl Drop for SshStream {
-    fn drop(&mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
-        crate::diagnostics::record(match crate::tunnel_end::end(&self.tunnel) {
-            crate::tunnel_end::Ended::Complete => "core_teardown_complete",
-            crate::tunnel_end::Ended::Unproven => "core_teardown_unproven",
-        });
-    }
-}
-#[cfg(target_os = "ios")]
-impl std::io::Read for SshStream {
-    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        std::io::Read::read(&mut self.stream, bytes)
-    }
-}
-#[cfg(target_os = "ios")]
-impl std::io::Write for SshStream {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        std::io::Write::write(&mut self.stream, bytes)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        std::io::Write::flush(&mut self.stream)
-    }
 }
 
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;

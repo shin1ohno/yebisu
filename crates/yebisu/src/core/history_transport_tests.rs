@@ -96,10 +96,15 @@ struct PartialIo {
     read: std::io::Cursor<Vec<u8>>,
     written: Vec<u8>,
     calls: usize,
+    read_limit: usize,
 }
 impl Read for PartialIo {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
-        let limit = output.len().min(2);
+        let limit = output.len().min(if self.read_limit == 0 {
+            2
+        } else {
+            self.read_limit
+        });
         self.read.read(&mut output[..limit])
     }
 }
@@ -208,4 +213,86 @@ fn unrelated_scalar_rpc_result_does_not_hide_later_attach() {
     );
     a.feed(true, &frame_json(json!({"id":3,"result":null})));
     assert!(!a.snapshot().incomplete);
+}
+
+#[test]
+fn observer_registration_is_thread_scoped_and_loss_fails_closed() {
+    std::thread::spawn(|| {
+        assert!(current_snapshot().is_err());
+        let (_stream, accounting, lost) = Observed::new(PartialIo::default());
+        register(accounting.clone(), lost.clone()).unwrap_or_else(|e| panic!("register: {e}"));
+        assert!(
+            current_snapshot()
+                .unwrap_or_else(|e| panic!("snapshot: {e}"))
+                .incomplete
+        );
+        assert!(register(accounting, lost.clone()).is_err());
+        lost.store(true, Ordering::Release);
+        assert!(current_snapshot().is_err());
+    })
+    .join()
+    .unwrap_or_else(|_| panic!("worker panicked"));
+    assert!(current_snapshot().is_err());
+}
+
+#[test]
+fn wrapper_observes_coalesced_hello_and_real_frames_without_altering_them() {
+    let request = wire::Attach {
+        terminal: "t1",
+        cols: 120,
+        rows: 40,
+        history: 10000,
+        ..Default::default()
+    };
+    let mut outgoing = b"{}\n".to_vec();
+    outgoing.extend(frame_json(
+        json!({"id":1,"method":"terminal.attach","params":request}),
+    ));
+    let mut incoming = b"{}\n".to_vec();
+    incoming.extend(frame_json(
+        json!({"id":1,"result":{"channel":7,"terminal":{"address":"t1"}}}),
+    ));
+    incoming.extend(
+        frame::encode(7, Kind::Data, b"terminal data").unwrap_or_else(|e| panic!("frame: {e}")),
+    );
+    let stream = PartialIo {
+        read: std::io::Cursor::new(incoming.clone()),
+        read_limit: usize::MAX,
+        ..Default::default()
+    };
+    let (mut observed, accounting, lost) = Observed::new(stream);
+    let mut sent = 0;
+    while sent < outgoing.len() {
+        match observed.write(&outgoing[sent..]) {
+            Ok(n) if n > 0 => sent += n,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => (),
+            other => panic!("unexpected write: {other:?}"),
+        }
+    }
+    let mut received = vec![0; incoming.len()];
+    observed
+        .read_exact(&mut received)
+        .unwrap_or_else(|e| panic!("read: {e}"));
+    assert_eq!(received, incoming);
+    assert_eq!(observed.inner.written, outgoing);
+    let snapshot = accounting
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .snapshot();
+    assert!(!snapshot.incomplete);
+    assert_eq!(snapshot.attachments[0].inbound_payload, 13);
+    assert!(!lost.load(Ordering::Acquire));
+}
+
+#[test]
+fn eof_marks_collection_incomplete_without_changing_io_result() {
+    let (mut observed, _accounting, lost) = Observed::new(PartialIo::default());
+    let mut byte = [0];
+    assert_eq!(
+        observed
+            .read(&mut byte)
+            .unwrap_or_else(|e| panic!("read: {e}")),
+        0
+    );
+    assert!(lost.load(Ordering::Acquire));
 }

@@ -403,7 +403,23 @@ impl<S> Observed<S> {
 
 impl<S: Read> Read for Observed<S> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let count = self.inner.read(buffer)?;
+        let count = match self.inner.read(buffer) {
+            Ok(count) => count,
+            Err(error) => {
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) {
+                    self.lost.store(true, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        if count == 0 && !buffer.is_empty() {
+            self.lost.store(true, Ordering::Release);
+        }
         self.observe(true, &buffer[..count]);
         Ok(count)
     }
@@ -411,13 +427,70 @@ impl<S: Read> Read for Observed<S> {
 
 impl<S: Write> Write for Observed<S> {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        let count = self.inner.write(buffer)?;
+        let count = match self.inner.write(buffer) {
+            Ok(count) => count,
+            Err(error) => {
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) {
+                    self.lost.store(true, Ordering::Release);
+                }
+                return Err(error);
+            }
+        };
+        if count == 0 && !buffer.is_empty() {
+            self.lost.store(true, Ordering::Release);
+        }
         self.observe(false, &buffer[..count]);
         Ok(count)
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
     }
+}
+
+// The connect closure and the owning core worker run on the same thread.
+// Each worker therefore has its own connection-scoped accounting handle.
+type Handle = (Arc<Mutex<Accounting>>, Arc<AtomicBool>);
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<Handle>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn register(
+    accounting: Arc<Mutex<Accounting>>,
+    lost: Arc<AtomicBool>,
+) -> crate::Result<()> {
+    CURRENT.with(|current| {
+        let mut current = current.borrow_mut();
+        if current.is_some() {
+            return Err(crate::Error::HistoryObservation(
+                "duplicate transport observer",
+            ));
+        }
+        *current = Some((accounting, lost));
+        Ok(())
+    })
+}
+
+pub(super) fn current_snapshot() -> crate::Result<Snapshot> {
+    CURRENT.with(|current| {
+        let current = current.borrow();
+        let (accounting, lost) = current.as_ref().ok_or(crate::Error::HistoryObservation(
+            "transport observer missing",
+        ))?;
+        if lost.load(Ordering::Acquire) {
+            return Err(crate::Error::HistoryObservation(
+                "transport observations dropped",
+            ));
+        }
+        let accounting = accounting
+            .try_lock()
+            .map_err(|_| crate::Error::HistoryObservation("transport observer busy"))?;
+        Ok(accounting.snapshot())
+    })
 }
 
 #[cfg(test)]
