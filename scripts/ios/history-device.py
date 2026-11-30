@@ -59,8 +59,11 @@ def main(argv=None):
     try:
         if args.command == "preflight":
             run = new_run(args.root)
-            print(run)
-            return 0
+            data = status(run)
+            data.update(phase="incomplete", failure="physical preflight is not implemented")
+            atomic_json(run / "run-status.json", data)
+            print(run, file=sys.stderr)
+            raise ValueError(data["failure"])
         run = args.run_dir.resolve(strict=True)
         data = status(run)
         if args.command == "status":
