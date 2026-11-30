@@ -132,6 +132,12 @@ CASES = [
 ]
 
 
+# The boot exception must not allow geometry in unrelated fixture windows.
+CASES.append(("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py",
+              'require(not during, "setup emitted wire")',
+              'require(all(m["message"] == {"geometry": True} for m in during), "setup emitted wire")',
+              "python:scripts.ios.test_p12_oracle.BootResetGeometryTests.test_geometry_elsewhere_still_fails"))
+
 # The host-specific overlay mutations must break every direct entry, not just
 # the native-menu control. Each entry uses the same both-host visibility test.
 for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.terminal.core_mode")):
@@ -148,7 +154,10 @@ for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.termina
 
 
 def run(name, test):
-    result = subprocess.run(["python3", "scripts/guarded.py", "cargo", "test", "--locked", "-p", "yebisu", test, "--", "--nocapture"],
+    command = (["python3", "-m", "unittest", test.removeprefix("python:")]
+               if test.startswith("python:") else
+               ["cargo", "test", "--locked", "-p", "yebisu", test, "--", "--nocapture"])
+    result = subprocess.run(["python3", "scripts/guarded.py", *command],
                             cwd=ROOT, capture_output=True, text=True)
     output = result.stdout + result.stderr
     (OUT / (name + ".log")).write_text(output)
@@ -170,20 +179,26 @@ def main():
         if original.count(old) != 1:
             raise SystemExit(f"{name}: source anchor must occur exactly once")
         code, output = run(name + "-baseline", test)
-        if code or "1 passed; 0 failed" not in output:
+        passed = "Ran 1 test" in output and "\nOK\n" in output if test.startswith("python:") else "1 passed; 0 failed" in output
+        if code or not passed:
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
         try:
             path.write_text(original.replace(old, new))
             code, output = run(name, test)
-            if code == 0 or f"{test} ... FAILED" not in output or "panicked at" not in output:
+            python_test = test.startswith("python:")
+            failed = ("FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
+                      if python_test else f"{test} ... FAILED" in output and "panicked at" in output)
+            if code == 0 or not failed:
                 raise SystemExit(f"{name}: intended assertion failure not observed")
-            panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line), None)
+            panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line or "AssertionError:" in line), None)
             assertion = " | ".join(output.splitlines()[panic:panic + 3]) if panic is not None else ""
             results.append({"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion})
         finally:
             path.write_text(original)
         restored_code, restored_output = run(name + "-restored", test)
-        if restored_code or "1 passed; 0 failed" not in restored_output:
+        restored = ("Ran 1 test" in restored_output and "\nOK\n" in restored_output
+                    if test.startswith("python:") else "1 passed; 0 failed" in restored_output)
+        if restored_code or not restored:
             raise SystemExit(f"{name}: restored source did not pass the named regression")
         results[-1]["restored_pass"] = True
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
