@@ -529,6 +529,30 @@ class CompletedReceiptTests(unittest.TestCase):
 
 
 class PlannedEndTests(unittest.TestCase):
+    def test_matrix_case_uses_its_own_inspection_receipt(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "case-status.json").write_text('{"physical_result":"pending"}')
+            (run / "launch-status.json").write_text('{"complete":true,"pid":43}')
+            (run / "process-identity.json").write_text(json.dumps({"pid":43, "calibrated":True, "device":"device-id",
+                "bundle_id":"com.shin1ohno.yebisu", "executable":"yebisu"}))
+            inspected = {"pid":43, "device":"device-id", "trace_complete":True, "process_complete":True,
+                         "crash_complete":True, "end_sequence":7}
+            (run / "primary-inspection.json").write_text(json.dumps(inspected))
+            calls = []
+            def runner(argv, **_kwargs):
+                calls.append(argv)
+                if "--json-output" in argv: Path(argv[-1]).write_text('{}')
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            validator = lambda *_args: {"calibrated":True, "absent":True}
+            with self.assertRaisesRegex(capture.CaptureError, "unavailable"):
+                capture.terminate_after_inspection(run, "device-id", runner=runner, exit_validator=validator)
+            self.assertEqual(calls, [])
+            (run / "case-inspection.json").write_text(json.dumps(inspected))
+            self.assertTrue(capture.terminate_after_inspection(run, "device-id", runner=runner,
+                                                               exit_validator=validator)["exit_observed"])
+            self.assertEqual(calls[0][-1], "43")
+
     def test_owned_pid_only_after_inspection_and_exit_observation(self):
         for mutation in (None, "missing-inspection", "inspection-incomplete", "wrong-pid", "uncalibrated", "termination-fails", "exit-unverified"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:

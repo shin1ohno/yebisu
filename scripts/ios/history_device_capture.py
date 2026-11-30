@@ -668,7 +668,8 @@ def terminate_after_inspection(run_dir, device, runner=subprocess.run, exit_vali
     try:
         launch = json.loads((run / "launch-status.json").read_text(encoding="utf-8"))
         identity = json.loads((run / "process-identity.json").read_text(encoding="utf-8"))
-        inspected = json.loads((run / "primary-inspection.json").read_text(encoding="utf-8"))
+        inspection_name = "case-inspection.json" if (run / "case-status.json").is_file() else "primary-inspection.json"
+        inspected = json.loads((run / inspection_name).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise CaptureError(f"post-inspection evidence is unavailable: {error}") from error
     pid = launch.get("pid") if isinstance(launch, dict) else None
