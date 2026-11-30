@@ -528,6 +528,38 @@ class CompletedReceiptTests(unittest.TestCase):
                     capture.parse_completed_receipts(path, "run-1", 42)
 
 
+class HistorySnapshotTests(unittest.TestCase):
+    def test_owned_snapshots_are_append_only_and_preserve_failures(self):
+        start = {"kind":"run-start", "run_id":"run-1", "pid":42, "launch_id":"launch-1",
+                 "sequence":1, "history_attached":False}
+        event = {"kind":"attachment-ready", "run_id":"run-1", "pid":42, "launch_id":"launch-1", "sequence":2}
+        for mutation in (None, "rewritten", "gap", "wrong-pid", "copy-error"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
+                run = Path(root)
+                initial = json.dumps(start) + "\n"
+                (run / "history-start.jsonl").write_text(initial)
+                rows = [dict(start), dict(event)]
+                if mutation == "rewritten": rows[0]["extra"] = True
+                elif mutation == "gap": rows[1]["sequence"] = 3
+                elif mutation == "wrong-pid": rows[1]["pid"] = 43
+                calls = []
+                def runner(argv, **_kwargs):
+                    calls.append(argv)
+                    Path(argv[argv.index("--destination") + 1]).write_text("".join(json.dumps(row) + "\n" for row in rows))
+                    Path(argv[argv.index("--json-output") + 1]).write_text(json.dumps({"info":{"outcome":"failure" if mutation == "copy-error" else "success"}}))
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if mutation:
+                    with self.assertRaises(capture.CaptureError): capture.snapshot_history(run, "device-id", "run-1", 42, 1, runner)
+                else:
+                    result = capture.snapshot_history(run, "device-id", "run-1", 42, 1, runner)
+                    self.assertEqual(result["last_sequence"], 2)
+                    self.assertTrue(result["complete"])
+                self.assertEqual(len(calls), 1)
+                with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                    capture.snapshot_history(run, "device-id", "run-1", 42, 1, runner)
+                self.assertEqual(len(calls), 1)
+
+
 class PlannedEndTests(unittest.TestCase):
     def test_matrix_case_uses_its_own_inspection_receipt(self):
         with tempfile.TemporaryDirectory() as root:

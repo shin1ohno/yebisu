@@ -655,6 +655,48 @@ def collect_preflight(run_dir, device, run_id, pid, runner=subprocess.run):
     return outcome
 
 
+def snapshot_history(run_dir, device, run_id, pid, index, runner=subprocess.run):
+    """Copy one new app receipt snapshot, rejecting gaps or rewritten history."""
+    run = Path(run_dir).resolve(strict=True)
+    if (not isinstance(device, str) or not device or not isinstance(run_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or type(pid) is not int or pid <= 0 or type(index) is not int or not 1 <= index <= 999999):
+        raise CaptureError("invalid history snapshot identity")
+    history = run / f"history-snapshot-{index:06d}.jsonl"
+    receipt = run / f"history-snapshot-{index:06d}-copy.json"
+    status = run / f"history-snapshot-{index:06d}-status.json"
+    if any(path.exists() for path in (history, receipt, status)):
+        raise CaptureError("refuse to reuse snapshot output")
+    previous = run / f"history-snapshot-{index - 1:06d}.jsonl" if index > 1 else run / "history-start.jsonl"
+    if not previous.is_file():
+        raise CaptureError("previous history snapshot is missing")
+    parse_receipt_prefix(previous, run_id, pid)
+    argv = ["xcrun", "devicectl", "device", "copy", "from", "--device", device,
+            "--domain-type", "appDataContainer", "--domain-identifier", "com.shin1ohno.yebisu",
+            "--source", f"Documents/history-{run_id}.jsonl", "--destination", str(history),
+            "--json-output", str(receipt)]
+    outcome = {"index":index, "argv":argv, "complete":False, "error":None}
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+        outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0 or not history.is_file() or not receipt.is_file():
+            raise CaptureError("history snapshot copy failed or omitted output")
+        document = json.loads(receipt.read_text(encoding="utf-8"))
+        if (not isinstance(document, dict) or document.get("error") is not None
+                or not isinstance(document.get("info"), dict) or document["info"].get("outcome") != "success"):
+            raise CaptureError("history snapshot copy JSON does not confirm success")
+        records = parse_receipt_prefix(history, run_id, pid)
+        if not history.read_bytes().startswith(previous.read_bytes()):
+            raise CaptureError("history snapshot was truncated or rewritten")
+        outcome.update(complete=True, last_sequence=records[-1]["sequence"], bytes=history.stat().st_size)
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
+
+
 def terminate_after_inspection(run_dir, device, runner=subprocess.run, exit_validator=None):
     """End only the verified owned primary PID, once, after complete inspection."""
     from datetime import datetime, timezone
