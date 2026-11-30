@@ -70,6 +70,7 @@ class BundleTests(unittest.TestCase):
             "HOME": str(self.home),
             "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
             "HERDR_BUNDLE_TEST_LOG": str(self.log),
+            "HERDR_BUNDLE_TEST_ICON_LOG": str(self.root / "icons.jsonl"),
             "HERDR_BUNDLE_TEST_BINARY": str(self.executable),
             "HERDR_BUNDLE_TEST_PROFILES": str(self.xcode_profiles),
             "HERDR_BUNDLE_TEST_IDENTITIES": f"{OTHER_SHA} {CERTIFICATE_SHA}",
@@ -138,6 +139,33 @@ class BundleTests(unittest.TestCase):
                 print(f"     {len(shas)} valid identities found")
             else:
                 sys.exit(2)
+            ''',
+        )
+        # The signing tests do not need a real asset compiler; test_icons.py
+        # separately exercises the actual actool and its bundled output.
+        self.tool(
+            tools,
+            "xcrun",
+            r'''
+            import json, os, pathlib, plistlib, sys
+            args = sys.argv[1:]
+            if args[:2] == ["dwarfdump", "--uuid"]:
+                print("UUID: 11111111-2222-3333-4444-555555555555 (arm64) test")
+            elif args[:1] == ["actool"]:
+                catalog = pathlib.Path(args[1])
+                app = pathlib.Path(args[args.index("--compile") + 1])
+                partial = pathlib.Path(args[args.index("--output-partial-info-plist") + 1])
+                assert (catalog / "AppIcon.appiconset" / "Contents.json").is_file()
+                assert args[args.index("--app-icon") + 1] == "AppIcon"
+                (app / "Assets.car").write_bytes(b"isolated asset catalog")
+                (app / "AppIcon76x76@2x~ipad.png").write_bytes(b"isolated icon")
+                partial.write_bytes(plistlib.dumps({"CFBundleIcons~ipad": {
+                    "CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon",
+                                            "CFBundleIconFiles": ["AppIcon76x76"]}}}))
+                with open(os.environ["HERDR_BUNDLE_TEST_ICON_LOG"], "a") as log:
+                    log.write(json.dumps({"tool": "xcrun", "args": args}) + "\n")
+            else:
+                os.execv("/usr/bin/xcrun", ["xcrun", *args])
             ''',
         )
         self.tool(
@@ -382,13 +410,6 @@ class BundleTests(unittest.TestCase):
         self.env.update(YEBISU_HISTORY_BUILD_DIR=str(receipts),
                         HERDR_BUNDLE_TEST_SOURCE=str(source),
                         HERDR_BUNDLE_TEST_BINARY=str(executable))
-        self.tool(self.root / "tools", "xcrun", r'''
-            import os, sys
-            if sys.argv[1:3] == ["dwarfdump", "--uuid"]:
-                print("UUID: 11111111-2222-3333-4444-555555555555 (arm64) test")
-            else:
-                os.execv("/usr/bin/xcrun", ["xcrun", *sys.argv[1:]])
-        ''')
         profile = self.write_profile(self.root / "history.mobileprovision")
         result = subprocess.run([
             "bash", str(source / "scripts/ios/bundle.sh"), "--bin", "yebisu",
@@ -440,6 +461,9 @@ class BundleTests(unittest.TestCase):
             "--bundle-id", "com.shin1ohno.yebisu", "--team", TEAM,
         )
         self.assert_signed_for(result, "com.shin1ohno.yebisu", created)
+        icon_calls = (self.root / "icons.jsonl").read_text().splitlines()
+        self.assertEqual(len(icon_calls), 1)
+        self.assertEqual(json.loads(icon_calls[0])["args"][0], "actool")
         spec = self.calls("xcodegen")[0]["spec"]
         self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: "com.shin1ohno.yebisu"', spec)
         self.assertIn(f'DEVELOPMENT_TEAM: "{TEAM}"', spec)
