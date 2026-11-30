@@ -794,6 +794,83 @@ def owner_install(root, wanted, team, capture=None, run_id=None):
     return run, state
 
 
+
+def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=None):
+    """Compose the bounded primary run after all physical adapters are calibrated."""
+    import subprocess
+    import time
+    run = Path(run_dir).resolve(strict=True)
+    capture, coordinator, recorder = capture or capture_module(), coordinator or coordinator_module(), recorder or recorder_module()
+    allocation = validate_allocation(json.loads((run / "manifest.json").read_text()), capture)
+    bootstrap = json.loads((run / "bootstrap-status.json").read_text())
+    launch = json.loads((run / "device-evidence/launch-status.json").read_text())
+    identity = json.loads((run / "device-evidence/process-identity.json").read_text())
+    calibration = json.loads((run / "device-evidence/calibration-status.json").read_text())
+    device, pid = bootstrap.get("device"), launch.get("pid")
+    if (bootstrap.get("complete") is not True or not isinstance(device, dict) or not device.get("identifier")
+            or not device.get("udid") or launch.get("complete") is not True or type(pid) is not int or pid <= 0
+            or identity.get("calibrated") is not True or identity.get("pid") != pid
+            or calibration.get("mapping_verified") is not True or calibration.get("pid") != pid):
+        raise ValueError("physical preflight and calibration are incomplete")
+    prompted, listener = False, None
+    try:
+        listener = recorder.start_listener(run, allocation)
+        try:
+            started, process = recorder.start_main_trace(run, allocation, device["udid"], pid, identity, calibration, listener=listener)
+        except BaseException:
+            if recorder.listener_owned(listener) and listener["process"].poll() is None:
+                recorder.stop_listener(listener)
+                recorder.verify_listener_stopped(run, allocation, listener["registration"], subprocess.run, time.sleep)
+            raise
+        readiness = recorder.wait_trace_ready(run, allocation, started, process, listener)
+        if any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready")):
+            raise ValueError(readiness.get("error") or "xctrace start notification is not physically calibrated")
+        first_process = coordinator.collect_owned_process_sample(run, allocation, device["identifier"], pid, 1, capture)
+        if first_process.get("calibrated") is not True or first_process.get("running") is not True:
+            raise ValueError("device process monitor is uncalibrated or the owned app is not live")
+        first = json.loads((run / "core-status-preflight-receipt.json").read_text())
+        before = allocated_core_status(run, "before-attach", allocation, None, capture)
+        preconnect = run / "preconnect"; preconnect.mkdir(mode=0o700)
+        live = coordinator.probe_gate_recorder(run, preconnect, allocation, readiness, capture)
+        coordinator.prepare_connect_prompt(run, allocation["run_id"], allocation["expected_host_core"], live,
+                                           time.monotonic_ns() // 1_000_000, atomic_json)
+        live["preconnect_authorized"] = True
+        state = coordinator.gate_owner_status(status(run), {"pane_counts":[], "returns":0, "fill_complete":False,
+                                             "fixture_spawned":False}, live, datetime.now(timezone.utc).isoformat())
+        atomic_json(run / "run-status.json", state); prompted = True
+        manifest = dict(app_manifest(allocation), host_exec_prefix=allocation["host_exec_prefix"])
+        cursor = {"index":0}
+        def snapshot(index):
+            cursor["index"] = index
+            return coordinate_snapshot(run, index, capture)
+        def process_check(index):
+            return coordinator.collect_owned_process_sample(run, allocation, device["identifier"], pid, index + 1, capture)
+        def advance(records):
+            if not any(row.get("kind") == "fixture-spawned" for row in records): return "waiting-attachments"
+            receipt = run / "snapshots" / f"{cursor['index']:06d}" / "host-fixtures.json"
+            hosts = coordinator.read_host_fixtures(allocation, manifest, receipt, capture, subprocess.run)
+            elapsed = before["monotonic_start_ms"] - first["monotonic_start_ms"]
+            return coordinator.advance_fixture_fill(run, manifest, records, hosts, before["identity"], first["identity"],
+                                                    elapsed, bundle_module(), capture, subprocess.run)
+        result = coordinator.drive_primary_snapshots(run, allocation["run_id"], pid, allocation["recorder_time_limit"],
+                        snapshot, process_check, advance, capture, atomic_json, monotonic=time.monotonic, sleep=time.sleep)
+        recorder.wait_main_trace(run, allocation, started, process, lambda:status(run)["returns"])
+        last = run / "snapshots" / f"{cursor['index']:06d}" / "history.jsonl"
+        for phase in ("after", "final"):
+            coordinator.collect_owned_crash_inventory(run, allocation, device["identifier"], pid, phase, last, capture)
+        raise ValueError("physical trace and crash report adapters are uncalibrated; retained evidence requires inspection")
+    except BaseException as error:
+        if prompted:
+            try: cleanup_fixtures(run, allocation, app_manifest(allocation), capture)
+            except Exception as cleanup_error: error = ValueError(f"{error}; fixture cleanup failed: {cleanup_error}")
+        data = status(run)
+        data.update(phase="incomplete", failure=str(error) or type(error).__name__,
+                    owner_action="wait for the controller to inspect retained evidence",
+                    updated_at=datetime.now(timezone.utc).isoformat())
+        atomic_json(run / "run-status.json", data)
+        if not isinstance(error, Exception): raise
+        raise ValueError(str(error)) from error
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -886,8 +963,10 @@ def main(argv=None):
             print(json.dumps(coordinate_snapshot(run, args.index), sort_keys=True))
             return 0
         if args.command == "run" and (run / "manifest.json").is_file():
-            start_calibration_preflight(run)
-            raise ValueError("physical calibration samples are pending")
+            calibration = start_calibration_preflight(run)
+            if calibration.get("calibrated") is not True: raise ValueError("physical calibration samples are pending")
+            print(json.dumps(run_prepared_primary(run), sort_keys=True))
+            return 0
         message = ("physical run collector and real M5 calibration are pending; "
                    "no device action was performed")
         data.update(phase="incomplete", failure=message,
