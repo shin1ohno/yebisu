@@ -148,6 +148,18 @@ fn legacy_availability_follows_request_target_and_host_state() {
     let Some(shown) = snapshot(&terminal.live) else {
         panic!("snapshot missing")
     };
+    let Some(workspace) = shown.focused_workspace_id.as_ref() else {
+        panic!("focused workspace missing")
+    };
+    assert_eq!(
+        shown
+            .tabs
+            .iter()
+            .filter(|tab| &tab.workspace_id == workspace)
+            .count(),
+        1,
+        "fixture must have one tab"
+    );
     let Some((method, _)) = sheprd_commands::request(Command::NextTab, shown) else {
         panic!("pinned request builder refused single-tab cycle")
     };
