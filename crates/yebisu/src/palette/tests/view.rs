@@ -116,3 +116,46 @@ fn outside_and_close_button_retire_palette(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn disabled_row_stays_visible_and_explains_its_reason(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("Tab 9");
+        cx.run_until_parked();
+        let (name, reason) = view.read_with(cx, |this, _| {
+            let rows = this.palette_catalog();
+            let Some(row) = rows
+                .iter()
+                .find(|row| row.info.command == sheprd_commands::Command::TabNumber(9))
+            else {
+                panic!("Tab 9 missing from catalog")
+            };
+            assert!(!row.available);
+            let Some(reason) = row.reason.clone() else {
+                panic!("disabled row has no reason")
+            };
+            (row.info.name, reason)
+        });
+        assert_eq!(name, "focus_tab_9");
+        let Some(row) = cx.debug_bounds("palette-row-focus_tab_9") else {
+            panic!("disabled row not painted")
+        };
+        assert!(row.size.height >= px(44.));
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("disabled row closed palette")
+            };
+            assert!(
+                session
+                    .notice
+                    .as_deref()
+                    .is_some_and(|notice| notice.contains(&reason))
+            );
+        });
+        assert!(!wire.observed_contains("Tab 9"));
+    }
+}
