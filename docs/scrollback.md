@@ -117,7 +117,8 @@ composition/commit and a hardware-keyboard input sequence, plus confirmation of 
 feel and candidate/cursor alignment. After the primary gate the helper prepares the other five
 matrix cases: one, two and four panes at 120 columns and one and two panes at 200 columns.
 For each fresh case, after its trace and pre-attach baseline are ready, the owner taps the exact
-allocated host once: **five additional host taps** in total. The helper does not connect by itself.
+allocated host once in the Hosts list: **five additional host taps** in total. QA launch seeds the
+allocated session in memory; the helper does not connect by itself.
 The primary four-pane, 200-column case is the sixth. Only after the primary trace, process
 inspection and crash-report collection are complete may the helper end its own verified app
 process and launch a fresh run for the next case. If the process exit cannot be verified,

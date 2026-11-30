@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 OWNER_ACTIONS = [
     "Connect to the allocated disposable target once after the helper signals readiness.",
     "Perform 20 parking-to-target returns: 20 away and 20 back selections, waiting after each return.",
-    "For the other five cases, tap the allocated host once per case after trace and baseline readiness: five additional taps.",
+    "For the other five cases, tap the allocated host in the Hosts list once per case after trace and baseline readiness: five additional taps.",
     "Perform one separate disconnect/reconnect cycle and one physical scroll plus Jump to bottom; confirm the feel.",
     "For the live-editor check, perform one extra away/back pair: two tab selections.",
     "Perform one Japanese composition and commit and one hardware-keyboard input; confirm the feel and candidate/cursor alignment.",
@@ -433,6 +433,37 @@ def next_post_gate_action(run_id, gate, scroll, inputs, editor, detach, reconnec
             return {"phase":"matrix", "owner_action":"wait while the helper ends its inspected case", "automatic":f"terminate-case-{index}"}
         if not ended(case_end, case_launch["pid"]): raise ValueError("matrix owned process exit is not verified")
     return {"phase":"qa-review", "owner_action":"wait for final QA review; editor alternate-screen mode remains unverified", "automatic":None}
+
+
+def matrix_connect_decision(manifest, prompt, events, clock, elapsed_ms, timeout_ms):
+    """Reject ambiguous connection timing; this predicate alone is not device evidence."""
+    from decimal import Decimal, InvalidOperation
+    if (not isinstance(manifest, dict) or not isinstance(prompt, dict) or not isinstance(events, list)
+            or not isinstance(clock, dict) or type(elapsed_ms) is not int or type(timeout_ms) is not int
+            or elapsed_ms < 0 or not 1 <= timeout_ms <= 7200000):
+        raise ValueError("invalid matrix connection evidence")
+    if (prompt.get("run_id") != manifest.get("run_id") or prompt.get("connect_authorized") is not True
+            or type(prompt.get("issued_wall_ns")) is not int or prompt["issued_wall_ns"] <= 0
+            or clock.get("calibrated") is not True or type(clock.get("offset_ns")) is not int
+            or type(clock.get("uncertainty_ns")) is not int or clock["uncertainty_ns"] < 0):
+        raise ValueError("matrix prompt or clock calibration is incomplete")
+    requests = [row for row in events if isinstance(row, dict) and row.get("kind") == "qa-connect-request"]
+    if not requests:
+        return {"result":"incomplete" if elapsed_ms >= timeout_ms else "waiting", "reason":"connection timeout" if elapsed_ms >= timeout_ms else "awaiting connection"}
+    if len(requests) != 1: raise ValueError("matrix connection request is ambiguous")
+    event = requests[0]
+    if (event.get("run_id") != manifest.get("run_id") or event.get("host") != manifest.get("host")
+            or event.get("core_session") != manifest.get("core_session")):
+        raise ValueError("matrix connection target differs from manifest")
+    try:
+        stamp = Decimal(str(event.get("time"))) * 1_000_000_000
+        if not stamp.is_finite() or stamp <= 0: raise ValueError("invalid connection timestamp")
+    except InvalidOperation as error:
+        raise ValueError("invalid connection timestamp") from error
+    if stamp + clock["offset_ns"] - clock["uncertainty_ns"] <= prompt["issued_wall_ns"]:
+        raise ValueError("matrix connection is before or too close to the prompt")
+    if elapsed_ms >= timeout_ms: return {"result":"incomplete", "reason":"connection timeout"}
+    return {"result":"eligible", "reason":None}
 
 
 QA_QUESTIONS = {

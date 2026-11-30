@@ -73,6 +73,20 @@ class PrimaryGateReceiptTests(unittest.TestCase):
 
 
 class DeviceQaReportTests(unittest.TestCase):
+    def test_matrix_connection_requires_calibrated_strict_order_and_exact_target(self):
+        manifest = {"run_id":"run", "host":"host", "core_session":"space"}
+        prompt = {"run_id":"run", "connect_authorized":True, "issued_wall_ns":10_000_000_000}
+        clock = {"calibrated":True, "offset_ns":0, "uncertainty_ns":100_000_000}
+        event = {"kind":"qa-connect-request", "run_id":"run", "host":"host", "core_session":"space", "time":10.2}
+        decide = lambda rows, elapsed=0: qa.matrix_connect_decision(manifest, prompt, rows, clock, elapsed, 1000)
+        self.assertEqual(decide([event])["result"], "eligible")
+        self.assertEqual(decide([])["result"], "waiting")
+        self.assertEqual(decide([], 1000)["result"], "incomplete")
+        for changed in ({"time":9.9}, {"time":10.05}, {"time":10.1}, {"host":"wrong"}, {"core_session":"wrong"}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError): decide([{**event, **changed}])
+        with self.assertRaises(ValueError): decide([event, event])
+        with self.assertRaises(ValueError): qa.matrix_connect_decision(manifest, prompt, [event], {**clock, "calibrated":False}, 0, 1000)
+
     def test_post_gate_and_matrix_stale_status_is_visible(self):
         from datetime import datetime, timedelta, timezone
         with tempfile.TemporaryDirectory() as root:
