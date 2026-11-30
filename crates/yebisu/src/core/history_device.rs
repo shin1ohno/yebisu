@@ -21,6 +21,7 @@ pub(super) struct CensusResult {
     pub(super) first: String,
     pub(super) last: String,
     pub(super) history_rows: usize,
+    pub(super) columns: u16,
     pub(super) live_rows: u16,
     pub(super) digest: String,
 }
@@ -151,6 +152,7 @@ impl Census {
             first: format!("{}:{:07}", self.terminal, self.first_ordinal),
             last: format!("{}:{:07}", self.terminal, self.emitted - 1),
             history_rows: self.history_rows,
+            columns: self.columns,
             live_rows: self.live_rows,
             digest: self
                 .digest
@@ -666,6 +668,23 @@ fn target_bytes(
     Ok(Some(counts))
 }
 
+fn wire_summary(snapshot: &super::history_transport::Snapshot) -> serde_json::Value {
+    let attempts = snapshot
+        .attachments
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "terminal_id":item.terminal, "request_id":item.request_id, "channel":item.channel,
+                "history":item.history, "columns":item.columns, "rows":item.rows,
+                "inbound_payload":item.inbound_payload, "inbound_wire":item.inbound_wire,
+                "outbound_wire":item.outbound_wire, "closed":item.closed, "refused":item.refused
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({"inbound_wire":snapshot.inbound_wire, "outbound_wire":snapshot.outbound_wire,
+        "other_wire":snapshot.other_wire, "incomplete":snapshot.incomplete, "attempts":attempts})
+}
+
 /// Drives a scan without stopping the normal drain of the other panes.
 pub(super) struct GateDriver {
     pub(super) progress: GateProgress,
@@ -738,7 +757,7 @@ impl GateDriver {
                         qa.record(serde_json::json!({"kind":"pane-census", "connection_id":connection_id,
                             "epoch":epoch, "terminal_id":active.census_ids()[index], "pane_index":index,
                             "return_index": if returning { self.progress.completed() + 1 } else { 0 },
-                            "history_rows":result.history_rows, "live_rows":result.live_rows,
+                            "history_rows":result.history_rows, "columns":result.columns, "live_rows":result.live_rows,
                             "oldest_seen":result.first, "newest_seen":result.last,
                             "contiguous":true, "duplicates":0, "digest":result.digest}))?;
                         let next = self.progress.pane_complete(index, Instant::now())?;
@@ -803,7 +822,7 @@ impl GateDriver {
             }).collect::<Vec<_>>();
             qa.record(
                 serde_json::json!({"kind":"initial-replay", "connection_id":connection_id,
-                "epoch":epoch, "panes":panes}),
+                "epoch":epoch, "panes":panes, "wire":wire_summary(&snapshot)}),
             )?;
             self.initial_recorded = true;
         }
@@ -831,7 +850,7 @@ impl GateDriver {
             }).collect::<Vec<_>>();
             qa.record(serde_json::json!({"kind":"interval-complete", "connection_id":connection_id,
                 "epoch":epoch, "return_index":self.progress.completed(), "finished":self.progress.finished(),
-                "panes":panes}))?;
+                "panes":panes, "wire":wire_summary(&snapshot)}))?;
             self.baseline = None;
             if self.progress.finished() {
                 qa.record(

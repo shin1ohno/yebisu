@@ -797,6 +797,9 @@ fn driver_records_blank_replay_before_fill_is_released() -> crate::Result<()> {
         assert_eq!(event["panes"][0]["terminal_id"], id);
         assert_eq!(event["panes"][0]["request_id"], 1);
         assert_eq!(event["panes"][0]["payload_bytes"], 0);
+        assert_eq!(event["wire"]["attempts"][0]["terminal_id"], id);
+        assert_eq!(event["wire"]["attempts"][0]["request_id"], 1);
+        assert_eq!(event["wire"]["incomplete"], false);
         Ok(())
     }).join().map_err(|_| crate::Error::HistoryObservation("driver test panicked"))?
 }
