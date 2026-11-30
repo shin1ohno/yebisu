@@ -11,6 +11,7 @@ pub(crate) struct Owner {
     open: bool,
     suspended: bool,
     core: bool,
+    palette: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,12 @@ pub(crate) struct Ticket {
     pub serial: u64,
     owner: Owner,
     retired: u64,
+}
+
+impl Ticket {
+    pub(crate) fn local_palette(&self) -> bool {
+        self.owner.palette.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +57,7 @@ impl Smoke {
         self.retirement.reason = Some("Text input paused · retirement owner cancelled");
     }
 
-    fn retirement_owner(&self) -> Owner {
+    fn retirement_owner(&self, local_palette: bool) -> Owner {
         Owner {
             host: self.terminal.reconnect.target.clone(),
             generation: self.terminal.link.generation,
@@ -60,6 +67,9 @@ impl Smoke {
             open: self.terminal.open,
             suspended: self.terminal.reconnect.suspended,
             core: self.terminal.core_mode,
+            palette: local_palette
+                .then(|| self.local_palette_retirement())
+                .flatten(),
         }
     }
 
@@ -81,7 +91,7 @@ impl Smoke {
     pub(crate) fn request_text_retirement(&mut self) {
         // The search panel's field holds first responder until
         // `InputRestored`; the next transition after it submits.
-        if self.native_field_open() {
+        if self.native_field_open() && self.local_palette_retirement().is_none() {
             return;
         }
         if self.terminal.input.requires_gesture() {
@@ -91,10 +101,11 @@ impl Smoke {
 
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(crate) fn begin_text_retirement(&mut self, retired: u64) -> Option<Ticket> {
+        let local_palette = self.local_palette_retirement().is_some();
         if !self.terminal.input.requires_gesture()
             || !self.terminal.open
             || self.terminal.reconnect.suspended
-            || (!self.terminal.live.connected && !self.terminal.needs_focus)
+            || (!local_palette && !self.terminal.live.connected && !self.terminal.needs_focus)
         {
             return None;
         }
@@ -104,7 +115,7 @@ impl Smoke {
         };
         let ticket = Ticket {
             serial,
-            owner: self.retirement_owner(),
+            owner: self.retirement_owner(local_palette),
             retired,
         };
         self.retirement.serial = serial;
@@ -125,7 +136,8 @@ impl Smoke {
     }
 
     pub(crate) fn text_retirement_matches(&self, ticket: &Ticket) -> bool {
-        self.retirement.pending.as_ref() == Some(ticket) && ticket.owner == self.retirement_owner()
+        self.retirement.pending.as_ref() == Some(ticket)
+            && ticket.owner == self.retirement_owner(ticket.local_palette())
     }
 
     /// The native adapter must first verify the full request key, current
@@ -139,6 +151,16 @@ impl Smoke {
         }
         self.retirement.pending = None;
         self.retirement.prepared = None;
+        if ticket.local_palette() {
+            let Some(session) = self.actions.palette.session.as_ref() else {
+                return false;
+            };
+            session
+                .native_ready
+                .store(true, std::sync::atomic::Ordering::Release);
+            self.actions.palette.retiring = None;
+            return true;
+        }
         let accepted = self
             .terminal
             .input
@@ -161,7 +183,7 @@ impl Smoke {
         if self.retirement.pending.as_ref() != Some(ticket) {
             return false;
         }
-        if ticket.owner != self.retirement_owner()
+        if ticket.owner != self.retirement_owner(ticket.local_palette())
             || ticket.retired != retired
             || retired.checked_add(1) != Some(replacement)
         {

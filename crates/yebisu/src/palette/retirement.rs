@@ -2,6 +2,17 @@
 use crate::app::Smoke;
 
 impl Smoke {
+    pub(crate) fn local_palette_retirement(&self) -> Option<u64> {
+        use std::sync::atomic::Ordering;
+        let session = self.actions.palette.session.as_ref()?;
+        let retiring = self.actions.palette.retiring.as_ref()?;
+        (retiring.retirement_prepared
+            && retiring.owner == session.owner
+            && session.owner == self.palette_owner()
+            && !session.native_ready.load(Ordering::Acquire))
+        .then_some(session.identity)
+    }
+
     pub(crate) fn inherits_retired_palette(&self, frame: u64, window: &gpui::Window) -> bool {
         let Some(retiring) = self.actions.palette.retiring.as_ref() else {
             return false;

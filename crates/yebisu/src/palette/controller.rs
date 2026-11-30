@@ -152,9 +152,36 @@ impl Smoke {
             self.close_palette_for(window, cx, "toggle");
             return Ok(());
         }
-        if self.actions.palette.retiring.is_some() {
+        let reopening = self
+            .actions
+            .palette
+            .retiring
+            .as_ref()
+            .is_some_and(|retiring| {
+                retiring.retirement_prepared
+                    && retiring.owner == self.palette_owner()
+                    && (!self.terminal.live.connected || self.terminal.navigating.is_some())
+            });
+        if self.actions.palette.retiring.is_some() && !reopening {
             return Err(crate::Error::PaletteUiContext);
         }
+        #[cfg(target_os = "ios")]
+        let retired_origin = if reopening {
+            let Some(origin) = herdr_uikit::native_input_origin(window.window_handle()) else {
+                return Err(crate::Error::PaletteUiContext);
+            };
+            Some(origin)
+        } else {
+            None
+        };
+        let focused = self.terminal_focus.is_focused(window)
+            || (reopening
+                && self
+                    .actions
+                    .palette
+                    .retiring
+                    .as_ref()
+                    .is_some_and(|session| session.focus.is_focused(window)));
         let (_, _, width, height) = self.palette_usable_viewport(window);
         if width < 192.
             || height < 252.
@@ -162,7 +189,7 @@ impl Smoke {
             || self.input_modal()
             || self.find.is_some()
             || self.native_field_open()
-            || !self.terminal_focus.is_focused(window)
+            || !focused
             || !(if prefix {
                 actions::catalog_for_keys(&self.terminal, &self.actions, true)
             } else {
@@ -176,9 +203,21 @@ impl Smoke {
             return Err(crate::Error::PaletteUiContext);
         }
         let owner = self.palette_owner();
+        let Some(identity) = self.actions.palette.identity.checked_add(1) else {
+            return Err(crate::Error::PaletteUiContext);
+        };
+        self.actions.palette.identity = identity;
         let field = cx.new(Field::new);
+        if reopening {
+            field.update(cx, |field, _| {
+                field
+                    .native_ready
+                    .store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
         let focus = field.read(cx).focus.clone();
         let live = field.read(cx).live.clone();
+        let native_ready = field.read(cx).native_ready.clone();
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         let qa = {
             self.actions.palette.next_session = self.actions.palette.next_session.saturating_add(1);
@@ -223,11 +262,15 @@ impl Smoke {
         self.handoff.select_mode = false;
         self.terminal.input.detach();
         self.actions.palette.session = Some(PaletteSession {
+            identity,
             entry,
             field,
             focus: focus.clone(),
             owner,
             live,
+            native_ready,
+            #[cfg(target_os = "ios")]
+            retired_origin,
             selected,
             scroll: gpui::ScrollHandle::new(),
             notice: None,
@@ -244,6 +287,22 @@ impl Smoke {
         }
         focus.focus(window, cx);
         window.request_virtual_keyboard();
+        if reopening {
+            // The replacement must see the successor's installed input handler.
+            // The first callback precedes the next draw; the second follows it.
+            let owner = cx.entity().downgrade();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |_, cx| {
+                    if let Some(owner) = owner.upgrade() {
+                        owner.update(cx, |this, _| {
+                            if this.local_palette_retirement() == Some(identity) {
+                                this.request_text_retirement();
+                            }
+                        });
+                    }
+                });
+            });
+        }
         cx.notify();
         Ok(())
     }

@@ -3,6 +3,133 @@ use gpui::{Bounds, ElementInputHandler, EntityInputHandler, InputHandler, TestAp
 use std::time::{Duration, Instant};
 
 #[gpui::test]
+fn offline_and_pending_reopen_keep_fence_and_reject_old_client(cx: &mut TestAppContext) {
+    use crate::board::{Navigation, Target};
+    use std::sync::atomic::Ordering;
+    for core in [false, true] {
+        for offline in [false, true] {
+            let (view, cx, wire) = super::support::connected(cx, core);
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    if offline {
+                        this.terminal.live.connected = false;
+                        let Ok(mut inbox) = this.terminal.link.inbox.try_lock() else {
+                            panic!("inbox busy")
+                        };
+                        inbox.connected = false;
+                    } else {
+                        this.terminal.navigating = Some(Navigation {
+                            boot: "held".into(),
+                            revision: 1,
+                            target: Target::Command,
+                            request: "held".into(),
+                        });
+                    }
+                    assert!(this.toggle_palette(window, cx).is_ok());
+                });
+            });
+            cx.run_until_parked();
+            let old = cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    let Some(old) = this
+                        .actions
+                        .palette
+                        .session
+                        .as_ref()
+                        .map(|session| session.field.clone())
+                    else {
+                        panic!("missing first field")
+                    };
+                    this.close_palette(window, cx);
+                    assert!(
+                        this.terminal.input.requires_gesture(),
+                        "close must fence terminal"
+                    );
+                    assert!(
+                        this.toggle_palette(window, cx).is_ok(),
+                        "local reopen refused core={core} offline={offline}"
+                    );
+                    let Some(session) = this.actions.palette.session.as_ref() else {
+                        panic!("missing successor")
+                    };
+                    assert!(!session.native_ready.load(Ordering::Acquire));
+                    old
+                })
+            });
+            cx.update(|window, cx| {
+                let mut handler = ElementInputHandler::new(Bounds::default(), old.clone());
+                assert!(
+                    !handler.accepts_text_input(window, cx),
+                    "old client accepted"
+                );
+                handler.replace_text_in_range(None, "stale-client", window, cx);
+                let Some(successor) = view
+                    .read(cx)
+                    .actions
+                    .palette
+                    .session
+                    .as_ref()
+                    .map(|session| session.field.clone())
+                else {
+                    panic!("missing successor")
+                };
+                let mut pending = ElementInputHandler::new(Bounds::default(), successor.clone());
+                pending.replace_text_in_range(None, "stale-through-successor", window, cx);
+                assert_eq!(
+                    successor.read(cx).input.text,
+                    "",
+                    "pending successor accepted old callback"
+                );
+                view.update(cx, |this, _| {
+                    assert!(this.terminal.input.requires_gesture());
+                    let Some(ticket) = this.begin_text_retirement(38) else {
+                        panic!("missing local retirement ticket")
+                    };
+                    assert!(this.prepare_text_retirement(&ticket));
+                    let selection = this.board.selection;
+                    this.board.selection = selection.wrapping_add(1);
+                    assert!(
+                        !this.acknowledge_text_retirement(&ticket),
+                        "stale local owner accepted"
+                    );
+                    this.board.selection = selection;
+                    this.controlled_text_retirement();
+                    assert!(
+                        this.terminal.input.requires_gesture(),
+                        "local retirement cleared terminal fence"
+                    );
+                    assert!(this.actions.palette.retiring.is_none());
+                });
+                assert!(
+                    !handler.accepts_text_input(window, cx),
+                    "old client revived after acknowledgement"
+                );
+                handler.replace_text_in_range(None, "stale-client", window, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let state = view.read(cx).palette_qa(window);
+                assert_eq!(state["open"], true, "{state}");
+                assert_eq!(state["session"], state["painted_session"], "{state}");
+                assert_eq!(state["field_focused"], true, "{state}");
+                assert!(view.read(cx).terminal.input.requires_gesture());
+            });
+            cx.simulate_input("local-only");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let state = view.read(cx).palette_qa(window);
+                assert_eq!(
+                    state["query"], "local-only",
+                    "successor cannot edit: {state}"
+                );
+            });
+            assert!(!wire.observed_contains("stale-client"));
+            assert!(!wire.observed_contains("local-only"));
+        }
+    }
+}
+
+#[gpui::test]
 fn stale_ticket_is_rejected_by_native_retirement_callbacks(cx: &mut TestAppContext) {
     for core in [false, true] {
         let (view, cx, _) = super::support::connected(cx, core);

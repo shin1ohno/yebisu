@@ -24,11 +24,15 @@ pub(crate) struct Owner {
 }
 
 pub(crate) struct PaletteSession {
+    pub identity: u64,
     pub entry: Entry,
     pub field: Entity<field::Field>,
     pub focus: FocusHandle,
     pub owner: Owner,
     pub live: Arc<AtomicBool>,
+    pub native_ready: Arc<AtomicBool>,
+    #[cfg(target_os = "ios")]
+    pub retired_origin: Option<herdr_uikit::NativeInputOrigin>,
     pub selected: Option<model::Selection>,
     pub scroll: ScrollHandle,
     pub notice: Option<String>,
@@ -51,6 +55,7 @@ pub(crate) enum Entry {
 
 #[derive(Default)]
 pub(crate) struct PaletteState {
+    pub identity: u64,
     pub session: Option<PaletteSession>,
     pub retiring: Option<PaletteSession>,
     pub frames: u64,
