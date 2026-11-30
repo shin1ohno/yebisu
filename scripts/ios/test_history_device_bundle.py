@@ -240,6 +240,19 @@ def validator(candidate, directory):
 
 
 class SyntheticProducerTests(unittest.TestCase):
+    def test_planned_end_after_inspection_is_not_a_crash(self):
+        raw = synthetic_transcript()
+        evidence = raw["crash_observations"]
+        evidence["planned_end"] = {"pid":42, "reason":"post-inspection case transition", "time":95,
+                                   "exit_observed":True}
+        evidence["processes"].append({"pid":42, "bundle_id":"com.shin1ohno.yebisu", "executable":"Yebisu",
+                                      "time":100, "running":False})
+        result = bundle.synthetic_crash(evidence, raw["records"][0], raw["records"])
+        self.assertFalse(result["terminated"])
+        evidence["planned_end"]["time"] = 80
+        with self.assertRaisesRegex(bundle.EvidenceError, "precedes inspection"):
+            bundle.synthetic_crash(evidence, raw["records"][0], raw["records"])
+
     def test_producer_runs_real_cli_and_never_marks_synthetic_as_physical(self):
         with tempfile.TemporaryDirectory() as root:
             status = bundle.produce_candidate(root, synthetic_transcript(), "a" * 40, "b" * 40)

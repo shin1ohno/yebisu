@@ -322,6 +322,14 @@ def synthetic_crash(evidence, start, records):
     if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
             for value in (before_time, after_time)) or before_time > 0 or after_time < end[0]["monotonic_time"]):
         raise EvidenceError("crash inventory window incomplete")
+    planned = evidence.get("planned_end")
+    if planned is not None:
+        if (not isinstance(planned, dict) or planned.get("pid") != expected_pid
+                or planned.get("reason") != "post-inspection case transition"
+                or planned.get("exit_observed") is not True
+                or isinstance(planned.get("time"), bool) or not isinstance(planned.get("time"), (int, float))
+                or not math.isfinite(planned["time"]) or planned["time"] < after_time):
+            raise EvidenceError("planned end receipt is invalid or precedes inspection")
     previous = None
     terminated = False
     for row in processes:
@@ -333,7 +341,7 @@ def synthetic_crash(evidence, start, records):
         if previous is not None and (row["time"] <= previous or row["time"] - previous > 10):
             raise EvidenceError("process monitoring gap")
         previous = row["time"]
-        terminated |= not row["running"]
+        terminated |= not row["running"] and (planned is None or row["time"] < planned["time"])
     if not processes or processes[0]["time"] > 0 or previous < end[0]["monotonic_time"]:
         raise EvidenceError("process monitoring window incomplete")
     new_ids = set(after) - set(before)

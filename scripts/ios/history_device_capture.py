@@ -655,6 +655,63 @@ def collect_preflight(run_dir, device, run_id, pid, runner=subprocess.run):
     return outcome
 
 
+def terminate_after_inspection(run_dir, device, runner=subprocess.run, exit_validator=None):
+    """End only the verified owned primary PID, once, after complete inspection."""
+    from datetime import datetime, timezone
+    run = Path(run_dir).resolve(strict=True)
+    status = run / "planned-end.json"
+    listing = run / "processes-after-planned-end.json"
+    if status.exists() or listing.exists():
+        raise CaptureError("refuse to reuse planned termination evidence")
+    if not isinstance(device, str) or not device or any(ord(char) < 32 for char in device):
+        raise CaptureError("invalid selected device")
+    try:
+        launch = json.loads((run / "launch-status.json").read_text(encoding="utf-8"))
+        identity = json.loads((run / "process-identity.json").read_text(encoding="utf-8"))
+        inspected = json.loads((run / "primary-inspection.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CaptureError(f"post-inspection evidence is unavailable: {error}") from error
+    pid = launch.get("pid") if isinstance(launch, dict) else None
+    if (type(pid) is not int or pid <= 0 or launch.get("complete") is not True
+            or not isinstance(identity, dict) or identity.get("pid") != pid
+            or identity.get("calibrated") is not True or identity.get("device") != device
+            or identity.get("bundle_id") != "com.shin1ohno.yebisu" or identity.get("executable") != "yebisu"
+            or not isinstance(inspected, dict) or inspected.get("pid") != pid
+            or inspected.get("device") != device or inspected.get("trace_complete") is not True
+            or inspected.get("process_complete") is not True or inspected.get("crash_complete") is not True
+            or type(inspected.get("end_sequence")) is not int or inspected["end_sequence"] <= 0):
+        raise CaptureError("primary inspection or owned process identity is incomplete")
+    if not callable(exit_validator):
+        raise CaptureError("device process exit mapping is not calibrated")
+    argv = ["xcrun", "devicectl", "device", "process", "terminate", "--device", device, "--pid", str(pid)]
+    outcome = {"pid": pid, "device": device, "reason": "post-inspection case transition",
+               "time": datetime.now(timezone.utc).isoformat(), "argv": argv, "exit_observed": False,
+               "complete": False, "error": None}
+    atomic_json(status, outcome)
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
+        outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0:
+            raise CaptureError(f"owned process termination exited {result.returncode}")
+        probe = ["xcrun", "devicectl", "device", "info", "processes", "--device", device,
+                 "--json-output", str(listing)]
+        result = runner(probe, capture_output=True, text=True, timeout=60, check=False)
+        outcome["exit_probe"] = {"argv": probe, "exit_code": result.returncode,
+                                 "stdout": result.stdout, "stderr": result.stderr}
+        if result.returncode != 0 or not listing.is_file():
+            raise CaptureError("post-termination process listing failed")
+        observed = exit_validator(json.loads(listing.read_text(encoding="utf-8")), pid, identity)
+        if not isinstance(observed, dict) or observed.get("calibrated") is not True or observed.get("absent") is not True:
+            raise CaptureError("owned process exit was not verified")
+        outcome.update(exit_observed=True, complete=True)
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome
+
+
 def validate_synthetic_process_rows(rows, expected_pid, bundle_id, executable):
     """Validate normalized synthetic rows; the real devicectl mapping is uncalibrated."""
     if type(expected_pid) is not int or expected_pid <= 0:

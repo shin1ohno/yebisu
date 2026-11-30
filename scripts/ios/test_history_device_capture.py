@@ -527,6 +527,48 @@ class CompletedReceiptTests(unittest.TestCase):
                 with self.subTest(mutation=mutation), self.assertRaises(capture.CaptureError):
                     capture.parse_completed_receipts(path, "run-1", 42)
 
+
+class PlannedEndTests(unittest.TestCase):
+    def test_owned_pid_only_after_inspection_and_exit_observation(self):
+        for mutation in (None, "missing-inspection", "inspection-incomplete", "wrong-pid", "uncalibrated", "termination-fails", "exit-unverified"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
+                run = Path(root)
+                (run / "launch-status.json").write_text(json.dumps({"complete":True, "pid":42}))
+                identity = {"pid":42, "calibrated":True, "device":"device-id",
+                            "bundle_id":"com.shin1ohno.yebisu", "executable":"yebisu"}
+                if mutation == "wrong-pid": identity["pid"] = 43
+                (run / "process-identity.json").write_text(json.dumps(identity))
+                if mutation != "missing-inspection":
+                    (run / "primary-inspection.json").write_text(json.dumps({"pid":42, "device":"device-id",
+                        "trace_complete":True, "process_complete":True,
+                        "crash_complete":mutation != "inspection-incomplete", "end_sequence":8}))
+                calls = []
+                def runner(argv, **_kwargs):
+                    calls.append(argv)
+                    if "--json-output" in argv: Path(argv[-1]).write_text('{"synthetic":true}')
+                    code = int(mutation == "termination-fails" and "terminate" in argv)
+                    return subprocess.CompletedProcess(argv, code, "", "")
+                def validator(document, pid, owned):
+                    self.assertEqual((document, pid, owned["pid"]), ({"synthetic":True}, 42, 42))
+                    return {"calibrated":True, "absent":mutation != "exit-unverified"}
+                check = None if mutation == "uncalibrated" else validator
+                if mutation:
+                    with self.assertRaises(capture.CaptureError):
+                        capture.terminate_after_inspection(run, "device-id", runner=runner, exit_validator=check)
+                else:
+                    result = capture.terminate_after_inspection(run, "device-id", runner=runner, exit_validator=check)
+                    self.assertTrue(result["exit_observed"])
+                    self.assertEqual(result["reason"], "post-inspection case transition")
+                if mutation in ("missing-inspection", "inspection-incomplete", "wrong-pid", "uncalibrated"):
+                    self.assertEqual(calls, [])
+                else:
+                    self.assertEqual(calls[0], ["xcrun", "devicectl", "device", "process", "terminate",
+                                                "--device", "device-id", "--pid", "42"])
+                    self.assertNotIn("--kill", calls[0])
+                    with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                        capture.terminate_after_inspection(run, "device-id", runner=runner, exit_validator=check)
+                    self.assertEqual(len(calls), 1 if mutation == "termination-fails" else 2)
+
 class HostConfigProbeTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "the allocated core runs on Linux")
     def test_core_process_environment_selects_its_effective_config(self):
