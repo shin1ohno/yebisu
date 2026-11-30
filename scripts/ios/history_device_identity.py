@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tomllib
@@ -19,7 +20,15 @@ def source_snapshot(source):
     source = Path(source).resolve(strict=True)
     if git(source, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("source is dirty or contains untracked inputs")
-    return {"source": str(source), "head": git(source, "rev-parse", "HEAD")}
+    raw = subprocess.check_output(["git", "-C", str(source), "ls-files", "-z"], timeout=30)
+    paths = [Path(os.fsdecode(item)) for item in raw.split(b"\0") if item]
+    inputs = {}
+    for path in paths:
+        target = source / path
+        if target.is_symlink() or not target.is_file():
+            raise ValueError(f"unsupported tracked source: {path}")
+        inputs[str(path)] = hashlib.sha256(target.read_bytes()).hexdigest()
+    return {"source": str(source), "head": git(source, "rev-parse", "HEAD"), "inputs": inputs}
 
 
 def check_source(snapshot):

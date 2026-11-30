@@ -49,6 +49,13 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "resolution differ"):
             identity.fork_revision(self.root)
 
+    def test_source_snapshot_detects_assume_unchanged_content(self):
+        snapshot = identity.source_snapshot(self.root)
+        subprocess.run(["git", "-C", str(self.root), "update-index", "--assume-unchanged", "tracked"], check=True)
+        (self.root / "tracked").write_text("changed behind index")
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            identity.check_source(snapshot)
+
     def test_artifact_selected_from_actual_device_cargo_message(self):
         executable = self.root / "target/aarch64-apple-ios/release/yebisu"
         executable.parent.mkdir(parents=True)
