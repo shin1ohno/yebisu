@@ -207,6 +207,8 @@ pub(super) fn fixture_spawns(
             manifest.columns.to_string(),
             "--rows".to_owned(),
             manifest.emitted_rows.to_string(),
+            "--timeout".to_owned(),
+            "7200".to_owned(),
         ];
         if index == usize::from(manifest.panes) {
             argv.push("--parking".to_owned());

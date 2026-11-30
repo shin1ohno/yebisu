@@ -60,6 +60,7 @@ fn fixture_commands_are_owned_and_do_not_invent_terminal_ids() -> crate::Result<
                 .contains(&format!("/owned/fixture-run-1-{index}.json"))
         );
         assert!(command.argv.contains(&"60000".to_owned()));
+        assert!(command.argv.contains(&"7200".to_owned()));
     }
     Ok(())
 }
