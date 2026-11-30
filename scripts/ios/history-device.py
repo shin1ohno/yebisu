@@ -159,8 +159,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "install":
-            print("error: calibration coordinator is not yet available; no device action was performed", file=sys.stderr)
-            return 1
+            run, data = owner_install(args.root, args.device, args.team, run_id=args.run_id)
+            print(run)
+            if data["phase"] != "installed":
+                print(f"error: {data['failure']}", file=sys.stderr)
+                return 1
+            return 0
         if args.command == "preflight":
             run = new_run(args.root)
             data = status(run)

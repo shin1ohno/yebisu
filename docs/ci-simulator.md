@@ -752,5 +752,5 @@ behaviour; the owner's iPad checks D1-D7 (PR) do.
 
 The `ipad-history` collector is a separate opt-in physical-device workflow. Simulator QA
 continues to test Simulator behavior only and cannot populate or approve a real-iPad result.
-The helper currently refuses to run until its collection and physical calibration are ready;
+The coordinator currently refuses to run until its collection and physical calibration are ready;
 see [scrollback.md](scrollback.md#ship-gate-real-ipad) for the pending owner actions and samples.

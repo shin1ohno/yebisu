@@ -90,8 +90,8 @@ All figures are `[推測]` static models, not measurements. The check below repl
 Simulator and host tests prove retention and the wire request, not device memory, jetsam or
 the hardware keyboard. Before delivery, on the owner's iPad:
 
-The `ipad-history` helper is under construction and currently refuses to install or run;
-no device result has been collected. For an existing owned run directory, inspect status with
+The `ipad-history` owner install step is implemented. The coordinator is under construction
+and currently refuses to run; no device result has been collected. For an existing owned run directory, inspect status with
 `python3 -I -B scripts/ios/history-device.py status --run-dir target/history-runs/<run-id>`.
 Status reports the missing or uncalibrated Activity Monitor, process-list, systemCrashLogs inventory and report samples. The controller
 must allocate the disposable host/core session, confirm its effective `history_mb = 50.0`,

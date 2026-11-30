@@ -132,12 +132,16 @@ class CoordinatorTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("status is missing", result.stderr)
 
-    def test_install_entrypoint_refuses_before_calibration_coordinator_exists(self):
+    def test_install_entrypoint_hands_off_to_owned_installer(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as root:
-            target = Path(root) / "not-created"
-            result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "install",
-                                     "--root", str(target), "--run-id", "run-1", "--team", "TEAMID1234"],
-                                    capture_output=True, text=True, timeout=10)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("no device action", result.stderr)
-            self.assertFalse(target.exists())
+            run = Path(root) / "run-1"
+            with patch.object(history_device, "owner_install", return_value=(run, {"phase":"installed", "failure":None})) as install:
+                output = StringIO()
+                with redirect_stdout(output):
+                    result = history_device.main(["install", "--root", root, "--run-id", "run-1", "--team", "TEAMID1234"])
+                self.assertEqual(result, 0)
+                self.assertEqual(output.getvalue().strip(), str(run))
+                install.assert_called_once_with(Path(root), "M5", "TEAMID1234", run_id="run-1")
