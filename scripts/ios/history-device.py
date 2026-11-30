@@ -97,6 +97,18 @@ def status(run):
         if not install.get("complete"):
             data.update(phase="incomplete", failure=install.get("error") or "install failed",
                         owner_action=install.get("owner_action") or "rerun the install step")
+    for cleanup_path in sorted(run.glob("fixture-cleanup-*.json")):
+        if cleanup_path.name.startswith("fixture-cleanup-command-"):
+            continue
+        with cleanup_path.open(encoding="utf-8") as stream:
+            cleanup = json.load(stream)
+        if not isinstance(cleanup, dict) or cleanup.get("complete") is not True:
+            failure = cleanup.get("error") if isinstance(cleanup, dict) else "invalid fixture cleanup receipt"
+            if failure:
+                data.update(phase="incomplete", failure=failure,
+                            owner_action="wait for the controller to inspect fixture cleanup")
+            elif datetime.now(timezone.utc).timestamp() - cleanup_path.stat().st_mtime > 120:
+                data.update(stale=True, stale_detail="fixture cleanup receipt is stale; inspect owned terminals")
     recorder_status = run / "main-recorder-end.json"
     recorder_start = run / "main-recorder-start.json"
     if recorder_start.is_file() and not recorder_status.exists():

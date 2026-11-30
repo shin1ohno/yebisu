@@ -930,6 +930,14 @@ class CoordinatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             coordinator.input_qa_join("run-1", spawned, fixture, {**confirmed, "japanese": 1})
 
+    def test_fixture_cleanup_failure_is_visible_after_coordinator_exit(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = history_device.new_run(Path(root), "cleanup-run")
+            history_device.atomic_json(run / "fixture-cleanup-cleanup-run.json", {"complete":False, "error":"owned fixture still live"})
+            state = history_device.status(run)
+            self.assertEqual(state["phase"], "incomplete")
+            self.assertEqual(state["failure"], "owned fixture still live")
+
     def test_recorder_start_without_end_is_visible_and_stale(self):
         with tempfile.TemporaryDirectory() as root:
             run = history_device.new_run(Path(root), "recorder-stale")
