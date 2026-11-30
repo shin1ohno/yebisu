@@ -1,5 +1,5 @@
 use crate::palette::{controller::selections, model::Selection};
-use gpui::TestAppContext;
+use gpui::{AppContext, TestAppContext};
 
 #[gpui::test]
 fn arrows_wrap_and_scroll_selection(cx: &mut TestAppContext) {
@@ -219,4 +219,30 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
         assert_eq!(received.matches("fresh-after-escape").count(), 1);
         assert!(!received.contains("private-palette-query"));
     }
+}
+
+#[gpui::test]
+fn settings_footer_summarizes_both_shortcut_styles(cx: &mut TestAppContext) {
+    let view = cx.new(crate::app::Smoke::new);
+    view.update(cx, |this, _| {
+        this.actions.herdr_prefix = false;
+        this.terminal.input.options.command_control = false;
+        this.actions.terminal_priority = false;
+        assert_eq!(
+            this.shortcuts_settings_line(),
+            "Command key: Local · Shortcut priority: App"
+        );
+        this.terminal.input.options.command_control = true;
+        this.actions.terminal_priority = true;
+        assert_eq!(
+            this.shortcuts_settings_line(),
+            "Command key: Ctrl · Shortcut priority: Terminal"
+        );
+        this.actions.herdr_prefix = true;
+        this.terminal.reconnect.target = "user@pro-dev.home.local".into();
+        assert_eq!(
+            this.shortcuts_settings_line(),
+            "Shortcut style: Herdr prefix · keys from pro-dev's Herdr config"
+        );
+    });
 }
