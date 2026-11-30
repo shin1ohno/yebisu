@@ -965,3 +965,19 @@ class TraceNotificationTests(unittest.TestCase):
             self.assertIn("-c", owner.args)
             recorder.stop_listener(listener)
             self.assertTrue(owner.stopped)
+
+    def test_status_surfaces_uncalibrated_or_failed_notification(self):
+        spec = importlib.util.spec_from_file_location("history_device_status_cli", Path(__file__).with_name("history-device.py"))
+        cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
+        from datetime import datetime, timezone
+        for error in (None, "notification timed out"):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root:
+                path = Path(root)
+                state = {"phase":"calibrating", "updated_at":datetime.now(timezone.utc).isoformat(),
+                         "pane_counts":[], "returns":0, "owner_action":"wait", "failure":None}
+                (path / "run-status.json").write_text(json.dumps(state))
+                (path / "main-recorder-readiness.json").write_text(json.dumps({"physical_ready":False, "error":error}))
+                observed = cli.status(path)
+                self.assertEqual(observed["phase"], "incomplete")
+                self.assertEqual(observed["failure"], error or "xctrace start notification is uncalibrated")
+                self.assertIn("do not connect", observed["owner_action"])

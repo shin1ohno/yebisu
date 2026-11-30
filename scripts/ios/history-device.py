@@ -109,6 +109,12 @@ def status(run):
                             owner_action="wait for the controller to inspect fixture cleanup")
             elif datetime.now(timezone.utc).timestamp() - cleanup_path.stat().st_mtime > 120:
                 data.update(stale=True, stale_detail="fixture cleanup receipt is stale; inspect owned terminals")
+    readiness = run / "main-recorder-readiness.json"
+    if readiness.is_file():
+        with readiness.open(encoding="utf-8") as stream: data["trace_readiness"] = json.load(stream)
+        if data["trace_readiness"].get("physical_ready") is not True:
+            data.update(phase="incomplete", failure=data["trace_readiness"].get("error") or "xctrace start notification is uncalibrated",
+                        owner_action="wait for the controller; do not connect the target yet")
     recorder_status = run / "main-recorder-end.json"
     recorder_start = run / "main-recorder-start.json"
     if recorder_start.is_file() and not recorder_status.exists():
