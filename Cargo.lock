@@ -7286,6 +7286,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
+ "p256",
  "raw-window-handle",
  "rodio",
  "serde_json",

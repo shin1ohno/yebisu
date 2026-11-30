@@ -54,6 +54,9 @@ impl Provider for Platform {
     fn replace(&self) -> Result<String, Failure> {
         #[cfg(all(target_os = "ios", not(test)))]
         {
+            // Before the replacement starts: an unknown outcome must still
+            // retire every key copy a P15 read could use.
+            crate::host_settings::authority::owner().bump_credential();
             sheprd_client::ssh::replace_authorized_key().map_err(classify)
         }
         #[cfg(any(not(target_os = "ios"), test))]
