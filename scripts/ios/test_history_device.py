@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -787,6 +788,19 @@ class CoordinatorTests(unittest.TestCase):
             status = history_device.status(run)
             self.assertFalse(status["stale"])
             self.assertEqual(status["failure"], "retained failure")
+
+    def test_recorder_start_without_end_is_visible_and_stale(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = history_device.new_run(Path(root), "recorder-stale")
+            path = run / "main-recorder-start.json"
+            history_device.atomic_json(path, {"pid": 123, "address": "mini/t1", "error": None})
+            now = time.time()
+            os.utime(path, (now - 121, now - 121))
+            state = history_device.status(run)
+            self.assertTrue(state["stale"])
+            self.assertEqual(state["recorder"]["state"], "end-receipt-missing")
+            self.assertEqual(state["recorder"]["address"], "mini/t1")
+            self.assertIn("no end receipt", state["stale_detail"])
 
     def test_missing_status_is_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as root:

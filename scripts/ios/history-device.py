@@ -98,6 +98,17 @@ def status(run):
             data.update(phase="incomplete", failure=install.get("error") or "install failed",
                         owner_action=install.get("owner_action") or "rerun the install step")
     recorder_status = run / "main-recorder-end.json"
+    recorder_start = run / "main-recorder-start.json"
+    if recorder_start.is_file() and not recorder_status.exists():
+        with recorder_start.open(encoding="utf-8") as stream:
+            started = json.load(stream)
+        data["recorder"] = {"state": "end-receipt-missing", "pid": started.get("pid"),
+                            "address": started.get("address"), "error": started.get("error")}
+        if started.get("error"):
+            data.update(phase="incomplete", failure=started["error"],
+                        owner_action="wait for the controller to inspect the recorder")
+        elif datetime.now(timezone.utc).timestamp() - recorder_start.stat().st_mtime > 120:
+            data.update(stale=True, stale_detail="recorder has no end receipt; inspect the owned recorder")
     if recorder_status.is_file():
         with recorder_status.open(encoding="utf-8") as stream:
             recorder = json.load(stream)
