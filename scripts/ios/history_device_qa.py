@@ -26,6 +26,7 @@ CALIBRATION_SAMPLES = {
     "device process listing": "processes-before.json",
     "systemCrashLogs inventory": "crashes-before.json",
     "device crash report": "calibration-report.ips",
+    "xctrace start notification": "main-recorder-readiness.json",
 }
 
 
@@ -35,6 +36,13 @@ def calibration_status(run):
     for label, name in CALIBRATION_SAMPLES.items():
         path = run / name
         state = "file present, parser uncalibrated" if path.is_file() and path.stat().st_size > 0 else "missing"
+        if label == "xctrace start notification" and state != "missing":
+            try:
+                receipt = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(receipt, dict) or receipt.get("ready") is not True or not isinstance(receipt.get("notification"), dict):
+                    state = "missing"
+            except (OSError, ValueError):
+                state = "missing"
         result.append({"sample": label, "file": name, "state": state})
     return result
 
@@ -90,6 +98,12 @@ def status(run):
         if data["trace_readiness"].get("physical_ready") is not True:
             data.update(phase="incomplete", failure=data["trace_readiness"].get("error") or "xctrace start notification is uncalibrated",
                         owner_action="wait for the controller; do not connect the target yet")
+    gate_status = run / "primary-gate-status.json"
+    if gate_status.is_file():
+        with gate_status.open(encoding="utf-8") as stream: data["primary_gate"] = json.load(stream)
+        if data["primary_gate"].get("failure"):
+            data.update(phase="incomplete", failure=data["primary_gate"]["failure"],
+                        owner_action="wait for the controller to inspect gate evidence")
     recorder_status = run / "main-recorder-end.json"
     recorder_start = run / "main-recorder-start.json"
     if recorder_start.is_file() and not recorder_status.exists():
@@ -114,3 +128,134 @@ def status(run):
     return data
 
 
+
+
+# The later M5 task must replace these adapters only after retaining real samples.
+PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED = False
+
+
+def record_primary_gate(run_dir, run_id, pid, candidate_path, snapshot_path, signed, inspection,
+                        capture, atomic_json, runner=None):
+    """Run the unchanged validator and keep a fail-closed primary gate receipt."""
+    import re
+    import subprocess
+    import sys
+    from pathlib import Path
+    run = Path(run_dir).resolve(strict=True)
+    status_path, pass_path = run / "primary-gate-status.json", run / "gate-pass.json"
+    if status_path.exists() or pass_path.exists():
+        raise ValueError("primary gate receipt is already present")
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or type(pid) is not int or pid <= 0 or not isinstance(signed, dict)):
+        raise ValueError("primary gate identity is invalid")
+    candidate, snapshot = Path(candidate_path), Path(snapshot_path)
+    result = {"run_id":run_id, "validator_exit":None, "crash_complete":False, "accepted":False,
+              "last_sequence":None, "failure":None, "source":"unverified"}
+    atomic_json(status_path, result)
+    try:
+        if any(path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(run) for path in (candidate, snapshot)):
+            raise ValueError("primary gate evidence is outside the owned run")
+        records = capture.parse_completed_receipts(snapshot, run_id, pid)
+        capture.check_start_identity(records[0], signed)
+        result["last_sequence"] = records[-1]["sequence"]
+        app_sha, fork_sha = signed.get("app_sha"), signed.get("fork_revision")
+        if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value) for value in (app_sha, fork_sha)):
+            raise ValueError("signed build revisions are invalid")
+        check = Path(__file__).with_name("history-check.py")
+        argv = [sys.executable, "-I", "-B", str(check), str(candidate), "--app-sha", app_sha, "--fork-sha", fork_sha]
+        command = (runner or subprocess.run)(argv, capture_output=True, text=True, timeout=30, check=False)
+        result.update(validator_exit=command.returncode, validator_stdout=command.stdout,
+                      validator_stderr=command.stderr, validator_argv=argv)
+        if command.returncode != 0: raise ValueError("unchanged history validator rejected the candidate")
+        if (not isinstance(inspection, dict) or inspection.get("run_id") != run_id or inspection.get("pid") != pid
+                or inspection.get("end_sequence") != result["last_sequence"] or inspection.get("source") != "physical"
+                or any(inspection.get(key) is not True for key in ("trace_complete", "process_complete", "crash_complete", "raw_joins_complete"))):
+            raise ValueError("physical inspection evidence is incomplete")
+        if not PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED:
+            raise ValueError("real M5 process, trace and crash evidence adapters are uncalibrated")
+        result.update(source="physical", crash_complete=True, accepted=True)
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        result["failure"] = str(error)
+    atomic_json(status_path, result)
+    if result["accepted"]:
+        atomic_json(pass_path, result)
+    return result
+
+
+def assemble_device_qa(run_id, source, candidate, gate, cases, reconnect, scroll, editor, inputs):
+    """Render the existing checklist, keeping synthetic and incomplete evidence pending."""
+    import re
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id)
+            or source not in ("synthetic", "physical") or not isinstance(candidate, dict)
+            or not isinstance(gate, dict) or gate.get("run_id") != run_id or not isinstance(cases, list)):
+        raise ValueError("device QA inputs are invalid or belong to another run")
+    def section(name):
+        value = candidate.get(name)
+        return value if isinstance(value, dict) else {}
+    def text(value):
+        if value is None or isinstance(value, (dict, list, bool)):
+            return "pending"
+        value = str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ").strip()
+        return value if value else "pending"
+    device, app, fork, host, memory = (section(name) for name in ("device", "app", "fork", "host", "memory"))
+    baseline, peak = memory.get("baseline_bytes"), memory.get("peak_bytes")
+    increase = peak - baseline if type(baseline) is int and type(peak) is int and 0 < baseline <= peak else None
+    accepted = (source == "physical" and PHYSICAL_EVIDENCE_ADAPTERS_CALIBRATED
+                and gate.get("source") == "physical" and gate.get("accepted") is True
+                and type(gate.get("validator_exit")) is int and gate["validator_exit"] == 0
+                and gate.get("crash_complete") is True)
+    disposition = "PASS" if accepted else "pending"
+    label = "Synthetic fixture; no physical result." if source == "synthetic" else "Physical evidence is unverified until all adapters and gate checks pass."
+    lines = ["# Device QA record", "", f"Run: {text(run_id)}", "", label, "", "| Item | Result |", "| --- | --- |",
+             f"| Device, OS | {text(device.get('name'))} / {text(device.get('os'))} |",
+             f"| App build git SHA | {text(app.get('git_sha'))} |", f"| Fork revision | {text(fork.get('revision'))} |",
+             f"| Herdr 2 host and history_mb | {text(host.get('name'))} / {text(host.get('history_mb'))} |",
+             f"| Memory metric and tool | {text(memory.get('metric'))} / {text(memory.get('tool'))} |",
+             f"| arm64 Cell / Row bytes | {text(memory.get('arm64_cell_bytes'))} / {text(memory.get('arm64_row_bytes'))} |",
+             f"| Baseline, peak, increase (bytes) | {text(baseline)} / {text(peak)} / {text(increase)} |",
+             f"| Bundle accepted by history-check.py | {disposition} |", ""]
+    expected = {(1,120),(2,120),(4,120),(1,200),(2,200)}
+    layouts, case_ids = set(), set()
+    for case in cases:
+        if (not isinstance(case, dict) or case.get("physical_result") != "pass" or case.get("memory_result") != "pass"
+                or not isinstance(case.get("run_id"), str) or not case["run_id"] or case["run_id"] in case_ids): continue
+        case_ids.add(case["run_id"])
+        panes = case.get("panes")
+        if not isinstance(panes, list) or not panes or any(not isinstance(pane, dict) for pane in panes): continue
+        widths = {pane.get("columns") for pane in panes}
+        if len(widths) == 1: layouts.add((len(panes), next(iter(widths))))
+    def passed(value): return accepted and value is True
+    def result(item): return item.get("run_id") == run_id and item.get("physical_result") == "pass" if isinstance(item, dict) else False
+    physical_inputs = inputs.get("physical_results", {}) if isinstance(inputs, dict) and inputs.get("run_id") == run_id else {}
+    if not isinstance(physical_inputs, dict): physical_inputs = {}
+    checks = [
+        ("One, two and four panes at 120 and 200 columns", passed(len(cases) == 5 and len(case_ids) == 5 and layouts == expected)),
+        ("Four panes filled to 50,000 rows while attached", accepted),
+        ("20 tab returns: markers, memory and transfer", accepted),
+        ("SSH reconnect: duplicate-free replayed tail", passed(result(reconnect))),
+        ("Touch scrolling and Jump to bottom", passed(result(scroll))),
+        ("Live editor alternate screen after a return", passed(result(editor))),
+        ("Japanese input and hardware keyboard", passed(physical_inputs.get("japanese") == "pass" and physical_inputs.get("hardware_keyboard") == "pass")),
+        ("Cursor and IME candidate bounds", passed(physical_inputs.get("candidate_cursor") == "pass")),
+    ]
+    lines.extend(f"- [{'x' if done else ' '}] {label}" for label, done in checks)
+    return "\n".join(lines) + "\n"
+
+
+def write_device_qa(run_dir, report):
+    """Write one immutable report inside the owned run."""
+    import os
+    import tempfile
+    from pathlib import Path
+    run = Path(run_dir).resolve(strict=True)
+    path = run / "device-qa.md"
+    if not isinstance(report, str) or not report or path.exists() or path.is_symlink():
+        raise ValueError("device QA report is empty or already exists")
+    fd, temporary = tempfile.mkstemp(prefix=".device-qa-", dir=run)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(report); stream.flush(); os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+    return path

@@ -766,11 +766,12 @@ class CoordinatorTests(unittest.TestCase):
             rows = history_device.status(run)["calibration_samples"]
             self.assertEqual({row["sample"] for row in rows}, {
                 "Activity Monitor memory export", "device process listing",
-                "systemCrashLogs inventory", "device crash report",
+                "systemCrashLogs inventory", "device crash report", "xctrace start notification",
             })
             self.assertTrue(all(row["state"] == "missing" for row in rows))
             for row in rows:
-                (run / row["file"]).write_text("synthetic fixture, not device evidence")
+                content = json.dumps({"ready":True,"physical_ready":False,"notification":{"synthetic":True}}) if row["sample"] == "xctrace start notification" else "synthetic fixture, not device evidence"
+                (run / row["file"]).write_text(content)
             rows = history_device.status(run)["calibration_samples"]
             self.assertTrue(all(row["state"] == "file present, parser uncalibrated" for row in rows))
             result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "run", "--run-dir", str(run)],
