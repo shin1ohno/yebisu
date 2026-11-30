@@ -315,3 +315,20 @@ def emit_retained_device_qa(run_dir, cases, reconnect, scroll, editor, inputs):
     report = assemble_device_qa(gate.get("run_id"), gate["evidence_source"], document, gate,
                                 cases, reconnect, scroll, editor, inputs)
     return write_device_qa(run, report)
+
+
+def finalize_primary_evidence(run_dir, transcript, snapshot, signed, inspection, bundle, capture, atomic_json):
+    """Retain the producer candidate, unchanged validator output and pending QA report."""
+    from pathlib import Path
+    run = Path(run_dir).resolve(strict=True)
+    if (not isinstance(transcript, dict) or not isinstance(signed, dict) or not isinstance(inspection, dict)
+            or transcript.get("source") not in ("synthetic", "physical") or inspection.get("source") != transcript.get("source")):
+        raise ValueError("primary finalization inputs or evidence source are invalid")
+    app_sha, fork_sha = signed.get("app_sha"), signed.get("fork_revision")
+    if not isinstance(app_sha, str) or not isinstance(fork_sha, str):
+        raise ValueError("signed build revisions are missing")
+    produced = bundle.produce_candidate(run, transcript, app_sha, fork_sha)
+    gate = record_primary_gate(run, inspection.get("run_id"), inspection.get("pid"), produced["candidate"], snapshot,
+                               signed, inspection, capture, atomic_json)
+    report = emit_retained_device_qa(run, [], None, None, None, None)
+    return {"validator_exit":produced["validator_exit"], "gate":gate, "report":str(report)}

@@ -258,23 +258,29 @@ class PrimaryCoordinatorAdapterTests(unittest.TestCase):
             first = {"identity":{"core_id":"core", "pid":10,"holder_instance":"holder"}, "monotonic_start_ms":100}
             before = {"identity":first["identity"], "monotonic_start_ms":120}
             (run / "core-status-preflight-receipt.json").write_text(json.dumps(first))
+            (run / "device-evidence/build").mkdir()
+            (run / "device-evidence/build/build-signed.json").write_text("{}")
             allocation = {"run_id":run.name,"expected_host_core":first["identity"],"host_exec_prefix":[],"recorder_time_limit":30}
             def drive(_run, _run_id, _pid, _limit, snapshot, process_check, advance, *_args, **_kwargs):
                 self.assertTrue(process_check(1)["running"])
                 self.assertTrue(snapshot(1)["complete"])
                 self.assertEqual(advance([{"kind":"fixture-spawned"}]), "waiting-fixtures")
-                return {"complete":True,"physical_accepted":False}
+                return {"complete":True,"physical_accepted":False,"last_sequence":10}
             coordinator.drive_primary_snapshots.side_effect = drive
+            qa_adapter = mock.Mock()
             with mock.patch.object(self.cli, "validate_allocation", return_value=allocation), \
                  mock.patch.object(self.cli, "allocated_core_status", return_value=before) as core, \
                  mock.patch.object(self.cli, "app_manifest", return_value={"run_id":run.name}), \
                  mock.patch.object(self.cli, "coordinate_snapshot", return_value={"complete":True}), \
+                 mock.patch.object(self.cli, "qa_module", return_value=qa_adapter), \
+                 mock.patch.object(self.cli, "status", side_effect=lambda path:json.loads((Path(path) / "run-status.json").read_text())), \
                  mock.patch.object(self.cli, "cleanup_fixtures") as cleanup:
                 with self.assertRaisesRegex(ValueError, "adapters are uncalibrated"):
                     self.cli.run_prepared_primary(run, capture=capture_adapter, coordinator=coordinator, recorder=recorder)
             self.assertIsNone(core.call_args.args[3])
             coordinator.prepare_connect_prompt.assert_called_once()
             self.assertEqual(coordinator.collect_owned_crash_inventory.call_count, 2)
+            qa_adapter.finalize_primary_evidence.assert_called_once()
             cleanup.assert_called_once()
             self.assertEqual(json.loads((run / "run-status.json").read_text())["phase"], "incomplete")
             self.assertFalse((run / "gate-pass.json").exists())
@@ -346,3 +352,34 @@ class PrimaryCoordinatorAdapterTests(unittest.TestCase):
                     self.cli.run_prepared_primary(run, capture=adapter, coordinator=coordinator, recorder=recorder)
             coordinator.collect_owned_crash_inventory.assert_not_called()
             cleanup.assert_called_once()
+
+
+class PrimaryFinalizationTests(unittest.TestCase):
+    def test_actual_producer_validator_and_report_join_remains_synthetic(self):
+        transcript = synthetic_transcript()
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir()
+            snapshot = run / "history.jsonl"
+            snapshot.write_text("".join(json.dumps(row) + "\n" for row in transcript["records"]))
+            inspection = {"source":"synthetic","run_id":"synthetic-run","pid":42,
+                          "end_sequence":len(transcript["records"])}
+            result = qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection,
+                                                  bundle, capture, capture.atomic_json)
+            self.assertEqual(result["validator_exit"], 0)
+            self.assertFalse(result["gate"]["accepted"])
+            self.assertIn("Synthetic fixture; no physical result", Path(result["report"]).read_text())
+            self.assertFalse((run / "gate-pass.json").exists())
+
+    def test_synthetic_source_cannot_be_relabelled_physical(self):
+        transcript = synthetic_transcript()
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root) / "synthetic-run"; run.mkdir()
+            snapshot = run / "history.jsonl"
+            snapshot.write_text("".join(json.dumps(row) + "\n" for row in transcript["records"]))
+            inspection = {"source":"physical","run_id":"synthetic-run","pid":42,"end_sequence":len(transcript["records"])}
+            from unittest import mock
+            with mock.patch.object(bundle, "produce_candidate", side_effect=AssertionError("source gate bypassed")):
+                with self.assertRaisesRegex(ValueError, "evidence source"):
+                    qa.finalize_primary_evidence(run, transcript, snapshot, transcript["signed"], inspection,
+                                                 bundle, capture, capture.atomic_json)
+            self.assertFalse((run / "device-qa.md").exists())
