@@ -34,6 +34,15 @@ fn transition_samples_report_cap_once() {
     assert_eq!(events.len(), 257);
     assert_eq!(events[256]["kind"], "animation-samples-capped");
     assert!(watch.observe(&[]).is_empty());
+    let summary = watch.take_summary();
+    assert_eq!(summary[0]["starts"], 300);
+    assert_eq!(summary[0]["ends"], 300);
+    assert!(watch.take_summary().is_empty());
+    watch.rearm();
+    let next = serde_json::json!({"layer_id":"one", "keys":["next"]});
+    let events = watch.observe(&[next]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "animation-sample-start");
 }
 
 #[test]
@@ -53,6 +62,18 @@ fn replacement_under_the_same_key_is_a_new_sampled_animation() {
             .iter()
             .any(|event| event["kind"] == "animation-sample-end")
     );
+}
+
+#[test]
+fn transition_summary_reports_an_identity_limit() {
+    let mut watch = Transitions::default();
+    let layers: Vec<_> = (0..33)
+        .map(|i| serde_json::json!({"layer_id":format!("{i}"), "keys":["move"]}))
+        .collect();
+    watch.observe(&layers);
+    let summary = watch.take_summary();
+    assert_eq!(summary.len(), 33);
+    assert_eq!(summary[32]["other_layers_omitted"], true);
 }
 
 #[test]

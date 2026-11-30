@@ -76,6 +76,8 @@ impl Watch {
 #[derive(Default)]
 struct Transitions {
     active: BTreeMap<String, serde_json::Value>,
+    interval: BTreeMap<String, (serde_json::Value, usize, usize)>,
+    interval_overflow: bool,
     records: usize,
     capped: bool,
 }
@@ -116,6 +118,24 @@ impl Transitions {
             }
         }
         self.active = next;
+        for event in &events {
+            let value = &event["animation"];
+            let Some(id) = value["layer_id"].as_str() else {
+                continue;
+            };
+            if self.interval.len() >= 32 && !self.interval.contains_key(id) {
+                self.interval_overflow = true;
+                continue;
+            }
+            let entry = self.interval.entry(id.to_owned()).or_insert_with(|| (serde_json::json!({
+                "layer_id":id, "view_id":value["view_id"], "view":value["view"], "window":value["window"]
+            }), 0, 0));
+            if event["kind"] == "animation-sample-start" {
+                entry.1 += 1;
+            } else {
+                entry.2 += 1;
+            }
+        }
         let remaining = 256usize.saturating_sub(self.records);
         if events.len() > remaining {
             events.truncate(remaining);
@@ -126,6 +146,20 @@ impl Transitions {
         }
         self.records += events.len().min(remaining);
         events
+    }
+
+    fn take_summary(&mut self) -> Vec<serde_json::Value> {
+        let mut result: Vec<_> = std::mem::take(&mut self.interval).into_values().map(|(identity, starts, ends)|
+            serde_json::json!({"identity": identity, "starts": starts, "ends": ends})).collect();
+        if std::mem::take(&mut self.interval_overflow) {
+            result.push(serde_json::json!({"other_layers_omitted": true}));
+        }
+        result
+    }
+
+    fn rearm(&mut self) {
+        self.records = 0;
+        self.capped = false;
     }
 }
 
@@ -138,7 +172,7 @@ mod native {
     use std::{sync::Mutex, time::Instant};
 
     static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
-    static TRANSITIONS: Mutex<Option<(Instant, Transitions, u64)>> = Mutex::new(None);
+    static TRANSITIONS: Mutex<Option<(Instant, Transitions, u64, bool)>> = Mutex::new(None);
     const MAX_DEPTH: usize = 24;
     const MAX_LAYERS: usize = 32;
 
@@ -166,7 +200,7 @@ mod native {
     }
 
     /// The opt-in palette probe samples at most ten times a second.
-    pub(crate) fn sample_transitions(observation: &Observation) {
+    pub(crate) fn sample_transitions(observation: &Observation, palette_open: bool) {
         if std::env::var_os("YEBISU_PALETTE_ANIMATION_QA").is_none() {
             return;
         }
@@ -174,11 +208,12 @@ mod native {
             return;
         };
         let now = Instant::now();
-        let (last, watch, samples) = state.get_or_insert_with(|| {
+        let (last, watch, samples, was_open) = state.get_or_insert_with(|| {
             (
                 now - std::time::Duration::from_millis(100),
                 Transitions::default(),
                 0,
+                false,
             )
         });
         if now.duration_since(*last) < std::time::Duration::from_millis(100) {
@@ -186,10 +221,19 @@ mod native {
         }
         *last = now;
         *samples += 1;
-        if *samples == 1 || *samples % 100 == 0 {
-            observation.record_without_waiting(serde_json::json!({"kind":"animation-sampler-heartbeat", "samples":*samples, "interval_ms":100}));
+        if *was_open && !palette_open {
+            watch.rearm();
+            observation.record_without_waiting(
+                serde_json::json!({"kind":"animation-sampler-rearmed", "samples":*samples}),
+            );
         }
-        for event in watch.observe(&running_animations(true)) {
+        *was_open = palette_open;
+        let events = watch.observe(&running_animations(true));
+        if *samples == 1 || *samples % 100 == 0 {
+            let summary = watch.take_summary();
+            observation.record_without_waiting(serde_json::json!({"kind":"animation-sampler-heartbeat", "samples":*samples, "interval_ms":100, "layers":summary, "active":watch.active.len(), "detail_capped":watch.capped}));
+        }
+        for event in events {
             observation.record_without_waiting(event);
         }
     }

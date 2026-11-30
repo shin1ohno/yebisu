@@ -112,7 +112,10 @@ impl Smoke {
                 if weak
                     .update(cx, |this, cx| {
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        crate::animation_qa::sample_transitions(&this.observation);
+                        crate::animation_qa::sample_transitions(
+                            &this.observation,
+                            this.actions.palette.is_open(),
+                        );
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         if this.p12_qa.deadline.is_some() {
                             cx.notify();
