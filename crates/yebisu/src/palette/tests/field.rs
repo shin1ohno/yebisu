@@ -1,5 +1,57 @@
 use crate::palette::field::Field;
-use gpui::{ClipboardItem, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext};
+use gpui::{
+    Bounds, ClipboardItem, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, px, size,
+};
+
+#[gpui::test]
+fn composition_bounds_follow_the_painted_field_after_resize(cx: &mut TestAppContext) {
+    let (view, cx, _) = super::support::connected(cx, true);
+    cx.simulate_resize(size(px(1366.), px(1024.)));
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    let field = view.read_with(cx, |this, _| {
+        let Some(session) = this.actions.palette.session.as_ref() else {
+            panic!("field missing")
+        };
+        session.field.clone()
+    });
+    let mut previous = None;
+    for viewport in [size(px(1366.), px(1024.)), size(px(700.), px(1024.))] {
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let qa = view.read(cx).palette_qa(window);
+            let Some(rect) = qa["field_bounds"].as_array() else {
+                panic!("field not painted: {qa}")
+            };
+            let Some(x) = rect[0].as_f64() else {
+                panic!("missing field x")
+            };
+            let Some(y) = rect[1].as_f64() else {
+                panic!("missing field y")
+            };
+            let actual = field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "変😀", None, window, cx);
+                field.bounds_for_range(0..1, Bounds::default(), window, cx)
+            });
+            let Some(actual) = actual else {
+                panic!("candidate bounds missing")
+            };
+            assert!(
+                (f32::from(actual.origin.x) - x as f32).abs() < 1.,
+                "candidate is not at painted field: {actual:?}, {qa}"
+            );
+            assert!(
+                (f32::from(actual.origin.y) - y as f32).abs() < 1.,
+                "candidate is not at painted field: {actual:?}, {qa}"
+            );
+            if let Some(old) = previous {
+                assert_ne!(old, x, "field did not move on resize");
+            }
+            previous = Some(x);
+        });
+    }
+}
 
 #[gpui::test]
 fn marked_unicode_and_partial_cut_stay_in_palette_field(cx: &mut TestAppContext) {
