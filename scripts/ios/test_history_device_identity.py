@@ -56,6 +56,22 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source changed"):
             identity.check_source(snapshot)
 
+    def test_build_binding_rejects_mutated_input_after_cargo(self):
+        (self.root / "Cargo.toml").write_text(
+            '[workspace.dependencies]\nsheprd-core-client = '
+            '{ git = "https://example.invalid/fork", rev = "abc" }\n'
+        )
+        (self.root / "Cargo.lock").write_text(
+            '[[package]]\nname = "sheprd-core-client"\n'
+            'source = "git+https://example.invalid/fork?rev=abc#abc"\n'
+        )
+        subprocess.run(["git", "-C", str(self.root), "add", "Cargo.toml", "Cargo.lock"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-qm", "manifest"], check=True)
+        binding = identity.begin_build(self.root)
+        (self.root / "tracked").write_text("changed during Cargo")
+        with self.assertRaisesRegex(ValueError, "dirty"):
+            identity.finish_build(binding, [], self.root / "missing")
+
     def test_artifact_selected_from_actual_device_cargo_message(self):
         executable = self.root / "target/aarch64-apple-ios/release/yebisu"
         executable.parent.mkdir(parents=True)

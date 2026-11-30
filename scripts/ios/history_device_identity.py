@@ -52,6 +52,28 @@ def fork_revision(source):
     return revision
 
 
+def begin_build(source):
+    """Capture source and locked fork before the actual release Cargo process."""
+    snapshot = source_snapshot(source)
+    revision = fork_revision(source)
+    check_source(snapshot)
+    return {"source_snapshot": snapshot, "app_sha": snapshot["head"],
+            "fork_revision": revision, "target": "aarch64-apple-ios"}
+
+
+def finish_build(binding, messages, selected):
+    """Recheck the build source and bind the exact compiler-reported executable."""
+    snapshot = binding["source_snapshot"]
+    check_source(snapshot)
+    if (binding["app_sha"] != snapshot["head"]
+            or binding["fork_revision"] != fork_revision(snapshot["source"])
+            or binding["target"] != "aarch64-apple-ios"):
+        raise ValueError("build binding changed")
+    artifact = select_artifact(messages, snapshot["source"], selected)
+    check_source(snapshot)
+    return {**binding, **artifact}
+
+
 def select_artifact(lines, source, selected):
     """Select the actual yebisu compiler artifact, not a caller-supplied binary."""
     source = Path(source).resolve(strict=True)
