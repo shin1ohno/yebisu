@@ -439,3 +439,45 @@ class BuildTests(unittest.TestCase):
             with self.assertRaisesRegex(capture.CaptureError, "differs from build receipt"):
                 capture.build_app(second, source, "TEAMID1234", runner=runner)
             self.assertFalse(json.loads((second / "build-status.json").read_text())["complete"])
+
+class UncalibratedSyntheticAdapterTests(unittest.TestCase):
+    """These shapes are fabricated and never establish a physical parser mapping."""
+
+    def test_process_identity_and_wrong_pid(self):
+        rows = [{"pid": 42, "bundle_id": "app.id", "executable": "Yebisu"}]
+        self.assertFalse(capture.validate_synthetic_process_rows(rows, 42, "app.id", "Yebisu")["calibrated"])
+        with self.assertRaisesRegex(capture.CaptureError, "PID"):
+            capture.validate_synthetic_process_rows(rows, 43, "app.id", "Yebisu")
+        with self.assertRaisesRegex(capture.CaptureError, "identity"):
+            capture.validate_synthetic_process_rows(rows, 42, "app.id", "Other")
+
+    def test_memory_wrong_pid_column_unit_gap_and_empty_window(self):
+        rows = [{"pid": 42, "metric": "synthetic", "unit": "bytes", "time": 1.0, "bytes": 100},
+                {"pid": 42, "metric": "synthetic", "unit": "bytes", "time": 2.0, "bytes": 120}]
+        result = capture.validate_synthetic_memory_rows(rows, 42, "synthetic", "bytes", 1, 2, 1)
+        self.assertEqual(result, {"calibrated": False, "maximum": 120})
+        for pid, metric, unit, start, end, gap, reason in [
+            (43, "synthetic", "bytes", 1, 2, 1, "PID"),
+            (42, "other", "bytes", 1, 2, 1, "column"),
+            (42, "synthetic", "KiB", 1, 2, 1, "unit"),
+            (42, "synthetic", "bytes", 1, 2, .5, "gap"),
+            (42, "synthetic", "bytes", 3, 4, 1, "empty"),
+            (42, "synthetic", "bytes", 0, 2, 1, "coverage"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(capture.CaptureError, reason):
+                capture.validate_synthetic_memory_rows(rows, pid, metric, unit, start, end, gap)
+
+    def test_unknown_report_and_wrong_pid_are_not_zero_crashes(self):
+        report = {"kind": "crash", "pid": 42, "executable": "Yebisu", "timestamp": "synthetic"}
+        self.assertFalse(capture.validate_synthetic_report(report, 42, "Yebisu")["calibrated"])
+        with self.assertRaisesRegex(capture.CaptureError, "unknown report"):
+            capture.validate_synthetic_report({"kind": "unknown"}, 42, "Yebisu")
+        with self.assertRaisesRegex(capture.CaptureError, "PID"):
+            capture.validate_synthetic_report(report, 43, "Yebisu")
+
+    def test_synthetic_inventory_rejects_unknown_or_duplicate_entries(self):
+        entries = [{"name": "report.ips", "size": 10}]
+        self.assertFalse(capture.validate_synthetic_inventory(entries)["calibrated"])
+        for invalid in ([{}], entries * 2, [{"name": "../report", "size": 10}], None):
+            with self.subTest(invalid=invalid), self.assertRaises(capture.CaptureError):
+                capture.validate_synthetic_inventory(invalid)
