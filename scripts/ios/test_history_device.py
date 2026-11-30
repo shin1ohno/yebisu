@@ -17,6 +17,47 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_calibration_handoff_checks_checkout_and_stays_incomplete(self):
+        real = history_device.capture_module()
+        class FakeCapture:
+            CaptureError = real.CaptureError
+            literal_argv = staticmethod(real.literal_argv)
+            def __init__(self, failure): self.failure = failure; self.calls = []
+            def run_literal(self, prefix, command, receipt, **kwargs):
+                self.calls.append(command)
+                if "rev-parse" in command: return "b" * 40 if self.failure == "sha" else "a" * 40
+                if "--porcelain" in command: return " M file" if self.failure == "dirty" else ""
+                if self.failure == "launch": raise self.CaptureError("launch failed")
+                self.assert_timeout = kwargs.get("timeout")
+                return ""
+            def pull_text(self, run, source, destination, machine, prefix):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(json.dumps({"capture_complete": True, "calibrated": False}))
+        for failure in (None, "sha", "dirty", "launch"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
+                run = Path(root) / "run-1"
+                allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
+                              "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
+                              "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40,
+                              "host_exec_prefix":[], "device_exec_prefix":["hc", "exec", "--on", "mini", "--"],
+                              "device_machine":"mini", "device_run_prefix":["hc", "run", "--on", "mini", "--"],
+                              "device_read_prefix":["hc", "read"], "device_kill_prefix":["hc", "kill"]}
+                fake = FakeCapture(failure)
+                history_device.prepare_coordinator(run, allocation, fake)
+                history_device.atomic_json(run / "bootstrap-status.json", {"complete":True, "device":{"identifier":"device-id"}})
+                if failure:
+                    with self.assertRaises(ValueError): history_device.start_calibration_preflight(run, fake)
+                else:
+                    result = history_device.start_calibration_preflight(run, fake)
+                    self.assertTrue(result["capture_complete"])
+                    self.assertEqual(fake.assert_timeout, 600)
+                    self.assertEqual(fake.calls[-1][fake.calls[-1].index("--device") + 1], "device-id")
+                self.assertFalse(json.loads((run / "calibration-handoff.json").read_text())["calibrated"])
+                self.assertEqual(history_device.status(run)["phase"], "incomplete")
+                with self.assertRaisesRegex(ValueError, "reuse"):
+                    history_device.start_calibration_preflight(run, fake)
+                if failure in ("sha", "dirty"): self.assertEqual(len(fake.calls), 2)
+
     def test_device_preflight_cli_passes_exact_arguments_and_rejects_bad_json(self):
         manifest = {"run_id": "run-1", "host": "pro-dev"}
         with mock.patch.object(history_device, "device_calibration_preflight", return_value={"calibrated": False}) as invoke:

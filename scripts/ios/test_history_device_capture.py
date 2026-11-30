@@ -13,6 +13,20 @@ import history_device_capture as capture
 
 
 class LiteralWrapperTests(unittest.TestCase):
+    def test_wrapper_timeout_is_bounded_and_passed_to_runner(self):
+        with tempfile.TemporaryDirectory() as root:
+            receipt = Path(root) / "receipt.json"
+            calls = []
+            def runner(argv, **kwargs):
+                calls.append(kwargs["timeout"])
+                return subprocess.CompletedProcess(argv, 0, "ok", "")
+            self.assertEqual(capture.run_literal([], ["true"], receipt, runner=runner, timeout=600), "ok")
+            self.assertEqual(calls, [600])
+            for timeout in (0, 601, True):
+                with self.assertRaises(capture.CaptureError):
+                    capture.run_literal([], ["true"], Path(root) / "invalid.json", runner=runner, timeout=timeout)
+            self.assertEqual(calls, [600])
+
     def test_empty_and_literal_wrapper_preserve_metacharacters(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

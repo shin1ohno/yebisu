@@ -180,15 +180,17 @@ def literal_argv(prefix, command):
     return prefix + command
 
 
-def run_literal(prefix, command, receipt_path, runner=subprocess.run):
+def run_literal(prefix, command, receipt_path, runner=subprocess.run, timeout=120):
     """Keep one wrapper invocation's output and return only on zero exit."""
     argv = literal_argv(prefix, command)
+    if type(timeout) is not int or not 1 <= timeout <= 600:
+        raise CaptureError("invalid wrapper timeout")
     receipt_path = Path(receipt_path)
     if receipt_path.exists():
         raise CaptureError("refuse to reuse wrapper receipt")
     outcome = {"argv": argv, "exit_code": None, "stdout": "", "stderr": "", "error": None}
     try:
-        result = runner(argv, capture_output=True, text=True, timeout=120, check=False)
+        result = runner(argv, capture_output=True, text=True, timeout=timeout, check=False)
         outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
         if result.returncode != 0:
             raise CaptureError(f"wrapper command exited {result.returncode}")

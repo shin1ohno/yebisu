@@ -385,6 +385,57 @@ def device_calibration_preflight(run_dir, device, manifest, capture=None):
     return outcome
 
 
+def start_calibration_preflight(run_dir, capture=None):
+    """Invoke the installed checkout once and retain its still-uncalibrated evidence."""
+    capture = capture or capture_module()
+    run = Path(run_dir).resolve(strict=True)
+    with (run / "manifest.json").open(encoding="utf-8") as stream:
+        allocation = validate_allocation(json.load(stream), capture)
+    with (run / "bootstrap-status.json").open(encoding="utf-8") as stream:
+        bootstrap = json.load(stream)
+    if bootstrap.get("complete") is not True or not isinstance(bootstrap.get("device"), dict):
+        raise ValueError("successful bootstrap is required before device preflight")
+    outcome_path = run / "calibration-handoff.json"
+    if outcome_path.exists():
+        raise ValueError("refuse to reuse calibration handoff")
+    outcome = {"capture_complete": False, "calibrated": False, "error": None}
+    remote = Path(allocation["device_run_dir"])
+    checkout = remote.parents[2]
+    prefix = allocation["device_exec_prefix"]
+    try:
+        revision = capture.run_literal(prefix, ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+                                       run / "device-checkout-revision.json").strip()
+        dirty = capture.run_literal(prefix, ["git", "-C", str(checkout), "status", "--porcelain"],
+                                    run / "device-checkout-status.json")
+        if revision != allocation["expected_app_sha"] or dirty.strip():
+            raise ValueError("device checkout is dirty or differs from the installed build")
+        manifest = app_manifest(allocation)
+        command = ["python3", "-I", "-B", str(checkout / "scripts/ios/history-device.py"),
+                   "device-preflight", "--run-dir", str(remote), "--device", bootstrap["device"]["identifier"],
+                   "--manifest-json", json.dumps(manifest, separators=(",", ":"))]
+        capture.run_literal(prefix, command, run / "device-preflight-command.json", timeout=600)
+        evidence = run / "device-evidence"
+        for name in ("device-preflight-status.json", "launch.json", "launch-status.json", "preflight-status.json",
+                     "processes-before.json", "crashes-before.json", "history-copy.json", "history-start.jsonl"):
+            capture.pull_text(run, remote / name, evidence / name, allocation["device_machine"], prefix)
+        with (evidence / "device-preflight-status.json").open(encoding="utf-8") as stream:
+            retained = json.load(stream)
+        if retained.get("capture_complete") is not True or retained.get("calibrated") is not False:
+            raise ValueError("device preflight did not retain uncalibrated evidence")
+        outcome["capture_complete"] = True
+    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        outcome["error"] = str(error)
+    atomic_json(outcome_path, outcome)
+    state = status(run)
+    state.update(phase="incomplete", updated_at=datetime.now(timezone.utc).isoformat(),
+                 failure=outcome["error"] or "physical calibration samples are pending",
+                 owner_action="wait for the controller; do not connect the target yet")
+    atomic_json(run / "run-status.json", state)
+    if not outcome["capture_complete"]:
+        raise ValueError(outcome["error"])
+    return outcome
+
+
 def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()
@@ -466,6 +517,9 @@ def main(argv=None):
         if args.command == "status":
             print(json.dumps(data, indent=2, sort_keys=True))
             return 0
+        if args.command == "run" and (run / "manifest.json").is_file():
+            start_calibration_preflight(run)
+            raise ValueError("physical calibration samples are pending")
         message = ("physical run collector and real M5 calibration are pending; "
                    "no device action was performed")
         data.update(phase="incomplete", failure=message,
