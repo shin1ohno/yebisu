@@ -117,7 +117,8 @@ class CoordinatorTests(unittest.TestCase):
             history_device.atomic_json(run / "run-status.json", data)
             status = history_device.status(run)
             self.assertTrue(status["stale"])
-            self.assertIn("stale", status["failure"])
+            self.assertIn("stale", status["stale_detail"])
+            self.assertIsNone(status["failure"])
             data["phase"] = "failed"
             data["failure"] = "retained failure"
             history_device.atomic_json(run / "run-status.json", data)

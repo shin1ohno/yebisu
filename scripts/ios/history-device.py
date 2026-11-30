@@ -81,8 +81,8 @@ def status(run):
     active = data["phase"] in {"selecting-device", "building", "installing", "calibrating",
                                "filling", "returning", "collecting"}
     data["stale"] = bool(active and age > 120)
-    if data["stale"] and not data["failure"]:
-        data["failure"] = "latest active-run receipt is stale; inspect the retained evidence"
+    if data["stale"]:
+        data["stale_detail"] = "latest active-run receipt is stale; inspect the retained evidence"
     data["calibration_samples"] = calibration_status(run)
     data["required_owner_actions"] = OWNER_ACTIONS
     data["controller_allocation_inputs"] = CONTROLLER_ALLOCATION_INPUTS
