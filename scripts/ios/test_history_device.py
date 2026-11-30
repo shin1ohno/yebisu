@@ -237,7 +237,7 @@ class CoordinatorTests(unittest.TestCase):
                 self.calls.append(args)
                 return {"complete":True,"last_sequence":3}
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root)
+            run = Path(root).resolve()
             manifest = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned",
                         "fixture_script":"/owned/run-1/history-fixture.py", "case":"primary",
                         "panes":4, "columns":200, "emitted_rows":60000}
@@ -263,7 +263,7 @@ class CoordinatorTests(unittest.TestCase):
                 self.calls.append((run, udid, pid))
                 return {"capture_complete":True, "mapping_verified":False}
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root)
+            run = Path(root).resolve()
             values = {"device-preflight-status.json":{"capture_complete":True},
                       "launch-status.json":{"complete":True,"pid":42},
                       "device-selection.json":{"complete":True,"device":{"type":"iPad","identifier":"device-id","udid":"hardware-id"}},
@@ -531,7 +531,7 @@ class CoordinatorTests(unittest.TestCase):
 
     def test_preflight_retains_allocation_and_refuses_until_collectors_exist(self):
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root) / "run-1"
+            run = Path(root).resolve() / "run-1"
             allocation = {"run_id":"run-1", "host":"pro-dev", "core_session":"owned", "device":"M5",
                           "host_run_dir":str(run), "device_run_dir":"/checkout/target/history-runs/run-1",
                           "expected_app_sha":"a" * 40, "expected_fork_sha":"b" * 40, "recorder_time_limit":7200,

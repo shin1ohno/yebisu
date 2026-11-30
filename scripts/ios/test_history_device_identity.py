@@ -21,7 +21,7 @@ class SourceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.email", "test@example.invalid"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Test"], check=True)
@@ -122,7 +122,7 @@ class RuntimeBindingTests(unittest.TestCase):
 
     def test_signed_receipt_rejects_bundle_metadata_changes(self):
         with tempfile.TemporaryDirectory() as root:
-            directory = Path(root)
+            directory = Path(root).resolve()
             app = directory / "yebisu.app"
             app.mkdir()
             (app / "yebisu").write_bytes(b"signed executable")

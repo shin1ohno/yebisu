@@ -559,9 +559,10 @@ class PreflightTests(unittest.TestCase):
 class InstallTests(unittest.TestCase):
     def run_case(self, response, exit_code):
         with tempfile.TemporaryDirectory() as root:
-            run = Path(root) / "run"
+            root = Path(root).resolve()
+            run = root / "run"
             run.mkdir()
-            app = Path(root) / "yebisu.app"
+            app = root / "yebisu.app"
             app.mkdir()
             calls = []
 
@@ -632,7 +633,7 @@ class InstallTests(unittest.TestCase):
 class BuildTests(unittest.TestCase):
     def test_build_uses_isolated_target_and_rejects_substituted_bundle(self):
         with tempfile.TemporaryDirectory() as root:
-            base = Path(root)
+            base = Path(root).resolve()
             source, run = base / "source", base / "run"
             source.mkdir()
             run.mkdir()
@@ -843,7 +844,7 @@ class HostConfigProbeTests(unittest.TestCase):
     def test_core_process_environment_selects_its_effective_config(self):
         import os
         with tempfile.TemporaryDirectory() as root:
-            root = Path(root)
+            root = Path(root).resolve()
             config = root / "chosen" / "herdr-core" / "config.toml"
             config.parent.mkdir(parents=True)
             config.write_text("history_mb = 50.0\n")
