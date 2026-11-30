@@ -54,6 +54,7 @@ class CoordinatorTests(unittest.TestCase):
                 if rewritten:
                     with self.assertRaisesRegex(ValueError, "rewritten"):
                         history_device.coordinate_snapshot(run, 1, fake)
+                    self.assertIn("rewritten", history_device.status(run)["failure"])
                 else:
                     self.assertEqual(history_device.coordinate_snapshot(run, 1, fake)["last_sequence"], 2)
                 self.assertEqual(len(fake.calls), 1)

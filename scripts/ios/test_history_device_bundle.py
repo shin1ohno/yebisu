@@ -240,6 +240,22 @@ def validator(candidate, directory):
 
 
 class SyntheticProducerTests(unittest.TestCase):
+    def test_status_counts_only_complete_four_pane_intervals(self):
+        records = synthetic_transcript()["records"]
+        completed = bundle.observed_gate_progress(records)
+        self.assertTrue(completed["fill_complete"])
+        self.assertEqual(completed["returns"], 20)
+        self.assertEqual([row["history_rows"] for row in completed["pane_counts"]], [10000] * 4)
+        first = next(i for i, row in enumerate(records) if row.get("kind") == "interval-complete")
+        fill = bundle.observed_gate_progress(records[:first + 1])
+        self.assertEqual(fill["returns"], 0)
+        self.assertEqual([row["history_rows"] for row in fill["pane_counts"]], [50000] * 4)
+        damaged = copy.deepcopy(records[:first + 1])
+        target = next(i for i, row in enumerate(damaged) if row.get("kind") == "pane-census")
+        damaged.pop(target)
+        with self.assertRaisesRegex(bundle.EvidenceError, "missing one or more pane"):
+            bundle.observed_gate_progress(damaged)
+
     def test_planned_end_after_inspection_is_not_a_crash(self):
         raw = synthetic_transcript()
         evidence = raw["crash_observations"]

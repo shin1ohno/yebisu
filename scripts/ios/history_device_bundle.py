@@ -8,6 +8,52 @@ class EvidenceError(Exception):
     """Raw observations do not establish the required experiment."""
 
 
+def observed_gate_progress(records):
+    """Report only fully scanned app intervals; do not infer physical acceptance."""
+    if not isinstance(records, list) or not records or any(not isinstance(row, dict) for row in records):
+        raise EvidenceError("missing app receipt prefix")
+    spawned = [row for row in records if row.get("kind") == "fixture-spawned"]
+    if not spawned:
+        return {"pane_counts":[], "returns":0, "fill_complete":False}
+    if len(spawned) != 1:
+        raise EvidenceError("fixture spawn receipt is ambiguous")
+    ids = spawned[0].get("terminal_ids")
+    if (not isinstance(ids, list) or len(ids) != 5 or any(not isinstance(item, str) or not item for item in ids)
+            or len(set(ids)) != 5):
+        raise EvidenceError("invalid primary fixture identities")
+    target = set(ids[:4])
+    current = {}
+    last = {}
+    completed = -1
+    for row in records:
+        kind = row.get("kind")
+        if kind == "pane-census":
+            index, terminal = row.get("return_index"), row.get("terminal_id")
+            expected = completed + 1
+            rows = 50_000 if expected == 0 else 10_000
+            if (type(index) is not int or index != expected or expected > 20 or terminal not in target
+                    or terminal in current or row.get("history_rows") != rows or row.get("columns") != 200
+                    or type(row.get("live_rows")) is not int or row["live_rows"] <= 0
+                    or row.get("contiguous") is not True or type(row.get("duplicates")) is not int or row["duplicates"] != 0):
+                raise EvidenceError("incomplete or inconsistent pane census")
+            current[terminal] = rows
+        elif kind == "interval-complete":
+            index = row.get("return_index")
+            if type(index) is not int or index != completed + 1 or set(current) != target:
+                raise EvidenceError("interval is missing one or more pane censuses")
+            panes = row.get("panes")
+            if (not isinstance(panes, list) or len(panes) != 4
+                    or any(not isinstance(p, dict) or not isinstance(p.get("terminal_id"), str) for p in panes)
+                    or {p["terminal_id"] for p in panes} != target):
+                raise EvidenceError("interval is missing one or more attachment receipts")
+            completed = index
+            last = current
+            current = {}
+    displayed = current if current else last
+    return {"pane_counts":[{"terminal_id":item, "history_rows":displayed[item]} for item in ids[:4] if item in displayed],
+            "returns":max(completed, 0), "fill_complete":completed >= 0}
+
+
 def attachment_join(manifest, spawned, ready_events, core_before, core_first, elapsed_ms):
     """Join the allocated core and all blank, distinct app attachments."""
     if not isinstance(manifest, dict) or not isinstance(spawned, dict):

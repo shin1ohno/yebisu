@@ -121,6 +121,13 @@ def capture_module():
     return module
 
 
+def bundle_module():
+    spec = importlib.util.spec_from_file_location("history_device_bundle", Path(__file__).with_name("history_device_bundle.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def validate_allocation(value, capture=None):
     """Check controller-supplied identities and literal host/device routing."""
     capture = capture or capture_module()
@@ -692,6 +699,7 @@ def coordinate_matrix_case(run_dir, index, capture=None):
 def coordinate_snapshot(run_dir, index, capture=None):
     """Copy one consecutive device snapshot and independently validate its prefix."""
     capture = capture or capture_module()
+    bundle = bundle_module()
     run = Path(run_dir).resolve(strict=True)
     if type(index) is not int or not 1 <= index <= 999999:
         raise ValueError("invalid snapshot index")
@@ -726,19 +734,37 @@ def coordinate_snapshot(run_dir, index, capture=None):
         for source, target in names.items():
             capture.pull_text(run, remote / source, destination / target,
                               allocation["device_machine"], allocation["device_exec_prefix"])
-        status = json.loads((destination / "status.json").read_text(encoding="utf-8"))
+        snapshot_status = json.loads((destination / "status.json").read_text(encoding="utf-8"))
         records = capture.parse_receipt_prefix(destination / "history.jsonl", allocation["run_id"], pid)
-        if (not isinstance(status, dict) or status.get("complete") is not True or status.get("index") != index
-                or status.get("last_sequence") != records[-1]["sequence"]
+        if (not isinstance(snapshot_status, dict) or snapshot_status.get("complete") is not True or snapshot_status.get("index") != index
+                or snapshot_status.get("last_sequence") != records[-1]["sequence"]
                 or not (destination / "history.jsonl").read_bytes().startswith(previous.read_bytes())):
             raise ValueError("copied snapshot is incomplete, inconsistent, or rewritten")
+        gate_records = capture.parse_completed_receipts(destination / "history.jsonl", allocation["run_id"], pid) if any(
+            row.get("kind") == "run-end" for row in records) else records
+        progress = bundle.observed_gate_progress(gate_records)
+        state = status_for_snapshot(run, progress)
+        atomic_json(run / "run-status.json", state)
         outcome.update(complete=True, last_sequence=records[-1]["sequence"])
-    except (capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except (bundle.EvidenceError, capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         outcome["error"] = str(error)
+        state = status(run)
+        state.update(phase="incomplete", failure=outcome["error"],
+                     owner_action="wait for the controller to inspect the failed snapshot",
+                     updated_at=datetime.now(timezone.utc).isoformat())
+        atomic_json(run / "run-status.json", state)
     atomic_json(destination / "coordinator-status.json", outcome)
     if not outcome["complete"]:
         raise ValueError(outcome["error"])
     return outcome
+
+
+def status_for_snapshot(run_dir, progress):
+    state = status(Path(run_dir))
+    state.update(pane_counts=progress["pane_counts"], returns=progress["returns"],
+                 updated_at=datetime.now(timezone.utc).isoformat(),
+                 owner_action="wait for the controller to verify memory and the retained receipts")
+    return state
 
 
 def owner_install(root, wanted, team, capture=None, run_id=None):
