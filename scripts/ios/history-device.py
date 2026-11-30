@@ -217,6 +217,10 @@ def bootstrap_preflight(run_dir, allocation, capture=None):
     if outcome_path.exists():
         raise ValueError("refuse to reuse bootstrap evidence")
     outcome = {"complete": False, "error": None}
+    data = status(run)
+    data.update(phase="collecting", updated_at=datetime.now(timezone.utc).isoformat(),
+                failure=None, owner_action="wait for read-only preflight")
+    atomic_json(run / "run-status.json", data)
     try:
         capture.verify_literal_prefix(manifest["host_exec_prefix"], run / "host-prefix.json")
         capture.verify_literal_prefix(manifest["device_exec_prefix"], run / "device-prefix.json")
