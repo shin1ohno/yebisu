@@ -187,3 +187,39 @@ def build_app(run_dir, source, team, runner=subprocess.run):
     if not outcome["complete"]:
         raise CaptureError(outcome["error"])
     return outcome
+
+
+def calibration_trace(run_dir, hardware_udid, pid, runner=subprocess.run):
+    """Retain an idle Activity Monitor capture and its actual table of contents."""
+    run_dir = Path(run_dir).resolve(strict=True)
+    trace = run_dir / "calibration.trace"
+    toc = run_dir / "calibration-toc.xml"
+    status = run_dir / "calibration-status.json"
+    if not hardware_udid or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise CaptureError("invalid calibration device or PID")
+    if any(path.exists() for path in (trace, toc, status)):
+        raise CaptureError("refuse to reuse calibration outputs")
+    commands = [
+        ["xcrun", "xctrace", "record", "--device", hardware_udid,
+         "--template", "Activity Monitor", "--attach", str(pid), "--time-limit", "15s",
+         "--output", str(trace)],
+        ["xcrun", "xctrace", "export", str(trace), "--toc", "--output", str(toc)],
+    ]
+    outcome = {"device": hardware_udid, "pid": pid, "commands": [], "capture_complete": False,
+               "mapping_verified": False, "error": None}
+    try:
+        for argv in commands:
+            result = runner(argv, capture_output=True, text=True, timeout=120, check=False)
+            outcome["commands"].append({"argv": argv, "exit_code": result.returncode,
+                                        "stdout": result.stdout, "stderr": result.stderr})
+            if result.returncode != 0:
+                raise CaptureError(f"calibration command exited {result.returncode}")
+        if not trace.exists() or not toc.is_file() or toc.stat().st_size == 0:
+            raise CaptureError("calibration trace or table of contents is missing")
+        outcome.update(capture_complete=True, toc_sha256=hashlib.sha256(toc.read_bytes()).hexdigest())
+    except (CaptureError, OSError, ValueError, subprocess.SubprocessError) as error:
+        outcome["error"] = str(error)
+    atomic_json(status, outcome)
+    if not outcome["capture_complete"]:
+        raise CaptureError(outcome["error"])
+    return outcome

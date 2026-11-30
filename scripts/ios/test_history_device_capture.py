@@ -42,6 +42,40 @@ class DeviceSelectionTests(unittest.TestCase):
             self.assertTrue(json.loads((Path(root) / "device-selection.json").read_text())["complete"])
 
 
+class CalibrationTests(unittest.TestCase):
+    def test_capture_keeps_trace_and_toc_but_does_not_claim_a_verified_schema(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                output = Path(argv[argv.index("--output") + 1])
+                if argv[2] == "record":
+                    output.mkdir()
+                else:
+                    output.write_text("<synthetic-toc />")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            result = capture.calibration_trace(root, "DEVICE-UDID", 42, runner=runner)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][calls[0].index("--attach") + 1], "42")
+            self.assertTrue(result["capture_complete"])
+            self.assertFalse(result["mapping_verified"])
+            self.assertTrue((Path(root) / "calibration.trace").is_dir())
+            self.assertTrue((Path(root) / "calibration-toc.xml").is_file())
+            with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                capture.calibration_trace(root, "DEVICE-UDID", 42, runner=runner)
+
+    def test_record_failure_does_not_export_or_claim_calibration(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def runner(argv, **_options):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 1, "", "failed")
+            with self.assertRaisesRegex(capture.CaptureError, "exited 1"):
+                capture.calibration_trace(root, "DEVICE-UDID", 42, runner=runner)
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(json.loads((Path(root) / "calibration-status.json").read_text())["capture_complete"])
+
+
 class InstallTests(unittest.TestCase):
     def run_case(self, response, exit_code):
         with tempfile.TemporaryDirectory() as root:
