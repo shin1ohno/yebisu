@@ -744,7 +744,7 @@ class PhysicalPromptReadinessTests(unittest.TestCase):
 
     def test_synthetic_physical_wait_requires_live_owned_process_and_foreground_fixture(self):
         from unittest import mock
-        for case in ("missing", "wrong-pid", "exited", "fixture", "background"):
+        for case in ("missing", "missing-heartbeat", "wrong-pid", "exited", "fixture", "background"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 run = Path(root) / "qa-run"; run.mkdir(mode=0o700)
                 gate = run / "gate-pass.json"; gate.write_text(json.dumps({"run_id":"qa-run","source":"synthetic","pid":42})); gate.chmod(0o600)
@@ -762,7 +762,8 @@ class PhysicalPromptReadinessTests(unittest.TestCase):
                     return original_write(path, value)
                 with mock.patch.object(qa, "_physical_gate", return_value="physical"), \
                      mock.patch.object(qa, "_qa_write_once", side_effect=write_without_fake_physical_pass):
-                    result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request, observe=observe)
+                    result = qa.wait_qa_response(run, "scroll", 5, owner_handle=request, observe=observe,
+                                                 heartbeat=None if case == "missing-heartbeat" else lambda _sample:None)
                 self.assertEqual(result["state"], "incomplete")
                 self.assertIsNone(result["answers"])
                 self.assertFalse((run / "scroll-qa.json").exists())

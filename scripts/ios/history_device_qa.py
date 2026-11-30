@@ -536,7 +536,7 @@ def create_qa_request(run_dir, kind, *, gate_verifier=None, wall_ns=None, monoto
     return dict(payload, _seal_sha256=hashlib.sha256(seal_raw).hexdigest(), _seal_identity=list(seal_identity))
 
 
-def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, observe=None, monotonic=None, sleep=None, wall_ns=None):
+def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, observe=None, heartbeat=None, monotonic=None, sleep=None, wall_ns=None):
     """Retain one controller response; no, stale data and timeout are terminal."""
     import hashlib
     import os
@@ -570,15 +570,21 @@ def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, observe=None,
                 or item.get("gate_sha256") != binding["gate_sha256"]):
             raise ValueError("QA request or gate receipt was changed")
         gate_document = _qa_json(gate_raw)
+        last_heartbeat = [None]
         def check_live():
             if item["evidence_source"] != "physical": return
             _physical_gate(gate_document, run.name)
-            if not callable(observe): raise ValueError("physical QA needs continuous owned-process observation")
+            if not callable(observe) or not callable(heartbeat):
+                raise ValueError("physical QA needs continuous observation and status heartbeat")
             sample = observe()
             if (not isinstance(sample, dict) or sample.get("run_id") != run.name or sample.get("pid") != gate_document["pid"]
                     or sample.get("calibrated") is not True or sample.get("running") is not True
                     or sample.get("fixture_current") is not True or sample.get("backgrounded") is not False):
                 raise ValueError("physical QA process, fixture or foreground continuity failed")
+            current = now_mono()
+            if last_heartbeat[0] is None or current - last_heartbeat[0] >= 5:
+                heartbeat(sample)
+                last_heartbeat[0] = current
         started = item["issued_mono_ns"] / 1_000_000_000
         if now_mono() < started: raise ValueError("QA monotonic clock regressed")
         deadline = started + timeout
@@ -615,7 +621,7 @@ def wait_qa_response(run_dir, kind, timeout, *, owner_handle=None, observe=None,
                       request_sha256=binding["request_sha256"], request_identity=list(request_id),
                       response_sha256=hashlib.sha256(raw).hexdigest(), response_identity=list(response_id))
         if result["state"] == "failed": result["error"] = "owner rejected the physical QA item"
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         result["error"] = str(error)
     _qa_write_once(result_path, result)
     return result
