@@ -773,6 +773,14 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
 #[cfg(target_os = "ios")]
 pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
     use std::time::Duration;
+    #[cfg(not(target_abi = "sim"))]
+    if let Some(qa) = crate::history_device::active()
+        && (qa.manifest.host != host || qa.manifest.core_session != session)
+    {
+        return Err(crate::Error::HistoryConfig(
+            "connection does not match the allocated target",
+        ));
+    }
     let scan =
         sheprd_client::ssh::scan_host_key(host).map_err(|e| crate::Error::Ssh(e.to_string()))?;
     crate::hosts::authentication_gate(&scan)?;

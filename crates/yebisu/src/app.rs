@@ -59,7 +59,7 @@ pub(crate) struct Smoke {
     image: Arc<RenderImage>,
     pub(crate) observation: Observation,
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-    pub(crate) history_qa: Option<crate::history_device::HistoryQa>,
+    pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
 }

@@ -165,3 +165,49 @@ impl Census {
 #[cfg(test)]
 #[path = "history_device_tests.rs"]
 mod tests;
+
+/// Commands for programs owned by this QA run; terminal IDs come from spawn.
+pub(super) fn fixture_spawns(
+    manifest: &crate::history_device::Manifest,
+) -> Result<Vec<sheprd_backend::Spawn>> {
+    use sheprd_backend::Spawn;
+    let directory = std::path::Path::new(&manifest.fixture_script)
+        .parent()
+        .ok_or(Error::HistoryConfig("fixture script has no parent"))?;
+    let mut result = Vec::with_capacity(usize::from(manifest.panes) + 1);
+    for index in 0..=usize::from(manifest.panes) {
+        let receipt = directory.join(format!("fixture-{}-{index}.json", manifest.run_id));
+        let receipt = receipt
+            .to_str()
+            .ok_or(Error::HistoryConfig("fixture receipt path is not UTF-8"))?;
+        let mut labels = std::collections::BTreeMap::new();
+        labels.insert("yebisu.history.run".to_owned(), manifest.run_id.clone());
+        labels.insert(
+            "yebisu.history.role".to_owned(),
+            if index == usize::from(manifest.panes) {
+                "parking"
+            } else {
+                "target"
+            }
+            .to_owned(),
+        );
+        result.push(Spawn {
+            argv: vec![
+                "python3".to_owned(),
+                "-I".to_owned(),
+                "-B".to_owned(),
+                manifest.fixture_script.clone(),
+                "--receipt".to_owned(),
+                receipt.to_owned(),
+                "--columns".to_owned(),
+                manifest.columns.to_string(),
+                "--rows".to_owned(),
+                manifest.emitted_rows.to_string(),
+            ],
+            labels,
+            name: Some(format!("history-{}-{index}", manifest.run_id)),
+            ..Spawn::default()
+        });
+    }
+    Ok(result)
+}

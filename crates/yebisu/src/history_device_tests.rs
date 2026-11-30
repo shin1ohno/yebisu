@@ -5,7 +5,7 @@ fn manifest() -> serde_json::Value {
     json!({
         "run_id": "run-123", "host": "example", "core_session": "owned-session",
         "fixture_script": "/tmp/fixture.py", "case": "primary",
-        "columns": 200, "emitted_rows": 60000
+        "panes": 4, "columns": 200, "emitted_rows": 60000
     })
 }
 
@@ -82,6 +82,7 @@ fn accepts_bounded_manifest_and_rejects_unsafe_identifiers_and_geometry() {
         ("run_id", json!("../escape")),
         ("fixture_script", json!("relative.py")),
         ("columns", json!(201)),
+        ("panes", json!(3)),
         ("emitted_rows", json!(60001)),
         ("host", json!("bad\nhost")),
     ] {

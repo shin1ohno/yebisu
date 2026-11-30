@@ -72,8 +72,16 @@ pub(crate) struct HistoryQa {
 }
 
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+static ACTIVE: std::sync::OnceLock<std::sync::Arc<HistoryQa>> = std::sync::OnceLock::new();
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+pub(crate) fn active() -> Option<&'static std::sync::Arc<HistoryQa>> {
+    ACTIVE.get()
+}
+
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 impl HistoryQa {
-    pub(crate) fn start(manifest: Manifest) -> Result<Self> {
+    pub(crate) fn start(manifest: Manifest) -> Result<std::sync::Arc<Self>> {
         let identity = runtime_identity()?;
         let size = layout_sizes();
         let now = std::time::SystemTime::now()
@@ -85,6 +93,8 @@ impl HistoryQa {
             "kind": "run-start", "run_id": manifest.run_id, "launch_id": launch_id,
             "pid": std::process::id(), "host": manifest.host,
             "core_session": manifest.core_session, "identity": identity,
+            "case": manifest.case, "panes": manifest.panes, "columns": manifest.columns,
+            "planned_emitted_rows": manifest.emitted_rows,
             "cell_bytes": size.cell_bytes, "row_bytes": size.row_bytes,
             "pointer_bits": size.pointer_bits, "architecture": size.architecture,
             "monotonic_time": 0, "sequence": 1, "history_attached": false,
@@ -92,12 +102,16 @@ impl HistoryQa {
         if !started {
             return Err(Error::HistoryConfig("run-start was not queued"));
         }
-        Ok(Self {
+        let qa = std::sync::Arc::new(Self {
             manifest,
             observation,
             launch_id,
             start: std::time::Instant::now(),
-        })
+        });
+        ACTIVE
+            .set(qa.clone())
+            .map_err(|_| Error::HistoryConfig("history QA was already started"))?;
+        Ok(qa)
     }
 }
 
@@ -108,6 +122,7 @@ pub(crate) struct Manifest {
     pub(crate) core_session: String,
     pub(crate) fixture_script: String,
     pub(crate) case: String,
+    pub(crate) panes: u8,
     pub(crate) columns: u16,
     pub(crate) emitted_rows: u32,
 }
@@ -139,9 +154,19 @@ impl Manifest {
             return Err(Error::HistoryConfig("invalid run identifier"));
         }
         let fixture_script = field(&value, "fixture_script")?;
-        if !Path::new(fixture_script).is_absolute() {
+        let path = Path::new(fixture_script);
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
             return Err(Error::HistoryConfig("fixture path is not absolute"));
         }
+        let panes = value
+            .get("panes")
+            .and_then(Value::as_u64)
+            .filter(|value| [1, 2, 4].contains(value))
+            .ok_or(Error::HistoryConfig("invalid pane count"))? as u8;
         let columns = value
             .get("columns")
             .and_then(Value::as_u64)
@@ -158,6 +183,7 @@ impl Manifest {
             core_session: field(&value, "core_session")?.to_owned(),
             fixture_script: fixture_script.to_owned(),
             case: field(&value, "case")?.to_owned(),
+            panes,
             columns,
             emitted_rows,
         })
