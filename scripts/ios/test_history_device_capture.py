@@ -203,6 +203,19 @@ class CoreIdentityTests(unittest.TestCase):
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_interrupted_record_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls = []
+            def interrupted(argv, **_options):
+                calls.append(argv)
+                raise KeyboardInterrupt()
+            with self.assertRaises(KeyboardInterrupt):
+                capture.calibration_trace(root, "DEVICE-UDID", 42, runner=interrupted)
+            self.assertFalse(json.loads((Path(root) / "calibration-status.json").read_text())["capture_complete"])
+            with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                capture.calibration_trace(root, "DEVICE-UDID", 42, runner=interrupted)
+            self.assertEqual(len(calls), 1)
+
     def test_capture_keeps_trace_and_toc_but_does_not_claim_a_verified_schema(self):
         with tempfile.TemporaryDirectory() as root:
             calls = []
@@ -237,6 +250,22 @@ class CalibrationTests(unittest.TestCase):
 
 
 class LaunchTests(unittest.TestCase):
+    def test_interrupted_launch_cannot_be_retried_silently(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            (run / "install.json").write_text(json.dumps({"result":{"launchServicesIdentifier":"installed-id"}}))
+            (run / "install-status.json").write_text('{"complete":true}')
+            calls = []
+            def interrupted(argv, **_options):
+                calls.append(argv)
+                raise KeyboardInterrupt()
+            with self.assertRaises(KeyboardInterrupt):
+                capture.launch_app(run, "physical-id", {"run_id":"run-1"}, runner=interrupted)
+            self.assertFalse(json.loads((run / "launch-status.json").read_text())["complete"])
+            with self.assertRaisesRegex(capture.CaptureError, "reuse"):
+                capture.launch_app(run, "physical-id", {"run_id":"run-1"}, runner=interrupted)
+            self.assertEqual(len(calls), 1)
+
     def test_launch_uses_installed_identifier_and_never_terminates_or_attaches_console(self):
         with tempfile.TemporaryDirectory() as root:
             run = Path(root)

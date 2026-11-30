@@ -538,6 +538,7 @@ def calibration_trace(run_dir, hardware_udid, pid, runner=subprocess.run):
     ]
     outcome = {"device": hardware_udid, "pid": pid, "commands": [], "capture_complete": False,
                "mapping_verified": False, "error": None}
+    atomic_json(status, outcome)
     try:
         for argv in commands:
             result = runner(argv, capture_output=True, text=True, timeout=120, check=False)
@@ -564,6 +565,7 @@ def launch_app(run_dir, device, manifest, runner=subprocess.run):
     if receipt.exists() or status.exists():
         raise CaptureError("refuse to reuse a launch receipt")
     outcome = {"exit_code": None, "complete": False, "pid_verified": False, "error": None}
+    atomic_json(status, outcome)
     try:
         with (run_dir / "install.json").open(encoding="utf-8") as stream:
             installed = json.load(stream)
@@ -625,6 +627,7 @@ def collect_preflight(run_dir, device, run_id, pid, runner=subprocess.run):
     ]
     outcome = {"commands": [], "probes_complete": False, "process_format_verified": False,
                "crash_format_verified": False, "error": None}
+    atomic_json(status, outcome)
     try:
         for argv, output in zip(commands, (processes, crashes, copy_json), strict=True):
             result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
@@ -676,6 +679,7 @@ def snapshot_history(run_dir, device, run_id, pid, index, runner=subprocess.run)
             "--source", f"Documents/history-{run_id}.jsonl", "--destination", str(history),
             "--json-output", str(receipt)]
     outcome = {"index":index, "argv":argv, "complete":False, "error":None}
+    atomic_json(status, outcome)
     try:
         result = runner(argv, capture_output=True, text=True, timeout=60, check=False)
         outcome.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
