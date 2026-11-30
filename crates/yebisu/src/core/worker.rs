@@ -1,5 +1,5 @@
 use super::{
-    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget, TabInfo,
+    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
@@ -12,7 +12,7 @@ use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
 use sheprd_core_client::{
     CoreBackend,
-    wire::{Run, Terminal as ListedTerminal, TerminalState},
+    wire::{Run, Terminal as ListedTerminal},
 };
 use std::{
     path::{Path, PathBuf},
@@ -26,6 +26,8 @@ use std::{
 
 mod active;
 mod tab_commands;
+pub(super) use tab_commands::catalog_sessions;
+use tab_commands::session_info;
 
 pub(super) use active::Active;
 
@@ -901,76 +903,6 @@ fn label(info: &ListedTerminal) -> String {
         .map(crate::shell::herdr2_frame::session::one_line)
         .find(|text| !text.is_empty())
         .unwrap_or_else(|| "Shell".to_owned())
-}
-
-pub(super) fn catalog_sessions(
-    root: Option<&Path>,
-    host: &str,
-    mut observed: Observations,
-) -> crate::Result<Vec<SessionInfo>> {
-    let mut names = store::sessions(root, host)?;
-    names.extend(observed.keys().cloned());
-    names.sort();
-    names.dedup();
-    let mut rows = names
-        .into_iter()
-        .map(|name| {
-            let mut saved = store::load_workspace(root, host, &name)
-                .inspect_err(|error| tracing::warn!(%error, %name, "Read Herdr 2 layout"))
-                .unwrap_or_default();
-            if let Some(Some(row)) = observed.remove(&name) {
-                tab_commands::reconcile_live(&mut saved, &row.terminals);
-                let statuses = row
-                    .terminals
-                    .iter()
-                    .filter(|terminal| terminal.state == TerminalState::Live)
-                    .map(crate::shell::herdr2_frame::CoreStatus::from)
-                    .collect();
-                let mut session = session_info(name, &saved, true, statuses);
-                session.core_id = Some(row.core_id);
-                session
-            } else {
-                session_info(name, &saved, false, Vec::new())
-            }
-        })
-        .collect::<Vec<_>>();
-    sort_sessions(&mut rows);
-    Ok(rows)
-}
-
-fn session_info(
-    name: String,
-    workspace: &Workspace,
-    confirmed: bool,
-    statuses: Vec<crate::shell::herdr2_frame::CoreStatus>,
-) -> SessionInfo {
-    SessionInfo {
-        name,
-        confirmed,
-        core_id: None,
-        statuses,
-        created: workspace.created,
-        doc: None,
-        tabs: workspace
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| TabInfo {
-                id: tab.id.clone(),
-                label: tab.label.clone(),
-                panes: tab
-                    .layout
-                    .ids
-                    .iter()
-                    .map(|id| id.as_str().to_owned())
-                    .collect(),
-                active: index == workspace.active,
-                focused_pane: tab.layout.active,
-                vertical: tab.layout.vertical,
-                auto_name: false,
-            })
-            .collect(),
-    }
 }
 
 fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {

@@ -1,9 +1,11 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
+use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
+use std::path::Path;
 
 pub(super) fn create(
     backend: &CoreBackend,
@@ -157,4 +159,74 @@ pub(super) fn focus_existing_or_create(
     workspace.tabs.push(tab);
     workspace.active = workspace.tabs.len() - 1;
     true
+}
+
+pub(in crate::core) fn catalog_sessions(
+    root: Option<&Path>,
+    host: &str,
+    mut observed: Observations,
+) -> crate::Result<Vec<SessionInfo>> {
+    let mut names = store::sessions(root, host)?;
+    names.extend(observed.keys().cloned());
+    names.sort();
+    names.dedup();
+    let mut rows = names
+        .into_iter()
+        .map(|name| {
+            let mut saved = store::load_workspace(root, host, &name)
+                .inspect_err(|error| tracing::warn!(%error, %name, "Read Herdr 2 layout"))
+                .unwrap_or_default();
+            if let Some(Some(row)) = observed.remove(&name) {
+                reconcile_live(&mut saved, &row.terminals);
+                let statuses = row
+                    .terminals
+                    .iter()
+                    .filter(|terminal| terminal.state == TerminalState::Live)
+                    .map(crate::shell::herdr2_frame::CoreStatus::from)
+                    .collect();
+                let mut session = session_info(name, &saved, true, statuses);
+                session.core_id = Some(row.core_id);
+                session
+            } else {
+                session_info(name, &saved, false, Vec::new())
+            }
+        })
+        .collect::<Vec<_>>();
+    sort_sessions(&mut rows);
+    Ok(rows)
+}
+
+pub(super) fn session_info(
+    name: String,
+    workspace: &Workspace,
+    confirmed: bool,
+    statuses: Vec<crate::shell::herdr2_frame::CoreStatus>,
+) -> SessionInfo {
+    SessionInfo {
+        name,
+        confirmed,
+        core_id: None,
+        statuses,
+        created: workspace.created,
+        doc: None,
+        tabs: workspace
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| TabInfo {
+                id: tab.id.clone(),
+                label: tab.label.clone(),
+                panes: tab
+                    .layout
+                    .ids
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+                    .collect(),
+                active: index == workspace.active,
+                focused_pane: tab.layout.active,
+                vertical: tab.layout.vertical,
+                auto_name: false,
+            })
+            .collect(),
+    }
 }
