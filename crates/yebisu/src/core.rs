@@ -34,6 +34,9 @@ pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+mod history_transport;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
