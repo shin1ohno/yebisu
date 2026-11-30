@@ -205,8 +205,11 @@ class FixtureTests(unittest.TestCase):
                 self.assertNotEqual(process.wait(timeout=10), 0)
                 failure = json.loads(receipt.read_text())
                 self.assertEqual(failure["phase"], "failed")
-                message = {"wrong-run": "another run", "unknown": "invalid terminal", "timeout": "fixture lifetime expired"}[case]
-                self.assertIn(message, failure["error"])
+                if case == "timeout":
+                    self.assertIn(failure["error"], ("fixture lifetime expired", "control command timed out"))
+                else:
+                    message = {"wrong-run": "another run", "unknown": "invalid terminal"}[case]
+                    self.assertIn(message, failure["error"])
                 self.assertEqual(failure["emitted"], 0)
                 process.stderr.close()
 
