@@ -109,7 +109,12 @@ and Jump to bottom, one extra away/back pair for an actual live editor, one Japa
 composition/commit and a hardware-keyboard input sequence, plus confirmation of interaction
 feel and candidate/cursor alignment. After the primary gate the helper prepares the other five
 matrix cases: one, two and four panes at 120 columns and one and two panes at 200 columns.
-The primary four-pane, 200-column case is the sixth. The helper records the measurements,
+The primary four-pane, 200-column case is the sixth. Only after the primary trace, process
+inspection and crash-report collection are complete may the helper end its own verified app
+process and launch a fresh run for the next case. If the process exit cannot be verified,
+the remaining cases stay unrun; the helper does not force termination or retry. Each case has
+its own run and case identity, and none is a physical result until its evidence is collected.
+The helper records the measurements,
 markers and reports; the owner does not enter metrics by hand.
 
 The intended run retains the same-emulator census and independently emitted fixture markers,
