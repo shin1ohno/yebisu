@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -45,9 +46,15 @@ def status(run):
     return data
 
 
-def new_run(root):
+def new_run(root, run_id=None):
     root.mkdir(parents=True, exist_ok=True)
-    run = Path(tempfile.mkdtemp(prefix="history-", dir=root))
+    if run_id is None:
+        run = Path(tempfile.mkdtemp(prefix="history-", dir=root))
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+            raise ValueError("invalid run identifier")
+        run = root / run_id
+        run.mkdir(mode=0o700)
     data = {"phase": "created", "updated_at": datetime.now(timezone.utc).isoformat(),
             "pane_counts": [], "returns": 0, "owner_action": None,
             "failure": None}
@@ -62,10 +69,10 @@ def capture_module():
     return module
 
 
-def owner_install(root, wanted, team, capture=None):
+def owner_install(root, wanted, team, capture=None, run_id=None):
     """Prepare an owned run, build, and install once without launching."""
     capture = capture or capture_module()
-    run = new_run(root)
+    run = new_run(root, run_id)
     state = status(run)
     try:
         state.update(phase="selecting-device", updated_at=datetime.now(timezone.utc).isoformat())
@@ -93,6 +100,7 @@ def main(argv=None):
     preflight.add_argument("--root", type=Path, required=True)
     install = commands.add_parser("install")
     install.add_argument("--root", type=Path, required=True)
+    install.add_argument("--run-id", required=True)
     install.add_argument("--device", default="M5")
     install.add_argument("--team", required=True)
     for name in ("run", "status", "collect", "validate"):

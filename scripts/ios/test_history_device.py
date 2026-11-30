@@ -16,6 +16,21 @@ SPEC.loader.exec_module(history_device)
 
 
 class CoordinatorTests(unittest.TestCase):
+    def test_named_run_is_owned_and_never_reused(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = history_device.new_run(Path(root), "run-1")
+            self.assertEqual(run, Path(root) / "run-1")
+            with self.assertRaises(FileExistsError):
+                history_device.new_run(Path(root), "run-1")
+            with self.assertRaisesRegex(ValueError, "identifier"):
+                history_device.new_run(Path(root), "../escape")
+
+    def test_device_side_run_directory_is_git_ignored(self):
+        repository = SCRIPT.resolve().parents[2]
+        result = subprocess.run(["git", "-C", str(repository), "check-ignore", "-q",
+                                 "target/history-runs/example/install.json"], timeout=10)
+        self.assertEqual(result.returncode, 0)
+
     def test_install_handoff_stops_and_keeps_failed_status(self):
         calls = []
         class FakeCapture:
@@ -82,7 +97,7 @@ class CoordinatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "not-created"
             result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "install",
-                                     "--root", str(target), "--team", "TEAMID1234"],
+                                     "--root", str(target), "--run-id", "run-1", "--team", "TEAMID1234"],
                                     capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("no device action", result.stderr)
