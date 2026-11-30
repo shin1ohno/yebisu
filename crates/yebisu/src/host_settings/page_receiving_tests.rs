@@ -121,79 +121,77 @@ fn qa_publisher_forgets_completed_value_after_each_invalidation(cx: &mut TestApp
     }
     super::qa::enable_test_publisher(true);
     let selected = value(std::env::var(CASE));
-    for case in [selected.as_str()] {
-        let (key, signer) = value(counted_key(81, Duration::ZERO));
-        let mut peer = value(Peer::start(&format!("qa-retire-{case}"), &key));
-        peer.signer = Some(signer);
-        let path = peer.files().join("config.toml");
-        value(fs::write(&path, b"[experimental]\npane_history = true\n"));
-        let root =
-            std::env::temp_dir().join(format!("p15-qa-retire-{case}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let store = Store { root: root.clone() };
-        value(store.save_with_name(&peer.host, None));
-        set_root(Some(root.clone()));
-        let (view, window) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        window.simulate_resize(size(px(1100.), px(1000.)));
-        let generation = view.update(window, |this, _| {
-            this.terminal.reconnect.target = peer.host.clone();
-            this.terminal.live.connected = true;
-            this.settings_page = Page::Appearance;
-            this.terminal.link.generation
-        });
-        connect(&peer, &key, generation);
-        click(window, "open-settings");
-        let path = path.display().to_string();
-        read_via_controls(
-            &view,
-            window,
-            &peer,
-            &path,
-            "experimental.pane_history = true",
-        );
-        view.update(window, |_, cx| cx.notify());
-        window.run_until_parked();
-        let Some((_, before)) = crate::qa_ax::layer::published() else {
-            panic!("QA publisher")
-        };
-        let before = crate::qa_ax::layer::state_json(&before, None);
-        assert!(
-            before.contains(&peer.host)
-                && before.contains(&path)
-                && before.contains("experimental.pane_history = true"),
-            "{case}: {before}"
-        );
-        view.update(window, |this, cx| {
-            match case {
-                "close" => this.settings_modal = false,
-                "page" => this.settings_page = Page::Fonts,
-                "host" => this.terminal.reconnect.target = "other@invalid".into(),
-                "delete" => {
-                    value(store.delete(&peer.host, None));
-                }
-                "trust" => owner().bump_trust(),
-                "key" => owner().bump_credential(),
-                _ => unreachable!(),
+    let case = selected.as_str();
+    let (key, signer) = value(counted_key(81, Duration::ZERO));
+    let mut peer = value(Peer::start(&format!("qa-retire-{case}"), &key));
+    peer.signer = Some(signer);
+    let path = peer.files().join("config.toml");
+    value(fs::write(&path, b"[experimental]\npane_history = true\n"));
+    let root = std::env::temp_dir().join(format!("p15-qa-retire-{case}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let store = Store { root: root.clone() };
+    value(store.save_with_name(&peer.host, None));
+    set_root(Some(root.clone()));
+    let (view, window) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    window.simulate_resize(size(px(1100.), px(1000.)));
+    let generation = view.update(window, |this, _| {
+        this.terminal.reconnect.target = peer.host.clone();
+        this.terminal.live.connected = true;
+        this.settings_page = Page::Appearance;
+        this.terminal.link.generation
+    });
+    connect(&peer, &key, generation);
+    click(window, "open-settings");
+    let path = path.display().to_string();
+    read_via_controls(
+        &view,
+        window,
+        &peer,
+        &path,
+        "experimental.pane_history = true",
+    );
+    view.update(window, |_, cx| cx.notify());
+    window.run_until_parked();
+    let Some((_, before)) = crate::qa_ax::layer::published() else {
+        panic!("QA publisher")
+    };
+    let before = crate::qa_ax::layer::state_json(&before, None);
+    assert!(
+        before.contains(&peer.host)
+            && before.contains(&path)
+            && before.contains("experimental.pane_history = true"),
+        "{case}: {before}"
+    );
+    view.update(window, |this, cx| {
+        match case {
+            "close" => this.settings_modal = false,
+            "page" => this.settings_page = Page::Fonts,
+            "host" => this.terminal.reconnect.target = "other@invalid".into(),
+            "delete" => {
+                value(store.delete(&peer.host, None));
             }
-            cx.notify();
-        });
-        window.run_until_parked();
-        let Some((_, after)) = crate::qa_ax::layer::published() else {
-            panic!("QA publisher")
-        };
-        let line = after.fields.get("settings_host_line");
-        let texts = after.fields.get("settings_host_texts");
-        let receipt = format!("{line:?}{texts:?}");
-        assert!(
-            !receipt.contains(&peer.host)
-                && !receipt.contains(&path)
-                && !receipt.contains("experimental.pane_history = true"),
-            "{case}: {receipt}"
-        );
-        Service::global().cancel();
-        set_root(None);
-        let _ = fs::remove_dir_all(root);
-    }
+            "trust" => owner().bump_trust(),
+            "key" => owner().bump_credential(),
+            _ => unreachable!(),
+        }
+        cx.notify();
+    });
+    window.run_until_parked();
+    let Some((_, after)) = crate::qa_ax::layer::published() else {
+        panic!("QA publisher")
+    };
+    let line = after.fields.get("settings_host_line");
+    let texts = after.fields.get("settings_host_texts");
+    let receipt = format!("{line:?}{texts:?}");
+    assert!(
+        !receipt.contains(&peer.host)
+            && !receipt.contains(&path)
+            && !receipt.contains("experimental.pane_history = true"),
+        "{case}: {receipt}"
+    );
+    Service::global().cancel();
+    set_root(None);
+    let _ = fs::remove_dir_all(root);
     super::qa::enable_test_publisher(false);
 }
 
