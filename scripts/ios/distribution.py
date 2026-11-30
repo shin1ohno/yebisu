@@ -1,5 +1,7 @@
 """Opt-in Rust iPad distribution stages; plan never builds, signs, or uploads."""
 import argparse
+import base64
+from datetime import datetime
 import hashlib
 import importlib.util
 import json
@@ -16,6 +18,7 @@ import time
 import tomllib
 import uuid
 import zipfile
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "com.shin1ohno.yebisu"
@@ -363,6 +366,64 @@ def ipa_metadata(ipa):
     return info
 
 
+def parse_signed_entitlements(data):
+    try:
+        entitlements = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError, ExpatError) as error:
+        raise ValueError("signed entitlements are not a valid plist") from error
+    if not isinstance(entitlements, dict) or not entitlements:
+        raise ValueError("signed app has no entitlement dictionary")
+    return entitlements
+
+
+def entitlement_json(value):
+    if isinstance(value, bytes):
+        return {"$data": base64.b64encode(value).decode("ascii")}
+    if isinstance(value, datetime):
+        return {"$date": value.isoformat()}
+    raise TypeError("unsupported entitlement value")
+
+
+def entitlement_cell(value):
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=entitlement_json)
+    fence = "`" * (max((len(part) for part in re.findall(r"`+", text)), default=0) + 1)
+    # GFM table parsing recognizes escaped pipes even inside a code span.
+    text = text.replace("|", r"\|")
+    return f"{fence} {text} {fence}"
+
+
+def entitlements_table(entitlements):
+    rows = ["## Signed app entitlements", "", "| Key | Value |", "| --- | --- |"]
+    rows.extend(f"| {entitlement_cell(key)} | {entitlement_cell(value)} |"
+                for key, value in sorted(entitlements.items()))
+    return "\n".join(rows) + "\n"
+
+
+def ipa_entitlements(ipa):
+    """Inspect the signature in a private extracted IPA, without reading signing inputs."""
+    if not ipa.is_file():
+        raise ValueError("IPA is missing")
+    with tempfile.TemporaryDirectory(prefix="yebisu-entitlements-") as temporary:
+        work = Path(temporary)
+        work.chmod(0o700)
+        with zipfile.ZipFile(ipa) as archive:
+            for item in archive.infolist():
+                path = Path(item.filename)
+                if path.is_absolute() or ".." in path.parts or "\\" in item.filename:
+                    raise ValueError("IPA contains an unsafe member path")
+            archive.extractall(work)
+        apps = list((work / "Payload").glob("*.app"))
+        if len(apps) != 1 or not apps[0].is_dir():
+            raise ValueError("IPA must contain exactly one Payload/*.app bundle")
+        try:
+            result = run(["codesign", "-d", "--entitlements", "-", "--xml", str(apps[0])],
+                         capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as error:
+            # codesign diagnostics are withheld; only the parsed plist reaches the summary.
+            raise ValueError("cannot read signed app entitlements with codesign") from error
+        return parse_signed_entitlements(result.stdout)
+
+
 def upload_command(ipa, metadata, key_file, key_id, issuer, apple_id, provider=None):
     if not re.fullmatch(r"[A-Z0-9]+", key_id):
         raise ValueError("ASC_KEY_ID is required")
@@ -412,6 +473,8 @@ def main():
     pack.add_argument("--method", choices=["testflight", "adhoc"], required=True)
     upload = sub.add_parser("upload")
     upload.add_argument("--ipa", type=Path, required=True)
+    entitlements = sub.add_parser("entitlements")
+    entitlements.add_argument("--ipa", type=Path, required=True)
     args = parser.parse_args()
     start = time.monotonic()
     try:
@@ -443,6 +506,8 @@ def main():
             print(app)
         elif args.stage == "package":
             package(args)
+        elif args.stage == "entitlements":
+            print(entitlements_table(ipa_entitlements(args.ipa)), end="")
         else:
             upload_ipa(args.ipa)
     except (ValueError, OSError, subprocess.CalledProcessError, plistlib.InvalidFileException, zipfile.BadZipFile) as error:
