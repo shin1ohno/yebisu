@@ -279,3 +279,37 @@ fn pending_navigation_still_allows_local_palette_on_both_hosts(cx: &mut TestAppC
         assert!(!wire.observed_contains("palette-only-query"));
     }
 }
+
+#[gpui::test]
+fn offline_local_palette_is_visible_on_both_hosts(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal.live.connected = false;
+                let Ok(mut inbox) = this.terminal.link.inbox.try_lock() else {
+                    panic!("peer state busy")
+                };
+                inbox.connected = false;
+                drop(inbox);
+                assert!(
+                    this.toggle_palette(window, cx).is_ok(),
+                    "local palette refused while offline"
+                );
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            assert!(
+                !this.terminal.live.connected,
+                "fixture reconnected before observation"
+            );
+            let state = this.palette_qa(window);
+            assert_eq!(state["open"], true, "{state}");
+            assert_eq!(state["session"], state["painted_session"], "{state}");
+            assert_eq!(state["field_focused"], true, "{state}");
+        });
+        assert!(!wire.observed_contains("palette-only-query"));
+    }
+}
