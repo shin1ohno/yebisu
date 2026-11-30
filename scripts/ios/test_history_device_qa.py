@@ -638,3 +638,8 @@ class PostGateSnapshotTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "primary end"):
                     qa.status_after_gate(run, progress, bad, {"owner_action":None})
             self.assertFalse((run / "run-status.json").exists())
+
+
+class MatrixOwnerActionsTests(unittest.TestCase):
+    def test_five_additional_host_taps_are_explicit(self):
+        self.assertTrue(any("five additional taps" in item and "after trace and baseline" in item for item in qa.OWNER_ACTIONS))

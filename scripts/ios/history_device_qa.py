@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 OWNER_ACTIONS = [
     "Connect to the allocated disposable target once after the helper signals readiness.",
     "Perform 20 parking-to-target returns: 20 away and 20 back selections, waiting after each return.",
-    "After the primary gate, follow the helper prompts for the other five cases: one, two and four panes at 120 columns, and one and two at 200.",
+    "For the other five cases, tap the allocated host once per case after trace and baseline readiness: five additional taps.",
     "Perform one separate disconnect/reconnect cycle and one physical scroll plus Jump to bottom; confirm the feel.",
     "For the live-editor check, perform one extra away/back pair: two tab selections.",
     "Perform one Japanese composition and commit and one hardware-keyboard input; confirm the feel and candidate/cursor alignment.",
