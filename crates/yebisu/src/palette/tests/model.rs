@@ -12,6 +12,34 @@ fn rank_matches_like_a() {
         ..TerminalView::default()
     };
     let mut rows = actions::catalog(&terminal);
+    let real = rank_matches(&rows, "  NeW   TaB  ");
+    assert_eq!(
+        real.first().map(|index| rows[*index].info.command),
+        Some(Command::Tab)
+    );
+    let left = rows
+        .iter()
+        .position(|row| row.info.command == Command::FocusLeft);
+    let right = rows
+        .iter()
+        .position(|row| row.info.command == Command::FocusRight);
+    let (Some(left), Some(right)) = (left, right) else {
+        panic!("focus commands missing")
+    };
+    rows[left].available = true;
+    rows[right].available = true;
+    let tied = rank_matches(&rows, "focus");
+    let Some(left_rank) = tied.iter().position(|index| *index == left) else {
+        panic!("left missing")
+    };
+    let Some(right_rank) = tied.iter().position(|index| *index == right) else {
+        panic!("right missing")
+    };
+    assert_eq!(
+        left_rank < right_rank,
+        left < right,
+        "equal scores keep catalog order"
+    );
     let Some(prefix) = rows
         .iter()
         .position(|row| row.info.command == Command::CloseTab)
@@ -28,6 +56,14 @@ fn rank_matches_like_a() {
     rows[prefix].available = false;
     rows[words].label = "Next tab".into();
     rows[words].available = true;
+    let Some(substring) = rows
+        .iter()
+        .position(|row| row.info.command == Command::PreviousTab)
+    else {
+        panic!("Previous Tab missing")
+    };
+    rows[substring].label = "Stability".into();
+    rows[substring].available = true;
     let ranked = rank_matches(&rows, "  TaB ");
     let Some(prefix_rank) = ranked.iter().position(|index| *index == prefix) else {
         panic!("prefix missing")
@@ -36,6 +72,10 @@ fn rank_matches_like_a() {
         panic!("word missing")
     };
     assert!(prefix_rank < word_rank, "score precedes availability");
+    let Some(substring_rank) = ranked.iter().position(|index| *index == substring) else {
+        panic!("substring missing")
+    };
+    assert!(word_rank < substring_rank, "word prefix precedes substring");
     assert_eq!(rank_matches(&rows, "next ta").first(), Some(&words));
     assert!(rank_matches(&rows, "not-a-command-at-all").is_empty());
 }
