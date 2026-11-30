@@ -168,6 +168,10 @@ impl Census {
 #[path = "history_device_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "history_device_scroll_tests.rs"]
+mod scroll_tests;
+
 /// Commands for programs owned by this QA run; terminal IDs come from spawn.
 pub(super) fn fixture_spawns(
     manifest: &crate::history_device::Manifest,

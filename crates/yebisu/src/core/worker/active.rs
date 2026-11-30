@@ -16,6 +16,7 @@ pub(in crate::core) struct Active {
     fixed_columns: Option<u16>,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
+    qa_offsets: Vec<Option<usize>>,
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     census: Option<(usize, crate::core::history_device::PagedCensus)>,
 }
@@ -78,12 +79,14 @@ impl Active {
                     Vec::new()
                 };
                 let qa_announced = vec![false; qa_ids.len()];
+                let qa_offsets = vec![None; qa_ids.len()];
                 return Ok(Self {
                     terminals,
                     screens,
                     fixed_columns,
                     qa_ids,
                     qa_announced,
+                    qa_offsets,
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
                     census: None,
                 });
@@ -109,6 +112,7 @@ impl Active {
             if !self.qa_ids.is_empty() {
                 self.qa_ids.remove(index);
                 self.qa_announced.remove(index);
+                self.qa_offsets.remove(index);
             }
             ended::remove_pane(saved, index);
             closed = true;
@@ -313,13 +317,26 @@ impl Active {
         let Some(ui_rows) = ui_rows else {
             return Ok(());
         };
-        for ((screen, terminal_id), announced) in self
+        for (((screen, terminal_id), announced), previous_offset) in self
             .screens
             .iter()
             .zip(&self.qa_ids)
             .zip(&mut self.qa_announced)
+            .zip(&mut self.qa_offsets)
         {
             if *announced {
+                if post_gate
+                    && let Some(scroll) = screen.scroll
+                    && *previous_offset != Some(scroll.offset)
+                {
+                    qa.record(
+                        serde_json::json!({"kind":"post-gate-scroll", "host":qa.manifest.host,
+                        "connection_id":connection_id, "epoch":epoch, "tab_id":tab_id,
+                        "terminal_id":terminal_id, "history_rows":scroll.history,
+                        "live_rows":scroll.rows, "offset":scroll.offset}),
+                    )?;
+                    *previous_offset = Some(scroll.offset);
+                }
                 continue;
             }
             let (Some(frame), Some(scroll), Some(columns)) =
@@ -358,6 +375,9 @@ impl Active {
                 "history_rows": scroll.history, "offset": scroll.offset, "blank": blank,
             }))?;
             *announced = true;
+            if post_gate {
+                *previous_offset = Some(scroll.offset);
+            }
         }
         Ok(())
     }
