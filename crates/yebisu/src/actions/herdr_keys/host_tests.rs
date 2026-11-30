@@ -228,7 +228,15 @@ fn command_comma_opens_settings(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     cx.simulate_keystrokes("cmd-,");
     cx.update(|window, cx| {
         view.update(cx, |this, _| {
-            assert!(this.settings_modal, "⌘, did not open Settings");
+            assert!(
+                this.settings_modal,
+                "⌘, did not open Settings: active={} terminal_focus={} retiring={} fenced={} retirement_reason={:?}",
+                window.is_window_active(),
+                this.terminal_focus.is_focused(window),
+                this.actions.palette.retiring.is_some(),
+                this.terminal.input.requires_gesture(),
+                this.retirement.reason
+            );
             assert!(this.settings_focus.is_focused(window));
         })
     });
