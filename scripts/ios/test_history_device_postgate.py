@@ -11,6 +11,30 @@ import history_device_runtime as runtime
 
 
 class MatrixConnectTests(unittest.TestCase):
+    def test_local_recorder_prompt_requires_the_same_live_owned_handle(self):
+        from unittest import mock
+        import history_device_coordinator as coordinator
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root); started = {"complete":True,"address":None,"pid":12,"argv":["xctrace"],"local_created_ns":7}
+            (run / "main-recorder-start.json").write_text(json.dumps(started))
+            ready = {"ready":True,"calibrated":True,"physical_ready":True,"recorder_created_ns":7}
+            for case in ("ok","exited","pid","argv","time","missing"):
+                with self.subTest(case=case):
+                    process = mock.Mock(); process.pid = 13 if case == "pid" else 12
+                    process.args = ["other"] if case == "argv" else ["xctrace"]
+                    process.poll.return_value = 0 if case == "exited" else None
+                    observed = {**ready,"recorder_created_ns":8} if case == "time" else ready
+                    capture = mock.Mock()
+                    if case == "ok":
+                        result = coordinator.probe_gate_recorder(run, run, {"device_exec_prefix":[]}, observed, capture, process=process)
+                        self.assertTrue(result["recorder_live"])
+                        self.assertEqual(capture.atomic_json.call_args.args[1]["pid"], 12)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "local recorder"):
+                            coordinator.probe_gate_recorder(run, run, {"device_exec_prefix":[]}, observed, capture,
+                                                            process=None if case == "missing" else process)
+                    capture.run_literal.assert_not_called()
+
     def test_matrix_inspection_checks_live_process_then_collects_crash_inventories(self):
         from unittest import mock
         for running in (False, True):
@@ -136,6 +160,14 @@ class MatrixConnectTests(unittest.TestCase):
             ready = adapter.start_trace(adapter.launch_receipt())
             with self.assertRaisesRegex(ValueError, "not verified live"): adapter.prepare_before_attach(ready)
             runtime_adapter.allocated_core_status.assert_not_called(); coordinator.prepare_connect_prompt.assert_not_called()
+            coordinator.collect_owned_process_sample.return_value = {"calibrated":True,"running":True}
+            runtime_adapter.allocated_core_status.side_effect = [{"identity":{}},{"identity":{}}]
+            adapter.primary_allocation = {"expected_host_core":{"core_id":"core"}}
+            coordinator.probe_gate_recorder.return_value = {**ready,"recorder_live":True}
+            prepared = adapter.prepare_before_attach(ready)
+            self.assertEqual(prepared["expected_core"], {"core_id":"core"})
+            self.assertTrue(prepared["readiness"]["recorder_live"])
+            coordinator.prepare_connect_prompt.assert_called_once()
 
     def test_matrix_capture_waits_for_real_fill_while_recorder_is_live(self):
         from unittest import mock
@@ -299,7 +331,7 @@ class MatrixConnectTests(unittest.TestCase):
                 event = {"kind":"qa-connect-request","run_id":case.name,"host":"host","core_session":"space","time":10.2}
                 adapter = mock.Mock(); adapter.launch_receipt.return_value = {"pid":77,"complete":True}
                 adapter.start_trace.return_value = {key:True for key in ("ready","calibrated","physical_ready","recorder_live")}
-                adapter.prepare_before_attach.return_value = {"core_id":"core"}
+                adapter.prepare_before_attach.return_value = {"expected_core":{"core_id":"core"}, "readiness":adapter.start_trace.return_value}
                 observations = [[], [] if timeout else [event]]
                 adapter.observe.side_effect = lambda:observations.pop(0) if observations else []
                 records = [{"kind":"run-start","run_id":case.name,"pid":77,"launch_id":"case-launch","sequence":1},

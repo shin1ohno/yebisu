@@ -589,7 +589,7 @@ def coordinate_matrix_case(run_dir, index, capture=None):
     return outcome
 
 
-def coordinate_snapshot(run_dir, index, capture=None):
+def coordinate_snapshot(run_dir, index, capture=None, *, owned_recorder=None):
     """Copy one consecutive device snapshot and independently validate its prefix."""
     capture = capture or capture_module()
     bundle = bundle_module()
@@ -638,7 +638,7 @@ def coordinate_snapshot(run_dir, index, capture=None):
         gate_records = capture.parse_completed_receipts(destination / "history.jsonl", allocation["run_id"], pid) if any(
             row.get("kind") == "run-end" for row in records) else records
         progress = bundle.observed_gate_progress(gate_records)
-        state = status_for_snapshot(run, progress, allocation, destination, capture, records)
+        state = status_for_snapshot(run, progress, allocation, destination, capture, records, owned_recorder=owned_recorder)
         atomic_json(run / "run-status.json", state)
         outcome.update(complete=True, last_sequence=records[-1]["sequence"])
     except (bundle.EvidenceError, capture.CaptureError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
@@ -654,12 +654,12 @@ def coordinate_snapshot(run_dir, index, capture=None):
     return outcome
 
 
-def status_for_snapshot(run_dir, progress, allocation, destination, capture, records):
+def status_for_snapshot(run_dir, progress, allocation, destination, capture, records, *, owned_recorder=None):
     run = Path(run_dir)
     if (run / "gate-pass.json").is_file(): return qa_module().status_after_gate(run, progress, records, status(run))
     readiness = run / "main-recorder-readiness.json"
     evidence = json.loads(readiness.read_text(encoding="utf-8")) if readiness.is_file() else None
-    return coordinator_module().gate_owner_status(status(run), progress, coordinator_module().probe_gate_recorder(run, destination, allocation, evidence, capture), datetime.now(timezone.utc).isoformat())
+    return coordinator_module().gate_owner_status(status(run), progress, coordinator_module().probe_gate_recorder(run, destination, allocation, evidence, capture, process=owned_recorder), datetime.now(timezone.utc).isoformat())
 
 
 def cleanup_fixtures(run_dir, allocation, manifest, capture=None, runner=None):
@@ -772,7 +772,7 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
         first = json.loads((run / "core-status-preflight-receipt.json").read_text())
         before = allocated_core_status(run, "before-attach", allocation, None, capture)
         preconnect = run / "preconnect"; preconnect.mkdir(mode=0o700)
-        live = coordinator.probe_gate_recorder(run, preconnect, allocation, readiness, capture)
+        live = coordinator.probe_gate_recorder(run, preconnect, allocation, readiness, capture, process=process)
         coordinator.prepare_connect_prompt(run, allocation["run_id"], allocation["expected_host_core"], live,
                                            time.monotonic_ns() // 1_000_000, atomic_json)
         live["preconnect_authorized"] = True
@@ -783,7 +783,7 @@ def run_prepared_primary(run_dir, *, capture=None, coordinator=None, recorder=No
         cursor = {"index":0}
         def snapshot(index):
             cursor["index"] = index
-            return coordinate_snapshot(run, index, capture)
+            return coordinate_snapshot(run, index, capture, owned_recorder=process)
         def process_check(index):
             return coordinator.collect_owned_process_sample(run, allocation, device["identifier"], pid, index + 1, capture)
         def advance(records):

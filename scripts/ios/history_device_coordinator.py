@@ -482,26 +482,32 @@ def gate_owner_status(state, progress, readiness, updated_at):
 
 
 
-def probe_gate_recorder(run, destination, allocation, readiness, capture):
-    """Require a fresh identity-matched remote recorder status before each prompt."""
+def probe_gate_recorder(run, destination, allocation, readiness, capture, *, process=None):
+    """Require the owned local process or identity-matched remote recorder to be live."""
     if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready")):
         return readiness
     import json
     run, destination = Path(run), Path(destination)
     start = json.loads((run / "main-recorder-start.json").read_text(encoding="utf-8"))
     address = start.get("address")
-    if (not isinstance(address, str) or not address or start.get("complete") is not True
-            or type(start.get("pid")) is not int or start["pid"] <= 0
-            or not isinstance(start.get("argv"), list) or not start["argv"]
-            or allocation.get("device_status_prefix") != ["hc", "get", "--json"]):
-        raise ValueError("verified remote recorder identity is unavailable")
-    detail = json.loads(capture.run_literal(allocation["device_status_prefix"], [address],
-                                             destination / "recorder-live.json", timeout=10))
-    if (not isinstance(detail, dict) or detail.get("address") != address or detail.get("pid") != start.get("pid")
-            or detail.get("argv") != start.get("argv") or detail.get("state") != "live"
-            or type(detail.get("created_ms")) is not int
-            or detail["created_ms"] * 1_000_000 != readiness.get("recorder_created_ns")):
-        raise ValueError("owned recorder is not live with the registered identity")
+    if (start.get("complete") is not True or type(start.get("pid")) is not int or start["pid"] <= 0
+            or not isinstance(start.get("argv"), list) or not start["argv"]): raise ValueError("recorder identity is unavailable")
+    if address is None:
+        if (allocation.get("device_exec_prefix") != [] or process is None or process.pid != start["pid"]
+                or process.args != start["argv"] or process.poll() is not None
+                or type(start.get("local_created_ns")) is not int or start["local_created_ns"] <= 0
+                or start["local_created_ns"] != readiness.get("recorder_created_ns")):
+            raise ValueError("owned local recorder is not live with the registered identity")
+        capture.atomic_json(destination / "recorder-live.json", {"pid":process.pid, "argv":process.args,
+                                                                  "state":"live", "created_ns":start["local_created_ns"]})
+    else:
+        if not isinstance(address, str) or not address or allocation.get("device_status_prefix") != ["hc", "get", "--json"]:
+            raise ValueError("verified remote recorder identity is unavailable")
+        detail = json.loads(capture.run_literal(allocation["device_status_prefix"], [address], destination / "recorder-live.json", timeout=10))
+        if (not isinstance(detail, dict) or detail.get("address") != address or detail.get("pid") != start.get("pid")
+                or detail.get("argv") != start.get("argv") or detail.get("state") != "live"
+                or type(detail.get("created_ms")) is not int or detail["created_ms"] * 1_000_000 != readiness.get("recorder_created_ns")):
+            raise ValueError("owned recorder is not live with the registered identity")
     result = dict(readiness, recorder_live=True, preconnect_authorized=False)
     if (run / "connect-prompt.json").exists():
         validate_connect_prompt(run, allocation.get("expected_host_core"))

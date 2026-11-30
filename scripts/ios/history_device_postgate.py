@@ -663,11 +663,11 @@ class MatrixCaptureAdapter:
         self.first = self.runtime.allocated_core_status(self.case, "preflight", self.primary_allocation, None, self.capture, self.runner)
         self.before = self.runtime.allocated_core_status(self.case, "before-attach", self.primary_allocation, None, self.capture, self.runner)
         directory = self.case / "preconnect"; directory.mkdir(mode=0o700)
-        live = self.coordinator.probe_gate_recorder(self.case, directory, self.allocation, readiness, self.capture)
+        live = self.coordinator.probe_gate_recorder(self.case, directory, self.allocation, readiness, self.capture, process=self.process)
         expected = self.primary_allocation["expected_host_core"]
         self.coordinator.prepare_connect_prompt(self.case, self.case.name, expected, live,
                                                 time.monotonic_ns() // 1_000_000, self.runtime.atomic_json)
-        return expected
+        return {"expected_core":expected, "readiness":live}
 
     def _snapshot(self):
         self.index += 1
@@ -820,10 +820,12 @@ def drive_matrix_case(primary_dir, case_dir, manifest, device, adapter, *, qa, c
         if not isinstance(launch, dict) or launch.get("complete") is not True or type(launch.get("pid")) is not int or launch["pid"] <= 0:
             raise ValueError("matrix app launch is not verified")
         readiness = adapter.start_trace(launch)
-        if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready", "recorder_live")):
+        if not isinstance(readiness, dict) or any(readiness.get(key) is not True for key in ("ready", "calibrated", "physical_ready")):
             raise ValueError("matrix trace is not ready")
-        expected_core = adapter.prepare_before_attach(readiness)
-        connected = wait_matrix_connect(case, manifest, expected_core, readiness, clock, adapter.observe, adapter.publish,
+        prepared = adapter.prepare_before_attach(readiness)
+        if not isinstance(prepared, dict) or not isinstance(prepared.get("expected_core"), dict) or not isinstance(prepared.get("readiness"), dict):
+            raise ValueError("matrix before-attach evidence is incomplete")
+        connected = wait_matrix_connect(case, manifest, prepared["expected_core"], prepared["readiness"], clock, adapter.observe, adapter.publish,
             qa=qa, coordinator=coordinator, write_status=write_status, monotonic=monotonic, sleep=sleep, wall_ns=wall_ns)
         if connected.get("result") != "eligible": raise ValueError(connected.get("reason") or "matrix connection is incomplete")
         captured = adapter.capture_after_connection()
