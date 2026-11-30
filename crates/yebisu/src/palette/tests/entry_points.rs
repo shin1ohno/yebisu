@@ -239,3 +239,43 @@ fn command_slash_follows_owner_decision_on_both_hosts(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn pending_navigation_still_allows_local_palette_on_both_hosts(cx: &mut TestAppContext) {
+    use crate::board::{Navigation, Target};
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal.navigating = Some(Navigation {
+                    boot: "palette-test".into(),
+                    revision: 1,
+                    target: Target::Command,
+                    request: "held".into(),
+                });
+                this.install_native_menus(window, cx);
+                let Some(name) = actions::catalog(&this.terminal)
+                    .into_iter()
+                    .find(|row| row.info.command == Command::Palette)
+                    .map(|row| row.info.name.to_owned())
+                else {
+                    panic!("missing Palette command")
+                };
+                this.native_command_action(&NativeCommand::named(name), window, cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            assert!(
+                this.terminal.navigating.is_some(),
+                "fixture RPC was no longer pending"
+            );
+            let state = this.palette_qa(window);
+            assert_eq!(state["open"], true, "pending RPC hid palette: {state}");
+            assert_eq!(state["session"], state["painted_session"], "{state}");
+            assert_eq!(state["field_focused"], true, "{state}");
+        });
+        assert!(!wire.observed_contains("palette-only-query"));
+    }
+}
