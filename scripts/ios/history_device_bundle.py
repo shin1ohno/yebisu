@@ -172,3 +172,435 @@ def send_fill_controls(run_dir, manifest, spawned, ready_events, fixtures, core_
                        elapsed_ms, capture, runner, replay=None):
     return send_controls(run_dir, manifest, spawned, ready_events, fixtures, core_before, core_first,
                          elapsed_ms, capture, runner, phase="fill", replay=replay)
+
+
+def synthetic_memory(memory, start, records):
+    """Reduce fabricated samples against fixed windows, retaining no real-device claim."""
+    import math
+    if not isinstance(memory, dict) or not isinstance(start, dict):
+        raise EvidenceError("memory evidence missing")
+    metric, tool = memory.get("metric"), memory.get("tool")
+    samples, windows, cadence = memory.get("samples"), memory.get("windows"), memory.get("maximum_gap")
+    if (not isinstance(metric, str) or not metric or not isinstance(tool, str) or not tool
+            or not isinstance(samples, list) or not isinstance(windows, list) or not 2 <= len(windows) <= 22
+            or isinstance(cadence, bool) or not isinstance(cadence, (int, float)) or not math.isfinite(cadence) or cadence <= 0):
+        raise EvidenceError("memory mapping or samples missing")
+    previous = None
+    for sample in samples:
+        if (not isinstance(sample, dict) or sample.get("pid") != start.get("pid") or sample.get("metric") != metric
+                or sample.get("unit") != "bytes" or type(sample.get("bytes")) is not int or sample["bytes"] <= 0
+                or isinstance(sample.get("time"), bool) or not isinstance(sample.get("time"), (int, float))
+                or not math.isfinite(sample["time"])):
+            raise EvidenceError("memory PID, column, unit or sample invalid")
+        current = sample["time"]
+        if previous is not None and (current <= previous or current - previous > cadence):
+            raise EvidenceError("memory clock gap or ordering")
+        previous = current
+    values = []
+    previous_end = None
+    for index, window in enumerate(windows):
+        if (not isinstance(window, dict) or window.get("index") != index
+                or isinstance(window.get("start"), bool) or not isinstance(window.get("start"), (int, float))
+                or isinstance(window.get("end"), bool) or not isinstance(window.get("end"), (int, float))
+                or not math.isfinite(window["start"]) or not math.isfinite(window["end"])
+                or window["end"] - window["start"] != 3
+                or (previous_end is not None and window["start"] <= previous_end)):
+            raise EvidenceError("memory interval invalid")
+        if index > 0:
+            begin = [row for row in records if row.get("kind") == "interval-start" and row.get("return_index") == index - 1]
+            finish = [row for row in records if row.get("kind") == "interval-complete" and row.get("return_index") == index - 1]
+            if (len(begin) != 1 or len(finish) != 1 or begin[0].get("monotonic_time") != window["start"]
+                    or not isinstance(finish[0].get("monotonic_time"), (int, float))
+                    or finish[0]["monotonic_time"] < window["end"] or begin[0]["sequence"] >= finish[0]["sequence"]):
+                raise EvidenceError("memory interval does not match app receipts")
+        selected = [row["bytes"] for row in samples if window["start"] <= row["time"] <= window["end"]]
+        if not selected:
+            raise EvidenceError("memory interval empty")
+        values.append(max(selected))
+        previous_end = window["end"]
+    if not samples or samples[0]["time"] > windows[0]["start"] or samples[-1]["time"] < windows[-1]["end"]:
+        raise EvidenceError("memory trace coverage incomplete")
+    spawns = [row for row in records if row.get("kind") == "fixture-spawned"]
+    if len(spawns) != 1 or spawns[0]["monotonic_time"] < windows[0]["end"]:
+        raise EvidenceError("baseline was not complete before attachment")
+    sizes = (start.get("cell_bytes"), start.get("row_bytes"))
+    if any(type(value) is not int or value <= 0 for value in sizes):
+        raise EvidenceError("runtime size receipt missing")
+    return ({"metric": metric, "tool": tool, "arm64_cell_bytes": sizes[0], "arm64_row_bytes": sizes[1],
+             "baseline_bytes": values[0], "peak_bytes": max(row["bytes"] for row in samples)}, values[1], values[2:])
+
+
+def observed_wire_ok(event, target_ids):
+    """Check framed-byte reconciliation and the pane/channel receipt join."""
+    wire, panes = event.get("wire"), event.get("panes")
+    if not isinstance(wire, dict) or wire.get("incomplete") is not False or not isinstance(panes, list):
+        return False
+    attempts = wire.get("attempts")
+    if not isinstance(attempts, list) or not all(isinstance(row, dict) for row in attempts):
+        return False
+    totals = [wire.get(key) for key in ("inbound_wire", "outbound_wire", "other_wire")]
+    if any(type(value) is not int or value < 0 for value in totals):
+        return False
+    requests = [row.get("request_id") for row in attempts]
+    if (any(type(value) is not int or value <= 0 for value in requests)
+            or len(set(requests)) != len(requests)):
+        return False
+    for row in attempts:
+        if any(type(row.get(key)) is not int or row[key] < 0
+               for key in ("history", "columns", "rows", "inbound_payload", "inbound_wire", "outbound_wire")):
+            return False
+        if (row["inbound_payload"] > row["inbound_wire"] or type(row.get("closed")) is not bool
+                or type(row.get("refused")) is not bool
+                or (not row["refused"] and (type(row.get("channel")) is not int or row["channel"] <= 0))):
+            return False
+        if row.get("terminal_id") in target_ids and (row["history"] != 10_000 or row["columns"] != 200 or row["refused"]):
+            return False
+    if sum(row["inbound_wire"] + row["outbound_wire"] for row in attempts) + totals[2] != totals[0] + totals[1]:
+        return False
+    if len(panes) != len(target_ids) or not all(isinstance(row, dict) for row in panes):
+        return False
+    if sorted(row.get("terminal_id") for row in panes if isinstance(row.get("terminal_id"), str)) != target_ids:
+        return False
+    for pane in panes:
+        if (type(pane.get("request_id")) is not int or pane["request_id"] <= 0
+                or type(pane.get("payload_bytes")) is not int or pane["payload_bytes"] < 0):
+            return False
+        matches = [row for row in attempts if row["request_id"] == pane.get("request_id")]
+        if (len(matches) != 1 or matches[0].get("terminal_id") != pane.get("terminal_id")
+                or matches[0]["closed"] or matches[0]["inbound_payload"] != pane.get("payload_bytes")):
+            return False
+    return True
+
+
+def wire_continuous(events):
+    previous = {}
+    previous_totals = None
+    for event in events:
+        wire = event.get("wire")
+        if not isinstance(wire, dict) or not isinstance(wire.get("attempts"), list):
+            return False
+        totals = tuple(wire.get(key) for key in ("inbound_wire", "outbound_wire", "other_wire"))
+        if any(type(value) is not int or value < 0 for value in totals):
+            return False
+        if previous_totals is not None and any(now < before for now, before in zip(totals, previous_totals, strict=True)):
+            return False
+        previous_totals = totals
+        current = {row["request_id"]: row for row in wire["attempts"] if isinstance(row, dict) and type(row.get("request_id")) is int}
+        if len(current) != len(wire["attempts"]) or not set(previous).issubset(current):
+            return False
+        for request, before in previous.items():
+            after = current[request]
+            if (before.get("terminal_id") != after.get("terminal_id") or before.get("channel") != after.get("channel")
+                    or any(type(after.get(key)) is not int or after[key] < before[key]
+                           for key in ("inbound_payload", "inbound_wire", "outbound_wire"))):
+                return False
+        previous = current
+    return True
+
+
+def synthetic_candidate(transcript):
+    """Build a schema-2 test candidate from synthetic producer receipts.
+
+    This exercises the real validator without treating fake device data as a
+    physical measurement. Real assembly remains blocked on calibrated adapters.
+    """
+    if not isinstance(transcript, dict) or transcript.get("source") != "synthetic":
+        raise EvidenceError("physical evidence adapters are not calibrated")
+    records = transcript.get("records")
+    fixtures = transcript.get("fixtures")
+    if not isinstance(records, list) or not isinstance(fixtures, list):
+        raise EvidenceError("missing producer receipts")
+    if not records or any(not isinstance(row, dict) for row in records):
+        raise EvidenceError("invalid app receipt list")
+    start = records[0]
+    run_id, pid, launch = start.get("run_id"), start.get("pid"), start.get("launch_id")
+    if (start.get("kind") != "run-start" or start.get("history_attached") is not False
+            or not isinstance(run_id, str) or not run_id or type(pid) is not int or pid <= 0
+            or not isinstance(launch, str) or not launch):
+        raise EvidenceError("invalid disconnected run-start")
+    import math
+    previous_time = None
+    for sequence, row in enumerate(records, 1):
+        timestamp = row.get("monotonic_time")
+        if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp)
+                or (previous_time is not None and timestamp < previous_time)):
+            raise EvidenceError("invalid app receipt clock")
+        previous_time = timestamp
+        if (type(row.get("sequence")) is not int or row.get("sequence") != sequence or row.get("run_id") != run_id
+                or row.get("pid") != pid or row.get("launch_id") != launch
+                or row.get("kind") in ("observation-dropped", "observation-limit")):
+            raise EvidenceError("incomplete or mixed app receipt sequence")
+    spawned = [row for row in records if row.get("kind") == "fixture-spawned"]
+    if len(spawned) != 1:
+        raise EvidenceError("fixture spawn receipt missing or duplicated")
+    spawned = spawned[0]
+    ids, tabs = spawned.get("terminal_ids"), spawned.get("tab_ids")
+    if (not isinstance(ids, list) or len(ids) != 5
+            or not all(isinstance(value, str) and value for value in ids) or len(set(ids)) != 5
+            or not isinstance(tabs, list) or len(tabs) != 2 or tabs[0] == tabs[1]):
+        raise EvidenceError("fixture identities are invalid")
+    target_ids = sorted(ids[:4])
+    by_id = {}
+    for row in fixtures:
+        if not isinstance(row, dict) or row.get("terminal") not in target_ids or row.get("terminal") in by_id:
+            raise EvidenceError("fixture completion identity mismatch")
+        if (row.get("run_id") != run_id or row.get("phase") != "idle" or row.get("error") is not None
+                or row.get("emitted") != 60_000 or row.get("first") != 0 or row.get("last") != 59_999
+                or row.get("columns") != 200 or type(row.get("live_rows")) is not int or not 0 < row["live_rows"] <= 10_000):
+            raise EvidenceError("fixture completion is incomplete")
+        by_id[row["terminal"]] = row
+    if set(by_id) != set(target_ids):
+        raise EvidenceError("fixture completion is missing")
+    device, memory, crash = transcript.get("device"), transcript.get("memory"), transcript.get("crash")
+    try:
+        memory_fields, fill_memory, return_memory = synthetic_memory(memory, start, records)
+    except EvidenceError:
+        memory_fields, fill_memory, return_memory = None, None, None
+    identity = start.get("identity")
+    signed = transcript.get("signed")
+    if (not isinstance(device, dict) or not isinstance(identity, dict) or not isinstance(signed, dict)
+            or any(identity.get(field) != signed.get(field) or not isinstance(identity.get(field), str) or not identity[field]
+                   for field in ("bundle_id", "app_sha", "fork_revision"))
+            or identity.get("target") != "aarch64-apple-ios" or start.get("architecture") != "aarch64"
+            or start.get("pointer_bits") != 64):
+        raise EvidenceError("identity evidence missing or inconsistent")
+    host = transcript.get("host")
+    if (not isinstance(host, dict) or host.get("history_mb") != 50.0
+            or not isinstance(host.get("name"), str) or not host["name"]
+            or not isinstance(host.get("config_path"), str) or not host["config_path"].startswith("/")
+            or not isinstance(host.get("config_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", host["config_sha256"])
+            or host.get("effective") is not True
+            or spawned.get("host") != host["name"] or start.get("host") != host["name"]):
+        raise EvidenceError("allocated host or history budget mismatch")
+    cores = transcript.get("core_samples")
+    phases = ("preflight", "before-attach", "after-fill", "after-returns")
+    if not isinstance(cores, list) or len(cores) != len(phases):
+        raise EvidenceError("core boot observations missing")
+    previous = None
+    for phase, core in zip(phases, cores, strict=True):
+        if (not isinstance(core, dict) or core.get("phase") != phase
+                or core.get("core_id") != spawned.get("core_id")
+                or type(core.get("pid")) is not int or core["pid"] <= 0
+                or not isinstance(core.get("holder_instance"), str) or not core["holder_instance"]
+                or type(core.get("uptime_ms")) is not int or core["uptime_ms"] < 0
+                or type(core.get("started_ms")) is not int or core["started_ms"] < 0
+                or (phase != "preflight" and core.get("hello_verified") is not True)):
+            raise EvidenceError("core boot observation invalid")
+        if previous and (any(core[key] != previous[key] for key in ("core_id", "pid", "holder_instance"))
+                         or core["uptime_ms"] < previous["uptime_ms"]
+                         or abs(core["started_ms"] - previous["started_ms"]) > 1000):
+            raise EvidenceError("core boot changed")
+        previous = core
+    candidate = {
+        "schema": 2,
+        "device": {key: device[key] for key in ("kind", "name", "model", "os") if key in device},
+        "app": {"bundle_id": identity.get("bundle_id"), "git_sha": identity.get("app_sha")},
+        "fork": {"revision": identity.get("fork_revision")},
+        "host": host,
+        "scenario": {"panes": 4, "columns": 200, "filled_rows": 50_000},
+    }
+    intervals = [row for row in records if row.get("kind") == "interval-complete"]
+    censuses = [row for row in records if row.get("kind") == "pane-census"]
+    transitions = [row for row in records if row.get("kind") == "tab-transition"]
+    initial = [row for row in records if row.get("kind") == "initial-replay"]
+    ready = [row for row in records if row.get("kind") == "attachment-ready"]
+    fill = [row for row in censuses if row.get("return_index") == 0]
+    interval_ids = [row.get("return_index") for row in intervals]
+    intervals_by_index = ({row["return_index"]: row for row in intervals}
+                          if all(type(index) is int for index in interval_ids)
+                          and len(set(interval_ids)) == len(interval_ids) else {})
+    fill_rows = []
+    for row in fill:
+        terminal = row.get("terminal_id")
+        fixture = by_id.get(terminal)
+        if fixture is None:
+            continue
+        rows = row.get("history_rows")
+        live = fixture["live_rows"]
+        if type(rows) is not int or rows < 0 or rows + live > fixture["emitted"]:
+            continue
+        fill_rows.append({"terminal": terminal, "columns": row.get("columns"), "history_rows": rows,
+                          "oldest_expected": f"{terminal}:{fixture['emitted'] - 50_000 - live:07d}",
+                          "oldest_seen": row.get("oldest_seen"),
+                          "newest_expected": f"{terminal}:{fixture['last']:07d}",
+                          "newest_seen": row.get("newest_seen"), "contiguous": row.get("contiguous"),
+                          "duplicates": row.get("duplicates")})
+    if 0 in intervals_by_index:
+        first_transition = min((row["sequence"] for row in transitions), default=10**18)
+        fill_interval = intervals_by_index[0]
+        stable = (len(initial) == 1 and len(ready) == 4 and observed_wire_ok(initial[0], target_ids)
+                  and observed_wire_ok(fill_interval, target_ids)
+                  and initial[0].get("connection_id") == spawned.get("connection_id")
+                  and fill_interval.get("connection_id") == spawned.get("connection_id")
+                  and initial[0]["sequence"] < fill_interval["sequence"]
+                  and sorted(row.get("terminal_id") for row in ready if isinstance(row.get("terminal_id"), str)) == target_ids
+                  and all(row.get("connection_id") == spawned.get("connection_id") and row.get("epoch") == initial[0].get("epoch")
+                          and row.get("blank") is True and row.get("history_rows") == 0 and row.get("offset") == 0
+                          and row.get("columns") == 200 and row.get("live_rows") == by_id[row["terminal_id"]]["live_rows"]
+                          and row["sequence"] < fill_interval["sequence"] for row in ready))
+        if stable:
+            before = {item["terminal_id"]: item for item in initial[0]["panes"]}
+            after = {item["terminal_id"]: item for item in fill_interval["panes"]}
+            stable = (wire_continuous([initial[0], fill_interval])
+                      and all(before[id]["request_id"] == after[id]["request_id"]
+                              and after[id]["payload_bytes"] > before[id]["payload_bytes"] for id in target_ids))
+        candidate["fill"] = {"connection_kept": bool(stable and all(row.get("connection_id") == spawned.get("connection_id")
+                                                     and initial[0]["sequence"] < row["sequence"] < fill_interval["sequence"]
+                                                     and row["sequence"] < first_transition for row in fill)),
+                             "panes": fill_rows}
+        if fill_memory is not None:
+            candidate["fill"]["memory_bytes"] = fill_memory
+    if memory_fields is not None:
+        candidate["memory"] = memory_fields
+    returns = []
+    final_rows = []
+    for index in range(1, 21):
+        interval = intervals_by_index.get(index)
+        group = [row for row in censuses if row.get("return_index") == index]
+        if interval is None:
+            break
+        group_ids = [row.get("terminal_id") for row in group]
+        sizes = [row.get("history_rows") for row in group]
+        pair = transitions[2 * index - 2:2 * index]
+        ordered = (len(pair) == 2 and pair[0].get("from") == tabs[0] and pair[0].get("to") == tabs[1]
+                   and pair[1].get("from") == tabs[1] and pair[1].get("to") == tabs[0]
+                   and pair[0]["sequence"] < pair[1]["sequence"] < interval["sequence"]
+                   and all(pair[1]["sequence"] < row["sequence"] < interval["sequence"] for row in group)
+                   and all(row.get("connection_id") == spawned.get("connection_id") for row in pair + group + [interval]))
+        previous = intervals_by_index.get(index - 1)
+        ordered = ordered and previous is not None and previous["sequence"] < pair[0]["sequence"]
+        valid = (ordered and observed_wire_ok(interval, target_ids)
+                 and len(group) == 4 and all(isinstance(value, str) for value in group_ids)
+                 and sorted(group_ids) == target_ids and all(type(value) is int for value in sizes)
+                 and len(set(sizes)) == 1)
+        expected_oldest, seen_oldest, expected_newest, seen_newest = [], [], [], []
+        duplicates = 0
+        for row in sorted(group, key=lambda item: str(item.get("terminal_id"))):
+            terminal = row.get("terminal_id")
+            fixture = by_id.get(terminal)
+            history = row.get("history_rows")
+            if fixture is None or type(history) is not int or history < 0 or history + fixture["live_rows"] > 60_000:
+                valid = False
+                continue
+            old = f"{terminal}:{60_000 - 10_000 - fixture['live_rows']:07d}"
+            new = f"{terminal}:0059999"
+            expected_oldest.append(old); seen_oldest.append(row.get("oldest_seen"))
+            expected_newest.append(new); seen_newest.append(row.get("newest_seen"))
+            dup = row.get("duplicates")
+            valid = (valid and row.get("columns") == fixture["columns"] and row.get("live_rows") == fixture["live_rows"]
+                     and row.get("oldest_seen") == old and row.get("newest_seen") == new
+                     and row.get("contiguous") is True and dup == 0)
+            if type(dup) is int:
+                duplicates += dup
+            else:
+                valid = False
+        panes = interval.get("panes")
+        if not isinstance(panes, list) or len(panes) != 4 or sorted(item.get("terminal_id") for item in panes if isinstance(item, dict)) != target_ids:
+            valid = False
+            panes = []
+        payloads = [item.get("payload_bytes") for item in panes]
+        if len(payloads) != 4 or any(type(value) is not int or value <= 0 for value in payloads):
+            valid = False
+        sample = {"index": index, "markers_ok": bool(valid)}
+        if sizes and all(type(value) is int for value in sizes) and len(set(sizes)) == 1:
+            sample["history_rows"] = sizes[0]
+        if len(payloads) == 4 and all(type(value) is int for value in payloads):
+            sample["transfer_bytes"] = sum(payloads)
+        if return_memory is not None and len(return_memory) >= index:
+            sample["memory_bytes"] = return_memory[index - 1]
+        returns.append(sample)
+        final_rows = [expected_oldest, seen_oldest, expected_newest, seen_newest, valid, duplicates]
+    candidate["returns"] = returns
+    if len(returns) == 20 and final_rows:
+        old, old_seen, new, new_seen, valid, duplicates = final_rows
+        candidate["markers"] = {"oldest_expected": json_text(old), "oldest_seen": json_text(old_seen),
+                                "newest_expected": json_text(new), "newest_seen": json_text(new_seen),
+                                "contiguous": bool(valid), "duplicates": duplicates}
+    if len(initial) == 1 and isinstance(initial[0].get("panes"), list):
+        initial_panes = initial[0]["panes"]
+        initial_payloads = [row.get("payload_bytes") for row in initial_panes if isinstance(row, dict)]
+        measured = initial_panes + [item for interval in intervals if interval.get("return_index") in range(1, len(returns) + 1)
+                                    for item in interval.get("panes", []) if isinstance(item, dict)]
+        requests = [row.get("request_id") for row in measured if isinstance(row, dict)]
+        initial_ids = [row.get("terminal_id") for row in initial_panes if isinstance(row, dict)]
+        if (observed_wire_ok(initial[0], target_ids)
+                and 0 in intervals_by_index and observed_wire_ok(intervals_by_index[0], target_ids)
+                and wire_continuous([initial[0], intervals_by_index[0]] + [intervals_by_index[index] for index in range(1, len(returns) + 1)])
+                and all(observed_wire_ok(interval, target_ids) for interval in intervals if interval.get("return_index") in range(1, len(returns) + 1))
+                and len(initial_ids) == 4 and all(isinstance(value, str) for value in initial_ids)
+                and sorted(initial_ids) == target_ids and initial[0].get("connection_id") == spawned.get("connection_id")
+                and len(initial_payloads) == 4 and all(type(value) is int and value >= 0 for value in initial_payloads)
+                and len(requests) == 4 + 4 * len(returns)
+                and all(type(request) is int and request > 0 for request in requests)
+                and len(set(requests)) == len(requests)
+                and all(type(row.get("transfer_bytes")) is int for row in returns)):
+            candidate["transfer"] = {"attaches": len(requests),
+                                     "total_bytes": sum(initial_payloads) + sum(row["transfer_bytes"] for row in returns)}
+    endings = [row for row in records if row.get("kind") == "run-end"]
+    ended = (len(endings) == 1 and endings[0].get("completed_returns") == 20 and len(transitions) == 40
+             and len(returns) == 20 and endings[0]["sequence"] > intervals_by_index[20]["sequence"])
+    if isinstance(crash, dict) and crash.get("complete") is True and ended:
+        candidate["crash"] = {key: crash[key] for key in ("terminated", "jetsam", "crash_reports") if key in crash}
+    return candidate
+
+
+def json_text(value):
+    import json
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def produce_candidate(run_dir, transcript, app_sha, fork_sha, runner=None):
+    """Persist one test candidate and invoke the unchanged CLI; never publish a physical pass."""
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    import tempfile
+    run_dir = Path(run_dir).resolve(strict=True)
+    status_path = run_dir / "validator-status.json"
+    source = transcript.get("source") if isinstance(transcript, dict) else None
+    candidate_path = run_dir / ("bundle.synthetic.json" if source == "synthetic" else "bundle.partial.json")
+    if status_path.exists() or candidate_path.exists():
+        raise EvidenceError("refuse to reuse candidate outputs")
+    failure = None
+    try:
+        candidate = synthetic_candidate(transcript)
+    except (EvidenceError, KeyError, TypeError, ValueError) as error:
+        candidate = {"schema": 2}
+        failure = str(error)
+    fd, temporary = tempfile.mkstemp(prefix=".candidate-", dir=run_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(candidate, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, candidate_path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    check = Path(__file__).with_name("history-check.py")
+    argv = [sys.executable, "-I", "-B", str(check), str(candidate_path), "--app-sha", app_sha, "--fork-sha", fork_sha]
+    execute = runner or subprocess.run
+    try:
+        result = execute(argv, capture_output=True, text=True, timeout=30, check=False)
+        status = {"source": source, "candidate": str(candidate_path), "validator_exit": result.returncode,
+                  "stdout": result.stdout, "stderr": result.stderr, "failure": failure,
+                  "physical_accepted": False}
+    except (OSError, subprocess.SubprocessError) as error:
+        status = {"source": source, "candidate": str(candidate_path), "validator_exit": None,
+                  "stdout": "", "stderr": str(error), "failure": failure or "validator unavailable",
+                  "physical_accepted": False}
+    fd, temporary = tempfile.mkstemp(prefix=".validator-", dir=run_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(status, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, status_path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return status

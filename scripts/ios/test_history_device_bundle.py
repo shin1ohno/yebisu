@@ -114,3 +114,248 @@ class FillGateTests(unittest.TestCase):
                     bundle.send_fill_controls(root, *args, capture, runner, replay())
                 self.assertEqual(calls, [])
                 self.assertFalse(json.loads((Path(root) / "fill-status.json").read_text())["complete"])
+
+
+def synthetic_transcript():
+    """Fabricated receipt shapes, not a physical device result."""
+    run_id, pid, launch = "synthetic-run", 42, "synthetic-launch"
+    ids = ["t1", "t2", "t3", "t4"]
+    records = []
+    clock = 0.0
+    def emit(kind, at=None, **values):
+        nonlocal clock
+        clock = clock + 0.001 if at is None else float(at)
+        records.append({"kind": kind, "run_id": run_id, "pid": pid, "launch_id": launch,
+                        "sequence": len(records) + 1, "monotonic_time": clock, **values})
+    identity = {"bundle_id": "com.shin1ohno.yebisu", "app_sha": "a" * 40,
+                "fork_revision": "b" * 40, "target": "aarch64-apple-ios"}
+    emit("run-start", history_attached=False, cell_bytes=24, row_bytes=32, host="synthetic-host",
+         architecture="aarch64", pointer_bits=64, identity=identity)
+    emit("fixture-spawned", at=3.01, host="synthetic-host", core_id="synthetic-core", connection_id=1,
+         terminal_ids=ids + ["t5"], tab_ids=["target", "parking"])
+    attempts = []
+    def wire(panes, close_previous=False):
+        if close_previous:
+            for item in attempts: item["closed"] = True
+        for pane in panes:
+            attempts.append({"terminal_id": pane["terminal_id"], "request_id": pane["request_id"],
+                             "channel": pane["request_id"], "history": 10_000, "columns": 200, "rows": 40,
+                             "inbound_payload": pane["payload_bytes"], "inbound_wire": pane["payload_bytes"] + 9,
+                             "outbound_wire": 0, "closed": False, "refused": False})
+        return {"inbound_wire": sum(row["inbound_wire"] for row in attempts), "outbound_wire": 0,
+                "other_wire": 0, "incomplete": False, "attempts": copy.deepcopy(attempts)}
+    initial_panes = [{"terminal_id": terminal, "request_id": i + 1, "payload_bytes": 10}
+                     for i, terminal in enumerate(ids)]
+    emit("initial-replay", connection_id=1, epoch=0, panes=initial_panes, wire=wire(initial_panes))
+    for terminal in ids:
+        emit("attachment-ready", connection_id=1, epoch=0, terminal_id=terminal, blank=True,
+             history_rows=0, offset=0, columns=200, live_rows=40)
+    for terminal in ids:
+        emit("pane-census", connection_id=1, return_index=0, terminal_id=terminal,
+             history_rows=50_000, columns=200, live_rows=40, oldest_seen=f"{terminal}:0009960",
+             newest_seen=f"{terminal}:0059999", contiguous=True, duplicates=0)
+    emit("interval-start", at=4, connection_id=1, return_index=0)
+    for item in attempts:
+        item["inbound_payload"] = 1_000
+        item["inbound_wire"] = 1_018
+    fill_panes = [{"terminal_id": item["terminal_id"], "request_id": item["request_id"],
+                   "payload_bytes": item["inbound_payload"]} for item in attempts]
+    fill_wire = {"inbound_wire": sum(row["inbound_wire"] for row in attempts), "outbound_wire": 0,
+                 "other_wire": 0, "incomplete": False, "attempts": copy.deepcopy(attempts)}
+    emit("interval-complete", at=7, connection_id=1, return_index=0, panes=fill_panes, wire=fill_wire)
+    for number in range(1, 21):
+        emit("tab-transition", connection_id=1, **{"from": "target", "to": "parking"})
+        emit("tab-transition", connection_id=1, **{"from": "parking", "to": "target"})
+        for terminal in ids:
+            emit("pane-census", connection_id=1, return_index=number, terminal_id=terminal,
+                 history_rows=10_000, columns=200, live_rows=40, oldest_seen=f"{terminal}:0049960",
+                 newest_seen=f"{terminal}:0059999", contiguous=True, duplicates=0)
+        emit("interval-start", at=(number + 1) * 4, connection_id=1, return_index=number)
+        panes = [{"terminal_id": terminal, "request_id": 4 + (number - 1) * 4 + i + 1,
+                  "payload_bytes": 100} for i, terminal in enumerate(ids)]
+        emit("interval-complete", at=(number + 1) * 4 + 3, connection_id=1, return_index=number,
+             panes=panes, wire=wire(panes, close_previous=True))
+    emit("run-end", connection_id=1, completed_returns=20)
+    fixtures = [{"run_id": run_id, "terminal": terminal, "phase": "idle", "error": None,
+                 "emitted": 60_000, "first": 0, "last": 59_999, "columns": 200, "live_rows": 40}
+                for terminal in ids]
+    windows = [{"index": index, "start": index * 4, "end": index * 4 + 3} for index in range(22)]
+    samples = [{"pid": pid, "metric": "synthetic", "unit": "bytes", "time": time,
+                "bytes": 300_000_000 if index == 0 else 400_000_000}
+               for index, window in enumerate(windows) for time in (window["start"], window["end"])]
+    return {"source": "synthetic", "records": records, "fixtures": fixtures, "signed": dict(identity),
+            "device": {"kind": "physical", "name": "synthetic", "model": "synthetic", "os": "synthetic"},
+            "host": {"name": "synthetic-host", "history_mb": 50.0, "config_path": "/synthetic/config",
+                     "config_sha256": "c" * 64, "effective": True},
+            "core_samples": [{"phase": phase, "core_id": "synthetic-core", "pid": 7,
+                              "holder_instance": "synthetic-holder", "uptime_ms": 1000 + i * 1000,
+                              "started_ms": 5000, "hello_verified": i > 0}
+                             for i, phase in enumerate(("preflight", "before-attach", "after-fill", "after-returns"))],
+            "memory": {"metric": "synthetic", "tool": "synthetic", "maximum_gap": 3,
+                       "windows": windows, "samples": samples},
+            "crash": {"complete": True, "terminated": False, "jetsam": False, "crash_reports": 0}}
+
+
+def validator(candidate, directory):
+    path = Path(directory) / "bundle.synthetic.json"
+    path.write_text(json.dumps(candidate))
+    check = Path(__file__).with_name("history-check.py")
+    import sys
+    return subprocess.run([sys.executable, "-I", "-B", str(check), str(path), "--app-sha", "a" * 40,
+                           "--fork-sha", "b" * 40], capture_output=True, text=True, timeout=30)
+
+
+class SyntheticProducerTests(unittest.TestCase):
+    def test_producer_runs_real_cli_and_never_marks_synthetic_as_physical(self):
+        with tempfile.TemporaryDirectory() as root:
+            status = bundle.produce_candidate(root, synthetic_transcript(), "a" * 40, "b" * 40)
+            self.assertEqual(status["validator_exit"], 0, status["stderr"])
+            self.assertFalse(status["physical_accepted"])
+            self.assertTrue((Path(root) / "bundle.synthetic.json").is_file())
+            self.assertFalse((Path(root) / "bundle.json").exists())
+            self.assertEqual(json.loads((Path(root) / "validator-status.json").read_text()), status)
+            with self.assertRaisesRegex(bundle.EvidenceError, "reuse"):
+                bundle.produce_candidate(root, synthetic_transcript(), "a" * 40, "b" * 40)
+        raw = synthetic_transcript()
+        raw["source"] = "physical"
+        with tempfile.TemporaryDirectory() as root:
+            status = bundle.produce_candidate(root, raw, "a" * 40, "b" * 40)
+            self.assertEqual(status["validator_exit"], 1)
+            self.assertIn("not calibrated", status["failure"])
+            self.assertFalse(status["physical_accepted"])
+            self.assertTrue((Path(root) / "bundle.partial.json").is_file())
+
+    def test_complete_transcript_produces_validator_accepted_synthetic_candidate(self):
+        candidate = bundle.synthetic_candidate(synthetic_transcript())
+        with tempfile.TemporaryDirectory() as root:
+            result = validator(candidate, root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(candidate["transfer"]["attaches"], 84)
+        self.assertEqual(len(candidate["returns"]), 20)
+        self.assertEqual(candidate["fill"]["panes"][0]["oldest_expected"], "t1:0009960")
+
+    def test_raw_failures_produce_candidates_the_real_cli_rejects(self):
+        for mutation, reason in [("missing-pane", "fill.panes"), ("wrong-marker", "oldest_seen"),
+                                 ("nineteen", "fewer than 20"), ("missing-crash", "missing crash"),
+                                 ("over-cap", "grew by"), ("zero-data", "transfer_bytes"),
+                                 ("missing-memory", "fill.memory_bytes"), ("mixed-unit", "fill.memory_bytes"),
+                                 ("wrong-size", "not measured full"), ("wrong-columns", "columns"), ("duplicate-pane", "same terminal twice"),
+                                 ("fill-detach", "connection_kept"), ("return-spread", "spread"),
+                                 ("missing-fill", "missing fill"), ("hidden-gap", "contiguous"),
+                                 ("replay-short", "history_rows"), ("unlike-returns", "like for like"),
+                                 ("duplicate-click", "markers_ok"), ("missing-bytes", "transfer_bytes"),
+                                 ("terminated", "terminated"), ("jetsam", "jetsam"), ("crash", "crash report"),
+                                 ("hidden-duplicate", "marker was replayed twice"), ("mixed-metric", "fill.memory_bytes"),
+                                 ("wrong-pid", "fill.memory_bytes"), ("missing-size", "fill.memory_bytes"),
+                                 ("slow-growth", "kept growing"), ("early-high-growth", "kept growing"),
+                                 ("wrong-app", "app.git_sha"), ("wrong-fork", "fork.revision"),
+                                 ("simulator", "device.kind"), ("core-restart", "missing device"),
+                                 ("decoder-incomplete", "markers_ok"), ("fallback", "markers_ok")]:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as root:
+                raw = synthetic_transcript()
+                if mutation == "missing-pane":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0)
+                    raw["records"].remove(row)
+                elif mutation == "wrong-marker":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0)
+                    row["oldest_seen"] = "bad"
+                elif mutation == "nineteen":
+                    first = next(i for i, row in enumerate(raw["records"]) if row.get("return_index") == 20)
+                    raw["records"] = raw["records"][:first]
+                    raw["memory"]["windows"] = raw["memory"]["windows"][:-1]
+                    raw["memory"]["samples"] = raw["memory"]["samples"][:-2]
+                elif mutation == "missing-crash": raw["crash"]["complete"] = False
+                elif mutation == "over-cap": raw["memory"]["samples"][-1]["bytes"] = 300_000_000 + 1_073_741_825
+                elif mutation == "zero-data":
+                    row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
+                    for pane in row["panes"]: pane["payload_bytes"] = 0
+                elif mutation == "missing-memory":
+                    raw["memory"]["samples"] = [row for row in raw["memory"]["samples"] if row["time"] not in (4, 7)]
+                elif mutation == "mixed-unit": raw["memory"]["samples"][2]["unit"] = "KiB"
+                elif mutation == "wrong-columns":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0)
+                    row["columns"] = 199
+                elif mutation == "wrong-size":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0)
+                    row["history_rows"] = 49_999
+                elif mutation == "duplicate-pane":
+                    rows = [row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0]
+                    rows[1]["terminal_id"] = rows[0]["terminal_id"]
+                    rows[1]["oldest_seen"] = rows[0]["oldest_seen"]
+                    rows[1]["newest_seen"] = rows[0]["newest_seen"]
+                elif mutation == "fill-detach":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0)
+                    row["connection_id"] = 2
+                elif mutation == "return-spread":
+                    raw["memory"]["samples"][20]["bytes"] = 400_000_000 + 16_777_217
+                elif mutation == "missing-fill":
+                    row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 0)
+                    raw["records"].remove(row)
+                elif mutation == "hidden-gap":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0 and row["terminal_id"] == "t4")
+                    row["contiguous"] = False
+                elif mutation in ("replay-short", "unlike-returns"):
+                    rows = [row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 1]
+                    for row in rows:
+                        row["history_rows"] = 9_999 if mutation == "replay-short" else 10_001
+                elif mutation == "duplicate-click":
+                    index = next(i for i, row in enumerate(raw["records"]) if row["kind"] == "tab-transition")
+                    duplicate = dict(raw["records"][index])
+                    duplicate["monotonic_time"] -= .0005
+                    raw["records"].insert(index, duplicate)
+                elif mutation == "missing-bytes":
+                    row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
+                    row["panes"].pop()
+                elif mutation == "terminated": raw["crash"]["terminated"] = True
+                elif mutation == "jetsam": raw["crash"]["jetsam"] = True
+                elif mutation == "crash": raw["crash"]["crash_reports"] = 1
+                elif mutation == "hidden-duplicate":
+                    row = next(row for row in raw["records"] if row["kind"] == "pane-census" and row["return_index"] == 0 and row["terminal_id"] == "t4")
+                    row["duplicates"] = 1
+                elif mutation == "mixed-metric": raw["memory"]["samples"][2]["metric"] = "other"
+                elif mutation == "wrong-pid": raw["memory"]["samples"][2]["pid"] = 999
+                elif mutation == "missing-size": del raw["records"][0]["cell_bytes"]
+                elif mutation in ("slow-growth", "early-high-growth"):
+                    for row in raw["memory"]["samples"]:
+                        index = int(row["time"] // 4)
+                        if index >= 2:
+                            row["bytes"] = (500_000_000 if mutation == "early-high-growth" else 400_000_000) + (index - 2) * 3 * 1024 * 1024
+                elif mutation == "wrong-app":
+                    raw["records"][0]["identity"]["app_sha"] = "c" * 40
+                    raw["signed"]["app_sha"] = "c" * 40
+                elif mutation == "wrong-fork":
+                    raw["records"][0]["identity"]["fork_revision"] = "c" * 40
+                    raw["signed"]["fork_revision"] = "c" * 40
+                elif mutation == "simulator": raw["device"]["kind"] = "simulator"
+                elif mutation == "core-restart": raw["core_samples"][-1]["pid"] += 1
+                elif mutation == "decoder-incomplete":
+                    row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
+                    row["wire"]["incomplete"] = True
+                elif mutation == "fallback":
+                    row = next(row for row in raw["records"] if row["kind"] == "interval-complete" and row["return_index"] == 1)
+                    row["wire"]["attempts"][-1]["history"] = 0
+                for index, row in enumerate(raw["records"], 1): row["sequence"] = index
+                status = bundle.produce_candidate(root, raw, "a" * 40, "b" * 40)
+                self.assertEqual(status["validator_exit"], 1, status["stdout"])
+                self.assertIn(reason, status["stderr"])
+                self.assertFalse(status["physical_accepted"])
+                self.assertTrue(Path(status["candidate"]).is_file())
+
+    def test_exact_one_gib_growth_is_accepted_from_raw_samples(self):
+        raw = synthetic_transcript()
+        for row in raw["memory"]["samples"]:
+            if row["time"] >= 8:
+                row["bytes"] = 300_000_000 + 1_073_741_824
+        with tempfile.TemporaryDirectory() as root:
+            result = validator(bundle.synthetic_candidate(raw), root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_physical_and_truncated_sources_are_not_accepted(self):
+        raw = synthetic_transcript()
+        raw["source"] = "physical"
+        with self.assertRaisesRegex(bundle.EvidenceError, "not calibrated"):
+            bundle.synthetic_candidate(raw)
+        raw["source"] = "synthetic"
+        raw["records"][2]["sequence"] = 999
+        with self.assertRaisesRegex(bundle.EvidenceError, "sequence"):
+            bundle.synthetic_candidate(raw)
