@@ -4,6 +4,12 @@ use crate::{
     terminal_input::GeneratedInput,
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
+
+#[path = "handoff_view/touch_selection.rs"]
+pub(crate) mod touch_selection;
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[path = "handoff_view/touch_selection_qa.rs"]
+mod touch_selection_qa;
 impl Smoke {
     pub(crate) fn sync_handoff(&mut self) {
         let stamp = if !self.input_modal()
@@ -28,6 +34,7 @@ impl Smoke {
             None
         };
         self.handoff.sync(stamp);
+        let touch_dragging = self.handoff.touch_owner.is_some();
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;
         };
@@ -40,13 +47,16 @@ impl Smoke {
         });
         match frame {
             Some(frame) if frame == selection.frame.as_ref() => {}
-            // The program wrote elsewhere (a status line, a spinner): the
-            // selected text is still on screen, so the selection stays and
-            // follows the frame now drawn.
-            Some(frame) if selection.shown_in(frame) => {
+            // Keep an established (or pointer) selection when output elsewhere
+            // leaves its cells unchanged, while dropping an active touch-drag
+            // stream on any frame change.
+            Some(frame) if !touch_dragging && selection.shown_in(frame) => {
                 selection.frame = std::sync::Arc::new(frame.clone());
             }
-            _ => self.handoff.selection = None,
+            _ => {
+                self.handoff.selection = None;
+                self.handoff.touch_owner = None;
+            }
         }
     }
     pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {
@@ -65,6 +75,8 @@ impl Smoke {
                 self.handoff.clipboard_writes += 1;
             }
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+            touch_selection_qa::record_copy(cx);
             self.terminal.live.status = "Selection copied".into();
         }
         cx.notify();
@@ -246,6 +258,9 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.handoff.touch_owner.take().is_some() {
+            self.handoff.selection = None;
+        }
         self.sync_handoff();
         if !self.terminal.geometry.contains(event.position) {
             return;
@@ -296,15 +311,24 @@ impl Smoke {
         self.terminal.geometry.cell_at(surface, point, anchor)
     }
     pub(crate) fn selection_move(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
-        if event.pressed_button != Some(gpui::MouseButton::Left) {
+        if self.handoff.touch_owner.is_some()
+            || event.pressed_button != Some(gpui::MouseButton::Left)
+        {
             return;
         }
+        self.selection_move_at(event.position, cx);
+    }
+    pub(crate) fn selection_move_at(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_handoff();
         let cell = self
             .handoff
             .selection
             .as_ref()
-            .and_then(|selection| self.selection_cell(event.position, Some(selection.anchor)));
+            .and_then(|selection| self.selection_cell(position, Some(selection.anchor)));
         if let Some(selection) = &mut self.handoff.selection
             && selection.dragging
             && let Some(cell) = cell
@@ -314,6 +338,9 @@ impl Smoke {
         }
     }
     pub(crate) fn selection_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.handoff.touch_owner.is_some() {
+            return;
+        }
         let tap = std::mem::take(&mut self.handoff.tap_to_type);
         let Some(selection) = &mut self.handoff.selection else {
             return;
@@ -456,3 +483,27 @@ impl Smoke {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_fixture.rs"]
+pub(crate) mod touch_selection_fixture;
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_tests.rs"]
+mod touch_selection_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_gate_tests.rs"]
+mod touch_selection_gate_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_stream_tests.rs"]
+mod touch_selection_stream_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_matrix_tests.rs"]
+mod touch_selection_matrix_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/touch_selection_scroll_tests.rs"]
+mod touch_selection_scroll_tests;

@@ -17,6 +17,8 @@ mod marked;
 mod resolve;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
+#[path = "terminal_links_tests/touch_select.rs"]
+mod touch_select;
 
 const WIDTH: u16 = 40;
 const HEIGHT: u16 = 6;

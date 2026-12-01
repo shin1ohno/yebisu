@@ -1007,3 +1007,24 @@ Simulator results do not establish real IME or hardware-keyboard behavior.
 ## SH1-399 Spotlight command palette — owner device acceptance (pending)
 
 See the [SH1-399 / P12 owner device checklist](command-palette.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending). Both hosts and physical-device evidence remain required.
+
+## Finger drag selection — physical acceptance pending
+
+Record the iPad model, iPadOS version and commit. On both Herdr 1 and Herdr 2
+with disposable destinations, check ordinary finger scrolling, momentum catch,
+tap-to-type and stationary native long press. Choose overflow **Select text**,
+then drag forward, backward and across lines; compare Copy and Copy as One Line
+with the selected text, including CJK, emoji, both densities and split panes.
+Check outside release, Cancel, Copy on selection enabled and disabled, and an
+actual cancelled contact if available. Verify no stale range after a viewport,
+target or lifecycle change. Repeat pointer drag, outside release, wheel,
+secondary click and Command-click with a trackpad and keyboard, and on a Mac
+running the iPad app. Simulator results do not establish physical touch feel,
+Pencil, hardware keyboard, Stage Manager or actual OS cancellation.
+
+Already covered without a device: host tests drive raw touches through GPUI's
+recognizer for every case above except the hardware ones
+(`handoff_view/touch_selection_*tests.rs`, `terminal_links_tests/touch_select.rs`),
+and `scripts/ios/touch-selection-check.py` runs forward, reverse and hold
+touches, Copy with pasteboard readback, and a pan after Select off on an iPad
+Simulator, judging the wire peer's receipts. Neither replaces this section.

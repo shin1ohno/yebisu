@@ -1,7 +1,7 @@
 use crate::app::Smoke;
 use gpui::{
     Context, DispatchPhase, HitboxBehavior, LongPressEvent, Modifiers, MouseButton, MouseDownEvent,
-    TouchPhase, Window, canvas, prelude::*,
+    TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
 };
 
 /// A pointer press that asks for the edit menu: the secondary button, or the
@@ -46,6 +46,20 @@ impl Smoke {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
+                let touch_entity = entity.clone();
+                let touch_hitbox = hitbox.clone();
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                    let hovered = touch_hitbox.is_hovered_at(event.start_position, window);
+                    let _ = touch_entity.update(cx, |this, cx| {
+                        if phase == DispatchPhase::Bubble
+                            && event.phase == TouchPhase::Started
+                            && hovered
+                        {
+                            crate::qa_ax::count("touch_selection_probe");
+                        }
+                        this.touch_selection(event, phase, hovered, window, cx);
+                    });
+                });
                 window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
                         return;

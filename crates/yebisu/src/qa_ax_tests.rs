@@ -65,6 +65,7 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
             "settings_page",
             "compact",
             "drag_select",
+            "touch_selection",
             "connected",
             "surface",
             "pane",
@@ -120,6 +121,10 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
         Some(serde_json::json!(crate::settings_pages::Page::Fonts.id()))
     );
     assert_eq!(field("compact"), Some(serde_json::json!(false)));
+    assert_eq!(
+        field("touch_selection").and_then(|v| v.get("owned").cloned()),
+        Some(serde_json::json!(false))
+    );
     // S6: the P0 input text, the font size the terminal draws, the local
     // theme and the selected host (none yet).
     assert_eq!(field("p0_input"), Some(serde_json::json!("")));
