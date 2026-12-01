@@ -10,6 +10,10 @@ Selection is local, scoped to a displayed surface and destination. Starting
 selection cancels composition and queued input; dragging never sends terminal
 input. Copy emits only bounded UTF-8. Changing host, boot, pane, popup, connection
 or leaving the terminal invalidates selection and asynchronous paste work.
+Program output that leaves the selected cells as they were (a status line, a
+spinner, the cursor) keeps the selection on the new frame; output over those
+cells or a resize ends it, and the frame that draws the change no longer shows
+the edit bar.
 
 Pastes reserve FIFO order before acquisition. Normal paste prefers text;
 image-only paste ignores text. UIKit access stays on the main thread. Image
@@ -98,8 +102,8 @@ Pending paste is not cancelled by the key. P7 navigation and P9 destination
 checks remain in place; this repair adds no buffering, replay or text comparison.
 
 The handoff strip offers **Typing: Clear highlight** (default) and **Typing: Keep
-highlight**. The latter retains a copyable, passive highlight until the frame or
-destination changes; it does not block keys or weaken the IME fence. New selection
+highlight**. The latter retains a copyable, passive highlight until its cells or the
+destination change; it does not block keys or weaken the IME fence. New selection
 begins an active input block again. This preference is session-local.
 
 Status keeps the P13 texts (the line sits in the toolbar's wrapping row, and a

@@ -28,17 +28,25 @@ impl Smoke {
             None
         };
         self.handoff.sync(stamp);
-        if self.handoff.selection.as_ref().is_some_and(|selection| {
-            self.terminal.live.surface.as_ref().is_none_or(|surface| {
-                let frame = surface
-                    .popup
-                    .as_ref()
-                    .map(|p| &p.frame)
-                    .unwrap_or(&surface.frame);
-                frame != selection.frame.as_ref()
-            })
-        }) {
-            self.handoff.selection = None;
+        let Some(selection) = self.handoff.selection.as_mut() else {
+            return;
+        };
+        let frame = self.terminal.live.surface.as_ref().map(|surface| {
+            surface
+                .popup
+                .as_ref()
+                .map(|p| &p.frame)
+                .unwrap_or(&surface.frame)
+        });
+        match frame {
+            Some(frame) if frame == selection.frame.as_ref() => {}
+            // The program wrote elsewhere (a status line, a spinner): the
+            // selected text is still on screen, so the selection stays and
+            // follows the frame now drawn.
+            Some(frame) if selection.shown_in(frame) => {
+                selection.frame = std::sync::Arc::new(frame.clone());
+            }
+            _ => self.handoff.selection = None,
         }
     }
     pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {

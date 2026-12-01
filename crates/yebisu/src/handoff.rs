@@ -126,6 +126,24 @@ impl Selection {
         self.spans_in(0..self.frame.width)
     }
 
+    /// Whether `frame` still shows this selection: the same size, and the
+    /// same cells in every selected span. Output elsewhere (a status line, a
+    /// spinner, the cursor) does not move the text the selection covers.
+    pub fn shown_in(&self, frame: &FrameData) -> bool {
+        if frame.width != self.frame.width || frame.height != self.frame.height {
+            return false;
+        }
+        let width = usize::from(frame.width);
+        self.spans().into_iter().all(|(row, columns)| {
+            let start = usize::from(row) * width;
+            let cells = start + usize::from(columns.start)..start + usize::from(columns.end);
+            match (frame.cells.get(cells.clone()), self.frame.cells.get(cells)) {
+                (Some(now), Some(then)) => now == then,
+                _ => false,
+            }
+        })
+    }
+
     fn spans_in(&self, columns: Range<u16>) -> Vec<(u16, Range<u16>)> {
         let (mut a, mut b) = if (self.anchor.1, self.anchor.0) <= (self.end.1, self.end.0) {
             (self.anchor, self.end)

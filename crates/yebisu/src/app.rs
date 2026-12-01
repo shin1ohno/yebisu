@@ -288,6 +288,11 @@ impl Render for Smoke {
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
+        // Check the selection against the frame this draw shows before the
+        // edit bar is built for it. publish_native_edits checks it again
+        // after the screen; a selection it ended there left the bar drawn
+        // with nothing to act on, and nothing asked for another frame.
+        self.sync_handoff();
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()

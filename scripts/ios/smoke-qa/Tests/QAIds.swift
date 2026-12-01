@@ -40,6 +40,11 @@ enum QAIds {
     static let paletteRowRenameWorkspace = "qa.palette.row.rename-workspace"
     static let paletteRowFind = "qa.palette.row.find"
     static let paletteRowToggleSidebar = "qa.palette.row.toggle-sidebar"
+    static let editBarCopy = "qa.edit-bar.copy"
+    static let editBarCopyOneLine = "qa.edit-bar.copy-one-line"
+    static let editBarPaste = "qa.edit-bar.paste"
+    static let editBarPasteImage = "qa.edit-bar.paste-image"
+    static let editBarCancel = "qa.edit-bar.cancel"
     static let offlineDocFirst = "qa.sidebar.offline-doc-first"
     static let offlineDocSecond = "qa.sidebar.offline-doc-second"
     // Issue #143 rename in place (SmokeQA+Rename.swift).
