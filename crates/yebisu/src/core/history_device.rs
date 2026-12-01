@@ -786,11 +786,24 @@ impl GateDriver {
             return Ok(false);
         }
         let mut changed = false;
+        // A census scrolls the pane's own emulator, so its next page is
+        // already damaged when the read starts and no bytes follow it. An
+        // 8 ms read on every pane per page made the scan wait on the clock
+        // instead of the screen; while a census runs, a pass reads without
+        // waiting and sleeps only when no pane had anything.
+        let scanning = active.census_index().is_some();
+        let wait = if scanning {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(8)
+        };
+        let mut quiet = true;
         for index in 0..active.terminals.len() {
             if active.screens[index].ended {
                 return Err(Error::HistoryObservation("fixture ended"));
             }
-            let updates = active.terminals[index].next(Duration::from_millis(8))?;
+            let updates = active.terminals[index].next(wait)?;
+            quiet &= updates.is_empty();
             if active.census_index() == Some(index) {
                 match active.drain_census(index, updates) {
                     Ok(Some(result)) => {
@@ -830,6 +843,9 @@ impl GateDriver {
                     changed = true;
                 }
             }
+        }
+        if scanning && quiet {
+            std::thread::sleep(Duration::from_millis(8));
         }
         let ready_history = self.progress.expected_history().filter(|history| {
             self.initial_recorded
