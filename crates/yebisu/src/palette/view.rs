@@ -8,6 +8,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_commands::Command;
 
+/// The touch way to open a link, shown with or without a keyboard.
+pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
+
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
@@ -265,9 +268,22 @@ impl Smoke {
                     .min_h(px(metric::TOUCH))
                     .text_color(rgb(color::MUTED))
                     .child(notice)
-                    .child(format!(
-                        "{available} / {total} commands available on {host_kind}"
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x_4()
+                            .child(format!(
+                                "{available} / {total} commands available on {host_kind}"
+                            ))
+                            .child(
+                                div()
+                                    .debug_selector(|| "palette-touch-hint".into())
+                                    .child(TOUCH_LINK_HINT),
+                            ),
+                    ),
             )
             .child(
                 div()

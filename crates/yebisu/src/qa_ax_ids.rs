@@ -581,6 +581,12 @@ pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";
 /// Forward port… in a host row's long-press menu (shell/sidebar/long_press.rs).
 pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
+/// The touch-and-hold link card (terminal_links/menu.rs, option B): the card
+/// itself and its Open in Browser, Copy/Paste… and Cancel buttons.
+pub(crate) const URL_CARD: &str = "qa.url-card";
+pub(crate) const URL_CARD_OPEN: &str = "qa.url-card.open";
+pub(crate) const URL_CARD_COPY_PASTE: &str = "qa.url-card.copy-paste";
+pub(crate) const URL_CARD_CANCEL: &str = "qa.url-card.cancel";
 
 #[cfg_attr(
     not(all(target_os = "ios", target_abi = "sim", feature = "test-support")),

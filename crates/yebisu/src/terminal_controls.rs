@@ -357,6 +357,14 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        // An open link card: Escape only closes it; other keys close it
+        // and go on as before (option B).
+        if self.url_card_key(&event.keystroke.key, cx) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if !event.is_held {
             self.actions.key_status = None;
         }

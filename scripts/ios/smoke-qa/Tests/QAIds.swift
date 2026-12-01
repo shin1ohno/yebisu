@@ -144,4 +144,9 @@ enum QAIds {
     static let forwardChip = "qa.forward.chip"
     static let forwardRow = "qa.forward.row"
     static let hostMenuForward = "qa.host-menu.forward"
+    // Option B: the touch-and-hold link card (SmokeQA+UrlTouch.swift).
+    static let urlCard = "qa.url-card"
+    static let urlCardOpen = "qa.url-card.open"
+    static let urlCardCopyPaste = "qa.url-card.copy-paste"
+    static let urlCardCancel = "qa.url-card.cancel"
 }

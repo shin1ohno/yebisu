@@ -42,7 +42,7 @@ impl Smoke {
                 unproven: true,
                 ..
             }) => {
-                if self.resolve_link(&surface, cell) {
+                if self.resolve_link(&surface, cell, super::resolve::Purpose::CommandOpen) {
                     self.link_status("Checking where the address ends…".into());
                 } else {
                     self.refuse_link(&Refusal::Unproven);
@@ -95,7 +95,7 @@ impl Smoke {
         Some((surface, (column, row), link))
     }
 
-    fn link_status(&mut self, text: String) {
+    pub(super) fn link_status(&mut self, text: String) {
         self.actions.key_status = Some(KeyStatus::new(text, &self.terminal, self.board.selection));
     }
 
@@ -118,10 +118,7 @@ impl Smoke {
             Some(whole) => format!("Opening {whole}"),
             None => format!("Opening {host} in the browser"),
         });
-        let digest: String = Sha256::digest(url.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let digest = digest(url);
         // The app's own receipt of the request it made, for the Simulator
         // XCTest; the log names the host only, as the path may hold a token.
         crate::qa_ax::count("url_open");
@@ -145,4 +142,12 @@ impl Smoke {
             .record(serde_json::json!({"kind": "url-refused", "reason": reason}));
         self.link_status(reason);
     }
+}
+
+/// The SHA-256 of `url`, in lower-case hex: what logs name instead of it.
+pub(super) fn digest(url: &str) -> String {
+    Sha256::digest(url.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

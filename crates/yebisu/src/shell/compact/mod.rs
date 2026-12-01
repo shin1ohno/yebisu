@@ -204,7 +204,8 @@ impl Smoke {
                             .min_h_0()
                             .w_full()
                             .child(body)
-                            .children(self.render_edit_bar(cx)),
+                            .children(self.render_edit_bar(cx))
+                            .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))
                     .child(rule())

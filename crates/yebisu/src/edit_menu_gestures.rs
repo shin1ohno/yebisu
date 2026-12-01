@@ -71,11 +71,17 @@ impl Smoke {
                                 && this.terminal.geometry.contains(event.start_position)
                                 && !this.front_layers.covers(event.start_position, window) =>
                         {
-                            this.edit_menu.gesture =
-                                this.present_edit_menu(event.start_position, window, cx);
+                            // A link outside an active selection: the link
+                            // card instead of the edit menu (option B).
+                            if !this.url_card_long_press(event.start_position, window, cx) {
+                                this.edit_menu.gesture =
+                                    this.present_edit_menu(event.start_position, window, cx);
+                            }
                             window.prevent_default();
                             cx.stop_propagation();
                         }
+                        TouchPhase::Ended => this.url_card_release(window, cx),
+                        TouchPhase::Cancelled if this.url_card_cancelled(cx) => {}
                         TouchPhase::Cancelled => {
                             if let Some(token) = this.edit_menu.gesture.take()
                                 && this

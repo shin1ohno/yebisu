@@ -282,6 +282,9 @@ impl Render for Smoke {
                     if !window.is_window_active() {
                         this.drop_closing_press();
                         this.dismiss_edit_menu(window);
+                        // Before any late callback: a link card never
+                        // outlives the scene's activity (option B).
+                        this.revoke_url_card(None);
                     }
                 }));
         }

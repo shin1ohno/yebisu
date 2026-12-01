@@ -1028,3 +1028,18 @@ recognizer for every case above except the hardware ones
 and `scripts/ios/touch-selection-check.py` runs forward, reverse and hold
 touches, Copy with pasteboard readback, and a pan after Select off on an iPad
 Simulator, judging the wire peer's receipts. Neither replaces this section.
+
+## Option B — touch and hold a link to open it (owner, physical iPad)
+
+Record date, exact SHA, model, iPadOS, Herdr kind (1/2), observed result and evidence (screen
+recording, receiving terminal log) for each row. Simulator runs of `scripts/ios/url-touch-check.py`
+do not replace these.
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| D1 | Accessories disconnected: open the Command Palette and find the touch help; hold a plain and a dashed OSC 8 address on Herdr 1 and Herdr 2, read the card, lift, tap Open in Browser; include a long, a wide-character and a wrapped address and a link in an unfocused split pane | The card names the exact destination (OSC 8 label beside it); Safari opens that page; back in yebisu the pressed pane did not take focus | Pending owner device QA |
+| D2 | A short tap and a slow reading touch on a link; hold then lift over Open; Cancel; a `mailto:` link; tap Open twice quickly | Nothing opens except one fresh tap on Open; no app switch, keyboard or terminal input otherwise (check the receiving terminal) | Pending owner device QA |
+| D3 | Pan starting on a link; fling and catch; with a card open, pan outside; double tap, Select, drag a range, Copy on Select, Keep highlight; Copy/Paste… on the card; software keyboard shown and hidden | Scrolling and selection as before; the outside pan closes the card and scrolls once; the native menu appears on Copy/Paste… | Pending owner device QA |
+| D4 | With a card waiting: switch host/tab/pane, let output change, open Find/settings/a popup, background and return, disconnect/reconnect, rotate | The card closes with "The screen changed…"; an old Open or a late Herdr answer never opens | Pending owner device QA |
+| D5 | Reattach the keyboard and trackpad: Command click and Command + tap, hover underline, ordinary click/drag, secondary and Control-click, stale Command after Safari; repeat the pointer/keyboard rows on the Mac (Designed for iPad) | All as before this change | Pending owner device QA |
+| D6 | Narrow Stage Manager / Split View, rotation, both densities, a long destination scrolled inside the card, Pencil where available | Every card button reachable and at least 44 pt; drawn and hit positions agree | Pending owner device QA (Pencil/Stage Manager unverified if unavailable) |

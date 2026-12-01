@@ -45,6 +45,8 @@ pub(crate) struct TerminalView {
     pub navigating: Option<crate::board::Navigation>,
     /// L66: the pointer's rest over the terminal, for the Command underline.
     pub(crate) link_hover: crate::terminal_links::Hover,
+    /// Touch and hold a link: the card and its ticket (option B).
+    pub(crate) url_actions: crate::terminal_links::UrlActions,
     /// Wheel and trackpad motion not yet a whole line (issue #137).
     pub(crate) wheel: crate::upstream::wheel::WheelAccumulator,
     /// The surface shown and the wheel scrolling drawn between its rows.
@@ -233,6 +235,7 @@ impl Smoke {
         crate::qa_ax::refresh_if_wanted(cx);
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
+        self.poll_url_card(cx);
         let mut pending = self
             .board
             .hidden
@@ -556,6 +559,13 @@ impl Smoke {
                             if this.find.is_some() {
                                 return;
                             }
+                            // A press outside an open link card only closes
+                            // it; its release is taken too (option B).
+                            if !this.front_layers.covers(event.position, window)
+                                && this.url_card_outside_down(cx)
+                            {
+                                return;
+                            }
                             // iPadOS treats a Control-click as a secondary click.
                             if crate::edit_menu_gestures::secondary_press(
                                 event.button,
@@ -591,11 +601,19 @@ impl Smoke {
                     }))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.selection_up(window, cx)),
+                        cx.listener(|this, _, window, cx| {
+                            if !this.url_card_outside_up() {
+                                this.selection_up(window, cx);
+                            }
+                        }),
                     )
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.selection_up(window, cx)),
+                        cx.listener(|this, _, window, cx| {
+                            if !this.url_card_outside_up() {
+                                this.selection_up(window, cx);
+                            }
+                        }),
                     )
                     .child(self.edit_menu_canvas(cx))
                     .child(self.terminal_wheel_canvas(cx))
