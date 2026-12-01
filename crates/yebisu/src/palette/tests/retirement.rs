@@ -313,3 +313,148 @@ fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppCont
         "the peer must receive the acknowledged callback and later fence exactly once"
     );
 }
+
+/// Hosted P12 at 28c850b: the peer dropped while the palette was open. The
+/// owner check closed it, as it must, but the retiring session kept the
+/// connected destination and every offline reopen was refused, so the overflow
+/// entry never painted a palette until reconnect.
+#[gpui::test]
+fn disconnect_then_overflow_reopen_paints_a_fenced_palette(cx: &mut TestAppContext) {
+    use crate::palette::Entry;
+    use sheprd_client::ClientEvent;
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                assert!(
+                    this.toggle_palette_from(window, cx, Entry::Overflow)
+                        .is_ok()
+                );
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let state = view.read(cx).palette_qa(window);
+            assert_eq!(state["session"], state["painted_session"], "{state}");
+        });
+        // Each host's own report of a lost peer: the Herdr 1 reader applies
+        // `Disconnected` (link.rs), the Herdr 2 worker clears `connected`.
+        view.update(cx, |this, _| {
+            let Ok(mut inbox) = this.terminal.link.inbox.lock() else {
+                panic!("inbox poisoned")
+            };
+            if core {
+                inbox.connected = false;
+                inbox.status = "connection lost".into();
+                inbox.dirty = true;
+            } else {
+                inbox.apply(ClientEvent::Disconnected {
+                    reason: "socket closed".into(),
+                    ssh: None,
+                });
+            }
+        });
+        for _ in 0..3 {
+            view.update(cx, |this, cx| this.poll_terminal(cx));
+            cx.run_until_parked();
+        }
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            let state = this.palette_qa(window);
+            assert!(
+                !this.terminal.live.connected,
+                "core={core}: still connected"
+            );
+            assert_eq!(
+                state["open"], false,
+                "core={core}: owner change kept it: {state}"
+            );
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                assert!(
+                    this.toggle_palette_from(window, cx, Entry::Overflow)
+                        .is_ok(),
+                    "core={core}: offline overflow reopen refused"
+                );
+                assert!(
+                    this.terminal.input.requires_gesture(),
+                    "reopen cleared fence"
+                );
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let state = view.read(cx).palette_qa(window);
+            assert_eq!(state["open"], true, "core={core}: {state}");
+            assert_eq!(state["entry"], "Overflow", "{state}");
+            assert_eq!(
+                state["session"], state["painted_session"],
+                "core={core}: {state}"
+            );
+            assert_eq!(state["field_focused"], true, "core={core}: {state}");
+        });
+        view.update(cx, |this, _| this.controlled_text_retirement());
+        cx.simulate_input("offline-reopen");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            let state = this.palette_qa(window);
+            assert_eq!(state["query"], "offline-reopen", "core={core}: {state}");
+            assert!(this.terminal.input.requires_gesture());
+        });
+        assert!(!wire.observed_contains("offline-reopen"));
+    }
+}
+
+#[test]
+fn reopen_admits_only_the_same_owner_or_its_lost_destination() {
+    use crate::{palette::Owner, terminal::InputTarget, terminal_input::Destination};
+    let destination = Destination {
+        generation: 1,
+        epoch: 1,
+        boot: "boot-v1".into(),
+        target: InputTarget::Pane("w1:p1".into()),
+    };
+    let retired = Owner {
+        host: "sandbox".into(),
+        generation: 1,
+        boot: Some("boot-v1".into()),
+        selection: 1,
+        destination: Some(destination.clone()),
+    };
+    let offline = Owner {
+        destination: None,
+        ..retired.clone()
+    };
+    assert!(retired.admits_reopen(&retired));
+    assert!(retired.admits_reopen(&offline), "lost destination refused");
+    let other = Destination {
+        target: InputTarget::Pane("w1:p2".into()),
+        ..destination
+    };
+    for current in [
+        Owner {
+            destination: Some(other),
+            ..retired.clone()
+        },
+        Owner {
+            host: "elsewhere".into(),
+            ..offline.clone()
+        },
+        Owner {
+            generation: 2,
+            ..offline.clone()
+        },
+        Owner {
+            boot: Some("boot-v2".into()),
+            ..offline.clone()
+        },
+        Owner {
+            selection: 2,
+            ..offline.clone()
+        },
+    ] {
+        assert!(!retired.admits_reopen(&current), "admitted {current:?}");
+    }
+}

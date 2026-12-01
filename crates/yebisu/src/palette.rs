@@ -23,6 +23,22 @@ pub(crate) struct Owner {
     pub destination: Option<crate::terminal_input::Destination>,
 }
 
+impl Owner {
+    /// Whether a palette retired under `self` may be reopened under `current`:
+    /// the same owner, or the same host, link, boot and selection whose
+    /// destination went away with the connection. A peer that drops while the
+    /// palette is open closes it with a destination the offline owner can
+    /// never have, which left every offline reopen refused until reconnect.
+    pub(crate) fn admits_reopen(&self, current: &Owner) -> bool {
+        self == current
+            || current.destination.is_none()
+                && self.host == current.host
+                && self.generation == current.generation
+                && self.boot == current.boot
+                && self.selection == current.selection
+    }
+}
+
 pub(crate) struct PaletteSession {
     pub identity: u64,
     pub entry: Entry,

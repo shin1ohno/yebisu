@@ -159,7 +159,7 @@ impl Smoke {
             .as_ref()
             .is_some_and(|retiring| {
                 retiring.retirement_prepared
-                    && retiring.owner == self.palette_owner()
+                    && retiring.owner.admits_reopen(&self.palette_owner())
                     && (!self.terminal.live.connected || self.terminal.navigating.is_some())
             });
         if self.actions.palette.retiring.is_some() && !reopening {

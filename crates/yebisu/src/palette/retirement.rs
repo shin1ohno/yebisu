@@ -7,7 +7,7 @@ impl Smoke {
         let session = self.actions.palette.session.as_ref()?;
         let retiring = self.actions.palette.retiring.as_ref()?;
         (retiring.retirement_prepared
-            && retiring.owner == session.owner
+            && retiring.owner.admits_reopen(&session.owner)
             && session.owner == self.palette_owner()
             && !session.native_ready.load(Ordering::Acquire))
         .then_some(session.identity)
