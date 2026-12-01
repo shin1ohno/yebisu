@@ -30,7 +30,8 @@ CASES = [
     ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
      "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
     ("M-F11-stale-ticket", "input_retirement.rs",
-     "        self.retirement.pending.as_ref() == Some(ticket) && ticket.owner == self.retirement_owner()",
+     "        self.retirement.pending.as_ref() == Some(ticket)\n"
+     "            && ticket.owner == self.retirement_owner(ticket.local_palette())",
      "        let _ = ticket; true",
      "palette::tests::retirement::stale_ticket_is_rejected_by_native_retirement_callbacks"),
     ("M-F11-schedule", "palette/controller.rs", "                self.retire_palette_in_window(cx);\n                self.terminal.restore_keys = true;",
