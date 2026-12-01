@@ -101,16 +101,16 @@ Later moves, oldest first:
   `NEAR_BOTTOM_GAP`), so the iPad mini's landscape split, 89 pt above the
   edge in the Simulator, does.
 - The stretched external-display window (SH1-434) moved it to herdr-uikit
-  PR 46's head ebec519576a071742efebac47a05ffd14dc19e09, a descendant of
-  f35dbb5: a window or root view that fills its scene through a transform
-  over its old bounds gets its transform reset and its frame refit
-  (`scene_fit.rs`), and each geometry change records `scene_fit_*`
-  diagnostic codes.
+  PR 46's merge commit a28869f0f41155b75ac925946674d6f71d1dc3df, a
+  descendant of f35dbb5: a window or root view that fills its scene
+  through a transform over its old bounds gets its transform reset and its
+  frame refit (`scene_fit.rs`), and each geometry change records
+  `scene_fit_*` diagnostic codes.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to ebec519. A later bump appends its move to this list.
+identical from 99d7928 to a28869f. A later bump appends its move to this list.
 
-The current pin is herdr-uikit ebec519576a071742efebac47a05ffd14dc19e09.
+The current pin is herdr-uikit a28869f0f41155b75ac925946674d6f71d1dc3df.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.
