@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
 TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 
-RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'layout-smoke']
+RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke']
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -32,7 +32,7 @@ PREFIX_PARTS = KEY_PARTS[:4]
 
 def jobs(workflow):
     found = {}
-    for match in re.finditer(r'^  ([a-z][a-z-]*):\n(.*?)(?=^  [a-z][a-z-]*:\n|\Z)',
+    for match in re.finditer(r'^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)',
                              workflow.split('\njobs:\n', 1)[1], re.S | re.M):
         found[match.group(1)] = match.group(2)
     return found
