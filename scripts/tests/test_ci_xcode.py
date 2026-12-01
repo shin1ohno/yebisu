@@ -21,13 +21,14 @@ MACOS_JOBS = (
     (CI, "edit-menu"),
     (CI, "simulator-smoke"),
     (CI, "check"),
+    (CI, "p12-mutations"),
     (CI, "layout-smoke"),
     (TESTFLIGHT, "testflight"),
 )
 
 
 def job(workflow, name):
-    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z][a-z-]*:\n|\Z)", workflow, re.S | re.M)
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", workflow, re.S | re.M)
     if match is None:
         raise AssertionError(f"job {name} not found")
     return match.group(1)
@@ -48,7 +49,7 @@ def gate_script(body):
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
         labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT, re.M)
-        self.assertEqual(len(labels), 7, "positive control: two ubuntu and five macOS jobs")
+        self.assertEqual(len(labels), 8, "positive control: two ubuntu and six macOS jobs")
         self.assertEqual(sorted(set(labels)), ["ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
         self.assertNotIn("macos-", CI + TESTFLIGHT)

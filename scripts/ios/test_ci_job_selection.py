@@ -16,7 +16,7 @@ from unittest.mock import patch
 from test_ci_sh1_152 import WORKFLOW, decisions, pr_areas
 
 
-MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke")
+MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations")
 REPOSITORY = "shin1ohno/yebisu"
 MAIN = "1" * 40
 HEAD = "2" * 40
@@ -53,13 +53,30 @@ class WorkflowSelectionTests(unittest.TestCase):
     def test_main_push_omits_only_the_jobs_named_by_evidence(self):
         # The push touches one of edit-menu's own files, so only the evidence decides here; a push outside
         # them skips edit-menu by its own rule (test_ci_sh1_152.PathFilterTests).
-        for skipped_jobs in ("", "simulator-smoke", "check edit-menu"):
+        for skipped_jobs in ("", "simulator-smoke", "check edit-menu", "p12-mutations"):
             with self.subTest(skipped_jobs=skipped_jobs), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
                 expected = {name: name not in skipped_jobs.split() for name in MACOS_JOBS}
                 self.assertEqual(selected, {**expected, "layout-mutations": True})
         self.assertIn("        continue-on-error: true\n        env:\n          GH_TOKEN:", WORKFLOW)
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
+
+    def test_p12_mutations_run_in_their_own_job_not_in_check(self):
+        check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
+        p12 = WORKFLOW.split("\n  p12-mutations:\n", 1)[1].split("\n  layout-smoke:\n", 1)[0]
+        for text in ("- name: Native menu source mutations", "scripts/ios/p12-mutations.py",
+                     "- name: Upload mutation evidence", "p12-mutation-evidence"):
+            self.assertNotIn(text, check)
+            self.assertEqual(p12.count(text), 1, text)
+        self.assertIn("    timeout-minutes: 90\n", check)
+        self.assertIn("    needs: changes\n    if: needs.changes.outputs.p12-mutations == 'true'\n"
+                      "    runs-on: xcode-27\n", p12)
+        self.assertIn("    timeout-minutes: 120\n", p12)
+        self.assertIn("p12-mutations: ${{ steps.filter.outputs.p12-mutations }}", WORKFLOW)
+        self.assertIn('          decide p12-mutations "$check"\n', WORKFLOW)
+        steps = [line.strip() for line in p12.splitlines() if line.startswith("      - ")]
+        self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Native menu source mutations",
+                                      "- name: Upload mutation evidence"])
 
     def test_mutations_step_and_upload_use_the_changes_output(self):
         condition = "needs.changes.outputs.layout-mutations == 'true'"
@@ -88,8 +105,8 @@ class WorkflowSelectionTests(unittest.TestCase):
     def test_missing_pr_diff_keeps_check_without_claiming_mutations_matched(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("pull_request", ["docs/ci-simulator.md"], tmp, invalid_diff=True)
-        self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False,
-                                    "layout-smoke": False, "layout-mutations": False})
+        self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
+                                    "p12-mutations": True, "layout-mutations": False})
 
     def test_test_only_paths_are_in_the_applicable_simulator_areas(self):
         for path, edit_menu in (("crates/yebisu/src/find/settle_tests.rs", False),
@@ -187,17 +204,17 @@ class EvidenceTests(unittest.TestCase):
         self.jobs[1]["conclusion"] = "failure"
         self.jobs[3]["steps"] = []
         self.jobs[3]["runner_id"] = 0
-        self.assertEqual(self.run_step(), ["edit-menu"])
+        self.assertEqual(self.run_step(), ["edit-menu", "p12-mutations"])
 
     def test_missing_mutation_step_and_absent_job_in_latest_attempt_run_again(self):
         del self.jobs[0]["steps"][1]
         self.jobs.pop(1)
         self.responses[JOB_LIST]["total_count"] -= 1
-        self.assertEqual(self.run_step(), ["edit-menu", "layout-smoke"])
+        self.assertEqual(self.run_step(), ["edit-menu", "layout-smoke", "p12-mutations"])
 
     def test_checkout_tree_mismatch_runs_edit_menu_again(self):
         self.responses[f"git/commits/{MERGE}"]["tree"]["sha"] = OTHER_TREE
-        self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke"])
+        self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations"])
 
     def test_missing_or_ambiguous_checkout_proof_runs_edit_menu_again(self):
         steps = self.jobs[2]["steps"]
@@ -210,7 +227,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(checkout_steps=checkout_steps), patch.dict(
                 self.jobs[2], {"steps": [steps[0], *checkout_steps, steps[-1]]}
             ):
-                self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke"])
+                self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations"])
 
     def test_gh_denial_puts_the_status_and_message_in_the_log_and_summary(self):
         token = "example-workflow-token"
@@ -236,7 +253,7 @@ class EvidenceTests(unittest.TestCase):
              "does not identify a completed run"),
             (RUN_LIST, {"total_count": 1, "workflow_runs": [{**self.run, "path": None}]},
              "does not identify a completed run"),
-            (JOB_LIST, {"total_count": 5, "jobs": self.jobs}, "incomplete job listing"),
+            (JOB_LIST, {"total_count": len(self.jobs) + 1, "jobs": self.jobs}, "incomplete job listing"),
             (JOB_LIST, subprocess.CalledProcessError(1, ["gh", "api"]), "running every macOS job"),
         )
         for key, response, log in cases:
@@ -247,7 +264,7 @@ class EvidenceTests(unittest.TestCase):
     def test_duplicate_job_is_ambiguous_even_when_both_pass(self):
         self.jobs.append(copy.deepcopy(self.jobs[0]))
         self.responses[JOB_LIST]["total_count"] += 1
-        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke"])
+        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations"])
 
 
 if __name__ == "__main__":

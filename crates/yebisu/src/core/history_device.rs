@@ -172,6 +172,10 @@ mod tests;
 #[path = "history_device_scroll_tests.rs"]
 mod scroll_tests;
 
+#[cfg(test)]
+#[path = "history_device_stall_tests.rs"]
+mod stall_tests;
+
 /// Commands for programs owned by this QA run; terminal IDs come from spawn.
 pub(super) fn fixture_spawns(
     manifest: &crate::history_device::Manifest,
@@ -319,6 +323,12 @@ pub(super) fn verify_fixture_list(
     Ok(())
 }
 
+/// Longest wait for the next accepted page before a census counts as stalled.
+/// The deadline restarts whenever a page is accepted: a 50,000-row pane on a
+/// loaded runner advances every 0.2 s yet needs over 300 s in total, while a
+/// census that stops advancing still fails this long after its last page.
+const CENSUS_STALL: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// A single-pane scan driven by the worker's normal drain loop. The published
 /// screen remains untouched while this private view follows local scrolls.
 pub(super) struct PagedCensus {
@@ -329,6 +339,7 @@ pub(super) struct PagedCensus {
     restore_needs_damage: bool,
     phase: ScanPhase,
     deadline: std::time::Instant,
+    stall: std::time::Duration,
 }
 
 enum ScanPhase {
@@ -343,6 +354,25 @@ impl PagedCensus {
         id: &str,
         emitted: usize,
         expected_history: usize,
+    ) -> Result<Self> {
+        Self::start_within(
+            terminal,
+            visible,
+            id,
+            emitted,
+            expected_history,
+            CENSUS_STALL,
+        )
+    }
+
+    /// Starts a census that fails when no page is accepted within `stall`.
+    fn start_within(
+        terminal: &mut sheprd_core_client::CoreTerminal,
+        visible: &super::screen::Screen,
+        id: &str,
+        emitted: usize,
+        expected_history: usize,
+        stall: std::time::Duration,
     ) -> Result<Self> {
         let frame = visible
             .frame
@@ -371,7 +401,8 @@ impl PagedCensus {
             original_offset: position.offset,
             restore_needs_damage: false,
             phase: ScanPhase::Pages,
-            deadline: std::time::Instant::now() + std::time::Duration::from_secs(300),
+            deadline: std::time::Instant::now() + stall,
+            stall,
         })
     }
 
@@ -416,6 +447,7 @@ impl PagedCensus {
                 Ok(Some(step)) => {
                     self.expected_offset = position.offset - usize::from(step);
                     scroll_terminal(terminal, false, step)?;
+                    self.deadline = std::time::Instant::now() + self.stall;
                 }
                 Ok(None) => {
                     let Some(census) = self.census.take() else {
@@ -786,11 +818,24 @@ impl GateDriver {
             return Ok(false);
         }
         let mut changed = false;
+        // A census scrolls the pane's own emulator, so its next page is
+        // already damaged when the read starts and no bytes follow it. An
+        // 8 ms read on every pane per page made the scan wait on the clock
+        // instead of the screen; while a census runs, a pass reads without
+        // waiting and sleeps only when no pane had anything.
+        let scanning = active.census_index().is_some();
+        let wait = if scanning {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(8)
+        };
+        let mut quiet = true;
         for index in 0..active.terminals.len() {
             if active.screens[index].ended {
                 return Err(Error::HistoryObservation("fixture ended"));
             }
-            let updates = active.terminals[index].next(Duration::from_millis(8))?;
+            let updates = active.terminals[index].next(wait)?;
+            quiet &= updates.is_empty();
             if active.census_index() == Some(index) {
                 match active.drain_census(index, updates) {
                     Ok(Some(result)) => {
@@ -830,6 +875,9 @@ impl GateDriver {
                     changed = true;
                 }
             }
+        }
+        if scanning && quiet {
+            std::thread::sleep(Duration::from_millis(8));
         }
         let ready_history = self.progress.expected_history().filter(|history| {
             self.initial_recorded

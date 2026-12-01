@@ -86,6 +86,12 @@ pub(crate) const UIKIT_CODES: &[&str] = &[
     "responder_drawing_unfocused",
     "responder_drawing_user_dismissed",
     "responder_text",
+    "scene_fit_in_place",
+    "scene_fit_interactive",
+    "scene_fit_view_refit",
+    "scene_fit_view_transformed",
+    "scene_fit_window_refit",
+    "scene_fit_window_transformed",
     "text_focus_gained",
     "text_focus_lost",
     // keep-sorted end

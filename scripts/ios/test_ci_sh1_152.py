@@ -355,8 +355,8 @@ class PathFilterTests(unittest.TestCase):
     def test_unrelated_jobs_keep_their_own_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["crates/yebisu/src/find/search.rs"], tmp)
-        self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
-                                    "layout-mutations": False})
+        self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
+                                    "layout-smoke": False, "layout-mutations": False})
         self.assertEqual(areas, {"simulator-smoke"})
 
 
@@ -383,8 +383,8 @@ class PullRequestSimulatorTests(unittest.TestCase):
     def test_an_unavailable_diff_runs_check_but_no_simulator_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["docs/ci-simulator.md"], tmp, invalid_diff=True)
-        self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
-                                    "layout-mutations": False})
+        self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
+                                    "layout-smoke": False, "layout-mutations": False})
         self.assertEqual(areas, set())
 
     def test_main_push_schedule_and_manual_runs_select_every_simulator_job(self):
@@ -393,7 +393,7 @@ class PullRequestSimulatorTests(unittest.TestCase):
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 selected, log = run_filter(event, ["docs/ci-simulator.md"], tmp)
-            self.assertEqual(selected, {"check": True, "simulator-smoke": True, "edit-menu": event != "push",
+            self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": True, "edit-menu": event != "push",
                                         "layout-smoke": True, "layout-mutations": True})
             self.assertNotIn("area", log)
 
