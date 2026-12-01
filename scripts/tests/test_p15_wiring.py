@@ -69,11 +69,10 @@ class WiringTests(unittest.TestCase):
 
     def test_the_tunnel_of_a_core_link_ends_with_a_receipt_not_a_bare_drop(self):
         core = text("core.rs")
-        if (SRC / "core/ssh_stream.rs").exists():
-            self.assertIn("mod ssh_stream;", core)
-            core = text("core/ssh_stream.rs")
-        self.assertRegex(core, r"impl Drop for SshStream")
-        self.assertIn("crate::tunnel_end::end(&self.tunnel)", core)
+        self.assertIn("mod ssh_stream;", core)
+        stream = text("core/ssh_stream.rs")
+        self.assertRegex(stream, r"impl Drop for SshStream")
+        self.assertIn("crate::tunnel_end::end(&self.tunnel)", stream)
 
     def test_page_lifecycle_never_dispatches_without_explicit_intent(self):
         sheet = text("settings_sheet.rs")

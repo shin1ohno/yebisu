@@ -82,8 +82,26 @@ pub(crate) struct Smoke {
     pub(crate) taps: u64,
     image: Arc<RenderImage>,
     pub(crate) observation: Observation,
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+pub(crate) fn history_lifecycle(phase: gpui::AppLifecyclePhase) {
+    if matches!(
+        phase,
+        gpui::AppLifecyclePhase::Background | gpui::AppLifecyclePhase::Disconnected
+    ) && let Some(qa) = crate::history_device::current()
+    {
+        if let Err(error) =
+            qa.record(serde_json::json!({"kind":"qa-background", "phase":format!("{phase:?}")}))
+        {
+            tracing::warn!(%error, "history background receipt failed");
+        }
+        crate::history_device::invalidate_reconnect(&qa.launch_id);
+    }
 }
 
 impl Smoke {
@@ -227,6 +245,8 @@ impl Smoke {
             taps: 0,
             image: Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])),
             observation: Observation::new(),
+            #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+            history_qa: None,
             launch: Default::default(),
         }
     }
@@ -475,6 +495,17 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
     use gpui::{App, WindowOptions};
+    #[cfg(not(target_abi = "sim"))]
+    let history_qa = match crate::history_device::start_requested(
+        std::env::var_os("YEBISU_HISTORY_QA").as_deref(),
+        crate::history_device::HistoryQa::start,
+    ) {
+        Ok(qa) => qa,
+        Err(error) => {
+            eprintln!("{error}");
+            return;
+        }
+    };
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::p11_observer::capture::start().is_err() {
         return; // A requested capture that failed cannot run QA.
@@ -487,7 +518,7 @@ pub(crate) fn run() {
     if let Err(error) = crate::diagnostics::init() {
         eprintln!("yebisu diagnostics initialization failed: {error}");
     }
-    herdr_uikit::application().run(|cx: &mut App| {
+    herdr_uikit::application().run(move |cx: &mut App| {
         // Once per process: every call adds a global listener (not in render).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::qa_ax::input::register_global(cx);
@@ -501,6 +532,8 @@ pub(crate) fn run() {
             });
             let weak = entity.downgrade();
             cx.on_app_lifecycle(move |phase, cx| {
+                #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                history_lifecycle(phase);
                 let _ = weak.update(cx, |this, cx| {
                     if matches!(
                         phase,
@@ -518,6 +551,14 @@ pub(crate) fn run() {
             })
             .detach();
             entity.update(cx, |this, cx| {
+                #[cfg(not(target_abi = "sim"))]
+                {
+                    crate::history_device::seed_selected_session(
+                        &mut this.shell.herdr2,
+                        history_qa.as_ref().map(|qa| &qa.manifest),
+                    );
+                    this.history_qa = history_qa;
+                }
                 #[cfg(target_abi = "sim")]
                 if std::env::var_os("YEBISU_P12_QA").is_some() {
                     // This fixture never loads saved hosts/settings or accesses keys.
@@ -568,7 +609,12 @@ pub(crate) fn run() {
                 this.start_settings(cx);
                 this.query_notification_permission();
                 this.start_job(crate::setup::Job::Load, cx);
+                #[cfg(target_abi = "sim")]
                 this.start_launch_restore(cx);
+                #[cfg(not(target_abi = "sim"))]
+                if crate::history_device::restore_allowed(this.history_qa.is_some()) {
+                    this.start_launch_restore(cx);
+                }
             });
             #[cfg(target_abi = "sim")]
             if std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {

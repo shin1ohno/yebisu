@@ -194,6 +194,14 @@ ios_export_deployment_target
 # a bundle with another app's identifiers.
 # Opt-in evidence paths are for the task-owned Simulator runner only.
 provenance=${YEBISU_BUNDLE_PROVENANCE_DIR:-}
+history_build=${YEBISU_HISTORY_BUILD_DIR:-}
+if [[ -n $history_build ]]; then
+  if [[ -n $provenance || $platform != iPhoneOS || $package != yebisu || $kind != bin || $name != yebisu || ${profile_args[*]} != --release ]]; then
+    echo "error: history build requires the yebisu release device binary" >&2
+    exit 2
+  fi
+  python3 -I -B scripts/ios/history_device_identity.py init --directory "$history_build" --source "$root"
+fi
 if [[ -n $provenance ]]; then
   if [[ $platform != iPhoneSimulator || $package != yebisu || $kind != bin || $name != yebisu ]]; then
     echo "error: provenance mode requires the yebisu Simulator binary" >&2
@@ -258,6 +266,7 @@ fi
 # a failing build. No second build is substituted for this transcript.
 cargo_messages=$work/cargo.jsonl
 if [[ -n $provenance ]]; then cargo_messages=$provenance/cargo.jsonl; fi
+if [[ -n $history_build ]]; then cargo_messages=$history_build/cargo.jsonl; fi
 cargo_command=(cargo "$cargo_subcommand" --locked --package "$package" --target "$target"
   ${manifest_args[@]+"${manifest_args[@]}"}
   "--$kind" "$name" ${profile_args[@]+"${profile_args[@]}"}
@@ -265,6 +274,8 @@ cargo_command=(cargo "$cargo_subcommand" --locked --package "$package" --target 
   ${link_args[@]+"${link_args[@]}"})
 if [[ -n $provenance ]]; then
   python3 -I -B scripts/ios/compiler_inputs.py cargo-run "$provenance" "${cargo_command[@]}"
+elif [[ -n $history_build ]]; then
+  (set -C; "${cargo_command[@]}" >"$cargo_messages")
 else
   "${cargo_command[@]}" >"$cargo_messages"
 fi
@@ -322,6 +333,10 @@ if not root.is_dir() or not executable.is_file() or any(not p.is_relative_to(roo
 fi
 # The whole bundle is this script's own output, rebuilt from scratch so a
 # renamed executable leaves nothing stale behind.
+if [[ -n $history_build && -e $app ]]; then
+  echo 'error: history build refuses an existing app bundle' >&2
+  exit 2
+fi
 rm -rf "$app"
 mkdir -p "$app"
 cp "$executable" "$app/$name"
@@ -357,6 +372,10 @@ else
   # Platform examples have no icon catalog, so they do not name one.
   plutil -remove 'CFBundleIcons~ipad' "$plist"
 fi
+if [[ -n $history_build ]]; then
+  python3 -I -B scripts/ios/history_device_identity.py artifact --directory "$history_build" \
+    --messages "$cargo_messages" --executable "$executable" --app "$app"
+fi
 plutil -lint "$plist" >&2
 if grep -q '\$(' "$plist"; then
   echo "error: $plist still has an unsubstituted \$(...) value" >&2
@@ -376,6 +395,9 @@ if [[ $platform == iPhoneOS ]]; then
   codesign --force --sign "$identity" --entitlements "$entitlements" \
     --timestamp=none "$app" >&2
   codesign --verify --strict "$app" >&2
+  if [[ -n $history_build ]]; then
+    python3 -I -B scripts/ios/history_device_identity.py signed --directory "$history_build" --app "$app"
+  fi
   echo "Bundled and signed $bundle_id ($version) for a device with identity $identity" >&2
   printf '%s\n' "$app"
   exit 0

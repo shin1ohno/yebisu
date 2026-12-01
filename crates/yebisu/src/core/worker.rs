@@ -1,5 +1,5 @@
 use super::{
-    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget, TabInfo,
+    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
@@ -12,7 +12,7 @@ use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
 use sheprd_core_client::{
     CoreBackend,
-    wire::{Run, Terminal as ListedTerminal, TerminalState},
+    wire::{Run, Terminal as ListedTerminal},
 };
 use std::{
     path::{Path, PathBuf},
@@ -24,9 +24,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod active;
+pub(super) mod active;
+mod tab_commands;
+pub(super) use tab_commands::catalog_sessions;
+use tab_commands::session_info;
 
-use active::Active;
+pub(super) use active::Active;
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -45,6 +48,22 @@ pub(super) fn run(
         initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let qa = crate::history_device::current();
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let qa_active = qa.is_some();
+    #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
+    let qa_active = false;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    if let Some(qa) = &qa
+        && (qa.manifest.host != host || qa.manifest.core_session != name)
+    {
+        return Err(crate::Error::HistoryConfig(
+            "worker target does not match allocation",
+        ));
+    }
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let root = if qa_active { None } else { root };
     let (doc_mailbox, doc_writer) = doc_io.unzip();
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
@@ -57,15 +76,34 @@ pub(super) fn run(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let _fixture_guard = active::run_guard(&qa);
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let (mut workspace, mut fixture_lease, resumed, resume_size) = if let Some(qa) = &qa {
+        active::prepare_fixture(qa, &backend, &host, generation)?
+    } else {
+        (
+            store::load_workspace(root.as_deref(), &host, &name)?,
+            None,
+            false,
+            None,
+        )
+    };
+    #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
     let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let mut gate = active::make_gate(&workspace, &qa, resumed)?;
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
     let available = backend.core().list(false)?.terminals;
-    if expected_core_id.is_some() {
-        reconcile_live(&mut workspace, &available);
+    if qa_active {
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        super::history_device::verify_fixture_list(&workspace, &available)?;
+    } else if expected_core_id.is_some() {
+        tab_commands::reconcile_live(&mut workspace, &available);
     } else {
-        reconcile(&mut workspace, &available);
+        tab_commands::reconcile(&mut workspace, &available);
     }
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
@@ -81,26 +119,39 @@ pub(super) fn run(
     if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
     }
-    super::start_selection::apply(
-        initial_doc_selection,
-        &name,
-        focus.as_deref(),
-        &mut doc,
-        &mut workspace,
-    )?;
+    if !qa_active {
+        super::start_selection::apply(
+            initial_doc_selection,
+            &name,
+            focus.as_deref(),
+            &mut doc,
+            &mut workspace,
+        )?;
+    }
     #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
-    if let Some(address) = &focus {
+    if let Some(address) = &focus
+        && !qa_active
+    {
         doc.focus(address, &mut workspace);
     }
     if let Some(address) = focus
-        && !focus_address(&mut workspace, &address, &available)
+        && !qa_active
+        && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
         return Err(crate::Error::Ssh(
             "Herdr 2 terminal no longer exists".into(),
         ));
     }
     let size = Size::new(80, 24)?;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let size = {
+        let mut initial = size;
+        if let Some(saved) = resume_size {
+            initial = saved;
+        }
+        initial
+    };
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -113,6 +164,8 @@ pub(super) fn run(
     }
     let mut size = size;
     let mut epoch = 0;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let mut qa_rows = None;
     let mut revision = 0;
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -174,6 +227,34 @@ pub(super) fn run(
         for command in commands.try_iter().take(256) {
             if stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            if qa_active
+                && !matches!(
+                    &command.command,
+                    Command::Input(..)
+                        | Command::Wheel { .. }
+                        | Command::Resize(_)
+                        | Command::SelectTab(_)
+                        | Command::Focus(_)
+                )
+            {
+                return Err(crate::Error::HistoryObservation(
+                    "unsupported action in history QA",
+                ));
+            }
+            #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+            if let Some(gate) = &mut gate
+                && !gate.progress.finished()
+                && (matches!(&command.command, Command::Input(..) | Command::Wheel { .. })
+                    || (gate.started() && matches!(&command.command, Command::Focus(_)))
+                    || matches!(&command.command, Command::Resize(next) if gate.started() && *next != size))
+            {
+                if gate.cancel(&mut active)? {
+                    continue;
+                }
+                return Err(crate::Error::HistoryObservation(
+                    "input or geometry changed during gate",
+                ));
             }
             let queued_epoch = command.input_epoch;
             // The user acts: a failed stop's notice has been seen.
@@ -295,6 +376,14 @@ pub(super) fn run(
                     }
                 }
                 Command::Resize(next) => {
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let Some(qa) = &qa {
+                        qa_rows = Some(next.rows());
+                        qa.record(
+                            serde_json::json!({"kind":"viewport-resize", "connection_id":generation,
+                            "epoch":epoch, "view_columns":next.cols(), "live_rows":next.rows()}),
+                        )?;
+                    }
                     size = next;
                     changed = true;
                 }
@@ -353,23 +442,52 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    workspace.tabs.push(spawn_tab(&backend)?);
-                    workspace.active = workspace.tabs.len() - 1;
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
                     persist = true;
                     changed = true;
                     epoch += 1;
                 }
                 Command::SelectTab(id) => {
-                    if let Some(index) = workspace.tabs.iter().position(|tab| tab.id == id)
-                        && index != workspace.active
-                    {
-                        workspace.active = index;
-                        doc.note_tab(&mut workspace);
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    let previous = workspace
+                        .tabs
+                        .get(workspace.active)
+                        .map(|tab| tab.id.clone());
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let Some(gate) = &mut gate {
+                        let from = previous
+                            .as_deref()
+                            .ok_or(crate::Error::HistoryObservation("current tab missing"))?;
+                        if let Err(error) = gate.progress.transition(from, &id) {
+                            if gate.cancel(&mut active)? {
+                                continue;
+                            }
+                            return Err(error);
+                        }
+                    }
+                    if let Some(next) = tab_commands::select(
+                        &backend,
+                        &mut workspace,
+                        &mut doc,
+                        &id,
+                        size,
+                        column.latest(),
+                    )? {
+                        active = next;
                         persist = true;
                         changed = true;
                         epoch += 1;
+                        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                        if let Some(qa) = &qa {
+                            qa.record(
+                                serde_json::json!({"kind":"tab-transition", "from":previous,
+                                "to":id, "connection_id":generation, "epoch":epoch}),
+                            )?;
+                        }
+                    } else if qa_active {
+                        return Err(crate::Error::HistoryObservation(
+                            "duplicate or unknown tab selection",
+                        ));
                     }
                 }
                 Command::SelectDocSpace(space) => {
@@ -421,25 +539,17 @@ pub(super) fn run(
                     persist = true;
                 }
                 Command::FocusAddress(address) => {
-                    let switched = doc.focus(&address, &mut workspace);
-                    if let Some((tab, pane)) = locate(&workspace, &address) {
-                        if switched || tab != workspace.active {
-                            workspace.active = tab;
-                            workspace.tabs[tab].layout.active = pane;
-                            active =
-                                Active::attach(&backend, &mut workspace, size, column.latest())?;
-                        } else {
-                            let saved = &mut workspace.tabs[tab].layout;
-                            active.focus(saved, pane)?;
-                        }
-                    } else {
-                        let available = backend.core().list(false)?.terminals;
-                        if !focus_address(&mut workspace, &address, &available) {
-                            continue;
-                        }
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    if !tab_commands::focus_address(
+                        &backend,
+                        &mut workspace,
+                        &mut doc,
+                        &mut active,
+                        &address,
+                        size,
+                        column.latest(),
+                    )? {
+                        continue;
                     }
-                    doc.note_tab(&mut workspace);
                     persist = true;
                     changed = true;
                     epoch += 1;
@@ -514,17 +624,50 @@ pub(super) fn run(
             if changed {
                 active.resize(saved, size, column.latest())?;
             }
-            for (terminal, screen) in active.terminals.iter_mut().zip(&mut active.screens) {
-                if screen.ended {
-                    continue;
-                }
-                for update in terminal.next(Duration::from_millis(8))? {
-                    if matches!(update, SurfaceUpdate::Ended(_)) {
-                        epoch += 1;
+            #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+            let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)
+                && !gate.progress.finished()
+            {
+                changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
+                true
+            } else {
+                false
+            };
+            #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
+            let qa_drained = false;
+            if !qa_drained {
+                for (terminal, screen) in active.terminals.iter_mut().zip(&mut active.screens) {
+                    if screen.ended {
+                        continue;
                     }
-                    screen.apply(update);
-                    changed = true;
+                    for update in terminal.next(Duration::from_millis(8))? {
+                        if matches!(update, SurfaceUpdate::Ended(_)) {
+                            epoch += 1;
+                        }
+                        screen.apply(update);
+                        changed = true;
+                    }
                 }
+            }
+        }
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        if let Some(qa) = &qa
+            && let Some(tab) = workspace.tabs.get(workspace.active)
+        {
+            let post_gate = gate.as_ref().is_some_and(|gate| gate.progress.finished());
+            active.observe_history(qa, &tab.id, generation, epoch, qa_rows, post_gate)?;
+        }
+        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+        if let (Some(qa), Some(gate)) = (&qa, &gate)
+            && gate.progress.finished()
+            && (resumed || qa.manifest.case == "primary")
+            && let Some(lease) = fixture_lease.take()
+        {
+            if resumed {
+                drop(lease);
+                return Ok(());
+            } else {
+                active::retain_fixture(qa, &backend, &host, &workspace, lease, generation, size)?;
             }
         }
         // A pane whose program ended closes at once; the session goes on.
@@ -544,7 +687,7 @@ pub(super) fn run(
             || (workspace.tabs.len() == 1
                 && !active.screens.is_empty()
                 && active.screens.iter().all(|screen| screen.ended));
-        if !vacate::protected(&name) && watch.due(gone, Instant::now()) {
+        if !qa_active && !vacate::protected(&name) && watch.due(gone, Instant::now()) {
             match vacate_space(&backend, &stopper, &name, connected_at)? {
                 Vacated::Busy => watch.busy(Instant::now()),
                 Vacated::Failed(message) => {
@@ -795,40 +938,6 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .map(|tab| &mut tab.layout)
 }
 
-fn locate(workspace: &Workspace, address: &str) -> Option<(usize, usize)> {
-    workspace.tabs.iter().enumerate().find_map(|(tab, value)| {
-        value
-            .layout
-            .ids
-            .iter()
-            .position(|id| id.as_str() == address)
-            .map(|pane| (tab, pane))
-    })
-}
-
-fn focus_address(workspace: &mut Workspace, address: &str, available: &[ListedTerminal]) -> bool {
-    if let Some((tab, pane)) = locate(workspace, address) {
-        workspace.active = tab;
-        workspace.tabs[tab].layout.active = pane;
-        return true;
-    }
-    let Some(info) = available
-        .iter()
-        .find(|info| info.address == address && info.state == TerminalState::Live)
-    else {
-        if available.iter().any(|info| info.address == address) {
-            tracing::warn!(%address, "Herdr 2 terminal is no longer running");
-        }
-        return false;
-    };
-    let Ok(tab) = new_tab(info) else { return false };
-    // If the status poll saw a terminal disappear between list and attach,
-    // the worker reports the backend error and keeps the old saved layout.
-    workspace.tabs.push(tab);
-    workspace.active = workspace.tabs.len() - 1;
-    true
-}
-
 fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {
     let terminal = backend.core().run(&Run {
         keep: true,
@@ -857,132 +966,6 @@ fn label(info: &ListedTerminal) -> String {
         .map(crate::shell::herdr2_frame::session::one_line)
         .find(|text| !text.is_empty())
         .unwrap_or_else(|| "Shell".to_owned())
-}
-
-fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
-    let active = workspace
-        .tabs
-        .get(workspace.active)
-        .map(|tab| tab.id.clone());
-    for tab in &mut workspace.tabs {
-        let focus = tab.layout.ids.get(tab.layout.active).cloned();
-        tab.layout
-            .ids
-            .retain(|id| available.iter().any(|info| info.address == id.as_str()));
-        tab.layout.active = tab
-            .layout
-            .ids
-            .iter()
-            .position(|id| Some(id) == focus.as_ref())
-            .unwrap_or(0);
-        if let Some(info) = available.iter().find(|info| {
-            tab.layout
-                .ids
-                .first()
-                .is_some_and(|id| id.as_str() == info.address)
-        }) {
-            tab.label = label(info);
-        }
-    }
-    workspace.tabs.retain(|tab| !tab.layout.ids.is_empty());
-    workspace.active = workspace
-        .tabs
-        .iter()
-        .position(|tab| Some(&tab.id) == active.as_ref())
-        .unwrap_or(0);
-}
-
-fn reconcile_live(workspace: &mut Workspace, available: &[ListedTerminal]) {
-    reconcile(workspace, available);
-    let mut seen = workspace
-        .tabs
-        .iter()
-        .flat_map(|tab| tab.layout.ids.iter().map(|id| id.as_str().to_owned()))
-        .collect::<std::collections::HashSet<_>>();
-    for info in available {
-        if info.state == TerminalState::Live
-            && !seen.contains(&info.address)
-            && let Ok(mut tab) = new_tab(info)
-        {
-            // The first pane of a surviving split may have exited. Never reuse
-            // the split's stored tab id for an independently discovered pane.
-            while workspace.tabs.iter().any(|existing| existing.id == tab.id) {
-                tab.id.push('+');
-            }
-            seen.insert(info.address.clone());
-            workspace.tabs.push(tab);
-        }
-    }
-}
-
-pub(super) fn catalog_sessions(
-    root: Option<&Path>,
-    host: &str,
-    mut observed: Observations,
-) -> crate::Result<Vec<SessionInfo>> {
-    let mut names = store::sessions(root, host)?;
-    names.extend(observed.keys().cloned());
-    names.sort();
-    names.dedup();
-    let mut rows = names
-        .into_iter()
-        .map(|name| {
-            let mut saved = store::load_workspace(root, host, &name)
-                .inspect_err(|error| tracing::warn!(%error, %name, "Read Herdr 2 layout"))
-                .unwrap_or_default();
-            if let Some(Some(row)) = observed.remove(&name) {
-                reconcile_live(&mut saved, &row.terminals);
-                let statuses = row
-                    .terminals
-                    .iter()
-                    .filter(|terminal| terminal.state == TerminalState::Live)
-                    .map(crate::shell::herdr2_frame::CoreStatus::from)
-                    .collect();
-                let mut session = session_info(name, &saved, true, statuses);
-                session.core_id = Some(row.core_id);
-                session
-            } else {
-                session_info(name, &saved, false, Vec::new())
-            }
-        })
-        .collect::<Vec<_>>();
-    sort_sessions(&mut rows);
-    Ok(rows)
-}
-
-fn session_info(
-    name: String,
-    workspace: &Workspace,
-    confirmed: bool,
-    statuses: Vec<crate::shell::herdr2_frame::CoreStatus>,
-) -> SessionInfo {
-    SessionInfo {
-        name,
-        confirmed,
-        core_id: None,
-        statuses,
-        created: workspace.created,
-        doc: None,
-        tabs: workspace
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| TabInfo {
-                id: tab.id.clone(),
-                label: tab.label.clone(),
-                panes: tab
-                    .layout
-                    .ids
-                    .iter()
-                    .map(|id| id.as_str().to_owned())
-                    .collect(),
-                active: index == workspace.active,
-                focused_pane: tab.layout.active,
-                vertical: tab.layout.vertical,
-                auto_name: false,
-            })
-            .collect(),
-    }
 }
 
 fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {

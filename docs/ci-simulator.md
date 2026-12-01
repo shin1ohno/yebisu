@@ -748,7 +748,13 @@ are XCUITest hardware keys: Shift puts the Simulator in the hardware keyboard
 state and Control-Space switches the input source. The result does not prove real IME or hardware keyboard
 behaviour; the owner's iPad checks D1-D7 (PR) do.
 
-
 ### P15 host file entry
 
 `just guarded python3 scripts/ios/p15-entry-check.py --own-root <owned-root> --expected-head <full-sha> --simulator <leased-udid>` builds with `test-support`, compares SHA-256 of the exact-head built and installed executable and Info.plist, then runs the entry-specific XCTest against two synthetic `.invalid` saved targets and in-process peers. The fixture writes only under `p15-entry-qa`; it has no retained SSH authority. Collection of the actual sidecar and FIFO follows app termination even after XCTest failure. Run builds, tests and Simulator operations through the assigned Mac slot. This hash identity does not apply structural Mach-O admission to dynamic apps. This native result is not device IME, physical key, real-host or in-flight invalidation proof; see `p15-host-file-entry.md`.
+
+## Physical scrollback collector
+
+The `ipad-history` collector is a separate opt-in physical-device workflow. Simulator QA
+continues to test Simulator behavior only and cannot populate or approve a real-iPad result.
+The coordinator currently refuses to run until its collection and physical calibration are ready;
+see [scrollback.md](scrollback.md#ship-gate-real-ipad) for the pending owner actions and samples.

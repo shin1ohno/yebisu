@@ -1,5 +1,9 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid history QA configuration: {0}")]
+    HistoryConfig(&'static str),
+    #[error("incomplete history observation: {0}")]
+    HistoryObservation(&'static str),
     #[error("entry fixture rejected a target outside its mock peer set")]
     SettingsFileFixtureTarget,
     #[error("settings file worker unavailable")]

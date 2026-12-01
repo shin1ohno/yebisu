@@ -35,8 +35,11 @@ def load(path):
 
 
 def physical_ios(device):
-    hardware = device.get("hardwareProperties", {})
-    return hardware.get("reality") == "physical" and hardware.get("platform") == "iOS"
+    current = device.get("properties", {}).get("hardware", {})
+    legacy = device.get("hardwareProperties", {})
+    reality = consistent(current.get("reality"), legacy.get("reality"), "reality")
+    platform = consistent(current.get("platform"), legacy.get("platform"), "platform")
+    return reality == "physical" and platform == "iOS"
 
 
 def text(value):
@@ -44,16 +47,47 @@ def text(value):
     return value if isinstance(value, str) else ""
 
 
+def consistent(current, legacy, label):
+    current, legacy = text(current), text(legacy)
+    if current and legacy and current != legacy:
+        raise Unresolved(f"conflicting device {label}", status=3)
+    return current or legacy
+
+
+def developer_mode(value):
+    if isinstance(value, dict):
+        if len(value) != 1:
+            raise Unresolved("ambiguous device Developer Mode", status=3)
+        return next(iter(value))
+    return text(value)
+
+
 def describe(device):
-    hardware = device.get("hardwareProperties", {})
+    properties = device.get("properties", {})
+    hardware = properties.get("hardware", {})
+    state = properties.get("state", {})
+    connection = properties.get("connection", {})
+    software = properties.get("software", {})
+    old_hardware = device.get("hardwareProperties", {})
+    old_state = device.get("deviceProperties", {})
+    old_connection = device.get("connectionProperties", {})
     return {
         "identifier": text(device.get("identifier")),
-        "udid": text(hardware.get("udid")),
-        "name": text(device.get("deviceProperties", {}).get("name")),
-        "type": text(hardware.get("deviceType")),
-        "tunnel": text(device.get("connectionProperties", {}).get("tunnelState")),
-        "pairing": text(device.get("connectionProperties", {}).get("pairingState")),
-        "developer_mode": text(device.get("deviceProperties", {}).get("developerModeStatus")),
+        "udid": consistent(hardware.get("udid"), old_hardware.get("udid"), "UDID"),
+        "name": consistent(state.get("name"), old_state.get("name"), "name"),
+        "type": consistent(hardware.get("deviceType"), old_hardware.get("deviceType"), "type"),
+        "tunnel": text(old_connection.get("tunnelState")),
+        "connection_state": text(connection.get("state")),
+        "pairing": consistent(connection.get("pairingState"), old_connection.get("pairingState"), "pairing"),
+        "developer_mode": consistent(developer_mode(state.get("developerModeStatus")),
+                                     old_state.get("developerModeStatus"), "Developer Mode"),
+        "marketing_name": consistent(hardware.get("marketingName"), old_hardware.get("marketingName"), "marketing name"),
+        "product_type": consistent(hardware.get("productType"), old_hardware.get("productType"), "product type"),
+        "os_version": consistent(software.get("osVersionNumber", {}).get("stringValue"),
+                                 old_state.get("osVersionNumber"), "OS version"),
+        "os_build": consistent(software.get("osBuildVersions", {}).get("buildVersion", {}).get("name"),
+                               old_state.get("osBuildUpdate"), "OS build"),
+        "ddi_available": old_state.get("ddiServicesAvailable"),
     }
 
 

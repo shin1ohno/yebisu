@@ -31,8 +31,18 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 pub(crate) mod history;
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+mod history_device;
+#[cfg(all(test, unix))]
+mod history_fixture_tests;
+#[cfg(all(test, unix))]
+mod history_normal_launch_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+#[allow(dead_code)]
+mod history_transport;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]
@@ -58,6 +68,8 @@ mod saved_space_tests;
 mod screen;
 #[cfg(all(test, unix))]
 mod space_fleet;
+#[cfg(target_os = "ios")]
+mod ssh_stream;
 pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
@@ -509,8 +521,10 @@ impl Session {
                     });
                     // The official app's document is the `default` core's
                     // (#144 Design A); its reader is dropped with the worker.
-                    let doc_mailbox =
-                        (target.name == "default").then(herdr_doc_sync::DocMailbox::default);
+                    let use_doc = target.name == "default";
+                    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+                    let use_doc = use_doc && crate::history_device::active().is_none();
+                    let doc_mailbox = use_doc.then(herdr_doc_sync::DocMailbox::default);
                     let reader = match &doc_mailbox {
                         Some(mailbox) => herdr_doc_sync::DocSync::start(
                             doc,
@@ -530,9 +544,12 @@ impl Session {
                         None => (None, None),
                     };
                     #[cfg(all(target_os = "ios", not(test)))]
-                    let _discovery = if cfg!(target_abi = "sim")
-                        && std::env::var_os("YEBISU_CORE_QA").is_some()
-                    {
+                    let skip_discovery = cfg!(target_abi = "sim")
+                        && std::env::var_os("YEBISU_CORE_QA").is_some();
+                    #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
+                    let skip_discovery = skip_discovery || crate::history_device::active().is_some();
+                    #[cfg(all(target_os = "ios", not(test)))]
+                    let _discovery = if skip_discovery {
                         None
                     } else {
                         start_discovery(
@@ -560,6 +577,14 @@ impl Session {
                 crate::host_settings::authority::owner().retire(generation);
                 if let Err(error) = &result {
                     crate::diagnostics::record(ended_code(dialed, error));
+                    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+                    if let Some(qa) = crate::history_device::active() {
+                        let reason = match error {
+                            crate::Error::HistoryObservation(reason) | crate::Error::HistoryConfig(reason) => *reason,
+                            _ => "worker stopped or connection lost",
+                        };
+                        let _ = qa.record(serde_json::json!({"kind":"worker-failed", "connection_id":generation, "reason":reason}));
+                    }
                 }
                 if let Err(error) = result {
                     tracing::warn!(%error, "Herdr 2 connection stopped");
@@ -770,6 +795,14 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
 #[cfg(target_os = "ios")]
 pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
     use std::time::Duration;
+    #[cfg(not(target_abi = "sim"))]
+    if let Some(qa) = crate::history_device::active()
+        && (qa.manifest.host != host || qa.manifest.core_session != session)
+    {
+        return Err(crate::Error::HistoryConfig(
+            "connection does not match the allocated target",
+        ));
+    }
     let scan =
         sheprd_client::ssh::scan_host_key(host).map_err(|e| crate::Error::Ssh(e.to_string()))?;
     crate::hosts::authentication_gate(&scan)?;
@@ -778,42 +811,26 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
     let (stream, tunnel) = dial::dial(host, &command)?;
     stream.set_read_timeout(Some(Duration::from_millis(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let stream = SshStream { stream, tunnel };
+    let stream = ssh_stream::SshStream { stream, tunnel };
+    #[cfg(not(target_abi = "sim"))]
+    {
+        connect_history_stream(stream, crate::history_device::active().is_some())
+    }
+    #[cfg(target_abi = "sim")]
     Ok(history::backend(sheprd_core_client::Core::over(stream)?))
 }
-#[cfg(target_os = "ios")]
-struct SshStream {
-    stream: sheprd_client::Stream,
-    tunnel: herdr_ssh::Tunnel,
-}
-/// Ends the link's tunnel with the SDK's teardown receipt, never by dropping
-/// it alone, and records only the fixed outcome. This runs on the thread that
-/// drops the core client (never the UI thread) and waits at most the SDK's
-/// own teardown bounds.
-#[cfg(target_os = "ios")]
-impl Drop for SshStream {
-    fn drop(&mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
-        crate::diagnostics::record(match crate::tunnel_end::end(&self.tunnel) {
-            crate::tunnel_end::Ended::Complete => "core_teardown_complete",
-            crate::tunnel_end::Ended::Unproven => "core_teardown_unproven",
-        });
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
+    stream: S,
+    enabled: bool,
+) -> crate::Result<sheprd_core_client::CoreBackend> {
+    if enabled {
+        let (stream, accounting, lost) = history_transport::Observed::new(stream);
+        history_transport::register(accounting, lost)?;
+        return Ok(history::backend(sheprd_core_client::Core::over(stream)?));
     }
-}
-#[cfg(target_os = "ios")]
-impl std::io::Read for SshStream {
-    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        std::io::Read::read(&mut self.stream, bytes)
-    }
-}
-#[cfg(target_os = "ios")]
-impl std::io::Write for SshStream {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        std::io::Write::write(&mut self.stream, bytes)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        std::io::Write::flush(&mut self.stream)
-    }
+    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
 }
 
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;
