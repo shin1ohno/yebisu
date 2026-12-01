@@ -1,0 +1,56 @@
+//! The worker's read of its panes (N panes): one bounded wait per pass, on a
+//! live pane taken in turn; the others are drained without waiting, so an
+//! idle pass takes at most 8 ms however many panes the tab has.
+use super::active::Active;
+use crate::core::screen::Screen;
+use sheprd_backend::{SurfaceUpdate, Terminal as _};
+use std::time::Duration;
+
+/// Reads every live pane once; true when a screen changed. An ended
+/// program is a new epoch (its pane closes after, `close_ended`).
+pub(super) fn drain(active: &mut Active, pass: &mut usize, epoch: &mut u64) -> crate::Result<bool> {
+    let waiter = waiter(&active.screens, pass);
+    let mut changed = false;
+    for (index, (terminal, screen)) in active
+        .terminals
+        .iter_mut()
+        .zip(&mut active.screens)
+        .enumerate()
+    {
+        if screen.ended {
+            continue;
+        }
+        let wait = if Some(index) == waiter {
+            Duration::from_millis(8)
+        } else {
+            Duration::ZERO
+        };
+        for update in terminal.next(wait)? {
+            if matches!(update, SurfaceUpdate::Ended(_)) {
+                *epoch += 1;
+            }
+            screen.apply(update);
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// The live pane that waits this pass: the next one at or after
+/// `pass` modulo the pane count, so every live pane takes its turn. `None`
+/// when every pane has ended (the worker then sleeps instead).
+pub(super) fn waiter(screens: &[Screen], pass: &mut usize) -> Option<usize> {
+    let count = screens.len();
+    if count == 0 {
+        return None;
+    }
+    let start = *pass % count;
+    *pass = pass.wrapping_add(1);
+    (0..count)
+        .map(|offset| (start + offset) % count)
+        .find(|&index| !screens[index].ended)
+}
+
+#[cfg(test)]
+#[path = "poll_tests.rs"]
+mod tests;

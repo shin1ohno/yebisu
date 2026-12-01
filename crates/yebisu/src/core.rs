@@ -1,6 +1,10 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
 #[cfg(target_os = "ios")]
 mod dial;
+mod discovery;
+use discovery::DISCOVER;
+#[cfg(all(target_os = "ios", not(test)))]
+use discovery::start_discovery;
 #[cfg(test)]
 mod discovery_tests;
 mod doc_tabs;
@@ -30,6 +34,7 @@ mod herdr_doc_remove_tests;
 pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
+mod herdr_doc_tree;
 pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
@@ -52,6 +57,13 @@ mod live_core_tests;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+#[cfg(test)]
+mod pane_store_tests;
+pub(crate) mod pane_tree;
+#[cfg(test)]
+mod pane_tree_tests;
+#[cfg(test)]
+mod pane_worker_tests;
 mod paste;
 mod paste_path;
 #[cfg(test)]
@@ -152,6 +164,20 @@ pub(crate) enum Command {
     },
     Focus(usize),
     Orientation,
+    /// Zoom (N panes): the focused pane alone, or the tiled panes back.
+    ToggleZoom,
+    /// Close Pane, after the user confirmed it: terminal `0` ends and its
+    /// neighbours take its room. The last pane closes the tab.
+    ClosePane(String),
+    /// A step of Resize Left/Right/Up/Down on the focused pane.
+    ResizePane(pane_tree::Direction),
+    /// Resize mode's drag: the line after child `index` of the split at
+    /// `path` moves to frame cell `at`.
+    MoveDivider {
+        path: Vec<usize>,
+        index: usize,
+        at: u16,
+    },
     #[cfg(test)]
     PauseInput(crate::handoff::PublicationGate),
     #[cfg(test)]
@@ -181,6 +207,26 @@ pub(crate) struct TabInfo {
     pub(crate) vertical: bool,
     /// A document tab without a name: `label` is its position (#144).
     pub(crate) auto_name: bool,
+    /// The rows and columns of `panes` (N panes); `None` for a flat row or
+    /// column of them, as `vertical` says.
+    pub(crate) tree: Option<pane_tree::Node>,
+    pub(crate) zoomed: bool,
+    /// A document layout yebisu cannot edit: no split, close or resize.
+    pub(crate) protected: bool,
+}
+
+impl TabInfo {
+    /// The tab's tree: `tree`, or the flat row (column) of `panes`.
+    pub(crate) fn layout(&self) -> Option<pane_tree::Node> {
+        let panes = self.panes.iter().map(String::as_str).collect::<Vec<_>>();
+        if panes.is_empty() {
+            return None;
+        }
+        match &self.tree {
+            Some(tree) if tree.terminals() == panes => Some(tree.clone()),
+            _ => Some(pane_tree::Node::flat(&panes, self.vertical)),
+        }
+    }
 }
 
 /// What the `herdr-app` document adds to the `default` session's row
@@ -880,87 +926,4 @@ fn sort_sessions(rows: &mut [SessionInfo]) {
             &right.name,
         ))
     });
-}
-
-// Query existing daemon sockets. hc connect and hc ls may start a core,
-// which is only appropriate for an explicit user connection.
-const DISCOVER: &str = concat!(
-    r#"if command -v python3 >/dev/null 2>&1; then
-    exec python3 -I - <<'YEBISU_CORE_DISCOVERY'
-"#,
-    include_str!("shell/herdr2_frame/discover.py"),
-    r#"
-YEBISU_CORE_DISCOVERY
-fi
-printf '\000'
-for session in "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core/"*; do
-    [ -d "$session" ] && printf '%s\000' "${session##*/}"
-done
-exit 0
-"#,
-);
-
-#[cfg(all(target_os = "ios", not(test)))]
-fn start_discovery(
-    (host, current): (String, String),
-    root: Option<std::path::PathBuf>,
-    mailbox: SessionList,
-    inbox: Arc<Mutex<Live>>,
-    stop: Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    use std::{thread, time::Duration};
-
-    let stopper = vacate::stopper(&host);
-    thread::Builder::new()
-        .name("yebisu-core-discovery".into())
-        .spawn(move || {
-            let stopped = || stop.load(Ordering::Acquire);
-            while !stopped() {
-                let output = sheprd_client::run_ssh_command(
-                    &host,
-                    DISCOVER,
-                    Duration::from_secs(3),
-                    48_000,
-                    stopped,
-                )
-                .ok()
-                .and_then(|(exit, output)| exit.success().then_some(output));
-                if !stopped()
-                    && let Ok(true) =
-                        record_discovery(&mailbox, root.as_deref(), &host, output.as_deref())
-                    && let Ok(mut live) = inbox.lock()
-                {
-                    live.dirty = true;
-                }
-                // A space found vacant at two polls, 5 s apart, goes: its
-                // server is stopped (if still empty) and its row leaves the
-                // sidebar. A failure is the screen's notice until the space
-                // goes or the user acts.
-                for vacant in due_vacancies(&mailbox, std::time::Instant::now(), &current) {
-                    if stopped() {
-                        break;
-                    }
-                    let result = retire_vacant(&mailbox, root.as_deref(), &host, &vacant, &stopper);
-                    if let Ok(mut live) = inbox.lock() {
-                        if let Err(error) = &result {
-                            tracing::warn!(%error, space = %vacant.0, "Herdr 2 space did not stop");
-                            live.status = mailbox
-                                .lock()
-                                .ok()
-                                .and_then(|lists| lists.notice.clone())
-                                .unwrap_or_default();
-                        }
-                        live.dirty = true;
-                    }
-                }
-                // The active session still uses its own one-second listing.
-                for _ in 0..50 {
-                    if stopped() {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        })
-        .map(drop)
 }

@@ -7,7 +7,10 @@ pub(crate) mod presentation;
 use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
-    core::{Command as CoreCommand, SessionInfo, TabInfo},
+    core::{
+        Command as CoreCommand, SessionInfo, TabInfo,
+        pane_tree::{Direction, Layout, layout, neighbour},
+    },
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
@@ -125,6 +128,13 @@ pub(crate) fn supported(command: Command) -> bool {
             | PreviousPane
             | Zoom
             | ClosePane
+            // N panes: step resize and Resize mode (Herdr 2 locally,
+            // Herdr 1 through the daemon's advertised `pane.resize`).
+            | ResizeLeft
+            | ResizeRight
+            | ResizeUp
+            | ResizeDown
+            | ResizeMode
             | CloseTab
             | TabNumber(1..=9)
             | ToggleSidebar
@@ -243,6 +253,13 @@ fn core_recognizes(command: Command) -> bool {
             | FocusDown
             | NextPane
             | PreviousPane
+            | Zoom
+            | ClosePane
+            | ResizeLeft
+            | ResizeRight
+            | ResizeUp
+            | ResizeDown
+            | ResizeMode
             | ToggleSidebar
             | Palette
     )
@@ -275,10 +292,12 @@ fn core_action(
         CloseTab => current
             .map(|tab| CoreCommand::CloseTab(tab.id.clone()))
             .ok_or(R::MissingTarget),
+        // Any number of panes: the focused pane splits (N panes), unless the
+        // tab's document layout is one the iPad cannot change.
         SplitRight | SplitDown => {
             let tab = current.ok_or(R::MissingTarget)?;
-            if tab.panes.len() != 1 {
-                return Err(R::SplitFull);
+            if tab.protected {
+                return Err(R::Unsupported);
             }
             Ok(CoreCommand::SplitInDirection(command == SplitDown))
         }
@@ -301,25 +320,114 @@ fn core_action(
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
             focus_action(command, current.ok_or(R::MissingTarget)?)
         }
+        Zoom => {
+            let tab = current.ok_or(R::MissingTarget)?;
+            if tab.panes.len() < 2 {
+                return Err(R::NeedTwoPanes);
+            }
+            Ok(CoreCommand::ToggleZoom)
+        }
+        // Confirmed first (`pane_controls.rs`); the last pane is Close Tab.
+        ClosePane => {
+            let tab = current.ok_or(R::MissingTarget)?;
+            if tab.protected {
+                return Err(R::Unsupported);
+            }
+            let pane = tab.panes.get(tab.focused_pane).ok_or(R::MissingTarget)?;
+            Ok(CoreCommand::ClosePane(pane.clone()))
+        }
+        ResizeLeft | ResizeRight | ResizeUp | ResizeDown => {
+            let tab = current.ok_or(R::MissingTarget)?;
+            if tab.panes.len() < 2 {
+                return Err(R::NeedTwoPanes);
+            }
+            if tab.protected || tab.zoomed {
+                return Err(R::Unsupported);
+            }
+            let direction = direction(command).ok_or(R::Unsupported)?;
+            if !resizable(tab, direction) {
+                return Err(R::WrongOrientation);
+            }
+            Ok(CoreCommand::ResizePane(direction))
+        }
         _ => Err(R::Unsupported),
     }
 }
 
+/// The screen direction of a focus or resize command.
+fn direction(command: Command) -> Option<Direction> {
+    use Command::*;
+    Some(match command {
+        FocusLeft | ResizeLeft => Direction::Left,
+        FocusRight | ResizeRight => Direction::Right,
+        FocusUp | ResizeUp => Direction::Up,
+        FocusDown | ResizeDown => Direction::Down,
+        _ => return None,
+    })
+}
+
+/// The tab laid out on a fixed canvas: the arrangement focus and resize
+/// availability are judged on, whatever the column's size (N panes).
+fn virtual_layout(tab: &TabInfo) -> Option<(crate::core::pane_tree::Node, Layout)> {
+    let tree = tab.layout()?;
+    let laid = layout(&tree, 4096, 4096, None);
+    laid.fits.then_some((tree, laid))
+}
+
+/// Whether the focused pane has a line to move along `direction`'s axis.
+fn resizable(tab: &TabInfo, direction: Direction) -> bool {
+    virtual_layout(tab).is_some_and(|(tree, laid)| {
+        crate::core::pane_tree::step(&tree, &laid, tab.focused_pane, direction, 1, 1).is_some()
+    })
+}
+
+/// Resize mode needs a line to drag: two panes or more the iPad may change.
+pub(crate) fn resize_mode_check(
+    session: &SessionInfo,
+) -> Result<(), availability::UnavailableReason> {
+    use availability::UnavailableReason as R;
+    let tab = session
+        .tabs
+        .iter()
+        .find(|tab| tab.active)
+        .ok_or(R::MissingTarget)?;
+    if tab.panes.len() < 2 {
+        return Err(R::NeedTwoPanes);
+    }
+    if tab.protected || tab.zoomed {
+        return Err(R::Unsupported);
+    }
+    Ok(())
+}
+
+/// Resize mode needs a line to drag: two panes or more the iPad may change.
+#[cfg(test)]
+pub(crate) fn resize_mode_available(session: &SessionInfo) -> bool {
+    resize_mode_check(session).is_ok()
+}
+
+/// Next/Previous visit every pane in tree order and wrap; arrows go to the
+/// nearest pane on that side (`pane_tree::neighbour`), none at the edge.
 fn focus_action(
     command: Command,
     tab: &TabInfo,
 ) -> Result<CoreCommand, availability::UnavailableReason> {
     use availability::UnavailableReason as R;
-    if tab.panes.len() != 2 {
+    let count = tab.panes.len();
+    if count < 2 {
         return Err(R::NeedTwoPanes);
     }
+    let focused = tab.focused_pane.min(count - 1);
     let next = match command {
-        Command::NextPane | Command::PreviousPane => 1 - tab.focused_pane,
-        Command::FocusLeft if !tab.vertical => 0,
-        Command::FocusRight if !tab.vertical => 1,
-        Command::FocusUp if tab.vertical => 0,
-        Command::FocusDown if tab.vertical => 1,
-        _ => return Err(R::WrongOrientation),
+        Command::NextPane => (focused + 1) % count,
+        Command::PreviousPane => (focused + count - 1) % count,
+        _ => {
+            let direction = direction(command).ok_or(R::WrongOrientation)?;
+            let Some((_, laid)) = virtual_layout(tab) else {
+                return Err(R::WrongOrientation);
+            };
+            neighbour(&laid.rects, focused, direction).ok_or(R::WrongOrientation)?
+        }
     };
     if next == tab.focused_pane {
         return Err(R::AlreadyFocused);
@@ -449,6 +557,10 @@ impl Smoke {
                 return Err(crate::Error::PaletteUiContext);
             }
             command if rename(command) => return self.run_rename_command(command),
+            Command::ResizeMode if self.terminal.core_mode => {
+                self.toggle_resize_mode();
+                return Ok(());
+            }
             _ => {}
         }
         if self.terminal.core_mode {
@@ -462,6 +574,8 @@ impl Smoke {
                     let host = self.terminal.reconnect.target.clone();
                     self.core_tab_action(&host, self.terminal.link.generation, &id, close)?;
                 }
+                // Close Pane asks first; the confirmation sends it.
+                CoreCommand::ClosePane(pane) => self.ask_close_pane(pane),
                 _ => self.try_core_command(action)?,
             }
             return Ok(());
@@ -539,3 +653,7 @@ mod tests;
 #[cfg(test)]
 #[path = "actions/availability_tests.rs"]
 mod availability_tests;
+
+#[cfg(test)]
+#[path = "action_panes_tests.rs"]
+mod panes_tests;

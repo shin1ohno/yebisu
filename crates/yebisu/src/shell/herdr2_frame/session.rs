@@ -288,6 +288,9 @@ pub(super) fn bootstrap_catalog(name: &str) -> Vec<SessionInfo> {
             focused_pane: 0,
             vertical: false,
             auto_name: false,
+            tree: None,
+            zoomed: false,
+            protected: false,
         }],
     }]
 }

@@ -3,13 +3,12 @@ use super::{
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
-    screen::{self, Screen},
-    sort_sessions,
+    screen, sort_sessions,
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
-use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
+use sheprd_backend::{Size, Terminal as _};
 use sheprd_core_client::{
     CoreBackend,
     wire::{Run, Terminal as ListedTerminal},
@@ -25,11 +24,14 @@ use std::{
 };
 
 pub(super) mod active;
+mod panes;
+mod poll;
 mod tab_commands;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
+use panes::{Done, Panes};
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -182,6 +184,7 @@ pub(super) fn run(
     sort_sessions(&mut sessions);
     drop(storage);
     let mut published_epoch = None;
+    let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
     #[cfg(test)]
@@ -501,42 +504,17 @@ pub(super) fn run(
                     epoch += 1;
                 }
                 Command::CloseTab(id) => {
-                    let Some(index) = workspace.tabs.iter().position(|tab| tab.id == id) else {
-                        continue;
-                    };
-                    let was_active = index == workspace.active;
-                    let saved = &mut workspace.tabs[index].layout;
-                    let count = saved.ids.len();
-                    let focused = saved.ids.get(saved.active).cloned();
-                    saved.ids.retain(|pane| match backend.kill(pane) {
-                        Ok(()) => false,
-                        Err(error) => {
-                            command_error = Some(format!("Could not close Herdr 2 tab: {error}"));
-                            true
-                        }
-                    });
-                    if saved.ids.len() == count {
-                        continue;
+                    let place = (id.as_str(), size, column.latest());
+                    if panes::close_tab(
+                        &backend,
+                        &mut workspace,
+                        &mut active,
+                        place,
+                        &mut command_error,
+                    )? {
+                        epoch += 1;
+                        persist = true;
                     }
-                    if saved.ids.is_empty() {
-                        workspace.tabs.remove(index);
-                        if index < workspace.active {
-                            workspace.active -= 1;
-                        } else if index == workspace.active {
-                            workspace.active = index.min(workspace.tabs.len().saturating_sub(1));
-                        }
-                    } else {
-                        saved.active = saved
-                            .ids
-                            .iter()
-                            .position(|pane| Some(pane) == focused.as_ref())
-                            .unwrap_or(0);
-                    }
-                    if was_active {
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
-                    }
-                    epoch += 1;
-                    persist = true;
                 }
                 Command::FocusAddress(address) => {
                     if !tab_commands::focus_address(
@@ -554,60 +532,76 @@ pub(super) fn run(
                     changed = true;
                     epoch += 1;
                 }
-                Command::Split | Command::SplitInDirection(_) => {
-                    // A document tab splits with its labels, or not at all.
-                    let spawn = match doc.split_spawn(&workspace) {
-                        Ok(spawn) => spawn,
-                        Err(error) => {
-                            command_error = Some(error.to_string());
-                            continue;
+                Command::Split
+                | Command::SplitInDirection(_)
+                | Command::ToggleZoom
+                | Command::Orientation
+                | Command::ResizePane(_)
+                | Command::MoveDivider { .. }
+                | Command::ClosePane(_) => {
+                    let panes = Panes {
+                        backend: &backend,
+                        doc: &doc,
+                        writer: doc_writer.as_ref(),
+                        size,
+                        column: column.latest(),
+                        place: (&host, &name),
+                    };
+                    let done = match command.command {
+                        Command::SplitInDirection(vertical) => {
+                            panes.split(&mut workspace, &mut active, Some(vertical))?
                         }
+                        Command::Split => panes.split(&mut workspace, &mut active, None)?,
+                        Command::ToggleZoom => panes.zoom(&mut workspace),
+                        Command::Orientation => panes.turn(&mut workspace)?,
+                        Command::ResizePane(direction) => panes.resize(&mut workspace, direction),
+                        Command::MoveDivider { path, index, at } => {
+                            panes.drag(&mut workspace, (&path, index, at))
+                        }
+                        Command::ClosePane(address) => {
+                            match panes.close(&mut workspace, &mut active, &address)? {
+                                Some(done) => done,
+                                // The last pane: Close Tab.
+                                None => {
+                                    let Some(tab) = workspace.tabs.get(workspace.active) else {
+                                        continue;
+                                    };
+                                    let place = (tab.id.clone(), size, column.latest());
+                                    let closed = panes::close_tab(
+                                        &backend,
+                                        &mut workspace,
+                                        &mut active,
+                                        (&place.0, place.1, place.2),
+                                        &mut command_error,
+                                    )?;
+                                    if closed { Done::Changed } else { Done::Nothing }
+                                }
+                            }
+                        }
+                        _ => Done::Nothing,
                     };
-                    let Some(saved) = active_layout_mut(&mut workspace) else {
-                        continue;
-                    };
-                    if saved.ids.len() >= 2 {
-                        continue;
+                    match done {
+                        Done::Nothing => {}
+                        Done::Changed => {
+                            persist = true;
+                            epoch += 1;
+                            changed = true;
+                        }
+                        Done::Refused(error) => command_error = Some(error),
+                        // A split whose intent failed still drew its pane.
+                        Done::Partly(error) => {
+                            persist = true;
+                            epoch += 1;
+                            changed = true;
+                            command_error = Some(error);
+                        }
                     }
-                    let vertical = match command.command {
-                        Command::SplitInDirection(vertical) => vertical,
-                        _ => saved.vertical,
-                    };
-                    let info = backend.spawn(&spawn)?;
-                    let written = saved.ids.first().map(|first| {
-                        doc.split_written(doc_writer.as_ref(), first, &info.id, vertical)
-                    });
-                    if let Some(Err(error)) = written {
-                        command_error = Some(error.to_string());
-                    }
-                    let terminal = backend.attach(
-                        &info.id,
-                        screen::pane_size(size, 2, vertical, column.latest())?,
-                        Role::Active,
-                    )?;
-                    saved.ids.push(info.id);
-                    saved.vertical = vertical;
-                    active.terminals.push(terminal);
-                    active.screens.push(Screen::default());
-                    saved.active = 1;
-                    persist = true;
-                    epoch += 1;
-                    changed = true;
                 }
                 Command::Focus(index) if index < active.terminals.len() => {
                     let saved = active_layout_mut(&mut workspace).ok_or(crate::Error::CoreState)?;
                     active.focus(saved, index)?;
                     persist = true;
                     epoch += 1;
-                    changed = true;
-                }
-                Command::Orientation => {
-                    let Some(saved) = active_layout_mut(&mut workspace) else {
-                        continue;
-                    };
-                    saved.vertical ^= true;
-                    epoch += 1;
-                    persist = true;
                     changed = true;
                 }
                 _ => {}
@@ -636,18 +630,7 @@ pub(super) fn run(
             #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
             let qa_drained = false;
             if !qa_drained {
-                for (terminal, screen) in active.terminals.iter_mut().zip(&mut active.screens) {
-                    if screen.ended {
-                        continue;
-                    }
-                    for update in terminal.next(Duration::from_millis(8))? {
-                        if matches!(update, SurfaceUpdate::Ended(_)) {
-                            epoch += 1;
-                        }
-                        screen.apply(update);
-                        changed = true;
-                    }
-                }
+                changed |= poll::drain(&mut active, &mut pass, &mut epoch)?;
             }
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]

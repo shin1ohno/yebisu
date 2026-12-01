@@ -27,6 +27,9 @@ fn tab(id: &str, panes: &[&str]) -> TabInfo {
         focused_pane: 0,
         vertical: false,
         auto_name: false,
+        tree: None,
+        zoomed: false,
+        protected: false,
     }
 }
 

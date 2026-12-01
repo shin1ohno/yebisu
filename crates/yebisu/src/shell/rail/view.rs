@@ -269,6 +269,10 @@ impl Smoke {
                             Some(reason) => format!("Expand sidebar, {reason}"),
                             None => "Expand sidebar".to_owned(),
                         })
+                        .children(crate::qa_ax::mark(
+                            crate::qa_ax::ids::RAIL_EXPAND,
+                            "Expand sidebar",
+                        ))
                         .when(expand_reason.is_none(), |button| {
                             button.on_click(cx.listener(|this, _, _, cx| {
                                 this.expand_sidebar();

@@ -1,0 +1,78 @@
+{
+  "spaces": [
+    {
+      "id": "sp00000000000000000000000000000020",
+      "name": "nested",
+      "folder": "/Users/owner/src/beta",
+      "tabs": [
+        {
+          "id": "tb00000000000000000000000000000021",
+          "name": "",
+          "root": {
+            "id": "tb00000000000000000000000000000021",
+            "type": "row",
+            "x-future-node": {
+              "keep": true
+            },
+            "children": [
+              {
+                "id": "p00000000000000000000000000000022",
+                "type": "block",
+                "size": {
+                  "px": 320
+                },
+                "content": {
+                  "terminal": "t1"
+                }
+              },
+              {
+                "id": "s00000000000000000000000000000023",
+                "type": "column",
+                "size": {
+                  "weight": 2.0
+                },
+                "children": [
+                  {
+                    "id": "p00000000000000000000000000000024",
+                    "type": "block",
+                    "content": {
+                      "terminal": "t2"
+                    },
+                    "x-future-block": "kept"
+                  },
+                  {
+                    "id": "s00000000000000000000000000000025",
+                    "type": "row",
+                    "children": [
+                      {
+                        "id": "p00000000000000000000000000000026",
+                        "type": "block",
+                        "size": {
+                          "weight": 1.0
+                        },
+                        "content": {
+                          "terminal": "t3"
+                        }
+                      },
+                      {
+                        "id": "p00000000000000000000000000000027",
+                        "type": "block",
+                        "size": {
+                          "weight": 3.0
+                        },
+                        "content": {
+                          "terminal": "t4"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "x-future-space": 1
+    }
+  ]
+}

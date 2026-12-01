@@ -25,6 +25,7 @@ pub(crate) mod mod_dock;
 pub(crate) mod mods;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
+pub(crate) mod pane_controls;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
@@ -156,6 +157,8 @@ pub(crate) struct ShellState {
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    /// Herdr 2's Close Pane question and Resize mode (N panes).
+    pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
     /// #238 E-1 spike: the mod scene drawn in M2.

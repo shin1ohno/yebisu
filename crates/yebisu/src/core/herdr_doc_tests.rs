@@ -280,11 +280,12 @@ fn terminals_are_depth_first_and_drawability_follows_the_tree() -> Outcome {
             vec!["t1"],
             Drawable::One,
         ),
+        // N panes: three terminals in rows and columns are drawn.
         (
             fixture!("tree-three-panes"),
             0,
             vec!["t1", "t2", "t3"],
-            Drawable::Not,
+            Drawable::Many,
         ),
         (fixture!("tree-stack"), 0, vec!["t1", "t2"], Drawable::Not),
         (fixture!("tree-mod"), 0, vec!["t1"], Drawable::Not),
@@ -338,9 +339,11 @@ fn two_terminals_draw_only_under_one_direction() -> Outcome {
             json!({"type": "row", "children": [{"type": "column", "children": [block("a", "t1")]}, block("b", "t2")]}),
             Drawable::Two { vertical: false },
         ),
+        // Mixed containers around two terminals are a tree of their own
+        // (N panes), drawn as it is laid out.
         (
             json!({"type": "column", "children": [{"type": "row", "children": [block("a", "t1"), block("b", "t2")]}]}),
-            Drawable::Not,
+            Drawable::Many,
         ),
         (
             json!({"type": "grid", "children": [block("a", "t1")]}),
@@ -582,13 +585,17 @@ fn split_in_the_other_direction_wraps_the_block() -> Outcome {
 }
 
 #[test]
-fn split_only_writes_a_one_pane_tree() -> Outcome {
+fn split_refuses_only_protected_trees() -> Outcome {
+    // N panes: any tree of terminals in rows and columns splits.
     for (original, terminal) in [
         (fixture!("tree-px"), "t1"),
-        (fixture!("tree-three-panes"), "t1"),
-        (fixture!("tree-float"), "t1"),
-        (fixture!("tree-mod"), "t1"),
+        (fixture!("tree-three-panes"), "t3"),
     ] {
+        let intent = split(terminal, Axis::Row);
+        let next = changed(apply(&original, &intent)?)?;
+        check_write(&original, &next, &intent).map_err(|e| format!("{e}"))?;
+    }
+    for (original, terminal) in [(fixture!("tree-float"), "t1"), (fixture!("tree-mod"), "t1")] {
         assert!(
             matches!(
                 apply(&original, &split(terminal, Axis::Row)),

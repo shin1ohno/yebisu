@@ -69,6 +69,10 @@ ios-p3:
 ios-p9:
     python3 scripts/guarded.py python3 scripts/ios/p9-check.py
 
+# N panes: SmokeQA testPanesCore on the mock Herdr 2 core, then its wire receipts.
+ios-panes:
+    python3 scripts/guarded.py python3 scripts/ios/panes-check.py
+
 # Native lifecycle, atomic settings persistence and process restart.
 ios-p10:
     python3 scripts/guarded.py python3 scripts/ios/p10-check.py

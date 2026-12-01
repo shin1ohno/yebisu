@@ -21,10 +21,9 @@ pub(super) fn finished(error: &sheprd_core_client::Error) -> bool {
 /// Takes pane `index` out of `saved`. The pane before it (left or above)
 /// is in use after when the removed one was, else the first.
 pub(super) fn remove_pane(saved: &mut Saved, index: usize) {
-    if index >= saved.ids.len() {
+    if saved.remove(index).is_none() {
         return;
     }
-    saved.ids.remove(index);
     if index < saved.active || (index == saved.active && index > 0) {
         saved.active -= 1;
     }

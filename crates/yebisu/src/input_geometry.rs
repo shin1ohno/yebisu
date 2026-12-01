@@ -7,6 +7,29 @@ use crate::{shell::style::metric, terminal};
 mod pane_layout;
 pub(crate) use pane_layout::PanePlacement;
 
+/// How many of `rects` a line across them meets at most: side by side
+/// (`.0`, along a row of cells) and stacked (`.1`). A flat row of N is
+/// `(N, 1)`, a column of N `(1, N)`.
+pub(crate) fn across(rects: &[SurfaceRect]) -> (usize, usize) {
+    let meets = |at: u16, start: fn(&SurfaceRect) -> u16, len: fn(&SurfaceRect) -> u16| {
+        rects
+            .iter()
+            .filter(|r| start(r) <= at && at < start(r).saturating_add(len(r).max(1)))
+            .count()
+    };
+    let side = rects
+        .iter()
+        .map(|r| meets(r.y, |r| r.y, |r| r.height))
+        .max()
+        .unwrap_or(1);
+    let stacked = rects
+        .iter()
+        .map(|r| meets(r.x, |r| r.x, |r| r.width))
+        .max()
+        .unwrap_or(1);
+    (side.max(1), stacked.max(1))
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct InputGeometry {
     /// Actual cell area. The terminal chrome sits outside these bounds.

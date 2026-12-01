@@ -180,6 +180,9 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
                 focused_pane: 0,
                 vertical: false,
                 auto_name: true,
+                tree: None,
+                zoomed: false,
+                protected: false,
             })
             .collect(),
         busy: busy.iter().map(|t| (*t).to_owned()).collect(),

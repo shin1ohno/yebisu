@@ -51,6 +51,7 @@ pub(super) fn saved(active: usize, vertical: bool) -> crate::Result<Saved> {
         ids: vec![TerminalId::new("t1")?, TerminalId::new("t2")?],
         active,
         vertical,
+        ..Saved::default()
     })
 }
 

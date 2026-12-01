@@ -39,6 +39,17 @@ must pass: the size, the shape, the changed path, and the ids. If the
 document's outer shape changes in a way this build cannot read, yebisu writes
 nothing (Design D-5).
 
+## N panes
+
+A tab of terminal blocks in rows and columns, at any depth and with any number
+of children, is drawn as its own tree and changed in place: `Split` beside the
+focused terminal wherever it is, `SetWeights` (Resize) and `SetAxis` (Toggle
+split direction) on one container, each passing the same write gates
+(`core/herdr_doc_tree.rs`, `docs/panes.md`). A tab holding anything else is
+protected: every terminal is listed, none of its tree is written. Fixtures
+`tree-nested-panes.json` (four panes, both axes, `px` and weights, unknown
+fields) and `tree-many-panes.json` (seventeen panes) cover it.
+
 ## Fixtures
 
 All are synthetic until a real document is attached to issue #144 (owner

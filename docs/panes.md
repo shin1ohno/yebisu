@@ -1,0 +1,79 @@
+# Herdr 2 panes: any number, as a tree
+
+A Herdr 2 tab holds any number of panes, arranged as rows and columns of any
+depth: the `herdr-app` layout model limited to terminals. Herdr 1 is
+unchanged: its daemon owns the layout, and yebisu only sends its pane commands.
+
+"Any number" means no product limit on the count and no refusal because the
+column is full. The limits that remain are the existing ones:
+
+- the iPad's layout file stays within 64 KiB; a split that would pass it is
+  refused before it starts a terminal ("The iPad's layout file is full");
+- a shared document stays within 1 MiB, and a split that would wrap a pane
+  more than 40 containers deep is refused (readers refuse JSON nested past
+  128 levels). A split along the pane's own row or column never nests, so it
+  is never refused for depth;
+- each terminal is a process on the host, with its own scrollback.
+
+## What the user does
+
+| Action | Where | What happens |
+|---|---|---|
+| Split right / Split down | ⌘D / ⇧⌘D, `…` menu, palette | A new terminal beside the focused pane, focused. Beside it in the same row (column) when the pane's parent runs that way, taking half its share; otherwise the pane is wrapped in a new column (row). |
+| Pane 1 … Pane N | `…` menu (one row per pane), compact pager | Focuses that pane. The pager keeps its three-dot window and "Pane i of N". |
+| Next / Previous pane | ⌥⌘] / ⌥⌘[, `…` menu (Next) | Every pane in tree order, wrapping. |
+| Focus left/right/up/down | ⌥⌘ arrows | The nearest pane on that side: beside the pane first, then the closest, then tree order. Nothing at the edge. |
+| Zoom pane | ⇧⌘↩, `…` menu | The focused pane alone; the tree, the other panes and their sizes stay. Again to return. A split ends Zoom. |
+| Close pane… | ⌘W, `…` menu | Always asks. Close ends that terminal only; its neighbours take its room (a row or column left with one pane is replaced by it). The pane before it takes the focus. The last pane is Close Tab. A changed pane or connection refuses the old question. |
+| Toggle split direction | `…` menu | Turns the split nearest the focused pane, nothing else. |
+| Resize left/right/up/down | palette | Moves the focused pane's line on that side (its other line at the window's edge) by two cells. |
+| Resize panes | `…` menu, palette | Resize mode: a handle on every line. A pointer or a finger drags one line (one move when it is let go); the bar's arrows step the focused pane's line; Done ends it. A tab, host or connection change ends it. Outside Resize mode presses are the terminal's, as before. |
+
+## Small columns (Option C)
+
+The panes are tiled while every pane keeps the 280 × 206 pt minimum along each
+axis its tree divides, and the column is at least 568 pt wide; Compact and the
+software keyboard (`focus_only`) also draw one pane. Otherwise the focused pane
+takes the whole column and the others keep the size they last had (they do
+not reflow at each threshold). A split is never refused for that: the new pane
+is created and focused, and the tree comes back when the column is wide
+enough. The flat one- and two-pane cases keep their old arithmetic exactly
+(`core/screen_tests/tree.rs` `a_flat_row_keeps_the_equal_pane_rule`).
+
+## Layout file (version 3)
+
+`core/store.rs` writes version 3: each tab keeps `ids` in tree order, `active`,
+`vertical`, `zoomed`, and `tree` when the layout is not a flat equal row. The
+tree is a flat list of nodes in depth-first order, each naming its parent's
+position, so the file's nesting does not grow with the tree's depth. Versions
+1 and 2 still load (as flat tabs, with no pane-count limit). Before the first
+version 3 write over an older file, the file is copied once to
+`core-<host>-<session>.pre-v3.json`; an older build reads that copy if it is
+renamed back over the layout file. An older build cannot read version 3.
+
+## The shared `herdr-app` document
+
+`core/herdr_doc_tree.rs`: a tab whose tree holds only terminal blocks in rows
+and columns (any number of children, any depth, `weight` or `px` sizes) is
+drawn as that tree, with the document's own node ids. Its splits, Resize and
+Toggle split direction are intents on the latest document (`Split` anywhere in
+the tree, `SetWeights`, `SetAxis`): only the container they name changes, and
+every unknown field stays. Close Pane ends the terminal; the ended-pane pruning
+(`ended_spaces.rs`) removes its block as before.
+
+A tab holding a stack, a mod or agent block, a floating block, an unknown type,
+or a root that is itself a block, is protected: every terminal is listed and
+reachable (menu rows, pager, Next pane), drawn one at a time, and the iPad
+never splits, closes, resizes or turns it.
+
+## Evidence
+
+- Linux: `core/pane_tree*`, `core/pane_store_tests.rs`,
+  `core/pane_worker_tests.rs`, `core/herdr_doc_tree_tests.rs`,
+  `core/doc_tabs_tests.rs`, `core/screen_tests/tree.rs`,
+  `actions/panes_tests` (`action_panes_tests.rs`),
+  `shell/pane_controls_tests.rs` (real pointer drag, confirmation).
+- Simulator: `just ios-panes` (`scripts/ios/panes-check.py`, SmokeQA
+  `testPanesCore`).
+- Physical iPad, physical trackpad and Mac (Designed for iPad) are owner checks:
+  `docs/device-check.md` "N panes".

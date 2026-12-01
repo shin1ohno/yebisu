@@ -543,7 +543,7 @@ UIKit pin is `b2fa7811fa9fad9592f47b06d851fc0c33facb16` (merged PR #7).
    Control-V instead of reading the clipboard. Herdr 2 supports text paste;
    image paste uses terminal.put in Herdr 2 (2 MiB PNG after downscale). Repeat with a program requesting
    kitty key reports and after unplug/replug. Candidate options are visual only.
-5. Tap **Split (2 panes)**. Both remote terminals must remain visible. Tap
+5. Tap **Split pane** (formerly Split (2 panes)). Both remote terminals must remain visible. Tap
    **Pane 1** and **Pane 2**, type distinct markers, and confirm routing only to
    the selected pane. Toggle split direction to compare stacked and side-by-side
    layouts without rebuilding. Rotation must resize both programs.
@@ -558,8 +558,9 @@ UIKit pin is `b2fa7811fa9fad9592f47b06d851fc0c33facb16` (merged PR #7).
    policies; verify fresh input after reattach and no replay of queued IME text.
    Also reopen a Herdr 1 host using its normal Connect control to check regression.
 
-Record results and preferred split direction in PR QA. Two panes are the explicit
-P9 workspace limit. Splits use client layout; remote terminals outlive detach.
+Record results and preferred split direction in PR QA. The two-pane P9 limit is
+gone (N panes, `docs/panes.md` and the "N panes" section below). Splits use
+client layout; remote terminals outlive detach.
 
 ### P9 review regression checks
 
@@ -896,7 +897,7 @@ then start the next. Record device model, iPadOS version and the main SHA.
    `AGENTS` only terminals that report a status (shells are absent). The
    magnifier opens the search panel, and its rows include the Herdr 2 session
    and agents.
-9. Herdr 2 frame: the tab row shows `1 · default`; Split (2 panes), Pane 1,
+9. Herdr 2 frame: the tab row shows `1 · default`; Split pane, Pane 1,
    Pane 2, Toggle split direction and Detach are in the `…` menu; two panes
    have a one-cell divider with the focused half highlighted. With the software
    keyboard up, check whether the lowest `…` menu items are hidden.
@@ -1043,3 +1044,29 @@ do not replace these.
 | D4 | With a card waiting: switch host/tab/pane, let output change, open Find/settings/a popup, background and return, disconnect/reconnect, rotate | The card closes with "The screen changed…"; an old Open or a late Herdr answer never opens | Pending owner device QA |
 | D5 | Reattach the keyboard and trackpad: Command click and Command + tap, hover underline, ordinary click/drag, secondary and Control-click, stale Command after Safari; repeat the pointer/keyboard rows on the Mac (Designed for iPad) | All as before this change | Pending owner device QA |
 | D6 | Narrow Stage Manager / Split View, rotation, both densities, a long destination scrolled inside the card, Pencil where available | Every card button reachable and at least 44 pt; drawn and hit positions agree | Pending owner device QA (Pencil/Stage Manager unverified if unavailable) |
+
+## N panes (owner, physical M5 and Mac Designed for iPad)
+
+Disposable Herdr 2 host only. `docs/panes.md` states the behaviour; Linux and
+Simulator evidence is in the task report. Record device, iPadOS/macOS version
+and each result in PR QA.
+
+1. Split right twice, then focus Pane 2 from the `…` menu and Split down: four
+   panes, the middle one stacked. Type a distinct marker in each pane (also with
+   Japanese IME in panes 3 and 4) and confirm it reaches only that pane.
+2. ⌥⌘ arrows move to the neighbouring pane; ⌥⌘] / ⌥⌘[ visit all four and wrap.
+3. Zoom (⇧⌘↩ and the `…` menu): one pane, then the four back unchanged.
+4. Resize panes: drag the line between panes with a finger, the Pencil and the
+   trackpad; the arrows in the bar step the focused pane; Done ends it. Outside
+   Resize mode, terminal scroll, selection, the edit bar and link presses
+   behave as before on the same spots.
+5. Close pane… (⌘W and the `…` menu): Cancel ends nothing; Close ends only that
+   terminal and its neighbours take its room.
+6. Narrow the window (Stage Manager / Split View) and rotate: below the 280 ×
+   206 pt per-pane minimum the focused pane takes the column; widening brings
+   the tree back. Split while narrow still adds a pane.
+7. Detach and Reconnect, then relaunch: the panes, their tree and the focused
+   pane come back.
+8. With the official app on the Mac, split a document tab past two panes on the
+   iPad; the Mac shows the same tree. A stack or mod tab stays as it is, with
+   every terminal reachable from the iPad.

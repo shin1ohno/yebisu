@@ -41,6 +41,32 @@ impl InputGeometry {
         )
     }
 
+    /// Where frame cell `(x, y)` (fractions allowed) is, in points, as
+    /// `framed_panes` places the panes of a `frame` of columns and rows.
+    pub(crate) fn frame_point(&self, frame: (u16, u16), x: f32, y: f32) -> Point<Pixels> {
+        let area = self.pane_area();
+        point(
+            area.left() + area.size.width * (x / f32::from(frame.0.max(1))),
+            area.top() + area.size.height * (y / f32::from(frame.1.max(1))),
+        )
+    }
+
+    /// The frame cell under `position`, the inverse of `frame_point`.
+    pub(crate) fn frame_cell(&self, frame: (u16, u16), position: Point<Pixels>) -> (f32, f32) {
+        let area = self.pane_area();
+        let fraction = |offset: Pixels, extent: Pixels| {
+            if extent > px(0.) {
+                f32::from(offset) / f32::from(extent)
+            } else {
+                0.
+            }
+        };
+        (
+            fraction(position.x - area.left(), area.size.width) * f32::from(frame.0),
+            fraction(position.y - area.top(), area.size.height) * f32::from(frame.1),
+        )
+    }
+
     /// Project daemon cells into UIKit points. Split gutters in the daemon's
     /// frame can be zero or several cells depending on its configuration.
     /// Snap both sides of each gutter to its midpoint before opening an 8 pt gap.

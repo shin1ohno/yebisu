@@ -45,6 +45,7 @@ fn save_ipad_tabs(root: &std::path::Path) {
                 ids: vec![id("t1"), id("t2")],
                 active: 1,
                 vertical: true,
+                ..Saved::default()
             },
         }],
         ..Workspace::default()
@@ -229,11 +230,13 @@ fn migrate_intent_shape_and_idempotency() {
             tab_id: "tba".into(),
             panes: vec![("pa".into(), "t1".into()), ("pb".into(), "t2".into())],
             vertical: false,
+            tree: None,
         },
         MigratedTab {
             tab_id: "tbb".into(),
             panes: vec![("pc".into(), "t5".into())],
             vertical: true,
+            tree: None,
         },
     ];
     let intent = Intent::Migrate {

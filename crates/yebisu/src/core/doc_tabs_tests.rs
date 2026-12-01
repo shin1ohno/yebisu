@@ -1,12 +1,13 @@
 //! The drawn tabs of a `default` session reading `herdr-app` (#144 D2,
 //! AC1 and AC13, owner answer D2-1): the selected space's tabs, the
-//! iPad-only tabs, the first two terminals of a tree yebisu cannot draw, and
-//! the iPad file's own view of the document.
+//! iPad-only tabs, every terminal of a tree (as its tree, or protected when
+//! yebisu cannot draw it), and the iPad file's own view of the document.
 use super::{
     DocRows,
     doc_tabs::DocTabs,
     herdr_doc::parse_view,
     herdr_doc_sync::{DocSnapshot, Read},
+    pane_tree::Axis,
     store::{self, DocView, Saved, Tab, Workspace},
 };
 use serde_json::Value;
@@ -182,26 +183,67 @@ fn a_tab_without_a_live_terminal_is_not_drawn() {
 }
 
 #[test]
-fn three_pane_tab_shows_first_two() {
-    // AC13: the first two terminals in depth-first order; the tree is not
-    // changed (D2 writes nothing).
+fn three_pane_tab_shows_every_pane_as_its_tree() {
+    // N panes (G7): every live terminal in depth-first order, drawn as the
+    // document's own tree; the tree is not changed (a read writes nothing).
     let mut workspace = Workspace::default();
     let mut doc = DocTabs::default();
     doc.take(
         snapshot(&fixture!("tree-three-panes"), &["t1", "t2", "t3"]),
         &mut workspace,
     );
-    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2"])]);
-    // The third is reached by focusing it: its tab then draws it alone.
-    assert!(doc.reveal("t3", &mut workspace));
-    assert_eq!(drawn(&workspace), [pair("1", &["t3"])]);
-    doc.note_tab(&mut workspace);
-    doc.select(Some(SP1.into()), &mut workspace);
-    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2"])]);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2", "t3"])]);
+    let layout = &workspace.tabs[0].layout;
+    assert!(!layout.protected);
+    let tree = layout.tree.as_ref().unwrap_or_else(|| panic!("tree"));
+    assert_eq!(tree.parent_axis("t3"), Some(Axis::Column));
+    assert_eq!(tree.parent_axis("t1"), Some(Axis::Row));
+    // The third is already drawn: focusing it changes no tab.
+    assert!(!doc.reveal("t3", &mut workspace));
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2", "t3"])]);
+    // A pane that ended leaves the drawn tree, its neighbour takes its room.
+    doc.take(
+        snapshot(&fixture!("tree-three-panes"), &["t1", "t3"]),
+        &mut workspace,
+    );
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t3"])]);
+    assert_eq!(
+        workspace.tabs[0]
+            .layout
+            .layout()
+            .and_then(|tree| tree.parent_axis("t3")),
+        Some(Axis::Row)
+    );
 }
 
 #[test]
-fn stack_mod_float_tabs_show_first_two() {
+fn many_live_terminals_all_attach() {
+    let live = (1..=17).map(|n| format!("m{n}")).collect::<Vec<_>>();
+    let live = live.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(
+        snapshot(&fixture!("tree-many-panes"), &live),
+        &mut workspace,
+    );
+    assert_eq!(drawn(&workspace), [pair("1", &live)]);
+    // A high focused pane survives a read of the same tree.
+    workspace.tabs[0].layout.active = 16;
+    doc.take(
+        snapshot(&fixture!("tree-many-panes"), &live),
+        &mut workspace,
+    );
+    assert_eq!(workspace.tabs[0].layout.active, 16);
+    let nested = fixture!("tree-nested-panes");
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&nested, &["t1", "t2", "t3", "t4"]), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2", "t3", "t4"])]);
+    assert!(workspace.tabs[0].layout.tree.is_some());
+}
+
+#[test]
+fn stack_mod_float_tabs_show_every_terminal_protected() {
     for (value, want) in [
         (fixture!("tree-stack"), vec!["t1", "t2"]),
         (fixture!("tree-float"), vec!["t1", "t2"]),
@@ -212,7 +254,22 @@ fn stack_mod_float_tabs_show_first_two() {
         let mut doc = DocTabs::default();
         doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
         assert_eq!(drawn(&workspace), [pair("1", &want)], "{value}");
+        let layout = &workspace.tabs[0].layout;
+        assert!(layout.protected && layout.tree.is_none(), "{value}");
     }
+    // Past the second terminal too: the navigator reaches the last one.
+    let block = |id: &str, t: &str| serde_json::json!({"id": id, "type": "block", "content": {"terminal": t}});
+    let stacked = serde_json::json!({"spaces": [{"id": SP1, "tabs": [{"id": "tbs", "root":
+        {"id": "tbs", "type": "row", "children": [block("a", "t1"), {"id": "st", "type": "stack",
+        "children": [block("b", "t2"), block("c", "t3"), block("d", "t4")]}]}}]}]});
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(
+        snapshot(&stacked, &["t1", "t2", "t3", "t4"]),
+        &mut workspace,
+    );
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t2", "t3", "t4"])]);
+    assert!(workspace.tabs[0].layout.protected);
 }
 
 #[test]
@@ -370,4 +427,29 @@ fn busy_terminals_mark_their_space() {
     };
     let busy: Vec<_> = spaces.iter().map(|s| s.busy.clone()).collect();
     assert_eq!(busy, [vec!["t2".to_owned()], Vec::new()]);
+}
+
+#[test]
+fn a_document_tab_of_any_terminal_tree_splits_and_a_protected_one_does_not() {
+    // N panes (G5): a two- or three-pane tree takes a split with the
+    // official labels; the old rule took only a one-pane tree.
+    for (value, live) in [
+        (fixture!("tree-three-panes"), vec!["t1", "t2", "t3"]),
+        (fixture!("tree-px"), vec!["t1", "t2", "t3", "t4"]),
+        (fixture!("tree-nested-panes"), vec!["t1", "t2", "t3", "t4"]),
+    ] {
+        let mut workspace = Workspace::default();
+        let mut doc = DocTabs::default();
+        doc.take(snapshot(&value, &live), &mut workspace);
+        let spawn = doc
+            .split_spawn(&workspace)
+            .unwrap_or_else(|e| panic!("{value}: {e}"));
+        assert_eq!(spawn.labels.len(), 3, "{value}");
+    }
+    for value in [fixture!("tree-stack"), fixture!("tree-float")] {
+        let mut workspace = Workspace::default();
+        let mut doc = DocTabs::default();
+        doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
+        assert!(doc.split_spawn(&workspace).is_err(), "{value}");
+    }
 }

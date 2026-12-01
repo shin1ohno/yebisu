@@ -45,6 +45,11 @@ pub(crate) const PALETTE_ROW_FOCUS_UP: &str = "qa.palette.row.focus-up";
 pub(crate) const PALETTE_ROW_FOCUS_DOWN: &str = "qa.palette.row.focus-down";
 pub(crate) const PALETTE_ROW_ZOOM: &str = "qa.palette.row.zoom";
 pub(crate) const PALETTE_ROW_RENAME_PANE: &str = "qa.palette.row.rename-pane";
+pub(crate) const PALETTE_ROW_RESIZE_MODE: &str = "qa.palette.row.resize-mode";
+pub(crate) const PALETTE_ROW_RESIZE_LEFT: &str = "qa.palette.row.resize-left";
+pub(crate) const PALETTE_ROW_RESIZE_RIGHT: &str = "qa.palette.row.resize-right";
+pub(crate) const PALETTE_ROW_RESIZE_UP: &str = "qa.palette.row.resize-up";
+pub(crate) const PALETTE_ROW_RESIZE_DOWN: &str = "qa.palette.row.resize-down";
 pub(crate) const PALETTE_ROW_WORKSPACE: &str = "qa.palette.row.workspace";
 pub(crate) const PALETTE_ROW_RENAME_WORKSPACE: &str = "qa.palette.row.rename-workspace";
 pub(crate) const PALETTE_ROW_FIND: &str = "qa.palette.row.find";
@@ -90,6 +95,31 @@ pub(crate) const MENU_SPLIT: &str = "qa.menu.split";
 pub(crate) const MENU_PANE_1: &str = "qa.menu.pane-1";
 pub(crate) const MENU_PANE_2: &str = "qa.menu.pane-2";
 pub(crate) const MENU_SPLIT_DIRECTION: &str = "qa.menu.split-direction";
+/// N panes: the menu's rows for panes 3 to 6 (later panes are reached by
+/// Next pane, unmarked), and its pane commands.
+pub(crate) const MENU_PANE_3: &str = "qa.menu.pane-3";
+pub(crate) const MENU_PANE_4: &str = "qa.menu.pane-4";
+pub(crate) const MENU_PANE_5: &str = "qa.menu.pane-5";
+pub(crate) const MENU_PANE_6: &str = "qa.menu.pane-6";
+pub(crate) const MENU_SPLIT_DOWN: &str = "qa.menu.split-down";
+pub(crate) const MENU_NEXT_PANE: &str = "qa.menu.next-pane";
+pub(crate) const MENU_ZOOM_PANE: &str = "qa.menu.zoom-pane";
+pub(crate) const MENU_CLOSE_PANE: &str = "qa.menu.close-pane";
+pub(crate) const MENU_RESIZE_PANES: &str = "qa.menu.resize-panes";
+/// N panes: the compact pager's dots for panes 3 to 6.
+pub(crate) const PAGER_PANE_3: &str = "qa.pager.pane.3";
+pub(crate) const PAGER_PANE_4: &str = "qa.pager.pane.4";
+pub(crate) const PAGER_PANE_5: &str = "qa.pager.pane.5";
+pub(crate) const PAGER_PANE_6: &str = "qa.pager.pane.6";
+/// Close Pane's confirmation (shell/pane_controls.rs).
+pub(crate) const PANE_CLOSE_CONFIRM: &str = "qa.pane.close.confirm";
+pub(crate) const PANE_CLOSE_CANCEL: &str = "qa.pane.close.cancel";
+/// Resize mode's bar (shell/pane_controls.rs).
+pub(crate) const RESIZE_LEFT: &str = "qa.resize.left";
+pub(crate) const RESIZE_RIGHT: &str = "qa.resize.right";
+pub(crate) const RESIZE_UP: &str = "qa.resize.up";
+pub(crate) const RESIZE_DOWN: &str = "qa.resize.down";
+pub(crate) const RESIZE_DONE: &str = "qa.resize.done";
 /// The in-app key band's ctrl key (shell/key_band, #229): the band has no
 /// accessibility elements of its own.
 pub(crate) const KEY_BAND_CTRL: &str = "qa.keyband.ctrl";
@@ -132,6 +162,10 @@ pub(crate) const STATUS_RECONNECT: &str = "qa.status.reconnect";
 /// (shell/rail/view.rs), which opens the same sheet when the sidebar is a rail.
 pub(crate) const FOOTER_SETTINGS: &str = "qa.footer.settings";
 pub(crate) const RAIL_SETTINGS: &str = "qa.rail.settings";
+/// The rail's Expand sidebar button and the sidebar's Collapse button, so a
+/// test can choose the sidebar's width without a keyboard (SmokeQA+Panes).
+pub(crate) const RAIL_EXPAND: &str = "qa.rail.expand";
+pub(crate) const SIDEBAR_COLLAPSE: &str = "qa.sidebar.collapse";
 /// The settings sheet's Close (settings_sheet/view.rs).
 pub(crate) const SETTINGS_CLOSE: &str = "qa.settings.close";
 /// The settings sheet's section buttons, one per `Section`

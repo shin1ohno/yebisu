@@ -10,6 +10,8 @@
 //! `check_write` is the last gate before `doc.set` (Design D-4): a value the
 //! official app cannot read puts its layout out of use on the Mac (R1).
 //! Everything here is pure, apart from `new_id`'s random bytes.
+pub(crate) use super::pane_tree::Axis;
+use super::{herdr_doc_tree, pane_tree::Node};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, io::Read};
 
@@ -25,6 +27,8 @@ pub(crate) enum DocError {
     Missing(&'static str),
     #[error("no random bytes for a new herdr-app id")]
     Random(#[source] std::io::Error),
+    #[error("this tab's herdr-app layout is nested as deep as a document may be")]
+    TooDeep,
     #[error("the herdr-app layout of this tab cannot be split here")]
     Undrawable,
     #[error("the herdr-app document is unreadable at {0}")]
@@ -77,9 +81,16 @@ pub(crate) struct TabView {
     /// The tree holds something other than terminal blocks and their
     /// rows and columns: a mod, an agent, a stack, a floating block.
     pub(crate) other: bool,
+    /// The rows and columns of the terminals, when that is all the tree
+    /// holds (`herdr_doc_tree::project`).
+    pub(crate) tree: Option<Node>,
+    /// Whether the iPad may change this tab's tree: a terminal-only tree
+    /// whose root is a container (a root block would have to move the
+    /// tab's id to be split).
+    pub(crate) writable: bool,
 }
 
-/// Whether yebisu's at most two panes in one direction can show the tree.
+/// How yebisu can show the tree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Drawable {
     One,
@@ -87,25 +98,12 @@ pub(crate) enum Drawable {
     Two {
         vertical: bool,
     },
-    /// Anything else; shown as its first two terminals (Design F).
+    /// Three or more terminals, or two in mixed rows and columns: drawn as
+    /// its own tree (N panes).
+    Many,
+    /// Anything else; shown one terminal at a time, never changed.
     #[default]
     Not,
-}
-
-/// The direction of a split: `row` is SplitRight, `column` SplitDown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Axis {
-    Row,
-    Column,
-}
-
-impl Axis {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Row => "row",
-            Self::Column => "column",
-        }
-    }
 }
 
 /// One change, applied to the latest document (Design C).
@@ -138,6 +136,16 @@ pub(crate) enum Intent {
         new_pane: String,
         new_container: String,
         new_terminal: String,
+    },
+    /// Resize (N panes): the sizes of container `container`'s children.
+    SetWeights {
+        container: String,
+        weights: Vec<f64>,
+    },
+    /// Toggle split direction (N panes): container `container` turns.
+    SetAxis {
+        container: String,
+        axis: Axis,
     },
     /// The panes of space `id` whose terminal is in `ended` go, then the
     /// tabs and the space that leaves empty, as the official app removes
@@ -172,12 +180,15 @@ pub(crate) enum Intent {
 }
 
 /// One saved tab for `Intent::Migrate`: its new id, each pane's new id and
-/// terminal, and whether its two panes are stacked.
+/// terminal, and whether its two panes are stacked. A tab of nested or
+/// unequal panes also carries its tree, with the new ids already in it
+/// (its root's id is `tab_id`), and moves in as that tree.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MigratedTab {
     pub(crate) tab_id: String,
     pub(crate) panes: Vec<(String, String)>,
     pub(crate) vertical: bool,
+    pub(crate) tree: Option<Node>,
 }
 
 /// The name of the space the iPad's saved tabs move into (decision 4).
@@ -213,22 +224,30 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
             if let Some(root) = present(tab.get("root")) {
                 walk_node(root, &format!("{at}.root"), &mut walk)?;
             }
-            let drawable = match (walk.other, walk.terminals.len()) {
-                (false, 1) => Drawable::One,
-                (false, 2) => tab
-                    .get("root")
+            let root = present(tab.get("root"));
+            let tree = root
+                .filter(|_| !walk.other)
+                .and_then(herdr_doc_tree::project)
+                .filter(|tree| tree.valid() && tree.terminals() == walk.terminals);
+            let drawable = match (&tree, walk.terminals.len()) {
+                (None, _) => Drawable::Not,
+                (Some(_), 1) => Drawable::One,
+                (Some(_), 2) => root
                     .and_then(pair)
-                    .map_or(Drawable::Not, |kind| Drawable::Two {
+                    .map_or(Drawable::Many, |kind| Drawable::Two {
                         vertical: kind == "column",
                     }),
-                _ => Drawable::Not,
+                (Some(_), _) => Drawable::Many,
             };
+            let writable = tree.is_some() && root.and_then(block_terminal).is_none();
             tabs.push(TabView {
                 id: text(tab, "id", &at)?,
                 name: text(tab, "name", &at)?,
                 terminals: walk.terminals,
                 drawable,
                 other: walk.other,
+                tree,
+                writable,
             });
         }
         spaces.push(SpaceView {
@@ -313,6 +332,10 @@ fn pair(root: &Value) -> Option<&str> {
         Some(child) => pair(child).filter(|inner| *inner == kind),
         None => Some(kind),
     }
+}
+
+fn holds_terminal(node: &Value, terminal: &str) -> bool {
+    block_terminal(node) == Some(terminal) || children(node).any(|c| holds_terminal(c, terminal))
 }
 
 fn count(node: &Value) -> usize {
@@ -468,6 +491,14 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             let tabs = tabs
                 .iter()
                 .filter_map(|tab| {
+                    if let Some(tree) = tab
+                        .tree
+                        .as_ref()
+                        .filter(|_| tab.panes.iter().all(|(_, terminal)| !holds(terminal)))
+                    {
+                        return Some(json!({"id": tab.tab_id, "name": "",
+                            "root": herdr_doc_tree::document_tree(tree)}));
+                    }
                     let panes = tab
                         .panes
                         .iter()
@@ -509,9 +540,11 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             }
             let (i, j) = tab_index(&view, |tab| tab.terminals.iter().any(|t| t == terminal))
                 .ok_or(DocError::Missing("terminal"))?;
-            if view.spaces[i].tabs[j].drawable != Drawable::One {
+            let tab = &view.spaces[i].tabs[j];
+            if tab.drawable == Drawable::Not || !tab.writable {
                 return Err(DocError::Undrawable);
             }
+            herdr_doc_tree::depth_left(tab.tree.as_ref(), terminal, *axis)?;
             let at = [
                 "spaces".into(),
                 i.into(),
@@ -524,6 +557,25 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
                 "content": {"terminal": new_terminal}});
             split(root, terminal, *axis, block, new_container)?;
             Ok(Applied::Changed(next))
+        }
+        Intent::SetWeights { container, .. } | Intent::SetAxis { container, .. } => {
+            let Some((i, j)) = container_tab(&view, value, container) else {
+                return Err(DocError::Missing("container"));
+            };
+            let at = root_at(i, j);
+            let root = locate_mut(&mut next, &at).ok_or(DocError::Missing("container"))?;
+            let changed = match intent {
+                Intent::SetWeights { weights, .. } => {
+                    herdr_doc_tree::set_weights(root, container, weights)?
+                }
+                Intent::SetAxis { axis, .. } => herdr_doc_tree::set_axis(root, container, *axis)?,
+                _ => false,
+            };
+            Ok(if changed {
+                Applied::Changed(next)
+            } else {
+                Applied::Unchanged
+            })
         }
         #[cfg(test)]
         Intent::Replace(candidate) => Ok(if candidate == value {
@@ -547,6 +599,27 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             Ok(Applied::Changed(next))
         }
     }
+}
+
+/// The path of tab `j` of space `i`'s root.
+fn root_at(i: usize, j: usize) -> [Step; 5] {
+    [
+        "spaces".into(),
+        i.into(),
+        "tabs".into(),
+        j.into(),
+        "root".into(),
+    ]
+}
+
+/// The tab whose tree holds container `id`, when the iPad may change it.
+fn container_tab(view: &View, value: &Value, id: &str) -> Option<(usize, usize)> {
+    view.spaces.iter().enumerate().find_map(|(i, space)| {
+        space.tabs.iter().enumerate().find_map(|(j, tab)| {
+            let root = locate(value, &root_at(i, j))?;
+            (tab.writable && herdr_doc_tree::holds_container(root, id)).then_some((i, j))
+        })
+    })
 }
 
 fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usize)> {
@@ -605,8 +678,10 @@ fn split(
         .iter()
         .position(|child| block_terminal(child) == Some(terminal))
     else {
+        // Into the child that holds this terminal (not merely the first
+        // child holding any terminal).
         for child in children.iter_mut() {
-            if count(child) > 0 {
+            if holds_terminal(child, terminal) {
                 return split(child, terminal, axis, block, container);
             }
         }
@@ -745,6 +820,18 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
                     }
                 },
             )
+        }
+        Intent::SetWeights { container, .. } | Intent::SetAxis { container, .. } => {
+            container_tab(&view, original, container).is_some_and(|(i, j)| {
+                let at = root_at(i, j);
+                match (locate(original, &at), locate_mut(&mut undone, &at)) {
+                    (Some(old), Some(new)) => {
+                        *new = old.clone();
+                        true
+                    }
+                    _ => false,
+                }
+            })
         }
         #[cfg(test)]
         Intent::Replace(_) => return true,

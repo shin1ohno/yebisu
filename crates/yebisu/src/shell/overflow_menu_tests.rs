@@ -89,7 +89,11 @@ fn overflow_menu_items_for_herdr2() {
             Find,
             Pane1,
             Pane2,
-            SplitDirection
+            SplitDirection,
+            NextPane,
+            ZoomPane,
+            ClosePane,
+            ResizePanes
         ]
     );
     assert_eq!(

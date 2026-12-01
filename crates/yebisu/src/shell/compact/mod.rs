@@ -175,6 +175,7 @@ impl Smoke {
             None => None,
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
+        let pane_controls = self.render_pane_controls(window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -205,6 +206,7 @@ impl Smoke {
                             .w_full()
                             .child(body)
                             .children(self.render_edit_bar(cx))
+                            .children(pane_controls)
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))

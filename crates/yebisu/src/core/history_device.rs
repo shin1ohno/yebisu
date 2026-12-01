@@ -285,6 +285,7 @@ pub(super) fn fixture_workspace(
                     ids: target_ids,
                     active: 0,
                     vertical: false,
+                    ..super::store::Saved::default()
                 },
             },
             super::store::Tab {
@@ -294,6 +295,7 @@ pub(super) fn fixture_workspace(
                     ids: vec![parking],
                     active: 0,
                     vertical: false,
+                    ..super::store::Saved::default()
                 },
             },
         ],

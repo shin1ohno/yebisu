@@ -325,6 +325,10 @@ impl Smoke {
             .child(
                 Icon::Collapse
                     .button("shell-sidebar-toggle", "Collapse sidebar", true)
+                    .children(crate::qa_ax::mark(
+                        crate::qa_ax::ids::SIDEBAR_COLLAPSE,
+                        "Collapse sidebar",
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sidebar();
                         cx.notify();

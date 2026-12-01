@@ -45,6 +45,15 @@ struct QAState: CustomStringConvertible {
     var corePanes: Int? { core?["panes"] as? Int }
     var coreActive: Int? { core?["active"] as? Int }
     var coreVertical: Bool? { core?["vertical"] as? Bool }
+    /// N panes: the user's Zoom, whether one pane is drawn (Zoom, or too narrow a column), the
+    /// drawn rects ([x, y, columns, rows] in cells) and the tab's tree (`qa_ax_core.rs` `tree`).
+    var coreZoomed: Bool? { core?["zoomed"] as? Bool }
+    var coreSingle: Bool? { core?["single"] as? Bool }
+    var coreRects: [[Int]]? { core?["rects"] as? [[Int]] }
+    /// The tree as the layout file keeps it: nodes in depth-first order, each naming its parent.
+    var coreTree: [[String: Any]]? { core?["tree"] as? [[String: Any]] }
+    /// Whether the tab's tree has a split inside a split (a nested, mixed layout).
+    var coreNested: Bool { coreTree?.contains { $0["type"] != nil && $0["parent"] != nil } ?? false }
     func coreTerminal(_ index: Int) -> String? {
         guard let terminals = core?["terminals"] as? [String], terminals.indices.contains(index) else { return nil }
         return terminals[index]

@@ -16,6 +16,9 @@ fn session() -> SessionInfo {
             focused_pane: 0,
             vertical: false,
             auto_name: false,
+            tree: None,
+            zoomed: false,
+            protected: false,
         }],
         confirmed: true,
         core_id: None,
@@ -45,19 +48,21 @@ fn current_session_drives_specific_reasons_and_commands() {
         Err(UnavailableReason::NeedTwoPanes)
     ));
     current.tabs[0].panes.push("pane-2".into());
-    assert!(matches!(
-        core_action(Command::SplitRight, &current),
-        Err(UnavailableReason::SplitFull)
-    ));
+    assert!(core_action(Command::SplitRight, &current).is_ok());
     assert!(matches!(
         core_action(Command::FocusUp, &current),
         Err(UnavailableReason::WrongOrientation)
     ));
     assert!(matches!(
         core_action(Command::FocusLeft, &current),
-        Err(UnavailableReason::AlreadyFocused)
+        Err(UnavailableReason::WrongOrientation)
     ));
     assert!(core_action(Command::FocusRight, &current).is_ok());
+    current.tabs[0].protected = true;
+    assert!(matches!(
+        core_action(Command::SplitRight, &current),
+        Err(UnavailableReason::Unsupported)
+    ));
 }
 
 #[test]
