@@ -259,6 +259,9 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Simulator QA (palette idle probe): renders per second after a palette close.
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        crate::animation_qa::count_render();
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.install_settings_shortcut(window, cx);

@@ -1,4 +1,7 @@
-use super::{Event, STUCK_AFTER, Transitions, Watch};
+use super::{
+    Counts, Event, FlagWatch, IDLE_WINDOW, IdleProbe, STILL_ON_AFTER, STUCK_AFTER, Transitions,
+    Watch,
+};
 use std::time::{Duration, Instant};
 
 fn after(start: Instant, seconds: u64) -> Instant {
@@ -154,4 +157,81 @@ fn a_recorded_stretch_reports_how_long_it_lasted_once() {
     // A short stretch that was never recorded ends quietly.
     assert_eq!(watch.observe(after(start, 80), true), Event::Quiet);
     assert_eq!(watch.observe(after(start, 82), false), Event::Quiet);
+}
+
+fn counts(frames: u64, renders: u64) -> Counts {
+    Counts { frames, renders }
+}
+
+#[test]
+fn idle_probe_reports_each_second_after_a_close_only() {
+    let start = Instant::now();
+    let mut probe = IdleProbe::default();
+    assert!(
+        probe.poll(start, counts(0, 0), true).is_none(),
+        "no close yet"
+    );
+    probe.close(start, counts(10, 4));
+    let half = start + Duration::from_millis(500);
+    assert!(probe.poll(half, counts(40, 5), true).is_none());
+    let record = probe
+        .poll(after(start, 1), counts(70, 6), false)
+        .unwrap_or_default();
+    assert_eq!(record["kind"], "idle-probe");
+    assert_eq!(record["close"], 1);
+    assert_eq!(record["frames"], 60);
+    assert_eq!(record["renders"], 2);
+    assert_eq!(record["polls"], 2);
+    assert_eq!(record["animating_polls"], 1);
+    // The next second counts from the record just written.
+    let next = probe.poll(after(start, 2), counts(70, 6), false);
+    assert_eq!(
+        next.as_ref().map(|record| record["frames"].clone()),
+        Some(0.into())
+    );
+    // Past the window nothing more is written until the next close.
+    let late = start + IDLE_WINDOW + Duration::from_secs(1);
+    assert!(probe.poll(late, counts(90, 9), false).is_none());
+    probe.close(late, counts(90, 9));
+    let again = probe.poll(late + Duration::from_secs(1), counts(91, 9), false);
+    assert_eq!(
+        again.as_ref().map(|record| record["close"].clone()),
+        Some(2.into())
+    );
+    assert_eq!(again.map(|record| record["frames"].clone()), Some(1.into()));
+}
+
+#[test]
+fn flag_watch_records_changes_and_a_flag_that_stays_on() {
+    let start = Instant::now();
+    let mut watch = FlagWatch::new();
+    assert_eq!(
+        watch.observe(start, Some(false)),
+        Some(true),
+        "first sample is a change"
+    );
+    assert_eq!(watch.observe(start, Some(false)), None);
+    assert_eq!(
+        watch.observe(start, Some(true)),
+        Some(true),
+        "the flag rose"
+    );
+    let mut still_on = 0;
+    for tenth in 1..=300 {
+        let now = start + Duration::from_millis(100 * tenth);
+        if watch.observe(now, Some(true)) == Some(false) {
+            still_on += 1;
+        }
+    }
+    assert_eq!(
+        still_on,
+        STILL_ON_AFTER.len(),
+        "one still-on record per step while it stays on"
+    );
+    assert_eq!(
+        watch.observe(after(start, 31), Some(false)),
+        Some(true),
+        "the flag cleared"
+    );
+    assert_eq!(watch.observe(after(start, 32), Some(false)), None);
 }

@@ -163,16 +163,175 @@ impl Transitions {
     }
 }
 
+/// Simulator QA (palette idle, PR 307): what the app does each second after a palette close,
+/// while XCTest may be waiting for it to idle. Each close starts a window of `IDLE_WINDOW`;
+/// within it `poll` returns one record a second with the frames and root renders the app
+/// drew, the sampler polls that ran, and how many of them found an animation on any layer.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[derive(Default)]
+pub(crate) struct IdleProbe {
+    close: Option<(Instant, u64)>,
+    second: Option<(Instant, Counts)>,
+    polls: u64,
+    animating: u64,
+    records: usize,
+}
+
+/// How long after a close the probe reports: past three of XCTest's 60 s idle waits.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+pub(crate) const IDLE_WINDOW: Duration = Duration::from_secs(190);
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+const IDLE_RECORDS: usize = 1_200;
+
+/// Running totals the app keeps: frames painted and root renders.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub frames: u64,
+    pub renders: u64,
+}
+
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+impl IdleProbe {
+    /// A palette closed at `now`: start a new reporting window.
+    pub(crate) fn close(&mut self, now: Instant, counts: Counts) {
+        let serial = self.close.map_or(1, |(_, serial)| serial + 1);
+        self.close = Some((now, serial));
+        self.second = Some((now, counts));
+        self.polls = 0;
+        self.animating = 0;
+    }
+
+    /// One sampler poll. Returns the past second's record once a second has passed, while
+    /// within `IDLE_WINDOW` of the last close and under the record cap.
+    pub(crate) fn poll(
+        &mut self,
+        now: Instant,
+        counts: Counts,
+        animating: bool,
+    ) -> Option<serde_json::Value> {
+        let (closed, serial) = self.close?;
+        if now.saturating_duration_since(closed) > IDLE_WINDOW || self.records >= IDLE_RECORDS {
+            return None;
+        }
+        self.polls += 1;
+        self.animating += u64::from(animating);
+        let (start, base) = self.second?;
+        if now.saturating_duration_since(start) < Duration::from_secs(1) {
+            return None;
+        }
+        let record = serde_json::json!({
+            "kind": "idle-probe",
+            "close": serial,
+            "since_close_ms": now.saturating_duration_since(closed).as_millis(),
+            "frames": counts.frames.saturating_sub(base.frames),
+            "renders": counts.renders.saturating_sub(base.renders),
+            "polls": self.polls,
+            "animating_polls": self.animating,
+        });
+        self.second = Some((now, counts));
+        self.polls = 0;
+        self.animating = 0;
+        self.records += 1;
+        Some(record)
+    }
+}
+
+/// When the palette probe records XCTest's in-progress flag: on every change, and, while it
+/// stays on, again `STILL_ON_AFTER` seconds after it rose, so a flag that never clears is
+/// seen with what was animating then. Bounded to `MAX_FLAG_RECORDS`.
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+pub(crate) struct FlagWatch {
+    last: Option<bool>,
+    records: usize,
+    rose: Option<(Instant, usize)>,
+}
+
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+pub(crate) const STILL_ON_AFTER: [u64; 6] = [1, 2, 3, 5, 10, 20];
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+const MAX_FLAG_RECORDS: usize = 4_000;
+
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+impl FlagWatch {
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: None,
+            records: 0,
+            rose: None,
+        }
+    }
+
+    /// One sample of the flag. `Some(true)` asks for a change record, `Some(false)` for a
+    /// still-on record, `None` for nothing.
+    pub(crate) fn observe(&mut self, now: Instant, value: Option<bool>) -> Option<bool> {
+        if self.records >= MAX_FLAG_RECORDS {
+            return None;
+        }
+        let changed = self.last != value;
+        let still_on = !changed
+            && value == Some(true)
+            && self.rose.is_some_and(|(rose, done)| {
+                STILL_ON_AFTER
+                    .get(done)
+                    .is_some_and(|after| now.saturating_duration_since(rose).as_secs() >= *after)
+            });
+        if !changed && !still_on {
+            return None;
+        }
+        self.last = value;
+        self.records += 1;
+        self.rose = match (changed, value, self.rose) {
+            (true, Some(true), _) => Some((now, 0)),
+            (false, _, Some((rose, done))) => Some((rose, done + 1)),
+            _ => None,
+        };
+        Some(changed)
+    }
+}
+
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native {
-    use super::{Event, STUCK_AFTER, Transitions, Watch};
+    use super::{Counts, Event, FlagWatch, IdleProbe, STUCK_AFTER, Transitions, Watch};
     use crate::observation::Observation;
-    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    use objc2::{
+        class, msg_send,
+        rc::Retained,
+        runtime::{AnyClass, AnyObject, Bool, MessageReceiver},
+        sel,
+    };
     use objc2_foundation::{NSArray, NSString};
-    use std::{sync::Mutex, time::Instant};
+    use std::{
+        sync::{
+            Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::Instant,
+    };
 
     static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
     static TRANSITIONS: Mutex<Option<(Instant, Transitions, u64, bool)>> = Mutex::new(None);
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static IN_PROGRESS: Mutex<FlagWatch> = Mutex::new(FlagWatch::new());
+    static RENDERS: AtomicU64 = AtomicU64::new(0);
+    static IDLE: Mutex<Option<IdleProbe>> = Mutex::new(None);
+
+    /// The QA root drew a frame (`qa_ax_layer::publisher`).
+    pub(crate) fn count_frame() {
+        FRAMES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `Smoke::render` ran.
+    pub(crate) fn count_render() {
+        RENDERS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn counts() -> Counts {
+        Counts {
+            frames: FRAMES.load(Ordering::Relaxed),
+            renders: RENDERS.load(Ordering::Relaxed),
+        }
+    }
     const MAX_DEPTH: usize = 24;
     const MAX_LAYERS: usize = 32;
 
@@ -199,11 +358,14 @@ mod native {
         }
     }
 
-    /// The opt-in palette probe samples at most ten times a second.
+    /// The opt-in palette probe samples at most ten times a second. `YEBISU_PALETTE_ANIMATION_QA=flag`
+    /// is the light mode: it reads XCTest's in-progress flag every sample but walks the layers
+    /// only when that flag changes or stays on, so the probe itself barely shifts timing.
     pub(crate) fn sample_transitions(observation: &Observation, palette_open: bool) {
-        if std::env::var_os("YEBISU_PALETTE_ANIMATION_QA").is_none() {
+        let Some(mode) = std::env::var_os("YEBISU_PALETTE_ANIMATION_QA") else {
             return;
-        }
+        };
+        let light = mode == "flag" || mode == "flag1";
         let Ok(mut state) = TRANSITIONS.lock() else {
             return;
         };
@@ -221,14 +383,26 @@ mod native {
         }
         *last = now;
         *samples += 1;
-        if *was_open && !palette_open {
+        let closed = *was_open && !palette_open;
+        if closed {
             watch.rearm();
             observation.record_without_waiting(
                 serde_json::json!({"kind":"animation-sampler-rearmed", "samples":*samples}),
             );
         }
         *was_open = palette_open;
-        let events = watch.observe(&running_animations(true));
+        if light {
+            idle_probe(observation, closed, &[], now);
+            // `flag1` reads XCTest's flag only in the once-a-second idle record.
+            if mode == "flag" {
+                xct_in_progress_changes(observation, None, now);
+            }
+            return;
+        }
+        let layers = running_animations(true);
+        let events = watch.observe(&layers);
+        idle_probe(observation, closed, &layers, now);
+        xct_in_progress_changes(observation, Some(layers.as_slice()), now);
         if *samples == 1 || *samples % 100 == 0 {
             let summary = watch.take_summary();
             observation.record_without_waiting(serde_json::json!({"kind":"animation-sampler-heartbeat", "samples":*samples, "interval_ms":100, "layers":summary, "active":watch.active.len(), "detail_capped":watch.capped}));
@@ -236,6 +410,93 @@ mod native {
         for event in events {
             observation.record_without_waiting(event);
         }
+    }
+
+    /// Feeds the idle probe one sampler poll: a close starts its window; each second within
+    /// it writes an `idle-probe` record with the frames and renders, the animated layers and
+    /// XCTest's own in-progress flag.
+    fn idle_probe(
+        observation: &Observation,
+        closed: bool,
+        layers: &[serde_json::Value],
+        now: Instant,
+    ) {
+        let Ok(mut idle) = IDLE.lock() else {
+            return;
+        };
+        if closed {
+            idle.get_or_insert_with(IdleProbe::default)
+                .close(now, counts());
+        }
+        let Some(probe) = idle.as_mut() else {
+            return;
+        };
+        let Some(mut record) = probe.poll(now, counts(), !layers.is_empty()) else {
+            return;
+        };
+        record["layers"] = layers
+            .iter()
+            .take(6)
+            .map(|layer| serde_json::json!({"window":layer["window"], "view":layer["view"], "class":layer["class"], "keys":layer["keys"]}))
+            .collect::<Vec<_>>()
+            .into();
+        record["layer_count"] = layers.len().into();
+        record["xct_animation_in_progress"] = xct_in_progress().into();
+        observation.record_without_waiting(record);
+    }
+
+    /// XCTest's in-app animation notifier: whether it counts a UIView animation as still in
+    /// progress (XCTest swizzles UIViewAnimationState's start and stop to keep that count, and
+    /// sends "animations complete" only once it reaches zero). `None` outside an XCUITest run.
+    #[allow(
+        unsafe_code,
+        reason = "Simulator QA asks XCTest's in-app notifier a zero-argument BOOL class getter on the main thread"
+    )]
+    fn xct_in_progress() -> Option<bool> {
+        let class = AnyClass::get(c"XCTAnimationsIdleNotifier")?;
+        let getter = sel!(isAnimationInProgress);
+        let method = class.class_method(getter)?;
+        if method.arguments_count() != 2 || method.return_type().to_bytes() != b"B" {
+            return None;
+        }
+        // SAFETY: a zero-argument class getter returning BOOL, checked above.
+        Some(unsafe { class.send_message::<(), Bool>(getter, ()) }.as_bool())
+    }
+
+    /// Records each change of XCTest's in-progress flag with the layers animated at that
+    /// sample, so a flag that turns on and stays on names what was animating then; the light
+    /// mode (`layers` is `None`) walks them only then, and again at `STILL_ON_AFTER` while the
+    /// flag stays on.
+    fn xct_in_progress_changes(
+        observation: &Observation,
+        layers: Option<&[serde_json::Value]>,
+        now: Instant,
+    ) {
+        let value = xct_in_progress();
+        let Some(changed) = IN_PROGRESS
+            .lock()
+            .ok()
+            .and_then(|mut watch| watch.observe(now, value))
+        else {
+            return;
+        };
+        let walked;
+        let layers = match layers {
+            Some(layers) => layers,
+            None => {
+                walked = running_animations(true);
+                &walked
+            }
+        };
+        observation.record_without_waiting(serde_json::json!({
+            "kind": if changed { "xct-animation-in-progress" } else { "xct-animation-still-in-progress" },
+            "value": value,
+            "layers": layers
+                .iter()
+                .take(16)
+                .map(|layer| serde_json::json!({"window":layer["window"], "view":layer["view"], "view_id":layer["view_id"], "layer_id":layer["layer_id"], "class":layer["class"], "keys":layer["keys"], "animations":layer["animations"]}))
+                .collect::<Vec<_>>(),
+        }));
     }
 
     // The class name of an object, or "nil".
@@ -321,7 +582,16 @@ mod native {
         // SAFETY: public UIKit methods with their declared signatures, called from a UI callback.
         unsafe {
             let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
-            let windows: Retained<NSArray<AnyObject>> = msg_send![app, windows];
+            // The palette probe also walks UIKit's own windows (the keyboard's among them),
+            // which `windows` leaves out.
+            let internal = sel!(allWindowsIncludingInternalWindows:onlyVisibleWindows:);
+            let windows: Retained<NSArray<AnyObject>> = if include_ids
+                && class!(UIWindow).metaclass().responds_to(internal)
+            {
+                msg_send![class!(UIWindow), allWindowsIncludingInternalWindows: true, onlyVisibleWindows: false]
+            } else {
+                msg_send![app, windows]
+            };
             for window in windows.iter() {
                 let name = window.class().name().to_string_lossy().into_owned();
                 let layer: Retained<AnyObject> = msg_send![&*window, layer];
@@ -333,7 +603,7 @@ mod native {
 }
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
-pub(crate) use native::{sample, sample_transitions};
+pub(crate) use native::{count_frame, count_render, sample, sample_transitions};
 
 #[cfg(test)]
 mod tests;

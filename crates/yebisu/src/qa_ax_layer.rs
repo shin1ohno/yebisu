@@ -262,6 +262,9 @@ pub(crate) fn publisher(
         canvas(
             |_, _, _| (),
             move |_, _, window, cx| {
+                // The palette idle probe counts frames here: this canvas paints in every one.
+                #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                crate::animation_qa::count_frame();
                 let id = window.window_handle().window_id().as_u64();
                 if !owns(id, window.is_window_active()) {
                     return;
