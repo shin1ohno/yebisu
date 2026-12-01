@@ -88,6 +88,12 @@ impl Smoke {
     /// back, as a tap on it does. A chrome tap dismisses the keyboard and a
     /// switch detaches input; without this, typing after either went nowhere
     /// on a Mac until the terminal was clicked.
+    ///
+    /// A destination is enough: `ready` also waits for the surface to match
+    /// the requested size, and input typed meanwhile queues in order behind
+    /// that resize (`TerminalInput::next`). Waiting for `ready` here left the
+    /// terminal unfocused after a palette closed during a resize, so the
+    /// first keys went nowhere (hosted CI, PR 307 at 2e23a73).
     pub(crate) fn restore_terminal_keys(
         &mut self,
         window: &mut Window,
@@ -95,7 +101,7 @@ impl Smoke {
         reason: &'static str,
     ) {
         self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
+        if self.terminal.open && self.terminal.input.destination.is_some() {
             self.terminal_focus.focus(window, cx);
             self.request_terminal_keyboard(window, reason);
             self.request_text_retirement();

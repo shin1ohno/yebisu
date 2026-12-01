@@ -12,6 +12,29 @@ pub(crate) enum Wire {
 }
 
 impl Wire {
+    /// Appends the text the terminal received: Herdr 1 text commits, or the
+    /// bytes Herdr 2 wrote.
+    pub(super) fn drain_text(&self, received: &mut String) {
+        use sheprd_client::protocol::ClientPaneInputEvent;
+        match self {
+            Self::Legacy(rx) => {
+                for message in rx.try_iter() {
+                    if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+                        for event in events {
+                            if let ClientPaneInputEvent::TextCommit(text) = event {
+                                received.push_str(&text);
+                            }
+                        }
+                    }
+                }
+            }
+            Self::Core(rx) => {
+                for (_, bytes) in rx.try_iter() {
+                    received.push_str(&String::from_utf8_lossy(&bytes));
+                }
+            }
+        }
+    }
     pub(super) fn observed_contains(&self, needle: &str) -> bool {
         match self {
             Self::Legacy(wire) => wire
@@ -83,7 +106,6 @@ pub(super) fn assert_fresh_input(
     wire: &Wire,
     forbidden: &str,
 ) {
-    use sheprd_client::protocol::ClientPaneInputEvent;
     view.update(cx, |this, _| this.controlled_text_retirement());
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
@@ -92,24 +114,7 @@ pub(super) fn assert_fresh_input(
     let mut received = String::new();
     loop {
         cx.run_until_parked();
-        match wire {
-            Wire::Legacy(rx) => {
-                for message in rx.try_iter() {
-                    if let ClientMessage::ClientShellPaneInput { events, .. } = message {
-                        for event in events {
-                            if let ClientPaneInputEvent::TextCommit(text) = event {
-                                received.push_str(&text);
-                            }
-                        }
-                    }
-                }
-            }
-            Wire::Core(rx) => {
-                for (_, bytes) in rx.try_iter() {
-                    received.push_str(&String::from_utf8_lossy(&bytes));
-                }
-            }
-        }
+        wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {
             break;
         }
