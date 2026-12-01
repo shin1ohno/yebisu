@@ -11,7 +11,7 @@ final class SmokeQA: XCTestCase {
     // for an animation (CASDFElementLayer) that did not end, the C-anim signature below.
     // The allowance keeps room for the body (about 130 s hosted) plus one such 60 s wait,
     // as the 3 minutes did before L8 (96 + 60 s), while a hang (every query waiting 60 s)
-    // still fails the test here instead of running into the 40-minute job timeout.
+    // still fails the test here instead of running into the 50-minute job timeout.
     // p9-check.py passes -test-timeouts-enabled YES; XCTest rounds the allowance up to
     // whole minutes (210 s is 4 minutes).
     override func setUpWithError() throws {
