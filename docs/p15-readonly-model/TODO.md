@@ -16,11 +16,9 @@
   candidate and run exact-head gates plus actual Appearance button/lifecycle tests.
   Close: mounted route, immediate theme, early-edit/background/relaunch persistence
   and unchanged owner defaults/other fields pass native tests and Simulator.
-- Remote read is implemented (REMOTE-READ.md). Open: an iPad entry for the settings
-  file path and reader approval (`Store::set_settings_file` has no UI), and a read on
-  the owner's host with the physical key. First step: a text field on the Appearance
-  page that calls `Store::set_settings_file`, with a Simulator test that types a path.
-  Close: the owner enters a path on the iPad and the page shows that host's file.
+- Remote read and the host file entry UI are implemented (REMOTE-READ.md). Owner-device acceptance remains open: the retained authority and physical key have not been exercised against the owner's host. First step: follow the controller-prepared M4/M5 and disposable-host sequence in `../p15-host-file-entry.md`. Close: the owner enters the independently verified path and sees that host's file, with receiving and daemon evidence.
+- Device in-flight trust/key invalidation remains UNVERIFIED. Reason: navigating to those controls retires the page before they can invalidate its read; the Mac private-SSH proof is host-only. First step: design and authorize a device-observable in-flight invalidation mechanism. Close: the owner records that independent device proof, or explicitly retires the requirement.
+- Physical key replacement is deferred to the next real rotation by decision-a5-defer.json. First step: plan the SSM public-key update and all-host convergence for that rotation. Close: the real rotation and convergence are independently verified; it is not an SH1-371 gate.
 - Reconcile the P14 notifications writer without losing theme or unknown JSON.
   Reason: P14 candidate c639876 serializes a new object, while this branch preserves
   existing fields; taking either side wholesale loses the other's typed state.

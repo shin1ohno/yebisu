@@ -2,6 +2,16 @@
 pub enum Error {
     #[error("the command palette requires a window and UI context")]
     PaletteUiContext,
+    #[error("entry fixture rejected a target outside its mock peer set")]
+    SettingsFileFixtureTarget,
+    #[error("settings file worker unavailable")]
+    SettingsFileWorker,
+    #[error("settings file mutation guard unavailable")]
+    SettingsFileGuard,
+    #[error("settings file target changed or was deleted")]
+    SettingsFileStale,
+    #[error("invalid settings file path")]
+    SettingsFilePath,
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]

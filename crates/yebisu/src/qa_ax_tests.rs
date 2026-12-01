@@ -88,6 +88,10 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
             "row_menu_space",
             "agent_menu",
             "space_close",
+            "host_settings_entry",
+            "settings_host_line",
+            "settings_host_texts",
+            "host_entry_late_callback",
         ]
     );
     assert_eq!(fields[0].1, "p0");

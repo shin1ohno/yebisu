@@ -2,10 +2,11 @@
 mod delete;
 mod display;
 mod settings_file;
+pub(crate) mod settings_file_guard;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(any(target_os = "ios", test))]
 pub(crate) use settings_file::SettingsFile;
 
 use crate::{Error, Result};
@@ -66,8 +67,11 @@ impl Store {
     /// Omitted names keep the existing value; an explicit empty name clears it.
     pub(crate) fn save_with_name(&self, target: &str, name: Option<&str>) -> Result<()> {
         parse(target)?;
+        let guard = settings_file_guard::lock()?;
         let mut hosts = self.load_hosts()?;
         if !hosts.targets.iter().any(|t| t == target) {
+            guard.retire()?;
+            self.forget_settings_file_locked(target, &guard)?;
             if hosts.targets.len() >= 32 {
                 return Err(invalid("at most 32 saved hosts"));
             }
@@ -149,7 +153,11 @@ fn parse(target: &str) -> Result<Target> {
 }
 
 #[cfg(all(test, not(target_os = "ios")))]
+mod delete_settings_file_tests;
+#[cfg(all(test, not(target_os = "ios")))]
 mod delete_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod settings_file_race_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(all(test, not(target_os = "ios")))]

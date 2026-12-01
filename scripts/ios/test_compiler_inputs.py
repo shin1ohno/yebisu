@@ -46,6 +46,27 @@ def snapshot(root, sdk, revision):
     return packages, packages[sdk_id]
 
 
+class CompilerExterns(unittest.TestCase):
+    def test_proc_macro_sysroot_only_for_proc_macro_crate(self):
+        args = ['--crate-type', 'proc-macro', '--extern', 'proc_macro']
+        self.assertEqual(c.compiler_externs(args, Path('/unused'), lambda p, t: Path(p)),
+                         {'proc_macro': {'compiler_provided': 'sysroot'}})
+
+    def test_other_unlocated_externs_remain_rejected(self):
+        for args in (['--crate-type', 'proc-macro', '--extern', 'other'],
+                     ['--crate-type', 'lib', '--extern', 'proc_macro'],
+                     ['--crate-type', 'proc-macro', '--extern', '']):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, 'unlocated rustc extern unsupported'):
+                c.compiler_externs(args, Path('/unused'), lambda p, t: Path(p))
+
+    def test_file_extern_retains_its_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / 'libdep.rlib'
+            file.write_bytes(b'fixture')
+            self.assertEqual(c.compiler_externs(['--extern', 'dep=' + str(file)], Path(root), lambda p, t: Path(p)),
+                             {'dep': {'path': str(file), 'sha256': digest(b'fixture')}})
+
+
 class Checkout(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

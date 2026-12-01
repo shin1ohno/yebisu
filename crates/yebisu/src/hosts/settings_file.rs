@@ -3,7 +3,9 @@
 //! and 3: the path is independently known FILE data; nothing is discovered).
 //! One small file beside `yebisu-hosts.json`, so the saved-hosts record and
 //! its other writers are untouched.
-use super::Store;
+#[cfg(any(target_os = "ios", test))]
+use super::settings_file_guard::{self, Token};
+use super::{Store, settings_file_guard::Guard};
 use crate::{Error, Result};
 use std::{
     collections::BTreeMap,
@@ -47,10 +49,15 @@ impl Store {
             return Err(invalid("unsupported settings files version"));
         }
         let mut files = BTreeMap::new();
-        for (target, entry) in value["files"].as_object().into_iter().flatten() {
+        let entries = value["files"]
+            .as_object()
+            .ok_or_else(|| invalid("missing files"))?;
+        for (target, entry) in entries {
             let path = entry["path"]
                 .as_str()
                 .ok_or_else(|| invalid("missing path"))?;
+            #[cfg(any(target_os = "ios", test))]
+            crate::host_settings::ConfigPath::new(path).map_err(|_| Error::SettingsFilePath)?;
             files.insert(
                 target.clone(),
                 SettingsFile {
@@ -67,22 +74,42 @@ impl Store {
         Ok(self.settings_files()?.remove(target))
     }
 
-    /// Records `file` for `target`: written to a pending file, flushed and
-    /// renamed over the old one, as `yebisu-hosts.json` is. A path the reader
-    /// would refuse is refused here, so a saved entry is always readable data.
-    /// No screen calls this yet (docs/p15-readonly-model/TODO.md): tests and the
-    /// owner's seeding are its only callers.
-    #[cfg(test)]
-    pub(crate) fn set_settings_file(&self, target: &str, file: &SettingsFile) -> Result<()> {
-        crate::host_settings::ConfigPath::new(&file.path)
-            .map_err(|_| invalid("not an absolute plain file path"))?;
+    /// Loads the saved entry and its current host-incarnation token under one guard.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn load_settings_file(&self, target: &str) -> Result<(Token, Option<SettingsFile>)> {
+        let guard = settings_file_guard::lock()?;
+        if !self.load_hosts()?.targets.iter().any(|host| host == target) {
+            return Err(Error::SettingsFileStale);
+        }
+        let token = Token {
+            root: self.root.clone(),
+            target: target.to_owned(),
+            epoch: guard.epoch()?,
+        };
+        Ok((token, self.settings_file(target)?))
+    }
+
+    /// Writes only while the token still identifies a saved host incarnation.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn set_settings_file(&self, token: &Token, file: &SettingsFile) -> Result<()> {
+        crate::host_settings::ConfigPath::new(&file.path).map_err(|_| Error::SettingsFilePath)?;
+        let guard = settings_file_guard::lock()?;
+        if token.root != self.root
+            || token.epoch != guard.epoch()?
+            || !self
+                .load_hosts()?
+                .targets
+                .iter()
+                .any(|host| host == &token.target)
+        {
+            return Err(Error::SettingsFileStale);
+        }
         let mut files = self.settings_files()?;
-        files.insert(target.to_owned(), file.clone());
+        files.insert(token.target.clone(), file.clone());
         self.write_settings_files(&files)
     }
 
-    /// Forgets the entry of a deleted host.
-    pub(crate) fn forget_settings_file(&self, target: &str) -> Result<()> {
+    pub(super) fn forget_settings_file_locked(&self, target: &str, _guard: &Guard) -> Result<()> {
         let mut files = self.settings_files()?;
         if files.remove(target).is_none() {
             return Ok(());
@@ -105,13 +132,13 @@ impl Store {
                 )
             })
             .collect();
+        let bytes = serde_json::json!({"version": 1, "files": entries}).to_string();
+        if bytes.len() > 65536 {
+            return Err(invalid("settings files too large"));
+        }
         let result = (|| -> Result<()> {
             let mut out = fs::File::create(&pending)?;
-            out.write_all(
-                serde_json::json!({"version": 1, "files": entries})
-                    .to_string()
-                    .as_bytes(),
-            )?;
+            out.write_all(bytes.as_bytes())?;
             out.sync_all()?;
             fs::rename(&pending, self.root.join(FILE))?;
             fs::File::open(&self.root)?.sync_all()?;
@@ -124,6 +151,6 @@ impl Store {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 #[path = "settings_file_tests.rs"]
 mod tests;

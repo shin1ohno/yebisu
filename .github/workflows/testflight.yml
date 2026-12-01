@@ -92,6 +92,10 @@ jobs:
             --app "$CARGO_TARGET_DIR/aarch64-apple-ios/release/yebisu.app" \
             --output "$RUNNER_TEMP/yebisu-testflight/yebisu.ipa" \
             --build-number "$GITHUB_RUN_NUMBER" --method testflight
+      - name: Record signed app entitlements
+        run: |
+          python3 -I -B scripts/ios/distribution.py entitlements \
+            --ipa "$RUNNER_TEMP/yebisu-testflight/yebisu.ipa" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload to App Store Connect
         env:
           ASC_KEY_FILE: ${{ runner.temp }}/yebisu-testflight/AuthKey.p8

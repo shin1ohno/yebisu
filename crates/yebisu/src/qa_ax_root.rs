@@ -10,7 +10,11 @@ impl Smoke {
     /// The root publisher (`layer::publisher`), or `None` unless the layer
     /// is on. Add it as the last child of the root element.
     pub(crate) fn qa_ax_root(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !super::enabled() {
+        if !super::enabled() && !cfg!(test) {
+            return None;
+        }
+        #[cfg(test)]
+        if !super::enabled() && !crate::p15_settings_view::qa::test_publisher_enabled() {
             return None;
         }
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
@@ -76,6 +80,7 @@ impl Smoke {
         let second = self.menu_qa.second;
         #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
         let second = false;
+        let (settings_host_line, settings_host_texts) = self.host_settings_qa();
         vec![
             ("screen", json!(screen)),
             ("sheet", sheet),
@@ -216,6 +221,13 @@ impl Smoke {
                             "title": confirm.question.title(),
                         })
                     }),
+            ),
+            ("host_settings_entry", self.host_entry_qa(window)),
+            ("settings_host_line", settings_host_line),
+            ("settings_host_texts", settings_host_texts),
+            (
+                "host_entry_late_callback",
+                crate::p15_settings_view::qa::late_callback_state(),
             ),
         ]
     }

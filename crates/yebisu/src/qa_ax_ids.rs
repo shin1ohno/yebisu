@@ -586,3 +586,21 @@ pub(crate) const OFFLINE_DOC_SPACE_FIRST: &str = "qa.sidebar.offline-doc-first";
     allow(dead_code)
 )]
 pub(crate) const OFFLINE_DOC_SPACE_SECOND: &str = "qa.sidebar.offline-doc-second";
+/// Settings host-file entry controls.
+pub(crate) const SETTINGS_HOST_FILE_PATH: &str = "qa.settings.host-file.path";
+pub(crate) const SETTINGS_HOST_FILE_APPROVAL: &str = "qa.settings.host-file.approval";
+pub(crate) const SETTINGS_HOST_FILE_SAVE: &str = "qa.settings.host-file.save";
+pub(crate) const SETTINGS_HOST_FILE_READ: &str = "qa.settings.host-file.read-again";
+pub(crate) const SETTINGS_HOST_FILE_STATE: &str = "qa.settings.host-file.state";
+
+/// Entry fixture's synthetic saved-host rows.
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim", feature = "test-support")),
+    allow(dead_code, reason = "entry fixture only")
+)]
+pub(crate) const SIDEBAR_HOST_ENTRY_ALPHA: &str = "qa.sidebar.host.entry-alpha";
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim", feature = "test-support")),
+    allow(dead_code, reason = "entry fixture only")
+)]
+pub(crate) const SIDEBAR_HOST_ENTRY_BETA: &str = "qa.sidebar.host.entry-beta";

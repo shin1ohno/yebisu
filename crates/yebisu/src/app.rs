@@ -21,6 +21,30 @@ pub(crate) struct Smoke {
     pub(crate) observer: crate::p11_observer::Harness,
     pub(crate) settings: Option<crate::settings::SettingsHost>,
     pub(crate) settings_modal: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry: crate::p15_settings_view::editor::Coordinator,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_field: Option<Entity<crate::p15_settings_view::field::PathField>>,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_subscription: Option<gpui::Subscription>,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_focus: Option<FocusHandle>,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_fence: Option<crate::p15_settings_view::publication::Fence>,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_generation: u64,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_invalid: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_marked: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_connected: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_suspended: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_diagnostic: Option<crate::host_settings::Error>,
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_read_count: u64,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
@@ -122,6 +146,8 @@ impl Smoke {
                         }
                         this.poll_settings(cx);
                         this.poll_find(cx);
+                        #[cfg(any(target_os = "ios", test))]
+                        this.poll_host_entry(cx);
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
@@ -145,6 +171,30 @@ impl Smoke {
             observer: Default::default(),
             settings: None,
             settings_modal: false,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry: Default::default(),
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_field: None,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_subscription: None,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_focus: None,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_fence: None,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_generation: 0,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_invalid: false,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_marked: false,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_connected: false,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_suspended: false,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_diagnostic: None,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_read_count: 0,
             settings_focus: cx.focus_handle(),
             settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
@@ -189,6 +239,8 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(target_os = "ios", test))]
+        self.reconcile_host_entry(cx);
         self.install_settings_shortcut(window, cx);
         #[cfg(target_os = "ios")]
         self.bind_text_retirement(window, cx);
@@ -456,7 +508,20 @@ pub(crate) fn run() {
             });
             let weak = entity.downgrade();
             cx.on_app_lifecycle(move |phase, cx| {
-                let _ = weak.update(cx, |this, cx| this.lifecycle(phase, cx));
+                let _ = weak.update(cx, |this, cx| {
+                    if matches!(
+                        phase,
+                        gpui::AppLifecyclePhase::Inactive
+                            | gpui::AppLifecyclePhase::Background
+                            | gpui::AppLifecyclePhase::Disconnected
+                    ) {
+                        this.host_entry_suspended = true;
+                        this.retire_host_entry(cx);
+                    } else {
+                        this.host_entry_suspended = false;
+                    }
+                    this.lifecycle(phase, cx)
+                });
             })
             .detach();
             entity.update(cx, |this, cx| {
@@ -468,6 +533,44 @@ pub(crate) fn run() {
                 #[cfg(all(target_abi = "sim", feature = "test-support"))]
                 if crate::offline_doc_qa::enabled() || crate::palette::qa::fixture_kind().is_some()
                 {
+                    return;
+                }
+                #[cfg(all(target_abi = "sim", feature = "test-support"))]
+                if crate::p15_settings_view::entry_fixture_enabled() {
+                    let Some(root) = crate::p15_settings_view::settings_root() else {
+                        this.settings_error = Some("Entry fixture storage unavailable".into());
+                        return;
+                    };
+                    match crate::settings::SettingsHost::open(root.clone()) {
+                        Ok(settings) => this.settings = Some(settings),
+                        Err(_) => {
+                            this.settings_error = Some("Entry fixture settings unavailable".into());
+                            return;
+                        }
+                    }
+                    let work = cx.background_executor().spawn(async move {
+                        let store = crate::hosts::Store { root };
+                        store.save_with_name(crate::p15_settings_view::ENTRY_ALPHA, None)?;
+                        store.save_with_name(crate::p15_settings_view::ENTRY_BETA, None)?;
+                        Ok::<_, crate::Error>(())
+                    });
+                    cx.spawn(async move |weak, cx| {
+                        let seeded = work.await;
+                        let _ = weak.update(cx, |this, cx| {
+                            if seeded.is_ok() {
+                                this.setup.hosts = vec![
+                                    crate::p15_settings_view::ENTRY_ALPHA.into(),
+                                    crate::p15_settings_view::ENTRY_BETA.into(),
+                                ];
+                                this.setup.loaded = true;
+                            } else {
+                                this.settings_error =
+                                    Some("Entry fixture hosts unavailable".into());
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                     return;
                 }
                 this.start_settings(cx);
@@ -491,6 +594,21 @@ pub(crate) fn run() {
                 }
             } {
                 entity.update(cx, |this, cx| {
+                    #[cfg(feature = "test-support")]
+                    if crate::p15_settings_view::entry_fixture_enabled() {
+                        this.terminal
+                            .reconnect
+                            .begin(crate::p15_settings_view::ENTRY_ALPHA.into());
+                        let generation = this.terminal.link.reset();
+                        this.terminal
+                            .link
+                            .install(generation, crate::mock_peer::connect_board());
+                        this.terminal.open = true;
+                        this.terminal.needs_focus = true;
+                        this.start_host_connection(crate::p15_settings_view::ENTRY_BETA.into(), cx);
+                        cx.notify();
+                        return;
+                    }
                     this.terminal.reconnect.begin("qa@private-peer".into());
                     let generation = this.terminal.link.reset();
                     if std::env::var_os("YEBISU_P12_QA").is_some() {

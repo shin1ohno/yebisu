@@ -225,6 +225,9 @@ impl Smoke {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
                 crate::p11_observer::callback(&this.observation, "sheet-modal", "down");
+                if this.host_entry_accepts_key(event, window) {
+                    return;
+                }
                 this.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
@@ -530,9 +533,9 @@ impl Smoke {
             this.settings_page = page;
             this.read_key_on_page_open(cx);
             if page == Page::Appearance {
-                this.begin_host_settings_read(cx);
+                this.open_host_entry(cx);
             } else {
-                this.end_host_settings_read();
+                this.retire_host_entry(cx);
             }
             cx.notify();
         }))
