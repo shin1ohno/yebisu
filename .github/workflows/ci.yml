@@ -25,6 +25,7 @@ jobs:
       pull-requests: read
     outputs:
       check: ${{ steps.filter.outputs.check }}
+      p12-mutations: ${{ steps.filter.outputs.p12-mutations }}
       simulator-smoke: ${{ steps.filter.outputs.simulator-smoke }}
       edit-menu: ${{ steps.filter.outputs.edit-menu }}
       layout-smoke: ${{ steps.filter.outputs.layout-smoke }}
@@ -47,7 +48,7 @@ jobs:
           import re
           import subprocess
 
-          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke")
+          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -379,6 +380,7 @@ jobs:
             fi
           }
           decide check "$check"
+          decide p12-mutations "$check"
           simulator simulator-smoke "$smoke"
           if [[ "$EVENT_NAME" == push && "$push_diff" == true ]] && ! grep -Eq "$menu_own" "$changed"; then
             emit edit-menu false
@@ -647,14 +649,6 @@ jobs:
       # here, not on a Simulator.
       - name: QA identifiers
         run: python3 scripts/ios/qa-ax-ids-check.py
-      - name: Native menu source mutations
-        run: python3 scripts/ios/p12-mutations.py
-      - name: Upload mutation evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: p12-mutation-evidence
-          path: target/p12-mutations/
       - name: Layout geometry source mutations
         if: needs.changes.outputs.layout-mutations == 'true'
         run: python3 scripts/ios/layout-mutations.py
@@ -664,6 +658,69 @@ jobs:
         with:
           name: layout-mutation-evidence
           path: target/layout-mutations/
+  p12-mutations:
+    needs: changes
+    if: needs.changes.outputs.p12-mutations == 'true'
+    runs-on: xcode-27
+    # Split out of check: with #307's mutants the check job hit its 90-minute
+    # timeout (run 46579624184: Test 21 min, then P12 mutations still running
+    # after 61 min). Same runner and setup as check; its own cache key (github.job).
+    # 120 minutes: the cancelled run had not finished in 61 min, plus a cold build.
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # Cargo cache: the same two steps as edit-menu (see the comment there).
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install just
+        run: brew install just
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Native menu source mutations
+        run: python3 scripts/ios/p12-mutations.py
+      - name: Upload mutation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p12-mutation-evidence
+          path: target/p12-mutations/
   # The Simulator checks that only the Mac mini ran (plan section 8.1): P2 keys,
   # P3 terminal, P10 settings, one after another on one disposable Simulator.
   # Each check's wall time is printed and uploaded in layout-smoke-evidence
