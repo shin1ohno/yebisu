@@ -349,3 +349,180 @@ fn second_line(this: &Smoke) -> Option<u16> {
     );
     laid.dividers.get(1).map(|divider| divider.at)
 }
+
+#[gpui::test]
+fn resize_and_close_block_secondary_menu_touch_select_and_url_card(cx: &mut TestAppContext) {
+    use crate::{
+        edit_menu::{Availability, MenuPresenter, MenuToken},
+        handoff_view::touch_selection_fixture::{drag, select_on},
+        terminal_links::touch::Blocker,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+
+    #[derive(Default)]
+    struct CounterPresenter {
+        presented: Arc<AtomicU64>,
+    }
+    impl MenuPresenter for CounterPresenter {
+        fn publish(&mut self, _: gpui::AnyWindowHandle, _: Option<Availability>) {}
+        fn present(&mut self, _: gpui::AnyWindowHandle, _: Point<Pixels>) -> Option<MenuToken> {
+            let token = self.presented.fetch_add(1, Ordering::Relaxed) + 1;
+            Some(MenuToken::Recorded(token))
+        }
+        fn dismiss(&mut self, _: gpui::AnyWindowHandle, _: MenuToken) {}
+        fn revoked(&self, _: gpui::AnyWindowHandle, _: MenuToken) -> Option<String> {
+            None
+        }
+    }
+
+    let (view, cx, _wire) = three(cx, "panes-cross");
+    cx.update(|window, app| {
+        window.activate_window();
+        view.update(app, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    let presented = Arc::new(AtomicU64::new(0));
+    view.update(cx, |this, _| {
+        this.edit_menu.presenter = Box::new(CounterPresenter {
+            presented: presented.clone(),
+        });
+    });
+
+    // Positive control: secondary click presents and URL cards are unblocked on the bare terminal.
+    cx.update(|window, app| {
+        assert_eq!(view.read(app).url_card_blocker(Some(window)), None);
+    });
+    let center = view.read_with(cx, |this, _| this.terminal.geometry.grid.center());
+    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    assert_eq!(presented.load(Ordering::Relaxed), 1);
+
+    let (start, at) = line_middle(&view, cx, 1);
+    view.update(cx, |this, cx| {
+        this.run_action(Command::ResizeMode)
+            .unwrap_or_else(|e| panic!("resize mode: {e}"));
+        cx.notify();
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    assert_eq!(
+        presented.load(Ordering::Relaxed),
+        1,
+        "secondary click leaked over Resize mode"
+    );
+    cx.update(|window, app| {
+        assert_eq!(
+            view.read(app).url_card_blocker(Some(window)),
+            Some(Blocker::PaneControls)
+        );
+    });
+
+    for (phase, position) in [
+        (TouchPhase::Started, start),
+        (TouchPhase::Moved, point(start.x - px(80.), start.y)),
+        (TouchPhase::Ended, point(start.x - px(160.), start.y)),
+    ] {
+        cx.simulate_event(TouchDragEvent {
+            phase,
+            start_position: start,
+            position,
+        });
+    }
+    pump(&view, cx, "resize moved", |this| {
+        second_line(this).is_some_and(|line| line + 5 < at)
+    });
+    // Even if Select mode is armed during Resize mode, Resize still owns touch drags.
+    select_on(&view, cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    // A finger drag inside the focused pane is blocked while Resize mode is active.
+    let (focus_from, focus_to) = view.read_with(cx, |this, _| {
+        let surface = this
+            .terminal
+            .live
+            .surface
+            .as_ref()
+            .unwrap_or_else(|| panic!("surface"));
+        let pane = surface
+            .panes
+            .iter()
+            .find(|pane| pane.focused)
+            .unwrap_or_else(|| panic!("focused pane"));
+        let frame = (surface.frame.width, surface.frame.height);
+        let g = this.terminal.geometry;
+        (
+            g.frame_point(
+                frame,
+                f32::from(pane.inner_rect.x) + 2.5,
+                f32::from(pane.inner_rect.y) + 1.5,
+            ),
+            g.frame_point(
+                frame,
+                f32::from(pane.inner_rect.x) + 10.5,
+                f32::from(pane.inner_rect.y) + 1.5,
+            ),
+        )
+    });
+    drag(&view, cx, 70, focus_from, &[focus_to]);
+    view.read_with(cx, |this, _| {
+        assert!(
+            this.handoff.selection.is_none(),
+            "TouchDrag selected while Resize mode was active"
+        );
+    });
+
+    // Leaving Resize mode hands touch drags back to Select mode and keeps Fix B's edit bar.
+    view.update(cx, |this, cx| {
+        this.shell.panes.resize = None;
+        this.shell.panes.drag = None;
+        cx.notify();
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    drag(&view, cx, 71, focus_from, &[focus_to]);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(
+            this.handoff.selection.is_some(),
+            "Select drag did not claim touch after Resize Done"
+        );
+    });
+    assert!(
+        cx.debug_bounds("edit-bar").is_some(),
+        "edit bar missing after drag"
+    );
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.toggle_selection();
+            this.cancel_selection(window, cx);
+            this.run_action(Command::ClosePane)
+                .unwrap_or_else(|e| panic!("close pane: {e}"));
+        });
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let card = cx
+        .debug_bounds("pane-close")
+        .unwrap_or_else(|| panic!("pane-close bounds"));
+    cx.simulate_mouse_down(card.center(), MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(card.center(), MouseButton::Right, Modifiers::default());
+    assert_eq!(
+        presented.load(Ordering::Relaxed),
+        1,
+        "secondary click leaked over Close pane confirmation"
+    );
+    cx.update(|window, app| {
+        assert_eq!(
+            view.read(app).url_card_blocker(Some(window)),
+            Some(Blocker::PaneControls)
+        );
+    });
+}

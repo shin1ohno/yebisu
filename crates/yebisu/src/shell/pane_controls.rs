@@ -339,7 +339,9 @@ impl Smoke {
                         cx.notify();
                     })),
             );
-        deferred(anchored().position(at).snap_to_window().child(card))
+        let layer =
+            crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
+        deferred(anchored().position(at).snap_to_window().child(layer))
             .with_priority(1)
             .into_any_element()
     }
@@ -385,10 +387,15 @@ impl Smoke {
                 }),
             );
         // A finger's drag: claimed here, never the terminal's scroll.
+        let front_layers = self.front_layers.clone();
         let owner = cx.entity().downgrade();
         layer = layer.child(
             canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, window, _| {
+                    let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                    front_layers.push(hitbox.clone());
+                    hitbox
+                },
                 move |_, hitbox, window, _| {
                     window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble

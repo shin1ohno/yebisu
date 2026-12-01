@@ -115,6 +115,7 @@ pub(crate) enum Blocker {
     Inactive,
     Selecting,
     Find,
+    PaneControls,
     Sheet,
     Palette,
     Field,
@@ -168,6 +169,8 @@ impl Smoke {
             Blocker::Selecting
         } else if self.find.is_some() || self.find_handoff.paused {
             Blocker::Find
+        } else if self.shell.panes.close.is_some() || self.shell.panes.resize.is_some() {
+            Blocker::PaneControls
         } else if self.input_modal() {
             Blocker::Sheet
         } else if self.actions.palette.is_open() {

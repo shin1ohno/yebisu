@@ -8,6 +8,9 @@ impl FrontLayers {
     pub fn clear(&self) {
         self.0.borrow_mut().clear();
     }
+    pub fn push(&self, hitbox: Hitbox) {
+        self.0.borrow_mut().push(hitbox);
+    }
     pub fn covers(&self, position: Point<Pixels>, window: &Window) -> bool {
         self.0
             .borrow()

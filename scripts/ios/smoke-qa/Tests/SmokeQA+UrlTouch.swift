@@ -242,19 +242,26 @@ extension SmokeQA {
         XCTAssertTrue(visible, "Copy/Paste…: no UIKit edit menu item")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
         marker(app, "qe31q")
-        // Select mode owns a long press: the native menu, never a card.
+        // Select mode + Option A (T5): a hold over a link claims a one-cell range and keeps
+        // the Edit Bar instead of opening either a link card or UIKit's long-press menu.
         try qa.press(QAIds.tabsMore, what: "the overflow menu") { $0.string("menu") != nil }
         try qa.press(QAIds.menuSelectText, what: "Select mode") { $0.bool("selecting") == true }
         let before = try XCTUnwrap(qa.read())
         let (_, at) = try touchFixture(qa, "plain")
         touchPoint(app, at).press(forDuration: 1.2)
-        // The long press's native menu is UIKit's: judged by its item, not by a GPUI counter.
-        let selectMenu = app.menuItems.firstMatch.waitForExistence(timeout: 5)
+        let after = try qa.waitState("Select mode hold selected one cell", timeout: 10) { state in
+            guard state.count("touch_selection_claimed") > before.count("touch_selection_claimed"),
+                  let sel = state.raw["touch_selection"] as? [String: Any],
+                  let anchor = sel["anchor"] as? [Int],
+                  let end = sel["end"] as? [Int] else { return false }
+            return anchor == end && sel["dragging"] as? Bool == false && sel["owned"] as? Bool == false
+        }
+        let selectMenu = app.menuItems.firstMatch.waitForExistence(timeout: 2)
         save("url-touch-select-mode")
-        let after = try XCTUnwrap(qa.read())
-        print("URLTOUCH select mode: menu \(selectMenu) \(app.menuItems.allElementsBoundByIndex.map(\.label)) card \(card(after))")
+        print("URLTOUCH select mode: menu \(selectMenu) sel \(after.raw["touch_selection"] ?? "nil") card \(card(after))")
         XCTAssertEqual(after.count("url_card_shown"), before.count("url_card_shown"), "a card over Select mode")
-        XCTAssertTrue(selectMenu, "Select mode: no UIKit edit menu on the long press")
+        XCTAssertFalse(selectMenu, "Select mode: long press should not present UIKit menu")
+        try qa.press(QAIds.editBarCancel, what: "Edit Bar Cancel exits Select mode") { $0.bool("selecting") == false }
     }
 
     func testUrlTouchStaleContext() throws {
