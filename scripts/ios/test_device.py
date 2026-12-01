@@ -54,6 +54,29 @@ def listing(*devices):
 
 
 class ResolveTests(unittest.TestCase):
+    def test_current_coredevice_shape_and_legacy_fallback(self):
+        path = Path(__file__).with_name("fixtures") / "history-device/device-list.json"
+        document = json.loads(path.read_text())
+        selected = devicectl.resolve(document, "M5")
+        self.assertEqual(selected["name"], "M5")
+        self.assertEqual(selected["connection_state"], "disconnected")
+        self.assertEqual(selected["developer_mode"], "enabled")
+        self.assertEqual(selected["product_type"], "iPad17,4")
+        self.assertEqual(selected["os_version"], "27.3")
+        self.assertEqual(selected["os_build"], "24C5049f")
+        self.assertIs(selected["ddi_available"], False)
+        device = document["result"]["devices"][0]
+        device.pop("deviceProperties")
+        device.pop("hardwareProperties")
+        self.assertEqual(devicectl.resolve(document, "M5")["udid"], "00000000-0000000000000001")
+
+    def test_conflicting_current_and_legacy_identity_is_rejected(self):
+        path = Path(__file__).with_name("fixtures") / "history-device/device-list.json"
+        document = json.loads(path.read_text())
+        document["result"]["devices"][0]["hardwareProperties"]["udid"] = "different"
+        with self.assertRaisesRegex(devicectl.Unresolved, "conflicting device UDID"):
+            devicectl.resolve(document, "M5")
+
     def test_the_only_physical_ipad_is_the_default(self):
         chosen = devicectl.resolve(listing(IPHONE, MAC, SIMULATOR, IPAD))
         self.assertEqual(chosen["identifier"], IPAD["identifier"])

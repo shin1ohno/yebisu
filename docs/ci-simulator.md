@@ -771,3 +771,10 @@ painted bounds, current session and focused field separately from the model's
 open state. A captured screenshot is appearance evidence, not a receiver or
 input-focus oracle. The owner still performs the physical device checklist in
 [device-check.md](device-check.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending).
+
+## Physical scrollback collector
+
+The `ipad-history` collector is a separate opt-in physical-device workflow. Simulator QA
+continues to test Simulator behavior only and cannot populate or approve a real-iPad result.
+The coordinator currently refuses to run until its collection and physical calibration are ready;
+see [scrollback.md](scrollback.md#ship-gate-real-ipad) for the pending owner actions and samples.

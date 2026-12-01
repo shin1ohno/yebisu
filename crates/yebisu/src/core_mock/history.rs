@@ -99,6 +99,14 @@ impl Store {
         self.lock().print(terminal, count);
     }
 
+    /// Deliver the captured PTY stream verbatim to the private test peer.
+    #[cfg(all(test, unix))]
+    pub(crate) fn deliver_fixture(&self, terminal: &str, bytes: &[u8]) {
+        for mailbox in self.lock().mailboxes.values_mut() {
+            mailbox.push((terminal.to_owned(), bytes.to_vec()));
+        }
+    }
+
     /// The next first paint is followed at once by `count` printed lines.
     pub(crate) fn print_behind_next_paint(&self, count: u64) {
         self.lock().after_attach = count;
