@@ -148,6 +148,18 @@ fn heading(text: &'static str) -> gpui::Div {
 fn host_mark(host: &str, name: &str) -> Option<AnyElement> {
     use crate::qa_ax::ids;
     match (host, name) {
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        (crate::p15_settings_view::ENTRY_ALPHA, _)
+            if crate::p15_settings_view::entry_fixture_enabled() =>
+        {
+            crate::qa_ax::mark(ids::SIDEBAR_HOST_ENTRY_ALPHA, "alpha")
+        }
+        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
+        (crate::p15_settings_view::ENTRY_BETA, _)
+            if crate::p15_settings_view::entry_fixture_enabled() =>
+        {
+            crate::qa_ax::mark(ids::SIDEBAR_HOST_ENTRY_BETA, "beta")
+        }
         ("qa-alpha", _) => crate::qa_ax::mark(ids::SIDEBAR_HOST_QA_ALPHA, "qa-alpha"),
         ("qa-beta", _) => crate::qa_ax::mark(ids::SIDEBAR_HOST_QA_BETA, "qa-beta"),
         // scripts/ios/forward-check.py saves its private sshd under this name.

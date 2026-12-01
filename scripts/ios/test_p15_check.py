@@ -418,12 +418,25 @@ class PageLabel(unittest.TestCase):
 
     def sources(self):
         read = lambda path: (self.ROOT / path).read_text()
-        tests = (self.ROOT / "scripts/ios/smoke-qa/Tests").glob("SmokeQA*.swift")
         return (read("crates/yebisu/src/settings_pages/sections.rs"), read("crates/yebisu/src/settings_sheet/view.rs"),
-                "\n".join(path.read_text() for path in sorted(tests)))
+                read("scripts/ios/smoke-qa/Tests/SmokeQA+Theme.swift"))
 
     def test_checked_in_sources_agree(self):
         p15.check_page_label(*self.sources())
+
+    def test_entry_theme_presses_are_confined_to_the_entry_test(self):
+        directory = self.ROOT / "scripts/ios/smoke-qa/Tests"
+        files = {path.name: path.read_text() for path in directory.glob("SmokeQA*.swift")}
+        press = "qa.press(QAIds.settingsPageTheme"
+        self.assertEqual({name for name, source in files.items() if press in source},
+                         {"SmokeQA+Theme.swift", "SmokeQA+HostSettingsFile.swift"})
+        self.assertEqual(files["SmokeQA+HostSettingsFile.swift"].count(press), 2)
+
+    def test_stray_theme_press_is_rejected(self):
+        pages, view, swift = self.sources()
+        mutant = swift + "\nqa.press(QAIds.settingsPageTheme)\n"
+        with self.assertRaisesRegex(ValueError, "exactly three times"):
+            p15.check_page_label(pages, view, mutant)
 
     # L1: SmokeQA goes back to a literal label instead of the identifier
     def test_l1_literal_label_fails(self):

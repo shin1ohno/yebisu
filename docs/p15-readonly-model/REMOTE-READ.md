@@ -1,7 +1,9 @@
 # P15 remote read: what is built, what proves it
 
-The Appearance page reads the selected saved host's settings FILE, read-only,
-over one exec channel of the connection the app already dialed. It implements
+The Appearance page can read the selected saved host's settings FILE, read-only,
+through a new SSH connection using the authority retained from its existing connection.
+The owner supplies the file path and approves the fixed reader as described in
+[the host file entry guide](../p15-host-file-entry.md); only explicit read actions dispatch. It implements
 `security-plan-2.md` with the retained-authority design (plan A'): the SDK,
 Herdr and herdr-core are unchanged.
 
