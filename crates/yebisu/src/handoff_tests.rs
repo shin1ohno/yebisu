@@ -293,3 +293,57 @@ fn prepare(payload: Payload) -> crate::Result<Prepared> {
         sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
     )
 }
+
+/// A 4 x 3 frame of single letters, one per cell.
+fn letters(rows: [&str; 3]) -> FrameData {
+    let cells = rows
+        .iter()
+        .flat_map(|row| row.chars())
+        .map(|c| sheprd_client::protocol::CellData {
+            symbol: c.to_string(),
+            fg: 0,
+            bg: 0,
+            modifier: 0,
+            skip: false,
+            hyperlink: None,
+        })
+        .collect();
+    FrameData {
+        width: 4,
+        height: 3,
+        cells,
+        cursor: None,
+        hyperlinks: vec![],
+        graphics: vec![],
+    }
+}
+
+#[test]
+fn a_selection_stays_shown_while_only_other_cells_change() {
+    let selection = Selection {
+        frame: Arc::new(letters(["abcd", "efgh", "ijkl"])),
+        anchor: (1, 0),
+        end: (2, 1),
+        dragging: false,
+    };
+    // Row 2 (a status line) and the cursor are outside the selection.
+    let mut elsewhere = letters(["abcd", "efgh", "XXXX"]);
+    elsewhere.cursor = Some(sheprd_client::protocol::CursorState {
+        x: 3,
+        y: 2,
+        visible: true,
+        shape: 0,
+    });
+    assert!(selection.shown_in(&elsewhere));
+    // "g" is selected (the second row runs from column 0 to 2).
+    assert!(!selection.shown_in(&letters(["abcd", "efXh", "ijkl"])));
+    // "a" lies before the anchor on the first row; the first row runs on to its end.
+    assert!(selection.shown_in(&letters(["Xbcd", "efgh", "ijkl"])));
+    assert!(!selection.shown_in(&letters(["abcX", "efgh", "ijkl"])));
+    let mut taller = letters(["abcd", "efgh", "ijkl"]);
+    taller.height = 4;
+    taller
+        .cells
+        .extend(taller.cells.clone().into_iter().take(4));
+    assert!(!selection.shown_in(&taller));
+}

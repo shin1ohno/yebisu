@@ -278,6 +278,39 @@ impl ColumnMetrics {
             })
     }
 
+    /// Whether every pane of `tree` keeps the terminal minimum along each
+    /// axis the tree divides, in the room the frame leaves for that many
+    /// panes side by side and stacked (`equal_pane_viewport`). A flat row
+    /// of N is exactly `equal_panes_fit(N, false)`.
+    pub(crate) fn tree_fits(&self, tree: &crate::core::pane_tree::Node) -> bool {
+        let (across_x, across_y) = crate::core::pane_tree::across(tree);
+        let geometry = InputGeometry::from_canvas(
+            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
+            self.cell_width,
+            self.cell_height,
+        );
+        let width = geometry.equal_pane_viewport(across_x, false).width;
+        let height = geometry.equal_pane_viewport(across_y, true).height;
+        let budget = crate::terminal::viewport(
+            width.into(),
+            height.into(),
+            self.cell_width,
+            self.cell_height,
+        );
+        let laid = crate::core::pane_tree::layout(
+            tree,
+            budget.cols,
+            budget.rows,
+            Some((self.cell_width, self.cell_height)),
+        );
+        let (least_cols, least_rows) = self.minimum_cells();
+        laid.fits
+            && laid.rects.iter().all(|rect| {
+                (rect.cols >= budget.cols.max(1) || rect.cols >= least_cols)
+                    && (rect.rows >= budget.rows.max(1) || rect.rows >= least_rows)
+            })
+    }
+
     /// The least columns and rows one pane may be given.
     pub(crate) fn minimum_cells(&self) -> (u16, u16) {
         let cells = |points: f32, cell: f32| {

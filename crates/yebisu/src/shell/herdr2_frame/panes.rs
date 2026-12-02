@@ -14,7 +14,7 @@ use crate::shell::{
 };
 
 /// Band labels; the ... menu reuses them so OCR checks keep one wording.
-pub(crate) const SPLIT: &str = "Split (2 panes)";
+pub(crate) const SPLIT: &str = "Split pane";
 pub(crate) const PANE_1: &str = "Pane 1";
 pub(crate) const PANE_2: &str = "Pane 2";
 pub(crate) const ORIENTATION: &str = "Toggle split direction";
@@ -130,6 +130,45 @@ pub(crate) fn frame_lines(rects: &[PaneRect], vertical: bool, active: usize) -> 
                     EDGE
                 },
             }));
+        }
+    }
+    cells
+}
+
+/// The lines of a pane tree (`core::pane_tree::Layout::dividers`), drawn
+/// as `frame_lines` draws a flat row: on each line, the half next to the
+/// side holding the focused pane takes the focused colour.
+pub(crate) fn tree_lines(
+    dividers: &[crate::core::pane_tree::Divider],
+    active: usize,
+) -> Vec<LineCell> {
+    use crate::core::pane_tree::Axis;
+    let mut cells = Vec::new();
+    for divider in dividers {
+        let towards_before = divider.before.contains(&active);
+        let touches = towards_before || divider.after.contains(&active);
+        let half = divider.len / 2;
+        for offset in 0..divider.len {
+            let fg = if touches && towards_before == (offset < half) {
+                FOCUSED_EDGE
+            } else {
+                EDGE
+            };
+            let along = divider.from.saturating_add(offset);
+            cells.push(match divider.axis {
+                Axis::Row => LineCell {
+                    x: divider.at,
+                    y: along,
+                    symbol: SIDE_BY_SIDE_LINE,
+                    fg,
+                },
+                Axis::Column => LineCell {
+                    x: along,
+                    y: divider.at,
+                    symbol: STACKED_LINE,
+                    fg,
+                },
+            });
         }
     }
     cells

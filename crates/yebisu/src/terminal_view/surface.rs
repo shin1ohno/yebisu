@@ -157,11 +157,18 @@ impl TerminalView {
         live::coherent(snapshot, surface).then(|| (snapshot.clone(), surface.clone()))
     }
 
+    /// Herdr 2 composes its panes itself: the frame is the room left once
+    /// every pane a line across the tab meets has its chrome, side by side
+    /// and stacked (N panes; a flat row or column is the equal budget).
     pub(super) fn viewport_size(&self, panes: &[PanePlacement<'_>]) -> Size<Pixels> {
         match panes {
-            [first, second, ..] if self.core_mode => self
-                .geometry
-                .equal_pane_viewport(panes.len(), first.pane.rect.y != second.pane.rect.y),
+            [_, _, ..] if self.core_mode => {
+                let rects = panes.iter().map(|p| p.pane.rect).collect::<Vec<_>>();
+                let (across_x, across_y) = crate::input_geometry::across(&rects);
+                let width = self.geometry.equal_pane_viewport(across_x, false).width;
+                let height = self.geometry.equal_pane_viewport(across_y, true).height;
+                gpui::size(width, height)
+            }
             _ => self.geometry.viewport_size(panes),
         }
     }

@@ -35,6 +35,7 @@ pub(crate) struct Handoff {
     pub clipboard_writes: usize,
     #[cfg(test)]
     pub completion_gate: Option<gpui::Task<()>>,
+    pub touch_owner: Option<TouchOwner>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
     pub select_mode: bool,
@@ -72,6 +73,7 @@ impl Handoff {
     }
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
+        self.touch_owner = None;
         self.select_mode = false;
         self.passive_highlight = self.keep_highlight_on_key;
         if self.keep_highlight_on_key {
@@ -83,6 +85,7 @@ impl Handoff {
         }
     }
     pub fn cancel(&mut self) {
+        self.touch_owner = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }
@@ -107,6 +110,14 @@ impl Handoff {
     }
 }
 
+/// A finger drag claimed in Select mode (handoff_view/touch_selection.rs):
+/// the geometry its cells were mapped with, and the window-activation
+/// subscription that drops it. Cleared by every `cancel`.
+pub(crate) struct TouchOwner {
+    pub geometry: crate::input_geometry::InputGeometry,
+    pub _activation: gpui::Subscription,
+}
+
 pub(crate) struct Selection {
     pub frame: Arc<FrameData>,
     pub anchor: (u16, u16),
@@ -124,6 +135,24 @@ impl Selection {
 
     pub fn spans(&self) -> Vec<(u16, Range<u16>)> {
         self.spans_in(0..self.frame.width)
+    }
+
+    /// Whether `frame` still shows this selection: the same size, and the
+    /// same cells in every selected span. Output elsewhere (a status line, a
+    /// spinner, the cursor) does not move the text the selection covers.
+    pub fn shown_in(&self, frame: &FrameData) -> bool {
+        if frame.width != self.frame.width || frame.height != self.frame.height {
+            return false;
+        }
+        let width = usize::from(frame.width);
+        self.spans().into_iter().all(|(row, columns)| {
+            let start = usize::from(row) * width;
+            let cells = start + usize::from(columns.start)..start + usize::from(columns.end);
+            match (frame.cells.get(cells.clone()), self.frame.cells.get(cells)) {
+                (Some(now), Some(then)) => now == then,
+                _ => false,
+            }
+        })
     }
 
     fn spans_in(&self, columns: Range<u16>) -> Vec<(u16, Range<u16>)> {

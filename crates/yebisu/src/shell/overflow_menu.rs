@@ -42,6 +42,12 @@ pub(crate) enum OverflowItem {
     Pane1,
     Pane2,
     SplitDirection,
+    /// N panes: every pane by Next pane, and the focused pane's Zoom, Close
+    /// and Resize mode.
+    NextPane,
+    ZoomPane,
+    ClosePane,
+    ResizePanes,
 }
 
 impl OverflowItem {
@@ -61,6 +67,10 @@ impl OverflowItem {
             Self::Pane1 => panes::PANE_1,
             Self::Pane2 => panes::PANE_2,
             Self::SplitDirection => panes::ORIENTATION,
+            Self::NextPane => "Next pane",
+            Self::ZoomPane => "Zoom pane",
+            Self::ClosePane => "Close pane…",
+            Self::ResizePanes => "Resize panes",
         }
     }
 }
@@ -85,6 +95,10 @@ impl OverflowItem {
             Self::Pane1 => crate::qa_ax::mark(ids::MENU_PANE_1, label),
             Self::Pane2 => crate::qa_ax::mark(ids::MENU_PANE_2, label),
             Self::SplitDirection => crate::qa_ax::mark(ids::MENU_SPLIT_DIRECTION, label),
+            Self::NextPane => crate::qa_ax::mark(ids::MENU_NEXT_PANE, label),
+            Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
+            Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
+            Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
         }
     }
 }
@@ -163,6 +177,10 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
                 OverflowItem::Pane1,
                 OverflowItem::Pane2,
                 OverflowItem::SplitDirection,
+                OverflowItem::NextPane,
+                OverflowItem::ZoomPane,
+                OverflowItem::ClosePane,
+                OverflowItem::ResizePanes,
             ] {
                 items.push(entry(item, online, NOT_CONNECTED));
             }
@@ -201,11 +219,10 @@ impl Smoke {
         let state = self.chrome_state();
         let herdr2 = state.kind == HerdrKind::Herdr2;
         let catalog = herdr2.then(|| actions::catalog(&self.terminal));
-        let split = herdr2
-            && self
-                .core_tabs()
-                .iter()
-                .any(|tab| tab.active && tab.panes.len() > 1);
+        let current = herdr2
+            .then(|| self.core_tabs().into_iter().find(|tab| tab.active))
+            .flatten();
+        let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
         for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
             let item = menu_entry.item;
@@ -217,14 +234,33 @@ impl Smoke {
                         .any(|row| row.info.command == Command::Palette && row.available);
                 menu_entry.reason = (!menu_entry.enabled).then_some(COMMAND_UNAVAILABLE);
             }
-            if herdr2
-                && !split
-                && matches!(
-                    item,
-                    OverflowItem::Pane1 | OverflowItem::Pane2 | OverflowItem::SplitDirection
-                )
-            {
+            if herdr2 && !split && pane_item(item) {
                 continue;
+            }
+            // N panes: a row per pane past the second, after Pane 2.
+            if item == OverflowItem::SplitDirection
+                && let Some(tab) = &current
+            {
+                for index in 2..tab.panes.len() {
+                    rows.push(pane_row(
+                        rows.len(),
+                        index,
+                        index == tab.focused_pane,
+                        menu_entry.enabled,
+                        cx,
+                    ));
+                }
+            }
+            let mut menu_entry = menu_entry;
+            if let (Some(catalog), Some(command)) = (&catalog, pane_command(item)) {
+                menu_entry.enabled &= catalog
+                    .iter()
+                    .any(|row| row.info.command == command && row.available);
+                if menu_entry.enabled {
+                    menu_entry.reason = None;
+                } else if menu_entry.reason.is_none() {
+                    menu_entry.reason = Some(COMMAND_UNAVAILABLE);
+                }
             }
             if let Some(catalog) = &catalog {
                 if matches!(
@@ -264,6 +300,8 @@ impl Smoke {
             }
             let label = if item == OverflowItem::Detach {
                 DETACH_LABEL
+            } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
+                "Unzoom pane"
             } else {
                 item.label()
             };
@@ -390,6 +428,10 @@ impl Smoke {
                 self.core_command(crate::core::Command::Orientation);
                 Ok(())
             }
+            OverflowItem::NextPane => self.run_action(Command::NextPane),
+            OverflowItem::ZoomPane => self.run_action(Command::Zoom),
+            OverflowItem::ClosePane => self.run_action(Command::ClosePane),
+            OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();
@@ -403,6 +445,71 @@ impl Smoke {
             self.connect_terminal(cx);
         }
     }
+}
+
+/// The items shown only while the tab has two panes or more.
+fn pane_item(item: OverflowItem) -> bool {
+    matches!(
+        item,
+        OverflowItem::Pane1
+            | OverflowItem::Pane2
+            | OverflowItem::SplitDirection
+            | OverflowItem::NextPane
+            | OverflowItem::ZoomPane
+            | OverflowItem::ClosePane
+            | OverflowItem::ResizePanes
+    )
+}
+
+/// The catalog command an N-pane item runs: it is enabled as that is.
+fn pane_command(item: OverflowItem) -> Option<Command> {
+    match item {
+        OverflowItem::NextPane => Some(Command::NextPane),
+        OverflowItem::ZoomPane => Some(Command::Zoom),
+        OverflowItem::ClosePane => Some(Command::ClosePane),
+        OverflowItem::ResizePanes => Some(Command::ResizeMode),
+        _ => None,
+    }
+}
+
+/// A row that focuses pane `index` (the third and later).
+fn pane_row(
+    position: usize,
+    index: usize,
+    focused: bool,
+    enabled: bool,
+    cx: &mut Context<Smoke>,
+) -> AnyElement {
+    let label = format!("Pane {}{}", index + 1, if focused { " ·" } else { "" });
+    div()
+        .id(("shell-overflow-item", position))
+        .debug_selector(move || format!("shell-overflow-item-Pane {}", index + 1))
+        .h(px(metric::MENU_ITEM))
+        .px(px(metric::SIDE))
+        .flex()
+        .flex_none()
+        .items_center()
+        .text_color(rgb(if enabled {
+            color::TEXT
+        } else {
+            color::DISABLED
+        }))
+        .child(label)
+        .children(match index {
+            2 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_3, "Pane 3"),
+            3 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_4, "Pane 4"),
+            4 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_5, "Pane 5"),
+            5 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_6, "Pane 6"),
+            _ => None,
+        })
+        .when(enabled, |row| {
+            row.on_click(cx.listener(move |this, _, _, cx| {
+                this.shell.frame.overflow_open = false;
+                this.core_command(crate::core::Command::Focus(index));
+                cx.notify();
+            }))
+        })
+        .into_any_element()
 }
 
 fn menu_divider() -> gpui::Div {
@@ -431,7 +538,12 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
-    let has_legacy_qa_mark = command != Some(Command::SplitDown);
+    // Split down has its own id; every other row its item's.
+    let qa_mark = if command == Some(Command::SplitDown) {
+        crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)
+    } else {
+        item.qa_mark(label)
+    };
     div()
         .id(("shell-overflow-item", index))
         .debug_selector(move || format!("shell-overflow-item-{label}"))
@@ -473,7 +585,7 @@ fn overflow_row(
                 .text_color(rgb(color::DISABLED))
                 .child(reason)
         }))
-        .when(has_legacy_qa_mark, |row| row.children(item.qa_mark(label)))
+        .children(qa_mark)
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;

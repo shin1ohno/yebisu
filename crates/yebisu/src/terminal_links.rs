@@ -16,15 +16,18 @@ use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
 use std::ops::Range;
 
 mod hover;
+mod menu;
 mod open;
 mod plain;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
 pub(crate) mod resolve;
+pub(crate) mod touch;
 mod wrap;
 
 use crate::handoff::cells::continuations;
 pub(crate) use hover::Hover;
+pub(crate) use touch::UrlActions;
 
 /// The most bytes of text read around a press, as in the fork.
 const MAX_ROW_BYTES: usize = 32768;

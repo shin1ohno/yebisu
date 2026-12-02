@@ -34,6 +34,10 @@ running services. Physical input/IME, split, detach/reattach remain owner QA.
 - `scripts/ios/smoke-qa/Tests/SmokeQA.swift`: `testP9Core()` drives UIKit typing,
   composition callbacks, split direction and detach/reattach on Simulator.
 
+The two-pane workspace below was P9's scope; N panes replaced it with a tree
+of any number of panes (`docs/panes.md`), still without `sheprd-session`, whose
+own tree is capped at sixteen panes.
+
 Only `sheprd-core-client` and `sheprd-backend` are new direct dependencies;
 `sheprd-terminal` is transitive. The bounded two-pane layout does not need
 `sheprd-session` or the old browser's tab model. No existing package version is

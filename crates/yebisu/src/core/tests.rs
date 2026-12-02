@@ -10,6 +10,7 @@ fn saved_workspace_rejects_another_host() -> crate::Result<()> {
         ids: vec![sheprd_backend::TerminalId::new("t1")?],
         active: 0,
         vertical: true,
+        ..store::Saved::default()
     };
     store::save(Some(&root), "alpha", &saved)?;
     assert_eq!(store::load(Some(&root), "alpha")?.ids, saved.ids);
@@ -296,6 +297,7 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
             ids: vec![sheprd_backend::TerminalId::new("t1").unwrap_or_else(|e| panic!("id: {e}"))],
             active: 0,
             vertical: false,
+            ..store::Saved::default()
         },
     )
     .unwrap_or_else(|e| panic!("save: {e}"));

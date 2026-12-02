@@ -10,6 +10,7 @@ fn saved(ids: &[&str], active: usize) -> Saved {
         ids: ids.iter().map(|name| id(name)).collect(),
         active,
         vertical: false,
+        ..Saved::default()
     }
 }
 

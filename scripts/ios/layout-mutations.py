@@ -155,8 +155,8 @@ CASES = [
      "core::screen::tests::narrow::herdr2_narrow_column_draws_active_pane_only"),
     # L2c: a stacked division under the 206 pt minimum is no longer refused.
     ("l2c-per-pane-minimum", "core/screen.rs",
-     "        each.rows < least_rows",
-     "        false",
+     "            || (rect.rows < size.rows() && rect.rows < least_rows)",
+     "            || false",
      "core::screen::tests::minimum::per_pane_size_never_below_minimum"),
     # L6: the palette retains every command from the catalog in browse mode.
     ("l6-catalog-filter", "palette/model.rs", "        .filter_map(|(index, row)| browse_order(row.info.command).map(|order| (order, index)))\n",

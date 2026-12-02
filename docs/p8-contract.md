@@ -10,6 +10,10 @@ Selection is local, scoped to a displayed surface and destination. Starting
 selection cancels composition and queued input; dragging never sends terminal
 input. Copy emits only bounded UTF-8. Changing host, boot, pane, popup, connection
 or leaving the terminal invalidates selection and asynchronous paste work.
+Program output that leaves the selected cells as they were (a status line, a
+spinner, the cursor) keeps the selection on the new frame; output over those
+cells or a resize ends it, and the frame that draws the change no longer shows
+the edit bar.
 
 Pastes reserve FIFO order before acquisition. Normal paste prefers text;
 image-only paste ignores text. UIKit access stays on the main thread. Image
@@ -33,6 +37,26 @@ GraphicsFile path. OSC 52 remains the existing bounded UTF-8-only, one-shot queu
 
 Runtime choices: explicit Select mode versus double-click/drag initiation;
 manual Copy versus Copy on selection. Both remain local and share cancellation.
+
+In explicit Select mode, a finger drag starting on an eligible terminal cell
+selects immediately; movement extends the range and release includes its final
+position. Cancelled contacts discard the in-progress range without copying.
+Outside Select mode, finger pans retain scrolling and a stationary long press
+retains the native edit menu. A contact that catches an existing fling stops
+that fling; the following fresh contact can start a selection. Trackpad pointer
+drags use the existing pointer path. Copy on selection runs on release only.
+
+A claimed finger owns its range until it lifts. The range is dropped without
+copying, and the contact's later phases change nothing, when the cells under it
+change meaning (a resize, a font or density change, a smooth-scroll slide
+still moving, a new frame or destination), when a front layer appears over the
+start, on window deactivation or an inactive scene, on Cancel or Select off, or
+when a pointer press starts its own selection. A fresh key resumes typing and
+ends the drag as for a pointer selection (Keep highlight keeps it passive).
+While a finger owns the range, pointer moves and releases do not alter it, and
+a second finger cannot take it over. Command held on a keyboard the window
+trusts declines the claim, so a Command tap still opens a link; a stale
+Command from before the scene became active does not.
 
 The canvas uses a content mask, not an enclosing paint layer: the painter owns
 its background/text/image layers, so images must not inherit an earlier parent
@@ -63,7 +87,7 @@ clipboard chords. Native edit actions retain their independent SDK-origin route.
 
 A tap or pointer click on the terminal is a typing gesture under the contract
 above, also with **Start: Drag**: a press released on its own cell without Select
-does not leave a one-cell selection, resumes input and asks UIKit for the text
+leaves a passive, copyable one-cell highlight, resumes input and asks UIKit for the text
 responder again (`request_virtual_keyboard`). Turning Select off does the same.
 Before this, a tap with Start: Drag (the default) left a selection that dropped
 every key and commit, and its Select control read "Select" while input was
@@ -98,8 +122,8 @@ Pending paste is not cancelled by the key. P7 navigation and P9 destination
 checks remain in place; this repair adds no buffering, replay or text comparison.
 
 The handoff strip offers **Typing: Clear highlight** (default) and **Typing: Keep
-highlight**. The latter retains a copyable, passive highlight until the frame or
-destination changes; it does not block keys or weaken the IME fence. New selection
+highlight**. The latter retains a copyable, passive highlight until its cells or the
+destination change; it does not block keys or weaken the IME fence. New selection
 begins an active input block again. This preference is session-local.
 
 Status keeps the P13 texts (the line sits in the toolbar's wrapping row, and a

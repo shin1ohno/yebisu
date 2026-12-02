@@ -39,7 +39,11 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::Detach
         | OverflowItem::Pane1
         | OverflowItem::Pane2
-        | OverflowItem::SplitDirection => None,
+        | OverflowItem::SplitDirection
+        | OverflowItem::NextPane
+        | OverflowItem::ZoomPane
+        | OverflowItem::ClosePane
+        | OverflowItem::ResizePanes => None,
     }
 }
 

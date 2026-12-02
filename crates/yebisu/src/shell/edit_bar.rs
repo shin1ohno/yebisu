@@ -37,6 +37,9 @@ const BAR_TOP: f32 = 4.0;
 pub(crate) struct EditBarState {
     /// Width the frame offers the bar; `None` until the frame reports it.
     available_width: Option<f32>,
+    /// Every button whose click handler ran, in order (tests only).
+    #[cfg(test)]
+    pub(crate) pressed: Vec<EditBarItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,7 +287,31 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
                 button.px(px(metric::SIDE)).child(item.label())
             }
         })
+        .children(match item {
+            EditBarItem::Copy => crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_COPY, item.label()),
+            EditBarItem::CopyOneLine => {
+                crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_COPY_ONE_LINE, item.label())
+            }
+            EditBarItem::Paste => {
+                crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_PASTE, item.label())
+            }
+            EditBarItem::PasteImage => {
+                crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_PASTE_IMAGE, item.label())
+            }
+            EditBarItem::Cancel => {
+                crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_CANCEL, item.label())
+            }
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
+            #[cfg(test)]
+            this.shell.edit_bar.pressed.push(item);
+            crate::qa_ax::count(match item {
+                EditBarItem::Copy => "edit_bar_copy",
+                EditBarItem::CopyOneLine => "edit_bar_copy_one_line",
+                EditBarItem::Paste => "edit_bar_paste",
+                EditBarItem::PasteImage => "edit_bar_paste_image",
+                EditBarItem::Cancel => "edit_bar_cancel",
+            });
             match item {
                 EditBarItem::Copy => this.copy_selection(cx),
                 EditBarItem::CopyOneLine => this.copy_selection_as_one_line(cx),

@@ -543,7 +543,7 @@ UIKit pin is `b2fa7811fa9fad9592f47b06d851fc0c33facb16` (merged PR #7).
    Control-V instead of reading the clipboard. Herdr 2 supports text paste;
    image paste uses terminal.put in Herdr 2 (2 MiB PNG after downscale). Repeat with a program requesting
    kitty key reports and after unplug/replug. Candidate options are visual only.
-5. Tap **Split (2 panes)**. Both remote terminals must remain visible. Tap
+5. Tap **Split pane** (formerly Split (2 panes)). Both remote terminals must remain visible. Tap
    **Pane 1** and **Pane 2**, type distinct markers, and confirm routing only to
    the selected pane. Toggle split direction to compare stacked and side-by-side
    layouts without rebuilding. Rotation must resize both programs.
@@ -558,8 +558,9 @@ UIKit pin is `b2fa7811fa9fad9592f47b06d851fc0c33facb16` (merged PR #7).
    policies; verify fresh input after reattach and no replay of queued IME text.
    Also reopen a Herdr 1 host using its normal Connect control to check regression.
 
-Record results and preferred split direction in PR QA. Two panes are the explicit
-P9 workspace limit. Splits use client layout; remote terminals outlive detach.
+Record results and preferred split direction in PR QA. The two-pane P9 limit is
+gone (N panes, `docs/panes.md` and the "N panes" section below). Splits use
+client layout; remote terminals outlive detach.
 
 ### P9 review regression checks
 
@@ -896,7 +897,7 @@ then start the next. Record device model, iPadOS version and the main SHA.
    `AGENTS` only terminals that report a status (shells are absent). The
    magnifier opens the search panel, and its rows include the Herdr 2 session
    and agents.
-9. Herdr 2 frame: the tab row shows `1 · default`; Split (2 panes), Pane 1,
+9. Herdr 2 frame: the tab row shows `1 · default`; Split pane, Pane 1,
    Pane 2, Toggle split direction and Detach are in the `…` menu; two panes
    have a one-cell divider with the focused half highlighted. With the software
    keyboard up, check whether the lowest `…` menu items are hidden.
@@ -1007,3 +1008,65 @@ Simulator results do not establish real IME or hardware-keyboard behavior.
 ## SH1-399 Spotlight command palette — owner device acceptance (pending)
 
 See the [SH1-399 / P12 owner device checklist](command-palette.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending). Both hosts and physical-device evidence remain required.
+
+## Finger drag selection — physical acceptance pending
+
+Record the iPad model, iPadOS version and commit. On both Herdr 1 and Herdr 2
+with disposable destinations, check ordinary finger scrolling, momentum catch,
+tap-to-type and stationary native long press. Choose overflow **Select text**,
+then drag forward, backward and across lines; compare Copy and Copy as One Line
+with the selected text, including CJK, emoji, both densities and split panes.
+Check outside release, Cancel, Copy on selection enabled and disabled, and an
+actual cancelled contact if available. Verify no stale range after a viewport,
+target or lifecycle change. Repeat pointer drag, outside release, wheel,
+secondary click and Command-click with a trackpad and keyboard, and on a Mac
+running the iPad app. Simulator results do not establish physical touch feel,
+Pencil, hardware keyboard, Stage Manager or actual OS cancellation.
+
+Already covered without a device: host tests drive raw touches through GPUI's
+recognizer for every case above except the hardware ones
+(`handoff_view/touch_selection_*tests.rs`, `terminal_links_tests/touch_select.rs`),
+and `scripts/ios/touch-selection-check.py` runs forward, reverse and hold
+touches, Copy with pasteboard readback, and a pan after Select off on an iPad
+Simulator, judging the wire peer's receipts. Neither replaces this section.
+
+## Option B — touch and hold a link to open it (owner, physical iPad)
+
+Record date, exact SHA, model, iPadOS, Herdr kind (1/2), observed result and evidence (screen
+recording, receiving terminal log) for each row. Simulator runs of `scripts/ios/url-touch-check.py`
+do not replace these.
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| D1 | Accessories disconnected: open the Command Palette and find the touch help; hold a plain and a dashed OSC 8 address on Herdr 1 and Herdr 2, read the card, lift, tap Open in Browser; include a long, a wide-character and a wrapped address and a link in an unfocused split pane | The card names the exact destination (OSC 8 label beside it); Safari opens that page; back in yebisu the pressed pane did not take focus | Pending owner device QA |
+| D2 | A short tap and a slow reading touch on a link; hold then lift over Open; Cancel; a `mailto:` link; tap Open twice quickly | Nothing opens except one fresh tap on Open; no app switch, keyboard or terminal input otherwise (check the receiving terminal) | Pending owner device QA |
+| D3 | Pan starting on a link; fling and catch; with a card open, pan outside; double tap, Select, drag a range, Copy on Select, Keep highlight; Copy/Paste… on the card; software keyboard shown and hidden | Scrolling and selection as before; the outside pan closes the card and scrolls once; the native menu appears on Copy/Paste… | Pending owner device QA |
+| D4 | With a card waiting: switch host/tab/pane, let output change, open Find/settings/a popup, background and return, disconnect/reconnect, rotate | The card closes with "The screen changed…"; an old Open or a late Herdr answer never opens | Pending owner device QA |
+| D5 | Reattach the keyboard and trackpad: Command click and Command + tap, hover underline, ordinary click/drag, secondary and Control-click, stale Command after Safari; repeat the pointer/keyboard rows on the Mac (Designed for iPad) | All as before this change | Pending owner device QA |
+| D6 | Narrow Stage Manager / Split View, rotation, both densities, a long destination scrolled inside the card, Pencil where available | Every card button reachable and at least 44 pt; drawn and hit positions agree | Pending owner device QA (Pencil/Stage Manager unverified if unavailable) |
+
+## N panes (owner, physical M5 and Mac Designed for iPad)
+
+Disposable Herdr 2 host only. `docs/panes.md` states the behaviour; Linux and
+Simulator evidence is in the task report. Record device, iPadOS/macOS version
+and each result in PR QA.
+
+1. Split right twice, then focus Pane 2 from the `…` menu and Split down: four
+   panes, the middle one stacked. Type a distinct marker in each pane (also with
+   Japanese IME in panes 3 and 4) and confirm it reaches only that pane.
+2. ⌥⌘ arrows move to the neighbouring pane; ⌥⌘] / ⌥⌘[ visit all four and wrap.
+3. Zoom (⇧⌘↩ and the `…` menu): one pane, then the four back unchanged.
+4. Resize panes: drag the line between panes with a finger, the Pencil and the
+   trackpad; the arrows in the bar step the focused pane; Done ends it. Outside
+   Resize mode, terminal scroll, selection, the edit bar and link presses
+   behave as before on the same spots.
+5. Close pane… (⌘W and the `…` menu): Cancel ends nothing; Close ends only that
+   terminal and its neighbours take its room.
+6. Narrow the window (Stage Manager / Split View) and rotate: below the 280 ×
+   206 pt per-pane minimum the focused pane takes the column; widening brings
+   the tree back. Split while narrow still adds a pane.
+7. Detach and Reconnect, then relaunch: the panes, their tree and the focused
+   pane come back.
+8. With the official app on the Mac, split a document tab past two panes on the
+   iPad; the Mac shows the same tree. A stack or mod tab stays as it is, with
+   every terminal reachable from the iPad.

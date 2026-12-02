@@ -9,14 +9,22 @@ use unicode_width::UnicodeWidthChar;
 
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
+#[path = "terminal_links_tests/gates.rs"]
+mod gates;
 #[path = "terminal_links_tests/hover.rs"]
 mod hover;
 #[path = "terminal_links_tests/marked.rs"]
 mod marked;
+#[path = "terminal_links_tests/menu.rs"]
+mod menu;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
+#[path = "terminal_links_tests/touch.rs"]
+mod touch;
+#[path = "terminal_links_tests/touch_select.rs"]
+mod touch_select;
 
 const WIDTH: u16 = 40;
 const HEIGHT: u16 = 6;

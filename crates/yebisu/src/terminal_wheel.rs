@@ -49,8 +49,12 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.front_layers.covers(event.position, window)
-            || self.find.is_some()
+        if self.front_layers.covers(event.position, window) {
+            return;
+        }
+        // A scroll outside an open link card closes it, then scrolls once.
+        self.url_card_outside_scroll(cx);
+        if self.find.is_some()
             || self.find_handoff.paused
             || self.terminal.input.composition.marked.is_some()
             || self.input_modal()

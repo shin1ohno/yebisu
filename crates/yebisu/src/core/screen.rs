@@ -1,4 +1,8 @@
-use crate::shell::herdr2_frame::panes::{PaneRect, frame_lines, pane_rects};
+use super::{
+    pane_tree::{self, Layout, Node},
+    store::Saved,
+};
+use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
 use crate::{
     layout::{PaneMode, herdr2_pane_mode},
     live::Live,
@@ -53,17 +57,39 @@ impl Screen {
         }
     }
 }
-/// Whether the panes cannot share the column (plan v2 6): narrower than two
-/// panes need, or divided so far that a pane would fall under the 280 x 206 pt
-/// minimum. The drawn pane then gets the whole column.
+/// A tab's panes as drawn in one frame: the tree's cell layout, and whether
+/// one pane takes the whole frame.
+pub(super) struct Arranged {
+    pub(super) layout: Layout,
+    pub(super) single: bool,
+}
+
+/// Lays out the tab's tree in `size` and decides whether the panes share the
+/// column (plan v2 6, N panes). They do not when the tab is zoomed or its
+/// document layout is one yebisu cannot edit; when the column is narrower
+/// than two panes need; or when the tree divides it so far that a pane
+/// would fall under the 280 x 206 pt minimum along a divided axis. The drawn
+/// pane then gets the whole column, and every other pane keeps its size.
 ///
-/// Each pane's size is L8's `pane_rects` rect, which counts the one line
-/// cell between neighbours (plan v2 7.14), so this rule, the size sent and
-/// the rect drawn agree. A frame too small to hold the panes and their lines
-/// is one pane too.
-fn is_single(size: Size, count: usize, vertical: bool, column: Option<ColumnMetrics>) -> bool {
-    let rects = pane_rects(size.cols(), size.rows(), count, vertical);
-    if count >= 2 && rects.len() < count {
+/// Each pane's size is its tree rect, which counts the one line cell between
+/// neighbours (plan v2 7.14), so this rule, the size sent and the rect drawn
+/// agree. A frame too small to hold the panes and their lines is one pane.
+pub(super) fn arrange(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
+    let cell = column.map(|c| (c.cell_width, c.cell_height));
+    let tree = saved.layout().unwrap_or_else(|| Node::leaf("-"));
+    let layout = pane_tree::layout(&tree, size.cols(), size.rows(), cell);
+    let single = is_single(size, saved, (&tree, &layout), column);
+    Arranged { layout, single }
+}
+
+fn is_single(
+    size: Size,
+    saved: &Saved,
+    (tree, layout): (&Node, &Layout),
+    column: Option<ColumnMetrics>,
+) -> bool {
+    let count = saved.ids.len().max(1);
+    if count >= 2 && (!layout.fits || saved.zoomed || saved.protected) {
         return true;
     }
     let Some(column) = column else {
@@ -72,55 +98,82 @@ fn is_single(size: Size, count: usize, vertical: bool, column: Option<ColumnMetr
     if herdr2_pane_mode(column.width, count, column.focus_only) == PaneMode::Single {
         return true;
     }
-    if count > 1 && !column.equal_panes_fit(count, vertical) {
+    if count > 1 && !column.tree_fits(tree) {
         return true;
     }
     let (least_cols, least_rows) = column.minimum_cells();
-    let Some(each) = rects.first() else {
-        return true;
-    };
-    if vertical {
-        each.rows < least_rows
-    } else {
-        each.cols < least_cols
-    }
+    layout.rects.iter().any(|rect| {
+        (rect.cols < size.cols() && rect.cols < least_cols)
+            || (rect.rows < size.rows() && rect.rows < least_rows)
+    })
 }
-/// The size one terminal is given (plan v2 6.3, Herdr 2): the whole column
-/// while one pane is drawn, otherwise the column divided between the panes.
-/// `column` is the worker's read of the UI's column mailbox.
-pub(super) fn pane_size(
+
+/// What to send each terminal of the tab (plan v2 6.3, Herdr 2): its own
+/// tree rect while the panes share the column, else the whole column for
+/// the drawn pane and `None` for the others, which keep the size they last
+/// had, so they do not reflow every time the column crosses a threshold.
+pub(super) fn sizes(
     size: Size,
-    count: usize,
-    vertical: bool,
+    saved: &Saved,
     column: Option<ColumnMetrics>,
-) -> crate::Result<Size> {
-    let sizes = pane_sizes(size, count, vertical, 0, column)?;
-    sizes
-        .into_iter()
-        .flatten()
-        .next()
-        .ok_or(crate::Error::CoreState)
+) -> crate::Result<Vec<Option<Size>>> {
+    let arranged = arrange(size, saved, column);
+    let count = saved.ids.len().max(1);
+    let sizes = (0..count)
+        .map(|index| {
+            if arranged.single {
+                return Ok((index == saved.active).then_some(size));
+            }
+            let rect = arranged
+                .layout
+                .rects
+                .get(index)
+                .ok_or(crate::Error::CoreState)?;
+            Ok(Some(Size::new(rect.cols, rect.rows)?))
+        })
+        .collect::<crate::Result<Vec<_>>>()?;
+    #[cfg(test)]
+    probe::record(size, count, saved.active, &sizes);
+    Ok(sizes)
 }
+
+#[cfg(test)]
+/// A flat row (or column) of `count` panes, the layout before N panes, for
+/// the sizing rules stated by pane count.
+fn flat(count: usize, vertical: bool, active: usize) -> crate::Result<Saved> {
+    let ids = (0..count.max(1))
+        .map(|index| sheprd_backend::TerminalId::new(format!("pane-{index}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Saved {
+        ids,
+        active,
+        vertical,
+        ..Saved::default()
+    })
+}
+
+#[cfg(test)]
 pub(super) fn pane_size_for(
     size: Size,
     count: usize,
     vertical: bool,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Size> {
-    let count = count.max(1);
-    if is_single(size, count, vertical, column) {
+    let saved = flat(count, vertical, 0)?;
+    let arranged = arrange(size, &saved, column);
+    if arranged.single {
         return Ok(size);
     }
-    // Every pane has the same rect; the line cells are not part of it.
-    let each = pane_rects(size.cols(), size.rows(), count, vertical)
+    let each = arranged
+        .layout
+        .rects
         .first()
         .copied()
         .ok_or(crate::Error::CoreState)?;
     Ok(Size::new(each.cols, each.rows)?)
 }
-/// What to send each terminal. A pane hidden by the one-pane rule gets `None`:
-/// it keeps the size it last had (plan v2 6.3), so it does not reflow every
-/// time the column crosses 568 pt.
+/// `sizes` for a flat tab of `count` panes with pane `active` drawn.
+#[cfg(test)]
 pub(super) fn pane_sizes(
     size: Size,
     count: usize,
@@ -128,19 +181,11 @@ pub(super) fn pane_sizes(
     active: usize,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Vec<Option<Size>>> {
-    let count = count.max(1);
-    let sent = pane_size_for(size, count, vertical, column)?;
-    let hidden = is_single(size, count, vertical, column);
-    let sizes: Vec<Option<Size>> = (0..count)
-        .map(|index| (!hidden || index == active).then_some(sent))
-        .collect();
-    #[cfg(test)]
-    probe::record(size, count, active, &sizes);
-    Ok(sizes)
+    sizes(size, &flat(count, vertical, active)?, column)
 }
 pub(super) fn publish(
     screens: &[Screen],
-    saved: &super::store::Saved,
+    saved: &Saved,
     size: Size,
     generation: u64,
     revision: u64,
@@ -153,12 +198,23 @@ pub(super) fn publish(
 /// panes draws only `saved.active`, over the whole size.
 pub(super) fn publish_for(
     screens: &[Screen],
-    saved: &super::store::Saved,
+    saved: &Saved,
     size: Size,
     (generation, revision, epoch): (u64, u64, u64),
     column: Option<ColumnMetrics>,
 ) -> Live {
-    let single = is_single(size, screens.len(), saved.vertical, column);
+    // The worker keeps one screen per pane; a caller with fewer screens
+    // (a pane not attached yet) composes those, as a flat tab of them.
+    let arranged = if screens.len() == saved.ids.len() {
+        arrange(size, saved, column)
+    } else {
+        let mut drawn = saved.clone();
+        drawn.ids.truncate(screens.len());
+        drawn.tree = None;
+        drawn.active = drawn.active.min(screens.len().saturating_sub(1));
+        arrange(size, &drawn, column)
+    };
+    let single = arranged.single;
     let blank = CellData {
         symbol: " ".into(),
         fg: 0,
@@ -187,10 +243,10 @@ pub(super) fn publish_for(
             screens.len()
         ]
     } else {
-        pane_rects(size.cols(), size.rows(), screens.len(), saved.vertical)
+        arranged.layout.rects.clone()
     };
     if !single {
-        for line in frame_lines(&rects, saved.vertical, saved.active) {
+        for line in tree_lines(&arranged.layout.dividers, saved.active) {
             let at = usize::from(line.y) * usize::from(size.cols()) + usize::from(line.x);
             if let Some(cell) = frame.cells.get_mut(at) {
                 cell.symbol = line.symbol.into();
@@ -262,6 +318,15 @@ pub(super) fn publish_for(
         }
     }
     crate::qa_ax::core::layout(screens.len(), saved.active, saved.vertical, &saved.ids);
+    crate::qa_ax::core::tree(|| {
+        serde_json::json!({
+            "tree": saved.layout().map(|tree| tree.to_json()),
+            "zoomed": saved.zoomed,
+            "protected": saved.protected,
+            "single": single,
+            "rects": rects.iter().map(|r| [r.x, r.y, r.cols, r.rows]).collect::<Vec<_>>(),
+        })
+    });
     let boot = format!("core-{generation}");
     let id = saved
         .ids
@@ -369,8 +434,12 @@ pub(super) fn publish_for(
         "Herdr 2 · {} pane(s) · active {} · {}",
         screens.len(),
         saved.active + 1,
-        if single && screens.len() > 1 {
+        if single && screens.len() > 1 && saved.zoomed {
+            "Zoomed"
+        } else if single && screens.len() > 1 {
             "One pane"
+        } else if saved.tree.as_ref().is_some_and(nested) {
+            "Mixed"
         } else if saved.vertical {
             "Stacked"
         } else {
@@ -389,6 +458,16 @@ pub(super) fn publish_for(
     }
     live.dirty = true;
     live
+}
+
+/// Whether a tree has a split inside a split.
+fn nested(tree: &Node) -> bool {
+    match tree {
+        Node::Split { children, .. } => children
+            .iter()
+            .any(|child| matches!(child.node, Node::Split { .. })),
+        Node::Terminal { .. } => false,
+    }
 }
 
 #[cfg(test)]

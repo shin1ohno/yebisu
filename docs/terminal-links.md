@@ -35,6 +35,49 @@ byte for the terminal.
 The status line names only the host of an opened address (`Opening example.com
 in the browser`), since a path or query may hold a token.
 
+## Touch and hold, without a keyboard or trackpad (option B)
+
+A finger carries no Command, so a tap cannot open a link that way. Instead,
+touch and hold a web address (a dashed OSC 8 link, or a plain `https://`
+address) until a small card appears, lift your finger, and tap **Open in
+Browser**. The Command Palette says so (`Touch and hold a link to open
+it`), with or without a keyboard attached. Owner decision 2026-12-01.
+
+| The card | What it does |
+|---|---|
+| The destination | The exact address that would open, drawn whole (it wraps inside the card and scrolls). For an OSC 8 link the label it is drawn as is shown beside it as `Link text: …`, never used as the address |
+| Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
+| Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
+| Cancel | Closes the card; nothing else changes |
+
+Holding, lifting over where Open is drawn, an answer from Herdr, or a return
+to the app never opens anything. A refused link (another scheme, a path, a
+malformed or missing OSC 8 target, an unproven row edge) shows the same
+reason the Command press gives, with Open disabled. A Herdr 1 address at a
+row edge shows `Checking where the address ends…` while Herdr is asked in
+preview; its answer fills the card and never opens by itself. Herdr 2's
+proven wraps are ready at once; what its soft-wrap marks cannot settle is
+refused.
+
+Nothing changes when the press is not on a link (the native edit menu, as
+before), during Select mode or a selection a drag or double tap started (the
+native menu and the edit bar keep it), or with Command (a Command click or
+Command + tap opens at once, as before). A passive highlight left by an
+ordinary tap does not block the card. Showing, opening or cancelling the card
+never focuses another pane, moves the selection, asks for the keyboard or
+sends the terminal anything.
+
+The card is tied to the screen it was shown on: the host, board, connection,
+input destination, frame and pane revisions, the pressed cell and point, the
+geometry and the link. Any change (new output, scrolling, a resize or
+rotation, a switch, Find, a sheet, the palette, a
+rename field, a disconnect, the app leaving the front) closes it, and the
+status line says `The screen changed; touch and hold the link again`. This is
+deliberately strict; busy output can close a card early. A tap elsewhere on
+the terminal only closes the card (neither its press nor its release reaches
+the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
+closes it, and another key closes it and is typed as usual.
+
 ## The Command underline
 
 While Command is held and the pointer rests on a web address that would

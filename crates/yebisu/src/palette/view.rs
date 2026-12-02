@@ -8,6 +8,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_commands::Command;
 
+/// The touch way to open a link, shown with or without a keyboard.
+pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
+
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
@@ -265,9 +268,22 @@ impl Smoke {
                     .min_h(px(metric::TOUCH))
                     .text_color(rgb(color::MUTED))
                     .child(notice)
-                    .child(format!(
-                        "{available} / {total} commands available on {host_kind}"
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x_4()
+                            .child(format!(
+                                "{available} / {total} commands available on {host_kind}"
+                            ))
+                            .child(
+                                div()
+                                    .debug_selector(|| "palette-touch-hint".into())
+                                    .child(TOUCH_LINK_HINT),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -444,6 +460,11 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         Command::FocusDown => qa_ax::mark(ids::PALETTE_ROW_FOCUS_DOWN, label),
         Command::Zoom => qa_ax::mark(ids::PALETTE_ROW_ZOOM, label),
         Command::RenamePane => qa_ax::mark(ids::PALETTE_ROW_RENAME_PANE, label),
+        Command::ResizeMode => qa_ax::mark(ids::PALETTE_ROW_RESIZE_MODE, label),
+        Command::ResizeLeft => qa_ax::mark(ids::PALETTE_ROW_RESIZE_LEFT, label),
+        Command::ResizeRight => qa_ax::mark(ids::PALETTE_ROW_RESIZE_RIGHT, label),
+        Command::ResizeUp => qa_ax::mark(ids::PALETTE_ROW_RESIZE_UP, label),
+        Command::ResizeDown => qa_ax::mark(ids::PALETTE_ROW_RESIZE_DOWN, label),
         Command::Workspace => qa_ax::mark(ids::PALETTE_ROW_WORKSPACE, label),
         Command::RenameWorkspace => qa_ax::mark(ids::PALETTE_ROW_RENAME_WORKSPACE, label),
         Command::Find => qa_ax::mark(ids::PALETTE_ROW_FIND, label),

@@ -13,6 +13,7 @@ use sheprd_client::protocol::ClientShellSnapshot;
 // PanePager.dc.html:122 and Compact.dc.html:35.
 const PAGER_LABEL_GAP: f32 = 4.0;
 const MAX_DOTS: usize = 3;
+
 // bf7a14860, ipad_keys/band.rs:271 (points).
 const SWIPE_MIN: f32 = 32.0;
 const TAP_SLOP: f32 = 8.0;
@@ -200,6 +201,11 @@ impl Pager {
                 .children(match index {
                     0 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_1, "Pane 1"),
                     1 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_2, "Pane 2"),
+                    // N panes: the dots past the first two.
+                    2 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_3, "Pane 3"),
+                    3 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_4, "Pane 4"),
+                    4 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_5, "Pane 5"),
+                    5 => crate::qa_ax::mark(crate::qa_ax::ids::PAGER_PANE_6, "Pane 6"),
                     _ => None,
                 })
                 .on_mouse_down(MouseButton::Left, |_, window, cx| {

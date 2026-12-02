@@ -130,7 +130,7 @@ clipboard shortcuts; native editing actions remain independent of these settings
 
 ## P9: Herdr 2 split direction
 
-After **Open Herdr 2 → Split (2 panes)**, tap **Toggle split direction** to switch
+After **Open Herdr 2 → Split pane**, tap **Toggle split direction** to switch
 between side-by-side (default) and stacked panes. No rebuild is needed. The
 choice and active pane are saved per SSH target and default core session.
 Compare both orientations with touch, hardware keyboard and rotation. Existing

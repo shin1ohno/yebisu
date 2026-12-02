@@ -15,17 +15,17 @@ use sheprd_client::protocol::{CellData, ClientMessage, FrameData};
 use std::{ops::Range, sync::Arc, sync::mpsc};
 
 /// The fixture's addresses and the frame cell to press on each.
-struct Fixture {
+pub(super) struct Fixture {
     /// Wrapped from its first row into the next, both rows' cells.
-    wrapped: String,
-    wrapped_rows: Vec<(u16, Range<u16>)>,
+    pub(super) wrapped: String,
+    pub(super) wrapped_rows: Vec<(u16, Range<u16>)>,
     /// Ends at the right edge above a new line.
-    edge: String,
-    edge_at: (u16, u16),
+    pub(super) edge: String,
+    pub(super) edge_at: (u16, u16),
     /// Read over 17 marked rows, pressed on its first.
-    long_at: (u16, u16),
+    pub(super) long_at: (u16, u16),
     /// Wrapped from the pane's first cell.
-    top_left_at: (u16, u16),
+    pub(super) top_left_at: (u16, u16),
 }
 
 fn put(frame: &mut FrameData, (column, row): (u16, u16), text: &str) {
@@ -106,7 +106,7 @@ fn core_fixture(frame: &mut FrameData, (x, y, width, height): (u16, u16, u16, u1
 }
 
 /// A connected view switched to Herdr 2, showing the fixture.
-fn core_view(
+pub(super) fn core_view(
     cx: &mut gpui::TestAppContext,
 ) -> (
     Entity<Smoke>,
@@ -139,7 +139,7 @@ fn core_view(
 
 /// The window point at the centre of frame cell (`column`, `row`), checked
 /// against the view's own hit testing.
-fn at(
+pub(super) fn at(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     (column, row): (u16, u16),
@@ -169,7 +169,7 @@ fn at(
 
 /// Input the terminal received, read over the Herdr 1 wire the view still
 /// holds: the press under test has already happened.
-fn sent(
+pub(super) fn sent(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,

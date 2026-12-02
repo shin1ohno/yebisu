@@ -362,7 +362,9 @@ impl Smoke {
                         .min_h_0()
                         .w_full()
                         .children(body.take())
-                        .children(self.render_edit_bar(cx)),
+                        .children(self.render_edit_bar(cx))
+                        .children(self.render_pane_controls(window, cx))
+                        .children(self.render_url_card(window, cx)),
                 ),
                 ColumnSlot::EditBar => column,
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),

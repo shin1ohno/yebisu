@@ -99,6 +99,7 @@ impl Smoke {
             // The terminal's density and how a selection starts.
             ("compact", json!(self.terminal.compact)),
             ("drag_select", json!(self.handoff.drag_select)),
+            ("touch_selection", self.touch_selection_qa()),
             // The terminal link: connected, the last surface revision drawn
             // (null before the first frame) and the focused pane's id.
             ("connected", json!(live.connected)),

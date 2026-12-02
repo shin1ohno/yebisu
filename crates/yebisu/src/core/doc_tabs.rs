@@ -8,8 +8,9 @@
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
     DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
-    herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, View, new_id},
+    herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
+    pane_tree::Node,
     store::{Saved, Tab, Workspace},
 };
 use crate::shell::herdr2_frame::{names, session::one_line};
@@ -131,10 +132,20 @@ impl DocTabs {
                 let panes = tab.layout.ids.iter().map(|terminal| {
                     Ok::<_, crate::Error>((id("p")?, terminal.as_str().to_owned()))
                 });
+                let tab_id = id("tb")?;
+                let panes = panes.collect::<crate::Result<Vec<_>>>()?;
+                // A tree deeper than a document may nest moves in flat.
+                let tree = match tab.layout.tree.as_ref().filter(|tree| {
+                    tab.layout.ids.len() > 1 && tree.depth() < super::herdr_doc_tree::MAX_DEPTH
+                }) {
+                    Some(tree) => Some(migrated_tree(tree, &tab_id, &panes)?),
+                    None => None,
+                };
                 Ok(MigratedTab {
-                    tab_id: id("tb")?,
-                    panes: panes.collect::<crate::Result<_>>()?,
+                    tab_id,
+                    panes,
                     vertical: tab.layout.vertical,
+                    tree,
                 })
             })
             .collect::<crate::Result<Vec<_>>>()?;
@@ -299,17 +310,20 @@ impl DocTabs {
     }
 
     /// The terminal a split starts: with the drawn tab's labels in a
-    /// document space, which splits only a one-pane tree (Design F).
+    /// document space, whose tree must be terminals in rows and columns
+    /// under a container (any number, any depth; Design F for the rest).
     pub(super) fn split_spawn(&self, workspace: &Workspace) -> crate::Result<Spawn> {
         if self.local.is_none() {
             return Ok(Spawn::default());
         }
         let (space, tab) = self.drawn_ids(workspace).ok_or(crate::Error::CoreState)?;
-        let one = self
+        let splittable = self
             .space(&space)
             .and_then(|view| view.tabs.iter().find(|doc| doc.id == tab))
-            .is_some_and(|doc| doc.drawable == Drawable::One && self.shown.is_none());
-        if !one {
+            .is_some_and(|doc| {
+                doc.drawable != Drawable::Not && doc.writable && self.shown.is_none()
+            });
+        if !splittable {
             return Err(crate::Error::Ssh(NOT_SPLITTABLE.into()));
         }
         let labels = labels(&space, &tab);
@@ -322,11 +336,12 @@ impl DocTabs {
         })
     }
 
-    /// The split's intent, once its terminal runs (Design C, `Split`).
+    /// The split's intent, once its terminal runs (Design C, `Split`):
+    /// beside `target`, the focused pane, wherever it is in the tree.
     pub(super) fn split_written(
         &self,
         writer: Option<&DocWriter>,
-        first: &TerminalId,
+        target: &TerminalId,
         new: &TerminalId,
         vertical: bool,
     ) -> crate::Result<()> {
@@ -334,12 +349,25 @@ impl DocTabs {
             return Ok(());
         }
         writer.ok_or(crate::Error::CoreQueue)?.send(Intent::Split {
-            terminal: first.as_str().to_owned(),
+            terminal: target.as_str().to_owned(),
             axis: if vertical { Axis::Column } else { Axis::Row },
             new_pane: id("p")?,
             new_container: id("s")?,
             new_terminal: new.as_str().to_owned(),
         })
+    }
+
+    /// A Resize or Toggle split direction of a document tab, as an intent
+    /// on the latest document; a local tab writes nothing.
+    pub(super) fn layout_written(
+        &self,
+        writer: Option<&DocWriter>,
+        intent: Intent,
+    ) -> crate::Result<()> {
+        if self.local.is_none() {
+            return Ok(());
+        }
+        writer.ok_or(crate::Error::CoreQueue)?.send(intent)
     }
 
     fn drawn_ids(&self, workspace: &Workspace) -> Option<(String, String)> {
@@ -570,7 +598,7 @@ impl DocTabs {
         };
         for tab in tabs.iter_mut() {
             let focus = tab.layout.ids.get(tab.layout.active).cloned();
-            tab.layout.ids.retain(|id| !blocks.contains(id.as_str()));
+            tab.layout.retain(|id| !blocks.contains(id.as_str()));
             tab.layout.active = tab
                 .layout
                 .ids
@@ -610,9 +638,11 @@ impl DocTabs {
         }
     }
 
-    /// A tab per document tab with a live terminal: its first two live
-    /// terminals in depth-first order (Design F). The pane focus is kept,
-    /// and so is the direction of a tree yebisu cannot draw.
+    /// A tab per document tab with a live terminal: all its live terminals
+    /// in depth-first order, as its own tree when that is terminals in rows
+    /// and columns (N panes); any other tree is drawn one terminal at a time
+    /// and protected from changes (Design F). The pane focus and Zoom are
+    /// kept, and so is the direction of a tree yebisu cannot draw.
     fn space_tabs(&self, view: &SpaceView, workspace: &Workspace) -> Vec<Tab> {
         let Some(Taken::Readable { live, .. }) = &self.taken else {
             return Vec::new();
@@ -631,7 +661,7 @@ impl DocTabs {
                         .filter(|id| id.as_str() == address)
                         .take(1)
                         .collect::<Vec<_>>(),
-                    _ => alive.take(2).collect(),
+                    _ => alive.collect(),
                 };
                 if ids.is_empty() || doc.id.is_empty() {
                     return None;
@@ -640,22 +670,74 @@ impl DocTabs {
                     .tabs
                     .iter()
                     .find(|tab| tab.id == doc.id && tab.layout.ids == ids);
-                let vertical = match doc.drawable {
-                    Drawable::Two { vertical } => vertical,
-                    _ => kept.is_some_and(|tab| tab.layout.vertical),
-                };
                 Some(Tab {
                     id: doc.id.clone(),
                     label: tab_name(&doc.name, index),
-                    layout: Saved {
-                        active: kept.map_or(0, |tab| tab.layout.active.min(ids.len() - 1)),
-                        ids,
-                        vertical,
-                    },
+                    layout: drawn_layout(doc, ids, kept.map(|tab| &tab.layout), live),
                 })
             })
             .collect()
     }
+}
+
+/// The layout a document tab draws from its live terminals `ids`.
+fn drawn_layout(
+    doc: &TabView,
+    ids: Vec<TerminalId>,
+    kept: Option<&Saved>,
+    live: &HashSet<String>,
+) -> Saved {
+    let tree = doc
+        .tree
+        .as_ref()
+        .and_then(|tree| tree.retain(|terminal| live.contains(terminal)))
+        .filter(|tree| {
+            tree.terminals()
+                .into_iter()
+                .eq(ids.iter().map(TerminalId::as_str))
+        });
+    let vertical = match (doc.drawable, &tree) {
+        (Drawable::Two { vertical }, _) => vertical,
+        (_, Some(Node::Split { axis, .. })) => axis.vertical(),
+        _ => kept.is_some_and(|saved| saved.vertical),
+    };
+    let protected = doc.drawable == Drawable::Not || !doc.writable;
+    Saved {
+        active: kept.map_or(0, |saved| saved.active.min(ids.len() - 1)),
+        zoomed: kept.is_some_and(|saved| saved.zoomed) && ids.len() > 1,
+        tree: tree.filter(|_| !protected && ids.len() > 1),
+        protected,
+        ids,
+        vertical,
+    }
+}
+
+/// A saved tab's tree with the document's new ids: the panes' ids for its
+/// leaves, new container ids, and the tab's id for its root (Design G).
+fn migrated_tree(tree: &Node, tab_id: &str, panes: &[(String, String)]) -> crate::Result<Node> {
+    let mut tree = tree.clone();
+    let mut pending = vec![&mut tree];
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Terminal { id: leaf, terminal } => {
+                if let Some((pane, _)) = panes.iter().find(|(_, t)| t == terminal) {
+                    leaf.clone_from(pane);
+                }
+            }
+            Node::Split {
+                id: split,
+                children,
+                ..
+            } => {
+                *split = id("s")?;
+                pending.extend(children.iter_mut().map(|child| &mut child.node));
+            }
+        }
+    }
+    if let Node::Split { id: root, .. } = &mut tree {
+        *root = tab_id.to_owned();
+    }
+    Ok(tree)
 }
 
 /// A created space not in this read keeps waiting while the document is
@@ -735,6 +817,9 @@ fn doc_space(
                 active: false,
                 focused_pane: 0,
                 vertical: matches!(tab.drawable, Drawable::Two { vertical: true }),
+                tree: tab.tree.clone().filter(|_| tab.terminals.len() > 1),
+                zoomed: false,
+                protected: tab.drawable == Drawable::Not || !tab.writable,
             })
             .collect(),
         busy: space

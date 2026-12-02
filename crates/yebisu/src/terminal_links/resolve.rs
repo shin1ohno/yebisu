@@ -8,6 +8,13 @@
 //! frames carry the emulator's soft-wrap marks instead (`super::wrap`), so
 //! there only a candidate the marks cannot settle reaches here, and it opens
 //! nothing and says why.
+//!
+//! A request has a purpose (plan 3, "explicit purpose"). A Command press
+//! (`CommandOpen`) opens the validated answer at once, as before. A touch
+//! card (`CardPreview`) only learns the destination: its answer fills the
+//! card it names, if that card is still the one shown and unchanged, and
+//! never opens anything (`touch.rs`). Request IDs and card tokens are
+//! separate, and a late answer for a card that is gone is dropped.
 use super::{Refusal, plain};
 use crate::{app::Smoke, live::Live, terminal::in_rect};
 use gpui::Context;
@@ -29,9 +36,33 @@ pub(crate) struct Mailbox {
     answer: Option<Value>,
 }
 
+/// Why a resolution was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// A Command press: the answer opens.
+    CommandOpen,
+    /// The touch card with this token: the answer only fills it.
+    CardPreview(u64),
+}
+
+/// A validated answer: the whole address and whether it spans rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resolved {
+    pub(crate) url: String,
+    pub(crate) joined: bool,
+}
+
+impl Mailbox {
+    /// The purpose of the resolution in flight, if any.
+    pub(crate) fn purpose(&self) -> Option<Purpose> {
+        self.ticket.as_ref().map(|ticket| ticket.purpose)
+    }
+}
+
 #[derive(Clone)]
 struct Ticket {
     request: String,
+    purpose: Purpose,
     boot: String,
     /// The frame cell of the pane's first row and column.
     origin: (u16, u16),
@@ -120,6 +151,7 @@ impl Smoke {
         &mut self,
         surface: &PaneSurfaceFrame,
         (column, row): (u16, u16),
+        purpose: Purpose,
     ) -> bool {
         if self.terminal.core_mode {
             return false;
@@ -167,6 +199,7 @@ impl Smoke {
         live.link_resolve = Mailbox {
             ticket: Some(Ticket {
                 request,
+                purpose,
                 boot: surface.boot_id.clone(),
                 origin,
                 cell,
@@ -194,19 +227,22 @@ impl Smoke {
             *mailbox = Mailbox::default();
             (ticket, answer)
         };
-        let opened = self.open_resolved(&ticket, answer.as_ref(), cx);
-        if let Err(reason) = opened {
-            self.refuse_link(&reason);
+        let resolved = self.resolved(&ticket, answer.as_ref());
+        match (ticket.purpose, resolved) {
+            (Purpose::CommandOpen, Ok(resolved)) => {
+                // A wrapped address is shown whole: no row of the screen
+                // shows it so.
+                let joined = resolved.joined.then_some(resolved.url.as_str());
+                self.open_web_link(&resolved.url, joined, cx);
+            }
+            (Purpose::CommandOpen, Err(reason)) => self.refuse_link(&reason),
+            (Purpose::CardPreview(token), resolved) => self.url_card_resolved(token, resolved),
         }
         cx.notify();
     }
 
-    fn open_resolved(
-        &mut self,
-        ticket: &Ticket,
-        answer: Option<&Value>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), Refusal> {
+    /// Validates Herdr's answer against the shown frame, without effects.
+    fn resolved(&self, ticket: &Ticket, answer: Option<&Value>) -> Result<Resolved, Refusal> {
         let answer = answer.ok_or(Refusal::Unanswered)?;
         let regions = regions(answer).ok_or(Refusal::Unanswered)?;
         let (_, surface) = self.terminal.coherent_frame().ok_or(Refusal::Changed)?;
@@ -221,9 +257,9 @@ impl Smoke {
         }
         let text = region_text(&surface, ticket.origin, &regions).ok_or(Refusal::Changed)?;
         let url = plain::web(&text).ok_or(Refusal::NoAddress)?;
-        // A wrapped address is shown whole: no row of the screen shows it so.
-        let joined = (regions.len() > 1).then_some(url.as_str());
-        self.open_web_link(&url, joined, cx);
-        Ok(())
+        Ok(Resolved {
+            url,
+            joined: regions.len() > 1,
+        })
     }
 }

@@ -35,6 +35,12 @@ impl Reconnect {
 }
 impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        // An inactive scene (app switcher, Control Center) may never deliver
+        // the finger's end: drop a claimed touch range without copying. Here,
+        // since `lifecycle_inner` returns early while suspended.
+        if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
+            self.abort_touch_selection(cx);
+        }
         self.input_transition(|this| this.lifecycle_inner(phase, cx));
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.

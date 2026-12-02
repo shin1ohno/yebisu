@@ -64,6 +64,21 @@ pub(crate) fn layout(
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
 }
 
+/// Called with `layout`: the tab's tree, its drawn rects, and whether it is
+/// zoomed, write-protected or drawn one pane at a time (N panes).
+pub(crate) fn tree(value: impl FnOnce() -> Value) {
+    if !super::enabled() {
+        return;
+    }
+    let value = value();
+    let mut layout = LAYOUT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let (Some(Value::Object(layout)), Value::Object(extra)) = (layout.as_mut(), value) {
+        layout.extend(extra);
+    }
+}
+
 /// The last published layout, or null before the core worker published one.
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) fn layout_field() -> Value {

@@ -164,6 +164,11 @@ fn serve(
         let mut frame = surface(7);
         frame.surface_revision = n;
         scroll_qa_pane(&mut frame, "w1:p1");
+        // L66: the tests' link peer shows the fixture from its first frame,
+        // as the Simulator's does, so a later update keeps it.
+        if links {
+            crate::terminal_links::qa::herdr1_fixture(&mut frame.frame);
+        }
         write_message(
             &mut server,
             &ServerMessage::PaneSurface(frame),

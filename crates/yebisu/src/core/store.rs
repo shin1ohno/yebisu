@@ -1,4 +1,5 @@
 //! Persist tab layouts per host and named Herdr 2 session.
+use super::pane_tree::{Axis, Node};
 use sheprd_backend::TerminalId;
 use std::{
     collections::HashSet,
@@ -11,9 +12,111 @@ const MAX_STATE_BYTES: usize = 65_536;
 
 #[derive(Clone, Default)]
 pub(super) struct Saved {
+    /// The panes in tree order (`pane_tree`'s depth-first leaf order).
     pub ids: Vec<TerminalId>,
     pub active: usize,
+    /// The root split's direction, and a lone pane's next Split direction.
     pub vertical: bool,
+    /// The rows and columns of a tab with nested or unequal panes; `None`
+    /// is a flat row (or column) of `ids` with equal sizes. A tree whose
+    /// leaves are not `ids` is ignored (`layout`).
+    pub tree: Option<Node>,
+    /// The user's Zoom: only the focused pane is drawn.
+    pub zoomed: bool,
+    /// A document layout yebisu cannot edit (a stack, a mod, a floating or
+    /// root block): it is drawn one pane at a time and never changed.
+    /// Never saved; the document says it again on every read.
+    pub protected: bool,
+}
+
+impl Saved {
+    /// The tab's tree: `tree` while its leaves are `ids`, else the flat
+    /// layout of `ids`. `None` without panes.
+    pub fn layout(&self) -> Option<Node> {
+        let ids = self.ids.iter().map(TerminalId::as_str).collect::<Vec<_>>();
+        if ids.is_empty() {
+            return None;
+        }
+        match &self.tree {
+            Some(tree) if tree.terminals() == ids && tree.valid() => Some(tree.clone()),
+            _ => Some(Node::flat(&ids, self.vertical)),
+        }
+    }
+
+    /// Puts `new` beside the focused pane along `axis` and focuses it.
+    pub fn split(&mut self, new: TerminalId, axis: Axis) -> bool {
+        let Some(mut tree) = self.layout() else {
+            return false;
+        };
+        let Some(target) = self.ids.get(self.active).cloned() else {
+            return false;
+        };
+        let ids = (tree.fresh_id("p"), tree.fresh_id("s"));
+        if !tree.split(target.as_str(), new.as_str(), ids, axis) {
+            return false;
+        }
+        self.ids.insert(self.active + 1, new);
+        self.active += 1;
+        if let Node::Split { axis, .. } = &tree {
+            self.vertical = axis.vertical();
+        }
+        self.tree = Some(tree);
+        self.zoomed = false;
+        true
+    }
+
+    /// Takes pane `index` out; its neighbours take its room.
+    pub fn remove(&mut self, index: usize) -> Option<TerminalId> {
+        if index >= self.ids.len() {
+            return None;
+        }
+        let tree = self.layout();
+        let id = self.ids.remove(index);
+        self.tree = tree.and_then(|tree| tree.retain(|terminal| terminal != id.as_str()));
+        self.settle();
+        Some(id)
+    }
+
+    /// Keeps only the panes `keep` accepts, in their order.
+    pub fn retain(&mut self, keep: impl FnMut(&TerminalId) -> bool) {
+        let tree = self.layout();
+        self.ids.retain(keep);
+        let ids = self
+            .ids
+            .iter()
+            .map(TerminalId::as_str)
+            .collect::<HashSet<_>>();
+        self.tree = tree.and_then(|tree| tree.retain(|terminal| ids.contains(terminal)));
+        self.settle();
+    }
+
+    /// After panes left: the root's direction, and no tree for one pane.
+    fn settle(&mut self) {
+        match &self.tree {
+            Some(Node::Split { axis, .. }) => self.vertical = axis.vertical(),
+            _ => self.tree = None,
+        }
+        if self.ids.len() < 2 {
+            self.zoomed = false;
+        }
+    }
+
+    /// Turns the split nearest the focused pane (Toggle split direction);
+    /// a lone pane turns its next Split's direction.
+    pub fn turn(&mut self) -> Option<(Vec<usize>, Axis)> {
+        let (Some(mut tree), Some(focused)) = (self.layout(), self.ids.get(self.active)) else {
+            return None;
+        };
+        let Some(turned) = tree.turn_parent(focused.as_str()) else {
+            self.vertical ^= true;
+            return None;
+        };
+        if let Node::Split { axis, .. } = &tree {
+            self.vertical = axis.vertical();
+        }
+        self.tree = Some(tree);
+        Some(turned)
+    }
 }
 
 #[derive(Clone)]
@@ -125,11 +228,10 @@ fn decode_hex(suffix: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// A tab's panes. Version 3 adds `tree` and `zoomed`; there is no limit on
+/// the number of panes, only on the file's size (`MAX_STATE_BYTES`).
 fn layout(value: &serde_json::Value) -> crate::Result<Saved> {
     let ids = value["ids"].as_array().ok_or(crate::Error::CoreState)?;
-    if ids.len() > 2 {
-        return Err(crate::Error::CoreState);
-    }
     let ids = ids
         .iter()
         .map(|id| {
@@ -137,10 +239,24 @@ fn layout(value: &serde_json::Value) -> crate::Result<Saved> {
         })
         .collect::<crate::Result<Vec<_>>>()?;
     let active = index(value, ids.len())?;
+    let tree = match value.get("tree") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(tree) => {
+            let tree = Node::from_json(tree).ok_or(crate::Error::CoreState)?;
+            let leaves = ids.iter().map(TerminalId::as_str).collect::<Vec<_>>();
+            if !tree.valid() || tree.terminals() != leaves {
+                return Err(crate::Error::CoreState);
+            }
+            Some(tree)
+        }
+    };
     Ok(Saved {
         ids,
         active,
         vertical: value["vertical"].as_bool().ok_or(crate::Error::CoreState)?,
+        tree,
+        zoomed: value["zoomed"].as_bool().unwrap_or(false),
+        protected: false,
     })
 }
 
@@ -204,7 +320,7 @@ pub(super) fn load_workspace(
             migrated: None,
         });
     }
-    if value["version"] != 2 {
+    if value["version"] != 2 && value["version"] != 3 {
         return Err(crate::Error::CoreState);
     }
     let mut tab_ids = HashSet::new();
@@ -247,24 +363,50 @@ pub(super) fn save_workspace(
     session: &str,
     workspace: &Workspace,
 ) -> crate::Result<()> {
-    let tabs = workspace.tabs.iter().map(|tab| {
-        serde_json::json!({
-            "id": tab.id, "label": tab.label,
-            "ids": tab.layout.ids.iter().map(TerminalId::as_str).collect::<Vec<_>>(),
-            "active": tab.layout.active, "vertical": tab.layout.vertical
-        })
-    });
+    if let Some(root) = root {
+        backup_before_upgrade(root, host, session)?;
+    }
     save_value(
         root,
         host,
         session,
-        serde_json::json!({
-            "version": 2, "host": host, "session": session, "created": workspace.created,
-            "tabs": tabs.collect::<Vec<_>>(), "active": workspace.active,
-            "doc_view": {"space": workspace.doc_view.space, "tabs": workspace.doc_view.tabs},
-            "migrated": workspace.migrated
-        }),
+        workspace_value(host, session, workspace),
     )
+}
+
+/// Whether `workspace` fits the layout file's byte bound: a split asks
+/// before it starts a terminal, so a full file refuses the split instead of
+/// ending the connection at its save.
+pub(super) fn fits(host: &str, session: &str, workspace: &Workspace) -> bool {
+    serde_json::to_vec(&workspace_value(host, session, workspace))
+        .is_ok_and(|bytes| bytes.len() <= MAX_STATE_BYTES)
+}
+
+fn workspace_value(host: &str, session: &str, workspace: &Workspace) -> serde_json::Value {
+    let tabs = workspace.tabs.iter().map(|tab| {
+        let mut saved = serde_json::json!({
+            "id": tab.id, "label": tab.label,
+            "ids": tab.layout.ids.iter().map(TerminalId::as_str).collect::<Vec<_>>(),
+            "active": tab.layout.active, "vertical": tab.layout.vertical,
+            "zoomed": tab.layout.zoomed
+        });
+        // A flat equal row needs no tree; any other layout keeps its own.
+        if let Some(tree) = tab
+            .layout
+            .tree
+            .as_ref()
+            .filter(|_| tab.layout.ids.len() > 1)
+        {
+            saved["tree"] = tree.to_json();
+        }
+        saved
+    });
+    serde_json::json!({
+        "version": 3, "host": host, "session": session, "created": workspace.created,
+        "tabs": tabs.collect::<Vec<_>>(), "active": workspace.active,
+        "doc_view": {"space": workspace.doc_view.space, "tabs": workspace.doc_view.tabs},
+        "migrated": workspace.migrated
+    })
 }
 
 /// Copies the `default` session's file to `…-default.v2.json` once, before
@@ -293,6 +435,40 @@ pub(super) fn backup_once(root: Option<&Path>, host: &str) -> crate::Result<()> 
     file.write_all(&bytes)?;
     file.sync_all()?;
     std::fs::File::open(root)?.sync_all()?;
+    Ok(())
+}
+
+/// Before the first version 3 write over an older file, copies it once to
+/// `….pre-v3.json`, so the layout can be put back for an older build
+/// (`docs/panes.md`). An existing copy is never overwritten.
+fn backup_before_upgrade(root: &Path, host: &str, session: &str) -> crate::Result<()> {
+    let source = path(root, host, session);
+    let mut bytes = Vec::new();
+    match std::fs::File::open(&source) {
+        Ok(file) => file
+            .take((MAX_STATE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let version = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|value| value["version"].as_u64());
+    if !matches!(version, Some(1 | 2)) {
+        return Ok(());
+    }
+    let backup = source.with_extension("pre-v3.json");
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&backup)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    file.write_all(&bytes)?;
+    file.sync_all()?;
     Ok(())
 }
 

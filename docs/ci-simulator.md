@@ -711,6 +711,28 @@ the UI test redesign S5 and S6.)
   touch, so the case fails as `tap lost (class A2) in case <case>`); `p12-check.py` reports
   `"negative_control": "failed as expected"` and exits 0 only then.
 
+## URL touch check (option B, `scripts/ios/url-touch-check.py`)
+
+A local check on `HERDR_IOS_SIMULATOR`, not a CI job. It bundles and installs the app, builds the
+SmokeOracle tests once (`build-for-testing`) and runs each test on its own with
+`test-without-building -only-testing:SmokeOracle/SmokeQA/<name>`: `testUrlTouchHerdr1`,
+`testUrlTouchHerdr2`, `testUrlTouchCancelAndScroll`, `testUrlTouchSelectionAndNativeMenu`,
+`testUrlTouchStaleContext`, `testUrlTouchLayout` (`SmokeQA+UrlTouch.swift`) and the existing
+`testUrlCommandTapHerdr1`, `testUrlCommandTapHerdr2`, `testUrlCommandUnderlineShot`. A test counts
+only when xcodebuild's log shows it executed and passed; a selection that ran nothing fails.
+
+After each test the app is terminated before its files are read. The private peer's
+`Documents/p4-peer.jsonl` is split at the FIFO markers the test types (`qs<n>q` … `qe<n>q`):
+segment 0 must hold exactly the positive control `ok`, segments 50 and up only wheel input, all
+others nothing. The app's `Documents/p0-smoke.jsonl` must hold exactly the expected `url-open`
+receipts (SHA-256 and length of each address, in order) and, for the touch tests, as many card
+`opened` receipts. Evidence per test goes to `target/ios-url-touch/<time>/<test>/` (or `--out`):
+`xcodebuild.log`, `app.jsonl`, `peer.jsonl`, the result bundle and its screenshots, and
+`summary.json`. `python3 -I -B -m unittest discover -s scripts/ios -p test_url_touch_check.py`
+covers the judging on writer-shaped records. Herdr 2's input goes to the core mock, not the wire
+peer, so its no-input evidence is the app's own receipts only. Simulator touches do not prove a
+physical finger, pointer, IME or Stage Manager; docs/device-check.md D1-D6 do.
+
 ## Input mode indicator check (#139)
 
 `just ios-input-mode` (`scripts/ios/input-mode-check.py`) is a local check on

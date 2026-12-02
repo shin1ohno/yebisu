@@ -18,7 +18,6 @@ pub(crate) enum UnavailableReason {
     MissingTab { number: u8, count: usize },
     NeedTwoTabs,
     NeedTwoPanes,
-    SplitFull,
     WrongOrientation,
     AlreadyFocused,
     ForcedSidebar,
@@ -44,7 +43,6 @@ impl fmt::Display for UnavailableReason {
             Self::MissingTab { .. } => return Err(fmt::Error),
             Self::NeedTwoTabs => "At least two tabs are required",
             Self::NeedTwoPanes => "At least two panes are required",
-            Self::SplitFull => "This tab already has two panes",
             Self::WrongOrientation => "No pane in that direction",
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
@@ -68,12 +66,10 @@ pub(super) fn evaluate(
     if local(command) {
         return Ok(());
     }
-    if terminal.core_mode
-        && matches!(
-            command,
-            Command::Find | Command::Workspace | Command::Zoom | Command::ClosePane
-        )
-    {
+    if terminal.core_mode && matches!(command, Command::Find | Command::Workspace) {
+        return Err(R::Unsupported);
+    }
+    if !terminal.core_mode && command == Command::ResizeMode {
         return Err(R::Unsupported);
     }
     if terminal.core_mode && rename(command) {
@@ -127,6 +123,9 @@ pub(super) fn evaluate(
     }
     if terminal.core_mode {
         let session = core.ok_or(R::CoreSession)?;
+        if command == Command::ResizeMode {
+            return super::resize_mode_check(session);
+        }
         return core_action(command, session).map(|_| ());
     }
     if terminal.navigating.is_some() {

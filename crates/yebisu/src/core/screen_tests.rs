@@ -16,6 +16,8 @@ mod narrow;
 mod scroll;
 #[path = "screen_tests/support.rs"]
 mod support;
+#[path = "screen_tests/tree.rs"]
+mod tree;
 #[path = "screen_tests/worker_hidden.rs"]
 mod worker_hidden;
 #[path = "screen_tests/wrap.rs"]

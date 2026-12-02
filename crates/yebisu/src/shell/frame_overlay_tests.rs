@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "frame_overlay_tests/edit_bar_input.rs"]
+mod edit_bar_input;
+
 /// A Herdr 1 terminal on the private peer, drawn in the frame at 1200x1000.
 pub(super) fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (client, _receipts) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));

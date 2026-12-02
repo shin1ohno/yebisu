@@ -50,15 +50,20 @@ impl Active {
             let Some(saved) = active_layout(workspace) else {
                 return Ok(Self::default());
             };
-            let initial = if let Some(columns) = fixed_columns {
-                Size::new(columns, size.rows())?
+            let (sizes, drawn) = if let Some(columns) = fixed_columns {
+                let fixed = Size::new(columns, size.rows())?;
+                (vec![Some(fixed); saved.ids.len()], fixed)
             } else {
-                screen::pane_size(size, saved.ids.len(), saved.vertical, column)?
+                // Each pane starts at its own rect; a pane hidden by the
+                // one-pane rule starts at the drawn pane's size.
+                let sizes = screen::sizes(size, saved, column)?;
+                let drawn = sizes.get(saved.active).copied().flatten().unwrap_or(size);
+                (sizes, drawn)
             };
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
-            for id in &saved.ids {
-                match backend.attach(id, initial, Role::Active) {
+            for (id, initial) in saved.ids.iter().zip(&sizes) {
+                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
                     Ok(terminal) => terminals.push(terminal),
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());
@@ -137,13 +142,7 @@ impl Active {
         let sizes = if let Some(columns) = self.fixed_columns {
             vec![Some(Size::new(columns, size.rows())?); self.terminals.len()]
         } else {
-            screen::pane_sizes(
-                size,
-                self.terminals.len(),
-                saved.vertical,
-                saved.active,
-                column,
-            )?
+            screen::sizes(size, saved, column)?
         };
         for ((terminal, screen), sent) in self.terminals.iter_mut().zip(&self.screens).zip(sizes) {
             if let (false, Some(sent)) = (screen.ended, sent) {

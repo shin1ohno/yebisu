@@ -590,7 +590,7 @@ goes away at the end of Wave 3.
   only; the integrator folds their docstring edits into one change.
 - **Integration 3 (L8).** L8 also owns `shell/herdr2_frame/**` and
   `shell/herdr2_frame_tests*`. The Herdr 2 control band retires once every
-  band control (Split (2 panes), Pane 1, Pane 2, Toggle split direction,
+  band control (Split pane, Pane 1, Pane 2, Toggle split direction,
   Detach) is an enabled entry of the `...` menu (`band_retired_in`, patch
   07); SmokeQA and `smokeqa-labels-check.py` find those texts in the menu.
   Herdr 2 pane sizes are L8's `pane_rects`: one line cell between two panes,

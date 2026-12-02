@@ -75,7 +75,6 @@ pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal])
     for tab in &mut workspace.tabs {
         let focus = tab.layout.ids.get(tab.layout.active).cloned();
         tab.layout
-            .ids
             .retain(|id| available.iter().any(|info| info.address == id.as_str()));
         tab.layout.active = tab
             .layout
@@ -226,6 +225,9 @@ pub(super) fn session_info(
                 focused_pane: tab.layout.active,
                 vertical: tab.layout.vertical,
                 auto_name: false,
+                tree: tab.layout.tree.clone(),
+                zoomed: tab.layout.zoomed,
+                protected: tab.layout.protected,
             })
             .collect(),
     }
