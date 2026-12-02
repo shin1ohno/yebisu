@@ -2,7 +2,7 @@ use crate::app::Smoke;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::ClientMessage;
 use std::{
-    sync::mpsc::Receiver,
+    sync::{Arc, atomic::AtomicBool, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
@@ -51,10 +51,31 @@ pub(crate) fn connected(
     cx: &mut TestAppContext,
     core: bool,
 ) -> (Entity<Smoke>, &mut VisualTestContext, Wire) {
+    let (view, cx, wire, _) = connected_closable(cx, core);
+    (view, cx, wire)
+}
+
+/// As `connected`; for Herdr 2 it also returns the mock peer's close flag.
+/// Setting it makes the peer close its socket, so the real worker stops and
+/// reports the lost peer itself (core.rs). A test that writes a lost peer
+/// into the inbox instead races the running worker: its next publication
+/// replaces the whole inbox and reads connected again.
+pub(crate) fn connected_closable(
+    cx: &mut TestAppContext,
+    core: bool,
+) -> (
+    Entity<Smoke>,
+    &mut VisualTestContext,
+    Wire,
+    Option<Arc<AtomicBool>>,
+) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
+    let mut close = None;
     let wire = if core {
-        let Ok((backend, wire)) = crate::core_mock::recorded(false) else {
+        let probe = crate::core_mock::paste::Probe::default();
+        close = Some(probe.close.clone());
+        let Ok((backend, wire)) = crate::core_mock::Host::default().with_paste(false, probe) else {
             panic!("core peer creation failed")
         };
         view.update(cx, |this, cx| {
@@ -95,7 +116,7 @@ pub(crate) fn connected(
         assert!(Instant::now() < deadline, "terminal readiness timed out");
         std::thread::sleep(Duration::from_millis(5));
     }
-    (view, cx, wire)
+    (view, cx, wire, close)
 }
 
 /// The host test adapter acknowledges native retirement explicitly; the

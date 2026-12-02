@@ -323,7 +323,7 @@ fn disconnect_then_overflow_reopen_paints_a_fenced_palette(cx: &mut TestAppConte
     use crate::palette::Entry;
     use sheprd_client::ClientEvent;
     for core in [false, true] {
-        let (view, cx, wire) = super::support::connected(cx, core);
+        let (view, cx, wire, close) = super::support::connected_closable(cx, core);
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 assert!(
@@ -338,25 +338,35 @@ fn disconnect_then_overflow_reopen_paints_a_fenced_palette(cx: &mut TestAppConte
             assert_eq!(state["session"], state["painted_session"], "{state}");
         });
         // Each host's own report of a lost peer: the Herdr 1 reader applies
-        // `Disconnected` (link.rs), the Herdr 2 worker clears `connected`.
-        view.update(cx, |this, _| {
-            let Ok(mut inbox) = this.terminal.link.inbox.lock() else {
-                panic!("inbox poisoned")
-            };
-            if core {
-                inbox.connected = false;
-                inbox.status = "connection lost".into();
-                inbox.dirty = true;
-            } else {
+        // `Disconnected` (link.rs); the Herdr 2 peer closes its socket and
+        // the stopped worker clears `connected` (core.rs). Hosted CI at
+        // 0b85922: a lost peer written into the Herdr 2 inbox was replaced by
+        // the still-running worker's next publication, so it never arrived.
+        if let Some(close) = &close {
+            close.store(true, std::sync::atomic::Ordering::Release);
+        } else {
+            view.update(cx, |this, _| {
+                let Ok(mut inbox) = this.terminal.link.inbox.lock() else {
+                    panic!("inbox poisoned")
+                };
                 inbox.apply(ClientEvent::Disconnected {
                     reason: "socket closed".into(),
                     ssh: None,
                 });
-            }
-        });
-        for _ in 0..3 {
+            });
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
             view.update(cx, |this, cx| this.poll_terminal(cx));
             cx.run_until_parked();
+            if !view.read_with(cx, |this, _| this.terminal.live.connected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "core={core}: the lost peer never reached the view"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
         cx.update(|window, cx| {
             let this = view.read(cx);
