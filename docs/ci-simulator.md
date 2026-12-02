@@ -798,6 +798,12 @@ notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=
     (`UIKeyboardItemContainerView`, `_UIRemoteKeyboardPlaceholderView`, `UIInputSetHostView`,
     `UIKBBackdropView`) and the SDK's keyboard accessory row. Which one never stops is
     `[unproven]`.
+- **One keyboard request per close does not remove it (PR 315).** Before PR 315 a palette close
+  asked UIKit for the terminal's keyboard twice ("palette-close", then "switch-restore" from the
+  next render). With `flag1` on DGYK, three four-case runs at d65626f stalled in 1 of 10 cases run
+  and three at the PR head stalled in 2 of 10. Two runs stopped after the herdr1-herdr-prefix case
+  hit the 10-minute allowance, so not every run reached all four cases. At the head one stall
+  began at a backdrop close whose only request was "palette-close", another at a ⌘⇧P open.
 - **The same class without a palette.** P9's C-anim (above) has this signature, a
   `CASDFElementLayer` animation that did not end.
 - **Do not hide it.** Lengthening the peer's or XCTest's timeouts would only hide it.

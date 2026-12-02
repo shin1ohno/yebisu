@@ -97,9 +97,9 @@ impl Smoke {
     ///
     /// A restore that asked for the keyboard also settles one left pending
     /// (`restore_keys`): a palette close otherwise asked again from the next
-    /// render as "switch-restore", two requests in one turn. The Simulator's
-    /// 60 s XCUITest idle stall followed that pair (docs/ci-simulator.md,
-    /// "Palette idle stall"); one request is all a close needs.
+    /// render as "switch-restore", two requests in one turn. One request is
+    /// all a close needs. The single request does not remove the Simulator's
+    /// 60 s idle stall (docs/ci-simulator.md, "Palette idle stall").
     pub(crate) fn restore_terminal_keys(
         &mut self,
         window: &mut Window,
