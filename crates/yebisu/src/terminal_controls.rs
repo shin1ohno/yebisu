@@ -94,6 +94,12 @@ impl Smoke {
     /// that resize (`TerminalInput::next`). Waiting for `ready` here left the
     /// terminal unfocused after a palette closed during a resize, so the
     /// first keys went nowhere (hosted CI, PR 307 at 2e23a73).
+    ///
+    /// A restore that asked for the keyboard also settles one left pending
+    /// (`restore_keys`): a palette close otherwise asked again from the next
+    /// render as "switch-restore", two requests in one turn. One request is
+    /// all a close needs. The single request does not remove the Simulator's
+    /// 60 s idle stall (docs/ci-simulator.md, "Palette idle stall").
     pub(crate) fn restore_terminal_keys(
         &mut self,
         window: &mut Window,
@@ -104,6 +110,7 @@ impl Smoke {
         if self.terminal.open && self.terminal.input.destination.is_some() {
             self.terminal_focus.focus(window, cx);
             self.request_terminal_keyboard(window, reason);
+            self.terminal.restore_keys = false;
             self.request_text_retirement();
         }
         window.notify_text_input_changed(&self.terminal_focus);
