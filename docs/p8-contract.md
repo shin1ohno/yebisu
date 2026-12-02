@@ -69,6 +69,15 @@ the same `replace_text_in_range(None, text)` without composition identity, so th
 consumer cannot distinguish them. Commits while selection is active remain
 rejected. This is the settled P8 input contract, not a missing stale-commit check.
 
+While the destination is undecided on a live connection (the snapshot names a
+focused pane whose matching surface has not arrived) and nothing is fenced or
+waits for a tap, the native text input stays first responder, so the software
+keyboard does not close and reopen (SH1-420). Text and keys typed then are
+dropped and never replayed, and no status text is shown. A composition started
+then fences and releases native input. A disconnect, a version mismatch, a
+Herdr 2 session with no tab, a suspended app, a fence or a tap hold release it
+as before.
+
 Native edit actions use the SDK's scoped origin, independent of Command mapping
 and shortcut priority: Paste starts normal paste; Copy and Cut copy the selection;
 Select All is a no-op. Neither edge of a native action sends terminal keys.

@@ -160,6 +160,32 @@ CASES = [
      "        && shown.host == current.host\n        && (shown.space.is_none() || shown.space == current.space)\n",
      "        && true\n        && true\n",
      "shell::host_menus::tests::scope::host_menu_item_refused_after_host_switch"),
+    # SH1-420 (option A1): a frame pending on a live connection keeps the
+    # native text input, never over a fence, and only while one is pending.
+    ("M-SH1-420-off", "input.rs",
+     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n",
+     "        let hold = false && crate::terminal_input::frame_pending(&self.terminal.live)\n",
+     "input::hold_tests::a_boot_mismatch_keeps_native_text_input_on_a_live_connection"),
+    ("M-SH1-420-fence", "input.rs",
+     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n"
+     "            && !self.terminal.input.requires_gesture()\n",
+     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n",
+     "input::hold_tests::a_composition_cut_by_the_gap_fences_and_releases_as_before"),
+    ("M-SH1-420-scope", "terminal_input.rs",
+     "pub(crate) fn frame_pending(live: &Live) -> bool {\n"
+     "    live.connected\n"
+     "        && live.version_mismatch.get().is_none()\n"
+     "        && live\n"
+     "            .snapshot\n"
+     "            .as_ref()\n"
+     "            .is_some_and(|snapshot| snapshot.focused_pane_id.is_some())\n"
+     "        && match (live.snapshot.as_ref(), live.surface.as_ref()) {\n"
+     "            (Some(snapshot), Some(surface)) => !crate::live::coherent(snapshot, surface),\n"
+     "            _ => true,\n"
+     "        }\n"
+     "}\n",
+     "pub(crate) fn frame_pending(live: &Live) -> bool {\n    live.connected\n}\n",
+     "input::hold_tests::herdr2_with_no_tabs_releases_native_input"),
 ]
 
 EXTRA_EDITS = {
@@ -180,11 +206,12 @@ EXTRA_EDITS = {
 }
 
 
-# The boot exception must not allow geometry in unrelated fixture windows.
+# Only a held release may carry geometry; no other setup window may (SH1-420
+# revoked the boot reset's allowance).
 CASES.append(("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py",
               'require(not during, "setup emitted wire")',
               'require(all(m["message"] == {"geometry": True} for m in during), "setup emitted wire")',
-              "python:scripts.ios.test_p12_oracle.BootResetGeometryTests.test_geometry_elsewhere_still_fails"))
+              "python:scripts.ios.test_p12_oracle.BootResetHoldTests.test_geometry_elsewhere_still_fails"))
 
 # The host-specific overlay mutations must break every direct entry, not just
 # the native-menu control. Each entry uses the same both-host visibility test.
