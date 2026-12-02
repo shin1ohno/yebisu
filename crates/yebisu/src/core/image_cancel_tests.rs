@@ -29,33 +29,40 @@ fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) 
             key(view, cx, "overflow");
         }
     } else {
-        view.update(cx, |this, _| match mode {
-            1 => this.toggle_selection(),
-            2 => {
-                this.toggle_selection();
-                this.toggle_selection();
-            }
-            4 => {
-                this.actions.palette = true;
-                this.sync_handoff();
-            }
-            5 => {
-                this.terminal.navigating = Some(crate::board::Navigation {
-                    boot: "c0ffee".into(),
-                    revision: 0,
-                    target: crate::board::Target::Command,
-                    request: "test".into(),
-                });
-                this.sync_handoff();
-            }
-            6 => this.core_command(Command::Focus(0)),
-            7 => this.core_command(Command::Split),
-            8 => this.select_host("other-host"),
-            9 => {
-                this.select_host("other-host");
-                this.select_host("cancel-host");
-            }
-            _ => panic!("mode"),
+        if mode == 4 {
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        }
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| match mode {
+                1 => this.toggle_selection(),
+                2 => {
+                    this.toggle_selection();
+                    this.toggle_selection();
+                }
+                4 => {
+                    this.terminal_focus.focus(window, cx);
+                    assert!(this.toggle_palette(window, cx).is_ok());
+                    this.sync_handoff();
+                }
+                5 => {
+                    this.terminal.navigating = Some(crate::board::Navigation {
+                        boot: "c0ffee".into(),
+                        revision: 0,
+                        target: crate::board::Target::Command,
+                        request: "test".into(),
+                    });
+                    this.sync_handoff();
+                }
+                6 => this.core_command(Command::Focus(0)),
+                7 => this.core_command(Command::Split),
+                8 => this.select_host("other-host"),
+                9 => {
+                    this.select_host("other-host");
+                    this.select_host("cancel-host");
+                }
+                _ => panic!("mode"),
+            })
         });
     }
 }

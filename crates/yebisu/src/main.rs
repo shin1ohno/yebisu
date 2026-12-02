@@ -92,6 +92,9 @@ mod action_view;
 #[cfg(any(target_os = "ios", test))]
 mod actions;
 
+#[cfg(any(target_os = "ios", test))]
+mod palette;
+
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 mod mock_commands;
 

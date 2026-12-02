@@ -10,7 +10,7 @@ impl Smoke {
         if !self.terminal.open {
             return;
         }
-        self.actions.palette = false;
+        self.actions.palette.retire();
         self.actions.consumed.clear();
         self.terminal.input.detach();
         self.terminal.input.fence();

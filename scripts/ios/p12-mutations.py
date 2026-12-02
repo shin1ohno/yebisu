@@ -1,42 +1,159 @@
 #!/usr/bin/env python3
 """Run real Rust source mutations, requiring the named regression to fail."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
 OUT = ROOT / "target/p12-mutations"
 CASES = [
+    ("core-frame-count", "qa_ax_peer.rs", "        self.inputs += 1;",
+     "        self.inputs += 2;",
+     "qa_ax::peer::tests::core_data_frames_count_once_and_preserve_paste_receipts"),
+    ("M-F10-offset", "palette/field.rs", "Some(Bounds::new(bounds.origin, size(px(1.), px(20.))))",
+     "Some(Bounds::new(point(px(0.), px(0.)), size(px(1.), px(20.))))",
+     "palette::tests::field::composition_bounds_follow_the_painted_field_after_resize"),
+    # Observable equivalent of sharing the field's query with terminal composition.
+    ("M-F10-shared-buffer", "palette/controller.rs",
+     "                    let query = field.read(cx).query().map(str::to_owned);",
+     "                    let query = field.read(cx).query().map(str::to_owned);\n                    if let Some(text) = &query { this.terminal.input.composition.text = text.clone(); }",
+     "palette::tests::field::native_insert_updates_results_without_keydown"),
+    ("M-F7-height", "palette/view.rs", "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(metric::TOUCH))",
+     "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(36.))",
+     "palette::tests::view::disabled_row_stays_visible_and_explains_its_reason"),
+    ("M-F8-palette", "palette/controller.rs", "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        )",
+     "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        ).into_iter().map(|mut row| { row.available = true; row }).collect()",
+     "native_menus::tests::palette_parity::menu_settings_palette_share_command_availability_on_both_hosts"),
+    ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
+     "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
+    ("M-F11-stale-ticket", "input_retirement.rs",
+     "        self.retirement.pending.as_ref() == Some(ticket)\n"
+     "            && ticket.owner == self.retirement_owner(ticket.local_palette())",
+     "        let _ = ticket; true",
+     "palette::tests::retirement::stale_ticket_is_rejected_by_native_retirement_callbacks"),
+    ("M-F11-schedule", "palette/controller.rs", "                self.retire_palette_in_window(cx);\n                self.terminal.restore_keys = true;",
+     "                self.retire_palette_in_window(cx);", "palette::tests::lifecycle::inactive_palette_defers_restore_until_the_terminal_is_ready"),
     ("availability", "actions.rs", "                available,", "                available: true,",
      "native_menus::tests::recognition_survives_capability_loss_but_preserves_policy_exclusions"),
     ("duplicate-dispatch", "native_menus.rs",
-     ".and_then(|command| self.run_catalog_command(command, Some(action), focused))\n",
-     ".and_then(|command| { self.run_catalog_command(command, Some(action), focused)?; self.run_catalog_command(command, Some(action), focused) })\n",
+     "self.run_catalog_command(command, Some(action), focused, window, cx)\n",
+     "{ self.run_catalog_command(command, Some(action), focused, window, cx)?; self.run_catalog_command(command, Some(action), focused, window, cx) }\n",
      "native_menus::tests::two_native_local_selections_each_execute_once_and_unknown_ids_refuse"),
     ("recognition-filter", "actions.rs", "            a.shortcuts.iter().any(|s| {",
      "            a.available && a.shortcuts.iter().any(|s| {",
      "native_menus::tests::unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire"),
     # M1: Settings Keyboard and the OS menu share one effective availability.
     ("settings-availability", "settings_pages/keyboard.rs",
-     "actions::catalog_for_keys(terminal, state, true)", "actions::catalog(terminal)",
+     "actions::presentation::command_rows(terminal, state, context)", "actions::catalog(terminal)",
      "native_menus::tests::menu_rows_match_settings_keyboard_labels_shortcuts_and_availability"),
-    ("effective-mask", "actions.rs", "        row.available &= !masked;", "        row.available &= true;",
+    ("effective-mask", "actions.rs", "        if masked && row.available {", "        if false && row.available {",
      "native_menus::tests::terminal_priority_with_command_control_disables_menu_rows_and_rejects_selection"),
     # Review F1/F3: the key path Settings shows (Herdr prefix chords skip the priority mask), the
     # "Keyboard shortcuts" row's own mask and each focus condition alone.
     ("prefix-bypass", "actions.rs", "    !state.herdr_prefix && command_priority_masked(terminal, state)",
      "    command_priority_masked(terminal, state)",
      "settings_pages::keyboard::tests::herdr_prefix_chords_stay_available_under_priority_with_command_control"),
-    ("help-row-mask", "settings_pages/keyboard.rs", "            && !actions::key_path_masked(terminal, state),",
-     "            && true,",
+    ("help-row-mask", "settings_pages/keyboard.rs", "available: actions::catalog_context_available(terminal)\n            && !actions::command_priority_masked(terminal, state),",
+     "available: actions::catalog_context_available(terminal)\n            && true,",
      "settings_pages::keyboard::tests::terminal_priority_over_command_control_marks_every_command_unavailable"),
-    ("menu-focus", "actions.rs", "        !focused || command_priority_masked(terminal, state),\n",
-     "        command_priority_masked(terminal, state),\n",
+    ("menu-focus", "native_menus.rs", "        let rows = catalog_rows_in_context(terminal, actions, focused, sidebar_forced)",
+     "        let rows = catalog_rows_in_context(terminal, actions, true, sidebar_forced)",
      "native_menus::tests::menu_rows_match_settings_keyboard_labels_shortcuts_and_availability"),
     ("keys-focus", "actions.rs", "    mask_catalog(terminal, !focused || key_path_masked(terminal, state))",
      "    mask_catalog(terminal, key_path_masked(terminal, state))",
      "settings_pages::keyboard::tests::herdr_prefix_chords_stay_available_under_priority_with_command_control"),
+    # D1 option A: each entry reaches a painted palette on both hosts.
+    ("M-E0", "native_menus.rs", "self.toggle_palette_from(window, cx, crate::palette::Entry::Menu)",
+     "Ok(())", "palette::tests::entry_points::native_menu_opens_visible_palette_on_both_hosts"),
+    ("M-E1", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (self.actions.herdr_prefix || event.keystroke.key != \"p\")\n",
+     "palette::tests::entry_points::ipad_command_shift_p_opens_visible_palette_on_both_hosts"),
+    ("M-E2", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (!self.actions.herdr_prefix || event.keystroke.key != \"p\")\n",
+     "palette::tests::entry_points::prefix_command_shift_p_opens_visible_palette_on_both_hosts"),
+    ("M-E3-item", "shell/overflow_menu.rs", "                reconnect,\n                entry(OverflowItem::CommandPalette, true, NOT_CONNECTED),\n                entry(OverflowItem::Detach, online, NOT_CONNECTED),",
+     "                reconnect,\n                entry(OverflowItem::Detach, online, NOT_CONNECTED),",
+     "palette::tests::entry_points::overflow_opens_visible_palette_on_both_hosts"),
+    ("M-E3-dispatch", "shell/overflow_menu.rs", "self.toggle_palette_from(window, cx, crate::palette::Entry::Overflow)",
+     "Ok(())", "palette::tests::entry_points::overflow_opens_visible_palette_on_both_hosts"),
+    ("M-E4", "shell/status_bar.rs", "this.toggle_palette_from(\n                                    window,\n                                    cx,\n                                    crate::palette::Entry::Status,\n                                )",
+     "Ok::<(), crate::Error>(())", "palette::tests::entry_points::status_bar_path_opens_visible_palette_on_both_hosts"),
+    ("M-E5", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (!self.actions.herdr_prefix || event.keystroke.key != \"/\")\n",
+     "palette::tests::entry_points::command_slash_follows_owner_decision_on_both_hosts"),
+    ("M-H2", "app.rs", ".children(self.render_palette(window, cx))",
+     ".children((!self.terminal.core_mode).then(|| self.render_palette(window, cx)).flatten())",
+     "palette::tests::entry_points::native_menu_opens_visible_palette_on_both_hosts"),
+    ("M-H1", "app.rs", ".children(self.render_palette(window, cx))",
+     ".children(self.terminal.core_mode.then(|| self.render_palette(window, cx)).flatten())",
+     "palette::tests::entry_points::native_menu_opens_visible_palette_on_both_hosts"),
+    ("M-STATE-paint", "palette/view.rs", "        let session = self.actions.palette.session.as_ref()?;",
+     "        return None;\n        let session = self.actions.palette.session.as_ref()?;",
+     "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
+    ("M-STATE-owner", "palette/controller.rs", "        let invalid = session.owner != self.palette_owner()\n            || !self.terminal.open",
+     "        let invalid = !self.terminal.open", "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
+    ("M-STATE-modal", "palette/controller.rs", "            || self.input_modal()\n            || self.find.is_some()\n            || self.search_open()",
+     "            || self.find.is_some()\n            || self.search_open()", "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
+    ("M-CLOSE-session", "palette/controller.rs", "        self.actions.palette.retire();\n        self.terminal.input.fence();",
+     "        self.terminal.input.fence();", "palette::tests::view::outside_and_close_button_retire_palette"),
+    ("M-CLOSE-focus", "palette/controller.rs", "        self.terminal.restore_keys = true;\n        self.restore_terminal_keys(window, cx, \"palette-close\");",
+     "        cx.notify();", "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F5-escape", "palette/controller.rs", "                    this.close_palette_for(window, cx, \"keyboard\");",
+     "                    cx.notify();", "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F5-terminal-focus", "palette/controller.rs", "                    this.close_palette_for(window, cx, \"keyboard\");",
+     "                    if this.terminal_focus.is_focused(window) { this.close_palette_for(window, cx, \"keyboard\"); }",
+     "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F5-close-press", "palette/controller.rs",
+     "        self.actions.palette.retire();\n        self.terminal.input.fence();\n        self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\");",
+     "        self.actions.palette.retire();\n        if !self.actions.consumed.contains(\"escape\") { self.terminal.input.fence(); self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\"); }",
+     "actions::tests::palette_escape_press_repeats_and_release_send_nothing"),
+    ("M-F9-small", "palette/controller.rs", "            || width < 192.\n            || height < 252.;",
+     ";", "palette::tests::lifecycle::unusable_viewport_retires_session"),
+    ("M-F2-fold", "palette/model.rs", "            if usize::from(*number) + members.len() == 10 {",
+     "            if false && usize::from(*number) + members.len() == 10 {", "palette::tests::model::browse_groups_and_missing_tabs"),
+    ("M-F3-navigate", "palette/controller.rs", "Event::Navigate(backward) => this.navigate_palette(*backward, cx),",
+     "Event::Navigate(_backward) => {},", "palette::tests::input::arrows_wrap_and_scroll_selection"),
+    ("M-F1-changed", "palette/controller.rs", "                Event::Changed => {",
+     "                Event::Changed => { return;", "palette::tests::field::native_insert_updates_results_without_keydown"),
+    ("M-F4-duplicate", "palette/controller.rs", "            match self.run_action(command) {",
+     "            match { let _ = self.run_action(command); self.run_action(command) } {",
+     "palette::tests::input::return_runs_local_command_once_and_closes"),
+    ("M-F4-open", "palette/controller.rs", "                        self.close_palette_for(window, cx, \"command\");",
+     "                        cx.notify();", "palette::tests::input::return_runs_local_command_once_and_closes"),
+    ("M-F6-outside", "palette/view.rs", "                        this.close_palette_for(window, cx, \"outside\");",
+     "                        cx.notify();", "palette::tests::view::outside_and_close_button_retire_palette"),
+    ("M-F6-inside", "palette/view.rs", "            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())\n",
+     "", "palette::tests::view::outside_and_close_button_retire_palette"),
+    ("M-F9-height", "palette/view.rs", "        let max_height = (usable_height - 32.).min(780.);",
+     "        let max_height = 780.;", "palette::tests::view::palette_controls_remain_inside_usable_viewport"),
+    # The removed inline palette list reserved 200 px (base action_view.rs:72).
+    ("M-F9-inline", "terminal_view.rs",
+     "            .child(\n                div()\n                    .id(\"terminal-input\")",
+     "            .when(self.actions.palette.is_open(), |view| view.child(div().h(gpui::px(200.))))\n            .child(\n                div()\n                    .id(\"terminal-input\")",
+     "palette::tests::view::overlay_preserves_terminal_geometry_and_publishes_paint"),
+    ("M-F12-count", "palette/model.rs", "    let total = commands.clone().count();",
+     "    let total = commands.clone().filter(|row| row.available).count();",
+     "palette::tests::model::available_total_uses_unfiltered_catalog"),
+    ("M-F12-settings-close", "palette/view.rs",
+     "                                this.retire_palette_in_window(cx);\n                                this.actions.palette.last_close = Some(\"settings\");",
+     "                                this.actions.palette.last_close = Some(\"settings\");",
+     "palette::tests::input::settings_footer_transfers_focus_to_input_page"),
+    ("M-F1-rank", "palette/model.rs", "std::cmp::Reverse(*score)", "*score",
+     "palette::tests::model::rank_matches_like_a"),
+    ("M-F2-search", "palette/model.rs", "            if row.info.command == Command::Palette {",
+     "            if row.info.command == Command::Palette || matches!(row.unavailable_reason.as_ref(), Some(UnavailableReason::MissingTab { .. })) {",
+     "palette::tests::model::browse_groups_and_missing_tabs"),
+    ("M-F3-scroll", "palette/controller.rs", "                session.scroll.scroll_to_item(index);",
+     "                let _ = index;", "palette::tests::input::arrows_wrap_and_scroll_selection"),
+    ("M-F7-reason", "palette/view.rs", "                    .children(row.reason.as_ref().map(|reason| {",
+     "                    .children(row.reason.as_ref().filter(|_| false).map(|reason| {",
+     "palette::tests::view::disabled_row_stays_visible_and_explains_its_reason"),
+    ("M-F7-prefix", "palette/view.rs",
+     "        let shortcuts = actions::presentation::shortcut_labels(&self.terminal, &self.actions, row);",
+     "        let shortcuts = vec![String::from(\"ctrl+b c\")];",
+     "palette::tests::view::palette_paints_loaded_host_shortcut_on_both_hosts"),
+    ("M-F10-return", "palette/field.rs", "        } else if key == \"enter\" && self.input.marked.is_none() {",
+     "        } else if key == \"enter\" {", "palette::tests::input::marked_keys_do_not_activate_or_leak"),
     # SH1-157 L6 (plan v2 7.11, S-10): Host / Space picks compare the shown
     # host and space with the current ones.
     ("menu-scope-host-space", "shell/host_menus.rs",
@@ -45,9 +162,50 @@ CASES = [
      "shell::host_menus::tests::scope::host_menu_item_refused_after_host_switch"),
 ]
 
+EXTRA_EDITS = {
+    "M-F5-close-press": [
+        ("terminal_controls.rs",
+         "        if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {",
+         "        if event.is_held && event.keystroke.key != \"escape\" && self.actions.consumed.contains(&event.keystroke.key) {"),
+        ("terminal_controls.rs",
+         "        if self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())",
+         "        if event.keystroke.key != \"escape\" && self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())"),
+    ],
+    "M-F12-settings-close": [
+        ("settings_sheet.rs", "        self.actions.palette.retire();\n", ""),
+        ("palette/controller.rs",
+         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n",
+         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n        if self.settings_modal { return; }\n"),
+    ],
+}
+
+
+# The boot exception must not allow geometry in unrelated fixture windows.
+CASES.append(("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py",
+              'require(not during, "setup emitted wire")',
+              'require(all(m["message"] == {"geometry": True} for m in during), "setup emitted wire")',
+              "python:scripts.ios.test_p12_oracle.BootResetGeometryTests.test_geometry_elsewhere_still_fails"))
+
+# The host-specific overlay mutations must break every direct entry, not just
+# the native-menu control. Each entry uses the same both-host visibility test.
+for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.terminal.core_mode")):
+    for entry, test in (
+        ("ipad", "ipad_command_shift_p_opens_visible_palette_on_both_hosts"),
+        ("prefix", "prefix_command_shift_p_opens_visible_palette_on_both_hosts"),
+        ("overflow", "overflow_opens_visible_palette_on_both_hosts"),
+        ("status", "status_bar_path_opens_visible_palette_on_both_hosts"),
+        ("slash", "command_slash_follows_owner_decision_on_both_hosts"),
+    ):
+        CASES.append((f"M-{host}-{entry}", "app.rs", ".children(self.render_palette(window, cx))",
+                      f".children(({condition}).then(|| self.render_palette(window, cx)).flatten())",
+                      f"palette::tests::entry_points::{test}"))
+
 
 def run(name, test):
-    result = subprocess.run(["python3", "scripts/guarded.py", "cargo", "test", "--locked", "-p", "yebisu", test, "--", "--nocapture"],
+    command = (["python3", "-m", "unittest", test.removeprefix("python:")]
+               if test.startswith("python:") else
+               ["cargo", "test", "--locked", "-p", "yebisu", test, "--", "--nocapture"])
+    result = subprocess.run(["python3", "scripts/guarded.py", *command],
                             cwd=ROOT, capture_output=True, text=True)
     output = result.stdout + result.stderr
     (OUT / (name + ".log")).write_text(output)
@@ -57,25 +215,67 @@ def run(name, test):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     results = []
+    selected = set(sys.argv[1:])
+    unknown = selected - {case[0] for case in CASES}
+    if unknown:
+        raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
     for name, filename, old, new, test in CASES:
+        if selected and name not in selected:
+            continue
         path = SRC / filename
         original = path.read_text()
         if original.count(old) != 1:
             raise SystemExit(f"{name}: source anchor must occur exactly once")
+        if name in {"M-F11-stale-ticket", "M-F9-inline"}:
+            head_file = subprocess.run(["git", "show", f"HEAD:crates/yebisu/src/{filename}"],
+                                       cwd=ROOT, check=True, capture_output=True).stdout
+            if path.read_bytes() != head_file:
+                raise SystemExit(f"{name}: source differs from HEAD before mutation")
+        extra = {}
+        for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
+            extra_path = SRC / extra_filename
+            if extra_path in extra:
+                extra_original, extra_modified = extra[extra_path]
+            else:
+                extra_original = extra_path.read_text()
+                extra_modified = extra_original
+            if extra_modified.count(extra_old) != 1:
+                raise SystemExit(f"{name}: extra source anchor must occur exactly once")
+            extra[extra_path] = (extra_original, extra_modified.replace(extra_old, extra_new))
         code, output = run(name + "-baseline", test)
-        if code or "1 passed; 0 failed" not in output:
+        passed = "Ran 1 test" in output and "\nOK\n" in output if test.startswith("python:") else "1 passed; 0 failed" in output
+        if code or not passed:
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
         try:
             path.write_text(original.replace(old, new))
+            for extra_path, (_, extra_modified) in extra.items():
+                extra_path.write_text(extra_modified)
             code, output = run(name, test)
-            if code == 0 or f"{test} ... FAILED" not in output or "panicked at" not in output:
+            python_test = test.startswith("python:")
+            failed = ("FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
+                      if python_test else f"{test} ... FAILED" in output and "panicked at" in output)
+            if code == 0 or not failed:
                 raise SystemExit(f"{name}: intended assertion failure not observed")
-            panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line), None)
+            panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line or "AssertionError:" in line), None)
             assertion = " | ".join(output.splitlines()[panic:panic + 3]) if panic is not None else ""
             results.append({"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion})
         finally:
             path.write_text(original)
-    (OUT / "verdict.json").write_text(json.dumps(results, indent=2) + "\n")
+            for extra_path, (extra_original, _) in extra.items():
+                extra_path.write_text(extra_original)
+            if name in {"M-F11-stale-ticket", "M-F9-inline"}:
+                restored = path.read_bytes()
+                if restored != head_file:
+                    raise SystemExit(f"{name}: source differs from HEAD after restoration")
+                (OUT / (name + "-sha256.txt")).write_text(hashlib.sha256(restored).hexdigest() + "\n")
+        restored_code, restored_output = run(name + "-restored", test)
+        restored = ("Ran 1 test" in restored_output and "\nOK\n" in restored_output
+                    if test.startswith("python:") else "1 passed; 0 failed" in restored_output)
+        if restored_code or not restored:
+            raise SystemExit(f"{name}: restored source did not pass the named regression")
+        results[-1]["restored_pass"] = True
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
+    (OUT / "verdict.json").write_text(json.dumps({"head": head, "d1": "yes", "d2": "yes", "mutations": results}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

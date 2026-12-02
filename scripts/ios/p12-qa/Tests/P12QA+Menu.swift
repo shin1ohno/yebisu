@@ -11,4 +11,40 @@ extension P12QA {
         events.append(["kind": "menu-scroll", "case": caseName, "swipes": swipes, "hittable": item.isHittable,
                        "time": Date().timeIntervalSince1970])
     }
+
+    /// The app's field and panel must be painted by the same live session.
+    func palettePainted(_ state: QAState) -> Bool {
+        guard let palette = state.raw["palette"] as? [String: Any],
+              let session = palette["session"] as? Int,
+              palette["open"] as? Bool == true,
+              palette["painted_session"] as? Int == session,
+              palette["field_focused"] as? Bool == true else { return false }
+        return ["panel_bounds", "field_bounds", "selected_bounds"].allSatisfy { key in
+            guard let rect = palette[key] as? [Double], rect.count == 4 else { return false }
+            return rect.allSatisfy(\.isFinite) && rect[2] > 0 && rect[3] > 0
+        }
+    }
+
+
+    func recordPaletteAndClose(_ qa: QAAx) throws {
+        let painted = try qa.waitState("native Palette selection painted its current field", timeout: 10) {
+            self.palettePainted($0)
+        }
+        events.append(["kind": "palette-paint", "case": "palette", "time": Date().timeIntervalSince1970,
+                       "palette": painted.raw["palette"] ?? NSNull()])
+        try qa.press("qa.palette.backdrop", at: CGVector(dx: 0.01, dy: 0.5),
+                     what: "backdrop closed the palette before releasing the held request") {
+            ($0.raw["palette"] as? [String: Any])?["open"] as? Bool == false
+        }
+    }
+
+    /// Reuse the fixture's existing state read; no extra query during a held request.
+    func captureInputState(_ state: QAState, step: String) {
+        if step == "boot" || step == "focus" {
+            events.append(["kind": "fixture-input-state", "step": step, "time": Date().timeIntervalSince1970,
+                           "keyboard": state.keyboard, "rows": state.raw["rows"] ?? NSNull(),
+                           "key_bar": state.raw["key_bar"] ?? NSNull(), "input_mode": state.raw["input_mode"] ?? NSNull()])
+        }
+    }
+
 }

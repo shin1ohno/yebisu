@@ -488,7 +488,11 @@ impl Smoke {
     /// toggle is the Input page's Shortcut priority row (plan v2 7.4).
     fn settings_keyboard(&self, _cx: &mut Context<Self>) -> AnyElement {
         let mut view = div().flex().flex_col().gap(px(metric::INLINE_GAP));
-        for row in crate::settings_pages::keyboard::shortcut_rows(&self.terminal, &self.actions) {
+        for row in crate::settings_pages::keyboard::shortcut_rows_in_context(
+            &self.terminal,
+            &self.actions,
+            self.chrome_state().sidebar_forced,
+        ) {
             view = view.child(
                 div()
                     .min_w_0()

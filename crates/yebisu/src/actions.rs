@@ -1,6 +1,8 @@
 //! P7's single catalog view, shared by shortcuts, buttons and the palette.
 //! Keyless native menus and Settings labels also derive from this catalog.
+pub(crate) mod availability;
 pub(crate) mod herdr_keys;
+pub(crate) mod presentation;
 
 use crate::{
     app::Smoke,
@@ -9,13 +11,12 @@ use crate::{
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
-use sheprd_client::Method;
 use sheprd_commands::{Command, CommandInfo};
 use std::collections::BTreeSet;
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
-    pub palette: bool,
+    pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
     pub herdr_prefix: bool,
@@ -55,7 +56,7 @@ impl Default for Actions {
     fn default() -> Self {
         Self {
             board_hidden: false,
-            palette: false,
+            palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
             herdr_prefix: false,
@@ -102,6 +103,8 @@ pub(crate) struct Action {
     pub label: String,
     pub shortcuts: &'static [&'static str],
     pub available: bool,
+    pub reason: Option<String>,
+    pub unavailable_reason: Option<availability::UnavailableReason>,
 }
 pub(crate) fn supported(command: Command) -> bool {
     use Command::*;
@@ -138,35 +141,6 @@ fn rename(command: Command) -> bool {
         Command::RenamePane | Command::RenameTab | Command::RenameWorkspace
     )
 }
-/// A rename command runs without `request` (it has no fixed RPC): Herdr 1
-/// connected with its method advertised and the target in the snapshot.
-/// A pending navigation does not block it (its result has its own slot).
-fn rename_available(terminal: &TerminalView, command: Command) -> bool {
-    let Some(shown) = snapshot(&terminal.live) else {
-        return false;
-    };
-    // Herdr 2 renames the `default` document's drawn space and tab, never a
-    // pane (#144 D3, AC14).
-    if terminal.core_mode {
-        return terminal.live.version_mismatch.get().is_none()
-            && crate::shell::rename::herdr2::command_unavailable(terminal, command).is_none();
-    }
-    let (method, target) = match command {
-        Command::RenamePane => (Method::PaneRename, shown.focused_pane_id.is_some()),
-        Command::RenameTab => (Method::TabRename, shown.focused_tab_id.is_some()),
-        Command::RenameWorkspace => (
-            Method::WorkspaceRename,
-            shown.focused_workspace_id.is_some(),
-        ),
-        _ => return false,
-    };
-    !terminal.core_mode
-        && terminal.live.connected
-        && !terminal.reconnect.suspended
-        && terminal.live.version_mismatch.get().is_none()
-        && target
-        && method.advertised_in(&terminal.live.methods)
-}
 fn local(command: Command) -> bool {
     matches!(command, Command::ToggleSidebar | Command::Palette)
 }
@@ -183,43 +157,23 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
         && terminal.input.composition.text.is_empty()
 }
 pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
-    let context_available = catalog_context_available(terminal);
     let core = current_core_session(terminal);
     sheprd_commands::COMMANDS
         .iter()
         .filter(|i| supported(i.command))
         .map(|info| {
             let label = crate::i18n::command(info);
-            let available = if info.command == Command::Find {
-                context_available && crate::find_view::available(terminal)
-            } else if rename(info.command) {
-                context_available && rename_available(terminal, info.command)
-            } else if terminal.core_mode {
-                context_available
-                    && (local(info.command)
-                        || (terminal.live.connected
-                            && !terminal.reconnect.suspended
-                            && core.as_ref().is_some_and(|session| {
-                                core_action(info.command, session).is_some()
-                            })))
-            } else {
-                context_available
-                    && (local(info.command)
-                        || (terminal.live.connected
-                            && !terminal.reconnect.suspended
-                            && terminal.live.version_mismatch.get().is_none()
-                            && terminal.navigating.is_none()
-                            && snapshot(&terminal.live)
-                                .and_then(|s| sheprd_commands::request(info.command, s))
-                                .is_some_and(|(method, _)| {
-                                    terminal.live.methods.iter().any(|m| m == method.as_str())
-                                })))
-            };
+            let outcome = availability::evaluate(terminal, info.command, core.as_ref());
+            let available = outcome.is_ok();
+            let unavailable_reason = outcome.err();
+            let reason = unavailable_reason.as_ref().map(ToString::to_string);
             Action {
                 info,
                 label,
                 shortcuts: info.default_shortcuts(),
                 available,
+                reason,
+                unavailable_reason,
             }
         })
         .collect()
@@ -233,7 +187,11 @@ pub(crate) fn command_priority_masked(terminal: &TerminalView, state: &Actions) 
 fn mask_catalog(terminal: &TerminalView, masked: bool) -> Vec<Action> {
     let mut rows = catalog(terminal);
     for row in &mut rows {
-        row.available &= !masked;
+        if masked && row.available {
+            row.available = false;
+            row.reason = Some("Command unavailable in this context".into());
+            row.unavailable_reason = Some(availability::UnavailableReason::Context);
+        }
     }
     rows
 }
@@ -297,8 +255,12 @@ pub(crate) fn current_core_session(terminal: &TerminalView) -> Option<SessionInf
         .find(|row| row.name == core.name())
 }
 
-fn core_action(command: Command, session: &SessionInfo) -> Option<CoreCommand> {
+fn core_action(
+    command: Command,
+    session: &SessionInfo,
+) -> Result<CoreCommand, availability::UnavailableReason> {
     use Command::*;
+    use availability::UnavailableReason as R;
     let selected = session.tabs.iter().position(|tab| tab.active);
     let current = selected.and_then(|index| session.tabs.get(index));
     let select = |index: usize| {
@@ -306,28 +268,50 @@ fn core_action(command: Command, session: &SessionInfo) -> Option<CoreCommand> {
             .tabs
             .get(index)
             .map(|tab| CoreCommand::SelectTab(tab.id.clone()))
+            .ok_or(R::MissingTarget)
     };
     match command {
-        Tab => Some(CoreCommand::NewTab),
-        CloseTab => current.map(|tab| CoreCommand::CloseTab(tab.id.clone())),
-        SplitRight | SplitDown if current.is_some_and(|tab| tab.panes.len() == 1) => {
-            Some(CoreCommand::SplitInDirection(command == SplitDown))
+        Tab => Ok(CoreCommand::NewTab),
+        CloseTab => current
+            .map(|tab| CoreCommand::CloseTab(tab.id.clone()))
+            .ok_or(R::MissingTarget),
+        SplitRight | SplitDown => {
+            let tab = current.ok_or(R::MissingTarget)?;
+            if tab.panes.len() != 1 {
+                return Err(R::SplitFull);
+            }
+            Ok(CoreCommand::SplitInDirection(command == SplitDown))
         }
-        TabNumber(number @ 1..=9) => select((number - 1) as usize),
-        NextTab if session.tabs.len() > 1 => select((selected? + 1) % session.tabs.len()),
-        PreviousTab if session.tabs.len() > 1 => {
-            select((selected? + session.tabs.len() - 1) % session.tabs.len())
+        TabNumber(number @ 1..=9) => select((number - 1) as usize).map_err(|_| R::MissingTab {
+            number,
+            count: session.tabs.len(),
+        }),
+        NextTab | PreviousTab => {
+            if session.tabs.len() < 2 {
+                return Err(R::NeedTwoTabs);
+            }
+            let selected = selected.ok_or(R::MissingTarget)?;
+            let index = if command == NextTab {
+                (selected + 1) % session.tabs.len()
+            } else {
+                (selected + session.tabs.len() - 1) % session.tabs.len()
+            };
+            select(index)
         }
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
-            focus_action(command, current?)
+            focus_action(command, current.ok_or(R::MissingTarget)?)
         }
-        _ => None,
+        _ => Err(R::Unsupported),
     }
 }
 
-fn focus_action(command: Command, tab: &TabInfo) -> Option<CoreCommand> {
+fn focus_action(
+    command: Command,
+    tab: &TabInfo,
+) -> Result<CoreCommand, availability::UnavailableReason> {
+    use availability::UnavailableReason as R;
     if tab.panes.len() != 2 {
-        return None;
+        return Err(R::NeedTwoPanes);
     }
     let next = match command {
         Command::NextPane | Command::PreviousPane => 1 - tab.focused_pane,
@@ -335,9 +319,12 @@ fn focus_action(command: Command, tab: &TabInfo) -> Option<CoreCommand> {
         Command::FocusRight if !tab.vertical => 1,
         Command::FocusUp if tab.vertical => 0,
         Command::FocusDown if tab.vertical => 1,
-        _ => return None,
+        _ => return Err(R::WrongOrientation),
     };
-    (next != tab.focused_pane).then(|| CoreCommand::FocusAddress(tab.panes[next].clone()))
+    if next == tab.focused_pane {
+        return Err(R::AlreadyFocused);
+    }
+    Ok(CoreCommand::FocusAddress(tab.panes[next].clone()))
 }
 
 #[cfg(test)]
@@ -459,17 +446,16 @@ impl Smoke {
                 return Ok(());
             }
             Command::Palette => {
-                self.actions.palette ^= true;
-                self.terminal.input.detach();
-                return Ok(());
+                return Err(crate::Error::PaletteUiContext);
             }
             command if rename(command) => return self.run_rename_command(command),
             _ => {}
         }
         if self.terminal.core_mode {
-            let action = current_core_session(&self.terminal)
-                .and_then(|session| core_action(command, &session))
-                .ok_or_else(|| crate::Error::Ssh("Herdr 2 action unavailable".into()))?;
+            let session = current_core_session(&self.terminal)
+                .ok_or_else(|| crate::Error::Ssh("Waiting for Herdr 2 session".into()))?;
+            let action = core_action(command, &session)
+                .map_err(|reason| crate::Error::Ssh(reason.to_string()))?;
             match action {
                 CoreCommand::SelectTab(id) | CoreCommand::CloseTab(id) => {
                     let close = command == Command::CloseTab;
@@ -478,7 +464,6 @@ impl Smoke {
                 }
                 _ => self.try_core_command(action)?,
             }
-            self.actions.palette = false;
             return Ok(());
         }
         let terminal = &mut self.terminal;
@@ -541,7 +526,6 @@ impl Smoke {
         live.pending_request = Some(request);
         live.completed_request = None;
         live.failed_request = None;
-        self.actions.palette = false;
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())
@@ -551,3 +535,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "action_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "actions/availability_tests.rs"]
+mod availability_tests;

@@ -132,7 +132,7 @@ impl Smoke {
         {
             return;
         }
-        self.shell.shortcuts.open = false;
+        self.retire_palette_in_window(cx);
         self.shell.sidebar.long_press = None;
         let field = cx.new(PortField::new);
         let focus = field.read(cx).focus_handle();

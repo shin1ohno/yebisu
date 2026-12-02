@@ -348,7 +348,7 @@ impl Smoke {
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }
-        self.actions.palette = false;
+        self.actions.palette.retire();
         self.actions.consumed.clear();
         self.terminal.input.detach();
         let revision_at_open = self.terminal.input.retirement_revision();

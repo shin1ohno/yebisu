@@ -20,7 +20,10 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                     0 => this.board.selection += 1,
                     1 => this.terminal.open = false,
                     2 => this.terminal.reconnect.suspended = true,
-                    3 => this.actions.palette = true,
+                    3 => {
+                        this.terminal_focus.focus(window, cx);
+                        assert!(this.toggle_palette(window, cx).is_ok());
+                    }
                     4 => this.focus.focus(window, cx),
                     _ => {
                         let frame = this

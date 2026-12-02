@@ -98,7 +98,6 @@ impl EntityInputHandler for Smoke {
         if !self.settings_modal && terminal_owns && !find && focused && !destination {
             self.terminal.input.report_drop(&self.observation);
         }
-        // The Shortcuts popover is modal like the palette (L6 review S1).
         let gate = crate::text_gate::Gate::decide(crate::text_gate::Facts {
             settings_modal: self.settings_modal,
             terminal_owns,
@@ -106,8 +105,8 @@ impl EntityInputHandler for Smoke {
             focused,
             destination,
             navigating: self.terminal.navigating.is_some(),
-            palette: self.actions.palette,
-            shortcuts: self.shell.shortcuts.open,
+            palette: self.actions.palette.is_open(),
+            shortcuts: false,
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });
         self.text_gate.note(gate);

@@ -103,7 +103,7 @@ impl Smoke {
         if let Some(reason) = self.rename_unavailable(&target) {
             return Err(crate::Error::Ssh(reason.into()));
         }
-        self.actions.palette = false;
+        self.actions.palette.retire();
         self.begin_rename(target, anchor);
         Ok(())
     }

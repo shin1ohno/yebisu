@@ -410,16 +410,11 @@ fn an_occluding_sheet_or_popover_keeps_the_scroll(cx: &mut TestAppContext) {
     install(&view, cx, single(|_| {}));
     let row = cell_height(&view, cx);
     type Open = fn(&mut Smoke);
-    let cases: [(&str, Open, Open); 4] = [
+    let cases: [(&str, Open, Open); 3] = [
         (
             "more menu",
             |this| this.shell.frame.overflow_open = true,
             |this| this.shell.frame.overflow_open = false,
-        ),
-        (
-            "shortcuts",
-            |this| this.shell.shortcuts.open = true,
-            |this| this.shell.shortcuts.open = false,
         ),
         (
             "settings",

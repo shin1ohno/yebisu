@@ -83,6 +83,12 @@ def fixture():
                        menuClosed=True))
         choose(case, clock)
         clock += 2
+        if case == "palette":
+            ui.append(dict(kind="palette-paint", case="palette", time=clock-.5, palette=dict(
+                open=True, session=1, painted_session=1, painted_frame=3, field_focused=True,
+                panel_bounds=[10., 10., 500., 500.], field_bounds=[20., 40., 480., 44.],
+                selected_bounds=[20., 100., 480., 44.])))
+            state["palette"] = False
         if case in remotes.values():
             setup("release")
             records.append(dict(kind="p12-release", released=True, time=clock-1.5))
@@ -817,6 +823,65 @@ class P12RetryTests(unittest.TestCase):
     def test_steps_match_the_fixture_run_order(self):
         records, messages, ui, shots = fixture()
         self.assertEqual([r["step"] for r in ui if r.get("kind") == "fixture-control"], p12.STEPS)
+
+
+
+class PalettePaintTests(unittest.TestCase):
+    def test_paint_receipt_positive_and_negative_controls(self):
+        records, messages, ui, shots = fixture()
+        p12.validate(records, messages, ui, shots)
+        original = next(entry for entry in ui if entry.get("kind") == "palette-paint")
+        for field, value, expected in [
+            ("painted_session", None, "stale session"),
+            ("painted_session", 99, "stale session"),
+            ("panel_bounds", [0, 0, 0, 0], "panel_bounds"),
+            ("field_bounds", None, "field_bounds"),
+            ("selected_bounds", [0, 0, 0, 0], "selected_bounds"),
+        ]:
+            mutated = copy.deepcopy(ui)
+            receipt = next(entry for entry in mutated if entry.get("kind") == "palette-paint")
+            receipt["palette"][field] = value
+            with self.assertRaisesRegex(ValueError, expected):
+                p12.validate(records, messages, mutated, shots)
+        with self.assertRaisesRegex(ValueError, "missing or duplicated"):
+            p12.validate(records, messages, [entry for entry in ui if entry is not original], shots)
+        with self.assertRaisesRegex(ValueError, "missing or duplicated"):
+            p12.validate(records, messages, ui + [copy.deepcopy(original)], shots)
+
+class BootResetGeometryTests(unittest.TestCase):
+    def setUp(self):
+        self.controls = [dict(step="host", started=1, ended=2), dict(step="boot", started=3, ended=4),
+                         dict(step="reset", started=5, ended=6), dict(step="focus", started=7, ended=8)]
+        def state(step, time):
+            return dict(kind="fixture-input-state", step=step, time=time, rows=54, keyboard=10,
+                        input_mode=dict(text_first_responder=True),
+                        key_bar=dict(sample="Floating KeyboardSample { guide: (66.5, 1008.5, 899.0, 284.5) }"))
+        self.ui = [state("boot", 3.5), state("focus", 7.1)]
+        self.ingress = [dict(time=5.5, message=dict(geometry=True))]
+
+    def test_only_bounded_geometry_with_restored_state_passes(self):
+        p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+        self.ingress[0]["message"] = dict(input=["x"])
+        with self.assertRaisesRegex(ValueError, "boot reset emitted non-geometry"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+
+    def test_geometry_elsewhere_still_fails(self):
+        self.ingress.append(dict(time=1.5, message=dict(geometry=True)))
+        with self.assertRaisesRegex(ValueError, "setup emitted wire"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+
+    def test_lost_frame_or_responder_fails(self):
+        for field, value in (("rows", 40), ("keyboard", 11), ("input_mode", dict(text_first_responder=False)),
+                             ("key_bar", dict(sample="guide: (0, 0, 1, 1)"))):
+            changed = copy.deepcopy(self.ui)
+            changed[1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                p12.validate_control_ingress(self.controls, self.ingress, changed)
+
+    def test_more_than_32_geometry_frames_fail(self):
+        self.ingress *= 33
+        with self.assertRaisesRegex(ValueError, "boot reset geometry exceeds limit"):
+            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
 
 
 if __name__ == "__main__":

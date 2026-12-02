@@ -5,7 +5,6 @@
 // nothing reads text off the screen or the app's files while it runs. QAAx.swift is the SmokeQA
 // helper; p12-check.py copies it next to this file. The native menu is driven through Springboard.
 import XCTest
-
 final class P12QA: XCTestCase {
     var events: [[String: Any]] = []
     private let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
@@ -107,7 +106,6 @@ final class P12QA: XCTestCase {
     /// hold starts (S6-1), and the app window's origin they are measured from.
     private var heldFrames: [String: CGRect] = [:]
     private var appOrigin = CGPoint.zero
-
     /// A failed assertion ends the test method without running its `defer`, so the
     /// events are attached here: a failed run keeps them as evidence too.
     override func tearDown() {
@@ -216,6 +214,7 @@ final class P12QA: XCTestCase {
             let hold = (reads: qa.session.reads, seconds: qa.session.readSeconds, started: Date().timeIntervalSince1970)
             try fixture(local, held: true)
             try choose(name, caseName: local, negative: false)
+            if local == "palette" { try recordPaletteAndClose(qa) }
             try fixture("release", held: true)
             // S5 follow-up S6-1: how many qa.state reads the hold carried and how long they took, so
             // the oracle can put them beside the hold (a read waits for the app to idle).
@@ -858,6 +857,7 @@ final class P12QA: XCTestCase {
         let id = try fixtureId(step)
         let setupStart = Date().timeIntervalSince1970
         let before = try qa.waitState("qa.state before the \(step) fixture", timeout: Self.receiptTimeout) { _ in true }
+        captureInputState(before, step: step)
         let ended = setupEnds(before, step)
         let injected = faults.remove("drop-tap:" + step) != nil
         if injected { qa.session.dropFirstPress.insert(id) }

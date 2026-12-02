@@ -94,15 +94,18 @@ fn status_detail_is_scoped_to_the_drawn_connection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn shortcuts_draws_arrow_and_hardware_key_hint(cx: &mut TestAppContext) {
+fn shortcuts_draws_palette_and_keyboard_closes_it(cx: &mut TestAppContext) {
     let (view, cx) = terminal(cx);
+    cx.update(|window, _| window.activate_window());
     tap(cx, "shell-status-shortcuts");
-    assert_eq!(bounds(cx, "shell-shortcuts-arrow").size.height, px(10.));
-    assert!(cx.debug_bounds("shell-shortcuts-hold-hint").is_none());
-
-    view.update(cx, |this, _| this.shell.fit.hardware_keyboard = true);
-    redraw(&view, cx);
-    assert!(cx.debug_bounds("shell-shortcuts-hold-hint").is_some());
+    let panel = bounds(cx, "action-palette");
+    let field = bounds(cx, "palette-field");
+    assert!(panel.size.width > px(0.) && panel.size.height > px(0.));
+    assert!(field.size.width > px(0.) && field.size.height > px(0.));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("action-palette").is_none());
+    assert!(!view.read_with(cx, |this, _| this.actions.palette.is_open()));
 }
 
 #[gpui::test]

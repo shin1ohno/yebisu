@@ -1003,3 +1003,7 @@ approximation of hardware-only (`keyboard-bar-check.py`); it proves no device be
 | OD2 | Repeat OD1 with B using Herdr 2 | The same rows remain visible and the marker reaches A's selected terminal once | Pending owner device QA: record device, OS, build and both host versions |
 
 Simulator results do not establish real IME or hardware-keyboard behavior.
+
+## SH1-399 Spotlight command palette — owner device acceptance (pending)
+
+See the [SH1-399 / P12 owner device checklist](command-palette.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending). Both hosts and physical-device evidence remain required.

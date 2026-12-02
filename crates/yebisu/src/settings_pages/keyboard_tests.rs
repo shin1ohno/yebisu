@@ -30,6 +30,9 @@ fn hint_settings_lists_full_host_labels_and_local_keys_in_both_styles() {
                 .iter()
                 .find(|info| info.command == Command::Tab)
                 .map_or(&[][..], |info| info.default_shortcuts())
+                .iter()
+                .map(|shortcut| actions::presentation::glyphs(shortcut))
+                .collect::<Vec<_>>()
                 .join(", ");
             assert!(!defaults.is_empty());
             assert!(
@@ -40,16 +43,16 @@ fn hint_settings_lists_full_host_labels_and_local_keys_in_both_styles() {
         assert_eq!(display("Settings"), "Settings · ⌘,");
         assert_eq!(display("Copy"), "Copy · ⌘C");
         assert_eq!(display("Paste"), "Paste · ⌘V");
-        assert!(display("Keyboard shortcuts").contains(if herdr { "ctrl+a ?" } else { "⌘/" }));
+        assert!(display("Command Palette (alternate shortcut)").contains("⌘/"));
         if herdr {
-            assert!(display("Command Palette").starts_with("Command Palette · —"));
+            assert!(display("Command Palette").starts_with("Command Palette · ⌘⇧P"));
         }
     }
     terminal.live.connected = false;
     assert!(
         shortcut_rows(&terminal, &actions)
             .iter()
-            .any(|row| row.label == "New Tab" && row.display(true) == "New Tab · — (unavailable)")
+            .any(|row| row.label == "New Tab" && !row.available && row.reason.is_some())
     );
 }
 
@@ -66,10 +69,12 @@ fn terminal_priority_over_command_control_marks_every_command_unavailable() {
         terminal.input.options.command_control = control;
         let masked = priority && control;
         let rows = shortcut_rows(&terminal, &actions);
-        let help = rows
+        let Some(help) = rows
             .iter()
-            .find(|row| row.label == "Keyboard shortcuts")
-            .unwrap_or_else(|| panic!("missing Keyboard shortcuts"));
+            .find(|row| row.label == "Command Palette (alternate shortcut)")
+        else {
+            panic!("missing alternate shortcut");
+        };
         assert_eq!(
             help.available, !masked,
             "priority={priority} control={control}"
@@ -108,17 +113,21 @@ fn herdr_prefix_chords_stay_available_under_priority_with_command_control() {
         terminal.input.options.command_control = control;
         let unmasked = actions::catalog_for_keys(&terminal, &actions, true);
         let rows = shortcut_rows(&terminal, &actions);
-        assert!(
-            rows.iter()
-                .any(|row| row.label == "Keyboard shortcuts" && row.available),
-            "help chord priority={priority} control={control}"
-        );
+        assert!(rows.iter().any(|row| {
+            row.label == "Command Palette (alternate shortcut)"
+                && row.available == !(priority && control)
+        }));
         for row in &unmasked {
             let page = rows
                 .iter()
                 .find(|page| page.label == row.label)
                 .unwrap_or_else(|| panic!("missing {}", row.label));
-            assert_eq!(page.available, catalog_availability(&terminal, row));
+            let app_key_masked = row.info.command == Command::Palette && priority && control;
+            assert_eq!(
+                page.shortcut_eligible,
+                catalog_availability(&terminal, row) && !app_key_masked
+            );
+            assert_eq!(page.available, row.available && !(priority && control));
         }
         // The mask is the only thing under test, so something stays available.
         assert!(

@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("the command palette requires a window and UI context")]
+    PaletteUiContext,
     #[error("invalid history QA configuration: {0}")]
     HistoryConfig(&'static str),
     #[error("incomplete history observation: {0}")]

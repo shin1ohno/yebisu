@@ -78,7 +78,7 @@ impl Smoke {
             })
             .detach();
         }
-        self.actions.palette = false;
+        self.actions.palette.retire();
         self.actions.consumed.clear();
         self.terminal.input.detach();
         // The sheet takes text input away from the terminal; a late UIKit

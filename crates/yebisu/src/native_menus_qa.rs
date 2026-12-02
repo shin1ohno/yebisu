@@ -216,13 +216,13 @@ impl Smoke {
         }
     }
     fn p12_prepare(&mut self, case: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let before = [self.actions.board_hidden, self.actions.palette];
+        let before = [self.actions.board_hidden, self.actions.palette.is_open()];
         self.observation
             .record(serde_json::json!({"kind":"p12-setup-begin", "step":case,
             "state":self.p12_state(window)}));
         if case == "reset" {
             self.observation.record(serde_json::json!({"kind":"p12-reset", "case":self.p12_qa.case,
-                "sidebar":self.actions.board_hidden,"palette":self.actions.palette,"mutated":self.p12_qa.mutated}));
+                "sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open(),"mutated":self.p12_qa.mutated}));
             self.p12_restore(window, cx);
         } else if case == "current" {
             self.p12_qa.freeze = false;
@@ -285,13 +285,13 @@ impl Smoke {
                 self.p12_qa.deadline = Some(Instant::now() + Duration::from_secs(6));
             }
             self.observation.record(serde_json::json!({"kind":"p12-prepare","case":case,
-                "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,"palette":self.actions.palette,
+                "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open(),
                 "negative":negative,"connected":self.terminal.live.connected,"state":self.p12_state(window),
                 "catalog":crate::actions::catalog(&self.terminal).iter().map(|a|serde_json::json!({"name":a.info.name,"label":a.label,"enabled":a.available})).collect::<Vec<_>>()}));
         }
         self.observation
             .record(serde_json::json!({"kind":"p12-setup-end", "step":case,
-            "before":before,"after":[self.actions.board_hidden,self.actions.palette],
+            "before":before,"after":[self.actions.board_hidden,self.actions.palette.is_open()],
             "state":self.p12_state(window)}));
         *self.p12_qa.setup_ends.entry(case).or_default() += 1;
         cx.notify();
@@ -325,7 +325,7 @@ impl Smoke {
         let menu = crate::native_menus::catalog_rows(&self.terminal, &self.actions, focused);
         self.observation.record(serde_json::json!({"kind":"p12-prepare","case":case,
             "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,
-            "palette":self.actions.palette,"negative":false,"modal":true,
+            "palette":self.actions.palette.is_open(),"negative":false,"modal":true,
             "find_gate":{"open":self.terminal.open,"core_mode":self.terminal.core_mode,
                 "core":self.terminal.core.is_some(),"suspended":self.terminal.reconnect.suspended,
                 "navigating":self.terminal.navigating.is_some(),
@@ -378,7 +378,7 @@ impl Smoke {
             "current_split_enabled":crate::native_menus::catalog_rows(&self.terminal, &self.actions,
                 self.terminal_focus.is_focused(window) && window.is_window_active()).iter()
                 .any(|row| row.info.command == sheprd_commands::Command::SplitRight && row.available),
-            "state":self.p12_state(window),"focused":self.terminal_focus.is_focused(window),"sidebar":self.actions.board_hidden,"palette":self.actions.palette}));
+            "state":self.p12_state(window),"focused":self.terminal_focus.is_focused(window),"sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open()}));
         cx.notify();
     }
     pub(crate) fn p12_state(&self, window: &Window) -> serde_json::Value {
@@ -397,7 +397,7 @@ impl Smoke {
             "original_pane":snapshot.and_then(|s|s.focused_pane_id.as_deref())
                 == Some(self.p12_qa.pane_baseline.as_deref().unwrap_or("w1:p1")),
             "split_capability":self.terminal.live.methods.iter().any(|m|m == "pane.split"),
-            "sidebar":self.actions.board_hidden,"palette":self.actions.palette,
+            "sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open(),
             "settings_modal":self.settings_modal,"find":self.find.is_some(),
         })
     }
@@ -410,7 +410,7 @@ impl Smoke {
         let receipt = serde_json::json!({"kind":"p12-menu-entry","case":self.p12_qa.case,
             "name":name,"origin":origin,
             "state":self.p12_state(window),
-            "mutated":self.p12_qa.mutated,"before":[self.actions.board_hidden,self.actions.palette]});
+            "mutated":self.p12_qa.mutated,"before":[self.actions.board_hidden,self.actions.palette.is_open()]});
         if std::env::var_os("YEBISU_P12_QA").is_some() {
             self.observation.record(receipt.clone());
         }
@@ -432,7 +432,8 @@ impl Smoke {
         receipt["accepted"] = accepted.into();
         receipt["guard"] = guard.into();
         receipt["pending"] = self.terminal.navigating.is_some().into();
-        receipt["after"] = serde_json::json!([self.actions.board_hidden, self.actions.palette]);
+        receipt["after"] =
+            serde_json::json!([self.actions.board_hidden, self.actions.palette.is_open()]);
         self.observation.record(receipt);
     }
 }

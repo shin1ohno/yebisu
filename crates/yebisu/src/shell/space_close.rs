@@ -388,7 +388,7 @@ impl Smoke {
         }
         self.handoff.cancel();
         self.handoff.selection = None;
-        self.actions.palette = false;
+        self.actions.palette.retire();
         let terminal = &mut self.terminal;
         let mut live = terminal
             .link

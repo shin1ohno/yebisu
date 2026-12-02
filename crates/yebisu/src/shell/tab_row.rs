@@ -725,7 +725,7 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh(HOST_UNAVAILABLE.into()));
         }
-        self.actions.palette = false;
+        self.actions.palette.retire();
         let terminal = &mut self.terminal;
         let mut live = terminal
             .link

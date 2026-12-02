@@ -61,6 +61,7 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
             "sheet",
             "menu",
             "taps",
+            "palette",
             "settings_page",
             "compact",
             "drag_select",

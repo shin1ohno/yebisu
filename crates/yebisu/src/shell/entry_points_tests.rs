@@ -65,6 +65,12 @@ fn chrome_entry_points_cover_required_set() {
         assert!(at(EntryAction::NewTab, Place::TabRow), "{name}");
         assert!(at(EntryAction::Split, Place::TabRow), "{name}");
         assert!(at(EntryAction::Shortcuts, Place::StatusBar), "{name}");
+        assert!(at(EntryAction::NewTab, Place::CommandPalette), "{name}");
+        assert!(at(EntryAction::Split, Place::CommandPalette), "{name}");
+        assert!(
+            !at(EntryAction::Shortcuts, Place::CommandPalette),
+            "{name}: recursive palette entry"
+        );
         assert_eq!(
             at(EntryAction::Reconnect, Place::StatusBar),
             !state.connected,
@@ -89,11 +95,10 @@ fn chrome_entry_points_cover_required_set() {
     ] {
         assert!(all.contains(&action), "{action:?}");
     }
-    // Issue 140: Forward port… is in the menu bar, a host row's long press
-    // and the Shortcuts list in every state.
+    // These commands remain reachable after the Shortcuts popover is retired.
     for (name, state) in states() {
         let points = chrome_entry_points(&state, legacy);
-        for place in [Place::MenuBar, Place::LongPress, Place::ShortcutsPopover] {
+        for place in [Place::MenuBar, Place::LongPress] {
             assert!(
                 points
                     .iter()
@@ -101,6 +106,22 @@ fn chrome_entry_points_cover_required_set() {
                 "{name}: Forward port… missing from {place:?}"
             );
         }
+        assert!(
+            points
+                .iter()
+                .any(|p| p.action == EntryAction::Settings && p.place == Place::SidebarFooter),
+            "{name}: Settings footer missing"
+        );
+        assert!(
+            points
+                .iter()
+                .any(|p| p.action == EntryAction::Paste && p.place == Place::OverflowMenu),
+            "{name}: Paste overflow missing"
+        );
+        assert!(
+            points.iter().any(|p| p.action == EntryAction::Copy),
+            "{name}: Copy route missing"
+        );
     }
     assert!(!required_entry_actions(&states()[0].1).contains(&EntryAction::Reconnect));
     assert!(required_entry_actions(&states()[0].1).contains(&EntryAction::Find));

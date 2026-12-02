@@ -35,6 +35,17 @@ pub(crate) struct Received {
 }
 
 impl Received {
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    fn wire_data(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.inputs += 1;
+        for text in bracketed(bytes) {
+            self.paste(&text);
+        }
+    }
+
     pub(crate) fn paste(&mut self, text: &str) {
         let text: String = text.chars().take(LONGEST).collect();
         self.pastes.push_back(text);
@@ -109,15 +120,10 @@ pub(crate) fn wire(bytes: &[u8]) {
     if !super::enabled() {
         return;
     }
-    let pastes = bracketed(bytes);
-    if pastes.is_empty() {
+    if bytes.is_empty() {
         return;
     }
-    update(|received| {
-        for text in &pastes {
-            received.paste(text);
-        }
-    });
+    update(|received| received.wire_data(bytes));
 }
 
 /// The texts of the bracketed pastes (`ESC [200~ ... ESC [201~`) in `bytes`,

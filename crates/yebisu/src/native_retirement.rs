@@ -41,13 +41,21 @@ impl Smoke {
                 .native
                 .as_ref()
                 .is_some_and(|binding| binding.context.window_handle() == window.window_handle())
-            && self.terminal_focus.is_focused(window)
+            && if ticket.local_palette() {
+                self.actions
+                    .palette
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.focus.is_focused(window))
+            } else {
+                self.terminal_focus.is_focused(window)
+            }
     }
 
     pub(crate) fn request_text_retirement(&mut self) {
         // The search panel's field holds first responder until
         // `InputRestored`; the next transition after it submits.
-        if self.native_field_open() {
+        if self.native_field_open() && self.local_palette_retirement().is_none() {
             return;
         }
         if let Some(receipt) = self.retirement.receipt.clone()
@@ -88,7 +96,7 @@ impl Smoke {
     }
 
     fn submit_text_retirement(&mut self) {
-        if self.native_field_open() {
+        if self.native_field_open() && self.local_palette_retirement().is_none() {
             return;
         }
         if let Some(receipt) = self.retirement.receipt.as_ref()
@@ -108,6 +116,17 @@ impl Smoke {
             self.retirement.reason = Some("Text input paused · native window unavailable");
             return;
         };
+        if self.local_palette_retirement().is_some()
+            && !self
+                .actions
+                .palette
+                .session
+                .as_ref()
+                .is_some_and(|session| session.retired_origin.as_ref() == Some(&origin))
+        {
+            self.retirement.reason = Some("Text input paused · native owner changed");
+            return;
+        }
         let Some(ticket) = self.begin_text_retirement(origin.client()) else {
             return;
         };
@@ -165,6 +184,12 @@ impl Smoke {
                             && this.retirement.key.as_ref() == Some(&key)
                             && this.native_owner_matches(&callback_ticket, window)
                             && this.acknowledge_text_retirement(&callback_ticket);
+                        if accepted
+                            && callback_ticket.local_palette()
+                            && let Some(session) = this.actions.palette.session.as_ref()
+                        {
+                            window.notify_text_input_changed(&session.focus);
+                        }
                         if !accepted {
                             this.refuse_text_retirement(
                                 &callback_ticket,

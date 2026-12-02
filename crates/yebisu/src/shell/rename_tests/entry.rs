@@ -129,12 +129,17 @@ fn palette_lists_three_renames(cx: &mut gpui::TestAppContext) {
 fn palette_rename_opens_the_field(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
     let fake = install_fake(&view, cx);
-    view.update(cx, |this, cx| {
-        this.actions.palette = true;
-        let ran = this.run_action(Command::RenameTab);
-        assert!(ran.is_ok(), "{ran:?}");
-        assert!(!this.actions.palette, "the palette closes");
-        cx.notify();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            assert!(this.toggle_palette(window, cx).is_ok());
+            let ran = this.run_action(Command::RenameTab);
+            assert!(ran.is_ok(), "{ran:?}");
+            assert!(!this.actions.palette.is_open(), "the palette closes");
+            cx.notify();
+        })
     });
     draw(&view, cx);
     assert_eq!(fake.presents(), 1, "Rename Tab did not present the field");

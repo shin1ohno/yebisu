@@ -422,7 +422,7 @@ impl Smoke {
     /// A native field (the search panel's or the rename field) holds first
     /// responder: keys, retirement and the key band leave the terminal alone.
     pub(crate) fn native_field_open(&self) -> bool {
-        self.search_open() || self.rename_open()
+        self.search_open() || self.rename_open() || self.actions.palette.is_open()
     }
 
     /// Why `target` cannot be renamed now (issue §C, in this order), or
@@ -502,7 +502,7 @@ impl Smoke {
         }
         // What the search panel gives up when it opens: composition is
         // dropped, a Paste being prepared is cancelled, no palette.
-        self.actions.palette = false;
+        self.actions.palette.retire();
         self.actions.consumed.clear();
         self.terminal.input.detach();
         let revision_at_open = self.terminal.input.retirement_revision();

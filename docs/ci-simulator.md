@@ -752,6 +752,56 @@ behaviour; the owner's iPad checks D1-D7 (PR) do.
 
 `just guarded python3 scripts/ios/p15-entry-check.py --own-root <owned-root> --expected-head <full-sha> --simulator <leased-udid>` builds with `test-support`, compares SHA-256 of the exact-head built and installed executable and Info.plist, then runs the entry-specific XCTest against two synthetic `.invalid` saved targets and in-process peers. The fixture writes only under `p15-entry-qa`; it has no retained SSH authority. Collection of the actual sidecar and FIFO follows app termination even after XCTest failure. Run builds, tests and Simulator operations through the assigned Mac slot. This hash identity does not apply structural Mach-O admission to dynamic apps. This native result is not device IME, physical key, real-host or in-flight invalidation proof; see `p15-host-file-entry.md`.
 
+## SH1-399 command palette checks
+
+The option A palette is checked locally on the authorized Mac Simulator host;
+PR Simulator jobs remain subject to the existing policy above. The planned
+`scripts/ios/palette-check.py` driver must use a fresh checkout-owned output
+and temporary directory, the existing Simulator lease, and bounded runs for
+both Herdr 1 and Herdr 2. It must pair real marked controls and `qa.state`
+paint/session/field evidence with the respective peer's received input and
+commands, including a fresh post-close sentinel and no palette-input leak.
+The separate P12, P9 and P11 local drivers remain required regressions for
+native menus, Herdr 2 input and Settings. Do not infer their result from a green
+host test or a PR check whose Simulator job was skipped.
+
+The palette's QA layer is available only to a Simulator with `YEBISU_QA_AX`;
+control IDs are shared by the app and Swift tests. The intended receipt records
+painted bounds, current session and focused field separately from the model's
+open state. A captured screenshot is appearance evidence, not a receiver or
+input-focus oracle. The owner still performs the physical device checklist in
+[device-check.md](device-check.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending).
+
+### Palette idle stall (class C-anim)
+
+Some palette runs fail after XCTest waits 60 s before every action ("App animations complete
+notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=<mode>` passed to
+`palette-check.py` (Simulator QA only, `animation_qa.rs`) shows where that wait comes from.
+
+- **Modes.**
+  - `flag1` writes an `idle-probe` record each second for 190 s after every palette close. A
+    record holds the frames painted, the root renders, and XCTest's own
+    `+[XCTAnimationsIdleNotifier isAnimationInProgress]`.
+  - `flag` also records each change of that flag, and walks the animated layers while it stays on.
+  - `1` adds a layer walk ten times a second.
+- **The heavier modes hide the stall.** It appeared in 1 of 20 cases with `1` or `flag`, and in
+  about 3 of 8 cases without the probe.
+- **What a stall shows (PR 307, attempt 7, run 6).**
+  - XCTest's flag turns on at a first-responder handoff between the palette field and the
+    terminal input, here a ⌘⇧P open, and never clears.
+  - XCTest's in-app notifier counts UIView animations by swizzling UIViewAnimationState's start
+    and stop. One animation from that handoff never reports its stop, so the count stays above
+    zero.
+  - Meanwhile the app paints about one frame a second, as in passing runs. No layer the app owns
+    is animated, and its events match a passing run's.
+  - The animations in flight at those handoffs belong to UIKit's keyboard
+    (`UIKeyboardItemContainerView`, `_UIRemoteKeyboardPlaceholderView`, `UIInputSetHostView`,
+    `UIKBBackdropView`) and the SDK's keyboard accessory row. Which one never stops is
+    `[unproven]`.
+- **The same class without a palette.** P9's C-anim (above) has this signature, a
+  `CASDFElementLayer` animation that did not end.
+- **Do not hide it.** Lengthening the peer's or XCTest's timeouts would only hide it.
+
 ## Physical scrollback collector
 
 The `ipad-history` collector is a separate opt-in physical-device workflow. Simulator QA

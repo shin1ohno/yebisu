@@ -11,7 +11,7 @@ impl Smoke {
             && !self.find_handoff.paused
             && self.terminal.open
             && self.terminal.navigating.is_none()
-            && !self.actions.palette
+            && !self.actions.palette.is_open()
             && !self.terminal.reconnect.suspended
             && !self.native_field_open()
         {

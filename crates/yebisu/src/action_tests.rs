@@ -450,23 +450,54 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
                 this.terminal.size = None;
                 this.refresh_terminal_input();
                 assert!(this.terminal.input.ready);
-                this.actions.palette = true;
+                assert!(this.toggle_palette(window, cx).is_ok());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let Some(field) = this
+                    .actions
+                    .palette
+                    .session
+                    .as_ref()
+                    .map(|session| session.field.clone())
+                else {
+                    panic!("palette field missing")
+                };
+                let event = KeyDownEvent {
+                    keystroke: Keystroke {
+                        key: "escape".into(),
+                        key_char: None,
+                        modifiers: Modifiers::default(),
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                field.update(cx, |field, cx| field.key(&event, window, cx));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 let key = Keystroke {
                     key: "escape".into(),
                     key_char: None,
                     modifiers: Modifiers::default(),
                 };
-                for is_held in [false, true, true, true] {
+                assert!(!this.actions.palette.is_open());
+                assert!(this.actions.consumed.contains("escape"));
+                for _ in 0..3 {
                     this.terminal_key_down(
                         &KeyDownEvent {
                             keystroke: key.clone(),
-                            is_held,
+                            is_held: true,
                             prefer_character_input: false,
                         },
                         window,
                         cx,
                     );
-                    assert!(!this.actions.palette);
+                    assert!(!this.actions.palette.is_open());
                     assert!(this.actions.consumed.contains("escape"));
                 }
                 if lose_release {
@@ -483,8 +514,8 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
                     this.select_host("sandbox");
                     assert!(this.terminal.open);
                     this.terminal_focus.focus(window, cx);
+                    this.terminal.size = None;
                     this.refresh_terminal_input();
-                    assert!(this.terminal.input.ready);
                 } else {
                     this.terminal_key_up(
                         &KeyUpEvent {
@@ -498,6 +529,28 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
                 assert!(this.terminal.input.next().is_none());
             })
         });
+        let ready_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.refresh_terminal_input();
+                this.terminal.input.ready
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < ready_deadline,
+                "terminal did not reconnect after palette close"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.update(cx, |this, _| {
+            if this.terminal.input.requires_gesture() {
+                this.controlled_text_retirement();
+            }
+        });
+        cx.run_until_parked();
         // The view may report size or focus; no semantic input may reach the wire.
         while let Ok(message) = receipts.recv_timeout(Duration::from_millis(120)) {
             assert_layout_notification(&message);

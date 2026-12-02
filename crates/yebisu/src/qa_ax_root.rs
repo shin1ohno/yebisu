@@ -86,6 +86,7 @@ impl Smoke {
             ("sheet", sheet),
             ("menu", menu),
             ("taps", json!(self.taps)),
+            ("palette", self.palette_qa(window)),
             // The open settings page (`Page::id`), null with the sheet closed.
             (
                 "settings_page",

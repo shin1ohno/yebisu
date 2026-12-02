@@ -12,6 +12,44 @@
     allow(dead_code, reason = "only the Simulator's UIKit layer names it")
 )]
 pub(crate) const STATE: &str = "qa.state";
+/// Command palette controls and catalog-backed command rows.
+pub(crate) const PALETTE_STATUS: &str = "qa.palette.status";
+pub(crate) const PALETTE_PANEL: &str = "qa.palette.panel";
+pub(crate) const PALETTE_FIELD: &str = "qa.palette.field";
+pub(crate) const PALETTE_CLOSE: &str = "qa.palette.close";
+pub(crate) const PALETTE_BACKDROP: &str = "qa.palette.backdrop";
+pub(crate) const PALETTE_SETTINGS: &str = "qa.palette.settings";
+pub(crate) const PALETTE_MISSING_TABS: &str = "qa.palette.missing-tabs";
+pub(crate) const PALETTE_ROW_TAB: &str = "qa.palette.row.tab";
+pub(crate) const PALETTE_ROW_CLOSE_TAB: &str = "qa.palette.row.close-tab";
+pub(crate) const PALETTE_ROW_NEXT_TAB: &str = "qa.palette.row.next-tab";
+pub(crate) const PALETTE_ROW_PREVIOUS_TAB: &str = "qa.palette.row.previous-tab";
+pub(crate) const PALETTE_ROW_RENAME_TAB: &str = "qa.palette.row.rename-tab";
+pub(crate) const PALETTE_ROW_TAB_1: &str = "qa.palette.row.tab-1";
+pub(crate) const PALETTE_ROW_TAB_2: &str = "qa.palette.row.tab-2";
+pub(crate) const PALETTE_ROW_TAB_3: &str = "qa.palette.row.tab-3";
+pub(crate) const PALETTE_ROW_TAB_4: &str = "qa.palette.row.tab-4";
+pub(crate) const PALETTE_ROW_TAB_5: &str = "qa.palette.row.tab-5";
+pub(crate) const PALETTE_ROW_TAB_6: &str = "qa.palette.row.tab-6";
+pub(crate) const PALETTE_ROW_TAB_7: &str = "qa.palette.row.tab-7";
+pub(crate) const PALETTE_ROW_TAB_8: &str = "qa.palette.row.tab-8";
+pub(crate) const PALETTE_ROW_TAB_9: &str = "qa.palette.row.tab-9";
+pub(crate) const PALETTE_ROW_SPLIT_RIGHT: &str = "qa.palette.row.split-right";
+pub(crate) const PALETTE_ROW_SPLIT_DOWN: &str = "qa.palette.row.split-down";
+pub(crate) const PALETTE_ROW_CLOSE_PANE: &str = "qa.palette.row.close-pane";
+pub(crate) const PALETTE_ROW_NEXT_PANE: &str = "qa.palette.row.next-pane";
+pub(crate) const PALETTE_ROW_PREVIOUS_PANE: &str = "qa.palette.row.previous-pane";
+pub(crate) const PALETTE_ROW_FOCUS_LEFT: &str = "qa.palette.row.focus-left";
+pub(crate) const PALETTE_ROW_FOCUS_RIGHT: &str = "qa.palette.row.focus-right";
+pub(crate) const PALETTE_ROW_FOCUS_UP: &str = "qa.palette.row.focus-up";
+pub(crate) const PALETTE_ROW_FOCUS_DOWN: &str = "qa.palette.row.focus-down";
+pub(crate) const PALETTE_ROW_ZOOM: &str = "qa.palette.row.zoom";
+pub(crate) const PALETTE_ROW_RENAME_PANE: &str = "qa.palette.row.rename-pane";
+pub(crate) const PALETTE_ROW_WORKSPACE: &str = "qa.palette.row.workspace";
+pub(crate) const PALETTE_ROW_RENAME_WORKSPACE: &str = "qa.palette.row.rename-workspace";
+pub(crate) const PALETTE_ROW_FIND: &str = "qa.palette.row.find";
+pub(crate) const PALETTE_ROW_TOGGLE_SIDEBAR: &str = "qa.palette.row.toggle-sidebar";
+
 /// The P0 smoke screen's "Tap / type" control (the S1 self-test presses it).
 pub(crate) const P0_TAP: &str = "qa.p0.tap";
 /// The key block's "QA injected key provider" line (shell/hosts_sheet/view.rs,

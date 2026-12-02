@@ -248,7 +248,7 @@ impl Smoke {
                     self.menu_qa.token = None;
                 }
                 self.smoke_mode = false;
-                self.actions.palette = false;
+                self.actions.palette.retire();
                 self.handoff.selection = None;
                 self.handoff.select_mode = false;
                 self.handoff.drag_select = false;

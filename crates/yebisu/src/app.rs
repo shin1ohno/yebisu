@@ -154,6 +154,11 @@ impl Smoke {
                 if weak
                     .update(cx, |this, cx| {
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
+                        crate::animation_qa::sample_transitions(
+                            &this.observation,
+                            this.actions.palette.is_open(),
+                        );
+                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         if this.p12_qa.deadline.is_some() {
                             cx.notify();
                         }
@@ -254,6 +259,9 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Simulator QA (palette idle probe): renders per second after a palette close.
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        crate::animation_qa::count_render();
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.install_settings_shortcut(window, cx);
@@ -264,6 +272,7 @@ impl Render for Smoke {
         // A draw has begun: a retired search field is no longer GPUI's input
         // handler, so it stops forwarding (find/field.rs).
         self.find_handoff.frames = self.find_handoff.frames.wrapping_add(1);
+        self.actions.palette.frames = self.actions.palette.frames.wrapping_add(1);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_tick(window, cx);
         self.front_layers.clear();
@@ -278,6 +287,7 @@ impl Render for Smoke {
         }
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
+        self.reconcile_palette(window, cx);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -285,7 +295,7 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
-            .children(self.render_shortcuts_popover(window, cx))
+            .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
@@ -565,7 +575,8 @@ pub(crate) fn run() {
                     return;
                 }
                 #[cfg(all(target_abi = "sim", feature = "test-support"))]
-                if crate::offline_doc_qa::enabled() {
+                if crate::offline_doc_qa::enabled() || crate::palette::qa::fixture_kind().is_some()
+                {
                     return;
                 }
                 #[cfg(all(target_abi = "sim", feature = "test-support"))]
@@ -616,8 +627,12 @@ pub(crate) fn run() {
                     this.start_launch_restore(cx);
                 }
             });
+            #[cfg(all(target_abi = "sim", feature = "test-support"))]
+            let palette_fixture = entity.update(cx, crate::palette::qa::launch_fixture);
+            #[cfg(all(target_abi = "sim", not(feature = "test-support")))]
+            let palette_fixture = false;
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
+            if !palette_fixture && std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
                 #[cfg(feature = "test-support")]
                 {
                     !crate::offline_doc_qa::enabled()
@@ -678,7 +693,7 @@ pub(crate) fn run() {
                 });
             }
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_CORE_QA").is_some() {
+            if !palette_fixture && std::env::var_os("YEBISU_CORE_QA").is_some() {
                 entity.update(cx, |this, cx| {
                     #[cfg(feature = "test-support")]
                     if crate::offline_doc_qa::enabled() {

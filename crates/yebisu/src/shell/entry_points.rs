@@ -69,7 +69,6 @@ fn legacy_entry_points(state: &ChromeState, legacy: LegacyBands, out: &mut Vec<E
         for action in [
             EntryAction::NewTab,
             EntryAction::Split,
-            EntryAction::Shortcuts,
             EntryAction::ToggleSidebar,
         ] {
             out.push(point(action, Place::ActionsBand, true));
@@ -147,6 +146,38 @@ fn frame_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
     }
 }
 
+/// Account for the commands reachable through the palette. The real command
+/// availability is evaluated against the live terminal when it is drawn.
+fn palette_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
+    use sheprd_commands::Command;
+    for row in crate::actions::catalog(&crate::terminal_view::TerminalView::default()) {
+        let action = match row.info.command {
+            Command::Tab => EntryAction::NewTab,
+            Command::SplitRight | Command::SplitDown => EntryAction::Split,
+            Command::Find => EntryAction::Find,
+            Command::ToggleSidebar => EntryAction::ToggleSidebar,
+            _ => continue,
+        };
+        let reason = if state.sheet_open {
+            Some("Close the sheet first")
+        } else if action == EntryAction::ToggleSidebar {
+            rail::toggle_unavailable(state)
+        } else if action == EntryAction::Find && !state.find_available {
+            Some("Find is not available here")
+        } else if matches!(action, EntryAction::NewTab | EntryAction::Split) && !state.connected {
+            Some("Host is not connected")
+        } else {
+            None
+        };
+        out.push(EntryPoint {
+            action,
+            place: Place::CommandPalette,
+            enabled: reason.is_none(),
+            reason,
+        });
+    }
+}
+
 /// Every entry point the chrome offers in `state`, legacy bands included
 /// while `legacy` still shows them.
 pub(crate) fn chrome_entry_points(state: &ChromeState, legacy: LegacyBands) -> Vec<EntryPoint> {
@@ -157,6 +188,7 @@ pub(crate) fn chrome_entry_points(state: &ChromeState, legacy: LegacyBands) -> V
     out.extend(rail::rail_entry_points(state));
     out.extend(edit_bar::edit_bar_entry_points(state));
     out.extend(shortcuts::shortcuts_entry_points(state));
+    palette_entry_points(state, &mut out);
     out
 }
 

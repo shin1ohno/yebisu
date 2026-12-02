@@ -89,6 +89,6 @@ fn toggle_sidebar_stays_local_command(cx: &mut TestAppContext) {
         assert!(this.terminal.navigating.is_none());
         assert!(this.terminal.live.pending_request.is_none());
         // Command Palette is the other local command and is untouched.
-        assert!(!this.actions.palette);
+        assert!(!this.actions.palette.is_open());
     });
 }
