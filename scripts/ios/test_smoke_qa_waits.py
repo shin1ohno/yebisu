@@ -3,7 +3,7 @@
 Swift cannot be compiled on the Linux CI host, so this reads the SmokeQA*.swift files as text. The
 failures it guards (class C of the L17 diagnosis) are a fixed sleep after Home, activate()
 or typeText that lets the next step run before the app is ready, and a P9 hang that runs
-into the 40-minute job timeout instead of failing the test."""
+into the 50-minute job timeout instead of failing the test."""
 import importlib.util
 from pathlib import Path
 import re
