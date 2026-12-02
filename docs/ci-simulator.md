@@ -1,7 +1,7 @@
 # Simulator CI
 
 The `simulator-smoke` job uses GitHub-hosted `xcode-27`, read-only contents
-permission and a 40-minute timeout. It installs XcodeGen and just, then uses
+permission and a 50-minute timeout. It installs XcodeGen and just, then uses
 the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 
 ## Xcode and iOS SDK
@@ -93,7 +93,7 @@ must succeed. It attempts shutdown and deletes its own Simulator on success or
 failure. A cleanup line records the shutdown exit code and successful deletion;
 a failed shutdown does not prevent deletion.
 
-One exception keeps the job inside its 40 minutes (issue #235). On the
+One exception keeps the job inside its 50 minutes (issue #235). On the
 `xcode-27` image a freshly booted Simulator blocks its first install for
 3.5-8.9 minutes after `simctl bootstatus` returns, against 1.0-2.3 minutes on
 `macos-26`; later installs on the same device take seconds. The job paid that
@@ -258,7 +258,7 @@ The 2026-11-20 owner decision sets the rerun rule in step 5.)
    simulator-smoke-evidence` for P0/P9, or the P12 artifact
    `p12-native-menu-evidence` (`xctest.stdout`, `peer.jsonl`, `app.jsonl`).
    The job log of a P12 failure shows only `P12 xctest: exit 65`. A job that hit
-   the 40-minute timeout may have no artifact.
+   the 50-minute timeout may have no artifact.
 2. Classify from lines you can cite. P12 classes (A, B, P12-fixture, P12-shot) are classified from the
    `xctest.stdout` lines of the `p12-native-menu-evidence` artifact; every other
    class, from job log lines. A failure with no matching signature is a new
