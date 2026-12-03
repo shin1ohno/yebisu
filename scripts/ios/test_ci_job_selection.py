@@ -71,7 +71,7 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertIn("    timeout-minutes: 90\n", check)
         self.assertIn("    needs: changes\n    if: needs.changes.outputs.p12-mutations == 'true'\n"
                       "    runs-on: xcode-27\n", p12)
-        self.assertIn("    timeout-minutes: 120\n", p12)
+        self.assertIn("    timeout-minutes: 150\n", p12)
         self.assertIn("p12-mutations: ${{ steps.filter.outputs.p12-mutations }}", WORKFLOW)
         self.assertIn('          decide p12-mutations "$check"\n', WORKFLOW)
         steps = [line.strip() for line in p12.splitlines() if line.startswith("      - ")]
