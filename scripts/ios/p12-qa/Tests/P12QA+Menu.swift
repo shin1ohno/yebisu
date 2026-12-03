@@ -38,9 +38,11 @@ extension P12QA {
         }
     }
 
-    /// Reuse the fixture's existing state read; no extra query during a held request.
+    /// Reuse the fixture's existing state read; no extra query during a held request. A reset's
+    /// state is read before its press, so the reset after `boot` records the state after the boot
+    /// pick (SH1-420: the text view and its keyboard stay through it).
     func captureInputState(_ state: QAState, step: String) {
-        if step == "boot" || step == "focus" {
+        if step == "boot" || step == "reset" || step == "focus" {
             events.append(["kind": "fixture-input-state", "step": step, "time": Date().timeIntervalSince1970,
                            "keyboard": state.keyboard, "rows": state.raw["rows"] ?? NSNull(),
                            "key_bar": state.raw["key_bar"] ?? NSNull(), "input_mode": state.raw["input_mode"] ?? NSNull()])

@@ -640,10 +640,6 @@ def inside(record, window):
     return isinstance(time, (float, int)) and window["started"] <= time <= window["ended"]
 
 
-# Owner-approved bound for the pre-existing native keyboard bounce during boot reset.
-BOOT_RESET_GEOMETRY_LIMIT = 32
-
-
 def keyboard_guide(state):
     sample = state.get("key_bar", {}).get("sample")
     require(isinstance(sample, str), "boot reset keyboard guide missing")
@@ -657,6 +653,22 @@ def keyboard_guide(state):
     return values
 
 
+def validate_boot_hold(boot, reset, ui):
+    """SH1-420 (owner decision, revoking the boot reset geometry allowance): the boot case keeps the
+    native text view and its keyboard. P12QA reads the reset's state before its press, so the reset
+    after `boot` holds the state after the boot pick; it must equal the boot step's."""
+    states = [event for event in ui if event.get("kind") == "fixture-input-state"]
+    before = [event for event in states if event.get("step") == "boot" and inside(event, boot)]
+    after = [event for event in states if event.get("step") == "reset" and inside(event, reset)]
+    require(len(before) == len(after) == 1, "boot reset keyboard observations missing")
+    initial, held = before[0], after[0]
+    require(all(state.get("input_mode", {}).get("text_first_responder") is True for state in (initial, held)),
+            "boot pick released the native text input")
+    require(isinstance(initial.get("rows"), int) and initial["rows"] > 0 and initial["rows"] == held.get("rows")
+            and initial.get("keyboard") == held.get("keyboard") and keyboard_guide(initial) == keyboard_guide(held),
+            "boot pick changed the terminal rows or keyboard")
+
+
 def validate_control_ingress(controls, ingress, ui):
     boot_index = next((i for i, control in enumerate(controls) if control.get("step") == "boot"), None)
     require(boot_index is not None and boot_index + 1 < len(controls), "boot reset control missing")
@@ -666,24 +678,11 @@ def validate_control_ingress(controls, ingress, ui):
         during = [message for message in ingress if inside(message, control)]
         if control["step"] == "release":
             require(all(m["message"] == {"geometry": True} for m in during), "release emitted non-geometry wire")
-        elif control is reset and during:
-            require(all(m["message"] == {"geometry": True} for m in during), "boot reset emitted non-geometry wire")
-            require(len(during) <= BOOT_RESET_GEOMETRY_LIMIT, "boot reset geometry exceeds limit")
-            states = [event for event in ui if event.get("kind") == "fixture-input-state"]
-            before = [event for event in states if event.get("step") == "boot" and inside(event, boot)]
-            after = [event for event in states if event.get("step") == "focus" and event.get("time", 0) >= reset["ended"]]
-            require(len(before) == len(after) == 1, "boot reset keyboard observations missing")
-            initial, final = before[0], after[0]
-            require(all(state.get("input_mode", {}).get("text_first_responder") is True for state in (initial, final)),
-                    "boot reset native responder not restored")
-            require(isinstance(initial.get("rows"), int) and initial["rows"] > 0 and initial["rows"] == final.get("rows")
-                    and initial.get("keyboard") == final.get("keyboard") and keyboard_guide(initial) == keyboard_guide(final),
-                    "boot reset geometry did not return to its pre-boot state")
-            require(final["time"] >= max(m["time"] for m in during), "boot reset geometry after final observation")
         elif control["step"] != "finish":
             require(not during, "setup emitted wire")
         else:
             require(all(m["message"] == {"input": ["fifo_fence"]} for m in during), "finish emitted non-fence wire")
+    validate_boot_hold(boot, reset, ui)
 
 
 def validate_observation(records, messages, ui, picks, prepares, receivers):
