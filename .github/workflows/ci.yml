@@ -666,7 +666,9 @@ jobs:
     # timeout (run 46579624184: Test 21 min, then P12 mutations still running
     # after 61 min). Same runner and setup as check; its own cache key (github.job).
     # 120 minutes: the cancelled run had not finished in 61 min, plus a cold build.
-    timeout-minutes: 120
+    # 150 minutes: main takes 106-114 min; PR #317 (run 46994821307) was cancelled
+    # at 120 after 112.7 min for the shared cases plus 4 min of new ones.
+    timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
