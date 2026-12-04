@@ -394,15 +394,18 @@ jobs:
           }
           # Source mutations, p12-mutations and layout-mutations (owner decision
           # 2026-12-04): a pull request runs the cases whose source file,
-          # X_tests.rs or X_tests/ test file, or (p12) EXTRA_EDITS file its diff
-          # touches (<script> --select), and skips the job when there is none. A
-          # pull request without a usable diff, or one that changes the mutation
-          # script (or p12-oracle.py for p12), runs every case. A main push runs
-          # none. The nightly run and a manual dispatch run every case. An empty
-          # <output> with the job selected means every case. Only the exact word
-          # `all` selects every case; any other word must be a case name the
-          # script lists, and an empty selection for a diff that touches a file a
-          # case edits fails this step, so a broken selector never runs nothing.
+          # X_tests.rs or X_tests/ test file, (p12) EXTRA_EDITS file, or a file
+          # that defines the case's named test (resolved from the test name by
+          # scripts/ios/named_test_files.py) its diff touches (<script>
+          # --select), and skips the job when there is none. A pull request
+          # without a usable diff, or one that changes the mutation script,
+          # named_test_files.py, or p12-oracle.py for p12, runs every case. A
+          # main push runs none. The nightly run and a manual dispatch run every
+          # case. An empty <output> with the job selected means every case. Only
+          # the exact word `all` selects every case; any other word must be a
+          # case name the script lists, and an empty selection for a diff that
+          # touches a file a case edits fails this step, so a broken selector
+          # never runs nothing.
           mutations() {
             local job=$1 output=$2 script=$3 cases='' name known targets
             run_all=false

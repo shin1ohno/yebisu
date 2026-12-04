@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -91,9 +92,12 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}, log
 
 
-# The mutation scripts the filter runs to select cases (--select). They are copied
-# into the throwaway checkout after its commits, so the diff stays the test's own.
-SELECTORS = ("p12-mutations.py", "layout-mutations.py")
+# The mutation scripts the filter runs to select cases (--select), and the module
+# they resolve each case's named test with. They are copied into the throwaway
+# checkout after its commits, so the diff stays the test's own; the checkout's
+# crate source is then the repository's own (a read-only link), because
+# --select reads the module declarations to find each named test's files.
+SELECTORS = ("p12-mutations.py", "layout-mutations.py", "named_test_files.py")
 
 
 def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None):
@@ -121,6 +125,11 @@ def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False,
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "change")
     head = git(repo, "rev-parse", "HEAD")
+    src = repo / "crates/yebisu/src"
+    if src.is_dir():
+        shutil.rmtree(src)
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.symlink_to(HERE.parents[1] / "crates/yebisu/src", target_is_directory=True)
     for selector in SELECTORS:
         (repo / "scripts/ios").mkdir(parents=True, exist_ok=True)
         text = (selectors or {}).get(selector) or (HERE / selector).read_text()

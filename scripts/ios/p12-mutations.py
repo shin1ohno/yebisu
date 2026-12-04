@@ -23,6 +23,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from named_test_files import defining_files
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
 OUT = ROOT / "target/p12-mutations"
@@ -218,9 +220,10 @@ for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.termina
                       f"palette::tests::entry_points::{test}"))
 
 
-# A pull request runs the cases its diff touches; a change to this script or to
-# the oracle the Python case mutates runs every case (owner decision 2026-12-04).
-FULL_SET_FILES = ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py")
+# A pull request runs the cases its diff touches; a change to this script, to
+# the oracle the Python case mutates, or to the resolver of the named tests'
+# files runs every case (owner decision 2026-12-04).
+FULL_SET_FILES = ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py", "scripts/ios/named_test_files.py")
 
 
 def case_files(name, filename):
@@ -240,12 +243,14 @@ def touches(path, changed):
 
 
 def select(changed):
-    """The case names a diff selects, or None for every case."""
+    """The case names a diff selects, or None for every case: the cases whose edited files (or
+    their X_tests.rs / X_tests/ files) or whose named test's defining files the diff changes."""
     changed = {line.strip() for line in changed if line.strip()}
     if changed & set(FULL_SET_FILES):
         return None
-    return [name for name, filename, _, _, _ in CASES
-            if any(touches(path, changed) for path in case_files(name, filename))]
+    return [name for name, filename, _, _, test in CASES
+            if any(touches(path, changed) for path in case_files(name, filename))
+            or changed & set(defining_files(ROOT, test))]
 
 
 def stale_anchors():

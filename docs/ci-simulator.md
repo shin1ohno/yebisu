@@ -52,12 +52,21 @@ new entries.
 - **Source mutations** (`p12-mutations` and `layout-mutations`, owner decision
   2026-12-04). Each runs in its own job, outside `check`. A pull request runs
   only the cases whose source file, `X_tests.rs` or `X_tests/` test file
-  beside it, or (P12) `EXTRA_EDITS` file is in its diff (`--select` of
-  `p12-mutations.py` and `layout-mutations.py`), and skips the job when the
-  diff touches none. A pull request without a usable diff, or one that changes
+  beside it, (P12) `EXTRA_EDITS` file, or a file that defines the case's
+  named test is in its diff (`--select` of `p12-mutations.py` and
+  `layout-mutations.py`), and skips the job when the diff touches none. The
+  files that define a named test are resolved from its name by
+  `scripts/ios/named_test_files.py`, the way rustc finds module files (each
+  `mod` declaration and its `#[path]`): from the first `tests` module down to
+  the file with the test function, for example `palette/tests.rs` and
+  `palette/tests/input.rs` for `palette::tests::input::...`, and
+  `scripts/ios/test_p12_oracle.py` for the Python case. A test helper module
+  that is not on that path (such as `palette/tests/support.rs`) selects no
+  case. A pull request without a usable diff, or one that changes
   the mutation script (`scripts/ios/p12-mutations.py` or
   `scripts/ios/p12-oracle.py` for P12, `scripts/ios/layout-mutations.py` for
-  layout), runs every case. A push to main runs no case. The full sets run in
+  layout) or `scripts/ios/named_test_files.py`, runs every case. A push to
+  main runs no case. The full sets run in
   the nightly run and in every manual dispatch. On every pull request the
   `changes` job also runs both scripts with `--check-anchors` on ubuntu, so a
   PR that rewrites a mutated line fails in seconds whether or not it selects

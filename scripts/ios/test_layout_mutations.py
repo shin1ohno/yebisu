@@ -12,6 +12,7 @@ so the PR that rewrites a mutated line fails here. Pure file reads; no build.
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -87,8 +88,48 @@ class LayoutMutationSelection(unittest.TestCase):
 
     def test_unrelated_paths_select_nothing_and_the_script_selects_everything(self):
         self.assertEqual(self.module.select(["crates/yebisu/src/shell/footers.rs", "Cargo.lock",
-                                             ".github/workflows/ci.yml", "scripts/ios/p12-mutations.py"]), [])
-        self.assertIsNone(self.module.select(["scripts/ios/layout-mutations.py"]))
+                                             ".github/workflows/ci.yml", "scripts/ios/p12-mutations.py",
+                                             "crates/yebisu/src/layout/tests/minimums.rs", "crates/yebisu/src/main.rs",
+                                             "scripts/ios/test_p12_oracle.py"]), [])
+        for path in ("scripts/ios/layout-mutations.py", "scripts/ios/named_test_files.py"):
+            with self.subTest(path=path):
+                self.assertIsNone(self.module.select([path]))
+        self.assertEqual(self.module.FULL_SET_FILES, ("scripts/ios/layout-mutations.py", "scripts/ios/named_test_files.py"))
+
+    def test_every_case_is_selected_by_each_file_that_defines_its_named_test(self):
+        # Review B1 of PR #319: a change to the test that kills a mutant runs that mutant. A diff of only
+        # the case's test-defining files, or of any one of them, selects the case.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                self.assertIn(name, self.module.select(files))
+                for path in files:
+                    self.assertIn(name, self.module.select([path]))
+
+    def test_each_test_resolves_to_the_file_that_defines_its_function(self):
+        # Independent of the module walk: the last file defines `fn <test>`, and its directory is one
+        # that test_panics() accepts for the intended failure.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                self.assertRegex((self.module.ROOT / files[-1]).read_text(), rf"\bfn {re.escape(test.split('::')[-1])}\b")
+                self.assertTrue(any(f"panicked at {files[-1]}".startswith(prefix)
+                                    for prefix in self.module.test_panics(test)), files[-1])
+
+    def test_a_test_file_away_from_the_source_selects_the_cases_it_defines(self):
+        # The B1 reproductions: before this rule each of these selected no case.
+        for path, expected in (
+            ("crates/yebisu/src/layout/tests/minimum.rs", ["minimum-206"]),
+            ("crates/yebisu/src/settings_pages/tests/persistence.rs", ["l1-input-options-saved"]),
+            ("crates/yebisu/src/shell/sidebar_tests/order.rs", ["l3-agents-order"]),
+            ("crates/yebisu/src/shell/hosts_sheet_tests/scan.rs", ["l7-double-scan"]),
+            ("crates/yebisu/src/shell/fit_tests/too_small.rs", ["l9-no-send-too-small"]),
+            ("crates/yebisu/src/palette/tests/model.rs", ["l6-catalog-filter"]),
+            ("crates/yebisu/src/shell/herdr2_frame_tests/session.rs", ["l8-status-less", "l8-error-order"]),
+            ("crates/yebisu/src/layout/tests.rs", ["minimum-206", "pane-mode-568", "m4-then-m3"]),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), expected)
 
     def test_select_prints_names_or_all(self):
         with tempfile.TemporaryDirectory() as tmp:

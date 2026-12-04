@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -52,19 +53,60 @@ class Selection(unittest.TestCase):
         self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/terminal_controls.rs"]))
 
     def test_rust_test_files_beside_the_source_select_its_cases(self):
-        for path in ("crates/yebisu/src/native_menus_tests.rs", "crates/yebisu/src/native_menus_tests/palette_parity.rs"):
+        self.assertEqual(self.module.select(["crates/yebisu/src/native_menus_tests/palette_parity.rs"]),
+                         ["duplicate-dispatch", "menu-focus", "M-E0"])
+
+    def test_every_case_is_selected_by_each_file_that_defines_its_named_test(self):
+        # Review B1 of PR #319: a change to the test that kills a mutant runs that mutant. A diff of only
+        # the case's test-defining files, or of any one of them, selects the case.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                self.assertIn(name, self.module.select(files))
+                for path in files:
+                    self.assertIn(name, self.module.select([path]))
+
+    def test_each_test_resolves_to_the_file_that_defines_its_function(self):
+        # Independent of the module walk: the last file is one that defines `fn <test>` (git grep), or
+        # for the Python case the module that defines its TestCase.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                if test.startswith("python:"):
+                    self.assertEqual(files, ["scripts/ios/test_p12_oracle.py"])
+                    self.assertIn("class BootResetGeometryTests(", (ROOT / files[0]).read_text())
+                    continue
+                function = test.split("::")[-1]
+                self.assertRegex((ROOT / files[-1]).read_text(), rf"\bfn {re.escape(function)}\b")
+                self.assertTrue(all((ROOT / path).is_file() for path in files))
+
+    def test_a_test_file_away_from_the_source_selects_the_cases_it_defines(self):
+        # The B1 reproductions: before this rule each of these selected no case.
+        for path, expected in (
+            ("crates/yebisu/src/palette/tests/input.rs",
+             ["M-CLOSE-focus", "M-F5-escape", "M-F5-terminal-focus", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
+              "M-F12-settings-close", "M-F3-scroll", "M-F10-return"]),
+            ("crates/yebisu/src/action_tests.rs", ["M-F5-close-press"]),
+            ("crates/yebisu/src/native_menus_palette_tests.rs", ["M-F8-palette"]),
+            ("scripts/ios/test_p12_oracle.py", ["M-P12-geometry-window"]),
+            ("crates/yebisu/src/native_menus_tests.rs",
+             ["M-F8-palette", "availability", "duplicate-dispatch", "recognition-filter", "settings-availability",
+              "effective-mask", "menu-focus", "M-E0"]),
+        ):
             with self.subTest(path=path):
-                self.assertEqual(self.module.select([path]), ["duplicate-dispatch", "menu-focus", "M-E0"])
+                self.assertEqual(self.module.select([path]), expected)
 
     def test_unrelated_paths_select_nothing(self):
         self.assertEqual(self.module.select(["docs/p12-keyless-menus.md", "crates/yebisu/src/find/search.rs",
-                                             "crates/yebisu/src/apps.rs", "scripts/ios/test_p12_oracle.py", ""]), [])
+                                             "crates/yebisu/src/apps.rs", "crates/yebisu/src/palette/tests/inputs.rs",
+                                             "scripts/ios/test_p12_mutations.py", "crates/yebisu/src/main.rs", ""]), [])
 
-    def test_the_script_or_the_oracle_selects_every_case(self):
+    def test_the_script_the_oracle_or_the_resolver_selects_every_case(self):
         for path in self.module.FULL_SET_FILES:
             with self.subTest(path=path):
                 self.assertIsNone(self.module.select([path]))
-        self.assertEqual(self.module.FULL_SET_FILES, ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py"))
+        self.assertEqual(self.module.FULL_SET_FILES, ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py",
+                                                      "scripts/ios/named_test_files.py"))
 
     def test_the_python_case_resolves_to_the_oracle(self):
         self.assertEqual(self.module.case_files("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py"),

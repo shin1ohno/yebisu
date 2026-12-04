@@ -211,9 +211,27 @@ class P12SelectionTests(unittest.TestCase):
                 self.assertEqual(p12_selection("pull_request", paths), ("false", ""))
 
     def test_a_change_to_the_script_or_its_oracle_runs_every_case(self):
-        for path in ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py"):
+        for path in ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py", "scripts/ios/named_test_files.py"):
             with self.subTest(path=path):
                 self.assertEqual(p12_selection("pull_request", [path, "crates/yebisu/src/app.rs"]), ("true", ""))
+
+    def test_a_pull_request_that_changes_only_a_case_test_runs_that_case(self):
+        """Review B1 of PR #319: a diff of only the file that defines a case's named test runs the case."""
+        for path, p12, layout in (
+            ("crates/yebisu/src/palette/tests/input.rs",
+             "M-CLOSE-focus M-F5-escape M-F5-terminal-focus M-F3-navigate M-F4-duplicate M-F4-open "
+             "M-F12-settings-close M-F3-scroll M-F10-return", None),
+            ("scripts/ios/test_p12_oracle.py", "M-P12-geometry-window", None),
+            ("crates/yebisu/src/layout/tests/minimum.rs", None, "minimum-206"),
+            ("crates/yebisu/src/palette/tests/model.rs",
+             "M-F2-fold M-F12-count M-F1-rank M-F2-search", "l6-catalog-filter"),
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                outputs, _ = filter_outputs("pull_request", [path], tmp)
+                self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]),
+                                 ("true", p12) if p12 else ("false", ""))
+                self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]),
+                                 ("true", layout) if layout else ("false", ""))
 
     def test_a_pull_request_without_a_usable_diff_runs_every_case(self):
         self.assertEqual(p12_selection("pull_request", ["docs/ci-simulator.md"], invalid_diff=True), ("true", ""))

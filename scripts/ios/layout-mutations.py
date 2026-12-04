@@ -20,6 +20,8 @@ import subprocess
 import sys
 import time
 
+from named_test_files import defining_files
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
 OUT = ROOT / "target/layout-mutations"
@@ -191,9 +193,9 @@ CASES = [
 ]
 
 
-# A pull request runs the cases its diff touches; a change to this script runs
-# every case (owner decision 2026-12-04).
-FULL_SET_FILES = ("scripts/ios/layout-mutations.py",)
+# A pull request runs the cases its diff touches; a change to this script or to
+# the resolver of the named tests' files runs every case (owner decision 2026-12-04).
+FULL_SET_FILES = ("scripts/ios/layout-mutations.py", "scripts/ios/named_test_files.py")
 
 
 def touches(filename, changed):
@@ -205,11 +207,13 @@ def touches(filename, changed):
 
 
 def select(changed):
-    """The case names a diff selects, or None for every case."""
+    """The case names a diff selects, or None for every case: the cases whose source file (or its
+    X_tests.rs / X_tests/ files) or whose named test's defining files the diff changes."""
     changed = {line.strip() for line in changed if line.strip()}
     if changed & set(FULL_SET_FILES):
         return None
-    return [name for name, filename, _, _, _ in CASES if touches(filename, changed)]
+    return [name for name, filename, _, _, test in CASES
+            if touches(filename, changed) or changed & set(defining_files(ROOT, test))]
 
 
 def run(name, test):
