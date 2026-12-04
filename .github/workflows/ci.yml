@@ -883,12 +883,16 @@ jobs:
           P12_CASES: ${{ needs.changes.outputs.p12-cases }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: python3 scripts/ios/p12-mutations.py --shard "$SHARD" $P12_CASES
+      # overwrite: a re-run of a failed shard uploads under the same name in the
+      # same run; without it upload-artifact@v4 refuses the name (409) and the
+      # verdict job would read the failed attempt's evidence (review L4, PR #319).
       - name: Upload mutation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: p12-mutation-evidence-${{ matrix.shard }}
           path: target/p12-mutations/
+          overwrite: true
   # The Simulator checks that only the Mac mini ran (plan section 8.1): P2 keys,
   # P3 terminal, P10 settings, one after another on one disposable Simulator.
   # Each check's wall time is printed and uploaded in layout-smoke-evidence
@@ -1059,12 +1063,14 @@ jobs:
         env:
           LAYOUT_CASES: ${{ needs.changes.outputs.layout-cases }}
         run: python3 scripts/ios/layout-mutations.py $LAYOUT_CASES
+      # overwrite: a re-run of the job uploads under the same name (see the p12 shards).
       - name: Upload layout mutation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: layout-mutation-evidence
           path: target/layout-mutations/
+          overwrite: true
   # The p12 shards' verdicts together: every case the changes job expected (all
   # of CASES on a full run, exactly the selected ones on a pull request) was
   # killed and restored exactly once, at the tested commit. A shard that dropped,

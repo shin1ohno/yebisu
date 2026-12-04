@@ -285,6 +285,18 @@ class P12ShardTests(unittest.TestCase):
         self.assertIn("          name: p12-mutation-evidence-${{ matrix.shard }}\n", p12)
         self.assertIn("    timeout-minutes: 150\n", p12)
 
+    def test_a_rerun_replaces_the_evidence_artifact_of_the_same_name(self):
+        """Review L4 of PR #319: re-running a failed shard (or the layout job) uploads under the same name
+        in the same run; upload-artifact@v4 refuses that without overwrite, and the verdict job would read
+        the failed attempt's evidence."""
+        p12 = WORKFLOW.split("\n  p12-mutations:\n", 1)[1].split("\n  layout-smoke:\n", 1)[0]
+        layout = WORKFLOW.split("\n  layout-mutations:\n", 1)[1].split("\n  p12-mutations-verdict:\n", 1)[0]
+        for job, name in ((p12, "p12-mutation-evidence-${{ matrix.shard }}"), (layout, "layout-mutation-evidence")):
+            with self.subTest(name=name):
+                upload = job.split("uses: actions/upload-artifact@v4\n", 1)[1]
+                self.assertIn(f"        with:\n          name: {name}\n", upload)
+                self.assertRegex(upload, r"^        with:\n(          .*\n)*          overwrite: true\n")
+
     def test_the_verdict_job_checks_every_shard_against_the_expected_cases(self):
         verdict = WORKFLOW.split("\n  p12-mutations-verdict:\n", 1)[1]
         self.assertTrue(verdict.startswith("    needs: [changes, p12-mutations]\n"
