@@ -2,6 +2,7 @@
 """Run real Rust source mutations, requiring the named regression to fail."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -201,6 +202,53 @@ for host, condition in (("H1", "self.terminal.core_mode"), ("H2", "!self.termina
                       f"palette::tests::entry_points::{test}"))
 
 
+# A pull request runs the cases its diff touches; a change to this script or to
+# the oracle the Python case mutates runs every case (owner decision 2026-12-04).
+FULL_SET_FILES = ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py")
+
+
+def case_files(name, filename):
+    """The repository paths a case edits: its source file and its EXTRA_EDITS files."""
+    edited = [filename, *(extra[0] for extra in EXTRA_EDITS.get(name, []))]
+    return [os.path.normpath(f"crates/yebisu/src/{path}") for path in edited]
+
+
+def touches(path, changed):
+    """Whether the diff touches the file or, for Rust, its X_tests.rs or X_tests/ test files."""
+    if path in changed:
+        return True
+    if not path.endswith(".rs"):
+        return False
+    stem = path.removesuffix(".rs")
+    return f"{stem}_tests.rs" in changed or any(other.startswith(f"{stem}_tests/") for other in changed)
+
+
+def select(changed):
+    """The case names a diff selects, or None for every case."""
+    changed = {line.strip() for line in changed if line.strip()}
+    if changed & set(FULL_SET_FILES):
+        return None
+    return [name for name, filename, _, _, _ in CASES
+            if any(touches(path, changed) for path in case_files(name, filename))]
+
+
+def stale_anchors():
+    """Cases whose anchor, or an EXTRA_EDITS anchor, does not occur exactly once
+    in today's source. Pure file reads, so the changes job checks every case on
+    every pull request without a build."""
+    stale = []
+    for name, filename, old, _, _ in CASES:
+        if (SRC / filename).read_text().count(old) != 1:
+            stale.append(f"{name}: source anchor must occur exactly once in {filename}")
+        edited = {}
+        for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
+            text = edited.get(extra_filename, (SRC / extra_filename).read_text())
+            if text.count(extra_old) != 1:
+                stale.append(f"{name}: extra source anchor must occur exactly once in {extra_filename}")
+            edited[extra_filename] = text.replace(extra_old, extra_new)
+    return stale
+
+
 def run(name, test):
     command = (["python3", "-m", "unittest", test.removeprefix("python:")]
                if test.startswith("python:") else
@@ -213,6 +261,18 @@ def run(name, test):
 
 
 def main():
+    if sys.argv[1:2] == ["--select"]:
+        if len(sys.argv) != 3:
+            raise SystemExit("usage: p12-mutations.py --select CHANGED_FILES")
+        names = select(Path(sys.argv[2]).read_text().splitlines())
+        print("all" if names is None else " ".join(names))
+        return
+    if sys.argv[1:] == ["--check-anchors"]:
+        stale = stale_anchors()
+        if stale:
+            raise SystemExit("\n".join(stale))
+        print(f"p12-mutations: all {len(CASES)} source anchors occur exactly once")
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     results = []
     selected = set(sys.argv[1:])

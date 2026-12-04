@@ -52,6 +52,18 @@ new entries.
   tree of the synthetic merge commit its runner checked out. Missing or ambiguous evidence
   leaves a job scheduled. A PR `check` that skipped layout mutations cannot
   replace main's `check`. Whenever `check` runs on main, it runs the mutations.
+- **P12 source mutations** (`p12-mutations`, owner decision 2026-12-04). They
+  are not part of the pull request gate's full run. A pull request runs only
+  the cases whose source file, `X_tests.rs` or `X_tests/` test file beside it,
+  or `EXTRA_EDITS` file is in its diff (`p12-mutations.py --select`), and skips
+  the job when the diff touches none. A pull request without a usable diff, or
+  one that changes `scripts/ios/p12-mutations.py` or `scripts/ios/p12-oracle.py`,
+  runs every case. A push to main runs no case. The full set runs in the
+  nightly run and in every manual dispatch. On every pull request the
+  `changes` job also runs `p12-mutations.py --check-anchors` on ubuntu, so a PR
+  that rewrites a mutated line fails in seconds whether or not it selects that
+  case. A mutation broken by a change outside these files shows up in the next
+  nightly run, at most about 24 hours later.
 - **Nightly on main.** Every day at 03:00 JST (18:00 UTC), all six jobs run,
   including `commit-subjects`, `layout-smoke` and the layout mutations in
   `check`. The nightly run bypasses PR evidence, exercises the current runner

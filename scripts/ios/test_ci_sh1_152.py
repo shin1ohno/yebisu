@@ -87,6 +87,17 @@ def pr_areas(changed, tmp, *, invalid_diff=False):
 
 def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     """The filter step's boolean outputs and its log."""
+    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff)
+    return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}, log
+
+
+# The mutation scripts the filter runs to select cases (--select). They are copied
+# into the throwaway checkout after its commits, so the diff stays the test's own.
+SELECTORS = ("p12-mutations.py",)
+
+
+def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
+    """Every output of the filter step, as strings, and its log."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -101,6 +112,9 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "change")
     head = git(repo, "rev-parse", "HEAD")
+    for selector in SELECTORS:
+        (repo / "scripts/ios").mkdir(parents=True, exist_ok=True)
+        (repo / "scripts/ios" / selector).write_text((HERE / selector).read_text())
     script = Path(tmp) / "filter.sh"
     script.write_text(filter_script())
     output = Path(tmp) / "output"
@@ -113,7 +127,7 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     }
     result = subprocess.run(["bash", str(script)], cwd=repo, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    return {k: v == "true" for k, v in (line.split("=") for line in output.read_text().split())}, result.stdout
+    return dict(line.split("=", 1) for line in output.read_text().splitlines()), result.stdout
 
 
 def menu_pattern():
@@ -355,7 +369,7 @@ class PathFilterTests(unittest.TestCase):
     def test_unrelated_jobs_keep_their_own_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["crates/yebisu/src/find/search.rs"], tmp)
-        self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
+        self.assertEqual(selected, {"check": True, "p12-mutations": False, "simulator-smoke": False, "edit-menu": False,
                                     "layout-smoke": False, "layout-mutations": False})
         self.assertEqual(areas, {"simulator-smoke"})
 
@@ -393,7 +407,8 @@ class PullRequestSimulatorTests(unittest.TestCase):
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 selected, log = run_filter(event, ["docs/ci-simulator.md"], tmp)
-            self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": True, "edit-menu": event != "push",
+            self.assertEqual(selected, {"check": True, "p12-mutations": event != "push", "simulator-smoke": True,
+                                        "edit-menu": event != "push",
                                         "layout-smoke": True, "layout-mutations": True})
             self.assertNotIn("area", log)
 

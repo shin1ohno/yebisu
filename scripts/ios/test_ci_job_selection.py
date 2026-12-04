@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from test_ci_sh1_152 import WORKFLOW, decisions, pr_areas
+from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas
 
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations")
@@ -56,7 +56,8 @@ class WorkflowSelectionTests(unittest.TestCase):
         for skipped_jobs in ("", "simulator-smoke", "check edit-menu", "p12-mutations"):
             with self.subTest(skipped_jobs=skipped_jobs), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
-                expected = {name: name not in skipped_jobs.split() for name in MACOS_JOBS}
+                # A main push runs no p12 mutations (owner decision 2026-12-04), whatever the evidence says.
+                expected = {name: name not in skipped_jobs.split() and name != "p12-mutations" for name in MACOS_JOBS}
                 self.assertEqual(selected, {**expected, "layout-mutations": True})
         self.assertIn("        continue-on-error: true\n        env:\n          GH_TOKEN:", WORKFLOW)
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
@@ -73,7 +74,12 @@ class WorkflowSelectionTests(unittest.TestCase):
                       "    runs-on: xcode-27\n", p12)
         self.assertIn("    timeout-minutes: 150\n", p12)
         self.assertIn("p12-mutations: ${{ steps.filter.outputs.p12-mutations }}", WORKFLOW)
-        self.assertIn('          decide p12-mutations "$check"\n', WORKFLOW)
+        self.assertIn("p12-cases: ${{ steps.filter.outputs.p12-cases }}", WORKFLOW)
+        self.assertNotIn("decide p12-mutations", WORKFLOW)
+        # The case names reach the script through the environment, never templated into the command.
+        self.assertIn("      - name: Native menu source mutations\n        env:\n"
+                      "          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n"
+                      "        run: python3 scripts/ios/p12-mutations.py $P12_CASES\n", p12)
         steps = [line.strip() for line in p12.splitlines() if line.startswith("      - ")]
         self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Native menu source mutations",
                                       "- name: Upload mutation evidence"])
@@ -117,6 +123,79 @@ class WorkflowSelectionTests(unittest.TestCase):
                 self.assertIn("simulator-smoke", areas)
                 self.assertEqual("edit-menu" in areas, edit_menu)
                 self.assertFalse(selected["simulator-smoke"] or selected["edit-menu"])
+
+
+def p12_selection(event, changed, *, invalid_diff=False):
+    """The filter's p12-mutations decision and its case list."""
+    with tempfile.TemporaryDirectory() as tmp:
+        outputs, _ = filter_outputs(event, changed, tmp, invalid_diff=invalid_diff)
+    return outputs["p12-mutations"], outputs["p12-cases"]
+
+
+def p12_cases():
+    """(name, source file, EXTRA_EDITS files) of every case, from the script itself."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("p12_mutations", Path(__file__).with_name("p12-mutations.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return [(name, filename, [extra[0] for extra in module.EXTRA_EDITS.get(name, [])])
+            for name, filename, _, _, _ in module.CASES]
+
+
+class P12SelectionTests(unittest.TestCase):
+    """Owner decision 2026-12-04: P12 mutations leave the pull request gate. A pull request runs the
+    cases its diff touches, the full set when the diff is unavailable or the script or its oracle
+    changes; a main push runs none; the nightly run and a manual dispatch run every case."""
+
+    def test_nightly_and_manual_runs_select_every_case(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(p12_selection(event, ["docs/ci-simulator.md"]), ("true", ""))
+
+    def test_a_pull_request_runs_exactly_the_cases_of_the_files_it_touches(self):
+        expected = [name for name, filename, extra in p12_cases()
+                    if "palette/controller.rs" in (filename, *extra)]
+        primary = [name for name, filename, _ in p12_cases() if filename == "palette/controller.rs"]
+        self.assertEqual(len(primary), 16, "positive control: palette/controller.rs holds 16 cases")
+        # M-F12-settings-close mutates palette/view.rs and also edits palette/controller.rs (EXTRA_EDITS).
+        self.assertEqual(sorted(set(expected) - set(primary)), ["M-F12-settings-close"])
+        selected, cases = p12_selection("pull_request", ["crates/yebisu/src/palette/controller.rs"])
+        self.assertEqual((selected, cases.split()), ("true", expected))
+
+    def test_a_test_file_beside_the_source_selects_its_cases(self):
+        actions = [name for name, filename, _ in p12_cases() if filename == "actions.rs"]
+        self.assertEqual(len(actions), 5)
+        for path in ("crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(p12_selection("pull_request", [path]), ("true", " ".join(actions)))
+
+    def test_a_pull_request_outside_every_case_runs_none(self):
+        for paths in (["docs/ci-simulator.md"], ["crates/yebisu/src/find/search.rs", ".github/workflows/ci.yml"],
+                      ["crates/yebisu/src/actionsx.rs", "crates/yebisu/src/palette/controller_testsx.rs"]):
+            with self.subTest(paths=paths):
+                self.assertEqual(p12_selection("pull_request", paths), ("false", ""))
+
+    def test_a_change_to_the_script_or_its_oracle_runs_every_case(self):
+        for path in ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py"):
+            with self.subTest(path=path):
+                self.assertEqual(p12_selection("pull_request", [path, "crates/yebisu/src/app.rs"]), ("true", ""))
+
+    def test_a_pull_request_without_a_usable_diff_runs_every_case(self):
+        self.assertEqual(p12_selection("pull_request", ["docs/ci-simulator.md"], invalid_diff=True), ("true", ""))
+
+    def test_a_main_push_runs_no_case(self):
+        for invalid_diff in (False, True):
+            with self.subTest(invalid_diff=invalid_diff):
+                self.assertEqual(p12_selection("push", ["crates/yebisu/src/palette/controller.rs",
+                                                        "scripts/ios/p12-mutations.py"], invalid_diff=invalid_diff),
+                                 ("false", ""))
+
+    def test_every_pull_request_checks_every_anchor_in_the_changes_job(self):
+        changes = WORKFLOW.split("\n  changes:\n", 1)[1].split("\n  commit-subjects:\n", 1)[0]
+        self.assertIn("      - name: Mutation source anchors\n        if: github.event_name == 'pull_request'\n", changes)
+        step = changes.split("      - name: Mutation source anchors\n", 1)[1]
+        self.assertIn("python3 scripts/ios/p12-mutations.py --check-anchors", step)
+        self.assertIn("    runs-on: ubuntu-latest\n", changes)
 
 
 def successful_jobs():

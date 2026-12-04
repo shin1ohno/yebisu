@@ -26,6 +26,7 @@ jobs:
     outputs:
       check: ${{ steps.filter.outputs.check }}
       p12-mutations: ${{ steps.filter.outputs.p12-mutations }}
+      p12-cases: ${{ steps.filter.outputs.p12-cases }}
       simulator-smoke: ${{ steps.filter.outputs.simulator-smoke }}
       edit-menu: ${{ steps.filter.outputs.edit-menu }}
       layout-smoke: ${{ steps.filter.outputs.layout-smoke }}
@@ -379,8 +380,35 @@ jobs:
               echo "  the diff touches $1's area: run it locally; main runs it after the merge"
             fi
           }
+          # P12 source mutations (owner decision 2026-12-04): a pull request runs
+          # the cases whose source file, X_tests.rs or X_tests/ test file, or
+          # EXTRA_EDITS file its diff touches (p12-mutations.py --select); a pull
+          # request without a usable diff, or one that changes p12-mutations.py
+          # or p12-oracle.py, runs every case. A main push runs none. The nightly
+          # run and a manual dispatch run every case. An empty p12-cases with
+          # p12-mutations=true means every case.
+          p12_cases=''
+          if [[ "$EVENT_NAME" == push ]]; then
+            emit p12-mutations false
+            echo "  a main push runs no p12 mutations; the nightly run runs every case"
+          elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
+            emit p12-mutations true
+            echo "  p12 mutations: every case"
+          else
+            p12_cases=$(python3 scripts/ios/p12-mutations.py --select "$changed")
+            if [[ "$p12_cases" == all ]]; then
+              p12_cases=''
+              emit p12-mutations true
+              echo "  p12 mutations: every case (the diff changes the mutation script or its oracle)"
+            elif [[ -n "$p12_cases" ]]; then
+              emit p12-mutations true
+              echo "  p12 mutations: $p12_cases"
+            else
+              emit p12-mutations false
+            fi
+          fi
+          echo "p12-cases=$p12_cases" >> "$GITHUB_OUTPUT"
           decide check "$check"
-          decide p12-mutations "$check"
           simulator simulator-smoke "$smoke"
           if [[ "$EVENT_NAME" == push && "$push_diff" == true ]] && ! grep -Eq "$menu_own" "$changed"; then
             emit edit-menu false
@@ -399,6 +427,12 @@ jobs:
             decide layout-smoke ''
             emit layout-mutations true
           fi
+      # Every mutation case's source anchor, on every pull request, without a
+      # build: a PR that rewrites a mutated line fails here in seconds, whether
+      # or not its diff selects that case.
+      - name: Mutation source anchors
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ios/p12-mutations.py --check-anchors
   # The release changelog uses commit subjects. Check every PR, including ones
   # with no macOS jobs, and the commits introduced by the main tip at night.
   commit-subjects:
@@ -715,8 +749,11 @@ jobs:
         run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
+      # No case names (an empty p12-cases) runs every case.
       - name: Native menu source mutations
-        run: python3 scripts/ios/p12-mutations.py
+        env:
+          P12_CASES: ${{ needs.changes.outputs.p12-cases }}
+        run: python3 scripts/ios/p12-mutations.py $P12_CASES
       - name: Upload mutation evidence
         if: always()
         uses: actions/upload-artifact@v4
