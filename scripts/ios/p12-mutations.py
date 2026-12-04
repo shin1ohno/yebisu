@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Run real Rust source mutations, requiring the named regression to fail."""
+"""Run real Rust source mutations, requiring the named regression to fail.
+
+    p12-mutations.py [CASE ...]           every case, or only the named ones
+    p12-mutations.py --select CHANGED     the cases a diff selects, or "all"
+    p12-mutations.py --check-anchors      every anchor, without a build
+
+The named tests first run on the unmodified source (one build: every baseline
+sees the same source). Each mutation is then built and run once, and the
+restored files must equal the originals byte for byte. Last, every named test
+runs again on the restored source (one more build) before verdict.json says
+the case was restored and passes.
+"""
 import hashlib
 import json
 import os
@@ -260,83 +271,115 @@ def run(name, test):
     return result.returncode, output
 
 
-def main():
-    if sys.argv[1:2] == ["--select"]:
-        if len(sys.argv) != 3:
+def passed(test, code, output):
+    """The named regression ran alone and passed."""
+    if code:
+        return False
+    if test.startswith("python:"):
+        return "Ran 1 test" in output and "\nOK\n" in output
+    return "1 passed; 0 failed" in output
+
+
+def intended_failure(test, code, output):
+    """The named regression failed on its assertion, not on a build error."""
+    if code == 0:
+        return False
+    if test.startswith("python:"):
+        return "FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
+    return f"{test} ... FAILED" in output and "panicked at" in output
+
+
+# Cases whose source must equal HEAD before the mutation and after the restore.
+HEAD_CHECKED = {"M-F11-stale-ticket", "M-F9-inline"}
+
+
+def head_bytes(filename):
+    return subprocess.run(["git", "show", f"HEAD:crates/yebisu/src/{filename}"],
+                          cwd=ROOT, check=True, capture_output=True).stdout
+
+
+def mutate(name, filename, old, new, test):
+    """Build and run one mutation once, then restore every edited file byte for byte.
+
+    No test runs on the restored source here: the final batch in main() does,
+    once for every case, so the restore costs no build of its own."""
+    path = SRC / filename
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        raise SystemExit(f"{name}: source anchor must occur exactly once")
+    if name in HEAD_CHECKED and original != head_bytes(filename):
+        raise SystemExit(f"{name}: source differs from HEAD before mutation")
+    edits = {path: (original, text.replace(old, new))}
+    for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
+        extra_path = SRC / extra_filename
+        if extra_path not in edits:
+            extra_bytes = extra_path.read_bytes()
+            edits[extra_path] = (extra_bytes, extra_bytes.decode())
+        extra_original, extra_modified = edits[extra_path]
+        if extra_modified.count(extra_old) != 1:
+            raise SystemExit(f"{name}: extra source anchor must occur exactly once")
+        edits[extra_path] = (extra_original, extra_modified.replace(extra_old, extra_new))
+    try:
+        for edit_path, (_, modified) in edits.items():
+            edit_path.write_text(modified)
+        code, output = run(name, test)
+        if not intended_failure(test, code, output):
+            raise SystemExit(f"{name}: intended assertion failure not observed")
+    finally:
+        for edit_path, (before, _) in edits.items():
+            edit_path.write_bytes(before)
+    digests = []
+    for edit_path, (before, _) in edits.items():
+        restored = edit_path.read_bytes()
+        if restored != before:
+            raise SystemExit(f"{name}: {edit_path.relative_to(SRC)} differs from the original after restoration")
+        digests.append(f"{hashlib.sha256(restored).hexdigest()}  {edit_path.relative_to(SRC)}\n")
+    if name in HEAD_CHECKED and path.read_bytes() != head_bytes(filename):
+        raise SystemExit(f"{name}: source differs from HEAD after restoration")
+    (OUT / (name + "-sha256.txt")).write_text("".join(digests))
+    panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line or "AssertionError:" in line), None)
+    assertion = " | ".join(output.splitlines()[panic:panic + 3]) if panic is not None else ""
+    return {"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion,
+            "restored_bytes_equal": True}
+
+
+def main(argv=()):
+    argv = list(argv)
+    if argv[:1] == ["--select"]:
+        if len(argv) != 2:
             raise SystemExit("usage: p12-mutations.py --select CHANGED_FILES")
-        names = select(Path(sys.argv[2]).read_text().splitlines())
+        names = select(Path(argv[1]).read_text().splitlines())
         print("all" if names is None else " ".join(names))
         return
-    if sys.argv[1:] == ["--check-anchors"]:
-        stale = stale_anchors()
-        if stale:
-            raise SystemExit("\n".join(stale))
+    stale = stale_anchors()
+    if stale:
+        raise SystemExit("\n".join(stale))
+    if argv == ["--check-anchors"]:
         print(f"p12-mutations: all {len(CASES)} source anchors occur exactly once")
         return
-    OUT.mkdir(parents=True, exist_ok=True)
-    results = []
-    selected = set(sys.argv[1:])
-    unknown = selected - {case[0] for case in CASES}
+    unknown = set(argv) - {case[0] for case in CASES}
     if unknown:
         raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
-    for name, filename, old, new, test in CASES:
-        if selected and name not in selected:
-            continue
-        path = SRC / filename
-        original = path.read_text()
-        if original.count(old) != 1:
-            raise SystemExit(f"{name}: source anchor must occur exactly once")
-        if name in {"M-F11-stale-ticket", "M-F9-inline"}:
-            head_file = subprocess.run(["git", "show", f"HEAD:crates/yebisu/src/{filename}"],
-                                       cwd=ROOT, check=True, capture_output=True).stdout
-            if path.read_bytes() != head_file:
-                raise SystemExit(f"{name}: source differs from HEAD before mutation")
-        extra = {}
-        for extra_filename, extra_old, extra_new in EXTRA_EDITS.get(name, []):
-            extra_path = SRC / extra_filename
-            if extra_path in extra:
-                extra_original, extra_modified = extra[extra_path]
-            else:
-                extra_original = extra_path.read_text()
-                extra_modified = extra_original
-            if extra_modified.count(extra_old) != 1:
-                raise SystemExit(f"{name}: extra source anchor must occur exactly once")
-            extra[extra_path] = (extra_original, extra_modified.replace(extra_old, extra_new))
-        code, output = run(name + "-baseline", test)
-        passed = "Ran 1 test" in output and "\nOK\n" in output if test.startswith("python:") else "1 passed; 0 failed" in output
-        if code or not passed:
+    cases = [case for case in CASES if not argv or case[0] in argv]
+    OUT.mkdir(parents=True, exist_ok=True)
+    # 1. Every named test on the unmodified source, before any mutation.
+    for name, filename, _, _, test in cases:
+        if name in HEAD_CHECKED and (SRC / filename).read_bytes() != head_bytes(filename):
+            raise SystemExit(f"{name}: source differs from HEAD before mutation")
+        if not passed(test, *run(name + "-baseline", test)):
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
-        try:
-            path.write_text(original.replace(old, new))
-            for extra_path, (_, extra_modified) in extra.items():
-                extra_path.write_text(extra_modified)
-            code, output = run(name, test)
-            python_test = test.startswith("python:")
-            failed = ("FAIL: test_geometry_elsewhere_still_fails" in output and "AssertionError: ValueError not raised" in output
-                      if python_test else f"{test} ... FAILED" in output and "panicked at" in output)
-            if code == 0 or not failed:
-                raise SystemExit(f"{name}: intended assertion failure not observed")
-            panic = next((i for i, line in enumerate(output.splitlines()) if "panicked at" in line or "AssertionError:" in line), None)
-            assertion = " | ".join(output.splitlines()[panic:panic + 3]) if panic is not None else ""
-            results.append({"mutation": name, "test": test, "exit": code, "assertion_failed": True, "assertion": assertion})
-        finally:
-            path.write_text(original)
-            for extra_path, (extra_original, _) in extra.items():
-                extra_path.write_text(extra_original)
-            if name in {"M-F11-stale-ticket", "M-F9-inline"}:
-                restored = path.read_bytes()
-                if restored != head_file:
-                    raise SystemExit(f"{name}: source differs from HEAD after restoration")
-                (OUT / (name + "-sha256.txt")).write_text(hashlib.sha256(restored).hexdigest() + "\n")
-        restored_code, restored_output = run(name + "-restored", test)
-        restored = ("Ran 1 test" in restored_output and "\nOK\n" in restored_output
-                    if test.startswith("python:") else "1 passed; 0 failed" in restored_output)
-        if restored_code or not restored:
+    # 2. Each mutation, built and run once; its files restored and compared byte for byte.
+    results = [mutate(*case) for case in cases]
+    # 3. Every named test once more on the restored source: one build for all cases.
+    for result, (name, _, _, _, test) in zip(results, cases):
+        if not passed(test, *run(name + "-restored", test)):
             raise SystemExit(f"{name}: restored source did not pass the named regression")
-        results[-1]["restored_pass"] = True
+        result["restored_pass"] = True
+        result["restored_log"] = name + "-restored.log"
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
     (OUT / "verdict.json").write_text(json.dumps({"head": head, "d1": "yes", "d2": "yes", "mutations": results}, indent=2) + "\n")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
