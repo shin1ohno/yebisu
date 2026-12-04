@@ -21,13 +21,16 @@ scripts/ios/test_p12_oracle.py, by name.
 The helper files of a Rust test: every path its defining files write, in a
 `use` tree or in an expression (`super::support::connected(cx, core)`,
 `crate::hosts::test_support::named_setup()`), is followed through the same
-`mod` declarations to the deepest module it names. When that module compiles
-only under `cargo test` (it, or a module above it, is declared under
-`#[cfg(test)]` or `#[cfg(all(test, ..))]`), its file is a helper, and the
-helper's own paths are followed the same way. A whole file counts: a path in
-any function of a defining file is followed. Production modules, and modules
-that also build into the app (`#[cfg(any(test, ..))]`, such as core_mock.rs),
-are not helpers. A Python test has no helper files.
+`mod` declarations to the deepest module it names. When that module builds
+for the named tests and otherwise at most for a Simulator build, its file is a
+helper, and the helper's own paths are followed the same way: a cfg on it or
+on a module above it holds only for tests or the Simulator (`#[cfg(test)]`,
+`#[cfg(all(test, ..))]`, `#[cfg(any(test, all(target_os = "ios", target_abi =
+"sim")))]` as on mock_peer.rs, core_mock.rs and find/peer.rs), and every cfg
+on the way holds for `cargo test` on the macOS runner. A whole file counts: a
+path in any function of a defining file is followed. Production modules, and
+modules that also build for a device or release build (`#[cfg(any(test,
+target_os = "ios"))]`), are not helpers. A Python test has no helper files.
 
 Pure file reads, no build. A name that does not resolve, or a path that names
 a module without a file, raises SystemExit, so a pull request that moves a test
@@ -44,6 +47,9 @@ CRATE_ROOT = "main.rs"
 MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(\w+)[ \t]*([;{])", re.M)
 PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 CFG = re.compile(r"#\[cfg\s*\((.*)\)\s*\]", re.S)
+# The cfg atoms that hold for `cargo test` on the macOS runner, spaces removed.
+CARGO_TEST = {"test", "unix", 'target_os="macos"', 'target_family="unix"', 'target_vendor="apple"',
+              "debug_assertions"}
 # A `use` declaration, in code with comments and literals blanked.
 USE = re.compile(r"\buse\s+([^;]*);")
 # A path of two or more segments: `super::support::connected`, `crate::hosts::test_support`, `$crate::x`.
@@ -73,13 +79,32 @@ def _split(text):
     return [term.strip() for term in terms if term.strip()]
 
 
-def _needs_test(predicate):
-    """Whether a cfg predicate holds only under `cargo test`: `test`, or `all(..)` with such a term."""
+def _test_or_simulator(predicate):
+    """Whether a cfg predicate holds only for `cargo test` or a Simulator build, never for a device or
+    release build: `test`, `target_abi = "sim"`, an `all(..)` with such a term, or an `any(..)` whose
+    every term is one. Anything else, such as `any(test, target_os = "ios")`, is not."""
     predicate = predicate.strip()
-    if predicate == "test":
+    if predicate == "test" or re.fullmatch(r'target_abi\s*=\s*"sim"', predicate):
         return True
-    match = re.fullmatch(r"all\s*\((.*)\)", predicate, re.S)
-    return bool(match) and any(_needs_test(term) for term in _split(match.group(1)))
+    match = re.fullmatch(r"(all|any)\s*\((.*)\)", predicate, re.S)
+    if match is None:
+        return False
+    terms = [_test_or_simulator(term) for term in _split(match.group(2))]
+    return any(terms) if match.group(1) == "all" else bool(terms) and all(terms)
+
+
+def _in_cargo_test(predicate):
+    """Whether a cfg predicate holds for the named tests' `cargo test -p yebisu` on the macOS runner:
+    test, unix and target_os = "macos" hold; another target, a Simulator ABI and every feature (the
+    crate's default set is empty) do not."""
+    predicate = predicate.strip()
+    match = re.fullmatch(r"(all|any|not)\s*\((.*)\)", predicate, re.S)
+    if match is None:
+        return predicate in CARGO_TEST
+    terms = [_in_cargo_test(term) for term in _split(match.group(2))]
+    if match.group(1) == "not":
+        return not terms[0]
+    return all(terms) if match.group(1) == "all" else any(terms)
 
 
 def _attributes(before):
@@ -106,30 +131,34 @@ def _attributes(before):
 
 
 def _declaration(text, name):
-    """(path attribute or None, inline, under a test-only cfg) of `mod NAME` in TEXT, or None when TEXT
-    does not declare it."""
+    """(path attribute or None, inline, cfg predicates) of `mod NAME` in TEXT, or None when TEXT does
+    not declare it."""
     for match in MOD.finditer(text):
         if match.group(1) != name:
             continue
         attributes = _attributes(text[:match.start()])
         path = next((m.group(1) for attribute in attributes for m in [PATH.fullmatch(attribute)] if m), None)
-        test_only = any(_needs_test(m.group(1)) for attribute in attributes for m in [CFG.fullmatch(attribute)] if m)
-        return path, match.group(2) == "{", test_only
+        cfgs = tuple(m.group(1) for attribute in attributes for m in [CFG.fullmatch(attribute)] if m)
+        return path, match.group(2) == "{", cfgs
     return None
 
 
 def _step(root, place, module):
     """The place of `mod MODULE` declared at PLACE, or None when it is not declared there. A place is
     (file, the directory a plain `mod x;` in it resolves against, the inline modules of the file down to
-    the module, whether the module compiles only under test)."""
-    current, directory, inline, test_only = place
+    the module, whether the module is a test helper). A module is a helper when a cfg on it or on a
+    module above it holds only for tests or the Simulator (_test_or_simulator) and every cfg on the way
+    holds for `cargo test` (_in_cargo_test): it builds for the named tests and never for a device or
+    release build."""
+    current, directory, inline, (restricted, in_test) = place
     declared = _declaration(_read(current), module)
     if declared is None:
         return None
-    path, is_inline, test = declared
-    test_only = test_only or test
+    path, is_inline, cfgs = declared
+    helper = (restricted or any(_test_or_simulator(cfg) for cfg in cfgs),
+              in_test and all(_in_cargo_test(re.sub(r"\s+", "", cfg)) for cfg in cfgs))
     if is_inline:
-        return current, directory, (*inline, module), test_only
+        return current, directory, (*inline, module), helper
     # A mod-rs file (main.rs, mod.rs, or a file loaded through #[path]) owns its own directory; any
     # other file x.rs owns x/.
     if path is not None:
@@ -144,7 +173,7 @@ def _step(root, place, module):
         directory = target.parent if target.name == "mod.rs" else target.with_suffix("")
     if not target.is_file():
         raise SystemExit(f"{target.relative_to(root)} does not exist")
-    return target, directory, (), test_only
+    return target, directory, (), helper
 
 
 @cache
@@ -153,7 +182,7 @@ def _place(root, modules):
     declared."""
     if not modules:
         crate = root / CRATE
-        return crate / CRATE_ROOT, crate, (), False
+        return crate / CRATE_ROOT, crate, (), (False, True)
     parent = _place(root, modules[:-1])
     return None if parent is None else _step(root, parent, modules[-1])
 
@@ -322,7 +351,7 @@ def _used(root, path, module):
 
 @cache
 def _helpers(root, test):
-    """The test-only module files TEST's defining files name, and those files name, transitively."""
+    """The test helper module files TEST's defining files name, and those files name, transitively."""
     if test.startswith("python:"):
         return ()
     defining = _rust_files(root, test)
@@ -346,7 +375,7 @@ def _helpers(root, test):
             raise SystemExit(f"{test}: {error}") from None
         for target in used:
             place = _place(root, target)
-            if not place[3]:
+            if place[3] != (True, True):
                 continue
             pending.append((place[0], target[:len(target) - len(place[2])]))
             name = os.path.normpath(str(place[0].relative_to(root)))
@@ -368,7 +397,7 @@ def defining_files(root, test):
 
 
 def helper_files(root, test):
-    """The repository-relative test-only files that TEST's defining files use, other than those files,
+    """The repository-relative test helper files that TEST's defining files use, other than those files,
     in the order they are found."""
     return list(_helpers(Path(root), test))
 

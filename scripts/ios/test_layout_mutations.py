@@ -141,10 +141,12 @@ class LayoutMutationSelection(unittest.TestCase):
              ["l2a-reconnect-condition", "l3-notification-target", "l8-status-less", "l8-error-order", "l8-new-space"]),
             ("crates/yebisu/src/core/screen_tests/support.rs", ["l2c-herdr2-active-only", "l2c-per-pane-minimum"]),
             ("crates/yebisu/src/host_settings/test_support.rs", []),
-            ("crates/yebisu/src/mock_peer.rs", []),
+            ("crates/yebisu/src/terminal_links.rs", []),
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
+        # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 16)
 
     def test_select_prints_names_or_all(self):
         with tempfile.TemporaryDirectory() as tmp:

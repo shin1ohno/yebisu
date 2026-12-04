@@ -85,8 +85,8 @@ class Resolution(unittest.TestCase):
 
 
 class Helpers(unittest.TestCase):
-    """Review M1 of PR #319: the test-only modules a test's defining files name by a path, followed
-    through their own paths."""
+    """Review M1 of PR #319: the test helper modules (built for tests, and otherwise at most for the
+    Simulator) a test's defining files name by a path, followed through their own paths."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -128,11 +128,20 @@ class Helpers(unittest.TestCase):
                          ["crates/yebisu/src/hosts/test_support.rs", "crates/yebisu/src/palette/tests/support.rs"])
 
     def test_a_test_that_names_no_helper_has_none(self):
-        # A sibling test module (keys.rs) is not a helper unless it is named; production and
-        # test-or-Simulator modules (palette::model, mock_peer) are never helpers.
+        # A sibling test module (keys.rs) is not a helper unless it is named; a production module
+        # (palette::model) never is.
         self.write("palette/tests/input.rs",
-                   "use crate::palette::model::Model;\n#[test]\nfn escape() { crate::mock_peer::connect(); }\n")
+                   "use crate::palette::model::Model;\n#[test]\nfn escape() { let _ = Model; }\n")
         self.assertEqual(self.helpers("palette::tests::input::escape"), [])
+
+    def test_a_mock_built_for_tests_and_the_simulator_is_a_helper(self):
+        # Answer 1 of task 9b300954581f4554: mock_peer.rs (cfg(any(test, all(ios, sim)))) and the
+        # modules below it are helpers; they never build for a device or release build.
+        self.write("mock_peer.rs", "mod kind;\npub(crate) fn connect() { kind::k(); }\n")
+        self.write("mock_peer/kind.rs", "pub(super) fn k() {}\n")
+        self.write("palette/tests/input.rs", "#[test]\nfn escape() { crate::mock_peer::connect(); }\n")
+        self.assertEqual(self.helpers("palette::tests::input::escape"),
+                         ["crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/mock_peer/kind.rs"])
 
     def test_helpers_of_a_helper_are_followed(self):
         self.write("palette/tests/support.rs", "use crate::hosts::test_support::named_setup;\n")
@@ -140,18 +149,26 @@ class Helpers(unittest.TestCase):
         self.assertEqual(self.helpers("palette::tests::input::escape"),
                          ["crates/yebisu/src/palette/tests/support.rs", "crates/yebisu/src/hosts/test_support.rs"])
 
-    def test_only_modules_that_compile_only_under_test_are_helpers(self):
-        # cfg(all(test, ..)) over two lines with a comment in between counts; cfg(any(test, ..)) and
-        # cfg(not(test)) do not.
+    def test_only_modules_built_for_tests_and_at_most_the_simulator_are_helpers(self):
+        # cfg(all(test, ..)) over two lines with a comment in between, and cfg(any(test, <Simulator>))
+        # count. A module that also builds for a device (any(test, target_os = "ios"), any(test,
+        # feature = ..)), one the tests never build (a Simulator-only module) and cfg(not(test)) do not.
         self.write("hosts.rs", "#[cfg(all(\n    test,\n    not(target_os = \"ios\")\n))]\n// helpers\n"
-                   "pub(crate) mod test_support;\n#[cfg(any(test, target_os = \"ios\"))]\npub(crate) mod either;\n"
+                   "pub(crate) mod test_support;\n"
+                   "#[cfg(any(\n    test,\n    all(target_os = \"ios\", target_abi = \"sim\", feature = \"test-support\")\n))]\n"
+                   "pub(crate) mod simulator;\n"
+                   "#[cfg(any(test, target_os = \"ios\"))]\npub(crate) mod either;\n"
+                   "#[cfg(any(test, feature = \"test-support\"))]\npub(crate) mod featured;\n"
+                   "#[cfg(all(target_os = \"ios\", target_abi = \"sim\"))]\npub(crate) mod qa;\n"
                    "#[cfg(not(test))]\npub(crate) mod production;\n")
-        self.write("hosts/either.rs", "pub(crate) fn x() {}\n")
-        self.write("hosts/production.rs", "pub(crate) fn y() {}\n")
+        for name in ("simulator", "either", "featured", "qa", "production"):
+            self.write(f"hosts/{name}.rs", "pub(crate) fn x() {}\n")
         self.write("palette/tests/input.rs",
                    "#[test]\nfn escape() {\n    crate::hosts::test_support::named_setup();\n"
-                   "    crate::hosts::either::x();\n    crate::hosts::production::y();\n}\n")
-        self.assertEqual(self.helpers("palette::tests::input::escape"), ["crates/yebisu/src/hosts/test_support.rs"])
+                   "    crate::hosts::simulator::x();\n    crate::hosts::either::x();\n    crate::hosts::featured::x();\n"
+                   "    crate::hosts::qa::x();\n    crate::hosts::production::x();\n}\n")
+        self.assertEqual(self.helpers("palette::tests::input::escape"),
+                         ["crates/yebisu/src/hosts/test_support.rs", "crates/yebisu/src/hosts/simulator.rs"])
 
     def test_comments_and_literals_name_nothing(self):
         self.write("palette/tests/input.rs",
@@ -201,11 +218,12 @@ def load(name, filename):
     return module
 
 
-# The case test files that use each shared test helper of the crate, by `git grep` (independent of
-# the resolver): `git grep -lE 'super::support|tests::support' -- crates/yebisu/src/<dir>` and
-# `git grep -l 'hosts::test_support' -- crates/yebisu/src`. A helper missing here is used by no
-# file that defines a case's named test (other users, such as host_settings/test_support.rs's, are
-# left out). A new case whose test uses a helper fails CrateHelpers until it is added here.
+# The files that use each test helper of the crate, by `git grep` and independent of the resolver:
+# `git grep -lE 'super::support|tests::support' -- crates/yebisu/src/<dir>`, `git grep -l
+# 'hosts::test_support'`, `git grep -l 'mock_peer::'`, `git grep -l 'core_mock::'`, `git grep -l
+# 'qa_ax::peer'`, and the parent of a submodule for `use super::..` (mock_peer/kind.rs). Only users
+# that define a case's named test, or are helpers themselves, matter; a helper missing here is used by
+# no such file. A new case whose test uses a helper fails CrateHelpers until it is added here.
 HELPER_USERS = {
     "palette/tests/support.rs": [
         "palette/tests/entry_points.rs", "palette/tests/field.rs", "palette/tests/input.rs",
@@ -231,13 +249,35 @@ HELPER_USERS = {
     "shell/single_pane_tests/support.rs": [
         "shell/single_pane_tests/herdr2.rs", "shell/single_pane_tests/release.rs", "shell/single_pane_tests/rule.rs",
         "shell/single_pane_tests/split.rs", "shell/single_pane_tests/zoom.rs"],
+    # Built for tests and the Simulator QA app only (answer 1 of task 9b300954581f4554).
+    "mock_peer.rs": [
+        "action_tests.rs", "find/peer.rs", "mock_peer/kind.rs", "mock_peer/resize.rs", "native_menus_tests.rs",
+        "palette/tests/entry_points.rs", "palette/tests/retirement.rs", "palette/tests/support.rs",
+        "palette/tests/view.rs", "settings_pages/tests/toolbar_sync.rs", "shell/edit_bar_tests/support.rs",
+        "shell/fit_tests/too_small.rs", "shell/footer_tests.rs", "shell/herdr2_frame/new_space_tests.rs",
+        "shell/host_menus_tests/support.rs", "shell/sidebar_tests.rs", "shell/single_pane_tests/support.rs",
+        "shell/tab_row_tests.rs"],
+    "mock_peer/kind.rs": ["mock_peer.rs"],
+    "mock_peer/resize.rs": ["mock_peer.rs"],
+    "mock_peer/split.rs": ["mock_peer.rs"],
+    "mock_commands.rs": ["mock_peer.rs"],
+    "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
+    "core_mock/agent_menu.rs": ["core_mock.rs"],
+    "core_mock/doc.rs": ["core_mock.rs"],
+    "core_mock/history.rs": ["core_mock.rs"],
+    "core_mock/paste.rs": ["core_mock.rs", "palette/tests/support.rs"],
+    "core_mock/transport.rs": ["core_mock.rs", "core_mock/paste.rs"],
+    "find/peer.rs": ["palette/tests/input.rs"],
+    "offline_doc_qa.rs": ["core_mock.rs"],
+    "qa_ax_peer.rs": ["core_mock.rs", "mock_peer.rs", "qa_ax_peer_tests.rs"],
+    "terminal_links/qa.rs": ["core_mock.rs", "mock_peer.rs"],
 }
 TEST_ATTRIBUTE = re.compile(r"#\[\s*(?:\w+::)*test\b")
 
 
 def crate_modules():
-    """{file: (module, compiles only under test)} for every module file of the crate, from main.rs
-    through every `mod` declaration (inline modules included)."""
+    """{file: (module, (restricted to tests and the Simulator, built by `cargo test`))} for every module
+    file of the crate, from main.rs through every `mod` declaration (inline modules included)."""
     found = {}
     pending = [()]
     while pending:
@@ -265,17 +305,27 @@ def crate_modules():
     return found
 
 
+def users(helper, seen=()):
+    """The files that use HELPER (a path under SRC), directly or through another helper."""
+    direct = [SRC + path for path in HELPER_USERS.get(helper.removeprefix(SRC), [])]
+    found = set(direct)
+    for user in direct:
+        if user not in seen:
+            found |= users(user, (*seen, helper))
+    return found
+
+
 class CrateHelpers(unittest.TestCase):
-    """Review M1 of PR #319 on this repository's crate: for every helper file in the crate's test trees
-    (a file that compiles only under test and defines no test function), a diff of only that file
-    selects exactly the cases whose tests use it, in p12-mutations.py and in layout-mutations.py."""
+    """Review M1 of PR #319 on this repository's crate: for every file in the crate's test trees (a
+    module built for tests and otherwise at most for the Simulator), a diff of only that file selects
+    exactly the cases whose tests are defined in it or use it, in p12-mutations.py and in
+    layout-mutations.py."""
 
     @classmethod
     def setUpClass(cls):
         named_test_files.clear_caches()
         cls.modules = crate_modules()
-        cls.helpers = sorted(path for path, (_, test_only) in cls.modules.items()
-                             if test_only and not TEST_ATTRIBUTE.search((ROOT / path).read_text()))
+        cls.helpers = sorted(path for path, (_, status) in cls.modules.items() if status == (True, True))
         cls.scripts = {"p12": load("p12_mutations", "p12-mutations.py"),
                        "layout": load("layout_mutations", "layout-mutations.py")}
 
@@ -284,22 +334,27 @@ class CrateHelpers(unittest.TestCase):
         self.assertEqual(files - set(self.modules), {SRC + "main.rs"})
         for path in HELPER_USERS:
             self.assertIn(SRC + path, self.helpers)
-        # Every file under a tests/ or X_tests/ directory, or named X_tests.rs, is in a test tree.
-        for path, (_, test_only) in self.modules.items():
-            if re.search(r"(^|/)(tests|\w+_tests)(/|\.rs$)", path.removeprefix(SRC)):
-                self.assertTrue(test_only, path)
+        # Every file under a tests/ or X_tests/ directory, or named X_tests.rs, that `cargo test` builds on
+        # the macOS runner is in a test tree (notification_view/response_tests.rs builds only for iOS).
+        named = [path for path, (_, (_, in_test)) in self.modules.items()
+                 if in_test and re.search(r"(^|/)(tests|\w+_tests)(/|\.rs$)", path.removeprefix(SRC))]
+        self.assertGreater(len(named), 300)
+        self.assertEqual([path for path in named if path not in self.helpers], [])
+        self.assertEqual(self.modules[SRC + "notification_view/response_tests.rs"][1], (True, False))
+        # Files that also build for a device are not: terminal_links.rs (cfg(any(target_os = "ios", test))).
+        self.assertEqual(self.modules[SRC + "terminal_links.rs"][1], (False, True))
+        self.assertEqual(self.modules[SRC + "palette/model.rs"][1], (False, True))
 
     def expected(self, script, helper):
-        """The cases whose test-defining files use HELPER (HELPER_USERS) or are HELPER, plus those the
-        older X_tests/ rule selects for it."""
-        short = helper.removeprefix(SRC)
-        users = {helper, *(SRC + path for path in HELPER_USERS.get(short, []))}
+        """The cases whose test-defining files are HELPER or use it (HELPER_USERS), plus those the older
+        rules select for it (its source file, EXTRA_EDITS file, X_tests.rs or X_tests/ file)."""
+        files = {helper, *users(helper)}
         return [name for name, filename, _, _, test in script.CASES
-                if users & set(script.defining_files(script.ROOT, test)) or self.stem(script, name, filename, helper)]
+                if files & set(script.defining_files(script.ROOT, test)) or self.stem(script, name, filename, helper)]
 
     def stem(self, script, name, filename, helper):
-        """Whether the X_tests.rs / X_tests/ rule selects the case for HELPER (support.rs files under a
-        case's own X_tests/ directory)."""
+        """Whether the older rules select the case for HELPER: it is the case's source file (qa_ax_peer.rs
+        for core-frame-count) or a file under the case's own X_tests/ directory."""
         if script is self.scripts["p12"]:
             return any(script.touches(path, {helper}) for path in script.case_files(name, filename))
         return script.touches(filename, {helper})
@@ -310,10 +365,10 @@ class CrateHelpers(unittest.TestCase):
             with self.subTest(helper=helper):
                 self.assertEqual(script.select([helper]), self.expected(script, helper))
 
-    def test_every_helper_file_selects_exactly_the_p12_cases_whose_tests_use_it(self):
+    def test_every_test_tree_file_selects_exactly_the_p12_cases_whose_tests_use_it(self):
         self.check("p12")
 
-    def test_every_helper_file_selects_exactly_the_layout_cases_whose_tests_use_it(self):
+    def test_every_test_tree_file_selects_exactly_the_layout_cases_whose_tests_use_it(self):
         self.check("layout")
 
     def test_the_m1_helpers_select_their_users(self):
@@ -331,13 +386,23 @@ class CrateHelpers(unittest.TestCase):
         for path in ("settings_pages/tests/support.rs", "hosts/test_support.rs"):
             self.assertEqual(p12.select([SRC + path]), [])
 
+    def test_a_mock_for_tests_and_the_simulator_selects_its_users(self):
+        # Answer 1: mock_peer.rs selects every case whose tests run against it (about 75).
+        p12, layout = self.scripts["p12"], self.scripts["layout"]
+        self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (59, 16))
+        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 51)
+        self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 9)
+
     def test_an_unrelated_file_selects_nothing(self):
+        # terminal_links.rs is used by case tests but also builds for a device, so it is no helper.
+        used = {path for script in self.scripts.values() for *_, test in script.CASES
+                for path in [*script.defining_files(script.ROOT, test), *script.helper_files(script.ROOT, test)]}
+        self.assertTrue(any("terminal_links::" in (ROOT / path).read_text() for path in used if path.endswith(".rs")))
         for label, script in self.scripts.items():
             for path in ("docs/ci-simulator.md", SRC + "host_settings/test_support.rs", SRC + "core/paste_test_support.rs",
-                         SRC + "palette/tests/supports.rs", SRC + "mock_peer.rs", "Cargo.lock"):
+                         SRC + "palette/tests/supports.rs", SRC + "terminal_links.rs", SRC + "theme.rs", "Cargo.lock"):
                 with self.subTest(script=label, path=path):
                     self.assertEqual(script.select([path]), [])
-
 
 if __name__ == "__main__":
     unittest.main()
