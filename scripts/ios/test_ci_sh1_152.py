@@ -100,21 +100,27 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
 SELECTORS = ("p12-mutations.py", "layout-mutations.py", "named_test_files.py")
 
 
-def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None):
+def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                   renamed=None):
     """Every output of the filter step, as strings, and its log. SCOPE is the dispatch input (empty when
-    absent); SELECTORS replaces a mutation script's text in the checkout (for the selector guard's tests)."""
+    absent); SELECTORS replaces a mutation script's text in the checkout (for the selector guard's tests);
+    RENAMED maps a file of the base commit to the name the change moves it to, unchanged (git mv)."""
     code, outputs, log = run_filter_step(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
-                                         scope=scope, selectors=selectors)
+                                         scope=scope, selectors=selectors, renamed=renamed)
     assert code == 0, log
     return outputs, log
 
 
-def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None):
+def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                    renamed=None):
     """The filter step's exit code, outputs and combined stdout and stderr."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "README.md").write_text("base\n")
+    for path in renamed or {}:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("".join(f"line {number} of a file the change renames\n" for number in range(20)))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
     base = git(repo, "rev-parse", "HEAD")
@@ -122,6 +128,9 @@ def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False,
     for path in changed:
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text("changed\n")
+    for old, new in (renamed or {}).items():
+        (repo / new).parent.mkdir(parents=True, exist_ok=True)
+        git(repo, "mv", old, new)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "change")
     head = git(repo, "rev-parse", "HEAD")

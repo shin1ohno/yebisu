@@ -309,6 +309,25 @@ class P12ShardTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", verdict)
 
 
+class RenameTests(unittest.TestCase):
+    """Review L6 of PR #319: the changes job lists both sides of a rename (git diff --no-renames), so a
+    file moved away from its old name still selects what the old name selects."""
+
+    def test_a_pull_request_that_renames_a_case_file_runs_its_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, log = filter_outputs("pull_request", [], tmp, renamed={
+                "crates/yebisu/src/shell/host_menus.rs": "crates/yebisu/src/shell/host_menus_moved.rs"})
+        self.assertIn("  crates/yebisu/src/shell/host_menus.rs\n", log)
+        self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]), ("true", "menu-scope-host-space"))
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-long-press-match"))
+
+    def test_a_main_push_that_renames_an_edit_menu_file_runs_edit_menu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("push", [], tmp, renamed={
+                "scripts/ios/smoke-qa/Tests/EditMenuQA.swift": "docs/EditMenuQA.swift"})
+        self.assertEqual(outputs["edit-menu"], "true")
+
+
 class SelectorGuardTests(unittest.TestCase):
     """A broken --select can never mean "run nothing" (answer-1.md condition 3)."""
 

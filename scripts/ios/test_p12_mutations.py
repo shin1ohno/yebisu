@@ -166,9 +166,8 @@ class Anchors(unittest.TestCase):
                          [f"M-F12-settings-close: extra source anchor must occur exactly once in {filename}"])
 
 
-class RunOrder(unittest.TestCase):
-    """A1: every baseline first, one build and run per mutation, a byte check of each restore, and one
-    final batch on the restored source. `run` is faked; no build."""
+class FakeRun:
+    """Two cases on a temporary source tree, with `run` faked; no build."""
 
     def setUp(self):
         self.module = load()
@@ -202,6 +201,11 @@ class RunOrder(unittest.TestCase):
         if name == self.survivor:
             return 0, f"test {test} ... ok\n1 passed; 0 failed"
         return 101, f"test {test} ... FAILED\nthread 'x' panicked at src/x.rs:1:1:\nassertion failed"
+
+
+class RunOrder(FakeRun, unittest.TestCase):
+    """A1: every baseline first, one build and run per mutation, a byte check of each restore, and one
+    final batch on the restored source."""
 
     def test_baselines_then_one_run_per_mutation_then_one_final_batch(self):
         self.module.main([])
@@ -258,6 +262,54 @@ class RunOrder(unittest.TestCase):
         self.assertEqual(str(raised.exception), "second: baseline did not run and pass the named regression")
         self.assertEqual([name for name, _ in self.calls], ["first-baseline"])
         self.assertEqual(self.sources(), self.originals)
+
+
+class HeadChecked(FakeRun, unittest.TestCase):
+    """Review L6 of PR #319: the HEAD_CHECKED cases' source must equal HEAD before the baseline, before the
+    mutation and after the restore. `git show HEAD:` is faked by HEAD below; no build."""
+
+    def setUp(self):
+        super().setUp()
+        self.head = dict(self.originals)
+        self.module.head_bytes = lambda filename: self.head[filename].encode()
+        self.module.HEAD_CHECKED = {"first"}
+
+    def test_the_two_cases_stay_head_checked(self):
+        module = load()
+        self.assertEqual(module.HEAD_CHECKED, {"M-F11-stale-ticket", "M-F9-inline"})
+        self.assertLessEqual(module.HEAD_CHECKED, {case[0] for case in module.CASES})
+
+    def test_a_source_equal_to_head_runs_the_whole_order(self):
+        self.module.main([])
+        self.assertEqual([name for name, _ in self.calls],
+                         ["first-baseline", "second-baseline", "first", "second", "first-restored", "second-restored"])
+
+    def test_a_source_that_differs_from_head_stops_before_any_baseline(self):
+        self.head["a.rs"] = "fn a() { 9 }\n"
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD before mutation")
+        self.assertEqual(self.calls, [])
+
+    def test_the_mutation_refuses_a_source_that_differs_from_head(self):
+        self.head["a.rs"] = "fn a() { 9 }\n"
+        self.module.OUT.mkdir()
+        with self.assertRaises(SystemExit) as raised:
+            self.module.mutate(*self.module.CASES[0])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD before mutation")
+        self.assertEqual((self.calls, self.sources()), ([], self.originals))
+
+    def test_a_head_that_moved_during_the_mutation_fails_after_the_restore(self):
+        def moving_head(name, test):
+            if name == "first":
+                self.head["a.rs"] = "fn a() { 9 }\n"
+            return self.fake_run(name, test)
+        self.module.run = moving_head
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD after restoration")
+        self.assertEqual(self.sources(), self.originals)
+        self.assertFalse((self.module.OUT / "verdict.json").exists())
 
 
 class Shards(unittest.TestCase):
