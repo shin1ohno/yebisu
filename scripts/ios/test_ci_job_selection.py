@@ -16,7 +16,8 @@ from unittest.mock import patch
 from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas
 
 
-MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations")
+MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+MUTATION_JOBS = ("p12-mutations", "layout-mutations")
 REPOSITORY = "shin1ohno/yebisu"
 MAIN = "1" * 40
 HEAD = "2" * 40
@@ -48,7 +49,7 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", WORKFLOW)
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("schedule", ["docs/ci-simulator.md"], tmp, skipped_jobs=" ".join(MACOS_JOBS))
-        self.assertEqual(selected, dict.fromkeys((*MACOS_JOBS, "layout-mutations"), True))
+        self.assertEqual(selected, dict.fromkeys(MACOS_JOBS, True))
 
     def test_main_push_omits_only_the_jobs_named_by_evidence(self):
         # The push touches one of edit-menu's own files, so only the evidence decides here; a push outside
@@ -56,9 +57,9 @@ class WorkflowSelectionTests(unittest.TestCase):
         for skipped_jobs in ("", "simulator-smoke", "check edit-menu", "p12-mutations"):
             with self.subTest(skipped_jobs=skipped_jobs), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
-                # A main push runs no p12 mutations (owner decision 2026-12-04), whatever the evidence says.
-                expected = {name: name not in skipped_jobs.split() and name != "p12-mutations" for name in MACOS_JOBS}
-                self.assertEqual(selected, {**expected, "layout-mutations": True})
+                # A main push runs no mutation job (owner decision 2026-12-04), whatever the evidence says.
+                expected = {name: name not in skipped_jobs.split() and name not in MUTATION_JOBS for name in MACOS_JOBS}
+                self.assertEqual(selected, expected)
         self.assertIn("        continue-on-error: true\n        env:\n          GH_TOKEN:", WORKFLOW)
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
 
@@ -84,35 +85,69 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Native menu source mutations",
                                       "- name: Upload mutation evidence"])
 
-    def test_mutations_step_and_upload_use_the_changes_output(self):
-        condition = "needs.changes.outputs.layout-mutations == 'true'"
+    def test_layout_mutations_run_in_their_own_job_not_in_check(self):
+        check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
+        layout = WORKFLOW.split("\n  layout-mutations:\n", 1)[1]
+        for text in ("- name: Layout geometry source mutations", "scripts/ios/layout-mutations.py",
+                     "- name: Upload layout mutation evidence", "layout-mutation-evidence"):
+            self.assertNotIn(text, check)
+            self.assertEqual(layout.count(text), 1, text)
+        self.assertIn("    needs: changes\n    if: needs.changes.outputs.layout-mutations == 'true'\n"
+                      "    runs-on: xcode-27\n", layout)
         self.assertIn("layout-mutations: ${{ steps.filter.outputs.layout-mutations }}", WORKFLOW)
-        self.assertIn(f"- name: Layout geometry source mutations\n        if: {condition}", WORKFLOW)
-        self.assertIn(f"- name: Upload layout mutation evidence\n        if: always() && {condition}", WORKFLOW)
+        self.assertIn("layout-cases: ${{ steps.filter.outputs.layout-cases }}", WORKFLOW)
+        self.assertIn("      - name: Layout geometry source mutations\n        env:\n"
+                      "          LAYOUT_CASES: ${{ needs.changes.outputs.layout-cases }}\n"
+                      "        run: python3 scripts/ios/layout-mutations.py $LAYOUT_CASES\n", layout)
+        self.assertIn("      - name: Upload layout mutation evidence\n        if: always()\n", layout)
+        steps = [line.strip() for line in layout.splitlines() if line.startswith("      - ")]
+        self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Layout geometry source mutations",
+                                      "- name: Upload layout mutation evidence"])
 
-    def test_pr_mutations_match_the_plan_paths(self):
-        for path in (
-            "crates/yebisu/src/layout.rs", "crates/yebisu/src/layout/height.rs",
-            "crates/yebisu/src/shell_tests.rs", "crates/yebisu/src/settings/input_options.rs",
-            "crates/yebisu/src/settings_pages/toolbar_sync.rs", "crates/yebisu/src/core/screen.rs",
-            "crates/yebisu/src/core/screen_tests/panel.rs", "crates/yebisu/src/terminal_input.rs",
-            "scripts/ios/layout-mutations.py", "scripts/guarded.py", ".github/workflows/ci.yml",
-            "Cargo.lock", "Cargo.toml", "crates/yebisu/Cargo.toml", "rust-toolchain.toml",
-            ".cargo/config.toml", "justfile",
+    def test_pr_layout_mutations_run_the_cases_of_the_touched_files(self):
+        for path, cases in (
+            ("crates/yebisu/src/shell/footer.rs", "l2b-footer-hosts l2b-herdr2-new-space l2b-footer-settings"),
+            ("crates/yebisu/src/shell/footer_tests/hosts.rs", "l2b-footer-hosts l2b-herdr2-new-space l2b-footer-settings"),
+            ("crates/yebisu/src/shell/tab_row_tests.rs", "l2a-close-hit"),
+            ("crates/yebisu/src/core/screen.rs", None),
         ):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                self.assertTrue(decisions("pull_request", [path], tmp)["layout-mutations"])
-        unrelated = ["docs/ci-simulator.md", "crates/yebisu/src/core/screening.rs",
-                     "crates/yebisu/src/settings_sheet.rs", "crates/yebisu/src/core/paste.rs",
-                     "scripts/ios/p12-mutations.py", ".github/workflows/testflight.yml"]
+                outputs, _ = filter_outputs("pull_request", [path], tmp)
+                self.assertEqual(outputs["layout-mutations"], "true")
+                if cases is not None:
+                    self.assertEqual(outputs["layout-cases"], cases)
+                else:
+                    self.assertEqual(len(outputs["layout-cases"].split()), 2)
+        # The build inputs and the workflow no longer select any case; only the script itself selects every case.
+        unrelated = ["docs/ci-simulator.md", "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/settings_sheet.rs",
+                     "crates/yebisu/src/core/paste.rs", "scripts/ios/p12-mutations.py", ".github/workflows/testflight.yml",
+                     ".github/workflows/ci.yml", "Cargo.lock", "scripts/guarded.py", "justfile"]
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertFalse(decisions("pull_request", unrelated, tmp)["layout-mutations"])
+            outputs, _ = filter_outputs("pull_request", unrelated, tmp)
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("false", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("pull_request", ["scripts/ios/layout-mutations.py", "docs/ci-simulator.md"], tmp)
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", ""))
 
-    def test_missing_pr_diff_keeps_check_without_claiming_mutations_matched(self):
+    def test_layout_mutations_run_every_case_at_night_and_on_dispatch_and_none_on_a_main_push(self):
+        for event, expected in (("schedule", ("true", "")), ("workflow_dispatch", ("true", "")), ("push", ("false", ""))):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                outputs, _ = filter_outputs(event, ["crates/yebisu/src/shell/footer.rs"], tmp)
+                self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("pull_request", ["docs/ci-simulator.md"], tmp, invalid_diff=True)
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", ""))
+
+    def test_every_pull_request_checks_every_layout_anchor_in_the_changes_job(self):
+        changes = WORKFLOW.split("\n  changes:\n", 1)[1].split("\n  commit-subjects:\n", 1)[0]
+        step = changes.split("      - name: Mutation source anchors\n        if: github.event_name == 'pull_request'\n", 1)[1]
+        self.assertIn("python3 scripts/ios/layout-mutations.py --check-anchors", step)
+
+    def test_missing_pr_diff_runs_check_and_every_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("pull_request", ["docs/ci-simulator.md"], tmp, invalid_diff=True)
         self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
-                                    "p12-mutations": True, "layout-mutations": False})
+                                    "p12-mutations": True, "layout-mutations": True})
 
     def test_test_only_paths_are_in_the_applicable_simulator_areas(self):
         for path, edit_menu in (("crates/yebisu/src/find/settle_tests.rs", False),
@@ -205,7 +240,7 @@ def successful_jobs():
             "status": "completed", "conclusion": "success",
             "steps": [{"name": step, "status": "completed", "conclusion": "success"} for step in (
                 "Set up job",
-                {"check": "Layout geometry source mutations", "edit-menu": CHECKOUT_STEP}.get(name, name),
+                {"edit-menu": CHECKOUT_STEP}.get(name, name),
                 "Complete job",
             )],
         }
@@ -283,17 +318,18 @@ class EvidenceTests(unittest.TestCase):
         self.jobs[1]["conclusion"] = "failure"
         self.jobs[3]["steps"] = []
         self.jobs[3]["runner_id"] = 0
-        self.assertEqual(self.run_step(), ["edit-menu", "p12-mutations"])
+        self.assertEqual(self.run_step(), ["edit-menu", "p12-mutations", "layout-mutations"])
 
-    def test_missing_mutation_step_and_absent_job_in_latest_attempt_run_again(self):
+    def test_absent_job_in_latest_attempt_runs_again(self):
+        # check no longer runs layout mutations (they have their own job), so its own steps are the evidence.
         del self.jobs[0]["steps"][1]
         self.jobs.pop(1)
         self.responses[JOB_LIST]["total_count"] -= 1
-        self.assertEqual(self.run_step(), ["edit-menu", "layout-smoke", "p12-mutations"])
+        self.assertEqual(self.run_step(), ["check", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_checkout_tree_mismatch_runs_edit_menu_again(self):
         self.responses[f"git/commits/{MERGE}"]["tree"]["sha"] = OTHER_TREE
-        self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations"])
+        self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_missing_or_ambiguous_checkout_proof_runs_edit_menu_again(self):
         steps = self.jobs[2]["steps"]
@@ -306,7 +342,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(checkout_steps=checkout_steps), patch.dict(
                 self.jobs[2], {"steps": [steps[0], *checkout_steps, steps[-1]]}
             ):
-                self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations"])
+                self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_gh_denial_puts_the_status_and_message_in_the_log_and_summary(self):
         token = "example-workflow-token"
@@ -343,7 +379,8 @@ class EvidenceTests(unittest.TestCase):
     def test_duplicate_job_is_ambiguous_even_when_both_pass(self):
         self.jobs.append(copy.deepcopy(self.jobs[0]))
         self.responses[JOB_LIST]["total_count"] += 1
-        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations"])
+        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations",
+                                           "layout-mutations"])
 
 
 if __name__ == "__main__":

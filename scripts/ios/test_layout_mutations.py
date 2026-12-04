@@ -62,6 +62,50 @@ class LayoutMutationAnchors(unittest.TestCase):
         self.assertIn("gone: source anchor must occur exactly once in layout.rs", str(raised.exception))
 
 
+class LayoutMutationSelection(unittest.TestCase):
+    """--select and --check-anchors (owner decision 2026-12-04): pure file reads, no build."""
+
+    def setUp(self):
+        self.module = load()
+        self.module.run = lambda *_: self.fail("a selection mode ran a test")
+
+    def main(self, *argv):
+        import contextlib
+        import io
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.module.main(argv)
+        return stdout.getvalue()
+
+    def test_a_source_file_and_its_test_files_select_its_cases(self):
+        footer = [name for name, filename, *_ in self.module.CASES if filename == "shell/footer.rs"]
+        self.assertEqual(len(footer), 3)
+        for path in ("crates/yebisu/src/shell/footer.rs", "crates/yebisu/src/shell/footer_tests.rs",
+                     "crates/yebisu/src/shell/footer_tests/hosts.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), footer)
+
+    def test_unrelated_paths_select_nothing_and_the_script_selects_everything(self):
+        self.assertEqual(self.module.select(["crates/yebisu/src/shell/footers.rs", "Cargo.lock",
+                                             ".github/workflows/ci.yml", "scripts/ios/p12-mutations.py"]), [])
+        self.assertIsNone(self.module.select(["scripts/ios/layout-mutations.py"]))
+
+    def test_select_prints_names_or_all(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed.txt"
+            changed.write_text("crates/yebisu/src/shell/tab_row_tests.rs\n")
+            self.assertEqual(self.main("--select", str(changed)), "l2a-close-hit\n")
+            changed.write_text("scripts/ios/layout-mutations.py\n")
+            self.assertEqual(self.main("--select", str(changed)), "all\n")
+
+    def test_check_anchors_passes_today_and_fails_on_a_stale_anchor(self):
+        self.assertIn("all 35 source anchors occur exactly once", self.main("--check-anchors"))
+        self.module.CASES = [("gone", "layout.rs", "// not in the source", "", "layout::tests::x")]
+        with self.assertRaises(SystemExit) as raised:
+            self.main("--check-anchors")
+        self.assertEqual(str(raised.exception), "gone: source anchor must occur exactly once in layout.rs")
+
+
 class LayoutMutationOrder(unittest.TestCase):
     """main() runs every baseline on the unmodified source first (issue #257),
     then each mutation, and keeps both gates. `run` is faked; no build."""
@@ -113,6 +157,16 @@ class LayoutMutationOrder(unittest.TestCase):
         verdict = json.loads((self.module.OUT / "verdict.json").read_text())
         self.assertEqual([(case["mutation"], case["baseline_seconds"], case["mutation_seconds"])
                           for case in verdict["cases"]], [("first", 0.1, 0.2), ("second", 0.1, 0.2)])
+
+    def test_named_cases_run_alone_and_unknown_names_refuse(self):
+        self.module.run = self.fake_run
+        self.module.main(["second"])
+        self.assertEqual([name for name, _ in self.calls], ["second-baseline", "second"])
+        verdict = json.loads((self.module.OUT / "verdict.json").read_text())
+        self.assertEqual([case["mutation"] for case in verdict["cases"]], ["second"])
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main(["third"])
+        self.assertEqual(str(raised.exception), "unknown mutation(s): ['third']")
 
     def test_a_failing_baseline_stops_before_any_mutation(self):
         # Negative control for the baseline gate: the second test fails on the

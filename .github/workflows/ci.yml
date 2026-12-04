@@ -31,6 +31,7 @@ jobs:
       edit-menu: ${{ steps.filter.outputs.edit-menu }}
       layout-smoke: ${{ steps.filter.outputs.layout-smoke }}
       layout-mutations: ${{ steps.filter.outputs.layout-mutations }}
+      layout-cases: ${{ steps.filter.outputs.layout-cases }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +50,7 @@ jobs:
           import re
           import subprocess
 
-          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations")
+          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -124,10 +125,6 @@ jobs:
                   if len(matches) != 1 or not complete(matches[0], run_id, head):
                       continue
                   job = matches[0]
-                  if name == "check" and not any(
-                      step["name"] == "Layout geometry source mutations" for step in job["steps"]
-                  ):
-                      continue
                   job_id = job["id"]
                   require(type(job_id) is int and job_id > 0, "invalid job ID")
                   if name == "edit-menu":
@@ -348,8 +345,6 @@ jobs:
           #                     the terminal input the checks drive
           # A push whose diff is unavailable selects edit-menu.
           menu_own='^(scripts/ios/smoke-qa/Tests/(EditMenu[^/]*|SmokeQA\+(Handoff|Input|Settings)\.swift)$|scripts/ios/(sh1-15[0-9][^/]*|sh1_152[^/]*|p8-native[^/]*|selection-settings[^/]*|ci-sh1-152\.py)$|crates/yebisu/src/(edit_menu|native_menus|native_edit|native_observer|handoff|terminal_input)[^/]*(/|$))'
-          # Plan section 4.2: mutation targets, their tests and build inputs.
-          mutations='^(crates/yebisu/src/(layout|shell|settings|settings_pages|core/screen|terminal_input)(\.rs$|/|_tests)|scripts/ios/layout-mutations\.py$|scripts/guarded\.py$|\.github/workflows/ci\.yml$|Cargo\.(lock|toml)$|crates/yebisu/Cargo\.toml$|rust-toolchain\.toml$|\.cargo/|justfile$)'
           emit() {
             echo "$1=$2" >> "$GITHUB_OUTPUT"
             if [[ "$2" == true ]]; then
@@ -380,34 +375,38 @@ jobs:
               echo "  the diff touches $1's area: run it locally; main runs it after the merge"
             fi
           }
-          # P12 source mutations (owner decision 2026-12-04): a pull request runs
-          # the cases whose source file, X_tests.rs or X_tests/ test file, or
-          # EXTRA_EDITS file its diff touches (p12-mutations.py --select); a pull
-          # request without a usable diff, or one that changes p12-mutations.py
-          # or p12-oracle.py, runs every case. A main push runs none. The nightly
-          # run and a manual dispatch run every case. An empty p12-cases with
-          # p12-mutations=true means every case.
-          p12_cases=''
-          if [[ "$EVENT_NAME" == push ]]; then
-            emit p12-mutations false
-            echo "  a main push runs no p12 mutations; the nightly run runs every case"
-          elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
-            emit p12-mutations true
-            echo "  p12 mutations: every case"
-          else
-            p12_cases=$(python3 scripts/ios/p12-mutations.py --select "$changed")
-            if [[ "$p12_cases" == all ]]; then
-              p12_cases=''
-              emit p12-mutations true
-              echo "  p12 mutations: every case (the diff changes the mutation script or its oracle)"
-            elif [[ -n "$p12_cases" ]]; then
-              emit p12-mutations true
-              echo "  p12 mutations: $p12_cases"
+          # Source mutations, p12-mutations and layout-mutations (owner decision
+          # 2026-12-04): a pull request runs the cases whose source file,
+          # X_tests.rs or X_tests/ test file, or (p12) EXTRA_EDITS file its diff
+          # touches (<script> --select), and skips the job when there is none. A
+          # pull request without a usable diff, or one that changes the mutation
+          # script (or p12-oracle.py for p12), runs every case. A main push runs
+          # none. The nightly run and a manual dispatch run every case. An empty
+          # <output> with the job selected means every case.
+          mutations() {
+            local job=$1 output=$2 script=$3 cases=''
+            if [[ "$EVENT_NAME" == push ]]; then
+              emit "$job" false
+              echo "  a main push runs no $job; the nightly run runs every case"
+            elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
+              emit "$job" true
+              echo "  $job: every case"
             else
-              emit p12-mutations false
+              cases=$(python3 "$script" --select "$changed")
+              if [[ "$cases" == all ]]; then
+                cases=''
+                emit "$job" true
+                echo "  $job: every case (the diff changes the mutation script)"
+              elif [[ -n "$cases" ]]; then
+                emit "$job" true
+                echo "  $job: $cases"
+              else
+                emit "$job" false
+              fi
             fi
-          fi
-          echo "p12-cases=$p12_cases" >> "$GITHUB_OUTPUT"
+            echo "$output=$cases" >> "$GITHUB_OUTPUT"
+          }
+          mutations p12-mutations p12-cases scripts/ios/p12-mutations.py
           decide check "$check"
           simulator simulator-smoke "$smoke"
           if [[ "$EVENT_NAME" == push && "$push_diff" == true ]] && ! grep -Eq "$menu_own" "$changed"; then
@@ -418,21 +417,18 @@ jobs:
           fi
           if [[ "$EVENT_NAME" == pull_request ]]; then
             emit layout-smoke false
-            if [[ "$diff_available" == true ]] && grep -Eq "$mutations" "$changed"; then
-              emit layout-mutations true
-            else
-              emit layout-mutations false
-            fi
           else
             decide layout-smoke ''
-            emit layout-mutations true
           fi
+          mutations layout-mutations layout-cases scripts/ios/layout-mutations.py
       # Every mutation case's source anchor, on every pull request, without a
       # build: a PR that rewrites a mutated line fails here in seconds, whether
       # or not its diff selects that case.
       - name: Mutation source anchors
         if: github.event_name == 'pull_request'
-        run: python3 scripts/ios/p12-mutations.py --check-anchors
+        run: |
+          python3 scripts/ios/p12-mutations.py --check-anchors
+          python3 scripts/ios/layout-mutations.py --check-anchors
   # The release changelog uses commit subjects. Check every PR, including ones
   # with no macOS jobs, and the commits introduced by the main tip at night.
   commit-subjects:
@@ -623,7 +619,8 @@ jobs:
     if: needs.changes.outputs.check == 'true'
     runs-on: xcode-27
     # 32-33 min with 32 layout mutations (PR 73); run 44276079121 reached 40 min at
-    # 33 of 35 (layout-mutations alone took 22 min), so 40 left no room.
+    # 33 of 35 (layout-mutations alone took 22 min), so 40 left no room. The layout
+    # mutations now run in their own job (layout-mutations, 2026-12-04).
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -683,15 +680,6 @@ jobs:
       # here, not on a Simulator.
       - name: QA identifiers
         run: python3 scripts/ios/qa-ax-ids-check.py
-      - name: Layout geometry source mutations
-        if: needs.changes.outputs.layout-mutations == 'true'
-        run: python3 scripts/ios/layout-mutations.py
-      - name: Upload layout mutation evidence
-        if: always() && needs.changes.outputs.layout-mutations == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: layout-mutation-evidence
-          path: target/layout-mutations/
   p12-mutations:
     needs: changes
     if: needs.changes.outputs.p12-mutations == 'true'
@@ -827,3 +815,70 @@ jobs:
             target/ios-p3/
             target/ios-p10/
             target/disk.log
+  # Layout geometry source mutations, moved out of check (owner decision
+  # 2026-12-04). The changes job selects the cases: the ones a pull request's
+  # diff touches, every case on a pull request without a usable diff or one that
+  # changes layout-mutations.py, none on a main push, every case in the nightly
+  # run and a manual dispatch. Same runner and setup as check; its own cache key.
+  layout-mutations:
+    needs: changes
+    if: needs.changes.outputs.layout-mutations == 'true'
+    runs-on: xcode-27
+    # The 35 cases took 28-40 min inside check; 90 also covers a cold build.
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # Cargo cache: the same two steps as edit-menu (see the comment there).
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install just
+        run: brew install just
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      # No case names (an empty layout-cases) runs every case.
+      - name: Layout geometry source mutations
+        env:
+          LAYOUT_CASES: ${{ needs.changes.outputs.layout-cases }}
+        run: python3 scripts/ios/layout-mutations.py $LAYOUT_CASES
+      - name: Upload layout mutation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-mutation-evidence
+          path: target/layout-mutations/

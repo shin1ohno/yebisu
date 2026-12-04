@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
 TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 
-RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke']
+RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke', 'layout-mutations']
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.

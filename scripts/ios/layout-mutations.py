@@ -8,10 +8,15 @@ Same shape as p12-mutations.py: each test runs once on the original source and
 once on the mutation, through scripts/guarded.py. All baselines run first, on
 the unmodified source, so the original crate is built once. Durations go to
 the log and to target/layout-mutations/verdict.json.
+
+    layout-mutations.py [CASE ...]           every case, or only the named ones
+    layout-mutations.py --select CHANGED     the cases a diff selects, or "all"
+    layout-mutations.py --check-anchors      every anchor, without a build
 """
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -185,6 +190,27 @@ CASES = [
 ]
 
 
+# A pull request runs the cases its diff touches; a change to this script runs
+# every case (owner decision 2026-12-04).
+FULL_SET_FILES = ("scripts/ios/layout-mutations.py",)
+
+
+def touches(filename, changed):
+    """Whether the diff touches the case's source file or its X_tests.rs or X_tests/ test files."""
+    path = f"crates/yebisu/src/{filename}"
+    stem = path.removesuffix(".rs")
+    return (path in changed or f"{stem}_tests.rs" in changed
+            or any(other.startswith(f"{stem}_tests/") for other in changed))
+
+
+def select(changed):
+    """The case names a diff selects, or None for every case."""
+    changed = {line.strip() for line in changed if line.strip()}
+    if changed & set(FULL_SET_FILES):
+        return None
+    return [name for name, filename, _, _, _ in CASES if touches(filename, changed)]
+
+
 def run(name, test):
     started = time.monotonic()
     result = subprocess.run(["python3", "scripts/guarded.py", "cargo", "test", "--locked", "-p", "yebisu", test,
@@ -203,14 +229,14 @@ def stale_anchors():
             for name, filename, old, _, _ in CASES if (SRC / filename).read_text().count(old) != 1]
 
 
-def baselines():
+def baselines(cases):
     """Run every case's named test on the unmodified source, before any mutation.
     Every baseline sees the same source, so only the first one compiles; running
     each right before its mutation rebuilt the original crate once per case,
     about half of the step's time (issue #257: 23-24 of 47-48 min on the runs
     that hit the check job's 60-minute limit)."""
     seconds = {}
-    for name, _, _, _, test in CASES:
+    for name, _, _, _, test in cases:
         code, output, baseline = run(name + "-baseline", test)
         if code or "1 passed; 0 failed" not in output:
             raise SystemExit(f"{name}: baseline did not run and pass the named regression")
@@ -219,16 +245,30 @@ def baselines():
     return seconds
 
 
-def main():
+def main(argv=()):
+    argv = list(argv)
+    if argv[:1] == ["--select"]:
+        if len(argv) != 2:
+            raise SystemExit("usage: layout-mutations.py --select CHANGED_FILES")
+        names = select(Path(argv[1]).read_text().splitlines())
+        print("all" if names is None else " ".join(names))
+        return
     stale = stale_anchors()
     if stale:
         raise SystemExit("\n".join(stale))
+    if argv == ["--check-anchors"]:
+        print(f"layout-mutations: all {len(CASES)} source anchors occur exactly once")
+        return
+    unknown = set(argv) - {case[0] for case in CASES}
+    if unknown:
+        raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
+    cases = [case for case in CASES if not argv or case[0] in argv]
     OUT.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    passed = baselines()
+    passed = baselines(cases)
     print(f"layout-mutations: {len(passed)} baselines passed in {round(time.monotonic() - started, 1)}s", flush=True)
     results = []
-    for name, filename, old, new, test in CASES:
+    for name, filename, old, new, test in cases:
         path = SRC / filename
         original = path.read_text()
         baseline = passed[name]
@@ -252,4 +292,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

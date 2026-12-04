@@ -93,7 +93,7 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
 
 # The mutation scripts the filter runs to select cases (--select). They are copied
 # into the throwaway checkout after its commits, so the diff stays the test's own.
-SELECTORS = ("p12-mutations.py",)
+SELECTORS = ("p12-mutations.py", "layout-mutations.py")
 
 
 def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
@@ -398,18 +398,18 @@ class PullRequestSimulatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["docs/ci-simulator.md"], tmp, invalid_diff=True)
         self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
-                                    "layout-smoke": False, "layout-mutations": False})
+                                    "layout-smoke": False, "layout-mutations": True})
         self.assertEqual(areas, set())
 
     def test_main_push_schedule_and_manual_runs_select_every_simulator_job(self):
         """Every Simulator job, except that a main push selects edit-menu only for its own files (owner decision
-        2026-11-27, PathFilterTests)."""
+        2026-11-27, PathFilterTests). A main push runs no mutation job (owner decision 2026-12-04)."""
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 selected, log = run_filter(event, ["docs/ci-simulator.md"], tmp)
             self.assertEqual(selected, {"check": True, "p12-mutations": event != "push", "simulator-smoke": True,
                                         "edit-menu": event != "push",
-                                        "layout-smoke": True, "layout-mutations": True})
+                                        "layout-smoke": True, "layout-mutations": event != "push"})
             self.assertNotIn("area", log)
 
     def test_the_jobs_themselves_refuse_a_pull_request(self):
