@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      # A dispatch without this input runs every job, like the nightly run.
+      scope:
+        description: 'all: every job; mutations: only the two source mutation jobs, every case'
+        type: choice
+        options: [all, mutations]
+        default: all
   schedule:
     - cron: '0 18 * * *' # 03:00 JST
 permissions:
@@ -27,6 +34,7 @@ jobs:
       check: ${{ steps.filter.outputs.check }}
       p12-mutations: ${{ steps.filter.outputs.p12-mutations }}
       p12-cases: ${{ steps.filter.outputs.p12-cases }}
+      p12-shards: ${{ steps.filter.outputs.p12-shards }}
       simulator-smoke: ${{ steps.filter.outputs.simulator-smoke }}
       edit-menu: ${{ steps.filter.outputs.edit-menu }}
       layout-smoke: ${{ steps.filter.outputs.layout-smoke }}
@@ -175,6 +183,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          SCOPE: ${{ inputs.scope }}
           SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}
         run: |
           set -euo pipefail
@@ -353,8 +362,16 @@ jobs:
               echo "$1: skip"
             fi
           }
+          # A manual dispatch with scope=mutations runs only the two mutation jobs.
+          only_mutations=false
+          if [[ "$EVENT_NAME" == workflow_dispatch && "${SCOPE:-all}" == mutations ]]; then
+            only_mutations=true
+          fi
           decide() {
-            if [[ "$EVENT_NAME" == push && " $SKIPPED_JOBS " == *" $1 "* ]]; then
+            if [[ "$only_mutations" == true ]]; then
+              emit "$1" false
+              echo "  $1: not in this dispatch's scope (mutations)"
+            elif [[ "$EVENT_NAME" == push && " $SKIPPED_JOBS " == *" $1 "* ]]; then
               emit "$1" false
             elif [[ "$all" == true ]] || grep -Eq "$2" "$changed"; then
               emit "$1" true
@@ -382,24 +399,41 @@ jobs:
           # pull request without a usable diff, or one that changes the mutation
           # script (or p12-oracle.py for p12), runs every case. A main push runs
           # none. The nightly run and a manual dispatch run every case. An empty
-          # <output> with the job selected means every case.
+          # <output> with the job selected means every case. Only the exact word
+          # `all` selects every case; any other word must be a case name the
+          # script lists, and an empty selection for a diff that touches a file a
+          # case edits fails this step, so a broken selector never runs nothing.
           mutations() {
-            local job=$1 output=$2 script=$3 cases=''
+            local job=$1 output=$2 script=$3 cases='' name known targets
+            run_all=false
             if [[ "$EVENT_NAME" == push ]]; then
               emit "$job" false
               echo "  a main push runs no $job; the nightly run runs every case"
             elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
+              run_all=true
               emit "$job" true
               echo "  $job: every case"
             else
               cases=$(python3 "$script" --select "$changed")
+              known=$(python3 "$script" --list)
+              targets=$(python3 "$script" --files)
               if [[ "$cases" == all ]]; then
                 cases=''
+                run_all=true
                 emit "$job" true
                 echo "  $job: every case (the diff changes the mutation script)"
               elif [[ -n "$cases" ]]; then
+                for name in $cases; do
+                  if ! grep -Fqx -- "$name" <<< "$known"; then
+                    echo "::error::$script --select printed '$name', which is not a case name"
+                    exit 1
+                  fi
+                done
                 emit "$job" true
                 echo "  $job: $cases"
+              elif grep -Fqx -f <(printf '%s\n' "$targets") "$changed"; then
+                echo "::error::$script --select chose no case for a diff that touches a file a case edits"
+                exit 1
               else
                 emit "$job" false
               fi
@@ -407,6 +441,13 @@ jobs:
             echo "$output=$cases" >> "$GITHUB_OUTPUT"
           }
           mutations p12-mutations p12-cases scripts/ios/p12-mutations.py
+          # A full p12 run splits into four file-based shards (p12-mutations.py
+          # --shard, owner decision 2026-12-04); a changed-case run is one job.
+          if [[ "$run_all" == true ]]; then
+            echo 'p12-shards=[1,2,3,4]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'p12-shards=[1]' >> "$GITHUB_OUTPUT"
+          fi
           decide check "$check"
           simulator simulator-smoke "$smoke"
           if [[ "$EVENT_NAME" == push && "$push_diff" == true ]] && ! grep -Eq "$menu_own" "$changed"; then
@@ -684,6 +725,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.p12-mutations == 'true'
     runs-on: xcode-27
+    # A full run is four file-based shards of 16 cases (p12-shards [1,2,3,4]); a
+    # pull request's changed cases are one job ([1]). Every shard runs to the end,
+    # and p12-mutations-verdict checks that each expected case was killed and
+    # restored exactly once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.p12-shards) }}
     # Split out of check: with #307's mutants the check job hit its 90-minute
     # timeout (run 46579624184: Test 21 min, then P12 mutations still running
     # after 61 min). Same runner and setup as check; its own cache key (github.job).
@@ -737,16 +786,18 @@ jobs:
         run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
-      # No case names (an empty p12-cases) runs every case.
+      # No case names (an empty p12-cases) runs every case; --shard takes this
+      # job's part of them.
       - name: Native menu source mutations
         env:
           P12_CASES: ${{ needs.changes.outputs.p12-cases }}
-        run: python3 scripts/ios/p12-mutations.py $P12_CASES
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: python3 scripts/ios/p12-mutations.py --shard "$SHARD" $P12_CASES
       - name: Upload mutation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p12-mutation-evidence
+          name: p12-mutation-evidence-${{ matrix.shard }}
           path: target/p12-mutations/
   # The Simulator checks that only the Mac mini ran (plan section 8.1): P2 keys,
   # P3 terminal, P10 settings, one after another on one disposable Simulator.
@@ -882,3 +933,26 @@ jobs:
         with:
           name: layout-mutation-evidence
           path: target/layout-mutations/
+  # The p12 shards' verdicts together: every case the changes job expected (all
+  # of CASES on a full run, exactly the selected ones on a pull request) was
+  # killed and restored exactly once, at the tested commit. A shard that dropped,
+  # repeated or added a case, or stopped before its verdict, fails this job.
+  p12-mutations-verdict:
+    needs: [changes, p12-mutations]
+    if: always() && needs.changes.outputs.p12-mutations == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p12-mutation-evidence-*
+          path: p12-evidence/
+      - name: Every expected p12 case killed and restored once
+        env:
+          P12_CASES: ${{ needs.changes.outputs.p12-cases }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA" $P12_CASES

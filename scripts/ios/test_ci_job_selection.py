@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas
+from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas, run_filter_step
 
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
@@ -79,15 +79,15 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertNotIn("decide p12-mutations", WORKFLOW)
         # The case names reach the script through the environment, never templated into the command.
         self.assertIn("      - name: Native menu source mutations\n        env:\n"
-                      "          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n"
-                      "        run: python3 scripts/ios/p12-mutations.py $P12_CASES\n", p12)
+                      "          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n", p12)
+        self.assertIn('        run: python3 scripts/ios/p12-mutations.py --shard "$SHARD" $P12_CASES\n', p12)
         steps = [line.strip() for line in p12.splitlines() if line.startswith("      - ")]
         self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Native menu source mutations",
                                       "- name: Upload mutation evidence"])
 
     def test_layout_mutations_run_in_their_own_job_not_in_check(self):
         check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
-        layout = WORKFLOW.split("\n  layout-mutations:\n", 1)[1]
+        layout = WORKFLOW.split("\n  layout-mutations:\n", 1)[1].split("\n  p12-mutations-verdict:\n", 1)[0]
         for text in ("- name: Layout geometry source mutations", "scripts/ios/layout-mutations.py",
                      "- name: Upload layout mutation evidence", "layout-mutation-evidence"):
             self.assertNotIn(text, check)
@@ -231,6 +231,124 @@ class P12SelectionTests(unittest.TestCase):
         step = changes.split("      - name: Mutation source anchors\n", 1)[1]
         self.assertIn("python3 scripts/ios/p12-mutations.py --check-anchors", step)
         self.assertIn("    runs-on: ubuntu-latest\n", changes)
+
+
+class P12ShardTests(unittest.TestCase):
+    """Countermeasure 2 with the controller's answer (answer-1.md, 2026-12-04): every full p12 run is four
+    file-based shards, a pull request's changed cases are one job, and a verdict job checks the union."""
+
+    FULL = (("schedule", ["docs/ci-simulator.md"], {}), ("workflow_dispatch", ["docs/ci-simulator.md"], {}),
+            ("pull_request", ["docs/ci-simulator.md"], {"invalid_diff": True}),
+            ("pull_request", ["scripts/ios/p12-mutations.py"], {}), ("pull_request", ["scripts/ios/p12-oracle.py"], {}))
+
+    def outputs(self, event, changed, **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            return filter_outputs(event, changed, tmp, **kwargs)[0]
+
+    def test_every_full_run_trigger_gets_four_shards(self):
+        for event, changed, kwargs in self.FULL:
+            with self.subTest(event=event, changed=changed, **kwargs):
+                outputs = self.outputs(event, changed, **kwargs)
+                self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"], outputs["p12-shards"]),
+                                 ("true", "", "[1,2,3,4]"))
+
+    def test_a_changed_case_pull_request_is_one_job(self):
+        outputs = self.outputs("pull_request", ["crates/yebisu/src/shell/host_menus.rs"])
+        self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"], outputs["p12-shards"]),
+                         ("true", "menu-scope-host-space", "[1]"))
+
+    def test_the_job_runs_its_shard_without_failing_fast(self):
+        p12 = WORKFLOW.split("\n  p12-mutations:\n", 1)[1].split("\n  layout-smoke:\n", 1)[0]
+        self.assertIn("p12-shards: ${{ steps.filter.outputs.p12-shards }}", WORKFLOW)
+        self.assertIn("    strategy:\n      fail-fast: false\n      matrix:\n"
+                      "        shard: ${{ fromJSON(needs.changes.outputs.p12-shards) }}\n", p12)
+        self.assertIn("          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}\n"
+                      '        run: python3 scripts/ios/p12-mutations.py --shard "$SHARD" $P12_CASES\n', p12)
+        self.assertIn("          name: p12-mutation-evidence-${{ matrix.shard }}\n", p12)
+        self.assertIn("    timeout-minutes: 150\n", p12)
+
+    def test_the_verdict_job_checks_every_shard_against_the_expected_cases(self):
+        verdict = WORKFLOW.split("\n  p12-mutations-verdict:\n", 1)[1]
+        self.assertTrue(verdict.startswith("    needs: [changes, p12-mutations]\n"
+                                           "    if: always() && needs.changes.outputs.p12-mutations == 'true'\n"
+                                           "    runs-on: ubuntu-latest\n"))
+        self.assertIn("          pattern: p12-mutation-evidence-*\n          path: p12-evidence/\n", verdict)
+        self.assertIn("          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n", verdict)
+        self.assertIn('        run: python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA" $P12_CASES\n',
+                      verdict)
+        self.assertNotIn("continue-on-error", verdict)
+
+
+class SelectorGuardTests(unittest.TestCase):
+    """A broken --select can never mean "run nothing" (answer-1.md condition 3)."""
+
+    def broken(self, printed):
+        source = (Path(__file__).with_name("p12-mutations.py")).read_text()
+        return source.replace('        print("all" if names is None else " ".join(names))\n',
+                              f"        print({printed!r})\n", 1)
+
+    def test_an_unknown_word_or_an_empty_selection_for_a_touched_target_fails_the_step(self):
+        for printed, path, message in (
+            ("al", "crates/yebisu/src/app.rs", "--select printed 'al', which is not a case name"),
+            ("M-E0 ALL", "crates/yebisu/src/native_menus.rs", "--select printed 'ALL', which is not a case name"),
+            ("", "crates/yebisu/src/palette/model.rs", "--select chose no case for a diff that touches a file a case edits"),
+        ):
+            with self.subTest(printed=printed), tempfile.TemporaryDirectory() as tmp:
+                selectors = {"p12-mutations.py": self.broken(printed)}
+                self.assertNotEqual(selectors["p12-mutations.py"], Path(__file__).with_name("p12-mutations.py").read_text())
+                code, _, log = run_filter_step("pull_request", [path], tmp, selectors=selectors)
+                self.assertEqual(code, 1, log)
+                self.assertIn(message, log)
+
+    def test_an_empty_selection_outside_every_target_skips_and_the_real_selector_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, outputs, log = run_filter_step("pull_request", ["docs/ci-simulator.md"], tmp,
+                                                 selectors={"p12-mutations.py": self.broken("")})
+        self.assertEqual((code, outputs["p12-mutations"]), (0, "false"), log)
+        with tempfile.TemporaryDirectory() as tmp:
+            code, outputs, log = run_filter_step("pull_request", ["crates/yebisu/src/palette/model.rs"], tmp)
+        self.assertEqual((code, outputs["p12-mutations"]), (0, "true"), log)
+
+    def test_the_layout_selector_is_guarded_the_same_way(self):
+        source = Path(__file__).with_name("layout-mutations.py").read_text()
+        broken = source.replace('        print("all" if names is None else " ".join(names))\n', "        print('')\n", 1)
+        self.assertNotEqual(broken, source)
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, log = run_filter_step("pull_request", ["crates/yebisu/src/shell/footer.rs"], tmp,
+                                           selectors={"layout-mutations.py": broken})
+        self.assertEqual(code, 1, log)
+        self.assertIn("layout-mutations.py --select chose no case", log)
+
+
+class DispatchScopeTests(unittest.TestCase):
+    """The workflow_dispatch scope input (plan 7.2): without it a dispatch runs every job, like the nightly run."""
+
+    def test_the_input_defaults_to_every_job(self):
+        self.assertIn("  workflow_dispatch:\n    inputs:\n", WORKFLOW)
+        self.assertIn("        type: choice\n        options: [all, mutations]\n        default: all\n", WORKFLOW)
+        self.assertIn("          SCOPE: ${{ inputs.scope }}\n", WORKFLOW)
+
+    def test_a_dispatch_without_the_input_runs_every_job(self):
+        for scope in ("", "all"):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as tmp:
+                selected = decisions_with_scope("workflow_dispatch", tmp, scope)
+                self.assertEqual(selected, dict.fromkeys(MACOS_JOBS, True))
+
+    def test_scope_mutations_runs_only_the_two_mutation_jobs_in_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("workflow_dispatch", ["docs/ci-simulator.md"], tmp, scope="mutations")
+        self.assertEqual({job: outputs[job] == "true" for job in MACOS_JOBS},
+                         {job: job in MUTATION_JOBS for job in MACOS_JOBS})
+        self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1,2,3,4]", ""))
+
+    def test_the_nightly_run_ignores_the_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(MACOS_JOBS, True))
+
+
+def decisions_with_scope(event, tmp, scope):
+    outputs, _ = filter_outputs(event, ["docs/ci-simulator.md"], tmp, scope=scope)
+    return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}
 
 
 def successful_jobs():

@@ -96,8 +96,17 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
 SELECTORS = ("p12-mutations.py", "layout-mutations.py")
 
 
-def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
-    """Every output of the filter step, as strings, and its log."""
+def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None):
+    """Every output of the filter step, as strings, and its log. SCOPE is the dispatch input (empty when
+    absent); SELECTORS replaces a mutation script's text in the checkout (for the selector guard's tests)."""
+    code, outputs, log = run_filter_step(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
+                                         scope=scope, selectors=selectors)
+    assert code == 0, log
+    return outputs, log
+
+
+def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None):
+    """The filter step's exit code, outputs and combined stdout and stderr."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -114,7 +123,8 @@ def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     head = git(repo, "rev-parse", "HEAD")
     for selector in SELECTORS:
         (repo / "scripts/ios").mkdir(parents=True, exist_ok=True)
-        (repo / "scripts/ios" / selector).write_text((HERE / selector).read_text())
+        text = (selectors or {}).get(selector) or (HERE / selector).read_text()
+        (repo / "scripts/ios" / selector).write_text(text)
     script = Path(tmp) / "filter.sh"
     script.write_text(filter_script())
     output = Path(tmp) / "output"
@@ -123,11 +133,11 @@ def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
         **os.environ, "EVENT_NAME": event, "BASE_SHA": "missing" if invalid_diff else base,
         "HEAD_SHA": head, "PUSH_BEFORE": "missing" if invalid_diff else base,
         "RUNNER_TEMP": str(tmp), "GITHUB_OUTPUT": str(output),
-        "SKIPPED_JOBS": skipped_jobs,
+        "SKIPPED_JOBS": skipped_jobs, "SCOPE": scope,
     }
     result = subprocess.run(["bash", str(script)], cwd=repo, env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    return dict(line.split("=", 1) for line in output.read_text().splitlines()), result.stdout
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    return result.returncode, outputs, result.stdout if result.returncode == 0 else result.stdout + result.stderr
 
 
 def menu_pattern():

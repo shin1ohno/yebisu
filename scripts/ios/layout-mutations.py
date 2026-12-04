@@ -12,6 +12,7 @@ the log and to target/layout-mutations/verdict.json.
     layout-mutations.py [CASE ...]           every case, or only the named ones
     layout-mutations.py --select CHANGED     the cases a diff selects, or "all"
     layout-mutations.py --check-anchors      every anchor, without a build
+    layout-mutations.py --list | --files     every case name | every file a case edits
 """
 import json
 from pathlib import Path
@@ -247,6 +248,11 @@ def baselines(cases):
 
 def main(argv=()):
     argv = list(argv)
+    if argv in (["--list"], ["--files"]):
+        lines = ([case[0] for case in CASES] if argv == ["--list"] else
+                 sorted({f"crates/yebisu/src/{case[1]}" for case in CASES}))
+        print("\n".join(lines))
+        return
     if argv[:1] == ["--select"]:
         if len(argv) != 2:
             raise SystemExit("usage: layout-mutations.py --select CHANGED_FILES")

@@ -61,14 +61,27 @@ new entries.
   the nightly run and in every manual dispatch. On every pull request the
   `changes` job also runs both scripts with `--check-anchors` on ubuntu, so a
   PR that rewrites a mutated line fails in seconds whether or not it selects
-  that case. A mutation broken by a change outside these files shows up in
-  the next nightly run, at most about 24 hours later.
+  that case. Only the exact word `all` from `--select` means every case; any
+  other word must be a case name, and an empty selection for a diff that
+  touches a file a case edits fails the `changes` job. A mutation broken by a
+  change outside these files shows up in the next nightly run, at most about
+  24 hours later.
+  Every full P12 run (nightly, dispatch, or a pull request that runs every
+  case) is four file-based shards of 16 cases (`p12-mutations.py --shard K/4`,
+  `fail-fast: false`); a pull request's changed cases are one job. The
+  `p12-mutations-verdict` job (ubuntu) then reads every shard's `verdict.json`
+  and fails unless each expected case (every case on a full run, exactly the
+  selected ones otherwise) was killed and restored exactly once at the tested
+  commit.
 - **Nightly on main.** Every day at 03:00 JST (18:00 UTC), every job runs,
   including `commit-subjects`, `layout-smoke` and both mutation jobs with
   every case. The nightly run bypasses PR evidence, exercises the current runner
   environment and gives successful jobs a chance to populate main's Cargo cache.
-- **Manual CI.** A manual dispatch on main runs all four macOS jobs, `edit-menu`
+- **Manual CI.** A manual dispatch on main runs every macOS job, `edit-menu`
   included, whatever it changes. The `layout-smoke` job is restricted to main.
+  The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
+  `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
+  them on a branch without the Simulator jobs.
 
 For a skipped job, open `changes` in the Actions run. On a PR, its
 `Select jobs by changed paths` log lists the changed files, the selection and

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Run real Rust source mutations, requiring the named regression to fail.
 
-    p12-mutations.py [CASE ...]           every case, or only the named ones
-    p12-mutations.py --select CHANGED     the cases a diff selects, or "all"
-    p12-mutations.py --check-anchors      every anchor, without a build
+    p12-mutations.py [--shard K/N] [CASE ...]   every case, or only the named ones;
+                                                with --shard, the K-th of N file-based shards
+    p12-mutations.py --select CHANGED           the cases a diff selects, or "all"
+    p12-mutations.py --check-anchors            every anchor, without a build
+    p12-mutations.py --list | --files           every case name | every file a case edits
+    p12-mutations.py --verdict DIR [--head SHA] [CASE ...]
+                                                every case (or the named ones) killed and
+                                                restored exactly once across DIR/*/verdict.json
 
 The named tests first run on the unmodified source (one build: every baseline
 sees the same source). Each mutation is then built and run once, and the
@@ -260,6 +265,45 @@ def stale_anchors():
     return stale
 
 
+def shard(cases, index, count):
+    """The cases of shard INDEX (1-based) of COUNT. A file's cases stay together: files go,
+    largest first, to the shard with the fewest cases so far (the lowest index on a tie)."""
+    by_file = {}
+    for case in cases:
+        by_file.setdefault(case[1], []).append(case[0])
+    loads = [[] for _ in range(count)]
+    for filename in sorted(by_file, key=lambda name: (-len(by_file[name]), name)):
+        min(loads, key=len).extend(by_file[filename])
+    names = set(loads[index - 1])
+    return [case for case in cases if case[0] in names]
+
+
+def verdict(directory, expected, head=None):
+    """Problems with the shards' verdict.json files under DIRECTORY against the EXPECTED case names:
+    a missing, extra, duplicated, surviving or not restored case, or verdicts of another commit."""
+    problems = []
+    seen = []
+    heads = set()
+    files = sorted(Path(directory).glob("*/verdict.json")) + sorted(Path(directory).glob("verdict.json"))
+    for path in files:
+        data = json.loads(path.read_text())
+        heads.add(data.get("head"))
+        for result in data.get("mutations", []):
+            name = result.get("mutation")
+            seen.append(name)
+            if result.get("assertion_failed") is not True:
+                problems.append(f"{name}: survived (the named test did not fail on the mutation) in {path}")
+            if result.get("restored_pass") is not True or result.get("restored_bytes_equal") is not True:
+                problems.append(f"{name}: not restored (bytes or the final batch) in {path}")
+    duplicated = sorted({name for name in seen if seen.count(name) > 1})
+    problems += [f"{name}: reported more than once" for name in duplicated]
+    problems += [f"{name}: missing (no shard reported it)" for name in expected if name not in seen]
+    problems += [f"{name}: not expected in this run" for name in sorted(set(seen) - set(expected))]
+    if len(heads) > 1 or (head is not None and heads - {head}):
+        problems.append(f"verdicts name commits {sorted(map(str, heads))}, expected {head}")
+    return problems
+
+
 def run(name, test):
     command = (["python3", "-m", "unittest", test.removeprefix("python:")]
                if test.startswith("python:") else
@@ -346,6 +390,28 @@ def mutate(name, filename, old, new, test):
 
 def main(argv=()):
     argv = list(argv)
+    if argv in (["--list"], ["--files"]):
+        lines = ([case[0] for case in CASES] if argv == ["--list"] else
+                 sorted({path for name, filename, *_ in CASES for path in case_files(name, filename)}))
+        print("\n".join(lines))
+        return
+    if argv[:1] == ["--verdict"]:
+        if len(argv) < 2:
+            raise SystemExit("usage: p12-mutations.py --verdict DIR [--head SHA] [CASE ...]")
+        directory, rest, head = argv[1], argv[2:], None
+        if rest[:1] == ["--head"]:
+            if len(rest) < 2:
+                raise SystemExit("usage: p12-mutations.py --verdict DIR [--head SHA] [CASE ...]")
+            head, rest = rest[1], rest[2:]
+        unknown = set(rest) - {case[0] for case in CASES}
+        if unknown:
+            raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
+        expected = [case[0] for case in CASES if not rest or case[0] in rest]
+        problems = verdict(directory, expected, head)
+        if problems:
+            raise SystemExit("\n".join(problems))
+        print(f"p12-mutations: all {len(expected)} expected cases killed and restored exactly once")
+        return
     if argv[:1] == ["--select"]:
         if len(argv) != 2:
             raise SystemExit("usage: p12-mutations.py --select CHANGED_FILES")
@@ -358,10 +424,22 @@ def main(argv=()):
     if argv == ["--check-anchors"]:
         print(f"p12-mutations: all {len(CASES)} source anchors occur exactly once")
         return
+    part = None
+    if argv[:1] == ["--shard"]:
+        try:
+            index, count = (int(value) for value in argv[1].split("/"))
+        except (IndexError, ValueError):
+            raise SystemExit("usage: p12-mutations.py --shard K/N [CASE ...]") from None
+        if not 1 <= index <= count:
+            raise SystemExit(f"shard {index}/{count} is out of range")
+        part, argv = (index, count), argv[2:]
     unknown = set(argv) - {case[0] for case in CASES}
     if unknown:
         raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
     cases = [case for case in CASES if not argv or case[0] in argv]
+    if part is not None:
+        cases = shard(cases, *part)
+        print(f"p12-mutations: shard {part[0]}/{part[1]}: {' '.join(case[0] for case in cases)}", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     # 1. Every named test on the unmodified source, before any mutation.
     for name, filename, _, _, test in cases:
@@ -378,7 +456,10 @@ def main(argv=()):
         result["restored_pass"] = True
         result["restored_log"] = name + "-restored.log"
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, text=True, capture_output=True).stdout.strip()
-    (OUT / "verdict.json").write_text(json.dumps({"head": head, "d1": "yes", "d2": "yes", "mutations": results}, indent=2) + "\n")
+    summary = {"head": head, "d1": "yes", "d2": "yes", "mutations": results}
+    if part is not None:
+        summary["shard"] = f"{part[0]}/{part[1]}"
+    (OUT / "verdict.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 if __name__ == "__main__":

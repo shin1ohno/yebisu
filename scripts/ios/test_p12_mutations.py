@@ -70,6 +70,13 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.module.case_files("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py"),
                          ["scripts/ios/p12-oracle.py"])
 
+    def test_list_and_files_name_every_case_and_existing_file(self):
+        self.assertEqual(main(self.module, "--list").split(), self.names)
+        files = main(self.module, "--files").split()
+        self.assertIn("scripts/ios/p12-oracle.py", files)
+        self.assertIn("crates/yebisu/src/settings_sheet.rs", files)  # an EXTRA_EDITS file
+        self.assertTrue(all((ROOT / path).is_file() for path in files), files)
+
     def test_select_mode_prints_names_or_all_and_builds_nothing(self):
         self.module.run = lambda *_: self.fail("--select ran a test")
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,6 +216,116 @@ class RunOrder(unittest.TestCase):
         self.assertEqual(str(raised.exception), "second: baseline did not run and pass the named regression")
         self.assertEqual([name for name, _ in self.calls], ["first-baseline"])
         self.assertEqual(self.sources(), self.originals)
+
+
+class Shards(unittest.TestCase):
+    """--shard K/N: file-based shards that together hold every case exactly once."""
+
+    def setUp(self):
+        self.module = load()
+
+    def test_four_shards_cover_every_case_once_and_keep_each_file_together(self):
+        shards = [self.module.shard(self.module.CASES, index, 4) for index in range(1, 5)]
+        names = [case[0] for part in shards for case in part]
+        self.assertEqual(sorted(names), sorted(case[0] for case in self.module.CASES))
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual([len(part) for part in shards], [16, 16, 16, 16])
+        owners = {}
+        for index, part in enumerate(shards):
+            for case in part:
+                owners.setdefault(case[1], set()).add(index)
+        self.assertTrue(all(len(owner) == 1 for owner in owners.values()), owners)
+
+    def test_one_shard_holds_every_selected_case_in_order(self):
+        selected = [case for case in self.module.CASES if case[1] == "actions.rs"]
+        self.assertEqual(self.module.shard(selected, 1, 1), selected)
+
+    def test_the_cli_runs_only_its_shard(self):
+        ran = []
+        self.module.stale_anchors = lambda: []
+        self.module.OUT = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.module.OUT)
+        self.module.run = lambda name, test: ran.append(name) or (1, "")
+        with self.assertRaises(SystemExit):
+            main(self.module, "--shard", "1/4")
+        first = self.module.shard(self.module.CASES, 1, 4)[0][0]
+        self.assertEqual(ran, [first + "-baseline"])
+
+    def test_bad_shards_refuse(self):
+        self.module.run = lambda *_: self.fail("a bad shard ran a test")
+        for value, message in (("5/4", "shard 5/4 is out of range"), ("0/4", "shard 0/4 is out of range"),
+                               ("x", "usage: p12-mutations.py --shard K/N [CASE ...]")):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as raised:
+                main(self.module, "--shard", value)
+            self.assertEqual(str(raised.exception), message)
+
+
+class Verdict(unittest.TestCase):
+    """--verdict: the union of the shards' verdict.json against the expected set. Each of the five failures
+    (missing, extra, duplicated, surviving, not restored) has its own negative control."""
+
+    HEAD = "a" * 40
+
+    def setUp(self):
+        self.module = load()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.names = [case[0] for case in self.module.CASES]
+        self.shards = [[case[0] for case in self.module.shard(self.module.CASES, index, 4)] for index in range(1, 5)]
+
+    def write(self, shards, **override):
+        for index, names in enumerate(shards, 1):
+            directory = self.root / f"p12-mutation-evidence-{index}"
+            directory.mkdir(exist_ok=True)
+            mutations = [{"mutation": name, "assertion_failed": True, "restored_bytes_equal": True,
+                          "restored_pass": True, **override.get(name, {})} for name in names]
+            (directory / "verdict.json").write_text(json.dumps({"head": self.HEAD, "mutations": mutations}))
+
+    def check(self, *names):
+        return main(self.module, "--verdict", str(self.root), "--head", self.HEAD, *names)
+
+    def assert_fails(self, expected, *names):
+        with self.assertRaises(SystemExit) as raised:
+            self.check(*names)
+        self.assertIn(expected, str(raised.exception))
+
+    def test_four_complete_shards_pass(self):
+        self.write(self.shards)
+        self.assertIn("all 64 expected cases killed and restored exactly once", self.check())
+
+    def test_a_missing_shard_fails(self):
+        self.write(self.shards[:3])
+        self.assert_fails(f"{self.shards[3][0]}: missing (no shard reported it)")
+
+    def test_an_extra_case_fails_a_changed_case_run(self):
+        self.write([["M-E0", "M-E1"]])
+        self.assert_fails("M-E1: not expected in this run", "M-E0")
+        self.write([["M-E0"]])
+        self.assertIn("all 1 expected cases", self.check("M-E0"))
+
+    def test_a_duplicated_case_fails(self):
+        self.write([*self.shards[:3], self.shards[3] + [self.shards[0][0]]])
+        self.assert_fails(f"{self.shards[0][0]}: reported more than once")
+
+    def test_a_surviving_case_fails(self):
+        self.write(self.shards, **{"M-E0": {"assertion_failed": False}})
+        self.assert_fails("M-E0: survived")
+
+    def test_a_case_not_restored_fails(self):
+        for field in ("restored_pass", "restored_bytes_equal"):
+            with self.subTest(field=field):
+                self.write(self.shards, **{"M-H1": {field: False}})
+                self.assert_fails("M-H1: not restored")
+
+    def test_a_verdict_of_another_commit_fails(self):
+        self.write(self.shards)
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--verdict", str(self.root), "--head", "b" * 40)
+        self.assertIn("verdicts name commits", str(raised.exception))
+
+    def test_no_verdict_at_all_fails(self):
+        self.assert_fails("missing (no shard reported it)")
 
 
 if __name__ == "__main__":
