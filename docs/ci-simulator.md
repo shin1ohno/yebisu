@@ -98,12 +98,17 @@ for a single PR ref. Cargo.lock changes can add a new key on the PR ref and
 again on main. Restoring an older entry can also carry forward obsolete
 compiled dependencies. Repeated saves can evict main's entries and cause cold
 PR runs. The nightly run replenishes main's entries when its jobs succeed.
-Changing the save policy is deferred because this change is scoped to CI
-selection and scheduling. Start by measuring occupancy and eviction per ref
-with `gh api repos/shin1ohno/yebisu/actions/caches --paginate`; use that
-baseline to evaluate restore-only PR jobs and pruning stale build outputs.
-Close this follow-up once main's entries remain available across Cargo.lock
-changes and a new PR demonstrates a warm restore.
+Since 2026-12-04 (plan 4a) a pull request only restores: each job's
+`Cargo cache` step is skipped on a PR and `Cargo cache (restore only)`
+(`actions/cache/restore`, the same paths and keys) runs instead, so only main,
+the nightly run and manual dispatches save entries. The repository held
+10,558,042,639 bytes in 8 entries before the change. A PR that changes
+Cargo.lock builds its new dependencies cold until main saves an entry.
+Measure occupancy and eviction per ref with
+`gh api repos/shin1ohno/yebisu/actions/caches --paginate` for 7 days after the
+merge, then decide on pruning stale build outputs. Close this follow-up once
+main's entries remain available across Cargo.lock changes and a new PR
+demonstrates a warm restore.
 
 ## Simulator smoke harness
 
