@@ -233,6 +233,28 @@ class P12SelectionTests(unittest.TestCase):
                 self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]),
                                  ("true", layout) if layout else ("false", ""))
 
+    def test_a_pull_request_that_changes_only_a_shared_test_helper_runs_the_cases_that_use_it(self):
+        """Review M1 of PR #319: a diff of only a test helper file runs the cases whose tests use it."""
+        for path, p12, layout in (
+            ("crates/yebisu/src/settings_pages/tests/support.rs", None,
+             "l1-input-options-saved l1-saved-after-write l1-toolbar-sheet-sync"),
+            ("crates/yebisu/src/hosts/test_support.rs", None,
+             "l2a-reconnect-condition l3-notification-target l8-status-less l8-error-order l8-new-space"),
+            ("crates/yebisu/src/shell/host_menus_tests/support.rs", "menu-scope-host-space", "l6-long-press-match"),
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                outputs, _ = filter_outputs("pull_request", [path], tmp)
+                self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]),
+                                 ("true", p12) if p12 else ("false", ""))
+                self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]),
+                                 ("true", layout) if layout else ("false", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("pull_request", ["crates/yebisu/src/palette/tests/support.rs"], tmp)
+        self.assertEqual(outputs["p12-mutations"], "true")
+        self.assertEqual(len(outputs["p12-cases"].split()), 51)
+        self.assertIn("M-F8-palette", outputs["p12-cases"].split())
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-catalog-filter"))
+
     def test_a_pull_request_without_a_usable_diff_runs_every_case(self):
         self.assertEqual(p12_selection("pull_request", ["docs/ci-simulator.md"], invalid_diff=True), ("true", ""))
 

@@ -131,6 +131,21 @@ class LayoutMutationSelection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
 
+    def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
+        # Review M1 of PR #319: before this rule the first three selected no case.
+        for path, expected in (
+            ("crates/yebisu/src/palette/tests/support.rs", ["l6-catalog-filter"]),
+            ("crates/yebisu/src/settings_pages/tests/support.rs",
+             ["l1-input-options-saved", "l1-saved-after-write", "l1-toolbar-sheet-sync"]),
+            ("crates/yebisu/src/hosts/test_support.rs",
+             ["l2a-reconnect-condition", "l3-notification-target", "l8-status-less", "l8-error-order", "l8-new-space"]),
+            ("crates/yebisu/src/core/screen_tests/support.rs", ["l2c-herdr2-active-only", "l2c-per-pane-minimum"]),
+            ("crates/yebisu/src/host_settings/test_support.rs", []),
+            ("crates/yebisu/src/mock_peer.rs", []),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), expected)
+
     def test_select_prints_names_or_all(self):
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp) / "changed.txt"
