@@ -1,0 +1,426 @@
+"""p12-mutations.py without a build: case selection, the anchor check and the run order.
+
+    python3 -I -B -m unittest discover -s scripts/ios -p 'test_p12_mutations.py'
+
+Pure file reads and fakes; no cargo and no source file of the repository is written.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("p12_mutations", HERE / "p12-mutations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main(module, *args):
+    """Run main() with argv, returning its stdout; a SystemExit propagates."""
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        module.main(list(args))
+    return stdout.getvalue()
+
+
+class Selection(unittest.TestCase):
+    def setUp(self):
+        self.module = load()
+        self.names = [case[0] for case in self.module.CASES]
+
+    def test_case_names_are_unique(self):
+        self.assertEqual(len(self.names), len(set(self.names)))
+
+    def test_a_source_file_selects_its_own_cases_in_order(self):
+        selected = self.module.select(["crates/yebisu/src/app.rs"])
+        self.assertEqual(selected, [name for name, filename, *_ in self.module.CASES if filename == "app.rs"])
+        self.assertEqual(len(selected), 12)
+
+    def test_an_extra_edit_file_selects_the_case(self):
+        self.assertIn("M-F12-settings-close", self.module.select(["crates/yebisu/src/settings_sheet.rs"]))
+        self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/terminal_controls.rs"]))
+
+    def test_rust_test_files_beside_the_source_select_its_cases(self):
+        self.assertEqual(self.module.select(["crates/yebisu/src/native_menus_tests/palette_parity.rs"]),
+                         ["duplicate-dispatch", "menu-focus", "M-E0"])
+
+    def test_every_case_is_selected_by_each_file_that_defines_its_named_test(self):
+        # Review B1 of PR #319: a change to the test that kills a mutant runs that mutant. A diff of only
+        # the case's test-defining files, or of any one of them, selects the case.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                self.assertIn(name, self.module.select(files))
+                for path in files:
+                    self.assertIn(name, self.module.select([path]))
+
+    def test_each_test_resolves_to_the_file_that_defines_its_function(self):
+        # Independent of the module walk: the last file is one that defines `fn <test>` (git grep), or
+        # for the Python case the module that defines its TestCase.
+        for name, _, _, _, test in self.module.CASES:
+            files = self.module.defining_files(self.module.ROOT, test)
+            with self.subTest(name=name, files=files):
+                if test.startswith("python:"):
+                    self.assertEqual(files, ["scripts/ios/test_p12_oracle.py"])
+                    self.assertIn("class BootResetGeometryTests(", (ROOT / files[0]).read_text())
+                    continue
+                function = test.split("::")[-1]
+                self.assertRegex((ROOT / files[-1]).read_text(), rf"\bfn {re.escape(function)}\b")
+                self.assertTrue(all((ROOT / path).is_file() for path in files))
+
+    def test_a_test_file_away_from_the_source_selects_the_cases_it_defines(self):
+        # The B1 reproductions: before this rule each of these selected no case.
+        for path, expected in (
+            ("crates/yebisu/src/palette/tests/input.rs",
+             ["M-CLOSE-focus", "M-F5-escape", "M-F5-terminal-focus", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
+              "M-F12-settings-close", "M-F3-scroll", "M-F10-return"]),
+            ("crates/yebisu/src/action_tests.rs", ["M-F5-close-press"]),
+            ("crates/yebisu/src/native_menus_palette_tests.rs", ["M-F8-palette"]),
+            ("scripts/ios/test_p12_oracle.py", ["M-P12-geometry-window"]),
+            ("crates/yebisu/src/native_menus_tests.rs",
+             ["M-F8-palette", "availability", "duplicate-dispatch", "recognition-filter", "settings-availability",
+              "effective-mask", "menu-focus", "M-E0"]),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), expected)
+
+    def test_unrelated_paths_select_nothing(self):
+        self.assertEqual(self.module.select(["docs/p12-keyless-menus.md", "crates/yebisu/src/find/search.rs",
+                                             "crates/yebisu/src/apps.rs", "crates/yebisu/src/palette/tests/inputs.rs",
+                                             "scripts/ios/test_p12_mutations.py", "crates/yebisu/src/main.rs", ""]), [])
+
+    def test_the_script_the_oracle_or_the_resolver_selects_every_case(self):
+        for path in self.module.FULL_SET_FILES:
+            with self.subTest(path=path):
+                self.assertIsNone(self.module.select([path]))
+        self.assertEqual(self.module.FULL_SET_FILES, ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py",
+                                                      "scripts/ios/named_test_files.py"))
+
+    def test_the_python_case_resolves_to_the_oracle(self):
+        self.assertEqual(self.module.case_files("M-P12-geometry-window", "../../../scripts/ios/p12-oracle.py"),
+                         ["scripts/ios/p12-oracle.py"])
+
+    def test_list_and_files_name_every_case_and_existing_file(self):
+        self.assertEqual(main(self.module, "--list").split(), self.names)
+        files = main(self.module, "--files").split()
+        self.assertIn("scripts/ios/p12-oracle.py", files)
+        self.assertIn("crates/yebisu/src/settings_sheet.rs", files)  # an EXTRA_EDITS file
+        self.assertTrue(all((ROOT / path).is_file() for path in files), files)
+
+    def test_select_mode_prints_names_or_all_and_builds_nothing(self):
+        self.module.run = lambda *_: self.fail("--select ran a test")
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed.txt"
+            changed.write_text("crates/yebisu/src/shell/host_menus.rs\n")
+            self.assertEqual(main(self.module, "--select", str(changed)), "menu-scope-host-space\n")
+            changed.write_text("README.md\nscripts/ios/p12-oracle.py\n")
+            self.assertEqual(main(self.module, "--select", str(changed)), "all\n")
+            changed.write_text("README.md\n")
+            self.assertEqual(main(self.module, "--select", str(changed)), "\n")
+
+
+class Anchors(unittest.TestCase):
+    """--check-anchors: every case and EXTRA_EDITS anchor occurs exactly once, checked on a copy."""
+
+    def setUp(self):
+        self.module = load()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.src = Path(self.temporary.name) / "crates/yebisu/src"
+        for name, filename, *_ in self.module.CASES:
+            for path in self.module.case_files(name, filename):
+                (Path(self.temporary.name) / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / path, Path(self.temporary.name) / path)
+        self.module.SRC = self.src
+        self.module.run = lambda *_: self.fail("--check-anchors ran a test")
+
+    def test_todays_anchors_pass(self):
+        self.assertEqual(self.module.stale_anchors(), [])
+        self.assertIn("all 64 source anchors occur exactly once", main(self.module, "--check-anchors"))
+
+    def test_one_changed_character_fails_with_the_case_name(self):
+        name, filename, old, _, _ = self.module.CASES[0]
+        path = self.src / filename
+        path.write_text(path.read_text().replace(old, old[:-1] + "\u00a7"))  # the last character changed
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--check-anchors")
+        self.assertEqual(str(raised.exception), f"{name}: source anchor must occur exactly once in {filename}")
+
+    def test_a_duplicated_extra_anchor_fails(self):
+        filename, old, _ = self.module.EXTRA_EDITS["M-F12-settings-close"][0]
+        path = self.src / filename
+        path.write_text(path.read_text() + old)
+        self.assertEqual(self.module.stale_anchors(),
+                         [f"M-F12-settings-close: extra source anchor must occur exactly once in {filename}"])
+
+
+class FakeRun:
+    """Two cases on a temporary source tree, with `run` faked; no build."""
+
+    def setUp(self):
+        self.module = load()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.module.SRC = root / "src"
+        self.module.OUT = root / "out"
+        self.module.SRC.mkdir()
+        self.originals = {"a.rs": "fn a() { 1 }\n", "b.rs": "fn b() { 2 }\n", "c.rs": "fn c() { 3 }\n"}
+        for filename, text in self.originals.items():
+            (self.module.SRC / filename).write_text(text)
+        self.module.CASES = [("first", "a.rs", "{ 1 }", "{ 0 }", "a::tests::one"),
+                             ("second", "b.rs", "{ 2 }", "{ 0 }", "b::tests::two")]
+        self.module.EXTRA_EDITS = {"second": [("c.rs", "{ 3 }", "{ 0 }")]}
+        self.module.HEAD_CHECKED = set()
+        self.module.run = self.fake_run
+        self.calls = []
+        self.survivor = None
+        self.failing_restored = None
+
+    def sources(self):
+        return {name: (self.module.SRC / name).read_text() for name in self.originals}
+
+    def fake_run(self, name, test):
+        self.calls.append((name, self.sources()))
+        if name.endswith("-baseline") or name.endswith("-restored"):
+            if name == self.failing_restored:
+                return 101, f"test {test} ... FAILED\n0 passed; 1 failed"
+            return 0, f"test {test} ... ok\n1 passed; 0 failed"
+        if name == self.survivor:
+            return 0, f"test {test} ... ok\n1 passed; 0 failed"
+        return 101, f"test {test} ... FAILED\nthread 'x' panicked at src/x.rs:1:1:\nassertion failed"
+
+
+class RunOrder(FakeRun, unittest.TestCase):
+    """A1: every baseline first, one build and run per mutation, a byte check of each restore, and one
+    final batch on the restored source."""
+
+    def test_baselines_then_one_run_per_mutation_then_one_final_batch(self):
+        self.module.main([])
+        self.assertEqual([name for name, _ in self.calls],
+                         ["first-baseline", "second-baseline", "first", "second", "first-restored", "second-restored"])
+        for name, sources in self.calls[:2] + self.calls[4:]:
+            with self.subTest(name):
+                self.assertEqual(sources, self.originals)
+        self.assertEqual(self.calls[2][1], {**self.originals, "a.rs": "fn a() { 0 }\n"})
+        self.assertEqual(self.calls[3][1], {**self.originals, "b.rs": "fn b() { 0 }\n", "c.rs": "fn c() { 0 }\n"})
+        self.assertEqual(self.sources(), self.originals)
+        verdict = json.loads((self.module.OUT / "verdict.json").read_text())
+        self.assertEqual([(case["mutation"], case["assertion_failed"], case["restored_bytes_equal"],
+                           case["restored_pass"], case["restored_log"]) for case in verdict["mutations"]],
+                         [("first", True, True, True, "first-restored.log"),
+                          ("second", True, True, True, "second-restored.log")])
+        self.assertEqual(len((self.module.OUT / "second-sha256.txt").read_text().splitlines()), 2)
+
+    def test_named_cases_run_alone(self):
+        self.module.main(["second"])
+        self.assertEqual([name for name, _ in self.calls], ["second-baseline", "second", "second-restored"])
+
+    def test_a_surviving_mutation_fails_and_restores_the_source(self):
+        self.survivor = "second"
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "second: intended assertion failure not observed")
+        self.assertEqual(self.sources(), self.originals)
+        self.assertFalse((self.module.OUT / "verdict.json").exists())
+
+    def test_a_restore_that_differs_by_one_byte_fails(self):
+        real = Path.write_bytes
+
+        def corrupt(path, data):
+            return real(path, data + b" " if path.name == "c.rs" else data)
+        with patch.object(Path, "write_bytes", corrupt), self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "second: c.rs differs from the original after restoration")
+        self.assertNotIn("first-restored", [name for name, _ in self.calls])
+        self.assertFalse((self.module.OUT / "verdict.json").exists())
+
+    def test_a_failing_final_batch_fails_the_run(self):
+        self.failing_restored = "second-restored"
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "second: restored source did not pass the named regression")
+        self.assertFalse((self.module.OUT / "verdict.json").exists())
+
+    def test_a_failing_baseline_stops_before_any_mutation(self):
+        self.failing_restored = None
+        self.module.run = lambda name, test: (101, "0 passed; 1 failed") if name == "second-baseline" else self.fake_run(name, test)
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "second: baseline did not run and pass the named regression")
+        self.assertEqual([name for name, _ in self.calls], ["first-baseline"])
+        self.assertEqual(self.sources(), self.originals)
+
+
+class HeadChecked(FakeRun, unittest.TestCase):
+    """Review L6 of PR #319: the HEAD_CHECKED cases' source must equal HEAD before the baseline, before the
+    mutation and after the restore. `git show HEAD:` is faked by HEAD below; no build."""
+
+    def setUp(self):
+        super().setUp()
+        self.head = dict(self.originals)
+        self.module.head_bytes = lambda filename: self.head[filename].encode()
+        self.module.HEAD_CHECKED = {"first"}
+
+    def test_the_two_cases_stay_head_checked(self):
+        module = load()
+        self.assertEqual(module.HEAD_CHECKED, {"M-F11-stale-ticket", "M-F9-inline"})
+        self.assertLessEqual(module.HEAD_CHECKED, {case[0] for case in module.CASES})
+
+    def test_a_source_equal_to_head_runs_the_whole_order(self):
+        self.module.main([])
+        self.assertEqual([name for name, _ in self.calls],
+                         ["first-baseline", "second-baseline", "first", "second", "first-restored", "second-restored"])
+
+    def test_a_source_that_differs_from_head_stops_before_any_baseline(self):
+        self.head["a.rs"] = "fn a() { 9 }\n"
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD before mutation")
+        self.assertEqual(self.calls, [])
+
+    def test_the_mutation_refuses_a_source_that_differs_from_head(self):
+        self.head["a.rs"] = "fn a() { 9 }\n"
+        self.module.OUT.mkdir()
+        with self.assertRaises(SystemExit) as raised:
+            self.module.mutate(*self.module.CASES[0])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD before mutation")
+        self.assertEqual((self.calls, self.sources()), ([], self.originals))
+
+    def test_a_head_that_moved_during_the_mutation_fails_after_the_restore(self):
+        def moving_head(name, test):
+            if name == "first":
+                self.head["a.rs"] = "fn a() { 9 }\n"
+            return self.fake_run(name, test)
+        self.module.run = moving_head
+        with self.assertRaises(SystemExit) as raised:
+            self.module.main([])
+        self.assertEqual(str(raised.exception), "first: source differs from HEAD after restoration")
+        self.assertEqual(self.sources(), self.originals)
+        self.assertFalse((self.module.OUT / "verdict.json").exists())
+
+
+class Shards(unittest.TestCase):
+    """--shard K/N: file-based shards that together hold every case exactly once."""
+
+    def setUp(self):
+        self.module = load()
+
+    def test_four_shards_cover_every_case_once_and_keep_each_file_together(self):
+        shards = [self.module.shard(self.module.CASES, index, 4) for index in range(1, 5)]
+        names = [case[0] for part in shards for case in part]
+        self.assertEqual(sorted(names), sorted(case[0] for case in self.module.CASES))
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual([len(part) for part in shards], [16, 16, 16, 16])
+        owners = {}
+        for index, part in enumerate(shards):
+            for case in part:
+                owners.setdefault(case[1], set()).add(index)
+        self.assertTrue(all(len(owner) == 1 for owner in owners.values()), owners)
+
+    def test_one_shard_holds_every_selected_case_in_order(self):
+        selected = [case for case in self.module.CASES if case[1] == "actions.rs"]
+        self.assertEqual(self.module.shard(selected, 1, 1), selected)
+
+    def test_the_cli_runs_only_its_shard(self):
+        ran = []
+        self.module.stale_anchors = lambda: []
+        self.module.OUT = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.module.OUT)
+        self.module.run = lambda name, test: ran.append(name) or (1, "")
+        with self.assertRaises(SystemExit):
+            main(self.module, "--shard", "1/4")
+        first = self.module.shard(self.module.CASES, 1, 4)[0][0]
+        self.assertEqual(ran, [first + "-baseline"])
+
+    def test_bad_shards_refuse(self):
+        self.module.run = lambda *_: self.fail("a bad shard ran a test")
+        for value, message in (("5/4", "shard 5/4 is out of range"), ("0/4", "shard 0/4 is out of range"),
+                               ("x", "usage: p12-mutations.py --shard K/N [CASE ...]")):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as raised:
+                main(self.module, "--shard", value)
+            self.assertEqual(str(raised.exception), message)
+
+
+class Verdict(unittest.TestCase):
+    """--verdict: the union of the shards' verdict.json against the expected set. Each of the five failures
+    (missing, extra, duplicated, surviving, not restored) has its own negative control."""
+
+    HEAD = "a" * 40
+
+    def setUp(self):
+        self.module = load()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.names = [case[0] for case in self.module.CASES]
+        self.shards = [[case[0] for case in self.module.shard(self.module.CASES, index, 4)] for index in range(1, 5)]
+
+    def write(self, shards, **override):
+        for index, names in enumerate(shards, 1):
+            directory = self.root / f"p12-mutation-evidence-{index}"
+            directory.mkdir(exist_ok=True)
+            mutations = [{"mutation": name, "assertion_failed": True, "restored_bytes_equal": True,
+                          "restored_pass": True, **override.get(name, {})} for name in names]
+            (directory / "verdict.json").write_text(json.dumps({"head": self.HEAD, "mutations": mutations}))
+
+    def check(self, *names):
+        return main(self.module, "--verdict", str(self.root), "--head", self.HEAD, *names)
+
+    def assert_fails(self, expected, *names):
+        with self.assertRaises(SystemExit) as raised:
+            self.check(*names)
+        self.assertIn(expected, str(raised.exception))
+
+    def test_four_complete_shards_pass(self):
+        self.write(self.shards)
+        self.assertIn("all 64 expected cases killed and restored exactly once", self.check())
+
+    def test_a_missing_shard_fails(self):
+        self.write(self.shards[:3])
+        self.assert_fails(f"{self.shards[3][0]}: missing (no shard reported it)")
+
+    def test_an_extra_case_fails_a_changed_case_run(self):
+        self.write([["M-E0", "M-E1"]])
+        self.assert_fails("M-E1: not expected in this run", "M-E0")
+        self.write([["M-E0"]])
+        self.assertIn("all 1 expected cases", self.check("M-E0"))
+
+    def test_a_duplicated_case_fails(self):
+        self.write([*self.shards[:3], self.shards[3] + [self.shards[0][0]]])
+        self.assert_fails(f"{self.shards[0][0]}: reported more than once")
+
+    def test_a_surviving_case_fails(self):
+        self.write(self.shards, **{"M-E0": {"assertion_failed": False}})
+        self.assert_fails("M-E0: survived")
+
+    def test_a_case_not_restored_fails(self):
+        for field in ("restored_pass", "restored_bytes_equal"):
+            with self.subTest(field=field):
+                self.write(self.shards, **{"M-H1": {field: False}})
+                self.assert_fails("M-H1: not restored")
+
+    def test_a_verdict_of_another_commit_fails(self):
+        self.write(self.shards)
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--verdict", str(self.root), "--head", "b" * 40)
+        self.assertIn("verdicts name commits", str(raised.exception))
+
+    def test_no_verdict_at_all_fails(self):
+        self.assert_fails("missing (no shard reported it)")
+
+
+if __name__ == "__main__":
+    unittest.main()

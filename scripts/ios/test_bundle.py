@@ -74,6 +74,8 @@ class BundleTests(unittest.TestCase):
             "HERDR_BUNDLE_TEST_BINARY": str(self.executable),
             "HERDR_BUNDLE_TEST_PROFILES": str(self.xcode_profiles),
             "HERDR_BUNDLE_TEST_IDENTITIES": f"{OTHER_SHA} {CERTIFICATE_SHA}",
+            # bundle.sh keeps the Simulator entitlements under the cargo target directory.
+            "CARGO_TARGET_DIR": str(self.root / "cargo-target"),
         }
         self.tool(
             tools,
@@ -322,9 +324,14 @@ class BundleTests(unittest.TestCase):
         self.env["HERDR_IOS_ARTIFACT_ROOT"] = str(self.executable.parent)
         result = self.run_bundle("--package", "yebisu", "--bin", "yebisu")
         self.assertEqual(result.returncode, 0, result.stderr)
+        # The icon catalog's partial plist is written in the scratch directory and removed with it.
+        icons = [json.loads(line) for line in (self.root / "icons.jsonl").read_text().splitlines()]
+        partial = Path(icons[0]["args"][icons[0]["args"].index("--output-partial-info-plist") + 1])
+        self.assertTrue(partial.is_relative_to(scratch))
+        self.assertFalse(partial.exists())
+        # The Simulator entitlements live at a stable path outside the scratch directory (plan 3a).
         call = next(c for c in self.calls("cargo") if "entitlements_path" in c)
-        self.assertTrue(Path(call["entitlements_path"]).is_relative_to(scratch))
-        self.assertFalse(Path(call["entitlements_path"]).exists())
+        self.assertFalse(Path(call["entitlements_path"]).is_relative_to(scratch))
 
     def test_simulator_links_private_keychain_entitlements_only_into_the_executable(self):
         result = self.run_bundle(
@@ -343,7 +350,10 @@ class BundleTests(unittest.TestCase):
             "application-identifier": "HERDRSIM.com.shin1ohno.yebisu",
             "keychain-access-groups": ["HERDRSIM.com.shin1ohno.yebisu"],
         })
-        self.assertFalse(Path(call["entitlements_path"]).exists())
+        # A path named by the content digest, so cargo's arguments do not change between builds (plan 3a).
+        path = Path(call["entitlements_path"])
+        self.assertEqual(path.parent, self.root / "cargo-target/yebisu-entitlements")
+        self.assertEqual(path.name, f"simulator-{hashlib.sha256(path.read_bytes()).hexdigest()[:16]}.plist")
         self.assertTrue((self.executable.parent / "yebisu.app/Info.plist").is_file())
         signatures = [call for call in self.calls() if call["tool"] == "codesign"]
         self.assertTrue(signatures)

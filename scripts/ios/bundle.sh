@@ -190,8 +190,10 @@ cd "$root"
 source scripts/ios/lib.sh
 ios_export_deployment_target
 
-# Entitlements are derived per build and never kept: a stale file could sign
-# a bundle with another app's identifiers.
+# Entitlements are derived per build: a stale file could sign a bundle with
+# another app's identifiers. The Simulator's is also copied to a file named by
+# its content digest (below), written before every build, so that name can only
+# hold these identifiers; nothing else is kept.
 # Opt-in evidence paths are for the task-owned Simulator runner only.
 provenance=${YEBISU_BUNDLE_PROVENANCE_DIR:-}
 history_build=${YEBISU_HISTORY_BUILD_DIR:-}
@@ -247,6 +249,18 @@ if [[ $platform == iPhoneSimulator ]]; then
 <key>keychain-access-groups</key><array><string>HERDRSIM.$bundle_id</string></array>
 </dict></plist>
 EOF
+  if [[ -z $provenance ]]; then
+    # A path that does not change between builds keeps cargo's extra rustc
+    # arguments identical, so a second bundle in the same job does not
+    # recompile yebisu (a mktemp path changed them on every call). Provenance
+    # mode keeps its own directory, which its contract requires.
+    digest=$(shasum -a 256 "$entitlements" | cut -c1-16)
+    stable_entitlements=${CARGO_TARGET_DIR:-$root/target}/yebisu-entitlements/simulator-$digest.plist
+    mkdir -p "$(dirname "$stable_entitlements")"
+    cp "$entitlements" "$stable_entitlements.$$"
+    mv -f "$stable_entitlements.$$" "$stable_entitlements"
+    entitlements=$stable_entitlements
+  fi
   cargo_subcommand=rustc
   link_args=(-- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements")
 elif [[ $signing == true ]]; then

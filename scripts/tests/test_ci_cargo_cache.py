@@ -1,4 +1,5 @@
 """ci.yml's cargo cache: every job that compiles Rust keeps only its own cargo outputs, keyed per job.
+A pull request only restores (plan 4a): its save step is skipped and a restore-only step with the same inputs runs.
 
 problems() is the check; the negative controls below show that each rule it states fails a workflow that
 breaks it, so a later edit cannot quietly widen what is cached or share one job's entry with another."""
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
 TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 
-RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke']
+RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke', 'layout-mutations']
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -73,18 +74,31 @@ def problems(workflow, testflight):
             continue
         listed = steps(job)
         order = [position(listed, TOOLCHAIN), position(listed, 'id: cargo-cache-key'),
-                 position(listed, 'uses: actions/cache@'), position(listed, FETCH)]
+                 position(listed, 'uses: actions/cache@'), position(listed, 'uses: actions/cache/restore@'),
+                 position(listed, FETCH)]
         if None in order or order != sorted(order):
-            found.append(f'{name}: expected guarded toolchain, cache key, cache, then guarded fetch; got {order}')
+            found.append(f'{name}: expected guarded toolchain, cache key, cache, restore-only cache, then guarded fetch;'
+                         f' got {order}')
             continue
-        key_step, cache = listed[order[1]]['text'], listed[order[2]]['text']
-        cache_steps[name] = key_step + cache
+        key_step, cache, restore = listed[order[1]]['text'], listed[order[2]]['text'], listed[order[3]]['text']
+        cache_steps[name] = key_step + cache + restore
+        # Plan 4a: pull requests restore but never save, so their entries cannot evict main's.
+        if "\n        if: github.event_name != 'pull_request'\n" not in cache:
+            found.append(f'{name}: the saving cache step also runs on pull requests')
+        if "\n        if: github.event_name == 'pull_request'\n" not in restore:
+            found.append(f'{name}: the restore-only cache step does not run on pull requests')
+        if not re.search(r'uses: actions/cache/restore@[0-9a-f]{40} # v\d+\.\d+\.\d+\n', restore):
+            found.append(f'{name}: actions/cache/restore is not pinned to a full commit SHA')
+        elif re.search(r'@([0-9a-f]{40})', restore).group(1) != (re.search(r'@([0-9a-f]{40})', cache) or [None, None])[1]:
+            found.append(f'{name}: the restore-only step pins another actions/cache commit')
+        if cache.split('        with:\n', 1)[-1] != restore.split('        with:\n', 1)[-1]:
+            found.append(f'{name}: the restore-only step restores other paths or keys than the cache step')
         if '|| echo unknown' not in key_step:
             found.append(f'{name}: the cache key step fails when xcodebuild fails')
         if not re.search(r'uses: actions/cache@[0-9a-f]{40} # v\d+\.\d+\.\d+\n', cache):
             found.append(f'{name}: actions/cache is not pinned to a full commit SHA')
         for flag in ('fail-on-cache-miss', 'lookup-only', 'continue-on-error', 'secrets.', 'enableCrossOsArchive'):
-            if flag in cache:
+            if flag in cache or flag in restore:
                 found.append(f'{name}: the cache step sets {flag}')
         paths = block(cache, 'path')
         for path in paths:
@@ -174,6 +188,26 @@ class NegativeControls(unittest.TestCase):
         job = jobs(CI)['edit-menu']
         cache = re.search(r'      - name: Cargo cache key\n.*?(?=      - name: Fetch\n)', job, re.S).group(0)
         self.assert_caught(CI.replace(job, job.replace(cache, '')), 'edit-menu: expected guarded toolchain')
+
+    def test_a_pull_request_that_saves_is_caught(self):
+        self.assert_caught(CI.replace("      - name: Cargo cache\n        if: github.event_name != 'pull_request'\n",
+                                      "      - name: Cargo cache\n", 1), 'the saving cache step also runs on pull requests')
+
+    def test_a_job_without_the_restore_only_step_is_caught(self):
+        job = jobs(CI)['check']
+        restore = re.search(r"      - name: Cargo cache \(restore only\)\n.*?(?=      - name: Install just\n)", job, re.S).group(0)
+        self.assert_caught(CI.replace(job, job.replace(restore, '')), 'check: expected guarded toolchain')
+
+    def test_a_restore_with_other_inputs_is_caught(self):
+        job = jobs(CI)['p12-mutations']
+        restore = re.search(r"      - name: Cargo cache \(restore only\)\n.*?(?=      - name: Install just\n)", job, re.S).group(0)
+        other = restore.replace('            target/debug/deps/\n', '', 1)
+        self.assert_caught(CI.replace(job, job.replace(restore, other)), 'p12-mutations: the restore-only step restores other')
+
+    def test_a_restore_that_runs_outside_pull_requests_is_caught(self):
+        self.assert_caught(CI.replace("      - name: Cargo cache (restore only)\n        if: github.event_name == 'pull_request'\n",
+                                      "      - name: Cargo cache (restore only)\n", 1),
+                           'the restore-only cache step does not run on pull requests')
 
     def test_a_cache_in_testflight_is_caught(self):
         self.assertEqual(problems(CI, TESTFLIGHT), [])

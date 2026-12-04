@@ -7,7 +7,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 ## Xcode and iOS SDK
 
 Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check`,
-`layout-smoke`) and the `testflight` job run on the `xcode-27` label, an arm64
+`p12-mutations`, `layout-smoke`, `layout-mutations`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
 default is Xcode 27.1, so each job sets
@@ -26,11 +26,8 @@ new entries.
   `simulator-smoke`, `edit-menu` and `layout-smoke` are skipped on every PR
   (owner decision 2026-11-26: PRs merge on local tests, and main's CI catches
   the rest). The `changes` job selects `check` from the whole PR diff, and
-  `commit-subjects` runs on every PR. Within `check`, `Layout geometry source
-  mutations` runs when the diff matches layout, shell, settings, settings
-  pages, core/screen, terminal_input, their test paths, the mutation script,
-  or the build inputs listed in the `mutations` pattern in `ci.yml`. If the
-  diff is unavailable, `check` runs and the mutation step waits for main. The
+  `commit-subjects` runs on every PR. The two source mutation jobs select
+  their cases as described under **Source mutations** below. The
   `smoke` and `menu` patterns still name the files each Simulator job drives:
   when the diff touches one, the `changes` log says
   `the diff touches <job>'s area: run it locally; main runs it after the merge`,
@@ -50,14 +47,50 @@ new entries.
   `the push touches none of edit-menu's own files; the nightly run runs it`.
   A push whose diff is unavailable runs it. `edit-menu` also verifies the
   tree of the synthetic merge commit its runner checked out. Missing or ambiguous evidence
-  leaves a job scheduled. A PR `check` that skipped layout mutations cannot
-  replace main's `check`. Whenever `check` runs on main, it runs the mutations.
-- **Nightly on main.** Every day at 03:00 JST (18:00 UTC), all six jobs run,
-  including `commit-subjects`, `layout-smoke` and the layout mutations in
-  `check`. The nightly run bypasses PR evidence, exercises the current runner
+  leaves a job scheduled. `check` no longer runs layout mutations, so a PR
+  `check` whose steps all passed can replace main's `check`.
+- **Source mutations** (`p12-mutations` and `layout-mutations`, owner decision
+  2026-12-04). Each runs in its own job, outside `check`. A pull request runs
+  only the cases whose source file, `X_tests.rs` or `X_tests/` test file
+  beside it, (P12) `EXTRA_EDITS` file, or a file that defines the case's
+  named test is in its diff (`--select` of `p12-mutations.py` and
+  `layout-mutations.py`), and skips the job when the diff touches none. The
+  files that define a named test are resolved from its name by
+  `scripts/ios/named_test_files.py`, the way rustc finds module files (each
+  `mod` declaration and its `#[path]`): from the first `tests` module down to
+  the file with the test function, for example `palette/tests.rs` and
+  `palette/tests/input.rs` for `palette::tests::input::...`, and
+  `scripts/ios/test_p12_oracle.py` for the Python case. A test helper module
+  that is not on that path (such as `palette/tests/support.rs`) selects no
+  case. A pull request without a usable diff, or one that changes
+  the mutation script (`scripts/ios/p12-mutations.py` or
+  `scripts/ios/p12-oracle.py` for P12, `scripts/ios/layout-mutations.py` for
+  layout) or `scripts/ios/named_test_files.py`, runs every case. A push to
+  main runs no case. The full sets run in
+  the nightly run and in every manual dispatch. On every pull request the
+  `changes` job also runs both scripts with `--check-anchors` on ubuntu, so a
+  PR that rewrites a mutated line fails in seconds whether or not it selects
+  that case. Only the exact word `all` from `--select` means every case; any
+  other word must be a case name, and an empty selection for a diff that
+  touches a file a case edits fails the `changes` job. A mutation broken by a
+  change outside these files shows up in the next nightly run, at most about
+  24 hours later.
+  Every full P12 run (nightly, dispatch, or a pull request that runs every
+  case) is four file-based shards of 16 cases (`p12-mutations.py --shard K/4`,
+  `fail-fast: false`); a pull request's changed cases are one job. The
+  `p12-mutations-verdict` job (ubuntu) then reads every shard's `verdict.json`
+  and fails unless each expected case (every case on a full run, exactly the
+  selected ones otherwise) was killed and restored exactly once at the tested
+  commit.
+- **Nightly on main.** Every day at 03:00 JST (18:00 UTC), every job runs,
+  including `commit-subjects`, `layout-smoke` and both mutation jobs with
+  every case. The nightly run bypasses PR evidence, exercises the current runner
   environment and gives successful jobs a chance to populate main's Cargo cache.
-- **Manual CI.** A manual dispatch on main runs all four macOS jobs, `edit-menu`
+- **Manual CI.** A manual dispatch on main runs every macOS job, `edit-menu`
   included, whatever it changes. The `layout-smoke` job is restricted to main.
+  The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
+  `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
+  them on a branch without the Simulator jobs.
 
 For a skipped job, open `changes` in the Actions run. On a PR, its
 `Select jobs by changed paths` log lists the changed files, the selection and
@@ -74,12 +107,17 @@ for a single PR ref. Cargo.lock changes can add a new key on the PR ref and
 again on main. Restoring an older entry can also carry forward obsolete
 compiled dependencies. Repeated saves can evict main's entries and cause cold
 PR runs. The nightly run replenishes main's entries when its jobs succeed.
-Changing the save policy is deferred because this change is scoped to CI
-selection and scheduling. Start by measuring occupancy and eviction per ref
-with `gh api repos/shin1ohno/yebisu/actions/caches --paginate`; use that
-baseline to evaluate restore-only PR jobs and pruning stale build outputs.
-Close this follow-up once main's entries remain available across Cargo.lock
-changes and a new PR demonstrates a warm restore.
+Since 2026-12-04 (plan 4a) a pull request only restores: each job's
+`Cargo cache` step is skipped on a PR and `Cargo cache (restore only)`
+(`actions/cache/restore`, the same paths and keys) runs instead, so only main,
+the nightly run and manual dispatches save entries. The repository held
+10,558,042,639 bytes in 8 entries before the change. A PR that changes
+Cargo.lock builds its new dependencies cold until main saves an entry.
+Measure occupancy and eviction per ref with
+`gh api repos/shin1ohno/yebisu/actions/caches --paginate` for 7 days after the
+merge, then decide on pruning stale build outputs. Close this follow-up once
+main's entries remain available across Cargo.lock changes and a new PR
+demonstrates a warm restore.
 
 ## Simulator smoke harness
 

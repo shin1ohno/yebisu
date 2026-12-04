@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -87,10 +88,39 @@ def pr_areas(changed, tmp, *, invalid_diff=False):
 
 def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     """The filter step's boolean outputs and its log."""
+    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff)
+    return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}, log
+
+
+# The mutation scripts the filter runs to select cases (--select), and the module
+# they resolve each case's named test with. They are copied into the throwaway
+# checkout after its commits, so the diff stays the test's own; the checkout's
+# crate source is then the repository's own (a read-only link), because
+# --select reads the module declarations to find each named test's files.
+SELECTORS = ("p12-mutations.py", "layout-mutations.py", "named_test_files.py")
+
+
+def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                   renamed=None):
+    """Every output of the filter step, as strings, and its log. SCOPE is the dispatch input (empty when
+    absent); SELECTORS replaces a mutation script's text in the checkout (for the selector guard's tests);
+    RENAMED maps a file of the base commit to the name the change moves it to, unchanged (git mv)."""
+    code, outputs, log = run_filter_step(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
+                                         scope=scope, selectors=selectors, renamed=renamed)
+    assert code == 0, log
+    return outputs, log
+
+
+def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                    renamed=None):
+    """The filter step's exit code, outputs and combined stdout and stderr."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "README.md").write_text("base\n")
+    for path in renamed or {}:
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text("".join(f"line {number} of a file the change renames\n" for number in range(20)))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "base")
     base = git(repo, "rev-parse", "HEAD")
@@ -98,9 +128,21 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
     for path in changed:
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text("changed\n")
+    for old, new in (renamed or {}).items():
+        (repo / new).parent.mkdir(parents=True, exist_ok=True)
+        git(repo, "mv", old, new)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "change")
     head = git(repo, "rev-parse", "HEAD")
+    src = repo / "crates/yebisu/src"
+    if src.is_dir():
+        shutil.rmtree(src)
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.symlink_to(HERE.parents[1] / "crates/yebisu/src", target_is_directory=True)
+    for selector in SELECTORS:
+        (repo / "scripts/ios").mkdir(parents=True, exist_ok=True)
+        text = (selectors or {}).get(selector) or (HERE / selector).read_text()
+        (repo / "scripts/ios" / selector).write_text(text)
     script = Path(tmp) / "filter.sh"
     script.write_text(filter_script())
     output = Path(tmp) / "output"
@@ -109,11 +151,11 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
         **os.environ, "EVENT_NAME": event, "BASE_SHA": "missing" if invalid_diff else base,
         "HEAD_SHA": head, "PUSH_BEFORE": "missing" if invalid_diff else base,
         "RUNNER_TEMP": str(tmp), "GITHUB_OUTPUT": str(output),
-        "SKIPPED_JOBS": skipped_jobs,
+        "SKIPPED_JOBS": skipped_jobs, "SCOPE": scope,
     }
     result = subprocess.run(["bash", str(script)], cwd=repo, env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    return {k: v == "true" for k, v in (line.split("=") for line in output.read_text().split())}, result.stdout
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    return result.returncode, outputs, result.stdout if result.returncode == 0 else result.stdout + result.stderr
 
 
 def menu_pattern():
@@ -355,7 +397,7 @@ class PathFilterTests(unittest.TestCase):
     def test_unrelated_jobs_keep_their_own_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["crates/yebisu/src/find/search.rs"], tmp)
-        self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
+        self.assertEqual(selected, {"check": True, "p12-mutations": False, "simulator-smoke": False, "edit-menu": False,
                                     "layout-smoke": False, "layout-mutations": False})
         self.assertEqual(areas, {"simulator-smoke"})
 
@@ -384,17 +426,18 @@ class PullRequestSimulatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["docs/ci-simulator.md"], tmp, invalid_diff=True)
         self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
-                                    "layout-smoke": False, "layout-mutations": False})
+                                    "layout-smoke": False, "layout-mutations": True})
         self.assertEqual(areas, set())
 
     def test_main_push_schedule_and_manual_runs_select_every_simulator_job(self):
         """Every Simulator job, except that a main push selects edit-menu only for its own files (owner decision
-        2026-11-27, PathFilterTests)."""
+        2026-11-27, PathFilterTests). A main push runs no mutation job (owner decision 2026-12-04)."""
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 selected, log = run_filter(event, ["docs/ci-simulator.md"], tmp)
-            self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": True, "edit-menu": event != "push",
-                                        "layout-smoke": True, "layout-mutations": True})
+            self.assertEqual(selected, {"check": True, "p12-mutations": event != "push", "simulator-smoke": True,
+                                        "edit-menu": event != "push",
+                                        "layout-smoke": True, "layout-mutations": event != "push"})
             self.assertNotIn("area", log)
 
     def test_the_jobs_themselves_refuse_a_pull_request(self):
