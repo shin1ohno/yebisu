@@ -80,15 +80,16 @@ AREA = re.compile(r"^  the diff touches ([a-z-]+)'s area: run it locally; main r
 SIMULATOR_JOBS = ("simulator-smoke", "edit-menu", "layout-smoke")
 
 
-def pr_areas(changed, tmp, *, invalid_diff=False):
+def pr_areas(changed, tmp, *, invalid_diff=False, selectors=None):
     """A pull request's outputs and the Simulator jobs whose area its log says the diff touches."""
-    outputs, log = run_filter("pull_request", changed, tmp, invalid_diff=invalid_diff)
+    outputs, log = run_filter("pull_request", changed, tmp, invalid_diff=invalid_diff, selectors=selectors)
     return outputs, set(AREA.findall(log))
 
 
-def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
+def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, selectors=None):
     """The filter step's boolean outputs and its log."""
-    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff)
+    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
+                                  selectors=selectors)
     return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}, log
 
 
@@ -98,6 +99,40 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
 # crate source is then the repository's own (a read-only link), because
 # --select reads the module declarations to find each named test's files.
 SELECTORS = ("p12-mutations.py", "layout-mutations.py", "named_test_files.py")
+
+# Selector scripts that select no case. The tests that assert only edit-menu's output and the Simulator areas
+# give them to the throwaway checkout: the real step still decides those from the diff, while the real scripts'
+# two --select calls, about 1.1 s of the 1.55 s of CPU a pull request run takes, would select cases these tests
+# never read. Each such test runs the real scripts once on all its paths and asserts the areas there too
+# (assert_real_selectors_pass); a test that asserts one script's selection runs that script for real.
+NO_CASES = dict.fromkeys(("p12-mutations.py", "layout-mutations.py"),
+                         "# Selects no case: prints nothing for --select, --list and --files.\n")
+
+
+def load_script(name):
+    """A script of this checkout's scripts/ios, loaded as a module."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name.removesuffix(".py").replace("-", "_"), HERE / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def assert_real_selectors_pass(case, *paths, areas):
+    """Runs the real selector scripts once on PATHS in one pull request diff, which must exit 0 and log the
+    Simulator AREAS, the union of the paths' own areas: the step's branches for a non-empty, sharded or full
+    selection run before the area lines, and runs with NO_CASES never take them (review M1 of PR #323). A diff
+    that mixes a script's FULL_SET_FILES with other paths is refused: the script would select every case before
+    it looked at the other paths (review M3), so a test gives those files a diff of their own."""
+    for script in NO_CASES:
+        full = set(load_script(script).FULL_SET_FILES)
+        if set(paths) & full and set(paths) - full:
+            raise AssertionError(f"{sorted(set(paths) & full)} make {script} select every case without looking at "
+                                 "the other paths: give them a diff of their own")
+    with tempfile.TemporaryDirectory() as tmp:
+        code, _, log = run_filter_step("pull_request", paths, tmp)
+    case.assertEqual(code, 0, log)
+    case.assertEqual(set(AREA.findall(log)), areas, f"the Simulator areas of the real selectors' run\n{log}")
 
 
 def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
@@ -111,9 +146,27 @@ def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, 
     return outputs, log
 
 
+# A run of the filter step depends only on its inputs (the arguments below) and on this checkout's workflow and
+# scripts, which do not change while a test process runs, so each distinct input runs once per process.
+_RUNS = {}
+
+
 def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
                     renamed=None):
-    """The filter step's exit code, outputs and combined stdout and stderr."""
+    """The filter step's exit code, outputs and combined stdout and stderr, run in TMP unless a run with the
+    same inputs already ran in this process."""
+    key = (event, tuple(changed), skipped_jobs, invalid_diff, scope, tuple((selectors or {}).items()),
+           tuple((renamed or {}).items()))
+    if key not in _RUNS:
+        _RUNS[key] = _run_filter_step(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
+                                      scope=scope, selectors=selectors, renamed=renamed)
+    code, outputs, log = _RUNS[key]
+    return code, dict(outputs), log
+
+
+def _run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                     renamed=None):
+    """Runs the filter step in a throwaway repository under TMP: its exit code, outputs and combined log."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -227,25 +280,38 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             if event != "pull_request":
                 return decisions(event, paths, tmp)["edit-menu"]
-            outputs, areas = pr_areas(paths, tmp)
+            outputs, areas = pr_areas(paths, tmp, selectors=NO_CASES)
         self.assertFalse(outputs["edit-menu"], "a pull request ran edit-menu")
         return "edit-menu" in areas
 
+    def assert_real_selectors_pass(self, *paths, areas):
+        """edit_menu's pull request runs select with NO_CASES, so a test also runs the real selector scripts on
+        its paths (module-level assert_real_selectors_pass)."""
+        assert_real_selectors_pass(self, *paths, areas=areas)
+
     def test_edit_menu_rs_change_runs_it(self):
+        self.assert_real_selectors_pass("crates/yebisu/src/edit_menu.rs", areas={"edit-menu", "simulator-smoke"})
         self.assertTrue(self.edit_menu("crates/yebisu/src/edit_menu.rs"))
 
     def test_find_search_change_skips_it(self):
+        self.assert_real_selectors_pass("crates/yebisu/src/find/search.rs", "crates/yebisu/src/find.rs",
+                                        "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs",
+                                        areas={"simulator-smoke"})
         self.assertFalse(self.edit_menu("crates/yebisu/src/find/search.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
 
     def test_other_app_code_skips_it(self):
-        self.assertFalse(self.edit_menu("crates/yebisu/src/notifications.rs", "crates/yebisu/src/notifications/sound.rs", "crates/yebisu/src/hosts.rs",
-                                        "crates/yebisu/src/host_settings/store.rs", "crates/yebisu/src/native_menus_qa.rs", "crates/yebisu/src/p11_observer.rs",
-                                        "crates/yebisu/src/reconnect.rs", "crates/yebisu/src/upstream/mod.rs", "crates/yebisu/src/setup.rs",
-                                        "crates/yebisu/locales/en/main.ftl", "crates/yebisu/src/handoff_cjk_tests.rs"))
+        paths = ("crates/yebisu/src/notifications.rs", "crates/yebisu/src/notifications/sound.rs", "crates/yebisu/src/hosts.rs",
+                 "crates/yebisu/src/host_settings/store.rs", "crates/yebisu/src/native_menus_qa.rs", "crates/yebisu/src/p11_observer.rs",
+                 "crates/yebisu/src/reconnect.rs", "crates/yebisu/src/upstream/mod.rs", "crates/yebisu/src/setup.rs",
+                 "crates/yebisu/locales/en/main.ftl", "crates/yebisu/src/handoff_cjk_tests.rs")
+        self.assert_real_selectors_pass(*paths, areas={"simulator-smoke"})
+        self.assertFalse(self.edit_menu(*paths))
 
     def test_keep_awake_only_changes_skip_it(self):
-        for path in ("crates/yebisu/src/keep_awake.rs", "crates/yebisu/src/keep_awake/tests.rs"):
+        paths = ("crates/yebisu/src/keep_awake.rs", "crates/yebisu/src/keep_awake/tests.rs")
+        self.assert_real_selectors_pass(*paths, areas={"simulator-smoke"})
+        for path in paths:
             with self.subTest(path=path):
                 self.assertFalse(self.edit_menu(path))
 
@@ -274,9 +340,11 @@ class PathFilterTests(unittest.TestCase):
 
     def test_a_main_push_of_other_menu_area_files_skips_it(self):
         """Files in the wider pull-request area that are not edit-menu's own: the nightly run covers them."""
-        for path in ("Cargo.lock", ".github/workflows/ci.yml", "scripts/ios/lib.sh", "scripts/ios/sim_ready.py",
-                     "scripts/ios/smoke-qa/Tests/SmokeQA.swift", "scripts/ios/smoke-qa/Tests/SmokeQA+InputMode.swift",
-                     "crates/yebisu/src/terminal_view.rs", "crates/yebisu/src/settings/store.rs"):
+        paths = ("Cargo.lock", ".github/workflows/ci.yml", "scripts/ios/lib.sh", "scripts/ios/sim_ready.py",
+                 "scripts/ios/smoke-qa/Tests/SmokeQA.swift", "scripts/ios/smoke-qa/Tests/SmokeQA+InputMode.swift",
+                 "crates/yebisu/src/terminal_view.rs", "crates/yebisu/src/settings/store.rs")
+        self.assert_real_selectors_pass(*paths, areas={"edit-menu", "simulator-smoke"})
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path), "the pull-request area still names it")
                 self.assertFalse(self.edit_menu(path, event="push"))
@@ -287,16 +355,24 @@ class PathFilterTests(unittest.TestCase):
         self.assertTrue(selected["edit-menu"])
 
     def test_docs_only_and_p12_only_pull_requests_skip(self):
-        self.assertFalse(self.edit_menu("docs/ci-simulator.md", "README.md", "TODO.md"))
-        self.assertFalse(self.edit_menu("scripts/ios/p12-qa/Tests/P12QA.swift", "scripts/ios/p12-qa/project.yml", "scripts/ios/p12-ci.py",
-                                        "scripts/ios/p12-check.py", "scripts/ios/p12-oracle.py", "scripts/ios/test_p12_oracle.py",
-                                        "scripts/ios/p12-mutations.py", "docs/p12-keyless-menus.md"))
-        self.assertFalse(self.edit_menu("scripts/ios/sim.sh", "scripts/ios/smoke-check.py", "scripts/ios/p9-check.py", "scripts/ios/test_ci_sh1_152.py",
-                                        "scripts/ios/test_sh1_152_check.py", "scripts/release/check-commit-messages.py", ".github/workflows/testflight.yml",
-                                        "scripts/ios/fixtures/settings-writer-default.json"))
+        docs = ("docs/ci-simulator.md", "README.md", "TODO.md")
+        p12 = ("scripts/ios/p12-qa/Tests/P12QA.swift", "scripts/ios/p12-qa/project.yml", "scripts/ios/p12-ci.py",
+               "scripts/ios/p12-check.py", "scripts/ios/p12-oracle.py", "scripts/ios/test_p12_oracle.py",
+               "scripts/ios/p12-mutations.py", "docs/p12-keyless-menus.md")
+        other = ("scripts/ios/sim.sh", "scripts/ios/smoke-check.py", "scripts/ios/p9-check.py", "scripts/ios/test_ci_sh1_152.py",
+                 "scripts/ios/test_sh1_152_check.py", "scripts/release/check-commit-messages.py", ".github/workflows/testflight.yml",
+                 "scripts/ios/fixtures/settings-writer-default.json")
+        # p12-mutations.py and p12-oracle.py make the p12 selector run every case, so they get a run of their own
+        # and every other path meets its case logic (review M3 of PR #323).
+        scripts = ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py")
+        self.assert_real_selectors_pass(*docs, *(path for path in p12 if path not in scripts), *other, areas={"simulator-smoke"})
+        self.assert_real_selectors_pass(*scripts, areas={"simulator-smoke"})
+        self.assertFalse(self.edit_menu(*docs))
+        self.assertFalse(self.edit_menu(*p12))
+        self.assertFalse(self.edit_menu(*other))
 
     def test_every_file_the_checks_exercise_runs_it(self):
-        for path in (
+        paths = (
             "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "assets/fonts/SauceCodePro/LICENSE.txt",
             "justfile", "scripts/guarded.py", ".github/workflows/ci.yml",
             "scripts/ios/bundle.sh", "scripts/ios/Info.plist", "scripts/ios/lib.sh", "scripts/ios/ci-smoke.py", "scripts/ios/ci-sh1-152.py",
@@ -316,21 +392,25 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/handoff.rs", "crates/yebisu/src/handoff_view.rs",
             "crates/yebisu/src/settings.rs", "crates/yebisu/src/settings_view.rs", "crates/yebisu/src/settings/store.rs",
             "crates/yebisu/src/settings_sheet.rs", "crates/yebisu/src/settings_sheet/view.rs",
-        ):
+        )
+        self.assert_real_selectors_pass(*paths, areas={"edit-menu", "simulator-smoke"})
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
 
     def test_the_stage_4_harness_scripts_are_in_both_simulator_areas(self):
-        for path in ("scripts/ios/sim_ready.py", "scripts/ios/resend_budget.py"):
+        paths = ("scripts/ios/sim_ready.py", "scripts/ios/resend_budget.py")
+        self.assert_real_selectors_pass(*paths, areas={"edit-menu", "simulator-smoke"})
+        for path in paths:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                selected, areas = pr_areas([path], tmp)
+                selected, areas = pr_areas([path], tmp, selectors=NO_CASES)
                 self.assertEqual(areas, {"edit-menu", "simulator-smoke"})
                 self.assertFalse(selected["edit-menu"])
                 self.assertFalse(selected["simulator-smoke"])
 
     def test_every_path_added_after_review_runs_it(self):
         """Each path the first review found the checks driving but the pattern missing."""
-        for path in (
+        paths = (
             "crates/yebisu/fixtures/endpoint-snapshot-v1.json", "crates/yebisu/fixtures/endpoint-welcome-v1.json",
             "crates/yebisu/src/handoff_clipboard.rs", "crates/yebisu/src/handoff_ticket.rs",
             "crates/yebisu/src/core.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/paste_path.rs", "crates/yebisu/src/core/worker.rs",
@@ -345,18 +425,24 @@ class PathFilterTests(unittest.TestCase):
             "scripts/ios/sh1-156-check.py", "crates/yebisu/src/sh1_156_qa.rs",
             "crates/yebisu/src/input_retirement.rs", "crates/yebisu/src/native_retirement.rs",
             "scripts/ios/search-check.py", "scripts/ios/test_search_check.py",
-        ):
+        )
+        self.assert_real_selectors_pass(*paths, areas={"edit-menu", "simulator-smoke"})
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
 
     def test_the_qa_layer_runs_it(self):
         """UI test redesign S4: all five checks launch with YEBISU_QA_AX, press QA identifiers and wait on qa.state."""
-        for name in ("qa_ax", "qa_ax_core", "qa_ax_ids", "qa_ax_input", "qa_ax_keys", "qa_ax_layer", "qa_ax_native", "qa_ax_peer", "qa_ax_root"):
+        names = ("qa_ax", "qa_ax_core", "qa_ax_ids", "qa_ax_input", "qa_ax_keys", "qa_ax_layer", "qa_ax_native", "qa_ax_peer", "qa_ax_root")
+        self.assert_real_selectors_pass(*(f"crates/yebisu/src/{name}.rs" for name in names), areas={"edit-menu", "simulator-smoke"})
+        for name in names:
             with self.subTest(module=name):
                 self.assertTrue(self.edit_menu(f"crates/yebisu/src/{name}.rs"))
 
     def test_a_sibling_of_an_added_path_that_no_check_drives_still_skips(self):
         """The additions are exact: notifications/ is not taken whole, only preferences.rs."""
+        self.assert_real_selectors_pass("crates/yebisu/src/notifications/sound.rs", "crates/yebisu/src/notifications/tests.rs",
+                                        "crates/yebisu/fixtures-other/x.json", areas={"simulator-smoke"})
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/sound.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/tests.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/fixtures-other/x.json"))
