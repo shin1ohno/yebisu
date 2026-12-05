@@ -409,6 +409,7 @@ jobs:
           mutations() {
             local job=$1 output=$2 script=$3 cases='' name known targets
             run_all=false
+            selected=''
             if [[ "$EVENT_NAME" == push ]]; then
               emit "$job" false
               echo "  a main push runs no $job; the nightly run runs every case"
@@ -441,13 +442,30 @@ jobs:
                 emit "$job" false
               fi
             fi
+            selected=$cases
             echo "$output=$cases" >> "$GITHUB_OUTPUT"
           }
           mutations p12-mutations p12-cases scripts/ios/p12-mutations.py
           # A full p12 run splits into four file-based shards (p12-mutations.py
-          # --shard, owner decision 2026-12-04); a changed-case run is one job.
+          # --shard, owner decision 2026-12-04). A pull request's selection of
+          # more than 16 cases splits into the fewest file-based shards, at most
+          # four, that hold 16 cases or fewer each (p12-mutations.py --shards,
+          # owner decision 2026-12-05); a selection of 16 or fewer is one job.
           if [[ "$run_all" == true ]]; then
             echo 'p12-shards=[1,2,3,4]' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$selected" ]]; then
+            # shellcheck disable=SC2086 # case names checked against --list above
+            shards=$(python3 scripts/ios/p12-mutations.py --shards $selected)
+            case "$shards" in
+              '[1]'|'[1,2]'|'[1,2,3]'|'[1,2,3,4]') ;;
+              *)
+                echo "::error::scripts/ios/p12-mutations.py --shards printed '$shards', not a matrix [1] to [1,2,3,4]"
+                exit 1
+                ;;
+            esac
+            echo "p12-shards=$shards" >> "$GITHUB_OUTPUT"
+            # $(( )) drops the padding macOS wc puts before the count.
+            echo "  p12-mutations: $(( $(wc -w <<< "$selected") )) cases in shards $shards"
           else
             echo 'p12-shards=[1]' >> "$GITHUB_OUTPUT"
           fi
@@ -795,9 +813,10 @@ jobs:
     if: needs.changes.outputs.p12-mutations == 'true'
     runs-on: xcode-27
     # A full run is four file-based shards of 16 cases (p12-shards [1,2,3,4]); a
-    # pull request's changed cases are one job ([1]). Every shard runs to the end,
-    # and p12-mutations-verdict checks that each expected case was killed and
-    # restored exactly once.
+    # pull request's changed cases are one job ([1]) up to 16 cases, and above 16
+    # the fewest file-based shards (at most four) of 16 or fewer each. Every shard
+    # runs to the end, and p12-mutations-verdict checks that each expected case
+    # was killed and restored exactly once and that every shard reported.
     strategy:
       fail-fast: false
       matrix:
@@ -1073,8 +1092,10 @@ jobs:
           overwrite: true
   # The p12 shards' verdicts together: every case the changes job expected (all
   # of CASES on a full run, exactly the selected ones on a pull request) was
-  # killed and restored exactly once, at the tested commit. A shard that dropped,
-  # repeated or added a case, or stopped before its verdict, fails this job.
+  # killed and restored exactly once, at the tested commit, and every shard of
+  # the matrix (p12-shards) reported once. A shard that dropped, repeated or
+  # added a case, stopped before its verdict, failed or was cancelled fails
+  # this job.
   p12-mutations-verdict:
     needs: [changes, p12-mutations]
     if: always() && needs.changes.outputs.p12-mutations == 'true'
@@ -1092,5 +1113,9 @@ jobs:
       - name: Every expected p12 case killed and restored once
         env:
           P12_CASES: ${{ needs.changes.outputs.p12-cases }}
+          P12_SHARDS: ${{ needs.changes.outputs.p12-shards }}
+          P12_RESULT: ${{ needs.p12-mutations.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA" $P12_CASES
+        run: >-
+          python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA"
+          --shards "$P12_SHARDS" --result "$P12_RESULT" $P12_CASES

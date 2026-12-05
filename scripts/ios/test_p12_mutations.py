@@ -96,6 +96,23 @@ class Selection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
 
+    def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
+        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case and
+        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) use it.
+        expected = [name for name, *_, test in self.module.CASES
+                    if test.startswith("palette::tests::") or name == "M-F8-palette"]
+        self.assertEqual(len(expected), 51)
+        self.assertEqual(self.module.select(["crates/yebisu/src/palette/tests/support.rs"]), expected)
+        self.assertEqual(self.module.select(["crates/yebisu/src/shell/host_menus_tests/support.rs"]),
+                         ["menu-scope-host-space"])
+        for path in ("crates/yebisu/src/settings_pages/tests/support.rs", "crates/yebisu/src/hosts/test_support.rs",
+                     "crates/yebisu/src/host_settings/test_support.rs", "crates/yebisu/src/terminal_links.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), [])
+        # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 59)
+        self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/mock_peer.rs"]))
+
     def test_unrelated_paths_select_nothing(self):
         self.assertEqual(self.module.select(["docs/p12-keyless-menus.md", "crates/yebisu/src/find/search.rs",
                                              "crates/yebisu/src/apps.rs", "crates/yebisu/src/palette/tests/inputs.rs",
@@ -354,6 +371,90 @@ class Shards(unittest.TestCase):
             self.assertEqual(str(raised.exception), message)
 
 
+class PullRequestShards(unittest.TestCase):
+    """--shards (owner decision 2026-12-05): a pull request's selection of more than 16 cases splits into
+    the fewest file-based shards, at most four, of 16 cases or fewer; 16 or fewer stay one job."""
+
+    def setUp(self):
+        self.module = load()
+
+    def cases(self, *files):
+        names = self.module.select([f"crates/yebisu/src/{path}" for path in files])
+        return [case for case in self.module.CASES if case[0] in names]
+
+    def partition(self, cases):
+        count = self.module.shard_count(cases)
+        return [self.module.shard(cases, index, count) for index in range(1, count + 1)]
+
+    def test_the_threshold_is_one_full_shard_and_the_cap_is_the_nightly_four(self):
+        self.assertEqual((self.module.SHARD_LIMIT, self.module.MAX_SHARDS), (16, 4))
+        full = self.partition(self.module.CASES)
+        self.assertEqual([len(part) for part in full], [16, 16, 16, 16])
+
+    def test_sixteen_selected_cases_or_fewer_stay_one_job(self):
+        for files in (("app.rs", "palette/model.rs"), ("app.rs", "terminal_controls.rs"),
+                      ("palette/view.rs", "palette/tests/input.rs"), ("shell/host_menus.rs",), ("app.rs",)):
+            with self.subTest(files=files):
+                cases = self.cases(*files)
+                self.assertLessEqual(len(cases), 16)
+                self.assertEqual(self.module.shard_count(cases), 1)
+                self.assertEqual(main(self.module, "--shards", *(case[0] for case in cases)), "[1]\n")
+        self.assertEqual(len(self.cases("app.rs", "palette/model.rs")), 16, "positive control: exactly 16")
+
+    def test_seventeen_selected_cases_or_more_split_into_the_fewest_shards_of_sixteen_or_fewer(self):
+        for files, size, matrix, sizes in (
+            (("palette/controller.rs",), 17, "[1,2]", [16, 1]),
+            (("actions.rs", "app.rs"), 17, "[1,2]", [12, 5]),
+            (("palette/tests/support.rs",), 51, "[1,2,3,4]", [15, 12, 12, 12]),
+            (("mock_peer.rs",), 59, "[1,2,3,4]", [16, 15, 14, 14]),
+            (("qa_ax_peer.rs",), 60, "[1,2,3,4]", [16, 15, 15, 14]),
+        ):
+            with self.subTest(files=files):
+                cases = self.cases(*files)
+                self.assertEqual(len(cases), size)
+                self.assertEqual(main(self.module, "--shards", *(case[0] for case in cases)), matrix + "\n")
+                self.assertEqual([len(part) for part in self.partition(cases)], sizes)
+        for size, sizes in ((17, [9, 8]), (32, [16, 16]), (33, [11, 11, 11]), (40, [15, 13, 12]),
+                            (48, [16, 16, 16]), (49, [16, 11, 11, 11]), (64, [16, 16, 16, 16])):
+            with self.subTest(size=size):
+                self.assertEqual([len(part) for part in self.partition(self.module.CASES[:size])], sizes)
+
+    def test_the_count_is_the_fewest_whose_largest_shard_holds_sixteen_or_fewer(self):
+        # 32 cases fit two shards of 16; 33 do not, and 51 (palette/tests/support.rs) need four, not three.
+        for cases in (self.module.CASES[:17], self.module.CASES[:32], self.module.CASES[:33],
+                      self.module.CASES[:40], self.cases("palette/tests/support.rs"), self.cases("palette/controller.rs")):
+            with self.subTest(size=len(cases)):
+                count = self.module.shard_count(cases)
+                largest = lambda n: max(len(self.module.shard(cases, index, n)) for index in range(1, n + 1))
+                self.assertLessEqual(largest(count), 16)
+                self.assertGreater(largest(count - 1), 16)
+
+    def test_every_selected_case_lands_in_exactly_one_non_empty_shard_with_its_file(self):
+        selections = [self.cases("palette/controller.rs"), self.cases("actions.rs", "app.rs"),
+                      self.cases("palette/tests/support.rs"), self.cases("mock_peer.rs"), self.cases("qa_ax_peer.rs"),
+                      *(self.module.CASES[:size] for size in range(17, 65))]
+        for cases in selections:
+            with self.subTest(size=len(cases), first=cases[0][0]):
+                parts = self.partition(cases)
+                names = [case[0] for part in parts for case in part]
+                self.assertEqual(sorted(names), sorted(case[0] for case in cases))
+                self.assertEqual(len(names), len(set(names)))
+                self.assertTrue(all(parts), "no empty shard")
+                owners = {}
+                for index, part in enumerate(parts):
+                    for case in part:
+                        owners.setdefault(case[1], set()).add(index)
+                self.assertTrue(all(len(owner) == 1 for owner in owners.values()), owners)
+
+    def test_the_cli_refuses_no_case_or_an_unknown_case(self):
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--shards")
+        self.assertEqual(str(raised.exception), "usage: p12-mutations.py --shards CASE ...")
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--shards", "M-E0", "M-nope")
+        self.assertEqual(str(raised.exception), "unknown mutation(s): ['M-nope']")
+
+
 class Verdict(unittest.TestCase):
     """--verdict: the union of the shards' verdict.json against the expected set. Each of the five failures
     (missing, extra, duplicated, surviving, not restored) has its own negative control."""
@@ -420,6 +521,122 @@ class Verdict(unittest.TestCase):
 
     def test_no_verdict_at_all_fails(self):
         self.assert_fails("missing (no shard reported it)")
+
+
+class ShardedPartialVerdict(unittest.TestCase):
+    """--verdict with --shards and --result for a pull request whose selection is sharded: the union of the
+    shards must be exactly the selected cases, every shard of the matrix must report once, and the shard
+    jobs must have succeeded. Each failure has its own negative control against a passing run."""
+
+    HEAD = "a" * 40
+
+    def setUp(self):
+        self.module = load()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        # palette/controller.rs selects 17 cases: two shards, 16 and 1.
+        self.selected = self.module.select(["crates/yebisu/src/palette/controller.rs"])
+        cases = [case for case in self.module.CASES if case[0] in self.selected]
+        self.matrix = json.loads(main(self.module, "--shards", *self.selected))
+        self.assertEqual(self.matrix, [1, 2])
+        self.shards = [[case[0] for case in self.module.shard(cases, index, 2)] for index in self.matrix]
+
+    def write(self, shards, labels=None, head=None, **override):
+        for index, names in enumerate(shards, 1):
+            directory = self.root / f"p12-mutation-evidence-{index}"
+            directory.mkdir(exist_ok=True)
+            mutations = [{"mutation": name, "assertion_failed": True, "restored_bytes_equal": True,
+                          "restored_pass": True, **override.get(name, {})} for name in names]
+            label = labels[index - 1] if labels else f"{index}/{len(shards)}"
+            (directory / "verdict.json").write_text(json.dumps({"head": head or self.HEAD, "shard": label,
+                                                                "mutations": mutations}))
+
+    def check(self, shards="[1,2]", result="success", names=None):
+        return main(self.module, "--verdict", str(self.root), "--head", self.HEAD, "--shards", shards,
+                    "--result", result, *(self.selected if names is None else names))
+
+    def assert_fails(self, expected, **kwargs):
+        with self.assertRaises(SystemExit) as raised:
+            self.check(**kwargs)
+        self.assertIn(expected, str(raised.exception))
+
+    def test_two_complete_shards_of_the_selection_pass(self):
+        self.write(self.shards)
+        self.assertIn("all 17 expected cases killed and restored exactly once", self.check())
+
+    def test_a_cancelled_shard_fails(self):
+        self.write(self.shards[:1])
+        self.assert_fails("shard 2/2: no verdict (the shard failed, was cancelled or uploaded nothing)",
+                          result="cancelled")
+        self.assert_fails(f"{self.shards[1][0]}: missing (no shard reported it)", result="cancelled")
+        self.assert_fails("the p12-mutations shard jobs ended 'cancelled', not 'success'", result="cancelled")
+
+    def test_a_failed_shard_fails_even_when_every_case_reported(self):
+        self.write(self.shards)
+        self.assert_fails("the p12-mutations shard jobs ended 'failure', not 'success'", result="failure")
+
+    def test_a_shard_that_moved_its_cases_elsewhere_fails(self):
+        # Shard 2's case reported by shard 1; the union is complete but shard 2 gave no verdict.
+        self.write([self.shards[0] + self.shards[1]], labels=["1/2"])
+        self.assert_fails("shard 2/2: no verdict")
+
+    def test_a_shard_of_another_matrix_or_reported_twice_fails(self):
+        self.write(self.shards, labels=["1/2", "1/2"])
+        self.assert_fails("shard 1/2: reported more than once")
+        self.write(self.shards, labels=["1/4", "2/4"])
+        self.assert_fails("shard 1/4: not in the matrix [1, 2]")
+
+    def test_a_missing_case_fails(self):
+        self.write([self.shards[0][1:], self.shards[1]])
+        self.assert_fails(f"{self.shards[0][0]}: missing (no shard reported it)")
+
+    def test_a_case_outside_the_selection_fails(self):
+        self.write([self.shards[0], self.shards[1] + ["M-E0"]])
+        self.assert_fails("M-E0: not expected in this run")
+
+    def test_a_duplicated_case_fails(self):
+        self.write([self.shards[0], self.shards[1] + [self.shards[0][0]]])
+        self.assert_fails(f"{self.shards[0][0]}: reported more than once")
+
+    def test_a_surviving_case_fails(self):
+        self.write(self.shards, **{self.shards[1][0]: {"assertion_failed": False}})
+        self.assert_fails(f"{self.shards[1][0]}: survived")
+
+    def test_a_case_not_restored_fails(self):
+        for field in ("restored_pass", "restored_bytes_equal"):
+            with self.subTest(field=field):
+                self.write(self.shards, **{self.shards[0][3]: {field: False}})
+                self.assert_fails(f"{self.shards[0][3]}: not restored")
+
+    def test_a_verdict_of_another_commit_fails(self):
+        self.write(self.shards)
+        (self.root / "p12-mutation-evidence-2" / "verdict.json").write_text(json.dumps(
+            {"head": "b" * 40, "shard": "2/2", "mutations": [
+                {"mutation": name, "assertion_failed": True, "restored_bytes_equal": True, "restored_pass": True}
+                for name in self.shards[1]]}))
+        self.assert_fails("verdicts name commits")
+
+    def test_a_bad_matrix_or_a_repeated_option_refuses(self):
+        self.write(self.shards)
+        for shards in ("[]", "[2]", "[1,3]", "[1,2,3,4,5]", "two", "{}"):
+            with self.subTest(shards=shards):
+                self.assert_fails("--shards must be a matrix [1] to [1,2,3,4]", shards=shards)
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--verdict", str(self.root), "--head", self.HEAD, "--head", self.HEAD)
+        self.assertIn("usage: p12-mutations.py --verdict DIR", str(raised.exception))
+
+    def test_a_full_run_checks_its_four_shards_the_same_way(self):
+        shards = [[case[0] for case in self.module.shard(self.module.CASES, index, 4)] for index in range(1, 5)]
+        self.write(shards)
+        self.assertIn("all 64 expected cases",
+                      main(self.module, "--verdict", str(self.root), "--head", self.HEAD, "--shards", "[1,2,3,4]",
+                           "--result", "success"))
+        (self.root / "p12-mutation-evidence-4" / "verdict.json").unlink()
+        with self.assertRaises(SystemExit) as raised:
+            main(self.module, "--verdict", str(self.root), "--head", self.HEAD, "--shards", "[1,2,3,4]",
+                 "--result", "cancelled")
+        self.assertIn("shard 4/4: no verdict", str(raised.exception))
 
 
 if __name__ == "__main__":

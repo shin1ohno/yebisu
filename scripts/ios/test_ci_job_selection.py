@@ -233,6 +233,28 @@ class P12SelectionTests(unittest.TestCase):
                 self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]),
                                  ("true", layout) if layout else ("false", ""))
 
+    def test_a_pull_request_that_changes_only_a_shared_test_helper_runs_the_cases_that_use_it(self):
+        """Review M1 of PR #319: a diff of only a test helper file runs the cases whose tests use it."""
+        for path, p12, layout in (
+            ("crates/yebisu/src/settings_pages/tests/support.rs", None,
+             "l1-input-options-saved l1-saved-after-write l1-toolbar-sheet-sync"),
+            ("crates/yebisu/src/hosts/test_support.rs", None,
+             "l2a-reconnect-condition l3-notification-target l8-status-less l8-error-order l8-new-space"),
+            ("crates/yebisu/src/shell/host_menus_tests/support.rs", "menu-scope-host-space", "l6-long-press-match"),
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                outputs, _ = filter_outputs("pull_request", [path], tmp)
+                self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]),
+                                 ("true", p12) if p12 else ("false", ""))
+                self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]),
+                                 ("true", layout) if layout else ("false", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs, _ = filter_outputs("pull_request", ["crates/yebisu/src/palette/tests/support.rs"], tmp)
+        self.assertEqual(outputs["p12-mutations"], "true")
+        self.assertEqual(len(outputs["p12-cases"].split()), 51)
+        self.assertIn("M-F8-palette", outputs["p12-cases"].split())
+        self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-catalog-filter"))
+
     def test_a_pull_request_without_a_usable_diff_runs_every_case(self):
         self.assertEqual(p12_selection("pull_request", ["docs/ci-simulator.md"], invalid_diff=True), ("true", ""))
 
@@ -275,6 +297,42 @@ class P12ShardTests(unittest.TestCase):
         self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"], outputs["p12-shards"]),
                          ("true", "menu-scope-host-space", "[1]"))
 
+    def test_a_pull_request_selecting_sixteen_cases_or_fewer_is_one_job(self):
+        """Owner decision 2026-12-05: the threshold is 16 cases, one shard's share of a full run."""
+        for paths, size in ((["crates/yebisu/src/app.rs", "crates/yebisu/src/palette/model.rs"], 16),
+                            (["crates/yebisu/src/palette/view.rs", "crates/yebisu/src/palette/tests/input.rs"], 16),
+                            (["crates/yebisu/src/app.rs"], 12)):
+            with self.subTest(paths=paths):
+                outputs = self.outputs("pull_request", paths)
+                self.assertEqual((outputs["p12-mutations"], len(outputs["p12-cases"].split()), outputs["p12-shards"]),
+                                 ("true", size, "[1]"))
+
+    def test_a_pull_request_selecting_more_than_sixteen_cases_is_sharded(self):
+        """Owner decision 2026-12-05: above 16 cases, the fewest file-based shards (at most four) of 16 or fewer."""
+        for paths, size, shards in ((["crates/yebisu/src/palette/controller.rs"], 17, "[1,2]"),
+                                    (["crates/yebisu/src/actions.rs", "crates/yebisu/src/app.rs"], 17, "[1,2]"),
+                                    (["crates/yebisu/src/palette/tests/support.rs"], 51, "[1,2,3,4]"),
+                                    (["crates/yebisu/src/mock_peer.rs"], 59, "[1,2,3,4]"),
+                                    (["crates/yebisu/src/qa_ax_peer.rs"], 60, "[1,2,3,4]")):
+            with self.subTest(paths=paths), tempfile.TemporaryDirectory() as tmp:
+                code, outputs, log = run_filter_step("pull_request", paths, tmp)
+                self.assertEqual(code, 0, log)
+                self.assertEqual((outputs["p12-mutations"], len(outputs["p12-cases"].split()), outputs["p12-shards"]),
+                                 ("true", size, shards))
+                self.assertIn(f"  p12-mutations: {size} cases in shards {shards}\n", log)
+
+    def test_a_broken_shard_count_fails_the_step(self):
+        source = (Path(__file__).with_name("p12-mutations.py")).read_text()
+        for printed in ("[1,2,3,4,5]", "[2]", "", "[1, 2]"):
+            broken = source.replace('        print(json.dumps(list(range(1, count + 1)), separators=(",", ":")))\n',
+                                    f"        print({printed!r})\n", 1)
+            self.assertNotEqual(broken, source)
+            with self.subTest(printed=printed), tempfile.TemporaryDirectory() as tmp:
+                code, _, log = run_filter_step("pull_request", ["crates/yebisu/src/palette/controller.rs"], tmp,
+                                               selectors={"p12-mutations.py": broken})
+                self.assertEqual(code, 1, log)
+                self.assertIn(f"--shards printed '{printed}', not a matrix [1] to [1,2,3,4]", log)
+
     def test_the_job_runs_its_shard_without_failing_fast(self):
         p12 = WORKFLOW.split("\n  p12-mutations:\n", 1)[1].split("\n  layout-smoke:\n", 1)[0]
         self.assertIn("p12-shards: ${{ steps.filter.outputs.p12-shards }}", WORKFLOW)
@@ -303,9 +361,12 @@ class P12ShardTests(unittest.TestCase):
                                            "    if: always() && needs.changes.outputs.p12-mutations == 'true'\n"
                                            "    runs-on: ubuntu-latest\n"))
         self.assertIn("          pattern: p12-mutation-evidence-*\n          path: p12-evidence/\n", verdict)
-        self.assertIn("          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n", verdict)
-        self.assertIn('        run: python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA" $P12_CASES\n',
-                      verdict)
+        self.assertIn("          P12_CASES: ${{ needs.changes.outputs.p12-cases }}\n"
+                      "          P12_SHARDS: ${{ needs.changes.outputs.p12-shards }}\n"
+                      "          P12_RESULT: ${{ needs.p12-mutations.result }}\n", verdict)
+        self.assertIn('        run: >-\n'
+                      '          python3 scripts/ios/p12-mutations.py --verdict p12-evidence --head "$HEAD_SHA"\n'
+                      '          --shards "$P12_SHARDS" --result "$P12_RESULT" $P12_CASES\n', verdict)
         self.assertNotIn("continue-on-error", verdict)
 
 

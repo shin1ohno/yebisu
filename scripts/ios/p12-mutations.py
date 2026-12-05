@@ -4,11 +4,14 @@
     p12-mutations.py [--shard K/N] [CASE ...]   every case, or only the named ones;
                                                 with --shard, the K-th of N file-based shards
     p12-mutations.py --select CHANGED           the cases a diff selects, or "all"
+    p12-mutations.py --shards CASE ...          the shard matrix for a pull request's selected cases
     p12-mutations.py --check-anchors            every anchor, without a build
     p12-mutations.py --list | --files           every case name | every file a case edits
-    p12-mutations.py --verdict DIR [--head SHA] [CASE ...]
+    p12-mutations.py --verdict DIR [--head SHA] [--shards JSON] [--result RESULT] [CASE ...]
                                                 every case (or the named ones) killed and
-                                                restored exactly once across DIR/*/verdict.json
+                                                restored exactly once across DIR/*/verdict.json;
+                                                with --shards, one verdict from each shard of the
+                                                matrix; with --result, the shard jobs succeeded
 
 The named tests first run on the unmodified source (one build: every baseline
 sees the same source). Each mutation is then built and run once, and the
@@ -23,7 +26,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from named_test_files import defining_files
+from named_test_files import defining_files, helper_files
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
@@ -244,13 +247,15 @@ def touches(path, changed):
 
 def select(changed):
     """The case names a diff selects, or None for every case: the cases whose edited files (or
-    their X_tests.rs / X_tests/ files) or whose named test's defining files the diff changes."""
+    their X_tests.rs / X_tests/ files), whose named test's defining files, or whose test helper
+    files (review M1 of PR #319) the diff changes."""
     changed = {line.strip() for line in changed if line.strip()}
     if changed & set(FULL_SET_FILES):
         return None
     return [name for name, filename, _, _, test in CASES
             if any(touches(path, changed) for path in case_files(name, filename))
-            or changed & set(defining_files(ROOT, test))]
+            or changed & set(defining_files(ROOT, test))
+            or changed & set(helper_files(ROOT, test))]
 
 
 def stale_anchors():
@@ -270,6 +275,27 @@ def stale_anchors():
     return stale
 
 
+# A pull request whose selection holds more than SHARD_LIMIT cases splits into the fewest file-based
+# shards, at most MAX_SHARDS, in which no shard holds more than SHARD_LIMIT cases (owner decision
+# 2026-12-05). 16 is one shard's share of a full run (64 cases / 4): a 16-case job takes about
+# 1.0 + 16 x 1.11 = 18.8 to 1.8 + 16 x 1.13 = 19.9 minutes (setup plus measured minutes per case,
+# PR #319 runs 47291475441 and 47297441866), which leaves about 10 minutes of the 30-minute pull
+# request target for the macOS queue (p90 10.2 minutes). A full run stays four shards (MAX_SHARDS).
+SHARD_LIMIT = 16
+MAX_SHARDS = 4
+
+
+def shard_count(cases):
+    """The number of shards for a pull request's selected CASES: 1 up to SHARD_LIMIT cases, otherwise
+    the fewest (at most MAX_SHARDS) whose largest file-based shard holds SHARD_LIMIT cases or fewer."""
+    if len(cases) <= SHARD_LIMIT:
+        return 1
+    for count in range(2, MAX_SHARDS):
+        if max(len(shard(cases, index, count)) for index in range(1, count + 1)) <= SHARD_LIMIT:
+            return count
+    return MAX_SHARDS
+
+
 def shard(cases, index, count):
     """The cases of shard INDEX (1-based) of COUNT. A file's cases stay together: files go,
     largest first, to the shard with the fewest cases so far (the lowest index on a tie)."""
@@ -283,22 +309,26 @@ def shard(cases, index, count):
     return [case for case in cases if case[0] in names]
 
 
-def verdict(directory, expected, head=None):
+def verdict(directory, expected, head=None, shards=None, result=None):
     """Problems with the shards' verdict.json files under DIRECTORY against the EXPECTED case names:
-    a missing, extra, duplicated, surviving or not restored case, or verdicts of another commit."""
+    a missing, extra, duplicated, surviving or not restored case, or verdicts of another commit.
+    With SHARDS (the matrix, e.g. [1, 2]), every shard K/N of it must report exactly once, and no
+    other shard; with RESULT (the shard jobs' needs.<job>.result), it must be "success"."""
     problems = []
     seen = []
     heads = set()
+    labels = []
     files = sorted(Path(directory).glob("*/verdict.json")) + sorted(Path(directory).glob("verdict.json"))
     for path in files:
         data = json.loads(path.read_text())
         heads.add(data.get("head"))
-        for result in data.get("mutations", []):
-            name = result.get("mutation")
+        labels.append(data.get("shard"))
+        for entry in data.get("mutations", []):
+            name = entry.get("mutation")
             seen.append(name)
-            if result.get("assertion_failed") is not True:
+            if entry.get("assertion_failed") is not True:
                 problems.append(f"{name}: survived (the named test did not fail on the mutation) in {path}")
-            if result.get("restored_pass") is not True or result.get("restored_bytes_equal") is not True:
+            if entry.get("restored_pass") is not True or entry.get("restored_bytes_equal") is not True:
                 problems.append(f"{name}: not restored (bytes or the final batch) in {path}")
     duplicated = sorted({name for name in seen if seen.count(name) > 1})
     problems += [f"{name}: reported more than once" for name in duplicated]
@@ -306,6 +336,16 @@ def verdict(directory, expected, head=None):
     problems += [f"{name}: not expected in this run" for name in sorted(set(seen) - set(expected))]
     if len(heads) > 1 or (head is not None and heads - {head}):
         problems.append(f"verdicts name commits {sorted(map(str, heads))}, expected {head}")
+    if shards is not None:
+        wanted = [f"{index}/{len(shards)}" for index in shards]
+        problems += [f"shard {label}: no verdict (the shard failed, was cancelled or uploaded nothing)"
+                     for label in wanted if label not in labels]
+        problems += [f"shard {label}: reported more than once"
+                     for label in sorted({label for label in labels if label in wanted and labels.count(label) > 1})]
+        problems += [f"shard {label}: not in the matrix {shards}"
+                     for label in sorted({str(label) for label in labels if label not in wanted})]
+    if result is not None and result != "success":
+        problems.append(f"the p12-mutations shard jobs ended {result!r}, not 'success'")
     return problems
 
 
@@ -401,21 +441,41 @@ def main(argv=()):
         print("\n".join(lines))
         return
     if argv[:1] == ["--verdict"]:
+        usage = "usage: p12-mutations.py --verdict DIR [--head SHA] [--shards JSON] [--result RESULT] [CASE ...]"
         if len(argv) < 2:
-            raise SystemExit("usage: p12-mutations.py --verdict DIR [--head SHA] [CASE ...]")
-        directory, rest, head = argv[1], argv[2:], None
-        if rest[:1] == ["--head"]:
-            if len(rest) < 2:
-                raise SystemExit("usage: p12-mutations.py --verdict DIR [--head SHA] [CASE ...]")
-            head, rest = rest[1], rest[2:]
+            raise SystemExit(usage)
+        directory, rest, options = argv[1], argv[2:], {}
+        while rest[:1] in (["--head"], ["--shards"], ["--result"]):
+            if len(rest) < 2 or rest[0] in options:
+                raise SystemExit(usage)
+            options[rest[0]], rest = rest[1], rest[2:]
+        shards = None
+        if "--shards" in options:
+            try:
+                shards = json.loads(options["--shards"])
+            except ValueError:
+                shards = None
+            if (not isinstance(shards, list) or not 1 <= len(shards) <= MAX_SHARDS
+                    or shards != list(range(1, len(shards) + 1))):
+                raise SystemExit(f"--shards must be a matrix [1] to [1,2,3,4], not {options['--shards']!r}")
         unknown = set(rest) - {case[0] for case in CASES}
         if unknown:
             raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
         expected = [case[0] for case in CASES if not rest or case[0] in rest]
-        problems = verdict(directory, expected, head)
+        problems = verdict(directory, expected, options.get("--head"), shards, options.get("--result"))
         if problems:
             raise SystemExit("\n".join(problems))
         print(f"p12-mutations: all {len(expected)} expected cases killed and restored exactly once")
+        return
+    if argv[:1] == ["--shards"]:
+        names = argv[1:]
+        if not names:
+            raise SystemExit("usage: p12-mutations.py --shards CASE ...")
+        unknown = set(names) - {case[0] for case in CASES}
+        if unknown:
+            raise SystemExit(f"unknown mutation(s): {sorted(unknown)}")
+        count = shard_count([case for case in CASES if case[0] in names])
+        print(json.dumps(list(range(1, count + 1)), separators=(",", ":")))
         return
     if argv[:1] == ["--select"]:
         if len(argv) != 2:

@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 
-from named_test_files import defining_files
+from named_test_files import defining_files, helper_files
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
@@ -208,12 +208,14 @@ def touches(filename, changed):
 
 def select(changed):
     """The case names a diff selects, or None for every case: the cases whose source file (or its
-    X_tests.rs / X_tests/ files) or whose named test's defining files the diff changes."""
+    X_tests.rs / X_tests/ files), whose named test's defining files, or whose test helper files
+    (review M1 of PR #319) the diff changes."""
     changed = {line.strip() for line in changed if line.strip()}
     if changed & set(FULL_SET_FILES):
         return None
     return [name for name, filename, _, _, test in CASES
-            if touches(filename, changed) or changed & set(defining_files(ROOT, test))]
+            if touches(filename, changed) or changed & set(defining_files(ROOT, test))
+            or changed & set(helper_files(ROOT, test))]
 
 
 def run(name, test):
