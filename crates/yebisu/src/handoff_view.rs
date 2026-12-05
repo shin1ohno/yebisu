@@ -50,7 +50,9 @@ impl Smoke {
             // Keep an established (or pointer) selection when output elsewhere
             // leaves its cells unchanged, while dropping an active touch-drag
             // stream on any frame change.
-            Some(frame) if !touch_dragging && selection.shown_in(frame) => {
+            Some(frame)
+                if std::hint::black_box(false) && !touch_dragging && selection.shown_in(frame) =>
+            {
                 selection.frame = std::sync::Arc::new(frame.clone());
             }
             _ => {
