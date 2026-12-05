@@ -13,7 +13,8 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from test_ci_sh1_152 import NO_CASES, WORKFLOW, decisions, filter_outputs, pr_areas, run_filter_step
+from test_ci_sh1_152 import (NO_CASES, WORKFLOW, assert_real_selectors_pass, decisions, filter_outputs, load_script,
+                             pr_areas, run_filter_step)
 
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
@@ -185,10 +186,8 @@ class WorkflowSelectionTests(unittest.TestCase):
                  ("crates/yebisu/src/layout/tests.rs", True),
                  ("scripts/ios/smoke-qa/Tests/SmokeQA.swift", True))
         # Only the areas and the Simulator outputs are asserted, so the per-path runs select with NO_CASES; the
-        # real selector scripts run once on all three paths and must exit 0 (as in test_ci_sh1_152.PathFilterTests).
-        with tempfile.TemporaryDirectory() as tmp:
-            code, _, log = run_filter_step("pull_request", [path for path, _ in table], tmp)
-        self.assertEqual(code, 0, log)
+        # real selector scripts run once on all three paths (as in test_ci_sh1_152.PathFilterTests).
+        assert_real_selectors_pass(self, *(path for path, _ in table), areas={"edit-menu", "simulator-smoke"})
         for path, edit_menu in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected, areas = pr_areas([path], tmp, selectors=NO_CASES)
@@ -202,15 +201,6 @@ def p12_selection(event, changed, *, invalid_diff=False):
     with tempfile.TemporaryDirectory() as tmp:
         outputs, _ = filter_outputs(event, changed, tmp, invalid_diff=invalid_diff, selectors=only("p12", changed))
     return outputs["p12-mutations"], outputs["p12-cases"]
-
-
-def load_script(name):
-    """A mutation script of this checkout, loaded as a module."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(name.removesuffix(".py").replace("-", "_"), Path(__file__).with_name(name))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def p12_cases():
@@ -484,19 +474,29 @@ class OtherSelectorTests(unittest.TestCase):
     """Answer-2 of task 63785a49af7e4aeb: every path a one-selector test uses meets both real selectors here."""
 
     def test_both_real_selectors_accept_every_path_the_one_selector_tests_use(self):
-        full = set(load_script("p12-mutations.py").FULL_SET_FILES) | set(load_script("layout-mutations.py").FULL_SET_FILES)
-        cases = [path for path in ONE_SELECTOR_PATHS if path not in full]
-        scripts = [path for path in ONE_SELECTOR_PATHS if path in full]
-        self.assertTrue(cases and scripts)
-        # The scripts select every case before looking at the other paths, so the case paths get their own diff.
-        for name, changed in (("case paths", cases), ("selector scripts", scripts)):
-            with self.subTest(diff=name), tempfile.TemporaryDirectory() as tmp:
+        scripts = {"p12": load_script("p12-mutations.py"), "layout": load_script("layout-mutations.py")}
+        # A script selects every case for a diff that changes one of its FULL_SET_FILES, before it looks at the
+        # other paths, so the paths get one diff per set of scripts that run every case for them (review M3 of
+        # PR #323): each path meets the case logic of every script whose FULL_SET_FILES do not hold it.
+        diffs = {}
+        for path in ONE_SELECTOR_PATHS:
+            every = tuple(job for job, script in scripts.items() if path in script.FULL_SET_FILES)
+            diffs.setdefault(every, []).append(path)
+        self.assertEqual(sorted(diffs), [(), ("layout",), ("p12",), ("p12", "layout")])
+        for every, changed in sorted(diffs.items()):
+            with self.subTest(every=every), tempfile.TemporaryDirectory() as tmp:
                 code, outputs, log = run_filter_step("pull_request", changed, tmp)
                 self.assertEqual(code, 0, log)
-                for job, script in (("p12", "p12-mutations.py"), ("layout", "layout-mutations.py")):
-                    self.assertEqual(outputs[f"{job}-mutations"], "true", log)
-                    known = {name for name, *_ in load_script(script).CASES}
-                    self.assertLessEqual(set(outputs[f"{job}-cases"].split()), known, log)
+                for job, script in scripts.items():
+                    selected = (outputs[f"{job}-mutations"], outputs[f"{job}-cases"])
+                    if job in every:
+                        self.assertEqual(selected, ("true", ""), log)
+                    elif every:
+                        # The other script's files are no case's source or test file.
+                        self.assertEqual(selected, ("false", ""), log)
+                    else:
+                        self.assertEqual(selected[0], "true", log)
+                        self.assertLessEqual(set(selected[1].split()), {name for name, *_ in script.CASES}, log)
 
 
 class DispatchScopeTests(unittest.TestCase):
