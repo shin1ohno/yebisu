@@ -625,7 +625,6 @@ pub(super) fn run(
             #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
             let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)
                 && !gate.progress.finished()
-                && std::hint::black_box(false)
             {
                 #[cfg(test)]
                 let timing = pass_timing::gate_begins(active.census_index());
