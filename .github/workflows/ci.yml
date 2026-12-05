@@ -464,7 +464,8 @@ jobs:
                 ;;
             esac
             echo "p12-shards=$shards" >> "$GITHUB_OUTPUT"
-            echo "  p12-mutations: $(wc -w <<< "$selected") cases in shards $shards"
+            # $(( )) drops the padding macOS wc puts before the count.
+            echo "  p12-mutations: $(( $(wc -w <<< "$selected") )) cases in shards $shards"
           else
             echo 'p12-shards=[1]' >> "$GITHUB_OUTPUT"
           fi
