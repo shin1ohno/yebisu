@@ -129,7 +129,7 @@ fn session<'a>(
     // settle instead of eight (SH1-499). The output after the selection,
     // which these cases test, is still its own write.
     let rows = (0..8)
-        .map(|row| format!("line {row} text\r\n"))
+        .map(|row| format!("row {row} text\r\n"))
         .collect::<String>();
     program_writes(&view, cx, &wire, &rows);
     (view, cx, wire)
