@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas, prefetch, run_filter_step
+from test_ci_sh1_152 import NO_CASES, WORKFLOW, decisions, filter_outputs, pr_areas, prefetch, run_filter_step
 
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
@@ -156,10 +156,16 @@ class WorkflowSelectionTests(unittest.TestCase):
         table = (("crates/yebisu/src/find/settle_tests.rs", False),
                  ("crates/yebisu/src/layout/tests.rs", True),
                  ("scripts/ios/smoke-qa/Tests/SmokeQA.swift", True))
-        prefetch(("pull_request", [path]) for path, _ in table)
+        # Only the areas and the Simulator outputs are asserted, so the per-path runs select with NO_CASES; the
+        # real selector scripts run once on all three paths and must exit 0 (as in test_ci_sh1_152.PathFilterTests).
+        paths = [path for path, _ in table]
+        prefetch([("pull_request", [path], {"selectors": NO_CASES}) for path in paths] + [("pull_request", paths)])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, log = run_filter_step("pull_request", paths, tmp)
+        self.assertEqual(code, 0, log)
         for path, edit_menu in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                selected, areas = pr_areas([path], tmp)
+                selected, areas = pr_areas([path], tmp, selectors=NO_CASES)
                 self.assertIn("simulator-smoke", areas)
                 self.assertEqual("edit-menu" in areas, edit_menu)
                 self.assertFalse(selected["simulator-smoke"] or selected["edit-menu"])

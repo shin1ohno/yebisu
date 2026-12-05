@@ -83,15 +83,16 @@ AREA = re.compile(r"^  the diff touches ([a-z-]+)'s area: run it locally; main r
 SIMULATOR_JOBS = ("simulator-smoke", "edit-menu", "layout-smoke")
 
 
-def pr_areas(changed, tmp, *, invalid_diff=False):
+def pr_areas(changed, tmp, *, invalid_diff=False, selectors=None):
     """A pull request's outputs and the Simulator jobs whose area its log says the diff touches."""
-    outputs, log = run_filter("pull_request", changed, tmp, invalid_diff=invalid_diff)
+    outputs, log = run_filter("pull_request", changed, tmp, invalid_diff=invalid_diff, selectors=selectors)
     return outputs, set(AREA.findall(log))
 
 
-def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
+def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, selectors=None):
     """The filter step's boolean outputs and its log."""
-    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff)
+    outputs, log = filter_outputs(event, changed, tmp, skipped_jobs=skipped_jobs, invalid_diff=invalid_diff,
+                                  selectors=selectors)
     return {k: v == "true" for k, v in outputs.items() if v in ("true", "false")}, log
 
 
@@ -101,6 +102,14 @@ def run_filter(event, changed, tmp, *, skipped_jobs="", invalid_diff=False):
 # crate source is then the repository's own (a read-only link), because
 # --select reads the module declarations to find each named test's files.
 SELECTORS = ("p12-mutations.py", "layout-mutations.py", "named_test_files.py")
+
+# Selector scripts that select no case. The tests that assert only edit-menu's output and the Simulator areas
+# give them to the throwaway checkout (PathFilterTests.area_runs): the real step still decides those from the
+# diff, while the real scripts' two --select calls, about 1.1 s of the 1.55 s of CPU a pull request run takes,
+# would select cases these tests never read. Each such test runs the real scripts once on all its paths, and
+# every test that asserts a selection runs them on every run.
+NO_CASES = dict.fromkeys(("p12-mutations.py", "layout-mutations.py"),
+                         "# Selects no case: prints nothing for --select, --list and --files.\n")
 
 
 def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
@@ -161,8 +170,13 @@ def prefetch(calls):
         with tempfile.TemporaryDirectory() as tmp, contextlib.suppress(Exception):
             run_filter_step(event, changed, tmp, **options)
 
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+    with ThreadPoolExecutor(max_workers=cpus()) as pool:
         list(pool.map(run, pending.values()))
+
+
+def cpus():
+    """The CPUs this process may run on (its affinity where the system reports one, as on Linux)."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 2
 
 
 def _run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
@@ -281,33 +295,43 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             if event != "pull_request":
                 return decisions(event, paths, tmp)["edit-menu"]
-            outputs, areas = pr_areas(paths, tmp)
+            outputs, areas = pr_areas(paths, tmp, selectors=NO_CASES)
         self.assertFalse(outputs["edit-menu"], "a pull request ran edit-menu")
         return "edit-menu" in areas
 
-    @staticmethod
-    def prefetch(*changes, event="pull_request"):
-        """Starts the runs edit_menu makes for each tuple of paths in CHANGES (see prefetch)."""
-        prefetch((event, paths) for paths in changes)
+    def area_runs(self, *changes, push=False):
+        """Starts edit_menu's pull request runs for each tuple of paths in CHANGES together (see prefetch), and
+        each change's main push when PUSH, and runs the real selector scripts once on all their paths in one pull
+        request diff, which must exit 0: edit_menu's pull request runs select with NO_CASES."""
+        every = tuple(dict.fromkeys(path for paths in changes for path in paths))
+        calls = [("pull_request", paths, {"selectors": NO_CASES}) for paths in changes]
+        calls += [("push", paths) for paths in changes] if push else []
+        prefetch(calls + [("pull_request", every)])
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, log = run_filter_step("pull_request", every, tmp)
+        self.assertEqual(code, 0, log)
 
     def test_edit_menu_rs_change_runs_it(self):
+        self.area_runs(("crates/yebisu/src/edit_menu.rs",))
         self.assertTrue(self.edit_menu("crates/yebisu/src/edit_menu.rs"))
 
     def test_find_search_change_skips_it(self):
-        self.prefetch(("crates/yebisu/src/find/search.rs",),
-                      ("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
+        self.area_runs(("crates/yebisu/src/find/search.rs",),
+                       ("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/find/search.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
 
     def test_other_app_code_skips_it(self):
-        self.assertFalse(self.edit_menu("crates/yebisu/src/notifications.rs", "crates/yebisu/src/notifications/sound.rs", "crates/yebisu/src/hosts.rs",
-                                        "crates/yebisu/src/host_settings/store.rs", "crates/yebisu/src/native_menus_qa.rs", "crates/yebisu/src/p11_observer.rs",
-                                        "crates/yebisu/src/reconnect.rs", "crates/yebisu/src/upstream/mod.rs", "crates/yebisu/src/setup.rs",
-                                        "crates/yebisu/locales/en/main.ftl", "crates/yebisu/src/handoff_cjk_tests.rs"))
+        paths = ("crates/yebisu/src/notifications.rs", "crates/yebisu/src/notifications/sound.rs", "crates/yebisu/src/hosts.rs",
+                 "crates/yebisu/src/host_settings/store.rs", "crates/yebisu/src/native_menus_qa.rs", "crates/yebisu/src/p11_observer.rs",
+                 "crates/yebisu/src/reconnect.rs", "crates/yebisu/src/upstream/mod.rs", "crates/yebisu/src/setup.rs",
+                 "crates/yebisu/locales/en/main.ftl", "crates/yebisu/src/handoff_cjk_tests.rs")
+        self.area_runs(paths)
+        self.assertFalse(self.edit_menu(*paths))
 
     def test_keep_awake_only_changes_skip_it(self):
         paths = ("crates/yebisu/src/keep_awake.rs", "crates/yebisu/src/keep_awake/tests.rs")
-        self.prefetch(*((path,) for path in paths))
+        self.area_runs(*((path,) for path in paths))
         for path in paths:
             with self.subTest(path=path):
                 self.assertFalse(self.edit_menu(path))
@@ -340,7 +364,7 @@ class PathFilterTests(unittest.TestCase):
         paths = ("Cargo.lock", ".github/workflows/ci.yml", "scripts/ios/lib.sh", "scripts/ios/sim_ready.py",
                  "scripts/ios/smoke-qa/Tests/SmokeQA.swift", "scripts/ios/smoke-qa/Tests/SmokeQA+InputMode.swift",
                  "crates/yebisu/src/terminal_view.rs", "crates/yebisu/src/settings/store.rs")
-        prefetch((event, (path,)) for event in ("pull_request", "push") for path in paths)
+        self.area_runs(*((path,) for path in paths), push=True)
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path), "the pull-request area still names it")
@@ -359,7 +383,7 @@ class PathFilterTests(unittest.TestCase):
         other = ("scripts/ios/sim.sh", "scripts/ios/smoke-check.py", "scripts/ios/p9-check.py", "scripts/ios/test_ci_sh1_152.py",
                  "scripts/ios/test_sh1_152_check.py", "scripts/release/check-commit-messages.py", ".github/workflows/testflight.yml",
                  "scripts/ios/fixtures/settings-writer-default.json")
-        self.prefetch(docs, p12, other)
+        self.area_runs(docs, p12, other)
         self.assertFalse(self.edit_menu(*docs))
         self.assertFalse(self.edit_menu(*p12))
         self.assertFalse(self.edit_menu(*other))
@@ -386,17 +410,17 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/settings.rs", "crates/yebisu/src/settings_view.rs", "crates/yebisu/src/settings/store.rs",
             "crates/yebisu/src/settings_sheet.rs", "crates/yebisu/src/settings_sheet/view.rs",
         )
-        self.prefetch(*((path,) for path in paths))
+        self.area_runs(*((path,) for path in paths))
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
 
     def test_the_stage_4_harness_scripts_are_in_both_simulator_areas(self):
         paths = ("scripts/ios/sim_ready.py", "scripts/ios/resend_budget.py")
-        self.prefetch(*((path,) for path in paths))
+        self.area_runs(*((path,) for path in paths))
         for path in paths:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                selected, areas = pr_areas([path], tmp)
+                selected, areas = pr_areas([path], tmp, selectors=NO_CASES)
                 self.assertEqual(areas, {"edit-menu", "simulator-smoke"})
                 self.assertFalse(selected["edit-menu"])
                 self.assertFalse(selected["simulator-smoke"])
@@ -419,7 +443,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/input_retirement.rs", "crates/yebisu/src/native_retirement.rs",
             "scripts/ios/search-check.py", "scripts/ios/test_search_check.py",
         )
-        self.prefetch(*((path,) for path in paths))
+        self.area_runs(*((path,) for path in paths))
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
@@ -427,15 +451,15 @@ class PathFilterTests(unittest.TestCase):
     def test_the_qa_layer_runs_it(self):
         """UI test redesign S4: all five checks launch with YEBISU_QA_AX, press QA identifiers and wait on qa.state."""
         names = ("qa_ax", "qa_ax_core", "qa_ax_ids", "qa_ax_input", "qa_ax_keys", "qa_ax_layer", "qa_ax_native", "qa_ax_peer", "qa_ax_root")
-        self.prefetch(*((f"crates/yebisu/src/{name}.rs",) for name in names))
+        self.area_runs(*((f"crates/yebisu/src/{name}.rs",) for name in names))
         for name in names:
             with self.subTest(module=name):
                 self.assertTrue(self.edit_menu(f"crates/yebisu/src/{name}.rs"))
 
     def test_a_sibling_of_an_added_path_that_no_check_drives_still_skips(self):
         """The additions are exact: notifications/ is not taken whole, only preferences.rs."""
-        self.prefetch(("crates/yebisu/src/notifications/sound.rs",), ("crates/yebisu/src/notifications/tests.rs",),
-                      ("crates/yebisu/fixtures-other/x.json",))
+        self.area_runs(("crates/yebisu/src/notifications/sound.rs",), ("crates/yebisu/src/notifications/tests.rs",),
+                       ("crates/yebisu/fixtures-other/x.json",))
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/sound.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/tests.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/fixtures-other/x.json"))
