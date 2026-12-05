@@ -87,11 +87,21 @@ new entries.
   24 hours later.
   Every full P12 run (nightly, dispatch, or a pull request that runs every
   case) is four file-based shards of 16 cases (`p12-mutations.py --shard K/4`,
-  `fail-fast: false`); a pull request's changed cases are one job. The
+  `fail-fast: false`). A pull request's selection of 16 cases or fewer is one
+  job; a larger one splits into the fewest file-based shards, at most four,
+  that hold 16 cases or fewer each (`p12-mutations.py --shards`, owner
+  decision 2026-12-05). 16 is one shard's share of a full run: at the
+  measured 1.11-1.13 minutes per case plus 1.0-1.8 minutes of setup (PR #319
+  runs 47291475441 and 47297441866), a 16-case job takes about 19-20 minutes,
+  which leaves about 10 minutes of the 30-minute pull request target for the
+  macOS queue. The longest shard then holds at most 16 cases, at most about
+  20 minutes: a selection of 17 cases is two shards (20-21 minutes in one
+  job), 40 cases three (45-47 in one job) and 64 four (72-74 in one job). The
   `p12-mutations-verdict` job (ubuntu) then reads every shard's `verdict.json`
   and fails unless each expected case (every case on a full run, exactly the
   selected ones otherwise) was killed and restored exactly once at the tested
-  commit.
+  commit, every shard of the matrix reported once, and the shard jobs
+  succeeded (none failed or was cancelled).
 - **Nightly on main.** Every day at 03:00 JST (18:00 UTC), every job runs,
   including `commit-subjects`, `layout-smoke` and both mutation jobs with
   every case. The nightly run bypasses PR evidence, exercises the current runner
