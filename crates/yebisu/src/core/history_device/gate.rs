@@ -116,6 +116,7 @@ impl GateDriver {
             let mut updates = active.terminals[index].next(wait)?;
             quiet &= updates.is_empty();
             if active.census_index() == Some(index) {
+                let ids = active.census_ids().to_vec();
                 let mut pages = 0;
                 loop {
                     let before = active.census_offset();
@@ -153,7 +154,10 @@ impl GateDriver {
                     // the next one is already damaged: take it in this pass
                     // while the transport still shows the baseline.
                     pages += 1;
-                    if pages >= CENSUS_PAGES_PER_PASS || active.census_offset() == before {
+                    if pages >= CENSUS_PAGES_PER_PASS
+                        || active.census_offset() == before
+                        || !self.baseline_holds(&ids, qa.manifest.columns)?
+                    {
                         break;
                     }
                     updates = active.terminals[index].next(Duration::ZERO)?;
