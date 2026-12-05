@@ -168,6 +168,14 @@ impl Active {
         self.census.as_ref().map(|(index, _)| *index)
     }
 
+    /// The running census's awaited offset: it moves when a page is taken.
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    pub(in crate::core) fn census_offset(&self) -> Option<usize> {
+        self.census
+            .as_ref()
+            .map(|(_, scanner)| scanner.expected_offset())
+    }
+
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     pub(in crate::core) fn census_ids(&self) -> &[String] {
         &self.qa_ids
@@ -288,6 +296,8 @@ impl Active {
         if *active != index {
             return Err(crate::Error::HistoryObservation("census pane mismatch"));
         }
+        #[cfg(test)]
+        super::pass_timing::census_read();
         let terminal = self
             .terminals
             .get_mut(index)

@@ -25,6 +25,8 @@ use std::{
 
 pub(super) mod active;
 mod panes;
+#[cfg(test)]
+pub(super) mod pass_timing;
 mod poll;
 mod tab_commands;
 pub(super) use tab_commands::catalog_sessions;
@@ -190,6 +192,8 @@ pub(super) fn run(
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
     while !stop.load(Ordering::Acquire) {
+        #[cfg(test)]
+        pass_timing::pass_begins();
         // With every pane ended nothing reads a stream, yet a lost link is
         // still the session's end and must reach the view.
         if backend.core().is_lost() {
@@ -622,7 +626,11 @@ pub(super) fn run(
             let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)
                 && !gate.progress.finished()
             {
+                #[cfg(test)]
+                let timing = pass_timing::gate_begins(active.census_index());
                 changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
+                #[cfg(test)]
+                pass_timing::gate_ends(timing);
                 true
             } else {
                 false

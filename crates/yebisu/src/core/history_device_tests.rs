@@ -2,6 +2,9 @@ use super::{Census, fixture_workspace};
 use sheprd_backend::{FrameData, ScrollPosition};
 use sheprd_client::protocol::CellData;
 
+#[path = "history_device_tests/pages.rs"]
+mod pages;
+
 fn frame(ordinals: &[usize]) -> FrameData {
     let mut cells = Vec::new();
     for ordinal in ordinals {
@@ -33,6 +36,13 @@ fn scroll(offset: usize) -> ScrollPosition {
         offset,
         rows: 3,
     }
+}
+
+/// A timing line the CI log keeps for a passing test: libtest captures
+/// `eprintln!`, not a direct write to the process's stderr (SH1-499 P1-0).
+fn receipt(line: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
 #[test]
@@ -833,6 +843,8 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             (receive, None),
             None,
         );
+        let timing = super::super::worker::pass_timing::take();
+        receipt(format_args!("four-pane {timing}"));
         crate::history_device::set_test_active(None);
         result
     });
@@ -892,14 +904,15 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
                     host.history().print(id, 60_000);
                 }
                 filled = true;
+                receipt(format_args!("fill printed after {:?}", started.elapsed()));
             }
             Some("pane-census") => {
-                eprintln!(
+                receipt(format_args!(
                     "pane census {} return {} completed after {:?}",
                     event["pane_index"],
                     event["return_index"],
                     started.elapsed()
-                );
+                ));
                 censuses.push(event);
             }
             Some("interval-complete") if event["return_index"] == 0 => {
@@ -948,6 +961,10 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             _ => (),
         }
     }
+    receipt(format_args!(
+        "four-pane gate ended after {:?}",
+        started.elapsed()
+    ));
     stop.store(true, Ordering::Release);
     let result = worker
         .join()

@@ -125,9 +125,13 @@ fn session<'a>(
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     pump(&view, cx, "input ready", |this| this.terminal.input.ready);
-    for row in 0..8 {
-        program_writes(&view, cx, &wire, &format!("row {row} text\r\n"));
-    }
+    // The same eight lines in one program write: one wire echo and one
+    // settle instead of eight (SH1-499). The output after the selection,
+    // which these cases test, is still its own write.
+    let rows = (0..8)
+        .map(|row| format!("row {row} text\r\n"))
+        .collect::<String>();
+    program_writes(&view, cx, &wire, &rows);
     (view, cx, wire)
 }
 
