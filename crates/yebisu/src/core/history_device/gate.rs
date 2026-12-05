@@ -163,7 +163,8 @@ impl GateDriver {
                     // The page just taken scrolled this pane's own emulator, so
                     // the next one is already damaged: take it in this pass
                     // while the transport still shows the baseline.
-                    if active.census_offset() == before
+                    if pages >= CENSUS_PAGES_PER_PASS
+                        || active.census_offset() == before
                         || !self.baseline_holds(&ids, qa.manifest.columns)?
                     {
                         break;
