@@ -176,6 +176,13 @@ mod scroll_tests;
 #[path = "history_device_stall_tests.rs"]
 mod stall_tests;
 
+#[cfg(test)]
+#[path = "history_device_batch_tests.rs"]
+mod batch_tests;
+
+mod gate;
+pub(super) use gate::GateDriver;
+
 /// Commands for programs owned by this QA run; terminal IDs come from spawn.
 pub(super) fn fixture_spawns(
     manifest: &crate::history_device::Manifest,
@@ -471,6 +478,12 @@ impl PagedCensus {
         Ok(None)
     }
 
+    /// The offset the next page (or the restore) waits for; it moves only
+    /// when `advance` accepted a page and scrolled, or began the restore.
+    pub(super) fn expected_offset(&self) -> usize {
+        self.expected_offset
+    }
+
     pub(super) fn cancel(&mut self, terminal: &mut sheprd_core_client::CoreTerminal) -> Result<()> {
         self.restore(terminal, Err("census cancelled"))?;
         self.deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -747,237 +760,4 @@ fn wire_summary(snapshot: &super::history_transport::Snapshot) -> serde_json::Va
         .collect::<Vec<_>>();
     serde_json::json!({"inbound_wire":snapshot.inbound_wire, "outbound_wire":snapshot.outbound_wire,
         "other_wire":snapshot.other_wire, "incomplete":snapshot.incomplete, "attempts":attempts})
-}
-
-/// Drives a scan without stopping the normal drain of the other panes.
-pub(super) struct GateDriver {
-    pub(super) progress: GateProgress,
-    baseline: Option<Vec<(u64, u64)>>,
-    unavailable_since: Option<std::time::Instant>,
-    initial_recorded: bool,
-    cancelled: bool,
-    reconnect: bool,
-}
-
-impl GateDriver {
-    pub(super) fn new(progress: GateProgress) -> Self {
-        Self {
-            progress,
-            baseline: None,
-            unavailable_since: None,
-            initial_recorded: false,
-            cancelled: false,
-            reconnect: false,
-        }
-    }
-
-    pub(super) fn reconnect(progress: GateProgress) -> Self {
-        let mut driver = Self::new(progress);
-        driver.reconnect = true;
-        driver
-    }
-
-    pub(super) fn started(&self) -> bool {
-        self.initial_recorded
-    }
-
-    pub(super) fn cancel(&mut self, active: &mut super::worker::Active) -> Result<bool> {
-        if active.census_index().is_some() {
-            active.cancel_census()?;
-            self.cancelled = true;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn missing_snapshot(&mut self, active: &mut super::worker::Active) -> Result<()> {
-        if self.baseline.is_some() {
-            let start = *self
-                .unavailable_since
-                .get_or_insert_with(std::time::Instant::now);
-            if start.elapsed() >= std::time::Duration::from_secs(10)
-                && !self.cancelled
-                && !self.cancel(active)?
-            {
-                return Err(Error::HistoryObservation("transport snapshot unavailable"));
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn poll(
-        &mut self,
-        active: &mut super::worker::Active,
-        qa: &crate::history_device::HistoryQa,
-        connection_id: u64,
-        epoch: u64,
-        ui_rows: Option<u16>,
-    ) -> Result<bool> {
-        use sheprd_backend::{SurfaceUpdate, Terminal as _};
-        use std::time::{Duration, Instant};
-        if self.progress.finished() {
-            return Ok(false);
-        }
-        let mut changed = false;
-        // A census scrolls the pane's own emulator, so its next page is
-        // already damaged when the read starts and no bytes follow it. An
-        // 8 ms read on every pane per page made the scan wait on the clock
-        // instead of the screen; while a census runs, a pass reads without
-        // waiting and sleeps only when no pane had anything.
-        let scanning = active.census_index().is_some();
-        let wait = if scanning {
-            Duration::ZERO
-        } else {
-            Duration::from_millis(8)
-        };
-        let mut quiet = true;
-        #[cfg(test)]
-        let mut lap = super::worker::pass_timing::Lap::start();
-        for index in 0..active.terminals.len() {
-            if active.screens[index].ended {
-                return Err(Error::HistoryObservation("fixture ended"));
-            }
-            let updates = active.terminals[index].next(wait)?;
-            quiet &= updates.is_empty();
-            if active.census_index() == Some(index) {
-                match active.drain_census(index, updates) {
-                    Ok(Some(result)) => {
-                        let returning = self.progress.scan_returning()?;
-                        qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-pane-census" } else { "pane-census" }, "connection_id":connection_id,
-                            "epoch":epoch, "terminal_id":active.census_ids()[index], "pane_index":index,
-                            "return_index": if returning { self.progress.completed() + 1 } else { 0 },
-                            "history_rows":result.history_rows, "columns":result.columns, "live_rows":result.live_rows,
-                            "oldest_seen":result.first, "newest_seen":result.last,
-                            "contiguous":true, "duplicates":0, "digest":result.digest}))?;
-                        let next = self.progress.pane_complete(index, Instant::now())?;
-                        if let Some(next) = next {
-                            let history = result.history_rows;
-                            active.start_census(
-                                next,
-                                qa.manifest.emitted_rows as usize,
-                                history,
-                            )?;
-                        } else {
-                            qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-interval-start" } else { "interval-start" }, "connection_id":connection_id,
-                                "epoch":epoch, "return_index":if returning { self.progress.completed() + 1 } else { 0 }}))?;
-                        }
-                        changed = true;
-                    }
-                    Ok(None) => (),
-                    Err(_error) if self.cancelled => {
-                        return Err(Error::HistoryObservation("census invalidated"));
-                    }
-                    Err(error) => return Err(error),
-                }
-                #[cfg(test)]
-                lap.census();
-            } else {
-                for update in updates {
-                    if matches!(update, SurfaceUpdate::Ended(_)) {
-                        return Err(Error::HistoryObservation("fixture ended"));
-                    }
-                    active.screens[index].apply(update);
-                    changed = true;
-                }
-                #[cfg(test)]
-                lap.other();
-            }
-        }
-        if scanning && quiet {
-            std::thread::sleep(Duration::from_millis(8));
-        }
-        #[cfg(test)]
-        lap.sleep();
-        let ready_history = self.progress.expected_history().filter(|history| {
-            self.initial_recorded
-                && ui_rows.is_some_and(|rows| {
-                    active
-                        .screens
-                        .iter()
-                        .all(|screen| screen.scroll.is_some_and(|scroll| scroll.rows == rows))
-                })
-                && active.census_ready(
-                    usize::from(qa.manifest.panes),
-                    *history,
-                    qa.manifest.emitted_rows as usize,
-                )
-        });
-        let blank_ready = !self.initial_recorded
-            && ui_rows.is_some_and(|rows| {
-                if self.reconnect {
-                    active
-                        .screens
-                        .iter()
-                        .all(|screen| screen.scroll.is_some_and(|scroll| scroll.rows == rows))
-                        && active.census_ready(
-                            usize::from(qa.manifest.panes),
-                            10_000,
-                            qa.manifest.emitted_rows as usize,
-                        )
-                } else {
-                    active.census_blank(usize::from(qa.manifest.panes), qa.manifest.columns, rows)
-                }
-            });
-        if self.baseline.is_none() && ready_history.is_none() && !blank_ready {
-            return Ok(changed);
-        }
-        let Some(snapshot) = super::history_transport::current_snapshot()? else {
-            self.missing_snapshot(active)?;
-            return Ok(changed);
-        };
-        let ids = active.census_ids().to_vec();
-        if blank_ready && let Some(bytes) = target_bytes(&snapshot, &ids, qa.manifest.columns)? {
-            let panes = ids.iter().zip(bytes).map(|(id, (request_id, payload_bytes))| {
-                serde_json::json!({"terminal_id":id, "request_id":request_id, "payload_bytes":payload_bytes})
-            }).collect::<Vec<_>>();
-            qa.record(
-                serde_json::json!({"kind":if self.reconnect { "reconnect-initial-replay" } else { "initial-replay" }, "connection_id":connection_id,
-                "epoch":epoch, "panes":panes, "wire":wire_summary(&snapshot)}),
-            )?;
-            self.initial_recorded = true;
-        }
-        if let Some(baseline) = &self.baseline {
-            let Some(now) = target_bytes(&snapshot, &ids, qa.manifest.columns)? else {
-                self.missing_snapshot(active)?;
-                return Ok(changed);
-            };
-            self.unavailable_since = None;
-            if &now != baseline && !self.cancelled && !self.cancel(active)? {
-                return Err(Error::HistoryObservation(
-                    "fixture changed during measurement",
-                ));
-            }
-        }
-        if self.progress.in_interval() && self.progress.tick(Instant::now())? {
-            let baseline = self
-                .baseline
-                .as_ref()
-                .ok_or(Error::HistoryObservation("transfer baseline missing"))?;
-            let panes = ids.iter().zip(baseline).map(|(id, (request_id, payload_bytes))| {
-                serde_json::json!({"terminal_id":id, "request_id":request_id, "payload_bytes":payload_bytes})
-            }).collect::<Vec<_>>();
-            qa.record(serde_json::json!({"kind":if self.reconnect { "reconnect-interval-complete" } else { "interval-complete" }, "connection_id":connection_id,
-                "epoch":epoch, "return_index":self.progress.completed(), "finished":self.progress.finished(),
-                "panes":panes, "wire":wire_summary(&snapshot)}))?;
-            self.baseline = None;
-            if self.progress.finished() {
-                qa.record(
-                    serde_json::json!({"kind":if self.reconnect { "reconnect-end" } else { "run-end" }, "connection_id":connection_id,
-                    "epoch":epoch, "completed_returns":self.progress.completed()}),
-                )?;
-                qa.observation
-                    .flush(Duration::from_secs(3))
-                    .map_err(|_| Error::HistoryObservation("run-end was not flushed"))?;
-            }
-        }
-        if let Some(history) = ready_history
-            && let Some(bytes) = target_bytes(&snapshot, &ids, qa.manifest.columns)?
-        {
-            self.baseline = Some(bytes);
-            self.progress.start_scan()?;
-            active.start_census(0, qa.manifest.emitted_rows as usize, history)?;
-        }
-        Ok(changed)
-    }
 }
