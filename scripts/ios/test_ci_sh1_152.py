@@ -1,10 +1,13 @@
 """ci.yml's pull request filter for the edit-menu job, and the job's unchanged shape."""
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -111,9 +114,60 @@ def filter_outputs(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, 
     return outputs, log
 
 
+# A run of the filter step depends only on its inputs (the arguments below) and on this checkout's workflow and
+# scripts, which do not change while a test process runs. So each distinct input runs once per process, and a
+# test that makes several independent runs starts them together with prefetch(). Each run is a few processes
+# (bash, git and, on a pull request, six launches of the selector scripts: about a second in all), so a loop
+# then takes about as long as its slowest runs rather than their sum.
+_RUNS = {}
+_RUNS_LOCK = threading.Lock()
+
+
+def _run_key(event, changed, skipped_jobs="", invalid_diff=False, scope="", selectors=None, renamed=None):
+    return (event, tuple(changed), skipped_jobs, invalid_diff, scope, tuple((selectors or {}).items()),
+            tuple((renamed or {}).items()))
+
+
 def run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
                     renamed=None):
-    """The filter step's exit code, outputs and combined stdout and stderr."""
+    """The filter step's exit code, outputs and combined stdout and stderr, run in TMP unless a run with the
+    same inputs already ran in this process (prefetch)."""
+    options = {"skipped_jobs": skipped_jobs, "invalid_diff": invalid_diff, "scope": scope, "selectors": selectors,
+               "renamed": renamed}
+    key = _run_key(event, changed, **options)
+    with _RUNS_LOCK:
+        run = _RUNS.get(key)
+    if run is None:
+        run = _run_filter_step(event, changed, tmp, **options)
+        with _RUNS_LOCK:
+            _RUNS[key] = run
+    code, outputs, log = run
+    return code, dict(outputs), log
+
+
+def prefetch(calls):
+    """Runs the filter step for every (event, changed) or (event, changed, options) in CALLS at the same time,
+    each in its own throwaway directory, so that the test's own calls with the same inputs find their results.
+    A run that raises is left out, and the test's own call raises the error again."""
+    pending = {}
+    for call in calls:
+        event, changed, options = (*call, {})[:3]
+        key = _run_key(event, changed, **options)
+        if key not in _RUNS:
+            pending.setdefault(key, (event, changed, options))
+
+    def run(call):
+        event, changed, options = call
+        with tempfile.TemporaryDirectory() as tmp, contextlib.suppress(Exception):
+            run_filter_step(event, changed, tmp, **options)
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+        list(pool.map(run, pending.values()))
+
+
+def _run_filter_step(event, changed, tmp, *, skipped_jobs="", invalid_diff=False, scope="", selectors=None,
+                     renamed=None):
+    """Runs the filter step in a throwaway repository under TMP: its exit code, outputs and combined log."""
     repo = Path(tmp) / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -231,10 +285,17 @@ class PathFilterTests(unittest.TestCase):
         self.assertFalse(outputs["edit-menu"], "a pull request ran edit-menu")
         return "edit-menu" in areas
 
+    @staticmethod
+    def prefetch(*changes, event="pull_request"):
+        """Starts the runs edit_menu makes for each tuple of paths in CHANGES (see prefetch)."""
+        prefetch((event, paths) for paths in changes)
+
     def test_edit_menu_rs_change_runs_it(self):
         self.assertTrue(self.edit_menu("crates/yebisu/src/edit_menu.rs"))
 
     def test_find_search_change_skips_it(self):
+        self.prefetch(("crates/yebisu/src/find/search.rs",),
+                      ("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/find/search.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/find.rs", "crates/yebisu/src/find/ui.rs", "crates/yebisu/src/find/tests.rs"))
 
@@ -245,7 +306,9 @@ class PathFilterTests(unittest.TestCase):
                                         "crates/yebisu/locales/en/main.ftl", "crates/yebisu/src/handoff_cjk_tests.rs"))
 
     def test_keep_awake_only_changes_skip_it(self):
-        for path in ("crates/yebisu/src/keep_awake.rs", "crates/yebisu/src/keep_awake/tests.rs"):
+        paths = ("crates/yebisu/src/keep_awake.rs", "crates/yebisu/src/keep_awake/tests.rs")
+        self.prefetch(*((path,) for path in paths))
+        for path in paths:
             with self.subTest(path=path):
                 self.assertFalse(self.edit_menu(path))
 
@@ -274,9 +337,11 @@ class PathFilterTests(unittest.TestCase):
 
     def test_a_main_push_of_other_menu_area_files_skips_it(self):
         """Files in the wider pull-request area that are not edit-menu's own: the nightly run covers them."""
-        for path in ("Cargo.lock", ".github/workflows/ci.yml", "scripts/ios/lib.sh", "scripts/ios/sim_ready.py",
-                     "scripts/ios/smoke-qa/Tests/SmokeQA.swift", "scripts/ios/smoke-qa/Tests/SmokeQA+InputMode.swift",
-                     "crates/yebisu/src/terminal_view.rs", "crates/yebisu/src/settings/store.rs"):
+        paths = ("Cargo.lock", ".github/workflows/ci.yml", "scripts/ios/lib.sh", "scripts/ios/sim_ready.py",
+                 "scripts/ios/smoke-qa/Tests/SmokeQA.swift", "scripts/ios/smoke-qa/Tests/SmokeQA+InputMode.swift",
+                 "crates/yebisu/src/terminal_view.rs", "crates/yebisu/src/settings/store.rs")
+        prefetch((event, (path,)) for event in ("pull_request", "push") for path in paths)
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path), "the pull-request area still names it")
                 self.assertFalse(self.edit_menu(path, event="push"))
@@ -287,16 +352,20 @@ class PathFilterTests(unittest.TestCase):
         self.assertTrue(selected["edit-menu"])
 
     def test_docs_only_and_p12_only_pull_requests_skip(self):
-        self.assertFalse(self.edit_menu("docs/ci-simulator.md", "README.md", "TODO.md"))
-        self.assertFalse(self.edit_menu("scripts/ios/p12-qa/Tests/P12QA.swift", "scripts/ios/p12-qa/project.yml", "scripts/ios/p12-ci.py",
-                                        "scripts/ios/p12-check.py", "scripts/ios/p12-oracle.py", "scripts/ios/test_p12_oracle.py",
-                                        "scripts/ios/p12-mutations.py", "docs/p12-keyless-menus.md"))
-        self.assertFalse(self.edit_menu("scripts/ios/sim.sh", "scripts/ios/smoke-check.py", "scripts/ios/p9-check.py", "scripts/ios/test_ci_sh1_152.py",
-                                        "scripts/ios/test_sh1_152_check.py", "scripts/release/check-commit-messages.py", ".github/workflows/testflight.yml",
-                                        "scripts/ios/fixtures/settings-writer-default.json"))
+        docs = ("docs/ci-simulator.md", "README.md", "TODO.md")
+        p12 = ("scripts/ios/p12-qa/Tests/P12QA.swift", "scripts/ios/p12-qa/project.yml", "scripts/ios/p12-ci.py",
+               "scripts/ios/p12-check.py", "scripts/ios/p12-oracle.py", "scripts/ios/test_p12_oracle.py",
+               "scripts/ios/p12-mutations.py", "docs/p12-keyless-menus.md")
+        other = ("scripts/ios/sim.sh", "scripts/ios/smoke-check.py", "scripts/ios/p9-check.py", "scripts/ios/test_ci_sh1_152.py",
+                 "scripts/ios/test_sh1_152_check.py", "scripts/release/check-commit-messages.py", ".github/workflows/testflight.yml",
+                 "scripts/ios/fixtures/settings-writer-default.json")
+        self.prefetch(docs, p12, other)
+        self.assertFalse(self.edit_menu(*docs))
+        self.assertFalse(self.edit_menu(*p12))
+        self.assertFalse(self.edit_menu(*other))
 
     def test_every_file_the_checks_exercise_runs_it(self):
-        for path in (
+        paths = (
             "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "assets/fonts/SauceCodePro/LICENSE.txt",
             "justfile", "scripts/guarded.py", ".github/workflows/ci.yml",
             "scripts/ios/bundle.sh", "scripts/ios/Info.plist", "scripts/ios/lib.sh", "scripts/ios/ci-smoke.py", "scripts/ios/ci-sh1-152.py",
@@ -316,12 +385,16 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/handoff.rs", "crates/yebisu/src/handoff_view.rs",
             "crates/yebisu/src/settings.rs", "crates/yebisu/src/settings_view.rs", "crates/yebisu/src/settings/store.rs",
             "crates/yebisu/src/settings_sheet.rs", "crates/yebisu/src/settings_sheet/view.rs",
-        ):
+        )
+        self.prefetch(*((path,) for path in paths))
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
 
     def test_the_stage_4_harness_scripts_are_in_both_simulator_areas(self):
-        for path in ("scripts/ios/sim_ready.py", "scripts/ios/resend_budget.py"):
+        paths = ("scripts/ios/sim_ready.py", "scripts/ios/resend_budget.py")
+        self.prefetch(*((path,) for path in paths))
+        for path in paths:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected, areas = pr_areas([path], tmp)
                 self.assertEqual(areas, {"edit-menu", "simulator-smoke"})
@@ -330,7 +403,7 @@ class PathFilterTests(unittest.TestCase):
 
     def test_every_path_added_after_review_runs_it(self):
         """Each path the first review found the checks driving but the pattern missing."""
-        for path in (
+        paths = (
             "crates/yebisu/fixtures/endpoint-snapshot-v1.json", "crates/yebisu/fixtures/endpoint-welcome-v1.json",
             "crates/yebisu/src/handoff_clipboard.rs", "crates/yebisu/src/handoff_ticket.rs",
             "crates/yebisu/src/core.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/paste_path.rs", "crates/yebisu/src/core/worker.rs",
@@ -345,18 +418,24 @@ class PathFilterTests(unittest.TestCase):
             "scripts/ios/sh1-156-check.py", "crates/yebisu/src/sh1_156_qa.rs",
             "crates/yebisu/src/input_retirement.rs", "crates/yebisu/src/native_retirement.rs",
             "scripts/ios/search-check.py", "scripts/ios/test_search_check.py",
-        ):
+        )
+        self.prefetch(*((path,) for path in paths))
+        for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(self.edit_menu(path))
 
     def test_the_qa_layer_runs_it(self):
         """UI test redesign S4: all five checks launch with YEBISU_QA_AX, press QA identifiers and wait on qa.state."""
-        for name in ("qa_ax", "qa_ax_core", "qa_ax_ids", "qa_ax_input", "qa_ax_keys", "qa_ax_layer", "qa_ax_native", "qa_ax_peer", "qa_ax_root"):
+        names = ("qa_ax", "qa_ax_core", "qa_ax_ids", "qa_ax_input", "qa_ax_keys", "qa_ax_layer", "qa_ax_native", "qa_ax_peer", "qa_ax_root")
+        self.prefetch(*((f"crates/yebisu/src/{name}.rs",) for name in names))
+        for name in names:
             with self.subTest(module=name):
                 self.assertTrue(self.edit_menu(f"crates/yebisu/src/{name}.rs"))
 
     def test_a_sibling_of_an_added_path_that_no_check_drives_still_skips(self):
         """The additions are exact: notifications/ is not taken whole, only preferences.rs."""
+        self.prefetch(("crates/yebisu/src/notifications/sound.rs",), ("crates/yebisu/src/notifications/tests.rs",),
+                      ("crates/yebisu/fixtures-other/x.json",))
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/sound.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/src/notifications/tests.rs"))
         self.assertFalse(self.edit_menu("crates/yebisu/fixtures-other/x.json"))
@@ -412,6 +491,7 @@ class PullRequestSimulatorTests(unittest.TestCase):
              "scripts/ios/sim_ready.py", "crates/yebisu/src/layout.rs", "docs/ci-simulator.md")
 
     def test_no_pull_request_runs_a_simulator_job(self):
+        prefetch([("pull_request", [path]) for path in self.PATHS] + [("pull_request", list(self.PATHS))])
         for path in self.PATHS:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("pull_request", [path], tmp)

@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas, run_filter_step
+from test_ci_sh1_152 import WORKFLOW, decisions, filter_outputs, pr_areas, prefetch, run_filter_step
 
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
@@ -105,12 +105,19 @@ class WorkflowSelectionTests(unittest.TestCase):
                                       "- name: Upload layout mutation evidence"])
 
     def test_pr_layout_mutations_run_the_cases_of_the_touched_files(self):
-        for path, cases in (
+        table = (
             ("crates/yebisu/src/shell/footer.rs", "l2b-footer-hosts l2b-herdr2-new-space l2b-footer-settings"),
             ("crates/yebisu/src/shell/footer_tests/hosts.rs", "l2b-footer-hosts l2b-herdr2-new-space l2b-footer-settings"),
             ("crates/yebisu/src/shell/tab_row_tests.rs", "l2a-close-hit"),
             ("crates/yebisu/src/core/screen.rs", None),
-        ):
+        )
+        # The build inputs and the workflow no longer select any case; only the script itself selects every case.
+        unrelated = ["docs/ci-simulator.md", "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/settings_sheet.rs",
+                     "crates/yebisu/src/core/paste.rs", "scripts/ios/p12-mutations.py", ".github/workflows/testflight.yml",
+                     ".github/workflows/ci.yml", "Cargo.lock", "scripts/guarded.py", "justfile"]
+        script = ["scripts/ios/layout-mutations.py", "docs/ci-simulator.md"]
+        prefetch([("pull_request", [path]) for path, _ in table] + [("pull_request", unrelated), ("pull_request", script)])
+        for path, cases in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 outputs, _ = filter_outputs("pull_request", [path], tmp)
                 self.assertEqual(outputs["layout-mutations"], "true")
@@ -118,15 +125,11 @@ class WorkflowSelectionTests(unittest.TestCase):
                     self.assertEqual(outputs["layout-cases"], cases)
                 else:
                     self.assertEqual(len(outputs["layout-cases"].split()), 2)
-        # The build inputs and the workflow no longer select any case; only the script itself selects every case.
-        unrelated = ["docs/ci-simulator.md", "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/settings_sheet.rs",
-                     "crates/yebisu/src/core/paste.rs", "scripts/ios/p12-mutations.py", ".github/workflows/testflight.yml",
-                     ".github/workflows/ci.yml", "Cargo.lock", "scripts/guarded.py", "justfile"]
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("pull_request", unrelated, tmp)
         self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("false", ""))
         with tempfile.TemporaryDirectory() as tmp:
-            outputs, _ = filter_outputs("pull_request", ["scripts/ios/layout-mutations.py", "docs/ci-simulator.md"], tmp)
+            outputs, _ = filter_outputs("pull_request", script, tmp)
         self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", ""))
 
     def test_layout_mutations_run_every_case_at_night_and_on_dispatch_and_none_on_a_main_push(self):
@@ -150,9 +153,11 @@ class WorkflowSelectionTests(unittest.TestCase):
                                     "p12-mutations": True, "layout-mutations": True})
 
     def test_test_only_paths_are_in_the_applicable_simulator_areas(self):
-        for path, edit_menu in (("crates/yebisu/src/find/settle_tests.rs", False),
-                                ("crates/yebisu/src/layout/tests.rs", True),
-                                ("scripts/ios/smoke-qa/Tests/SmokeQA.swift", True)):
+        table = (("crates/yebisu/src/find/settle_tests.rs", False),
+                 ("crates/yebisu/src/layout/tests.rs", True),
+                 ("scripts/ios/smoke-qa/Tests/SmokeQA.swift", True))
+        prefetch(("pull_request", [path]) for path, _ in table)
+        for path, edit_menu in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected, areas = pr_areas([path], tmp)
                 self.assertIn("simulator-smoke", areas)
@@ -200,24 +205,30 @@ class P12SelectionTests(unittest.TestCase):
     def test_a_test_file_beside_the_source_selects_its_cases(self):
         actions = [name for name, filename, _ in p12_cases() if filename == "actions.rs"]
         self.assertEqual(len(actions), 5)
-        for path in ("crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs"):
+        paths = ("crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs")
+        prefetch(("pull_request", [path]) for path in paths)
+        for path in paths:
             with self.subTest(path=path):
                 self.assertEqual(p12_selection("pull_request", [path]), ("true", " ".join(actions)))
 
     def test_a_pull_request_outside_every_case_runs_none(self):
-        for paths in (["docs/ci-simulator.md"], ["crates/yebisu/src/find/search.rs", ".github/workflows/ci.yml"],
-                      ["crates/yebisu/src/actionsx.rs", "crates/yebisu/src/palette/controller_testsx.rs"]):
+        changes = (["docs/ci-simulator.md"], ["crates/yebisu/src/find/search.rs", ".github/workflows/ci.yml"],
+                   ["crates/yebisu/src/actionsx.rs", "crates/yebisu/src/palette/controller_testsx.rs"])
+        prefetch(("pull_request", paths) for paths in changes)
+        for paths in changes:
             with self.subTest(paths=paths):
                 self.assertEqual(p12_selection("pull_request", paths), ("false", ""))
 
     def test_a_change_to_the_script_or_its_oracle_runs_every_case(self):
-        for path in ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py", "scripts/ios/named_test_files.py"):
+        paths = ("scripts/ios/p12-mutations.py", "scripts/ios/p12-oracle.py", "scripts/ios/named_test_files.py")
+        prefetch(("pull_request", [path, "crates/yebisu/src/app.rs"]) for path in paths)
+        for path in paths:
             with self.subTest(path=path):
                 self.assertEqual(p12_selection("pull_request", [path, "crates/yebisu/src/app.rs"]), ("true", ""))
 
     def test_a_pull_request_that_changes_only_a_case_test_runs_that_case(self):
         """Review B1 of PR #319: a diff of only the file that defines a case's named test runs the case."""
-        for path, p12, layout in (
+        table = (
             ("crates/yebisu/src/palette/tests/input.rs",
              "M-CLOSE-focus M-F5-escape M-F5-terminal-focus M-F3-navigate M-F4-duplicate M-F4-open "
              "M-F12-settings-close M-F3-scroll M-F10-return", None),
@@ -225,7 +236,9 @@ class P12SelectionTests(unittest.TestCase):
             ("crates/yebisu/src/layout/tests/minimum.rs", None, "minimum-206"),
             ("crates/yebisu/src/palette/tests/model.rs",
              "M-F2-fold M-F12-count M-F1-rank M-F2-search", "l6-catalog-filter"),
-        ):
+        )
+        prefetch(("pull_request", [path]) for path, _, _ in table)
+        for path, p12, layout in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 outputs, _ = filter_outputs("pull_request", [path], tmp)
                 self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]),
@@ -235,13 +248,16 @@ class P12SelectionTests(unittest.TestCase):
 
     def test_a_pull_request_that_changes_only_a_shared_test_helper_runs_the_cases_that_use_it(self):
         """Review M1 of PR #319: a diff of only a test helper file runs the cases whose tests use it."""
-        for path, p12, layout in (
+        table = (
             ("crates/yebisu/src/settings_pages/tests/support.rs", None,
              "l1-input-options-saved l1-saved-after-write l1-toolbar-sheet-sync"),
             ("crates/yebisu/src/hosts/test_support.rs", None,
              "l2a-reconnect-condition l3-notification-target l8-status-less l8-error-order l8-new-space"),
             ("crates/yebisu/src/shell/host_menus_tests/support.rs", "menu-scope-host-space", "l6-long-press-match"),
-        ):
+        )
+        prefetch([("pull_request", [path]) for path, _, _ in table]
+                 + [("pull_request", ["crates/yebisu/src/palette/tests/support.rs"])])
+        for path, p12, layout in table:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 outputs, _ = filter_outputs("pull_request", [path], tmp)
                 self.assertEqual((outputs["p12-mutations"], outputs["p12-cases"]),
@@ -286,6 +302,7 @@ class P12ShardTests(unittest.TestCase):
             return filter_outputs(event, changed, tmp, **kwargs)[0]
 
     def test_every_full_run_trigger_gets_four_shards(self):
+        prefetch(self.FULL)
         for event, changed, kwargs in self.FULL:
             with self.subTest(event=event, changed=changed, **kwargs):
                 outputs = self.outputs(event, changed, **kwargs)
@@ -299,9 +316,11 @@ class P12ShardTests(unittest.TestCase):
 
     def test_a_pull_request_selecting_sixteen_cases_or_fewer_is_one_job(self):
         """Owner decision 2026-12-05: the threshold is 16 cases, one shard's share of a full run."""
-        for paths, size in ((["crates/yebisu/src/app.rs", "crates/yebisu/src/palette/model.rs"], 16),
-                            (["crates/yebisu/src/palette/view.rs", "crates/yebisu/src/palette/tests/input.rs"], 16),
-                            (["crates/yebisu/src/app.rs"], 12)):
+        table = ((["crates/yebisu/src/app.rs", "crates/yebisu/src/palette/model.rs"], 16),
+                 (["crates/yebisu/src/palette/view.rs", "crates/yebisu/src/palette/tests/input.rs"], 16),
+                 (["crates/yebisu/src/app.rs"], 12))
+        prefetch(("pull_request", paths) for paths, _ in table)
+        for paths, size in table:
             with self.subTest(paths=paths):
                 outputs = self.outputs("pull_request", paths)
                 self.assertEqual((outputs["p12-mutations"], len(outputs["p12-cases"].split()), outputs["p12-shards"]),
@@ -309,11 +328,13 @@ class P12ShardTests(unittest.TestCase):
 
     def test_a_pull_request_selecting_more_than_sixteen_cases_is_sharded(self):
         """Owner decision 2026-12-05: above 16 cases, the fewest file-based shards (at most four) of 16 or fewer."""
-        for paths, size, shards in ((["crates/yebisu/src/palette/controller.rs"], 17, "[1,2]"),
-                                    (["crates/yebisu/src/actions.rs", "crates/yebisu/src/app.rs"], 17, "[1,2]"),
-                                    (["crates/yebisu/src/palette/tests/support.rs"], 51, "[1,2,3,4]"),
-                                    (["crates/yebisu/src/mock_peer.rs"], 59, "[1,2,3,4]"),
-                                    (["crates/yebisu/src/qa_ax_peer.rs"], 60, "[1,2,3,4]")):
+        table = ((["crates/yebisu/src/palette/controller.rs"], 17, "[1,2]"),
+                 (["crates/yebisu/src/actions.rs", "crates/yebisu/src/app.rs"], 17, "[1,2]"),
+                 (["crates/yebisu/src/palette/tests/support.rs"], 51, "[1,2,3,4]"),
+                 (["crates/yebisu/src/mock_peer.rs"], 59, "[1,2,3,4]"),
+                 (["crates/yebisu/src/qa_ax_peer.rs"], 60, "[1,2,3,4]"))
+        prefetch(("pull_request", paths) for paths, _, _ in table)
+        for paths, size, shards in table:
             with self.subTest(paths=paths), tempfile.TemporaryDirectory() as tmp:
                 code, outputs, log = run_filter_step("pull_request", paths, tmp)
                 self.assertEqual(code, 0, log)
@@ -323,13 +344,17 @@ class P12ShardTests(unittest.TestCase):
 
     def test_a_broken_shard_count_fails_the_step(self):
         source = (Path(__file__).with_name("p12-mutations.py")).read_text()
+        broken = {}
         for printed in ("[1,2,3,4,5]", "[2]", "", "[1, 2]"):
-            broken = source.replace('        print(json.dumps(list(range(1, count + 1)), separators=(",", ":")))\n',
-                                    f"        print({printed!r})\n", 1)
-            self.assertNotEqual(broken, source)
+            broken[printed] = source.replace('        print(json.dumps(list(range(1, count + 1)), separators=(",", ":")))\n',
+                                             f"        print({printed!r})\n", 1)
+            self.assertNotEqual(broken[printed], source)
+        prefetch(("pull_request", ["crates/yebisu/src/palette/controller.rs"], {"selectors": {"p12-mutations.py": text}})
+                 for text in broken.values())
+        for printed, text in broken.items():
             with self.subTest(printed=printed), tempfile.TemporaryDirectory() as tmp:
                 code, _, log = run_filter_step("pull_request", ["crates/yebisu/src/palette/controller.rs"], tmp,
-                                               selectors={"p12-mutations.py": broken})
+                                               selectors={"p12-mutations.py": text})
                 self.assertEqual(code, 1, log)
                 self.assertIn(f"--shards printed '{printed}', not a matrix [1] to [1,2,3,4]", log)
 
@@ -398,22 +423,25 @@ class SelectorGuardTests(unittest.TestCase):
                               f"        print({printed!r})\n", 1)
 
     def test_an_unknown_word_or_an_empty_selection_for_a_touched_target_fails_the_step(self):
-        for printed, path, message in (
+        table = [(printed, path, message, {"p12-mutations.py": self.broken(printed)}) for printed, path, message in (
             ("al", "crates/yebisu/src/app.rs", "--select printed 'al', which is not a case name"),
             ("M-E0 ALL", "crates/yebisu/src/native_menus.rs", "--select printed 'ALL', which is not a case name"),
             ("", "crates/yebisu/src/palette/model.rs", "--select chose no case for a diff that touches a file a case edits"),
-        ):
+        )]
+        prefetch(("pull_request", [path], {"selectors": selectors}) for _, path, _, selectors in table)
+        for printed, path, message, selectors in table:
             with self.subTest(printed=printed), tempfile.TemporaryDirectory() as tmp:
-                selectors = {"p12-mutations.py": self.broken(printed)}
                 self.assertNotEqual(selectors["p12-mutations.py"], Path(__file__).with_name("p12-mutations.py").read_text())
                 code, _, log = run_filter_step("pull_request", [path], tmp, selectors=selectors)
                 self.assertEqual(code, 1, log)
                 self.assertIn(message, log)
 
     def test_an_empty_selection_outside_every_target_skips_and_the_real_selector_passes(self):
+        selectors = {"p12-mutations.py": self.broken("")}
+        prefetch([("pull_request", ["docs/ci-simulator.md"], {"selectors": selectors}),
+                  ("pull_request", ["crates/yebisu/src/palette/model.rs"])])
         with tempfile.TemporaryDirectory() as tmp:
-            code, outputs, log = run_filter_step("pull_request", ["docs/ci-simulator.md"], tmp,
-                                                 selectors={"p12-mutations.py": self.broken("")})
+            code, outputs, log = run_filter_step("pull_request", ["docs/ci-simulator.md"], tmp, selectors=selectors)
         self.assertEqual((code, outputs["p12-mutations"]), (0, "false"), log)
         with tempfile.TemporaryDirectory() as tmp:
             code, outputs, log = run_filter_step("pull_request", ["crates/yebisu/src/palette/model.rs"], tmp)
