@@ -96,6 +96,23 @@ class Selection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
 
+    def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
+        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case and
+        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) use it.
+        expected = [name for name, *_, test in self.module.CASES
+                    if test.startswith("palette::tests::") or name == "M-F8-palette"]
+        self.assertEqual(len(expected), 51)
+        self.assertEqual(self.module.select(["crates/yebisu/src/palette/tests/support.rs"]), expected)
+        self.assertEqual(self.module.select(["crates/yebisu/src/shell/host_menus_tests/support.rs"]),
+                         ["menu-scope-host-space"])
+        for path in ("crates/yebisu/src/settings_pages/tests/support.rs", "crates/yebisu/src/hosts/test_support.rs",
+                     "crates/yebisu/src/host_settings/test_support.rs", "crates/yebisu/src/terminal_links.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.module.select([path]), [])
+        # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 59)
+        self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/mock_peer.rs"]))
+
     def test_unrelated_paths_select_nothing(self):
         self.assertEqual(self.module.select(["docs/p12-keyless-menus.md", "crates/yebisu/src/find/search.rs",
                                              "crates/yebisu/src/apps.rs", "crates/yebisu/src/palette/tests/inputs.rs",

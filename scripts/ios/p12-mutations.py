@@ -23,7 +23,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from named_test_files import defining_files
+from named_test_files import defining_files, helper_files
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "crates/yebisu/src"
@@ -244,13 +244,15 @@ def touches(path, changed):
 
 def select(changed):
     """The case names a diff selects, or None for every case: the cases whose edited files (or
-    their X_tests.rs / X_tests/ files) or whose named test's defining files the diff changes."""
+    their X_tests.rs / X_tests/ files), whose named test's defining files, or whose test helper
+    files (review M1 of PR #319) the diff changes."""
     changed = {line.strip() for line in changed if line.strip()}
     if changed & set(FULL_SET_FILES):
         return None
     return [name for name, filename, _, _, test in CASES
             if any(touches(path, changed) for path in case_files(name, filename))
-            or changed & set(defining_files(ROOT, test))]
+            or changed & set(defining_files(ROOT, test))
+            or changed & set(helper_files(ROOT, test))]
 
 
 def stale_anchors():
