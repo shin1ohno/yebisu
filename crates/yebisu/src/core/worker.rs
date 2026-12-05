@@ -627,7 +627,7 @@ pub(super) fn run(
                 && !gate.progress.finished()
             {
                 #[cfg(test)]
-                let timing = pass_timing::gate_begins(active.census_index().is_some());
+                let timing = pass_timing::gate_begins(active.census_index());
                 changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
                 #[cfg(test)]
                 pass_timing::gate_ends(timing);

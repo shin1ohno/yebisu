@@ -832,6 +832,8 @@ impl GateDriver {
             Duration::from_millis(8)
         };
         let mut quiet = true;
+        #[cfg(test)]
+        let mut lap = super::worker::pass_timing::Lap::start();
         for index in 0..active.terminals.len() {
             if active.screens[index].ended {
                 return Err(Error::HistoryObservation("fixture ended"));
@@ -868,6 +870,8 @@ impl GateDriver {
                     }
                     Err(error) => return Err(error),
                 }
+                #[cfg(test)]
+                lap.census();
             } else {
                 for update in updates {
                     if matches!(update, SurfaceUpdate::Ended(_)) {
@@ -876,11 +880,15 @@ impl GateDriver {
                     active.screens[index].apply(update);
                     changed = true;
                 }
+                #[cfg(test)]
+                lap.other();
             }
         }
         if scanning && quiet {
             std::thread::sleep(Duration::from_millis(8));
         }
+        #[cfg(test)]
+        lap.sleep();
         let ready_history = self.progress.expected_history().filter(|history| {
             self.initial_recorded
                 && ui_rows.is_some_and(|rows| {
