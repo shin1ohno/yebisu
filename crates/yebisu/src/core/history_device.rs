@@ -627,7 +627,7 @@ impl GateProgress {
         if pane != next {
             return Err(Error::HistoryObservation("census pane out of order"));
         }
-        if next + 1 < self.panes {
+        if next + 2 < self.panes {
             self.phase = GatePhase::Scan {
                 returning,
                 next: next + 1,
