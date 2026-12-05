@@ -330,6 +330,9 @@ class P12ShardTests(unittest.TestCase):
         """Owner decision 2026-12-05: above 16 cases, the fewest file-based shards (at most four) of 16 or fewer."""
         table = ((["crates/yebisu/src/palette/controller.rs"], 17, "[1,2]"),
                  (["crates/yebisu/src/actions.rs", "crates/yebisu/src/app.rs"], 17, "[1,2]"),
+                 # Review M1 of PR #322: the whitelist's three-shard entry, from a real selection.
+                 (["crates/yebisu/src/palette/controller.rs", "crates/yebisu/src/app.rs",
+                   "crates/yebisu/src/palette/view.rs"], 36, "[1,2,3]"),
                  (["crates/yebisu/src/palette/tests/support.rs"], 51, "[1,2,3,4]"),
                  (["crates/yebisu/src/mock_peer.rs"], 59, "[1,2,3,4]"),
                  (["crates/yebisu/src/qa_ax_peer.rs"], 60, "[1,2,3,4]"))
