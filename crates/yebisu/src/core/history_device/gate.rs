@@ -10,7 +10,7 @@ use crate::{Error, Result};
 /// when they are spent. Each page past a pane's first in the pass is taken only
 /// while the transport still shows the baseline, the check a new pass would
 /// make first (SH1-499).
-const CENSUS_PAGES_PER_PASS: usize = 16;
+const CENSUS_PAGES_PER_PASS: usize = 17;
 
 /// Drives a scan without stopping the normal drain of the other panes.
 pub(in crate::core) struct GateDriver {
