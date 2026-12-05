@@ -127,7 +127,6 @@ impl GateDriver {
             quiet &= updates.is_empty();
             if active.census_index() == Some(index) {
                 let ids = active.census_ids().to_vec();
-                pages = 0;
                 loop {
                     let before = active.census_offset();
                     pages += 1;
