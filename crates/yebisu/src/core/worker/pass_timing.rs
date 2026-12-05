@@ -4,6 +4,8 @@
 //! next, and the time outside the gate is everything else the pass did.
 //! Inside the gate, `Lap` splits the census pane's read and drain, the other
 //! panes' reads, and the quiet sleep; the rest is the checks after the reads.
+//! It also counts census page reads, so a test can bound the pages one
+//! `GateDriver::poll` takes.
 use std::cell::Cell;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -138,6 +140,18 @@ impl State {
 
 thread_local! {
     static STATE: Cell<State> = const { Cell::new(State::NEW) };
+    static CENSUS_READS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts one census page read: one `Active::drain_census` call.
+pub(in crate::core) fn census_read() {
+    CENSUS_READS.with(|reads| reads.set(reads.get().saturating_add(1)));
+}
+
+/// Census page reads on this thread so far; a test subtracts two readings to
+/// count the pages one `GateDriver::poll` read.
+pub(in crate::core) fn census_reads() -> u64 {
+    CENSUS_READS.with(Cell::get)
 }
 
 fn update(change: impl FnOnce(&mut State)) {

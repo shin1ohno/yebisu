@@ -4,9 +4,12 @@
 use super::{GateProgress, target_bytes, wire_summary};
 use crate::{Error, Result};
 
-/// Most census pages one pass takes before the other panes and the worker's
-/// loop run again. Each page past the first is taken only while the transport
-/// still shows the baseline, the check a new pass would make first (SH1-499).
+/// Most census pages one pass takes, counted across every pane, before the
+/// other panes and the worker's loop run again: a census that finishes inside
+/// a pass leaves the next pane's census only what is left of the 16, and none
+/// when they are spent. Each page past a pane's first in the pass is taken only
+/// while the transport still shows the baseline, the check a new pass would
+/// make first (SH1-499).
 const CENSUS_PAGES_PER_PASS: usize = 16;
 
 /// Drives a scan without stopping the normal drain of the other panes.
@@ -107,19 +110,26 @@ impl GateDriver {
             Duration::from_millis(8)
         };
         let mut quiet = true;
+        // Census pages read in this pass, across every pane.
+        let mut pages = 0;
         #[cfg(test)]
         let mut lap = crate::core::worker::pass_timing::Lap::start();
         for index in 0..active.terminals.len() {
             if active.screens[index].ended {
                 return Err(Error::HistoryObservation("fixture ended"));
             }
+            if active.census_index() == Some(index) && pages >= CENSUS_PAGES_PER_PASS {
+                // A census this pass started after the previous pane's: its
+                // first page waits in the terminal for the next pass.
+                continue;
+            }
             let mut updates = active.terminals[index].next(wait)?;
             quiet &= updates.is_empty();
             if active.census_index() == Some(index) {
                 let ids = active.census_ids().to_vec();
-                let mut pages = 0;
                 loop {
                     let before = active.census_offset();
+                    pages += 1;
                     match active.drain_census(index, std::mem::take(&mut updates)) {
                         Ok(Some(result)) => {
                             let returning = self.progress.scan_returning()?;
@@ -153,7 +163,6 @@ impl GateDriver {
                     // The page just taken scrolled this pane's own emulator, so
                     // the next one is already damaged: take it in this pass
                     // while the transport still shows the baseline.
-                    pages += 1;
                     if pages >= CENSUS_PAGES_PER_PASS
                         || active.census_offset() == before
                         || !self.baseline_holds(&ids, qa.manifest.columns)?

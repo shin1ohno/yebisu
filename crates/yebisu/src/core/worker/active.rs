@@ -296,6 +296,8 @@ impl Active {
         if *active != index {
             return Err(crate::Error::HistoryObservation("census pane mismatch"));
         }
+        #[cfg(test)]
+        super::pass_timing::census_read();
         let terminal = self
             .terminals
             .get_mut(index)

@@ -2,6 +2,9 @@ use super::{Census, fixture_workspace};
 use sheprd_backend::{FrameData, ScrollPosition};
 use sheprd_client::protocol::CellData;
 
+#[path = "history_device_tests/pages.rs"]
+mod pages;
+
 fn frame(ordinals: &[usize]) -> FrameData {
     let mut cells = Vec::new();
     for ordinal in ordinals {
