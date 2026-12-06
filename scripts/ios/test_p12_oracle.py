@@ -20,6 +20,18 @@ def hierarchy_shots(case, **kwargs):
     return p12.screenshot_names(f"p12-menu-{case}-hierarchy_0_UUID.txt", hierarchy_text(label, **kwargs))
 
 
+KEYBOARD_SAMPLE = ("Docked notified=Docked guide=Floating KeyboardSample { notifications: 5, relevant: 3, "
+                   "end: (0.0, 1009.0, 1032.0, 367.0), guide: (66.5, 1008.5, 899.0, 284.5), "
+                   "accessory: (0.0, 0.0, 0.0, 0.0) } accessory=collapsed keys=0 key_width=0.0 "
+                   "frame=Some((66.5, 1008.5, 899.0, 0.0)) inset=10")
+
+
+def input_state(step, time, responder=True, sample=KEYBOARD_SAMPLE):
+    """A P12QA `fixture-input-state` (P12QA+Menu.swift), with p12-samestate's boot-step values."""
+    return dict(kind="fixture-input-state", step=step, time=time, rows=54, keyboard=10,
+                input_mode=dict(text_first_responder=responder), key_bar=dict(sample=sample))
+
+
 def fixture():
     records, ui = [], []
     state = dict(original_boot=True, scene_active=True, focused=True, pending=False,
@@ -31,6 +43,8 @@ def fixture():
     def setup(step):
         nonlocal clock
         ui.append(dict(kind="fixture-control", step=step, received=True, started=clock, ended=clock+1))
+        if step in ("boot", "reset", "focus"):
+            ui.append(input_state(step, clock+.05))
         before = [state["sidebar"], state["palette"]]
         records.extend([dict(kind="p12-setup-begin", step=step, time=clock+.1, state=copy.deepcopy(state)),
                         dict(kind="p12-setup-end", step=step, time=clock+.2, state=copy.deepcopy(state), before=before, after=before)])
@@ -848,40 +862,83 @@ class PalettePaintTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or duplicated"):
             p12.validate(records, messages, ui + [copy.deepcopy(original)], shots)
 
-class BootResetGeometryTests(unittest.TestCase):
-    def setUp(self):
-        self.controls = [dict(step="host", started=1, ended=2), dict(step="boot", started=3, ended=4),
-                         dict(step="reset", started=5, ended=6), dict(step="focus", started=7, ended=8)]
-        def state(step, time):
-            return dict(kind="fixture-input-state", step=step, time=time, rows=54, keyboard=10,
-                        input_mode=dict(text_first_responder=True),
-                        key_bar=dict(sample="Floating KeyboardSample { guide: (66.5, 1008.5, 899.0, 284.5) }"))
-        self.ui = [state("boot", 3.5), state("focus", 7.1)]
-        self.ingress = [dict(time=5.5, message=dict(geometry=True))]
+class BootResetHoldTests(unittest.TestCase):
+    """SH1-420: the boot reset has no wire allowance and the boot pick keeps the text view and its
+    keyboard (owner decision Q5, revoking the 32-frame allowance). Windows, times and states are
+    p12-samestate's (yebisu 0e2a40a on the Simulator), where the keyboard closed at the boot pick
+    and its reopening in the reset sent 13 geometry frames (peer sequences 30-42)."""
+    RELEASE = dict(step="release", started=1796051524.138997, ended=1796051525.854341)
+    PANE = dict(step="pane", started=1796051541.222152, ended=1796051542.795008)
+    BOOT = dict(step="boot", started=1796051555.687978, ended=1796051557.266005)
+    RESET = dict(step="reset", started=1796051568.4097462, ended=1796051570.147691)
+    FOCUS = dict(step="focus", started=1796051570.1477761, ended=1796051571.736085)
+    REOPEN = [1796051568.681634, 1796051568.69788, 1796051568.716189, 1796051568.732874, 1796051568.748315,
+              1796051568.766301, 1796051568.781478, 1796051568.798291, 1796051568.814956, 1796051568.848302,
+              1796051568.898265, 1796051569.014762, 1796051569.047923]
+    RELEASED = ("Docked notified=Docked guide=Floating KeyboardSample { notifications: 6, relevant: 3, "
+                "end: (0.0, 1009.0, 1032.0, 367.0), guide: (66.5, 1283.0, 899.0, 10.0), "
+                "accessory: (0.0, 0.0, 0.0, 0.0) } accessory=collapsed keys=0 key_width=0.0 frame=None inset=10")
 
-    def test_only_bounded_geometry_with_restored_state_passes(self):
-        p12.validate_control_ingress(self.controls, self.ingress, self.ui)
-        self.ingress[0]["message"] = dict(input=["x"])
-        with self.assertRaisesRegex(ValueError, "boot reset emitted non-geometry"):
-            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+    def setUp(self):
+        self.controls = [copy.deepcopy(c) for c in (self.RELEASE, self.PANE, self.BOOT, self.RESET, self.FOCUS)]
+        # The run's boot and focus states; the reset state as the fix keeps it.
+        self.ui = [input_state("boot", 1796051555.735662), input_state("reset", 1796051568.421259),
+                   input_state("focus", 1796051570.198277)]
+
+    def check(self, ingress, ui=None):
+        p12.validate_control_ingress(self.controls, ingress, self.ui if ui is None else ui)
+
+    def test_the_recorded_bounce_fails(self):
+        """(a) The real run: 13 geometry frames in the boot reset and the released reset state."""
+        recorded = copy.deepcopy(self.ui)
+        recorded[1] = input_state("reset", 1796051568.421259, responder=False, sample=self.RELEASED)
+        with self.assertRaisesRegex(ValueError, "setup emitted wire"):
+            self.check([dict(time=time, message=dict(geometry=True)) for time in self.REOPEN], recorded)
+
+    def test_no_wire_with_the_text_view_kept_passes(self):
+        """(b) The fixed run: nothing on the wire, the reset state equal to the boot state."""
+        self.check([])
+
+    def test_one_geometry_frame_in_the_boot_reset_fails(self):
+        """(c) No allowance is left: a single geometry frame is setup wire."""
+        with self.assertRaisesRegex(ValueError, "setup emitted wire"):
+            self.check([dict(time=self.REOPEN[0], message=dict(geometry=True))])
+
+    def test_non_geometry_in_the_boot_reset_fails(self):
+        """(d) Input in the boot reset fails, as before."""
+        with self.assertRaisesRegex(ValueError, "emitted .*wire"):
+            self.check([dict(time=self.REOPEN[0], message=dict(input=["x"]))])
 
     def test_geometry_elsewhere_still_fails(self):
-        self.ingress.append(dict(time=1.5, message=dict(geometry=True)))
+        """(e) Geometry in another setup control fails (mutation M-P12-geometry-window)."""
         with self.assertRaisesRegex(ValueError, "setup emitted wire"):
-            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+            self.check([dict(time=self.PANE["started"] + .5, message=dict(geometry=True))])
 
-    def test_lost_frame_or_responder_fails(self):
-        for field, value in (("rows", 40), ("keyboard", 11), ("input_mode", dict(text_first_responder=False)),
-                             ("key_bar", dict(sample="guide: (0, 0, 1, 1)"))):
+    def test_the_release_rule_is_unchanged(self):
+        """(f) The held release still allows geometry only (peer sequences 17-29 in the same run)."""
+        release = [1796051524.2995, 1796051524.43144, 1796051524.781565]
+        self.check([dict(time=time, message=dict(geometry=True)) for time in release])
+        with self.assertRaisesRegex(ValueError, "release emitted non-geometry wire"):
+            self.check([dict(time=release[0], message=dict(input=["x"]))])
+
+    def test_a_released_or_changed_reset_state_fails(self):
+        """(g) With no wire, the state after the boot pick must still be the boot step's."""
+        for field, value, reason in (
+                ("input_mode", dict(text_first_responder=False), "released the native text input"),
+                ("key_bar", dict(sample=self.RELEASED), "changed the terminal rows or keyboard"),
+                ("rows", 40, "changed the terminal rows or keyboard"),
+                ("keyboard", 11, "changed the terminal rows or keyboard")):
             changed = copy.deepcopy(self.ui)
             changed[1][field] = value
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                p12.validate_control_ingress(self.controls, self.ingress, changed)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                self.check([], changed)
 
-    def test_more_than_32_geometry_frames_fail(self):
-        self.ingress *= 33
-        with self.assertRaisesRegex(ValueError, "boot reset geometry exceeds limit"):
-            p12.validate_control_ingress(self.controls, self.ingress, self.ui)
+    def test_a_missing_reset_state_fails(self):
+        """(h) Only the reset inside the boot's own reset counts."""
+        for ui in ([self.ui[0], self.ui[2]], [self.ui[0], input_state("reset", self.PANE["started"] + .1), self.ui[2]]):
+            with self.subTest(states=[s["step"] for s in ui]), \
+                    self.assertRaisesRegex(ValueError, "boot reset keyboard observations missing"):
+                self.check([], ui)
 
 
 if __name__ == "__main__":

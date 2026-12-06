@@ -97,6 +97,90 @@ fn a_focused_ready_sheet_accepts_text() {
     assert_eq!(Gate::decide(sheet), Gate::Accepts);
 }
 
+/// SH1-420: no destination yet, with a frame pending on a live connection.
+fn pending_frame() -> Facts {
+    Facts {
+        destination: false,
+        hold: true,
+        ..open_terminal()
+    }
+}
+
+#[test]
+fn an_undecided_destination_holds_only_with_the_hold_fact() {
+    assert_eq!(Gate::decide(pending_frame()), Gate::Holds);
+    assert!(Gate::Holds.takes_text() && Gate::Accepts.takes_text());
+    let released = Facts {
+        hold: false,
+        ..pending_frame()
+    };
+    assert_eq!(Gate::decide(released), Gate::Off(Reason::Destination));
+    assert!(!Gate::Off(Reason::Destination).takes_text());
+    // With a destination the hold changes nothing.
+    let ready = Facts {
+        hold: true,
+        ..open_terminal()
+    };
+    assert_eq!(Gate::decide(ready), Gate::Accepts);
+    // A sheet has no destination and never holds.
+    let sheet = Facts {
+        terminal_owns: false,
+        ..pending_frame()
+    };
+    assert_eq!(Gate::decide(sheet), Gate::Accepts);
+}
+
+#[test]
+fn the_hold_still_yields_to_every_other_reason() {
+    let cases = [
+        (
+            Facts {
+                settings_modal: true,
+                ..pending_frame()
+            },
+            Reason::Settings,
+        ),
+        (
+            Facts {
+                find: true,
+                ..pending_frame()
+            },
+            Reason::Find,
+        ),
+        (
+            Facts {
+                focused: false,
+                ..pending_frame()
+            },
+            Reason::Focus,
+        ),
+        (
+            Facts {
+                navigating: true,
+                ..pending_frame()
+            },
+            Reason::Navigating,
+        ),
+        (
+            Facts {
+                palette: true,
+                ..pending_frame()
+            },
+            Reason::Palette,
+        ),
+        (
+            Facts {
+                shortcuts: true,
+                ..pending_frame()
+            },
+            Reason::Shortcuts,
+        ),
+    ];
+    for (facts, reason) in cases {
+        assert_eq!(Gate::decide(facts), Gate::Off(reason), "{facts:?}");
+    }
+}
+
 #[test]
 fn every_code_is_listed_once() {
     let reasons = [
@@ -109,7 +193,8 @@ fn every_code_is_listed_once() {
         Reason::Shortcuts,
         Reason::Sheet,
     ];
-    let produced: Vec<&str> = std::iter::once(Gate::Accepts)
+    let produced: Vec<&str> = [Gate::Accepts, Gate::Holds]
+        .into_iter()
         .chain(reasons.map(Gate::Off))
         .map(Gate::code)
         .collect();

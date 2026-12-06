@@ -98,19 +98,28 @@ impl EntityInputHandler for Smoke {
         if !self.settings_modal && terminal_owns && !find && focused && !destination {
             self.terminal.input.report_drop(&self.observation);
         }
+        // SH1-420 (option A1): a frame pending on a live connection keeps the
+        // text input view, so the keyboard does not close and reopen. Never
+        // while a discard fence or a tap hold exists, whose end of UIKit's
+        // session P8 and F11 rely on, nor while the app is suspended.
+        let hold = crate::terminal_input::frame_pending(&self.terminal.live)
+            && !self.terminal.input.requires_gesture()
+            && self.terminal.input.held_until_tap().is_none()
+            && !self.terminal.reconnect.suspended;
         let gate = crate::text_gate::Gate::decide(crate::text_gate::Facts {
             settings_modal: self.settings_modal,
             terminal_owns,
             find,
             focused,
             destination,
+            hold,
             navigating: self.terminal.navigating.is_some(),
             palette: self.actions.palette.is_open(),
             shortcuts: false,
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });
         self.text_gate.note(gate);
-        gate == crate::text_gate::Gate::Accepts
+        gate.takes_text()
     }
 
     fn text_for_range(
@@ -357,3 +366,7 @@ impl EntityInputHandler for Smoke {
 #[cfg(test)]
 #[path = "input_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "input_hold_tests.rs"]
+mod hold_tests;

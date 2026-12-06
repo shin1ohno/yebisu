@@ -58,6 +58,23 @@ pub(crate) fn gap(live: &Live) -> Option<&'static str> {
     }
 }
 
+/// A live connection names a focused pane but its matching surface has not
+/// arrived, or disagrees on boot or revision (SH1-420): the destination is
+/// expected back without user action. Read by the text gate only; the
+/// destination itself is still `destination`'s answer.
+pub(crate) fn frame_pending(live: &Live) -> bool {
+    live.connected
+        && live.version_mismatch.get().is_none()
+        && live
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.focused_pane_id.is_some())
+        && match (live.snapshot.as_ref(), live.surface.as_ref()) {
+            (Some(snapshot), Some(surface)) => !crate::live::coherent(snapshot, surface),
+            _ => true,
+        }
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {

@@ -1,8 +1,11 @@
 //! Why `accepts_text_input` answers as it does, as one enum value. GPUI asks
 //! every frame and herdr-uikit makes the text input view first responder
 //! only while the answer is yes, so a lasting no explains typing that goes
-//! nowhere. Each change of answer goes to the diagnostics log as a static
-//! code (`diagnostics::record`); no key, text or host is recorded.
+//! nowhere. A yes is either `Accepts` (text reaches the destination) or
+//! `Holds` (SH1-420: a frame is pending on a live connection, so the text
+//! view and its keyboard stay while every callback refuses text). Each change
+//! of answer goes to the diagnostics log as a static code
+//! (`diagnostics::record`); no key, text or host is recorded.
 use std::cell::Cell;
 
 /// The inputs of the decision, sampled by `accepts_text_input`.
@@ -17,6 +20,9 @@ pub(crate) struct Facts {
     pub(crate) focused: bool,
     /// The terminal has a destination for input (`TerminalInput::destination`).
     pub(crate) destination: bool,
+    /// No destination yet, but one is expected back on a live connection
+    /// and nothing is fenced or waits for a tap (`frame_pending`).
+    pub(crate) hold: bool,
     pub(crate) navigating: bool,
     pub(crate) palette: bool,
     pub(crate) shortcuts: bool,
@@ -40,6 +46,9 @@ pub(crate) enum Reason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gate {
     Accepts,
+    /// Native text input stays while a frame is pending; the input
+    /// callbacks refuse what is typed meanwhile and nothing is replayed.
+    Holds,
     Off(Reason),
 }
 
@@ -54,7 +63,7 @@ impl Gate {
                 Some(Reason::Find)
             } else if !facts.focused {
                 Some(Reason::Focus)
-            } else if !facts.destination {
+            } else if !facts.destination && !facts.hold {
                 Some(Reason::Destination)
             } else if facts.navigating {
                 Some(Reason::Navigating)
@@ -70,12 +79,22 @@ impl Gate {
         } else {
             None
         };
-        off.map_or(Self::Accepts, Self::Off)
+        match off {
+            Some(reason) => Self::Off(reason),
+            None if facts.terminal_owns && !facts.destination => Self::Holds,
+            None => Self::Accepts,
+        }
+    }
+
+    /// Whether herdr-uikit keeps the text input view first responder.
+    pub(crate) fn takes_text(self) -> bool {
+        matches!(self, Self::Accepts | Self::Holds)
     }
 
     pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Accepts => "text_on",
+            Self::Holds => "text_hold_destination",
             Self::Off(Reason::Settings) => "text_off_settings",
             Self::Off(Reason::Find) => "text_off_find",
             Self::Off(Reason::Focus) => "text_off_focus",
@@ -91,6 +110,7 @@ impl Gate {
 /// Every code `Gate::code` returns, for the diagnostics allowlist.
 pub(crate) const CODES: &[&str] = &[
     "text_on",
+    "text_hold_destination",
     "text_off_settings",
     "text_off_find",
     "text_off_focus",

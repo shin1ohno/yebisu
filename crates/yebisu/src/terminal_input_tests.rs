@@ -667,6 +667,52 @@ fn text_without_a_destination_records_each_reason_once() {
     assert_eq!(drops(&state), ["input-dropped:incoherent"]);
 }
 
+/// SH1-420: a frame is pending only while a live connection names a
+/// focused pane whose matching surface has not arrived.
+#[test]
+fn a_frame_is_pending_only_on_a_live_connection_with_a_focused_pane() {
+    let mut incoherent = live();
+    let mut frame = mock_peer::surface(7);
+    frame.projection_revision = 9;
+    incoherent.surface = Some(Arc::new(frame));
+    assert!(frame_pending(&incoherent), "incoherent pair");
+    let mut other_boot = live();
+    if let Some(snapshot) = other_boot.snapshot.as_mut() {
+        Arc::make_mut(snapshot).boot_id = "sh1-420-other-boot".into();
+    }
+    assert!(frame_pending(&other_boot), "boot mismatch");
+    // Each case is its own Live: clones share the version mismatch cell.
+    let missing = || {
+        let mut missing = live();
+        missing.surface = None;
+        missing
+    };
+    assert!(frame_pending(&missing()), "no surface yet");
+
+    assert!(
+        !frame_pending(&live()),
+        "a coherent pair has its destination"
+    );
+    let mut disconnected = missing();
+    disconnected.connected = false;
+    assert!(!frame_pending(&disconnected), "disconnected");
+    let mismatch = missing();
+    let _ = mismatch
+        .version_mismatch
+        .set(sheprd_client::VersionMismatch::DaemonOutdated {
+            server_version: None,
+        });
+    assert!(!frame_pending(&mismatch), "version mismatch");
+    let mut empty = Live::default();
+    empty.connected = true;
+    assert!(!frame_pending(&empty), "no snapshot (Herdr 2 with no tabs)");
+    let mut unfocused = missing();
+    if let Some(snapshot) = unfocused.snapshot.as_mut() {
+        Arc::make_mut(snapshot).focused_pane_id = None;
+    }
+    assert!(!frame_pending(&unfocused), "no focused pane");
+}
+
 #[test]
 fn a_fenced_input_records_fenced_and_a_ready_input_records_nothing() {
     let mut state = marked();
