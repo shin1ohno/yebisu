@@ -75,12 +75,18 @@ fn lose(view: &mut TerminalView) {
     }
 }
 
+/// The reader drained and its thread returned: `drained` is set just before
+/// it returns, and a dial waits for the thread (`Link::prepare_connection`).
+fn ended(link: &crate::link::Link) -> bool {
+    link.drained.load(Ordering::Acquire) && link.reader.as_ref().is_none_or(|r| r.is_finished())
+}
+
 #[gpui::test]
 fn a_lost_hidden_herdr1_link_is_dialed_again(cx: &mut TestAppContext) {
     let (view, cx) = hidden_view(cx);
     view.update(cx, |this, _| lose(hidden_mut(this)));
     wait(&view, cx, "the hidden link ends", |this| {
-        hidden(this).link.drained.load(Ordering::Acquire)
+        ended(&hidden(this).link)
     });
     let start = Instant::now();
     view.update(cx, |this, cx| {
@@ -101,7 +107,7 @@ fn a_lost_shown_herdr1_link_is_dialed_again(cx: &mut TestAppContext) {
     let (view, cx) = shown(cx);
     view.update(cx, |this, _| lose(&mut this.terminal));
     wait(&view, cx, "the shown link ends", |this| {
-        this.terminal.link.drained.load(Ordering::Acquire)
+        ended(&this.terminal.link)
     });
     let start = Instant::now();
     view.update(cx, |this, cx| {
@@ -128,9 +134,15 @@ fn a_herdr1_link_stopped_on_purpose_or_mismatched_is_not_dialed(cx: &mut TestApp
                 lose(target);
             }
         });
-        if case != "paused" {
+        if case == "paused" {
+            // As the next poll draws it: not connected, and its old reader
+            // gone, so a dial made by mistake would take the client.
+            wait(&view, cx, "the paused view shows it", |this| {
+                !hidden(this).live.connected && hidden(this).link.retired_readers_finished()
+            });
+        } else {
             wait(&view, cx, "the hidden link ends", |this| {
-                hidden(this).link.drained.load(Ordering::Acquire)
+                ended(&hidden(this).link)
             });
         }
         let start = Instant::now();
