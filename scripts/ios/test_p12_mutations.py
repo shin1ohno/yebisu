@@ -74,7 +74,7 @@ class Selection(unittest.TestCase):
             with self.subTest(name=name, files=files):
                 if test.startswith("python:"):
                     self.assertEqual(files, ["scripts/ios/test_p12_oracle.py"])
-                    self.assertIn("class BootResetGeometryTests(", (ROOT / files[0]).read_text())
+                    self.assertIn("class BootResetHoldTests(", (ROOT / files[0]).read_text())
                     continue
                 function = test.split("::")[-1]
                 self.assertRegex((ROOT / files[-1]).read_text(), rf"\bfn {re.escape(function)}\b")
@@ -89,6 +89,8 @@ class Selection(unittest.TestCase):
             ("crates/yebisu/src/action_tests.rs", ["M-F5-close-press"]),
             ("crates/yebisu/src/native_menus_palette_tests.rs", ["M-F8-palette"]),
             ("scripts/ios/test_p12_oracle.py", ["M-P12-geometry-window"]),
+            # A test module named X_tests (input::hold_tests, SH1-420) away from input_tests.rs.
+            ("crates/yebisu/src/input_hold_tests.rs", ["M-SH1-420-off", "M-SH1-420-fence", "M-SH1-420-scope"]),
             ("crates/yebisu/src/native_menus_tests.rs",
              ["M-F8-palette", "availability", "duplicate-dispatch", "recognition-filter", "settings-availability",
               "effective-mask", "menu-focus", "M-E0"]),
@@ -97,11 +99,12 @@ class Selection(unittest.TestCase):
                 self.assertEqual(self.module.select([path]), expected)
 
     def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
-        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case and
-        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) use it.
+        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case,
+        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) and
+        # every input::hold_tests case (input_hold_tests.rs imports palette::tests::support, SH1-420) use it.
         expected = [name for name, *_, test in self.module.CASES
-                    if test.startswith("palette::tests::") or name == "M-F8-palette"]
-        self.assertEqual(len(expected), 51)
+                    if test.startswith(("palette::tests::", "input::hold_tests::")) or name == "M-F8-palette"]
+        self.assertEqual(len(expected), 54)
         self.assertEqual(self.module.select(["crates/yebisu/src/palette/tests/support.rs"]), expected)
         self.assertEqual(self.module.select(["crates/yebisu/src/shell/host_menus_tests/support.rs"]),
                          ["menu-scope-host-space"])
@@ -110,7 +113,7 @@ class Selection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), [])
         # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
-        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 59)
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 62)
         self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/mock_peer.rs"]))
 
     def test_unrelated_paths_select_nothing(self):
@@ -165,7 +168,7 @@ class Anchors(unittest.TestCase):
 
     def test_todays_anchors_pass(self):
         self.assertEqual(self.module.stale_anchors(), [])
-        self.assertIn("all 64 source anchors occur exactly once", main(self.module, "--check-anchors"))
+        self.assertIn("all 67 source anchors occur exactly once", main(self.module, "--check-anchors"))
 
     def test_one_changed_character_fails_with_the_case_name(self):
         name, filename, old, _, _ = self.module.CASES[0]
@@ -340,7 +343,7 @@ class Shards(unittest.TestCase):
         names = [case[0] for part in shards for case in part]
         self.assertEqual(sorted(names), sorted(case[0] for case in self.module.CASES))
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual([len(part) for part in shards], [16, 16, 16, 16])
+        self.assertEqual([len(part) for part in shards], [17, 17, 17, 16])
         owners = {}
         for index, part in enumerate(shards):
             for case in part:
@@ -388,8 +391,10 @@ class PullRequestShards(unittest.TestCase):
 
     def test_the_threshold_is_one_full_shard_and_the_cap_is_the_nightly_four(self):
         self.assertEqual((self.module.SHARD_LIMIT, self.module.MAX_SHARDS), (16, 4))
+        # 16 was one shard's share of the 64 cases when the threshold was set; the 67 cases since SH1-420
+        # still split into the four shards of a full run, the largest one case over the threshold.
         full = self.partition(self.module.CASES)
-        self.assertEqual([len(part) for part in full], [16, 16, 16, 16])
+        self.assertEqual([len(part) for part in full], [17, 17, 17, 16])
 
     def test_sixteen_selected_cases_or_fewer_stay_one_job(self):
         for files in (("app.rs", "palette/model.rs"), ("app.rs", "terminal_controls.rs"),
@@ -405,9 +410,9 @@ class PullRequestShards(unittest.TestCase):
         for files, size, matrix, sizes in (
             (("palette/controller.rs",), 17, "[1,2]", [16, 1]),
             (("actions.rs", "app.rs"), 17, "[1,2]", [12, 5]),
-            (("palette/tests/support.rs",), 51, "[1,2,3,4]", [15, 12, 12, 12]),
-            (("mock_peer.rs",), 59, "[1,2,3,4]", [16, 15, 14, 14]),
-            (("qa_ax_peer.rs",), 60, "[1,2,3,4]", [16, 15, 15, 14]),
+            (("palette/tests/support.rs",), 54, "[1,2,3,4]", [15, 13, 13, 13]),
+            (("mock_peer.rs",), 62, "[1,2,3,4]", [16, 16, 15, 15]),
+            (("qa_ax_peer.rs",), 63, "[1,2,3,4]", [16, 16, 16, 15]),
         ):
             with self.subTest(files=files):
                 cases = self.cases(*files)
@@ -420,7 +425,7 @@ class PullRequestShards(unittest.TestCase):
                 self.assertEqual([len(part) for part in self.partition(self.module.CASES[:size])], sizes)
 
     def test_the_count_is_the_fewest_whose_largest_shard_holds_sixteen_or_fewer(self):
-        # 32 cases fit two shards of 16; 33 do not, and 51 (palette/tests/support.rs) need four, not three.
+        # 32 cases fit two shards of 16; 33 do not, and 54 (palette/tests/support.rs) need four, not three.
         for cases in (self.module.CASES[:17], self.module.CASES[:32], self.module.CASES[:33],
                       self.module.CASES[:40], self.cases("palette/tests/support.rs"), self.cases("palette/controller.rs")):
             with self.subTest(size=len(cases)):
@@ -432,7 +437,7 @@ class PullRequestShards(unittest.TestCase):
     def test_every_selected_case_lands_in_exactly_one_non_empty_shard_with_its_file(self):
         selections = [self.cases("palette/controller.rs"), self.cases("actions.rs", "app.rs"),
                       self.cases("palette/tests/support.rs"), self.cases("mock_peer.rs"), self.cases("qa_ax_peer.rs"),
-                      *(self.module.CASES[:size] for size in range(17, 65))]
+                      *(self.module.CASES[:size] for size in range(17, len(self.module.CASES) + 1))]
         for cases in selections:
             with self.subTest(size=len(cases), first=cases[0][0]):
                 parts = self.partition(cases)
@@ -487,7 +492,7 @@ class Verdict(unittest.TestCase):
 
     def test_four_complete_shards_pass(self):
         self.write(self.shards)
-        self.assertIn("all 64 expected cases killed and restored exactly once", self.check())
+        self.assertIn("all 67 expected cases killed and restored exactly once", self.check())
 
     def test_a_missing_shard_fails(self):
         self.write(self.shards[:3])
@@ -629,7 +634,7 @@ class ShardedPartialVerdict(unittest.TestCase):
     def test_a_full_run_checks_its_four_shards_the_same_way(self):
         shards = [[case[0] for case in self.module.shard(self.module.CASES, index, 4)] for index in range(1, 5)]
         self.write(shards)
-        self.assertIn("all 64 expected cases",
+        self.assertIn("all 67 expected cases",
                       main(self.module, "--verdict", str(self.root), "--head", self.HEAD, "--shards", "[1,2,3,4]",
                            "--result", "success"))
         (self.root / "p12-mutation-evidence-4" / "verdict.json").unlink()

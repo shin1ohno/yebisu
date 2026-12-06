@@ -284,7 +284,8 @@ class P12SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("pull_request", ["crates/yebisu/src/palette/tests/support.rs"], tmp)
         self.assertEqual(outputs["p12-mutations"], "true")
-        self.assertEqual(len(outputs["p12-cases"].split()), 51)
+        # 50 palette::tests cases, M-F8-palette and the three input::hold_tests cases (SH1-420).
+        self.assertEqual(len(outputs["p12-cases"].split()), 54)
         self.assertIn("M-F8-palette", outputs["p12-cases"].split())
         self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-catalog-filter"))
 
@@ -347,9 +348,9 @@ class P12ShardTests(unittest.TestCase):
                                     # Review M1 of PR #322: the whitelist's three-shard entry, from a real selection.
                                     (["crates/yebisu/src/palette/controller.rs", "crates/yebisu/src/app.rs",
                                       "crates/yebisu/src/palette/view.rs"], 36, "[1,2,3]"),
-                                    (["crates/yebisu/src/palette/tests/support.rs"], 51, "[1,2,3,4]"),
-                                    (["crates/yebisu/src/mock_peer.rs"], 59, "[1,2,3,4]"),
-                                    (["crates/yebisu/src/qa_ax_peer.rs"], 60, "[1,2,3,4]")):
+                                    (["crates/yebisu/src/palette/tests/support.rs"], 54, "[1,2,3,4]"),
+                                    (["crates/yebisu/src/mock_peer.rs"], 62, "[1,2,3,4]"),
+                                    (["crates/yebisu/src/qa_ax_peer.rs"], 63, "[1,2,3,4]")):
             with self.subTest(paths=paths), tempfile.TemporaryDirectory() as tmp:
                 code, outputs, log = run_filter_step("pull_request", paths, tmp, selectors=only("p12", paths))
                 self.assertEqual(code, 0, log)
