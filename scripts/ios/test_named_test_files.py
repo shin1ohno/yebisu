@@ -30,7 +30,7 @@ class Resolution(unittest.TestCase):
         self.root = Path(self.temporary.name)
         named_test_files.clear_caches()
         self.addCleanup(named_test_files.clear_caches)
-        self.write("main.rs", "mod palette;\npub(crate) mod menus;\nmod shell;\n")
+        self.write("main.rs", "mod palette;\npub(crate) mod menus;\nmod shell;\nmod input;\n")
         # palette.rs owns palette/: tests.rs, then tests/input.rs.
         self.write("palette.rs", "#[cfg(test)]\npub(crate) mod tests;\n")
         self.write("palette/tests.rs", "mod input;\nmod support;\n")
@@ -43,6 +43,11 @@ class Resolution(unittest.TestCase):
         # shell/mod.rs owns shell/; an inline tests module keeps the test in the source file.
         self.write("shell/mod.rs", "mod bar;\n")
         self.write("shell/bar.rs", "fn draw() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn draws() {}\n}\n")
+        # input.rs declares a second test module beside `tests`, as crates/yebisu/src/input.rs does (SH1-420).
+        self.write("input.rs", '#[cfg(test)]\n#[path = "input_tests.rs"]\nmod tests;\n'
+                   '#[cfg(test)]\n#[path = "input_hold_tests.rs"]\nmod hold_tests;\n')
+        self.write("input_tests.rs", "#[test]\nfn types() {}\n")
+        self.write("input_hold_tests.rs", "#[test]\nfn holds() {}\n")
 
     def write(self, path, text):
         target = self.root / "crates/yebisu/src" / path
@@ -67,6 +72,12 @@ class Resolution(unittest.TestCase):
     def test_an_inline_tests_module_gives_the_source_file(self):
         self.assertEqual(self.files("shell::bar::tests::draws"), ["crates/yebisu/src/shell/bar.rs"])
 
+    def test_a_module_named_x_tests_is_a_test_module(self):
+        # A test module need not be named `tests`: `input::hold_tests` gives its own file, not input.rs
+        # and not its sibling input_tests.rs.
+        self.assertEqual(self.files("input::hold_tests::holds"), ["crates/yebisu/src/input_hold_tests.rs"])
+        self.assertEqual(self.files("input::tests::types"), ["crates/yebisu/src/input_tests.rs"])
+
     def test_a_python_test_gives_its_module_file_by_name(self):
         self.assertEqual(self.files("python:scripts.ios.test_p12_oracle.BootResetGeometryTests.test_geometry"),
                          ["scripts/ios/test_p12_oracle.py"])
@@ -76,7 +87,10 @@ class Resolution(unittest.TestCase):
             ("palette::tests::missing::escape_closes", "crates/yebisu/src/palette/tests.rs declares no `mod missing`"),
             ("palette::tests::support::escape_closes", "no file for `mod support` under crates/yebisu/src/palette/tests"),
             ("palette::tests::input::renamed", "crates/yebisu/src/palette/tests/input.rs defines no `fn renamed`"),
-            ("palette::input::escape_closes", "a Rust test name needs a `tests` module"),
+            ("palette::input::escape_closes", "a Rust test name needs a `tests` or `*_tests` module"),
+            # A name that only contains `tests` (`tests_util`, `testsuite`) is not a test module.
+            ("input::tests_util::holds", "a Rust test name needs a `tests` or `*_tests` module"),
+            ("input::hold_tests::missing", "crates/yebisu/src/input_hold_tests.rs defines no `fn missing`"),
             ("python:scripts.ios.helpers", "a Python test name needs a module and a TestCase class"),
         ):
             with self.subTest(test=test), self.assertRaises(SystemExit) as raised:
@@ -181,6 +195,17 @@ class Helpers(unittest.TestCase):
         self.write("palette/tests/input.rs", "use super::*;\n#[test]\nfn escape() { support::connected(); }\n")
         self.assertEqual(self.helpers("palette::tests::input::escape"), ["crates/yebisu/src/palette/tests/support.rs"])
 
+    def test_a_x_tests_module_names_its_helpers_like_a_tests_module(self):
+        # input::hold_tests (SH1-420) is followed from its own file, as palette::tests::input is.
+        self.write("main.rs", "mod hosts;\nmod input;\nmod palette;\nmod shell;\n"
+                   "#[cfg(any(test, all(target_os = \"ios\", target_abi = \"sim\")))]\nmod mock_peer;\n")
+        self.write("input.rs", '#[cfg(test)]\n#[path = "input_hold_tests.rs"]\nmod hold_tests;\n')
+        self.write("input_hold_tests.rs",
+                   "use crate::hosts::test_support::named_setup;\n"
+                   "#[test]\nfn holds() {\n    named_setup();\n    crate::mock_peer::connect();\n}\n")
+        self.assertEqual(self.helpers("input::hold_tests::holds"),
+                         ["crates/yebisu/src/hosts/test_support.rs", "crates/yebisu/src/mock_peer.rs"])
+
     def test_an_inline_tests_module_resolves_super_from_itself(self):
         # In shell/bar.rs, `super::` inside `mod tests { .. }` is shell::bar, whose test-only child is
         # shell/bar/fixture.rs.
@@ -228,7 +253,8 @@ HELPER_USERS = {
     "palette/tests/support.rs": [
         "palette/tests/entry_points.rs", "palette/tests/field.rs", "palette/tests/input.rs",
         "palette/tests/keyboard_requests.rs", "palette/tests/lifecycle.rs", "palette/tests/model.rs",
-        "palette/tests/retirement.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs"],
+        "palette/tests/retirement.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs",
+        "input_hold_tests.rs"],
     "settings_pages/tests/support.rs": [
         "settings_pages/tests/host_switch.rs", "settings_pages/tests/persistence.rs",
         "settings_pages/tests/save_status.rs", "settings_pages/tests/toolbar_sync.rs"],
@@ -260,6 +286,7 @@ HELPER_USERS = {
     "mock_peer/kind.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],
+    "mock_peer/test_end.rs": ["core_mock.rs", "mock_peer.rs"],
     "mock_commands.rs": ["mock_peer.rs"],
     "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
     "core_mock/agent_menu.rs": ["core_mock.rs"],
@@ -376,7 +403,11 @@ class CrateHelpers(unittest.TestCase):
         p12, layout = self.scripts["p12"], self.scripts["layout"]
         palette = [name for name, *_, test in p12.CASES if test.startswith("palette::tests::")]
         self.assertEqual(len(palette), 50)
-        self.assertEqual(sorted(p12.select([SRC + "palette/tests/support.rs"])), sorted([*palette, "M-F8-palette"]))
+        # input_hold_tests.rs (SH1-420) uses palette::tests::support too.
+        hold = [name for name, *_, test in p12.CASES if test.startswith("input::hold_tests::")]
+        self.assertEqual(len(hold), 3)
+        self.assertEqual(sorted(p12.select([SRC + "palette/tests/support.rs"])),
+                         sorted([*palette, *hold, "M-F8-palette"]))
         self.assertEqual(layout.select([SRC + "palette/tests/support.rs"]), ["l6-catalog-filter"])
         self.assertEqual(layout.select([SRC + "settings_pages/tests/support.rs"]),
                          ["l1-input-options-saved", "l1-saved-after-write", "l1-toolbar-sheet-sync"])
@@ -387,10 +418,10 @@ class CrateHelpers(unittest.TestCase):
             self.assertEqual(p12.select([SRC + path]), [])
 
     def test_a_mock_for_tests_and_the_simulator_selects_its_users(self):
-        # Answer 1: mock_peer.rs selects every case whose tests run against it (about 75).
+        # Answer 1: mock_peer.rs selects every case whose tests run against it (about 78).
         p12, layout = self.scripts["p12"], self.scripts["layout"]
-        self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (59, 16))
-        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 51)
+        self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (62, 16))
+        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 54)
         self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 9)
 
     def test_an_unrelated_file_selects_nothing(self):

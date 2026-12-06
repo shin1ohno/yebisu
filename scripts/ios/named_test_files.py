@@ -12,9 +12,11 @@ A Rust test name `a::b::tests::c::name` is resolved the way rustc finds the
 module files: from crates/yebisu/src/main.rs, each `mod x;` declaration, with
 its `#[path = "..."]` attribute when it has one (native_menus_tests.rs,
 shell/sidebar_tests/*.rs, qa_ax_peer_tests.rs). The files that define the test
-are the ones from the first `tests` module down to the module that holds the
-function: `palette::tests::input::name` gives palette/tests.rs (it declares
-`mod input;`) and palette/tests/input.rs. A Python test
+are the ones from the first test module (`tests`, or a name ending in `_tests`
+such as `hold_tests`) down to the module that holds the function:
+`palette::tests::input::name` gives palette/tests.rs (it declares `mod input;`)
+and palette/tests/input.rs, and `input::hold_tests::name` gives
+input_hold_tests.rs (input.rs declares it with `#[path]`). A Python test
 `python:scripts.ios.test_p12_oracle.Class.method` gives its module file,
 scripts/ios/test_p12_oracle.py, by name.
 
@@ -187,11 +189,19 @@ def _place(root, modules):
     return None if parent is None else _step(root, parent, modules[-1])
 
 
+def _first_test_module(test, modules):
+    """The index in MODULES of TEST's first test module: one named `tests`, or a name ending in `_tests`
+    (`input::hold_tests`, declared beside `input::tests`)."""
+    for index, module in enumerate(modules):
+        if module == "tests" or module.endswith("_tests"):
+            return index
+    raise SystemExit(f"{test}: a Rust test name needs a `tests` or `*_tests` module")
+
+
 def _rust_files(root, test):
     segments = test.split("::")
     modules = tuple(segments[:-1])
-    if "tests" not in modules:
-        raise SystemExit(f"{test}: a Rust test name needs a `tests` module")
+    first = _first_test_module(test, modules)
     chain = []
     for depth in range(1, len(modules) + 1):
         try:
@@ -205,7 +215,6 @@ def _rust_files(root, test):
     current = chain[-1]
     if not re.search(rf"\bfn[ \t]+{re.escape(segments[-1])}\b", _read(current)):
         raise SystemExit(f"{test}: {current.relative_to(root)} defines no `fn {segments[-1]}`")
-    first = modules.index("tests")
     files = []
     for path in chain[first:]:
         name = os.path.normpath(str(path.relative_to(root)))
@@ -356,7 +365,7 @@ def _helpers(root, test):
         return ()
     defining = _rust_files(root, test)
     modules = tuple(test.split("::")[:-1])
-    first = modules.index("tests")
+    first = _first_test_module(test, modules)
     # Each defining file with the module the file itself holds (an inline `tests` module's file holds
     # the module above it).
     pending = []

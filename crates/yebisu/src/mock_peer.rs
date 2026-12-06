@@ -7,6 +7,8 @@ use std::time::Duration;
 mod kind;
 mod resize;
 pub(crate) mod split;
+#[cfg(test)]
+pub(crate) mod test_end;
 use kind::client_message_kind;
 #[cfg(test)]
 use kind::message_kind;
@@ -548,9 +550,13 @@ fn connect_gated(
 ) -> crate::Result<(Client, std::sync::mpsc::Receiver<ClientMessage>)> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let (local, server) = Stream::pair()?;
+    #[cfg(test)]
+    let peer = test_end::close_at_test_end(&server);
     std::thread::Builder::new()
         .name("yebisu-private-peer".into())
         .spawn(move || {
+            #[cfg(test)]
+            let _peer = peer;
             static NEXT_TRANSPORT: std::sync::atomic::AtomicU64 =
                 std::sync::atomic::AtomicU64::new(1);
             let transport = NEXT_TRANSPORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

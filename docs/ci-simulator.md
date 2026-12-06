@@ -57,10 +57,11 @@ new entries.
   `p12-mutations.py` and `layout-mutations.py`), and skips the job when the
   diff touches none. The files that define a named test are resolved from
   its name by `scripts/ios/named_test_files.py`, the way rustc finds module
-  files (each `mod` declaration and its `#[path]`): from the first `tests`
-  module down to the file with the test function, for example
-  `palette/tests.rs` and `palette/tests/input.rs` for
-  `palette::tests::input::...`, and `scripts/ios/test_p12_oracle.py` for the
+  files (each `mod` declaration and its `#[path]`): from the first test
+  module (`tests`, or a name ending in `_tests`) down to the file with the
+  test function, for example `palette/tests.rs` and `palette/tests/input.rs`
+  for `palette::tests::input::...`, `input_hold_tests.rs` for
+  `input::hold_tests::...`, and `scripts/ios/test_p12_oracle.py` for the
   Python case. The helper files are the modules that those files name by a
   path, in a `use` tree or an expression, followed through the helpers' own
   paths, when the module builds for the named tests and otherwise at most for
@@ -69,7 +70,7 @@ new entries.
   `palette/tests/support.rs`, `settings_pages/tests/support.rs`,
   `hosts/test_support.rs`, and the mocks `mock_peer.rs`, `core_mock.rs` and
   `find/peer.rs` (review M1 of PR #319). A change to `mock_peer.rs` selects
-  about 75 cases (59 P12, 16 layout). A module that also builds for a device
+  about 78 cases (62 P12, 16 layout). A module that also builds for a device
   or release build (`#[cfg(any(test, target_os = "ios"))]`), like a
   production file, selects no case. A path to a module without a file fails
   the `changes` job. A pull request without a usable diff, or one that changes
@@ -86,13 +87,14 @@ new entries.
   change outside these files shows up in the next nightly run, at most about
   24 hours later.
   Every full P12 run (nightly, dispatch, or a pull request that runs every
-  case) is four file-based shards of 16 cases (`p12-mutations.py --shard K/4`,
-  `fail-fast: false`). A pull request's selection of 16 cases or fewer is one
-  job; a larger one splits into the fewest file-based shards, at most four,
-  that hold 16 cases or fewer each (`p12-mutations.py --shards`, owner
-  decision 2026-12-05). 16 is one shard's share of a full run: at the
-  measured 1.11-1.13 minutes per case plus 1.0-1.8 minutes of setup (PR #319
-  runs 47291475441 and 47297441866), a 16-case job takes about 19-20 minutes,
+  case) is four file-based shards of the 67 cases, 17, 17, 17 and 16
+  (`p12-mutations.py --shard K/4`, `fail-fast: false`). A pull request's
+  selection of 16 cases or fewer is one job; a larger one splits into the
+  fewest file-based shards, at most four, that hold 16 cases or fewer each
+  (`p12-mutations.py --shards`, owner decision 2026-12-05). 16 was one
+  shard's share of a full run of 64 cases: at the measured 1.11-1.13
+  minutes per case plus 1.0-1.8 minutes of setup (PR #319 runs 47291475441
+  and 47297441866), a 16-case job takes about 19-20 minutes,
   which leaves about 10 minutes of the 30-minute pull request target for the
   macOS queue. The longest shard then holds at most 16 cases, at most about
   20 minutes: a selection of 17 cases is two shards (20-21 minutes in one
