@@ -4,11 +4,11 @@ use sheprd_client::{
     protocol::{endpoint::*, *},
 };
 use std::time::Duration;
-#[cfg(test)]
-pub(crate) mod census;
 mod kind;
 mod resize;
 pub(crate) mod split;
+#[cfg(test)]
+pub(crate) mod test_end;
 use kind::client_message_kind;
 #[cfg(test)]
 use kind::message_kind;
@@ -551,7 +551,7 @@ fn connect_gated(
     let (sender, receiver) = std::sync::mpsc::channel();
     let (local, server) = Stream::pair()?;
     #[cfg(test)]
-    let live = census::Live::start("herdr1");
+    let live = test_end::started("herdr1", &server);
     std::thread::Builder::new()
         .name("yebisu-private-peer".into())
         .spawn(move || {

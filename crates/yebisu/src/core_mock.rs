@@ -144,7 +144,7 @@ impl Host {
         server.set_read_timeout(Some(Duration::from_millis(10)))?;
         let (send, receive) = mpsc::channel();
         #[cfg(test)]
-        let live = crate::mock_peer::census::Live::start("core");
+        let live = crate::mock_peer::test_end::started("core", &server);
         std::thread::spawn(move || {
             #[cfg(test)]
             let _live = live;
