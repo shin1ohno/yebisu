@@ -551,12 +551,12 @@ fn connect_gated(
     let (sender, receiver) = std::sync::mpsc::channel();
     let (local, server) = Stream::pair()?;
     #[cfg(test)]
-    let live = test_end::started("herdr1", &server);
+    let peer = test_end::close_at_test_end(&server);
     std::thread::Builder::new()
         .name("yebisu-private-peer".into())
         .spawn(move || {
             #[cfg(test)]
-            let _live = live;
+            let _peer = peer;
             static NEXT_TRANSPORT: std::sync::atomic::AtomicU64 =
                 std::sync::atomic::AtomicU64::new(1);
             let transport = NEXT_TRANSPORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
