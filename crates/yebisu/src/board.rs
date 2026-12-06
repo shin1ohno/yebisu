@@ -263,6 +263,8 @@ impl Smoke {
         }
         .unwrap_or_default();
         next.core_mode = kind == HerdrKind::Herdr2;
+        // Selected, the view is the user's: the launch record keeps it.
+        next.auto_connected = false;
         next.input.retain_discard(discarded);
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);

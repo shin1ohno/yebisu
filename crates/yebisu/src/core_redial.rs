@@ -5,7 +5,8 @@
 //! Reconnect. An incompatible server is never redialed. A view stopped on
 //! purpose (Detach, Background, its space removed, another host chosen
 //! while it was selected and then left) holds no ended worker, so it is
-//! never a candidate.
+//! never a candidate. A view auto-connect opened is dialed only while its
+//! server answers (`launch_restore/auto_connect.rs`).
 use crate::{app::Smoke, terminal_view::TerminalView};
 use gpui::Context;
 use std::time::{Duration, Instant};
@@ -148,7 +149,7 @@ impl Smoke {
         for (host, name) in hidden {
             self.observation
                 .record(serde_json::json!({"kind":"redial","host":host,"selected":false}));
-            self.resume_hidden_core(host, name, cx);
+            self.redial_hidden_core(host, name, cx);
         }
         if selected {
             let host = self.terminal.reconnect.target.clone();

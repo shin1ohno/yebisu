@@ -154,7 +154,9 @@ impl Smoke {
     /// it (a lost tunnel, a failed dial: the worker finished but the view
     /// still holds it), at once and whatever `core_redial` has tried (owner,
     /// 2026-11-29). A view stopped on purpose (Background, Detach, its space
-    /// removed) no longer holds its session and is left as it is.
+    /// removed) no longer holds its session and is left as it is. A view the
+    /// app opened by itself is dialed only while its server answers
+    /// (`launch_restore/auto_connect.rs`).
     pub(crate) fn redial_ended_hidden_cores(&mut self, cx: &mut Context<Self>) {
         let ended = self
             .board
@@ -171,7 +173,7 @@ impl Smoke {
             })
             .collect::<Vec<_>>();
         for (host, name) in ended {
-            self.resume_hidden_core(host, name, cx);
+            self.redial_hidden_core(host, name, cx);
         }
     }
 

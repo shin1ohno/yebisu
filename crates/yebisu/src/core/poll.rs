@@ -295,6 +295,18 @@ pub(super) fn listed_spaces(output: &[u8]) -> BTreeSet<String> {
     observed.into_keys().chain(unknown).collect()
 }
 
+#[cfg(any(target_os = "ios", test))]
+/// The spaces whose server answered the discovery output's query: a row
+/// with no server, or one that did not answer, is not one of them, and
+/// neither is any name of a host without python3 (names only).
+pub(super) fn running_spaces(output: &[u8]) -> BTreeSet<String> {
+    parse_discovery(output)
+        .observed
+        .into_iter()
+        .filter_map(|(name, server)| server.map(|_| name))
+        .collect()
+}
+
 fn parse_discovery(output: &[u8]) -> Snapshot {
     let valid = |name: &str| {
         !name.is_empty()

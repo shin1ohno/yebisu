@@ -816,6 +816,20 @@ done
 /// starts a server). Used before reopening a saved space at launch.
 #[cfg(target_os = "ios")]
 pub(crate) fn probe_spaces(host: &str) -> crate::Result<std::collections::BTreeSet<String>> {
+    Ok(poll::listed_spaces(&discovery_output(host)?))
+}
+
+/// The spaces of `host` whose server answers now, by the same query; used
+/// before every dial `launch_restore/auto_connect.rs` makes.
+#[cfg(target_os = "ios")]
+pub(crate) fn probe_running_spaces(
+    host: &str,
+) -> crate::Result<std::collections::BTreeSet<String>> {
+    Ok(poll::running_spaces(&discovery_output(host)?))
+}
+
+#[cfg(target_os = "ios")]
+fn discovery_output(host: &str) -> crate::Result<Vec<u8>> {
     let (exit, output) = sheprd_client::run_ssh_command(
         host,
         DISCOVER,
@@ -829,12 +843,17 @@ pub(crate) fn probe_spaces(host: &str) -> crate::Result<std::collections::BTreeS
             "Herdr 2 space listing did not finish".into(),
         ));
     }
-    Ok(poll::listed_spaces(&output))
+    Ok(output)
 }
 
 #[cfg(test)]
 pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
     poll::listed_spaces(output)
+}
+
+#[cfg(test)]
+pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
+    poll::running_spaces(output)
 }
 
 /// Removes every Herdr 2 layout this iPad saved for `host` under `root`

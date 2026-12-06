@@ -188,7 +188,10 @@ impl Smoke {
                     self.start_herdr1_connection(host, cx);
                 }
                 for (host, name) in core_sessions {
-                    self.resume_hidden_core(host, name, cx);
+                    self.redial_hidden_core(host, name, cx);
+                }
+                if returned {
+                    self.auto_connect_on_return(cx);
                 }
             }
             // Losing scene focus is not backgrounding: retain both transports,
