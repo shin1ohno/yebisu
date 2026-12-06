@@ -168,8 +168,16 @@ impl Smoke {
                     && terminal.live.version_mismatch.get().is_none()
             })
             .filter_map(|(host, terminal)| {
-                let core = terminal.core.as_ref().filter(|core| core.finished())?;
-                Some((host.clone(), core.name().to_owned()))
+                let name = match terminal.core.as_ref() {
+                    Some(core) if core.finished() => core.name().to_owned(),
+                    Some(_) => return None,
+                    // An auto-connected view still waiting for its space.
+                    None if terminal.auto_connected => {
+                        terminal.reconnect.core_session_on_return.clone()?
+                    }
+                    None => return None,
+                };
+                Some((host.clone(), name))
             })
             .collect::<Vec<_>>();
         for (host, name) in ended {

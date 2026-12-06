@@ -311,6 +311,11 @@ fn a_return_asks_again_only_once_the_launch_restore_is_over(cx: &mut TestAppCont
         this.terminal.reconnect.automatic = true;
         this.launch.running_probe = Some(never_asked());
         this.auto_connect_on_return(cx);
+        // Over, but a restored space is still being listed.
+        this.launch.phase = super::super::Phase::Done;
+        this.launch.pending = 1;
+        this.auto_connect_on_return(cx);
+        this.launch.pending = 0;
     });
     cx.run_until_parked();
     let (probe, log) = answering(&[]);
@@ -321,4 +326,125 @@ fn a_return_asks_again_only_once_the_launch_restore_is_over(cx: &mut TestAppCont
     view.update(cx, |this, cx| this.auto_connect_on_return(cx));
     cx.run_until_parked();
     assert_eq!(asked(&log), [ONE]);
+}
+
+fn mock_backend() -> sheprd_core_client::CoreBackend {
+    crate::core_mock::recorded(false)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+}
+
+fn two_mut(this: &mut Smoke) -> &mut TerminalView {
+    this.board
+        .hidden_core
+        .get_mut(TWO)
+        .unwrap_or_else(|| panic!("no view of TWO"))
+}
+
+#[gpui::test]
+fn a_return_that_cannot_ask_keeps_the_space_for_the_redial(cx: &mut TestAppContext) {
+    let (view, cx) = auto_connected(cx);
+    let unreachable: Arc<SpaceProbe> = Arc::new(|_| Err(crate::Error::Ssh("unreachable".into())));
+    view.update(cx, |this, cx| {
+        this.lifecycle(gpui::AppLifecyclePhase::Background, cx);
+        this.launch.running_probe = Some(unreachable);
+        this.lifecycle(gpui::AppLifecyclePhase::Active, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        let two = hidden(this, TWO).unwrap_or_else(|| panic!("no view of TWO"));
+        assert!(two.core.is_none(), "dialed although no server answered");
+        assert_eq!(
+            two.reconnect.core_session_on_return.as_deref(),
+            Some("default"),
+            "the space to dial was lost"
+        );
+        assert!(this.launch.probing.is_empty());
+    });
+    let (running, log) = answering(&["default"]);
+    view.update(cx, |this, cx| {
+        this.redial.enabled = true;
+        this.launch.running_probe = Some(running);
+        two_mut(this).core_test_backend = Some(mock_backend());
+        let start = Instant::now();
+        this.poll_core_redial_at(start, cx);
+        this.poll_core_redial_at(start + Duration::from_secs(1), cx);
+    });
+    wait_until(&view, cx, "TWO reconnects", |this| {
+        hidden(this, TWO).is_some_and(|view| view.live.connected)
+    });
+    view.update(cx, |this, _| {
+        let two = hidden(this, TWO).unwrap_or_else(|| panic!("no view of TWO"));
+        assert!(two.auto_connected);
+        assert_eq!(two.reconnect.core_session_on_return, None);
+    });
+    assert_eq!(asked(&log), [TWO]);
+}
+
+#[gpui::test]
+fn the_auto_connected_space_becomes_the_hosts_selected_space(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    let (probe, _) = answering(&["space-5"]);
+    let record = Record {
+        selected: None,
+        others: vec![herdr2(ONE, "default")],
+    };
+    view.update(cx, |this, _| launch(this, Some(record), true, probe));
+    settle(&view, cx);
+    wait_until(&view, cx, "TWO is dialed", |this| {
+        hidden(this, TWO).is_some_and(|view| view.core.is_some())
+    });
+    view.update(cx, |this, _| {
+        let two = hidden(this, TWO).unwrap_or_else(|| panic!("no view of TWO"));
+        assert_eq!(core_name(two).as_deref(), Some("space-5"));
+        // Reconnect once TWO is selected dials this, not `default`.
+        assert_eq!(this.shell.herdr2.selected_session(TWO), "space-5");
+        assert_eq!(this.shell.herdr2.selected_session(ONE), "default");
+    });
+}
+
+#[gpui::test]
+fn nothing_is_dialed_while_a_host_job_runs(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    let (probe, log) = answering(&["default"]);
+    view.update(cx, |this, cx| {
+        this.setup.hosts = vec![ONE.into()];
+        this.terminal.reconnect.automatic = true;
+        this.launch.running_probe = Some(probe);
+        this.auto_connect_hosts(&BTreeSet::new(), cx);
+        // The host's delete starts while it is asked.
+        this.setup.busy = true;
+    });
+    cx.run_until_parked();
+    view.update(cx, |this, cx| {
+        assert!(
+            this.board.hidden_core.is_empty(),
+            "dialed during a host job"
+        );
+        this.launch.running_probe = Some(never_asked());
+        this.auto_connect_hosts(&BTreeSet::new(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(asked(&log), [ONE]);
+}
+
+#[gpui::test]
+fn reconnect_dials_an_auto_connected_view_under_tap_reconnect(cx: &mut TestAppContext) {
+    let (view, cx) = auto_connected(cx);
+    wait_until(&view, cx, "the first dial fails", |this| {
+        hidden(this, TWO).is_some_and(|view| view.core.as_ref().is_some_and(|c| c.finished()))
+    });
+    let (running, log) = answering(&["default"]);
+    view.update(cx, |this, cx| {
+        this.terminal.reconnect.automatic = false;
+        this.launch.running_probe = Some(running);
+        let two = two_mut(this);
+        two.reconnect.automatic = false;
+        two.core_test_backend = Some(mock_backend());
+        this.redial_ended_hidden_cores(cx);
+    });
+    wait_until(&view, cx, "TWO reconnects on the tap", |this| {
+        hidden(this, TWO).is_some_and(|view| view.live.connected)
+    });
+    assert_eq!(asked(&log), [TWO]);
 }

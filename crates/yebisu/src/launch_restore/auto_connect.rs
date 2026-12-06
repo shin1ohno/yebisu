@@ -14,7 +14,10 @@
 //! host stays stopped.
 //!
 //! A view opened here is the app's, not the user's, until the user selects
-//! it: the launch record leaves it out, and the next launch asks again.
+//! it: the launch record leaves it out, and the next launch asks again. Its
+//! space becomes the host's selected one, so a later dial of the host never
+//! falls back to `default`. A return whose question fails keeps the space
+//! for `core_redial`, which asks again.
 use super::Place;
 use crate::{app::Smoke, shell::herdr2_frame::HERDR2_SESSION};
 use gpui::Context;
@@ -47,15 +50,17 @@ fn probe_running_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
 }
 
 impl Smoke {
-    fn auto_connect_enabled(&self) -> bool {
+    /// A new view only under `Return: Automatic` with no host being added; a
+    /// view opened here is dialed again by Reconnect too (`again`). Never
+    /// while a host job (add, delete) runs.
+    fn auto_connect_allowed(&self, again: bool) -> bool {
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
         if crate::history_device::active().is_some() {
             return false;
         }
-        self.terminal.reconnect.automatic
-            && !self.terminal.reconnect.suspended
-            && !super::qa_launch()
-            && self.shell.hosts_sheet.add.is_none()
+        let open =
+            again || (self.terminal.reconnect.automatic && self.shell.hosts_sheet.add.is_none());
+        open && !self.terminal.reconnect.suspended && !self.setup.busy && !super::qa_launch()
     }
 
     fn has_herdr2_view(&self, host: &str) -> bool {
@@ -70,7 +75,7 @@ impl Smoke {
         restored: &BTreeSet<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.auto_connect_enabled() {
+        if !self.auto_connect_allowed(false) {
             return;
         }
         for host in self.setup.hosts.clone() {
@@ -81,9 +86,10 @@ impl Smoke {
     }
 
     /// A return to the foreground: hosts whose server started meanwhile, once
-    /// the launch restore is over (it asks its own hosts first).
+    /// the launch restore is over, its spaces listed too (it asks its own
+    /// hosts first).
     pub(crate) fn auto_connect_on_return(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.launch.phase, super::Phase::Done) {
+        if matches!(self.launch.phase, super::Phase::Done) && self.launch.pending == 0 {
             self.auto_connect_hosts(&BTreeSet::new(), cx);
         }
     }
@@ -138,14 +144,14 @@ impl Smoke {
                     (Ok(running), None) => pick(running),
                     (Err(_), _) => None,
                 };
+                let again = space.is_some();
+                let dialed = chosen
+                    .is_some_and(|name| this.open_auto_connected(host.clone(), name, again, cx));
                 this.observation.record(serde_json::json!({
-                    "kind": "auto-connect", "host": host, "again": space.is_some(),
+                    "kind": "auto-connect", "host": host, "again": again,
                     "answered": running.as_ref().map_or(0, BTreeSet::len),
-                    "failed": running.is_err(), "dialed": chosen.is_some(),
+                    "failed": running.is_err(), "dialed": dialed,
                 }));
-                if let Some(name) = chosen {
-                    this.open_auto_connected(host, name, space.is_some(), cx);
-                }
                 cx.notify();
             });
         })
@@ -153,20 +159,21 @@ impl Smoke {
     }
 
     /// Dials `name` on `host` as a hidden view, unless the user or another
-    /// dial took the host while its servers were asked.
+    /// dial took the host while its servers were asked. True if it dialed.
     fn open_auto_connected(
         &mut self,
         host: String,
         name: String,
         again: bool,
         cx: &mut Context<Self>,
-    ) {
-        if !self.auto_connect_enabled() || !self.setup.hosts.contains(&host) {
-            return;
+    ) -> bool {
+        if !self.auto_connect_allowed(again) || !self.setup.hosts.contains(&host) {
+            return false;
         }
         if self.terminal.reconnect.target == host && self.terminal.core_mode {
-            return;
+            return false;
         }
+        let space = name.clone();
         match self.board.hidden_core.get(&host) {
             // A redial or a return: only while the view still waits for it.
             Some(view) => {
@@ -174,17 +181,21 @@ impl Smoke {
                     && !view.live.connected
                     && view.core.as_ref().is_none_or(|core| core.finished());
                 if !again || !waiting {
-                    return;
+                    return false;
                 }
                 self.resume_hidden_core(host.clone(), name, cx);
             }
             // The view went (selected, deleted) while its servers were asked.
-            None if again => return,
+            None if again => return false,
             None => self.open_restored_space(&host, name, None, Place::Hidden, cx),
         }
         if let Some(view) = self.board.hidden_core.get_mut(&host) {
             view.auto_connected = true;
         }
+        // A later dial of the host (Reconnect once it is selected) goes to
+        // this space, never to a `default` whose server did not answer.
+        self.shell.herdr2.confirm_session(&host, &space);
+        true
     }
 }
 

@@ -102,7 +102,14 @@ fn state(view: &TerminalView) -> State {
         return State::Other;
     }
     let Some(core) = view.core.as_ref() else {
-        return State::Other;
+        // An auto-connected view whose dial after a return waits for its
+        // servers to answer keeps the space to dial (`reconnect.rs`).
+        return match &view.reconnect.core_session_on_return {
+            Some(name) if view.auto_connected && view.live.version_mismatch.get().is_none() => {
+                State::Ended(name.clone())
+            }
+            _ => State::Other,
+        };
     };
     if view.live.connected {
         return State::Connected;
