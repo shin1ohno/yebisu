@@ -283,6 +283,7 @@ HELPER_USERS = {
         "shell/fit_tests/too_small.rs", "shell/footer_tests.rs", "shell/herdr2_frame/new_space_tests.rs",
         "shell/host_menus_tests/support.rs", "shell/sidebar_tests.rs", "shell/single_pane_tests/support.rs",
         "shell/tab_row_tests.rs"],
+    "mock_peer/census.rs": ["core_mock.rs", "mock_peer.rs"],
     "mock_peer/kind.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],

@@ -143,7 +143,11 @@ impl Host {
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
         server.set_read_timeout(Some(Duration::from_millis(10)))?;
         let (send, receive) = mpsc::channel();
+        #[cfg(test)]
+        let live = crate::mock_peer::census::Live::start("core");
         std::thread::spawn(move || {
+            #[cfg(test)]
+            let _live = live;
             let _closed = paste::Closed(probe.clone());
             let result = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let mut line = Vec::new();
