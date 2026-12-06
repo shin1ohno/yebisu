@@ -58,6 +58,10 @@ pub(crate) struct TerminalView {
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
+    /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
+    /// user selects it: it is dialed only while its server answers and is
+    /// not written to the launch record.
+    pub(crate) auto_connected: bool,
 }
 impl TerminalView {
     /// #139: the cursor cell moved since the last frame. GPUI then reports

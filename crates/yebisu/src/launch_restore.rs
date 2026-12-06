@@ -11,6 +11,7 @@
 //! while the app is active (`store::Writer`), so a process that is suspended
 //! and killed has already left it. A launch with no record, or one that
 //! cannot be read, opens Herdr 2 `default` instead (`no_record.rs`).
+mod auto_connect;
 mod no_record;
 mod store;
 
@@ -70,8 +71,12 @@ pub(crate) struct LaunchRestore {
     writer: Option<store::Writer>,
     /// Space checks still running: the record is not rewritten meanwhile.
     pending: usize,
+    /// Hosts asked which servers answer (`auto_connect.rs`), one at a time.
+    probing: BTreeSet<String>,
     #[cfg(test)]
     pub(crate) probe: Option<std::sync::Arc<SpaceProbe>>,
+    #[cfg(test)]
+    pub(crate) running_probe: Option<std::sync::Arc<SpaceProbe>>,
 }
 
 impl LaunchRestore {
@@ -167,7 +172,18 @@ impl Smoke {
                     return;
                 };
                 match record {
-                    Some(record) => self.restore_launch(record, cx),
+                    Some(record) => {
+                        // A space the record reopens is the user's, never the pick.
+                        let restored = record
+                            .selected
+                            .iter()
+                            .chain(&record.others)
+                            .filter(|entry| entry.kind == HerdrKind::Herdr2)
+                            .map(|entry| entry.host.clone())
+                            .collect();
+                        self.restore_launch(record, cx);
+                        self.auto_connect_hosts(&restored, cx);
+                    }
                     None => self.open_default_spaces(cx),
                 }
             }
@@ -219,6 +235,10 @@ impl Smoke {
             space: None,
         });
         let herdr2 = self.board.hidden_core.iter().filter_map(|(host, view)| {
+            // Asked again at the next launch, not reopened blindly.
+            if view.auto_connected {
+                return None;
+            }
             let space = view.core.as_ref().map_or_else(
                 || view.reconnect.core_session_on_return.clone(),
                 |core| Some(core.name().to_owned()),

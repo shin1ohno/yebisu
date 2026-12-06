@@ -102,8 +102,14 @@ impl Smoke {
                     .chain(self.board.hidden_core.values_mut())
                 {
                     terminal.reconnect_pending = false;
-                    terminal.reconnect.core_session_on_return =
-                        terminal.core.take().map(|core| core.name().to_owned());
+                    let held = terminal.core.take().map(|core| core.name().to_owned());
+                    // A view opened by auto-connect that still waits for its
+                    // space (`core_redial`) keeps it.
+                    terminal.reconnect.core_session_on_return = if terminal.auto_connected {
+                        held.or_else(|| terminal.reconnect.core_session_on_return.take())
+                    } else {
+                        held
+                    };
                     terminal.link.pause();
                     terminal.input.detach();
                     terminal.live.connected = false;
@@ -167,9 +173,17 @@ impl Smoke {
                     .hidden_core
                     .iter_mut()
                     .filter_map(|(host, terminal)| {
+                        let auto = terminal.auto_connected;
                         let reconnect = &mut terminal.reconnect;
                         let suspended = std::mem::replace(&mut reconnect.suspended, false);
-                        let name = reconnect.core_session_on_return.take()?;
+                        // An auto-connected view keeps its space until a dial
+                        // starts: `core_redial` retries one whose servers
+                        // could not be asked yet.
+                        let name = if auto {
+                            reconnect.core_session_on_return.clone()
+                        } else {
+                            reconnect.core_session_on_return.take()
+                        }?;
                         (returned
                             && suspended
                             && reconnect.automatic
@@ -188,7 +202,10 @@ impl Smoke {
                     self.start_herdr1_connection(host, cx);
                 }
                 for (host, name) in core_sessions {
-                    self.resume_hidden_core(host, name, cx);
+                    self.redial_hidden_core(host, name, cx);
+                }
+                if returned {
+                    self.auto_connect_on_return(cx);
                 }
             }
             // Losing scene focus is not backgrounding: retain both transports,
