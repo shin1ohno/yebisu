@@ -136,6 +136,8 @@ mod sh1_156_qa;
 #[cfg(any(target_os = "ios", test))]
 mod core;
 #[cfg(any(target_os = "ios", test))]
+mod core_redial;
+#[cfg(any(target_os = "ios", test))]
 mod core_view;
 
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]

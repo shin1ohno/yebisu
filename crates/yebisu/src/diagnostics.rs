@@ -50,6 +50,7 @@ const CODES: &[&str] = &[
     "herdr2_dial_failed",
     "herdr2_ended_lost",
     "herdr2_ended_error",
+    "herdr2_incompatible",
     "herdr2_space_removed",
     "herdr2_doc_readable",
     "herdr2_doc_unreadable",

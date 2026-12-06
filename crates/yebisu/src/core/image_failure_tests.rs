@@ -58,6 +58,7 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
                 sessions: Default::default(),
                 removal: Default::default(),
                 finished: Arc::new(AtomicBool::new(false)),
+                ended: Default::default(),
             })
         });
         clipboard(cx, false);

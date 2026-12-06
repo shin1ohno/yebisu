@@ -229,8 +229,11 @@ impl Smoke {
             return;
         }
         if self.terminal.reconnect.target != host {
-            // Keep a core reader only while staying on the same destination.
-            // Leaving the destination must still stop its worker and tunnel.
+            // Every host stays connected (owner, 2026-12-06): leaving a
+            // destination keeps its Herdr 2 worker and tunnel. Its queued
+            // input is cancelled here and its paste by `handoff.cancel`
+            // above; keys the worker already handed to the SDK still reach
+            // that host, never this one.
             let previous_core = if self.terminal.core_mode {
                 Some(&mut self.terminal)
             } else {
@@ -240,10 +243,9 @@ impl Smoke {
             };
             if let Some(previous) = previous_core {
                 previous.note_listed();
-                previous.reconnect.core_session_on_return = None;
-                previous.core.take();
-                previous.link.reset();
-                previous.live = Live::default();
+                if let Some(core) = &previous.core {
+                    core.invalidate_input();
+                }
             }
         } else if let Some(core) = &self.terminal.core {
             core.invalidate_input();

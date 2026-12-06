@@ -152,12 +152,9 @@ impl Smoke {
 
     /// Reconnect dials again every hidden Herdr 2 view whose link ended under
     /// it (a lost tunnel, a failed dial: the worker finished but the view
-    /// still holds it). Nothing else redials such a view, so a host that
-    /// shows its Herdr 1 kept only the Herdr 2 `Not connected` rows, without
-    /// the document's spaces, until a new space dialed `default` (owner,
-    /// 2026-11-29). A view stopped on purpose (another host selected,
-    /// Background, Detach, its space removed) no longer holds its session
-    /// and is left as it is.
+    /// still holds it), at once and whatever `core_redial` has tried (owner,
+    /// 2026-11-29). A view stopped on purpose (Background, Detach, its space
+    /// removed) no longer holds its session and is left as it is.
     pub(crate) fn redial_ended_hidden_cores(&mut self, cx: &mut Context<Self>) {
         let ended = self
             .board
@@ -249,6 +246,8 @@ impl Smoke {
         }
         self.remember_connected_core();
         self.handoff.cancel();
+        // The sidebar keeps the spaces it showed, not connected.
+        self.terminal.note_listed();
         self.terminal.reconnect.core_session_on_return = None;
         self.terminal.core.take();
         self.terminal.link.reset();

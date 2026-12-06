@@ -145,6 +145,9 @@ impl Smoke {
                     terminal.restore_stop_reason();
                 }
                 let returned = std::mem::replace(&mut self.terminal.reconnect.suspended, false);
+                if returned {
+                    self.reset_redials();
+                }
                 // Capture only hosts suspended before connect_terminal creates new entries.
                 let hosts = self
                     .board

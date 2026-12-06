@@ -101,7 +101,7 @@ pub(crate) use named_close::{
 };
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
@@ -383,6 +383,9 @@ pub(crate) struct Session {
     /// Set by the worker thread when it returns, after any failure reason
     /// is in `live`.
     pub finished: Arc<AtomicBool>,
+    /// The diagnostics code of the failure that ended the worker; unset
+    /// while it runs and when it stopped without one (`ended_code`).
+    ended: Arc<OnceLock<&'static str>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -519,6 +522,8 @@ impl Session {
         let shared = inbox.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let completed = finished.clone();
+        let ended = Arc::new(OnceLock::new());
+        let ended_with = ended.clone();
         let stopped = stop.clone();
         let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
@@ -622,7 +627,9 @@ impl Session {
                 #[cfg(any(target_os = "ios", test))]
                 crate::host_settings::authority::owner().retire(generation);
                 if let Err(error) = &result {
-                    crate::diagnostics::record(ended_code(dialed, error));
+                    let code = ended_code(dialed, error);
+                    crate::diagnostics::record(code);
+                    let _ = ended_with.set(code);
                     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
                     if let Some(qa) = crate::history_device::active() {
                         let reason = match error {
@@ -652,11 +659,19 @@ impl Session {
             sessions,
             removal,
             finished,
+            ended,
         })
     }
     /// The worker has stopped: dial failure, a lost session or a retirement.
     pub fn finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
+    }
+    /// Why the worker ended, once it has: the `ended_code` of its failure,
+    /// or `None` while it runs or when it stopped without a failure.
+    pub(crate) fn ended(&self) -> Option<&'static str> {
+        self.finished()
+            .then(|| self.ended.get().copied())
+            .flatten()
     }
     // Cancels queued consumer commands. Already-published SDK transport writes
     // require an SDK writer fence and are not claimed cancelled by this epoch.
@@ -898,6 +913,7 @@ use poll::{due_vacancies, record_discovery, retire_vacant};
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
+        crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
         _ if !dialed => "herdr2_dial_failed",
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
