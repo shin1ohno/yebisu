@@ -1,15 +1,20 @@
-//! Redial a Herdr 2 view whose link ended on its own (owner, 2026-12-06:
-//! every space of every host stays connected). Only under `Return:
+//! Redial a Herdr 1 or Herdr 2 view whose link ended on its own (owner,
+//! 2026-12-06: every space of every host stays connected). Only under `Return:
 //! Automatic`, with backoff: 1, 2, 5, 10, 30 and 60 s between attempts, and
 //! after 6 attempts without a connection that lasted 30 s the view waits for
-//! Reconnect. An incompatible server is never redialed. A view stopped on
+//! Reconnect. An incompatible server or a Herdr 1 version mismatch is never
+//! redialed. A Herdr 1 link ended on its own when its event reader drained
+//! with no stop reason (`link.rs`); a failed dial drains it too. A view stopped on
 //! purpose (Detach, Background, its space removed, another host chosen
 //! while it was selected and then left) holds no ended worker, so it is
 //! never a candidate. A view auto-connect opened is dialed only while its
 //! server answers (`launch_restore/auto_connect.rs`).
 use crate::{app::Smoke, terminal_view::TerminalView};
 use gpui::Context;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 /// The wait before each attempt, by the number of attempts already made.
 const SCHEDULE: [Duration; 6] = [
@@ -91,22 +96,56 @@ impl Redial {
 /// Where a view stands for the redial.
 enum State {
     Connected,
-    /// Its worker ended on its own: the session to dial again.
-    Ended(String),
+    /// Its link ended on its own: what to dial again.
+    Ended(Dial),
     /// Dialing, stopped on purpose, or not to be redialed.
     Other,
 }
 
+enum Dial {
+    /// The Herdr 2 space the ended worker held.
+    Core(String),
+    Herdr1,
+}
+
 fn state(view: &TerminalView) -> State {
-    if !view.core_mode || !view.reconnect.automatic || view.reconnect.suspended {
+    if !view.reconnect.automatic || view.reconnect.suspended {
         return State::Other;
     }
+    if view.core_mode {
+        core_state(view)
+    } else {
+        herdr1_state(view)
+    }
+}
+
+fn herdr1_state(view: &TerminalView) -> State {
+    // A view never dialed, or paused on purpose, holds an undrained link. A
+    // drained one is over whatever its last status said.
+    if !view.link.drained.load(Ordering::Acquire) {
+        return if view.live.connected {
+            State::Connected
+        } else {
+            State::Other
+        };
+    }
+    let ended = view.link.stop_reason.get().is_none()
+        && view.live.version_mismatch.get().is_none()
+        && !view.reconnect_pending;
+    if ended {
+        State::Ended(Dial::Herdr1)
+    } else {
+        State::Other
+    }
+}
+
+fn core_state(view: &TerminalView) -> State {
     let Some(core) = view.core.as_ref() else {
         // An auto-connected view whose dial after a return waits for its
         // servers to answer keeps the space to dial (`reconnect.rs`).
         return match &view.reconnect.core_session_on_return {
             Some(name) if view.auto_connected && view.live.version_mismatch.get().is_none() => {
-                State::Ended(name.clone())
+                State::Ended(Dial::Core(name.clone()))
             }
             _ => State::Other,
         };
@@ -118,7 +157,7 @@ fn state(view: &TerminalView) -> State {
         return State::Other;
     }
     match core.ended() {
-        Some(code) if code != INCOMPATIBLE => State::Ended(core.name().to_owned()),
+        Some(code) if code != INCOMPATIBLE => State::Ended(Dial::Core(core.name().to_owned())),
         _ => State::Other,
     }
 }
@@ -138,10 +177,15 @@ impl Smoke {
             return;
         }
         let mut hidden = Vec::new();
-        for (host, view) in &mut self.board.hidden_core {
+        for (host, view) in self
+            .board
+            .hidden_core
+            .iter_mut()
+            .chain(&mut self.board.hidden)
+        {
             match state(view) {
                 State::Connected => view.redial.connected(now),
-                State::Ended(name) if view.redial.due(now) => hidden.push((host.clone(), name)),
+                State::Ended(dial) if view.redial.due(now) => hidden.push((host.clone(), dial)),
                 State::Ended(_) | State::Other => {}
             }
         }
@@ -153,17 +197,28 @@ impl Smoke {
             State::Ended(_) => self.terminal.open && self.terminal.redial.due(now),
             State::Other => false,
         };
-        for (host, name) in hidden {
-            self.observation
-                .record(serde_json::json!({"kind":"redial","host":host,"selected":false}));
-            self.redial_hidden_core(host, name, cx);
+        for (host, dial) in hidden {
+            let core = matches!(dial, Dial::Core(_));
+            self.observation.record(
+                serde_json::json!({"kind":"redial","host":host,"selected":false,"core":core}),
+            );
+            match dial {
+                Dial::Core(name) => self.redial_hidden_core(host, name, cx),
+                Dial::Herdr1 => self.start_herdr1_connection(host, cx),
+            }
         }
         if selected {
             let host = self.terminal.reconnect.target.clone();
-            self.observation
-                .record(serde_json::json!({"kind":"redial","host":host,"selected":true}));
-            // The same dial as Reconnect for the shown Herdr 2 view.
-            self.connect_core(cx);
+            let core = self.terminal.core_mode;
+            self.observation.record(
+                serde_json::json!({"kind":"redial","host":host,"selected":true,"core":core}),
+            );
+            // The same dial as Reconnect for the shown view.
+            if core {
+                self.connect_core(cx);
+            } else {
+                self.start_herdr1_connection(host, cx);
+            }
         }
     }
 
@@ -171,7 +226,12 @@ impl Smoke {
     /// over.
     pub(crate) fn reset_redials(&mut self) {
         self.terminal.redial.reset();
-        for view in self.board.hidden_core.values_mut() {
+        for view in self
+            .board
+            .hidden_core
+            .values_mut()
+            .chain(self.board.hidden.values_mut())
+        {
             view.redial.reset();
         }
     }
@@ -180,3 +240,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "core_redial_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "core_redial_herdr1_tests.rs"]
+mod herdr1_tests;
