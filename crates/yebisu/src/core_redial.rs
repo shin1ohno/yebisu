@@ -20,6 +20,7 @@ const SCHEDULE: [Duration; 6] = [
     Duration::from_secs(60),
 ];
 /// Attempts after which a view waits for Reconnect.
+#[cfg(test)]
 pub(crate) const GIVE_UP: u32 = SCHEDULE.len() as u32;
 /// A connection that lasts this long counts as recovered.
 pub(crate) const SETTLED: Duration = Duration::from_secs(30);
@@ -75,6 +76,7 @@ impl Redial {
     }
 
     /// The view waits for Reconnect: every attempt was made.
+    #[cfg(test)]
     pub(crate) fn gave_up(&self) -> bool {
         self.attempts >= GIVE_UP
     }

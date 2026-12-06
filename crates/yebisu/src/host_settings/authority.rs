@@ -441,7 +441,7 @@ thread_local! {
 }
 
 /// How many trust bumps this thread made, on any owner.
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn trust_bumps_on_this_thread() -> u64 {
     TRUST_BUMPS.with(std::cell::Cell::get)
 }
