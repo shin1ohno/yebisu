@@ -207,7 +207,10 @@ fn leaving_a_host_keeps_its_herdr2_view_connected(cx: &mut TestAppContext) {
             .hidden_core
             .get_mut(HOST)
             .unwrap_or_else(|| panic!("the Herdr 2 view is not hidden"));
-        assert!(hidden.core.is_some(), "leaving the host stopped its session");
+        assert!(
+            hidden.core.is_some(),
+            "leaving the host stopped its session"
+        );
         hidden.core_test_backend = Some(backend());
         let (client, _) =
             crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("herdr1 peer: {e}"));
@@ -218,7 +221,12 @@ fn leaving_a_host_keeps_its_herdr2_view_connected(cx: &mut TestAppContext) {
             "Reconnect dialed a connected view"
         );
     });
-    wait(&view, cx, "the left host still lists default", connected_rows);
+    wait(
+        &view,
+        cx,
+        "the left host still lists default",
+        connected_rows,
+    );
 }
 
 /// A Herdr 2 view stopped on purpose is not dialed by Reconnect: Detach ends

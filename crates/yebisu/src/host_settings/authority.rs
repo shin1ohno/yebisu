@@ -7,11 +7,13 @@
 use super::{ConfigPath, Error, HostId, Identity};
 use herdr_ssh::{ClientKey, Pins, Target};
 use std::{
+    collections::{BTreeMap, HashMap},
     fmt,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    thread::{self, ThreadId},
     time::Instant,
 };
 
@@ -98,8 +100,12 @@ pub(crate) struct ApprovedReadContext {
 
 #[derive(Default)]
 struct Inner {
-    retained: Option<Retained>,
-    bound: Option<ReadAuthority>,
+    /// Each dial's copy, by the worker thread that dialed: its own bind and
+    /// retire are the only ones that take it (`core.rs`, one thread each).
+    retained: HashMap<ThreadId, Retained>,
+    /// The copy of each host's newest connection. Every host may hold one
+    /// while several stay connected; reads use the selected host's only.
+    bound: BTreeMap<String, ReadAuthority>,
     credential: u64,
     trust: u64,
     exhausted: bool,
@@ -118,6 +124,31 @@ impl Inner {
         }
     }
 
+    /// `host`'s copy changed: the read in flight, always the selected
+    /// host's (`arm`), stops if it may have used it.
+    fn trip_for(&mut self, host: &str) {
+        if self
+            .selection
+            .as_ref()
+            .is_none_or(|selection| selection.host == host)
+        {
+            self.trip();
+        }
+    }
+
+    /// Drops `host`'s copy unless a newer connection than `generation` made
+    /// it.
+    fn drop_bound(&mut self, host: &str, generation: u64) {
+        if self
+            .bound
+            .get(host)
+            .is_some_and(|bound| bound.generation <= generation)
+        {
+            self.bound.remove(host);
+            self.trip_for(host);
+        }
+    }
+
     fn holds(&self, context: &ApprovedReadContext) -> bool {
         let Some(selection) = self.selection.as_ref() else {
             return false;
@@ -126,7 +157,7 @@ impl Inner {
             && self.view_epoch == context.view_epoch
             && context.identity.host.as_str() == selection.host
             && selection.path.as_deref() == Some(context.identity.path.as_str())
-            && self.bound.as_ref().is_some_and(|bound| {
+            && self.bound.get(&selection.host).is_some_and(|bound| {
                 bound.host == selection.host
                     && bound.generation == context.authority.generation
                     && bound.generation == context.identity.connection_generation
@@ -151,8 +182,8 @@ impl Owner {
         self.inner.lock().unwrap_or_else(|poison| {
             let mut inner = PoisonError::into_inner(poison);
             inner.exhausted = true;
-            inner.bound = None;
-            inner.retained = None;
+            inner.bound.clear();
+            inner.retained.clear();
             inner.trip();
             inner
         })
@@ -167,54 +198,68 @@ impl Owner {
         Ok((inner.credential, inner.trust))
     }
 
-    /// Called after every trust attempt, success or failure: a failed write
-    /// may still have changed the pins.
+    /// Called before and after every change of the pins, success or failure:
+    /// a failed write may still have changed them.
     pub(crate) fn bump_trust(&self) {
+        #[cfg(test)]
+        TRUST_BUMPS.with(|bumps| bumps.set(bumps.get() + 1));
         let mut inner = self.lock();
         match inner.trust.checked_add(1) {
             Some(next) => inner.trust = next,
             None => inner.exhausted = true,
         }
-        inner.bound = None;
-        inner.retained = None;
+        inner.bound.clear();
+        inner.retained.clear();
         inner.trip();
     }
 
-    /// Called BEFORE a key replacement starts: an unknown outcome must still
-    /// retire the old key.
+    /// Called before a key replacement starts, since an unknown outcome must
+    /// still retire the old key, and again after it ends.
     pub(crate) fn bump_credential(&self) {
         let mut inner = self.lock();
         match inner.credential.checked_add(1) {
             Some(next) => inner.credential = next,
             None => inner.exhausted = true,
         }
-        inner.bound = None;
-        inner.retained = None;
+        inner.bound.clear();
+        inner.retained.clear();
         inner.trip();
     }
 
+    /// Keeps the copy of the dial running on this thread until its bind.
     pub(crate) fn retain(&self, retained: Retained) {
-        self.lock().retained = Some(retained);
+        self.lock()
+            .retained
+            .insert(thread::current().id(), retained);
     }
 
-    /// The dial that retained a copy now has its generation. A copy made under
-    /// older revisions or for another host is dropped, not bound.
+    /// The dial on this thread now has its generation. Only this thread's
+    /// copy is taken, so a dial never binds another's. A copy made under
+    /// older revisions or for another host is dropped, not bound, and so is
+    /// one older than `host`'s bound copy (a connection being replaced).
     pub(crate) fn bind(&self, host: &str, generation: u64) -> bool {
         let mut inner = self.lock();
-        let Some(retained) = inner.retained.take() else {
+        let Some(retained) = inner.retained.remove(&thread::current().id()) else {
             return false;
         };
-        // Any bound copy is replaced below, so its read is stale either way.
-        inner.trip();
         if inner.exhausted
             || retained.host != host
             || retained.credential_revision != inner.credential
             || retained.trust_revision != inner.trust
         {
-            inner.bound = None;
+            inner.drop_bound(host, generation);
             return false;
         }
-        inner.bound = Some(ReadAuthority {
+        if inner
+            .bound
+            .get(host)
+            .is_some_and(|bound| bound.generation > generation)
+        {
+            return false;
+        }
+        // The copy is replaced below, so a read that used it is stale.
+        inner.trip_for(host);
+        let bound = ReadAuthority {
             host: retained.host,
             target: retained.target,
             key: retained.key,
@@ -222,20 +267,24 @@ impl Owner {
             generation,
             credential_revision: retained.credential_revision,
             trust_revision: retained.trust_revision,
-        });
+        };
+        inner.bound.insert(host.to_owned(), bound);
         true
     }
 
-    /// The connection of `generation` ended; its key copy goes with it.
-    pub(crate) fn retire(&self, generation: u64) {
+    /// `host`'s connection of `generation` ended on this thread: its key
+    /// copy goes with it, and so does a copy this thread retained but never
+    /// bound (a dial that failed after `retain`).
+    pub(crate) fn retire(&self, host: &str, generation: u64) {
         let mut inner = self.lock();
+        inner.retained.remove(&thread::current().id());
         if inner
             .bound
-            .as_ref()
+            .get(host)
             .is_some_and(|bound| bound.generation == generation)
         {
-            inner.bound = None;
-            inner.trip();
+            inner.bound.remove(host);
+            inner.trip_for(host);
         }
     }
 
@@ -277,15 +326,19 @@ impl Owner {
         if inner.exhausted {
             return None;
         }
-        let bound_generation = inner.bound.as_ref().and_then(|bound| {
-            (bound.credential_revision == inner.credential
-                && bound.trust_revision == inner.trust
-                && inner
-                    .selection
-                    .as_ref()
-                    .is_some_and(|selection| selection.host == bound.host))
-            .then_some(bound.generation)
-        });
+        let bound_generation = inner
+            .selection
+            .as_ref()
+            .and_then(|selection| inner.bound.get(&selection.host))
+            .and_then(|bound| {
+                (bound.credential_revision == inner.credential
+                    && bound.trust_revision == inner.trust
+                    && inner
+                        .selection
+                        .as_ref()
+                        .is_some_and(|selection| selection.host == bound.host))
+                .then_some(bound.generation)
+            });
         Some(ViewStamp {
             selection: inner.selection.clone(),
             view_epoch: inner.view_epoch,
@@ -298,7 +351,7 @@ impl Owner {
     pub(crate) fn can_preview_read(&self, host: &str, generation: u64) -> bool {
         let inner = self.lock();
         !inner.exhausted
-            && inner.bound.as_ref().is_some_and(|bound| {
+            && inner.bound.get(host).is_some_and(|bound| {
                 bound.host == host
                     && bound.generation == generation
                     && bound.credential_revision == inner.credential
@@ -323,7 +376,7 @@ impl Owner {
         // for every Herdr 1 bridge, mock and replaced-key connection.
         let authority = inner
             .bound
-            .as_ref()
+            .get(&selection.host)
             .filter(|bound| bound.host == selection.host && bound.generation == live_generation)
             .filter(|bound| {
                 bound.credential_revision == inner.credential && bound.trust_revision == inner.trust
@@ -377,6 +430,49 @@ impl Owner {
 #[cfg(test)]
 #[path = "authority_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "authority_hosts_tests.rs"]
+mod hosts_tests;
+
+#[cfg(test)]
+thread_local! {
+    static TRUST_BUMPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many trust bumps this thread made, on any owner.
+#[cfg(test)]
+pub(crate) fn trust_bumps_on_this_thread() -> u64 {
+    TRUST_BUMPS.with(std::cell::Cell::get)
+}
+
+/// Retires a connection's key copy when dropped, by a worker that returns
+/// or panics alike.
+pub(crate) struct RetireOnDrop {
+    owner: &'static Owner,
+    host: String,
+    generation: u64,
+}
+
+impl RetireOnDrop {
+    pub(crate) fn new(host: String, generation: u64) -> Self {
+        Self::with_owner(owner(), host, generation)
+    }
+
+    pub(crate) fn with_owner(owner: &'static Owner, host: String, generation: u64) -> Self {
+        Self {
+            owner,
+            host,
+            generation,
+        }
+    }
+}
+
+impl Drop for RetireOnDrop {
+    fn drop(&mut self) {
+        self.owner.retire(&self.host, self.generation);
+    }
+}
 
 /// The process-wide owner.
 pub(crate) fn owner() -> &'static Owner {

@@ -527,9 +527,13 @@ impl Session {
         let stopped = stop.clone();
         let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
+        let retire_host = host.clone();
         std::thread::Builder::new()
             .name("yebisu-core".into())
             .spawn(move || {
+                // Retires the key copy this thread's dial bound, on a panic too.
+                let authority =
+                    crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);
                 let mut dialed = false;
                 let result = (|| {
                     crate::diagnostics::record("herdr2_connecting");
@@ -624,8 +628,7 @@ impl Session {
                     )
                 })();
                 stopped.store(true, Ordering::Release);
-                #[cfg(any(target_os = "ios", test))]
-                crate::host_settings::authority::owner().retire(generation);
+                drop(authority);
                 if let Err(error) = &result {
                     let code = ended_code(dialed, error);
                     crate::diagnostics::record(code);
@@ -669,9 +672,7 @@ impl Session {
     /// Why the worker ended, once it has: the `ended_code` of its failure,
     /// or `None` while it runs or when it stopped without a failure.
     pub(crate) fn ended(&self) -> Option<&'static str> {
-        self.finished()
-            .then(|| self.ended.get().copied())
-            .flatten()
+        self.finished().then(|| self.ended.get().copied()).flatten()
     }
     // Cancels queued consumer commands. Already-published SDK transport writes
     // require an SDK writer fence and are not claimed cancelled by this epoch.

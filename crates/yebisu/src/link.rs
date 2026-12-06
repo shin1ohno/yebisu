@@ -7,6 +7,16 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
+/// The next connection generation. One counter for every view of every
+/// host, so no two connections of the process share a generation: a key
+/// copy, a navigation or a callback of one never matches another's
+/// (host_settings/authority.rs binds and retires by host and generation).
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct Link {
     pub notification_active: Arc<AtomicBool>,
     pub generation: u64,
@@ -68,7 +78,7 @@ impl Link {
         if let Some(reader) = self.reader.take() {
             self.retired_readers.push(reader);
         } // Never join on the UI thread.
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = next_generation();
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();

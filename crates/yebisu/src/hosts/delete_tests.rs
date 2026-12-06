@@ -139,6 +139,27 @@ fn delete_forgets_every_record_of_the_host_and_only_that_host() -> Result<()> {
 }
 
 #[test]
+fn forgetting_a_pin_retires_p15_copies_before_and_after() -> Result<()> {
+    use crate::host_settings::authority::trust_bumps_on_this_thread as bumps;
+    let f = Fixture::new()?;
+    f.save(&[A, B, MINI])?;
+    // A pin another target still uses is not forgotten: no bump.
+    let before = bumps();
+    f.store().delete(A, Some(&f.layouts()))?;
+    assert_eq!(bumps(), before);
+    // The last target of a pin: once before the forget and once after it.
+    f.store().delete(B, Some(&f.layouts()))?;
+    assert_eq!(bumps(), before + 2);
+    // A forget that fails still bumps after it.
+    let parked = f.0.join("ssh/known_hosts.parked");
+    fs::rename(f.0.join("ssh/known_hosts"), &parked)?;
+    replace_with_dir(&f.0.join("ssh/known_hosts"))?;
+    assert!(f.store().delete(MINI, Some(&f.layouts())).is_err());
+    assert_eq!(bumps(), before + 4);
+    Ok(())
+}
+
+#[test]
 fn a_pin_another_saved_target_uses_is_kept_until_the_last_one_goes() -> Result<()> {
     let f = Fixture::new()?;
     f.save(&[A, B, PORT])?;

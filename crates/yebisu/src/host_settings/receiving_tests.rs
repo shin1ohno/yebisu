@@ -520,7 +520,7 @@ fn two_peers_a_switch_mid_read_and_a_missing_or_unauthorized_key() -> Result<(),
     );
     // The key copy of the connection is gone: nothing is sent.
     let seen = b.peer.count("exec");
-    owner.retire(7);
+    owner.retire(&b.peer.host, 7);
     service.begin(7, Instant::now());
     assert_eq!(
         service.status(Instant::now()).unavailable,

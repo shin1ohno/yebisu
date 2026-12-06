@@ -247,6 +247,11 @@ impl Smoke {
                     core.invalidate_input();
                 }
             }
+            // The left host's key copy stays bound, so its settings read
+            // stops here rather than at the next draw.
+            if self.host_entry_field.is_some() {
+                self.invalidate_host_entry();
+            }
         } else if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }

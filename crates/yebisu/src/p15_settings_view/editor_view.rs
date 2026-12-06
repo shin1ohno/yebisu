@@ -123,7 +123,7 @@ impl Smoke {
         }
     }
 
-    fn invalidate_host_entry(&mut self) {
+    pub(crate) fn invalidate_host_entry(&mut self) {
         self.host_entry_fence = None;
         self.host_entry_diagnostic = None;
         owner().deselect();

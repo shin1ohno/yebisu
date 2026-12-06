@@ -462,12 +462,14 @@ impl Host {
                         }
                         _ => json!({}),
                     };
-                    let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
-                    server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                    // Record the attach before the reply: the client may read
+                    // the record as soon as its call returns.
                     let paint = channel.and_then(|channel| {
                         let terminal = channels.get(&channel)?;
                         Some((channel, history.attach(terminal, &request["params"])?))
                     });
+                    let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                    server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
                     if let Some((channel, pieces)) = paint {
                         for piece in pieces {
                             server.write_all(&encode(channel, Kind::Data, &piece)?)?;

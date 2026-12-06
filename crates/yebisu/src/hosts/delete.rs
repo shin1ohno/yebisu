@@ -44,12 +44,14 @@ impl Store {
             parse(other).is_ok_and(|other| other.known_hosts_name().eq_ignore_ascii_case(&name))
         });
         if !shared {
-            // The pins change below, so no P15 read may keep the old ones.
+            // The pins change below, so no P15 read may keep the old ones,
+            // nor a dial that read them while they changed.
             #[cfg(any(target_os = "ios", test))]
             crate::host_settings::authority::owner().bump_trust();
-            KnownHosts::new(self.root.join("ssh/known_hosts"))
-                .forget(&parsed)
-                .map_err(|error| Error::Ssh(error.to_string()))?;
+            let forgotten = KnownHosts::new(self.root.join("ssh/known_hosts")).forget(&parsed);
+            #[cfg(any(target_os = "ios", test))]
+            crate::host_settings::authority::owner().bump_trust();
+            forgotten.map_err(|error| Error::Ssh(error.to_string()))?;
         }
         crate::core::forget_host_layouts(layouts, target)?;
         self.write(&hosts)?;

@@ -144,12 +144,14 @@ impl Smoke {
             State::Other => false,
         };
         for (host, name) in hidden {
-            self.observation.record(serde_json::json!({"kind":"redial","host":host,"selected":false}));
+            self.observation
+                .record(serde_json::json!({"kind":"redial","host":host,"selected":false}));
             self.resume_hidden_core(host, name, cx);
         }
         if selected {
             let host = self.terminal.reconnect.target.clone();
-            self.observation.record(serde_json::json!({"kind":"redial","host":host,"selected":true}));
+            self.observation
+                .record(serde_json::json!({"kind":"redial","host":host,"selected":true}));
             // The same dial as Reconnect for the shown Herdr 2 view.
             self.connect_core(cx);
         }

@@ -542,19 +542,22 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
             inputs(&first).last().map(Vec::as_slice) == Some(b"sentinel".as_slice())
         });
         let got = inputs(&first);
-        let old = [b"old-one".to_vec(), b"old-two".to_vec(), b"old-three".to_vec()];
+        let old = [
+            b"old-one".to_vec(),
+            b"old-two".to_vec(),
+            b"old-three".to_vec(),
+        ];
         let earlier = &got[..got.len() - 1];
         assert!(
             earlier.len() <= old.len() && earlier == &old[..earlier.len()],
             "first received {got:?}"
         );
         assert_eq!(inputs(&second), [b"fresh".to_vec()]);
-        assert!(
-            view.update(cx, |this, _| this
-                .terminal
+        assert!(view.update(cx, |this, _| {
+            this.terminal
                 .core
                 .as_ref()
-                .is_some_and(|core| Arc::ptr_eq(&core.finished, &finished)))
-        );
+                .is_some_and(|core| Arc::ptr_eq(&core.finished, &finished))
+        }));
     }
 }
