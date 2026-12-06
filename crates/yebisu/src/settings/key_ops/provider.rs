@@ -55,9 +55,13 @@ impl Provider for Platform {
         #[cfg(all(target_os = "ios", not(test)))]
         {
             // Before the replacement starts: an unknown outcome must still
-            // retire every key copy a P15 read could use.
-            crate::host_settings::authority::owner().bump_credential();
-            sheprd_client::ssh::replace_authorized_key().map_err(classify)
+            // retire every key copy a P15 read could use. Again after it: a
+            // dial that read the revision in between may hold the old key.
+            let owner = crate::host_settings::authority::owner();
+            owner.bump_credential();
+            let replaced = sheprd_client::ssh::replace_authorized_key();
+            owner.bump_credential();
+            replaced.map_err(classify)
         }
         #[cfg(any(not(target_os = "ios"), test))]
         {

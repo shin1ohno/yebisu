@@ -91,8 +91,7 @@ impl LaunchRestore {
 
 /// A Simulator QA launch drives its own fixture; a record left by an earlier
 /// QA run in the same container must not reopen anything under it.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-fn qa_launch() -> bool {
+pub(crate) fn qa_launch() -> bool {
     cfg!(all(target_os = "ios", target_abi = "sim"))
         && qa_environment(std::env::vars_os().map(|(key, _)| key))
 }

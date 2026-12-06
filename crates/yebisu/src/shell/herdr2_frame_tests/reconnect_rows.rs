@@ -194,10 +194,10 @@ fn reconnect_after_a_lost_link_lists_the_hosts_herdr2_spaces(cx: &mut TestAppCon
     );
 }
 
-/// A Herdr 2 view stopped on purpose is not dialed by Reconnect: leaving its
-/// host stops its worker and tunnel (`board.rs`), and that stays so.
+/// Leaving a host keeps its Herdr 2 view connected (owner, 2026-12-06), so
+/// its rows stay live and Reconnect has nothing to dial for it.
 #[gpui::test]
-fn reconnect_leaves_a_herdr2_view_stopped_by_leaving_its_host(cx: &mut TestAppContext) {
+fn leaving_a_host_keeps_its_herdr2_view_connected(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     connect_default(&view, cx);
     view.update(cx, |this, cx| {
@@ -207,14 +207,50 @@ fn reconnect_leaves_a_herdr2_view_stopped_by_leaving_its_host(cx: &mut TestAppCo
             .hidden_core
             .get_mut(HOST)
             .unwrap_or_else(|| panic!("the Herdr 2 view is not hidden"));
-        assert!(hidden.core.is_none(), "leaving the host stops its session");
+        assert!(
+            hidden.core.is_some(),
+            "leaving the host stopped its session"
+        );
+        hidden.core_test_backend = Some(backend());
+        let (client, _) =
+            crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("herdr1 peer: {e}"));
+        this.terminal.test_client = Some(client);
+        this.reconnect_from_chrome(cx);
+        assert!(
+            this.board.hidden_core[HOST].core_test_backend.is_some(),
+            "Reconnect dialed a connected view"
+        );
+    });
+    wait(
+        &view,
+        cx,
+        "the left host still lists default",
+        connected_rows,
+    );
+}
+
+/// A Herdr 2 view stopped on purpose is not dialed by Reconnect: Detach ends
+/// its worker and tunnel, and that stays so after its host is left.
+#[gpui::test]
+fn reconnect_leaves_a_detached_herdr2_view(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    connect_default(&view, cx);
+    view.update(cx, |this, cx| {
+        this.detach_core();
+        this.select_host_kind("other-host", HerdrKind::Herdr1);
+        let hidden = this
+            .board
+            .hidden_core
+            .get_mut(HOST)
+            .unwrap_or_else(|| panic!("the Herdr 2 view is not hidden"));
+        assert!(hidden.core.is_none(), "Detach left the session running");
         hidden.core_test_backend = Some(backend());
         let (client, _) =
             crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("herdr1 peer: {e}"));
         this.terminal.test_client = Some(client);
         this.reconnect_from_chrome(cx);
         let hidden = &this.board.hidden_core[HOST];
-        assert!(hidden.core.is_none(), "Reconnect dialed the stopped view");
+        assert!(hidden.core.is_none(), "Reconnect dialed the detached view");
         assert!(
             hidden.core_test_backend.is_some(),
             "a dial took the backend"

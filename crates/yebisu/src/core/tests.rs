@@ -435,4 +435,11 @@ fn an_ended_herdr2_link_is_named_by_its_reason() {
     assert_eq!(ended_code(false, &other), "herdr2_dial_failed");
     assert_eq!(ended_code(true, &lost), "herdr2_ended_lost");
     assert_eq!(ended_code(true, &other), "herdr2_ended_error");
+    // An incompatible server is named as such whether or not the dial
+    // finished: the redial never retries it (`core_redial.rs`).
+    let incompatible = crate::Error::Core(sheprd_core_client::Error::Compat(
+        sheprd_core_client::hello::Mismatch::Newer(u32::MAX),
+    ));
+    assert_eq!(ended_code(false, &incompatible), "herdr2_incompatible");
+    assert_eq!(ended_code(true, &incompatible), "herdr2_incompatible");
 }

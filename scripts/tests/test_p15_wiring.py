@@ -18,28 +18,38 @@ def text(relative):
 
 
 class WiringTests(unittest.TestCase):
-    def test_trust_revision_moves_after_every_trust_attempt_before_its_error_returns(self):
+    def test_trust_revision_moves_before_and_after_every_trust_attempt_before_its_error_returns(self):
         source = text("setup.rs")
         trust = source.index("Job::Trust(target, key, name) =>")
         end = source.index("Job::Authenticate", trust)
         block = source[trust:end]
+        self.assertIn("let owner = crate::host_settings::authority::owner();", block)
         attempt = block.index("let trusted = ssh::trust_host_key(&key);")
-        bump = block.index("owner().bump_trust();")
+        before = block.index("owner.bump_trust();")
+        after = block.index("owner.bump_trust();", attempt)
         propagate = block.index("trusted.map_err(map)?;")
-        self.assertLess(attempt, bump)
-        self.assertLess(bump, propagate)
+        self.assertLess(before, attempt)
+        self.assertLess(attempt, after)
+        self.assertLess(after, propagate)
 
-    def test_credential_revision_moves_before_the_key_is_replaced(self):
+    def test_credential_revision_moves_before_and_after_the_key_is_replaced(self):
         source = text("settings/key_ops/provider.rs")
-        bump = source.index("owner().bump_credential();")
+        self.assertIn("let owner = crate::host_settings::authority::owner();", source)
         replace = source.index("sheprd_client::ssh::replace_authorized_key()")
-        self.assertLess(bump, replace)
+        before = source.index("owner.bump_credential();")
+        after = source.index("owner.bump_credential();", replace)
+        propagate = source.index("replaced.map_err(classify)")
+        self.assertLess(before, replace)
+        self.assertLess(after, propagate)
 
-    def test_deleting_a_host_moves_the_trust_revision_before_the_pins_go(self):
+    def test_deleting_a_host_moves_the_trust_revision_before_and_after_the_pins_go(self):
         source = text("hosts/delete.rs")
-        bump = source.index("owner().bump_trust();")
         forget = source.index(".forget(&parsed)")
-        self.assertLess(bump, forget)
+        before = source.index("owner().bump_trust();")
+        after = source.index("owner().bump_trust();", forget)
+        propagate = source.index("forgotten.map_err(")
+        self.assertLess(before, forget)
+        self.assertLess(after, propagate)
 
     def test_the_dial_snapshots_revisions_before_it_reads_pins_and_the_key(self):
         source = text("core/dial.rs")
@@ -60,12 +70,21 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("warn!", signer)
         self.assertNotRegex(signer, r"\|\s*error\s*\|")
 
-    def test_a_connection_binds_its_generation_and_is_retired_when_its_worker_stops(self):
+    def test_a_connection_binds_its_generation_and_its_worker_retires_it_however_it_ends(self):
         self.assertIn("owner().bind(&host, generation);", text("core_view.rs"))
         core = text("core.rs")
-        stopped = core.index("stopped.store(true, Ordering::Release);")
-        retire = core.index("owner().retire(generation);")
+        guard = core.index("RetireOnDrop::new(retire_host, generation)")
+        dial = core.index("let mut dialed = false;", guard)
+        stopped = core.index("stopped.store(true, Ordering::Release);", dial)
+        retire = core.index("drop(authority);", stopped)
+        self.assertLess(guard, dial)
         self.assertLess(stopped, retire)
+        authority = text("host_settings/authority.rs")
+        self.assertRegex(
+            authority,
+            r"impl Drop for RetireOnDrop \{\s*fn drop\(&mut self\) \{\s*"
+            r"self\.owner\.retire\(&self\.host, self\.generation\);",
+        )
 
     def test_the_tunnel_of_a_core_link_ends_with_a_receipt_not_a_bare_drop(self):
         core = text("core.rs")

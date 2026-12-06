@@ -27,9 +27,13 @@ fn check_stale_paint(cx: &mut TestAppContext, switch: bool) {
         if switch {
             this.select_host("B");
         }
-        let b = this.terminal.link.reset();
+        let mut b = this.terminal.link.reset();
         if switch {
-            assert_eq!(b, this.board.hidden["A"].link.generation);
+            // Generations are unique in the process; force the collision so
+            // the old host's callback is refused by more than its generation.
+            assert_ne!(b, this.board.hidden["A"].link.generation);
+            b = this.board.hidden["A"].link.generation;
+            this.terminal.link.generation = b;
         }
         this.terminal.link.install(b, Ok(client));
         this.terminal.size = None;

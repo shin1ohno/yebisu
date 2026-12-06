@@ -425,16 +425,42 @@ fn two_hosts_and_detach_do_not_deliver_old_paths(cx: &mut TestAppContext) {
         assert!(inputs(&first).is_empty());
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| this.select_host("first"));
-        wait(&view, cx, |_| first.closed.load(Ordering::Acquire));
-        let fresh = Probe::default();
-        connect(&view, cx, fresh.clone(), Control::default(), "first");
-        assert!(inputs(&fresh).is_empty());
-        assert!(inputs(&first).is_empty());
+        if detach {
+            wait(&view, cx, |_| first.closed.load(Ordering::Acquire));
+            let fresh = Probe::default();
+            connect(&view, cx, fresh.clone(), Control::default(), "first");
+            assert!(inputs(&fresh).is_empty());
+            assert!(inputs(&first).is_empty());
+        } else {
+            // The left host stayed connected (owner, 2026-12-06): the next
+            // key is the first thing it receives, so the cancelled paste's
+            // path never reached it.
+            assert!(!first.closed.load(Ordering::Acquire));
+            type_when_ready(&view, cx, "fresh");
+            wait(&view, cx, |_| !first.lock().inputs.is_empty());
+            assert_eq!(inputs(&first), [b"fresh".to_vec()]);
+            assert!(inputs(&second).is_empty());
+        }
     }
 }
 
+/// Types `text` once the shown terminal is connected and its input stamp
+/// belongs to the current selection.
+fn type_when_ready(view: &Entity<Smoke>, cx: &mut TestAppContext, text: &str) {
+    wait_for(view, cx, |this, _| {
+        this.terminal.live.connected
+            && input_frame_ready(this)
+            && this
+                .handoff
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| stamp.selection == this.board.selection)
+    });
+    key(view, cx, text);
+}
+
 #[gpui::test]
-fn queued_host_switch_closes_old_connection_without_stale_input_or_completion(
+fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completion(
     cx: &mut TestAppContext,
 ) {
     for delayed_completion in [false, true] {
@@ -488,16 +514,14 @@ fn queued_host_switch_closes_old_connection_without_stale_input_or_completion(
         let (serial, generation) = view.update(cx, |this, _| {
             (this.handoff.serial, this.terminal.link.generation)
         });
-        // Observe the old Session worker's exit, so disconnect must precede
-        // the transport's resume instead of racing SDK queue drainage.
-        wait(&view, cx, |_| finished.load(Ordering::Acquire));
+        // The left host stays connected (owner, 2026-12-06).
         control.read.resume();
         if delayed_completion {
             hooks.notification.resume();
         }
-        wait(&view, cx, |this| {
-            first.eof.load(Ordering::Acquire) && this.handoff.workers == 0
-        });
+        wait(&view, cx, |this| this.handoff.workers == 0);
+        assert!(!finished.load(Ordering::Acquire));
+        assert!(!first.eof.load(Ordering::Acquire));
         assert!(inputs(&first).is_empty());
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| {
@@ -510,5 +534,30 @@ fn queued_host_switch_closes_old_connection_without_stale_input_or_completion(
         key(&view, cx, "fresh");
         wait(&view, cx, |_| second.lock().inputs.len() == 1);
         assert_eq!(inputs(&second), [b"fresh".to_vec()]);
+        // Back on the first host: keys its worker had already handed to the
+        // SDK may arrive there, in order; the cancelled paste's path never.
+        view.update(cx, |this, _| this.select_host("first-queued"));
+        type_when_ready(&view, cx, "sentinel");
+        wait(&view, cx, |_| {
+            inputs(&first).last().map(Vec::as_slice) == Some(b"sentinel".as_slice())
+        });
+        let got = inputs(&first);
+        let old = [
+            b"old-one".to_vec(),
+            b"old-two".to_vec(),
+            b"old-three".to_vec(),
+        ];
+        let earlier = &got[..got.len() - 1];
+        assert!(
+            earlier.len() <= old.len() && earlier == &old[..earlier.len()],
+            "first received {got:?}"
+        );
+        assert_eq!(inputs(&second), [b"fresh".to_vec()]);
+        assert!(view.update(cx, |this, _| {
+            this.terminal
+                .core
+                .as_ref()
+                .is_some_and(|core| Arc::ptr_eq(&core.finished, &finished))
+        }));
     }
 }

@@ -82,7 +82,7 @@ fn a_changed_generation_credential_trust_host_path_or_view_never_execs() {
     let changes: [(&str, Change); 6] = [
         ("credential", |owner| owner.bump_credential()),
         ("trust", |owner| owner.bump_trust()),
-        ("retire", |owner| owner.retire(5)),
+        ("retire", |owner| owner.retire(HOST, 5)),
         ("host", |owner| {
             let _ = owner.select(selection("other@127.0.0.1:2222", Some(PATH), true));
         }),
@@ -276,7 +276,7 @@ fn a_trust_or_key_revocation_stops_the_read_in_flight() {
     let changes: [(&str, Change); 4] = [
         ("trust", |owner| owner.bump_trust()),
         ("credential", |owner| owner.bump_credential()),
-        ("retire", |owner| owner.retire(5)),
+        ("retire", |owner| owner.retire(HOST, 5)),
         ("view", |owner| owner.deselect()),
     ];
     for (name, change) in changes {

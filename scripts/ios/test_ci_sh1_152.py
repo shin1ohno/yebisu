@@ -230,6 +230,8 @@ def menu_names_and_dirs():
 UNRELATED = {
     "action_view": "unreferenced",
     "app_setup": "unreferenced",
+    "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
+                   "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
     "error": "crate error type; a break here fails the compile in the check job",
     "find": "P13 search; test_find_search_change_skips_it keeps search changes off edit-menu pull requests. Its closing-press "
             "check runs on every terminal KeyDown (terminal_controls.rs) but owns no key unless search was open; push to main runs edit-menu",

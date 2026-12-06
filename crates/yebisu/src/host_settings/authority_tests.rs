@@ -36,7 +36,7 @@ fn accept_requires_this_connection_the_path_and_the_approval() {
     let owner = ready_owner();
     assert!(accept(owner, 5).is_ok());
     assert_eq!(accept(owner, 6).err(), Some(Error::CredentialUnavailable));
-    owner.retire(5);
+    owner.retire(HOST, 5);
     assert_eq!(accept(owner, 5).err(), Some(Error::CredentialUnavailable));
     let owner = ready_owner();
     owner
@@ -129,7 +129,7 @@ fn view_stamp_changes_on_each_authority_and_view_invalidation() {
     let before = owner.view_stamp();
     assert!(owner.select(selection(HOST, Some(PATH), true)).is_ok());
     assert_ne!(owner.view_stamp(), before);
-    owner.retire(5);
+    owner.retire(HOST, 5);
     assert_eq!(
         owner.view_stamp().and_then(|stamp| stamp.bound_generation),
         None

@@ -37,15 +37,21 @@ pub(crate) fn software_key(seed: u8) -> ClientKey {
     .unwrap_or_else(|e| panic!("{e}"))
 }
 
-pub(crate) fn target() -> Target {
-    Target::parse(HOST).unwrap_or_else(|e| panic!("{e}"))
+/// The key seed of `host`'s copy: `HOST` keeps 7, every other host its own,
+/// so a copy read under the wrong host shows in its key and target.
+pub(crate) fn key_seed(host: &str) -> u8 {
+    if host == HOST {
+        return 7;
+    }
+    let sum = host.bytes().fold(0u32, |sum, byte| sum + u32::from(byte));
+    u8::try_from(sum % 200).map_or(8, |seed| seed + 8)
 }
 
 pub(crate) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
     Retained {
         host: host.to_owned(),
-        target: target(),
-        key: software_key(7),
+        target: Target::parse(host).unwrap_or_else(|e| panic!("{e}")),
+        key: software_key(key_seed(host)),
         pins: Pins::None,
         credential_revision: credential,
         trust_revision: trust,

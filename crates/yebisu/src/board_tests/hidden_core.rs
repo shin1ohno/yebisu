@@ -171,44 +171,69 @@ fn poll_hidden_updates_a_kept_core_after_return(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn leaving_destination_retires_resumed_core_and_link(cx: &mut TestAppContext) {
+fn leaving_destination_keeps_resumed_core_and_link(cx: &mut TestAppContext) {
     let peer = crate::core_mock::Host::default();
     let view = keep_core(cx, &peer);
     background_and_resume(&view, cx, &peer, false);
-    let finished = view.update(cx, |app, _| {
+    wait_for(cx, "resumed core never connected", |cx| {
+        view.update(cx, |app, cx| {
+            app.poll_hidden(cx);
+            app.board.hidden_core[HOST].live.connected
+        })
+    });
+    let (finished, generation) = view.update(cx, |app, _| {
         let kept = &app.board.hidden_core[HOST];
         let worker = kept
             .core
             .as_ref()
-            .unwrap_or_else(|| panic!("no resumed worker to retire"));
+            .unwrap_or_else(|| panic!("no resumed worker"));
         let finished = worker.finished.clone();
+        let epoch = worker.probe_input_epoch();
         let inbox = kept.link.inbox.clone();
         let active = kept.link.notification_active.clone();
         let generation = kept.link.generation;
         app.select_host_kind("elsewhere", HerdrKind::Herdr1);
-        app.terminal.reconnect.automatic = false;
-        let retired = &app.board.hidden_core[HOST];
-        assert!(retired.core.is_none());
-        assert!(!retired.live.connected);
-        assert!(!Arc::ptr_eq(&inbox, &retired.link.inbox));
-        assert!(!active.load(Ordering::Acquire));
-        assert_ne!(retired.link.generation, generation);
-        finished
-    });
-    wait_for(cx, "retired core worker is still running", |_| {
-        finished.load(Ordering::Acquire)
-    });
-    view.update(cx, |app, cx| {
-        app.select_host_kind(HOST, HerdrKind::Herdr1);
-        app.lifecycle(AppLifecyclePhase::Background, cx);
-        let retired_generation = app.board.hidden_core[HOST].link.generation;
-        app.lifecycle(AppLifecyclePhase::Active, cx);
-        app.poll_hidden(cx);
-        assert_eq!(
-            app.board.hidden_core[HOST].link.generation,
-            retired_generation
+        let kept = &app.board.hidden_core[HOST];
+        let worker = kept
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("leaving the destination retired its worker"));
+        assert!(Arc::ptr_eq(&finished, &worker.finished));
+        assert!(
+            worker.probe_input_epoch() > epoch,
+            "leaving did not cancel the queued input"
         );
-        assert!(app.board.hidden_core[HOST].core.is_none());
+        assert!(kept.live.connected);
+        assert!(Arc::ptr_eq(&inbox, &kept.link.inbox));
+        assert!(active.load(Ordering::Acquire));
+        assert_eq!(kept.link.generation, generation);
+        (finished, generation)
+    });
+    // The worker keeps running while another host is shown.
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!finished.load(Ordering::Acquire));
+    view.update(cx, |app, cx| {
+        app.poll_hidden(cx);
+        let hosts = herdr2_hosts(&app.shell.sidebar, &app.terminal, &app.board.hidden_core);
+        assert!(hosts.iter().any(|host| {
+            host.host == HOST
+                && host.link == HostLink::Connected
+                && host.spaces.iter().any(|space| space.id == SESSION)
+        }));
+        // Coming back takes the kept connection, with no dial.
+        app.select_host_kind(HOST, HerdrKind::Herdr2);
+        assert_eq!(app.terminal.herdr_kind(), HerdrKind::Herdr2);
+        assert_eq!(app.terminal.link.generation, generation);
+        assert!(app.terminal.live.connected);
+        assert!(
+            app.terminal
+                .core
+                .as_ref()
+                .is_some_and(|core| Arc::ptr_eq(&core.finished, &finished))
+        );
     });
 }
 

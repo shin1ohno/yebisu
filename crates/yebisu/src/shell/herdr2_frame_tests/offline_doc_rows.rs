@@ -130,6 +130,8 @@ fn switch_with_drawable_catalog(
             assert!(!this.terminal.listed.rows.iter().any(|row| matches!(row.doc.as_ref().map(|doc| &doc.state), Some(DocRows::Readable(spaces)) if spaces.first().is_some_and(|space| space.name == "Renamed before departure"))));
         }
         let prior_generation = this.terminal.link.generation;
+        // Leaving a host keeps it connected: Detach is what ends it here.
+        this.detach_core();
         if via_same_host {
             this.select_host_kind("qa-alpha", HerdrKind::Herdr1);
         }
@@ -319,6 +321,8 @@ fn reopen_second_space(cx: &mut TestAppContext, beta_core: bool) {
         assert!(Instant::now() < deadline, "document catalog");
         std::thread::sleep(Duration::from_millis(5));
     };
+    // Leaving a host keeps it connected: Detach is what ends it here.
+    view.update(cx, |this, _| this.detach_core());
     if beta_core {
         let beta = Host::default();
         beta.set_live(&["t1", "t2", "t30"]);

@@ -86,6 +86,8 @@ pub(crate) struct Smoke {
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+    /// Whether ended Herdr 2 links are dialed again on their own.
+    pub(crate) redial: crate::core_redial::Policy,
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -253,6 +255,7 @@ impl Smoke {
             #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
             history_qa: None,
             launch: Default::default(),
+            redial: Default::default(),
         }
     }
 }

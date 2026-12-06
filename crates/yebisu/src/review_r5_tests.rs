@@ -225,7 +225,9 @@ fn finished_compatible_reader_releases_dial_permission_without_waiting_on_ui() {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         if let Some(next) = link.prepare_connection() {
-            assert_eq!(next, generation + 1);
+            // One process-wide counter: other tests' connections take
+            // numbers in between, so only the order is fixed.
+            assert!(next > generation, "{next} after {generation}");
             break;
         }
         assert!(
