@@ -1,5 +1,5 @@
 use super::{catalog_context_available, core_action, local, rename};
-use crate::{board::snapshot, core::SessionInfo, terminal_view::TerminalView};
+use crate::{board::snapshot, core::SessionInfo, terminal_view::TerminalView, text_scale::Step};
 use sheprd_commands::Command;
 use std::fmt;
 
@@ -57,6 +57,10 @@ pub(super) fn evaluate(
     core: Option<&SessionInfo>,
 ) -> Result<(), UnavailableReason> {
     use UnavailableReason as R;
+    // The app zoom needs no terminal.
+    if Step::for_command(command).is_some() {
+        return Ok(());
+    }
     if !catalog_context_available(terminal) {
         return Err(R::Context);
     }

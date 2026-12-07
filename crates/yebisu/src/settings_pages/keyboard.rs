@@ -4,6 +4,7 @@ use crate::{
     actions::{self, Actions, HELP_SHORTCUT, SETTINGS_SHORTCUT},
     settings::Values,
     terminal_view::TerminalView,
+    text_scale::Step,
 };
 use sheprd_commands::Command;
 
@@ -39,7 +40,9 @@ pub(crate) fn shortcut_rows_in_context(
             let shortcut_eligible = keys
                 .iter()
                 .any(|key| key.info.command == action.info.command && key.available)
-                && (action.info.command != Command::Palette
+                // These keep their ⌘ keys in the prefix style.
+                && ((action.info.command != Command::Palette
+                    && Step::for_command(action.info.command).is_none())
                     || !actions::command_priority_masked(terminal, state));
             ShortcutRow {
                 command_id: Some(action.info.name),

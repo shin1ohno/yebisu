@@ -162,7 +162,9 @@ pub struct TopBand {
     pub status_icons: f32,
 }
 
-pub fn top_band(reported_top: f32, windowed: bool) -> TopBand {
+/// `scale` is the window's content scale (points per unit of `reported_top`):
+/// the status bar keeps its size on the screen at every app zoom.
+pub fn top_band(reported_top: f32, windowed: bool, scale: f32) -> TopBand {
     let reported_top = reported_top.max(0.0);
     if !windowed {
         return TopBand {
@@ -172,8 +174,8 @@ pub fn top_band(reported_top: f32, windowed: bool) -> TopBand {
     }
     TopBand {
         safe_top: 0.0,
-        status_icons: if reported_top >= STATUS_BAR_MIN_TOP {
-            STATUS_ICONS_REACH
+        status_icons: if reported_top * scale >= STATUS_BAR_MIN_TOP {
+            STATUS_ICONS_REACH / scale
         } else {
             0.0
         },

@@ -54,6 +54,9 @@ pub(crate) const PALETTE_ROW_WORKSPACE: &str = "qa.palette.row.workspace";
 pub(crate) const PALETTE_ROW_RENAME_WORKSPACE: &str = "qa.palette.row.rename-workspace";
 pub(crate) const PALETTE_ROW_FIND: &str = "qa.palette.row.find";
 pub(crate) const PALETTE_ROW_TOGGLE_SIDEBAR: &str = "qa.palette.row.toggle-sidebar";
+pub(crate) const PALETTE_ROW_ZOOM_IN: &str = "qa.palette.row.zoom-in";
+pub(crate) const PALETTE_ROW_ZOOM_OUT: &str = "qa.palette.row.zoom-out";
+pub(crate) const PALETTE_ROW_ZOOM_RESET: &str = "qa.palette.row.zoom-reset";
 
 /// The P0 smoke screen's "Tap / type" control (the S1 self-test presses it).
 pub(crate) const P0_TAP: &str = "qa.p0.tap";
@@ -184,6 +187,12 @@ pub(crate) const SETTINGS_PAGE_ABOUT: &str = "qa.settings.page.about";
 /// `settings_fonts`).
 pub(crate) const SETTINGS_DENSITY_REGULAR: &str = "qa.settings.density.regular";
 pub(crate) const SETTINGS_DENSITY_COMPACT: &str = "qa.settings.density.compact";
+/// The Display page's app zoom buttons (settings_sheet/view/zoom.rs).
+pub(crate) const SETTINGS_ZOOM_SMALLER: &str = "qa.settings.zoom.smaller";
+pub(crate) const SETTINGS_ZOOM_RESET: &str = "qa.settings.zoom.reset";
+pub(crate) const SETTINGS_ZOOM_LARGER: &str = "qa.settings.zoom.larger";
+/// The "Window too small" screen's zoom reset (shell/fit.rs).
+pub(crate) const TOO_SMALL_ZOOM_RESET: &str = "qa.too-small.zoom-reset";
 /// The terminal's input area (terminal_view.rs, `terminal-input`): a tap
 /// there gives the terminal the keyboard.
 pub(crate) const TERMINAL_INPUT: &str = "qa.terminal.input";

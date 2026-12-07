@@ -48,9 +48,6 @@ const MIN_LINE_WIDTH: f32 = 96.0;
 /// Width per character of a 13 pt chip label, and a chip's `px_2` padding.
 const CHIP_CHAR_WIDTH: f32 = 7.0;
 const CHIP_PADDING: f32 = metric::SIDE;
-/// A docked keyboard taller than this is the software keyboard; the bar a
-/// hardware keyboard leaves at the bottom edge is shorter [inference].
-const SOFTWARE_KEYBOARD_MIN_HEIGHT: f32 = 120.0;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatusBarModel {
@@ -186,13 +183,13 @@ impl Smoke {
         let viewport = window.viewport_size();
         let size = Size::new(f32::from(viewport.width), f32::from(viewport.height));
         let ime = self.platform_insets(window).ime;
-        let docked = fit::docked_keyboard_height(size, fit::ime_keyboard(size, &ime));
-        if docked > SOFTWARE_KEYBOARD_MIN_HEIGHT {
+        let docked = fit::software_keyboard_docked(size, &ime, self.text_scale.in_force);
+        if docked {
             self.shell.fit.hardware_keyboard = false;
         }
         // XCTest's text injection does not always report a printable hardware key.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
-        if docked <= SOFTWARE_KEYBOARD_MIN_HEIGHT
+        if !docked
             && std::env::var_os("YEBISU_HERDR_KEYS_QA").is_some()
             && std::env::var_os("YEBISU_HERDR_KEYS_QA_HARDWARE").is_some()
         {

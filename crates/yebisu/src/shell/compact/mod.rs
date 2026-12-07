@@ -52,6 +52,28 @@ struct Geometry {
 }
 
 impl Geometry {
+    /// `None` unless a window of `size` with these `insets` is compact.
+    fn new(size: Size, insets: &gpui::WindowInsets) -> Option<Self> {
+        let safe = insets.safe_area;
+        let width = layout::usable_width(size.width, safe.left.into(), safe.right.into());
+        if !layout::compact_window(width) {
+            return None;
+        }
+        let left = f32::from(safe.left).max(0.0);
+        let right = f32::from(safe.right).max(0.0);
+        let top = f32::from(safe.top).max(0.0);
+        let keyboard = docked_keyboard_height(size, ime_keyboard(size, &insets.ime));
+        let bottom = keyboard.max(safe.bottom.into());
+        Some(Geometry {
+            width,
+            height: (size.height - top - bottom).max(0.0),
+            left,
+            right,
+            top,
+            bottom,
+        })
+    }
+
     fn fit(self, shows_pager: bool, find: bool) -> TerminalFit {
         let y = self.top
             + TOP_BAR
@@ -106,25 +128,18 @@ impl Smoke {
     fn compact_geometry(&self, window: &Window) -> Option<Geometry> {
         let viewport = window.viewport_size();
         let size = Size::new(viewport.width.into(), viewport.height.into());
-        let insets = self.platform_insets(window);
-        let safe = insets.safe_area;
-        let width = layout::usable_width(size.width, safe.left.into(), safe.right.into());
-        if !layout::compact_window(width) {
-            return None;
-        }
-        let left = f32::from(safe.left).max(0.0);
-        let right = f32::from(safe.right).max(0.0);
-        let top = f32::from(safe.top).max(0.0);
-        let keyboard = docked_keyboard_height(size, ime_keyboard(size, &insets.ime));
-        let bottom = keyboard.max(safe.bottom.into());
-        Some(Geometry {
-            width,
-            height: (size.height - top - bottom).max(0.0),
-            left,
-            right,
-            top,
-            bottom,
-        })
+        Geometry::new(size, &self.platform_insets(window))
+    }
+
+    /// The terminal's fit in a compact window of `size`; `None` for a wider
+    /// one. Counts the pager's row whether or not it shows, so the app zoom
+    /// this decides does not change with the number of panes.
+    pub(crate) fn compact_fit_for(
+        &self,
+        size: Size,
+        insets: &gpui::WindowInsets,
+    ) -> Option<TerminalFit> {
+        Geometry::new(size, insets).map(|geometry| geometry.fit(true, self.find.is_some()))
     }
 
     pub(crate) fn compact_terminal_fit(&mut self, window: &Window) -> Option<TerminalFit> {

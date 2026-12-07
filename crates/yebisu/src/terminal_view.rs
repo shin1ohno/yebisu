@@ -343,7 +343,10 @@ impl Smoke {
                         && viewport.height >= gpui::px(line_height)
                     {
                         let resized = terminal.size != Some(options);
-                        terminal.resize_if_ready(options);
+                        // A step of the app zoom sends one size, once the last step settled.
+                        if terminal.size.is_none() || !this.text_scale.holds_resize() {
+                            terminal.resize_if_ready(options);
+                        }
                         if let Some((snapshot, surface)) = shown.as_ref()
                             && terminal.size == Some(options)
                         {

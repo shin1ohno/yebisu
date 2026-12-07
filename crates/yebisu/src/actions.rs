@@ -143,6 +143,10 @@ pub(crate) fn supported(command: Command) -> bool {
             | RenamePane
             | RenameTab
             | RenameWorkspace
+            // The app zoom (text_scale.rs).
+            | IncreaseFontSize
+            | DecreaseFontSize
+            | ResetFontSize
     )
 }
 fn rename(command: Command) -> bool {
@@ -557,6 +561,10 @@ impl Smoke {
                 return Err(crate::Error::PaletteUiContext);
             }
             command if rename(command) => return self.run_rename_command(command),
+            // `run_command` runs these.
+            Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
+                return Err(crate::Error::PaletteUiContext);
+            }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();
                 return Ok(());

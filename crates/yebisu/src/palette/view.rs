@@ -469,6 +469,9 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         Command::RenameWorkspace => qa_ax::mark(ids::PALETTE_ROW_RENAME_WORKSPACE, label),
         Command::Find => qa_ax::mark(ids::PALETTE_ROW_FIND, label),
         Command::ToggleSidebar => qa_ax::mark(ids::PALETTE_ROW_TOGGLE_SIDEBAR, label),
+        Command::IncreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_IN, label),
+        Command::DecreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_OUT, label),
+        Command::ResetFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_RESET, label),
         _ => None,
     }
 }

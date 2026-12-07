@@ -193,13 +193,15 @@ pub(crate) fn report(key: &'static str, value: Value) -> bool {
     })
 }
 
-fn frame(bounds: Bounds<Pixels>) -> [f32; 4] {
+/// `bounds` in UIKit points at the content scale `scale` (text_scale.rs).
+fn frame(bounds: Bounds<Pixels>, scale: f32) -> [f32; 4] {
     [
-        f32::from(bounds.origin.x),
-        f32::from(bounds.origin.y),
-        f32::from(bounds.size.width),
-        f32::from(bounds.size.height),
+        bounds.origin.x,
+        bounds.origin.y,
+        bounds.size.width,
+        bounds.size.height,
     ]
+    .map(|length| f32::from(length) * scale)
 }
 
 /// The mark element (see `qa_ax::mark`). Its hitbox never blocks the
@@ -209,11 +211,12 @@ pub(crate) fn marker(id: &'static str, label: impl Into<SharedString>) -> AnyEle
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
+            let scale = crate::text_scale::content_scale(window);
             REGISTRY.with(|registry| {
                 registry.borrow_mut().painted.push(Control {
                     id,
                     label: label.clone(),
-                    frame: frame(bounds),
+                    frame: frame(bounds, scale),
                 });
             });
             let down = hitbox.clone();

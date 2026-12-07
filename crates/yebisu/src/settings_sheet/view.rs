@@ -15,6 +15,7 @@ use crate::{
 use gpui::{prelude::*, *};
 
 mod shortcut_style;
+mod zoom;
 
 /// Hidden by design until a supported installed-font picker is proven.
 const FAMILY_PICKER: bool = false;
@@ -423,6 +424,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
+            .child(self.settings_zoom(cx))
             .child(choice_row("Terminal font", None, options))
             .child(format!(
                 "Current: {size} px / {height} line · {:?}",
@@ -718,7 +720,11 @@ fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> St
         .child(label)
 }
 
-fn choice_row(title: &'static str, detail: Option<&'static str>, options: Stateful<Div>) -> Div {
+fn choice_row(
+    title: impl IntoElement,
+    detail: Option<&'static str>,
+    options: Stateful<Div>,
+) -> Div {
     div()
         .min_h(px(metric::SETTINGS_ROW))
         .flex()

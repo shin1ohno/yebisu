@@ -78,9 +78,12 @@ impl NativeCommand {
 
 /// Shared Settings/menu presentation API. No platform keymap is modified.
 /// Search opens from its shortcut and the palette; the keyless OS menu keeps
-/// its pre-search command set. Rename Space is the Space menu's item.
+/// its pre-search command set. Rename Space is the Space menu's item. The app
+/// zoom has its keys, the palette and the Display page.
 pub(crate) fn in_os_menu(row: &actions::Action) -> bool {
-    row.info.command != Command::Find && row.info.command != Command::RenameWorkspace
+    row.info.command != Command::Find
+        && row.info.command != Command::RenameWorkspace
+        && crate::text_scale::Step::for_command(row.info.command).is_none()
 }
 
 /// The menu items' subtitles: on Herdr 2 the disabled Rename items say why
@@ -357,7 +360,7 @@ impl Smoke {
         if command == Command::Palette {
             self.toggle_palette_from(window, cx, crate::palette::Entry::Menu)
         } else {
-            self.run_action(command)
+            self.run_command(command, cx)
         }
     }
 

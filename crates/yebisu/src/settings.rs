@@ -4,6 +4,7 @@ pub(crate) mod input_options;
 pub(crate) mod key_ops;
 pub(crate) mod sidebar_density;
 mod store;
+mod text_scale;
 mod worker;
 
 use crate::Result;
@@ -33,6 +34,7 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    pub text_scale: crate::text_scale::TextScale,
 }
 
 impl Default for Values {
@@ -53,6 +55,7 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            text_scale: Default::default(),
         }
     }
 }
@@ -69,6 +72,7 @@ struct Edited {
     board_hidden: bool,
     drag_select: bool,
     copy_on_select: bool,
+    text_scale: bool,
     // One flag per input_options::FIELDS entry, in that order.
     choices: [bool; input_options::FIELDS.len()],
 }
@@ -78,6 +82,7 @@ enum EditIntent {
     Density,
     FontFamily,
     SidebarDensity,
+    TextScale,
 }
 
 /// What the settings sheet shows next to its title.
@@ -168,6 +173,11 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::SidebarDensity);
     }
 
+    // Choosing 100%, the value shown before Loaded, still overrides the file.
+    pub(crate) fn edit_text_scale(&mut self, values: Values) {
+        self.edit_values(values, EditIntent::TextScale);
+    }
+
     fn edit_values(&mut self, values: Values, intent: EditIntent) {
         if let Err(error) = values.font.validate() {
             self.error = Some(error.to_string());
@@ -181,6 +191,7 @@ impl SettingsHost {
                     self.edited_before_load.font_size = true;
                 }
                 EditIntent::FontFamily => self.edited_before_load.font_family = true,
+                EditIntent::TextScale => self.edited_before_load.text_scale = true,
                 EditIntent::Snapshot | EditIntent::SidebarDensity => {}
             }
         }
@@ -265,6 +276,9 @@ impl SettingsHost {
                             }
                             if !self.edited_before_load.copy_on_select {
                                 self.draft.copy_on_select = values.copy_on_select;
+                            }
+                            if !self.edited_before_load.text_scale {
+                                self.draft.text_scale = values.text_scale;
                             }
                             applied = true;
                         }
