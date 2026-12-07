@@ -1,4 +1,5 @@
 use super::nearby::{Device, Search, Snapshot, Status};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
@@ -202,7 +203,7 @@ impl Smoke {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(text::SMALL))
+                    .text_points(text::SMALL)
                     .font_weight(weight::SEMIBOLD)
                     .text_color(rgb(color::MUTED))
                     .child("NEARBY DEVICES"),
@@ -282,7 +283,7 @@ impl Smoke {
                             div()
                                 .flex_none()
                                 .size(px(SELECTION_MARK))
-                                .text_size(px(SELECTION_MARK))
+                                .icon_points(SELECTION_MARK)
                                 .text_color(rgb(color::ACCENT))
                                 .child("✓"),
                         )

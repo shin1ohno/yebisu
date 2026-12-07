@@ -225,7 +225,7 @@ impl PathField {
         };
         let line = window.text_system().shape_line(
             label.into(),
-            px(text::BASE),
+            crate::shell::text_size::drawn(text::BASE),
             &[TextRun {
                 len: label.len(),
                 font: window.text_style().font(),

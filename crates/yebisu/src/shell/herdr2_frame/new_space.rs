@@ -1,5 +1,6 @@
 //! Pick the SSH destination before choosing the daemon on that host.
 use super::new_space_choices;
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     hosts::HostName,
@@ -459,7 +460,7 @@ impl Smoke {
             .child(
                 div()
                     .font_weight(style::weight::SEMIBOLD)
-                    .text_size(px(style::text::SHEET_TITLE))
+                    .text_points(style::text::SHEET_TITLE)
                     .child("New space"),
             )
             .child(host_list)

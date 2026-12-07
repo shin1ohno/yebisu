@@ -1,3 +1,4 @@
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     actions::herdr_keys::Route, app::Smoke, settings_pages::toolbar_sync::ToolbarSetting,
     terminal_input::GeneratedInput,
@@ -703,7 +704,7 @@ impl Smoke {
             .flex_wrap()
             .gap_2()
             .px_4()
-            .text_sm()
+            .text_points(crate::shell::style::text::NAME)
             .child(
                 div()
                     .id("option-mode")

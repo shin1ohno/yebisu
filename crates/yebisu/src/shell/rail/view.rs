@@ -7,6 +7,7 @@ use super::{
     menu::long_press_layer,
     rail_items, rail_metrics,
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::snapshot,
@@ -365,7 +366,7 @@ fn badge(text: &str, span: (f32, f32), color: u32, metrics: &RailMetrics) -> Any
         .rounded(px(metrics.badge_height / 2.))
         .bg(rgb(color))
         .text_color(rgb(color::BACKGROUND))
-        .text_size(px(metrics.badge_pt))
+        .text_points(metrics.badge_pt)
         .font_weight(weight::BOLD)
         .flex()
         .items_center()
@@ -437,7 +438,7 @@ fn rail_item(
                         .debug_selector(move || format!("rail-label-{index}"))
                         .when(item.icon.is_none(), |label| label.w_full())
                         .min_w_0()
-                        .text_size(px(metrics.label_pt))
+                        .text_points(metrics.label_pt)
                         .text_center()
                         .truncate()
                         .text_color(rgb(if item.kind == RailItemKind::Host && !item.connected {

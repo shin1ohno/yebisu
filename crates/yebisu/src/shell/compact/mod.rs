@@ -3,6 +3,7 @@
 mod pager;
 mod panels;
 
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     layout::{
@@ -116,7 +117,15 @@ impl Smoke {
         }
     }
 
+    /// The terminal's text size and line height as drawn.
     pub(crate) fn terminal_font_metrics(&self, window: &Window) -> (f32, f32) {
+        self.text_scale
+            .shown()
+            .terminal_font(self.terminal_font_setting(window))
+    }
+
+    /// The same at 100%, the size Settings shows and saves.
+    pub(crate) fn terminal_font_setting(&self, window: &Window) -> (f32, f32) {
         let font = &self.terminal.font;
         if font.size.is_none() && self.compact_window_at(window) {
             (text::BASE, TERMINAL_LINE_HEIGHT)
@@ -316,7 +325,7 @@ impl Smoke {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(text::SECONDARY))
+                            .text_points(text::SECONDARY)
                             .text_color(rgb(color::MUTED))
                             .child(format!("{index}/{count}")),
                     )

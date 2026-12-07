@@ -148,8 +148,12 @@ fn the_keys_zoom_and_reach_no_terminal(cx: &mut TestAppContext) {
             let case = format!("core={core} ctrl={ctrl} terminal={terminal}");
             received(&view, cx, &wire);
             for (key, expected) in [
+                ("cmd--", 90),
+                ("cmd--", 80),
                 // At the lower end the key is taken and nothing changes.
-                ("cmd--", 100),
+                ("cmd--", 80),
+                ("cmd-=", 90),
+                ("cmd-=", 100),
                 ("cmd-+", 110),
                 ("cmd-=", 125),
                 ("cmd-=", 150),
@@ -376,7 +380,7 @@ fn every_step_leaves_a_terminal_in_every_window(cx: &mut TestAppContext) {
                 assert_eq!(shown(&view, cx), first, "{width}×{height} at {step}%");
             }
             view.read_with(cx, |this, _| {
-                let scale = f32::from(first) / 100.0;
+                let scale = f32::from(first.max(100)) / 100.0;
                 assert_eq!(this.text_scale.in_force, scale);
                 assert!(first <= step);
                 assert!(
@@ -441,10 +445,14 @@ fn a_window_too_small_at_a_larger_size_offers_100(cx: &mut TestAppContext) {
     assert_eq!(shown(&view, cx), 100);
     assert!(cx.debug_bounds("shell-too-small").is_none());
 
+    // 100% makes no more room than 80%.
     let tiny = Screen::new(260.0, 300.0);
-    tiny.frame(&view, cx);
-    assert!(cx.debug_bounds("shell-too-small").is_some());
-    assert!(cx.debug_bounds("too-small-zoom-reset").is_none());
+    for percent in [100, 80] {
+        choose(&view, cx, percent);
+        tiny.frame(&view, cx);
+        assert!(cx.debug_bounds("shell-too-small").is_some());
+        assert!(cx.debug_bounds("too-small-zoom-reset").is_none());
+    }
 }
 
 #[gpui::test]
@@ -492,6 +500,62 @@ fn the_display_page_zooms_and_its_font_size_does_not_compound(cx: &mut TestAppCo
     click(cx, "settings-zoom-reset");
     assert_eq!(shown(&view, cx), 100);
     assert_eq!(font(cx), base + 1.0);
+
+    // At 80% the terminal draws smaller, and the setting still moves by 1.
+    click(cx, "settings-zoom-smaller");
+    click(cx, "settings-zoom-smaller");
+    assert_eq!(shown(&view, cx), 80);
+    assert!((font(cx) - (base + 1.0) * 0.8).abs() < 0.001);
+    click(cx, "font-plus");
+    let setting = view.read_with(cx, |this, _| this.terminal.font.size);
+    assert_eq!(setting, Some(base + 2.0));
+}
+
+#[gpui::test]
+fn below_100_text_shrinks_and_boxes_keep_their_height(cx: &mut TestAppContext) {
+    let screen = Screen::new(1376.0, 1032.0);
+    let (view, cx, _wire) = connected(cx, false);
+    let buttons = [
+        "settings-zoom-smaller",
+        "settings-zoom-reset",
+        "settings-zoom-larger",
+    ];
+    let mut seen = Vec::new();
+    for percent in [100, 80] {
+        choose(&view, cx, percent);
+        screen.frame(&view, cx);
+        screen.frame(&view, cx);
+        let grid = view.read_with(cx, |this, _| {
+            assert_eq!(this.text_scale.in_force, 1.0);
+            let size = this
+                .terminal
+                .size
+                .unwrap_or_else(|| panic!("no terminal size"));
+            size.surface_size
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| this.begin_settings_modal(window, cx));
+        });
+        screen.frame(&view, cx);
+        let sizes = buttons.map(|name| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is not painted"))
+                .size
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| this.end_settings_modal(window, cx));
+        });
+        seen.push((grid, sizes));
+    }
+    let [(full_grid, full), (small_grid, small)] = &seen[..] else {
+        panic!("two sizes")
+    };
+    assert!(small_grid.cols > full_grid.cols && small_grid.rows > full_grid.rows);
+    for ((name, full), small) in buttons.iter().zip(full).zip(small) {
+        assert_eq!(small.height, full.height, "{name}");
+        assert!(small.width < full.width, "{name} keeps its text size");
+        assert!(small.width >= px(44.0), "{name} is hard to tap");
+    }
 }
 
 #[gpui::test]
@@ -566,7 +630,7 @@ fn screen_lengths_are_compared_in_points() {
         let window = layout::Size::new(1032.0 / scale, 1376.0 / scale);
         fit::software_keyboard_docked(window, &ime, scale)
     };
-    for scale in TextScale::all().map(TextScale::factor) {
+    for scale in TextScale::all().map(TextScale::window_factor) {
         assert!(docked(200.0, scale), "a software keyboard at {scale}");
         assert!(!docked(71.0, scale), "an input assistant at {scale}");
         let status = layout::top_band(32.0 / scale, true, scale);

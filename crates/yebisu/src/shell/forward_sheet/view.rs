@@ -6,6 +6,7 @@ use super::{
     PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, intro, sheet_top,
     sheet_width,
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     forwards::State,
@@ -125,7 +126,7 @@ impl Smoke {
                     .flex_1()
                     .flex()
                     .justify_center()
-                    .text_size(px(text::SHEET_TITLE))
+                    .text_points(text::SHEET_TITLE)
                     .font_weight(weight::SEMIBOLD)
                     .child(TITLE),
             )
@@ -196,7 +197,7 @@ impl Smoke {
                 .gap(px(metric::TIGHT_GAP))
                 .child(
                     div()
-                        .text_size(px(text::SECONDARY))
+                        .text_points(text::SECONDARY)
                         .font_weight(weight::BOLD)
                         .text_color(rgb(color::MUTED))
                         .child(chips_heading(name)),
@@ -231,7 +232,7 @@ impl Smoke {
         let name = self.setup.host_name(host).display().to_owned();
         let mut list = div().flex().flex_col().child(
             div()
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .font_weight(weight::BOLD)
                 .text_color(rgb(color::MUTED))
                 .child(LIST_HEADING),
@@ -348,7 +349,7 @@ fn forward_row(
         row = row.child(
             div()
                 .pl(px(REASON_INSET))
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .text_color(rgb(color::MUTED))
                 .child(reason.text(name, remote)),
         );
@@ -369,7 +370,7 @@ fn row_button(
         .items_center()
         .rounded(px(radius::CONTROL))
         .bg(rgb(ROW_BUTTON_FILL))
-        .text_size(px(text::BASE))
+        .text_points(text::BASE)
         .child(label)
         .on_click(on_click)
         .into_any_element()

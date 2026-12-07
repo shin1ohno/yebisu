@@ -6,6 +6,7 @@
 //! only on that row's host and space, and a row other than the selected
 //! host or the focused space lists its items disabled, with the reason.
 use super::agent_menu::AgentMenu;
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
@@ -181,7 +182,7 @@ impl Smoke {
                     })
                     .children(entry.reason.map(|why| {
                         div()
-                            .text_size(px(text::SECONDARY))
+                            .text_points(text::SECONDARY)
                             .text_color(rgb(0x9ca3af))
                             .child(why)
                     }))

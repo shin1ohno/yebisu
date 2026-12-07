@@ -571,12 +571,24 @@ mod native {
             query: request.query,
             width: request.width,
             height: request.height,
-            style: NativeSearchStyle::default(),
+            style: style(),
             results: results(request.results),
         };
         let (handle, events) =
             herdr_uikit::present_native_search(window, request).map_err(error)?;
         Ok((Box::new(Control(handle)), Box::new(Events(events))))
+    }
+
+    /// The library's text sizes, smaller below 100% app zoom.
+    fn style() -> NativeSearchStyle {
+        let style = NativeSearchStyle::default();
+        let drawn = |points| f32::from(crate::shell::text_size::drawn(points));
+        NativeSearchStyle {
+            title_size: drawn(style.title_size),
+            body_size: drawn(style.body_size),
+            caption_size: drawn(style.caption_size),
+            ..style
+        }
     }
 
     struct Control(NativeSearchHandle);

@@ -1,4 +1,5 @@
 //! Production shell: SH1-157 accepted sheet clamp; no proposed terminal floor.
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     settings::{SaveStatus, Values, sidebar_density::SidebarDensity},
@@ -194,7 +195,7 @@ impl Smoke {
                                 div()
                                     .id("settings-page-title")
                                     .role(Role::Heading)
-                                    .text_size(px(text::PAGE_TITLE))
+                                    .text_points(text::PAGE_TITLE)
                                     .line_height(px(text::PAGE_TITLE_LINE))
                                     .font_weight(weight::SEMIBOLD)
                                     .child(section.title()),
@@ -304,7 +305,7 @@ impl Smoke {
                     .w(px(HEADER_SIDE_WIDTH))
                     .flex_shrink_0()
                     .pl(px(metric::INLINE_GAP))
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .text_color(rgb(color::MUTED))
                     .child(label),
             )
@@ -315,7 +316,7 @@ impl Smoke {
                     .flex_1()
                     .min_w_0()
                     .text_center()
-                    .text_size(px(text::SHEET_TITLE))
+                    .text_points(text::SHEET_TITLE)
                     .font_weight(weight::SEMIBOLD)
                     .child("Settings"),
             )
@@ -419,7 +420,7 @@ impl Smoke {
                 .children(qa_mark),
             );
         }
-        let (size, height) = self.terminal_font_metrics(window);
+        let (size, height) = self.terminal_font_setting(window);
         let mut view = div()
             .flex()
             .flex_col()
@@ -433,7 +434,7 @@ impl Smoke {
             .child(
                 div()
                     .font_family(values.font.family.clone())
-                    .text_size(px(size))
+                    .text_size(px(self.terminal_font_metrics(window).0))
                     .child("日本語 ABC → 0123456789"),
             );
         for (id, label, delta) in [("font-minus", "Smaller", -1.), ("font-plus", "Larger", 1.)] {
@@ -447,7 +448,7 @@ impl Smoke {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let mut v = this.settings_values();
                         v.font.size =
-                            Some((this.terminal_font_metrics(window).0 + delta).clamp(8., 48.));
+                            Some((this.terminal_font_setting(window).0 + delta).clamp(8., 48.));
                         this.apply_settings(v, cx);
                     }))
                     .children(qa_mark),
@@ -678,7 +679,7 @@ impl Smoke {
 
 fn group_heading(title: &'static str) -> Div {
     div()
-        .text_size(px(text::SMALL))
+        .text_points(text::SMALL)
         .font_weight(weight::SEMIBOLD)
         .text_color(rgb(color::MUTED))
         .child(title)
@@ -735,7 +736,7 @@ fn choice_row(
         .border_color(rgb(color::RAISED))
         .child(div().flex_1().child(title).children(detail.map(|detail| {
             div()
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .text_color(rgb(color::MUTED))
                 .child(detail)
         })))

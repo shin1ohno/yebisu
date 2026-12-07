@@ -1,3 +1,4 @@
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
@@ -170,7 +171,7 @@ impl Pager {
             div()
                 .mr(px(PAGER_LABEL_GAP))
                 .whitespace_nowrap()
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .child(pager.panes.label(focused)),
         );
         let first = focused

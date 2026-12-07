@@ -13,6 +13,7 @@
 //! are untouched outside Resize mode. Resize mode ends on Done, or when the
 //! host, the connection or the tab changes.
 use super::style::{color, metric, radius, shadow, text};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     core::{
@@ -310,7 +311,7 @@ impl Smoke {
                     .child(format!("Close pane {}?", ask.number))
                     .child(
                         div()
-                            .text_size(px(text::SECONDARY))
+                            .text_points(text::SECONDARY)
                             .text_color(rgb(color::MUTED))
                             .child("Its terminal ends, with anything running in it."),
                     ),
@@ -502,7 +503,7 @@ impl Smoke {
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().text_size(px(text::SECONDARY)).child("Resize panes"));
+            .child(div().text_points(text::SECONDARY).child("Resize panes"));
         for (id, glyph, direction, qa) in steps {
             bar = bar.child(
                 button(id, glyph, color::TEXT)

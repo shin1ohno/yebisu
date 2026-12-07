@@ -109,12 +109,13 @@ pub(crate) fn slot_canvas(
 /// it covers.
 pub(crate) fn font(anchor: RenameAnchor) -> (f32, f32) {
     let bold = |w: gpui::FontWeight| if w.0 >= weight::SEMIBOLD.0 { 0.4 } else { 0.0 };
-    match anchor {
+    let (points, weight) = match anchor {
         RenameAnchor::SpaceRow | RenameAnchor::AgentRow => (text::NAME, 0.0),
         RenameAnchor::TabLabel => (text::BASE, 0.0),
         RenameAnchor::RailHeader => (text::BASE, bold(weight::SEMIBOLD)),
         RenameAnchor::PaneChip => (text::NAME, bold(weight::BOLD)),
-    }
+    };
+    (f32::from(crate::shell::text_size::drawn(points)), weight)
 }
 
 /// Room kept between a revealed row's field and the list's edge.

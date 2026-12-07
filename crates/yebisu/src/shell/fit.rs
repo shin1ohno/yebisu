@@ -19,6 +19,7 @@ use super::{
     key_band,
     style::{color, metric, text},
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     layout::{
@@ -307,11 +308,11 @@ impl Smoke {
                 .px(px(metric::SIDE))
                 .bg(rgb(color::BACKGROUND))
                 .text_color(rgb(color::TEXT))
-                .child(div().text_size(px(text::PAGE_TITLE)).child(TOO_SMALL_TITLE))
+                .child(div().text_points(text::PAGE_TITLE).child(TOO_SMALL_TITLE))
                 .child(
                     div()
                         .max_w(px(420.))
-                        .text_size(px(text::NAME))
+                        .text_points(text::NAME)
                         .text_color(rgb(color::MUTED))
                         .child(too_small_message(&in_points(
                             &verdict,
@@ -343,7 +344,7 @@ impl Smoke {
     /// The way back from a size that left no room, without a keyboard.
     fn too_small_zoom_reset(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         const LABEL: &str = "Zoom to 100%";
-        self.text_scale.can(Step::Reset).then(|| {
+        self.text_scale.shown().enlarges().then(|| {
             crate::settings_sheet::button("too-small-zoom-reset", LABEL, true)
                 .relative()
                 .flex()

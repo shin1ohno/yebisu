@@ -2,6 +2,7 @@
 //! "Close Tab". The field covers the tab's name after its number ("2 · "),
 //! and while it is up the tab is as wide as a tab may get. On Herdr 2 the
 //! menu lists Rename disabled, with the reason under it.
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
@@ -179,7 +180,7 @@ impl Smoke {
                     ))
                     .children(reason.map(|why| {
                         div()
-                            .text_size(px(text::SMALL))
+                            .text_points(text::SMALL)
                             .text_color(rgb(color::DISABLED))
                             .child(why)
                     }))

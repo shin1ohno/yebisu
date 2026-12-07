@@ -43,6 +43,7 @@ pub(crate) mod space_close;
 pub(crate) mod status_bar;
 pub(crate) mod style;
 pub(crate) mod tab_row;
+pub(crate) mod text_size;
 pub(crate) mod toast;
 // keep-sorted end
 

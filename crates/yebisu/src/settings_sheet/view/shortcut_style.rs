@@ -1,5 +1,6 @@
 //! Settings.dc.html v24, lines 52–69.
 use super::{group_heading, segment, segments};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     settings::Values,
@@ -126,7 +127,7 @@ fn shortcut_row(title: &'static str, detail: impl Into<SharedString>) -> Div {
         .child(
             div().flex_1().min_w_0().child(title).child(
                 div()
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .text_color(rgb(color::MUTED))
                     .child(detail.into()),
             ),
