@@ -30,7 +30,7 @@ pub(super) fn apply(
             Some(id)
         }
         InitialDocSelection::Local => {
-            if catalog.local_tabs == 0 {
+            if catalog.local.is_empty() {
                 return Err(crate::Error::CoreDocSelectionGone);
             }
             None

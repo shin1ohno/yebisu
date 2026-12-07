@@ -250,7 +250,7 @@ fn initial_selection_local_restores_saved_tabs() {
         .find_map(|row| row.doc)
         .unwrap_or_else(|| panic!("catalog"));
     assert_eq!(doc.selected, None);
-    assert_eq!(doc.local_tabs, 1);
+    assert_eq!(doc.local, [["t9".to_owned()]]);
     assert!(host.doc().sets().is_empty());
     let finished = session.finished.clone();
     drop(session);

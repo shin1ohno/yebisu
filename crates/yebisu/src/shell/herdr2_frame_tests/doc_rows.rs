@@ -15,10 +15,10 @@ use crate::{
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::time::{Duration, Instant};
 
-const A: &str = "sp000000000000000000000000000000aa";
+pub(super) const A: &str = "sp000000000000000000000000000000aa";
 const B: &str = "sp000000000000000000000000000000bb";
 
-fn tab(id: &str, panes: &[&str]) -> TabInfo {
+pub(super) fn tab(id: &str, panes: &[&str]) -> TabInfo {
     TabInfo {
         id: id.into(),
         label: id.into(),
@@ -33,7 +33,7 @@ fn tab(id: &str, panes: &[&str]) -> TabInfo {
     }
 }
 
-fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
+pub(super) fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
     DocSpace {
         id: id.into(),
         name: name.into(),
@@ -44,7 +44,7 @@ fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
     }
 }
 
-fn session(name: &str, tabs: Vec<TabInfo>, doc: Option<DocCatalog>) -> SessionInfo {
+pub(super) fn session(name: &str, tabs: Vec<TabInfo>, doc: Option<DocCatalog>) -> SessionInfo {
     SessionInfo {
         name: name.into(),
         tabs,
@@ -56,11 +56,16 @@ fn session(name: &str, tabs: Vec<TabInfo>, doc: Option<DocCatalog>) -> SessionIn
     }
 }
 
-fn readable(spaces: Vec<DocSpace>, selected: Option<&str>, local_tabs: usize) -> DocCatalog {
+/// `local`: the terminal of each iPad-only tab.
+pub(super) fn readable(
+    spaces: Vec<DocSpace>,
+    selected: Option<&str>,
+    local: &[&str],
+) -> DocCatalog {
     DocCatalog {
         state: DocRows::Readable(spaces),
         selected: selected.map(str::to_owned),
-        local_tabs,
+        local: local.iter().map(|t| vec![(*t).to_owned()]).collect(),
         version: 1,
     }
 }
@@ -86,7 +91,7 @@ fn rows_follow_document_order() {
             space(A, "alpha", vec![tab("tb3", &["t3"])]),
         ],
         Some(A),
-        0,
+        &[],
     );
     let catalog = [session("default", vec![tab("tb3", &["t3"])], Some(doc))];
     assert_eq!(
@@ -111,7 +116,7 @@ fn null_document_has_no_doc_rows() {
     let with_tabs = [session(
         "default",
         vec![tab("t1", &["t1"])],
-        Some(readable(Vec::new(), None, 1)),
+        Some(readable(Vec::new(), None, &["t1"])),
     )];
     assert_eq!(
         rows_of(&with_tabs, &[]),
@@ -120,14 +125,18 @@ fn null_document_has_no_doc_rows() {
     let none = [session(
         "default",
         Vec::new(),
-        Some(readable(Vec::new(), None, 0)),
+        Some(readable(Vec::new(), None, &[])),
     )];
     assert!(rows_of(&none, &[]).is_empty());
 }
 
 #[test]
 fn ipad_only_row_follows_the_document_spaces() {
-    let doc = readable(vec![space(A, "alpha", vec![tab("tb1", &["t1"])])], None, 2);
+    let doc = readable(
+        vec![space(A, "alpha", vec![tab("tb1", &["t1"])])],
+        None,
+        &["t8", "t9"],
+    );
     let catalog = [session(
         "default",
         vec![tab("t8", &["t8"]), tab("t9", &["t9"])],
@@ -147,7 +156,7 @@ fn unreadable_shows_one_row_with_reason() {
     let doc = DocCatalog {
         state: DocRows::Unreadable,
         selected: None,
-        local_tabs: 1,
+        local: vec![vec!["t1".into()]],
         version: 1,
     };
     let catalog = [session("default", vec![tab("t1", &["t1"])], Some(doc))];
@@ -162,7 +171,7 @@ fn other_sessions_are_ipad_only() {
     let doc = readable(
         vec![space(A, "alpha", vec![tab("tb1", &["t1"])])],
         Some(A),
-        0,
+        &[],
     );
     let mut unconfirmed = session("saved", vec![tab("t1", &["t1"])], None);
     unconfirmed.confirmed = false;
@@ -198,7 +207,7 @@ fn ids_never_collide() {
     let doc = readable(
         vec![space("setup", "setup", vec![tab("tb1", &["t1"])])],
         None,
-        1,
+        &["t9"],
     );
     let catalog = [
         session("default", vec![tab("t9", &["t9"])], Some(doc)),
@@ -225,7 +234,7 @@ fn agents_follow_the_document_tabs() {
             vec![tab("tb1", &["t1"]), tab("tb2", &["t5", "t2"])],
         )],
         Some(A),
-        1,
+        &["t9"],
     );
     let catalog = [session("default", vec![tab("tb1", &["t1"])], Some(doc))];
     let statuses = [raw("t2", Some("working")), raw("t9", Some("blocked"))];

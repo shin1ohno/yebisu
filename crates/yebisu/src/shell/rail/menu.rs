@@ -292,14 +292,7 @@ impl Smoke {
 
     fn new_rail_menu(&self, item: &RailItem, at: Point<Pixels>) -> RailMenu {
         let needs = match &item.target {
-            RailTarget::Host(host) => self
-                .rail_hosts()
-                .into_iter()
-                .filter(|row| &row.name == host)
-                .flat_map(|row| row.spaces)
-                .flat_map(|space| space.agents)
-                .filter(|status| *status == SidebarStatus::NeedsYou)
-                .count(),
+            RailTarget::Host(host) => self.rail_host_needs(host),
             RailTarget::Space { .. } => item.needs,
             RailTarget::Agent { .. } => usize::from(item.status == Some(SidebarStatus::NeedsYou)),
         };
@@ -324,7 +317,7 @@ impl Smoke {
                 return Some(RailTarget::Space {
                     host: id.host.clone(),
                     kind: id.kind,
-                    workspace_id: workspace_id.clone(),
+                    workspace_id: workspace_id.clone()?,
                     boot: boot.clone(),
                     generation: *generation,
                 });

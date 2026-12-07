@@ -99,6 +99,8 @@ pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal])
         .unwrap_or(0);
 }
 
+/// `reconcile`, then a tab for each live terminal of this core that has
+/// none. Another machine's terminal gets a tab only when one is opened.
 pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTerminal]) {
     reconcile(workspace, available);
     let mut seen = workspace
@@ -109,6 +111,7 @@ pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTermi
     for info in available {
         if info.state == TerminalState::Live
             && !seen.contains(&info.address)
+            && crate::core::other_machine(&info.address).is_none()
             && let Ok(mut tab) = new_tab(info)
         {
             // The first pane of a surviving split may have exited. Never reuse

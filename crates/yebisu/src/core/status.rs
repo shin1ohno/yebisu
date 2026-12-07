@@ -10,6 +10,7 @@
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -81,12 +82,18 @@ impl PollPlan {
             StatusSource::Core => {
                 let backend = backend.clone();
                 let busy = mailbox.busy.clone();
+                let pids = mailbox.pids.clone();
                 Some(Box::new(move || {
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
                     *busy.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some(super::running::busy(&list.terminals));
+                    *pids.lock().unwrap_or_else(PoisonError::into_inner) = list
+                        .terminals
+                        .iter()
+                        .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
+                        .collect();
                     Some(list.terminals.iter().map(CoreStatus::from).collect())
                 }))
             }
@@ -106,6 +113,10 @@ pub(crate) struct StatusMailbox {
     /// The live terminals of the same list that run a program or an agent
     /// (`running::busy`); `None` until a list answered.
     busy: Arc<Mutex<Option<Vec<String>>>>,
+    /// The process of each terminal of the same list. One terminal has the
+    /// same one in its own core's list and in the list of a core that added
+    /// its machine.
+    pids: Arc<Mutex<BTreeMap<String, i32>>>,
 }
 
 impl StatusMailbox {
@@ -124,6 +135,21 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn pids(&self) -> BTreeMap<String, i32> {
+        self.pids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_pids(&self, pids: &[(&str, i32)]) {
+        *self.pids.lock().unwrap_or_else(PoisonError::into_inner) = pids
+            .iter()
+            .map(|(address, pid)| ((*address).to_owned(), *pid))
+            .collect();
+    }
+
     #[cfg(test)]
     pub(crate) fn publish_busy(&self, busy: Vec<String>) {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) = Some(busy);
@@ -135,6 +161,10 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        self.pids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

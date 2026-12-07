@@ -89,7 +89,7 @@ fn tab_strip_is_selected_space_tabs() {
     );
     let catalog = doc.catalog(&workspace).unwrap_or_else(|| panic!("catalog"));
     assert_eq!(catalog.selected.as_deref(), Some(B1));
-    assert_eq!(catalog.local_tabs, 0);
+    assert!(catalog.local.is_empty());
     let DocRows::Readable(spaces) = catalog.state else {
         panic!("readable");
     };
@@ -131,7 +131,8 @@ fn document_terminals_leave_the_ipad_only_tabs() {
         &mut workspace,
     );
     assert_eq!(drawn(&workspace), [pair("t1", &["t9"])]);
-    assert_eq!(doc.catalog(&workspace).map(|c| c.local_tabs), Some(1));
+    let local = doc.catalog(&workspace).map(|c| c.local);
+    assert_eq!(local, Some(vec![vec!["t9".to_owned()]]));
 }
 
 #[test]

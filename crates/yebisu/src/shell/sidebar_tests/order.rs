@@ -132,6 +132,7 @@ fn agents_follow_saved_host_order() {
             row: row(name, "p", agent, Working, 0),
             shown: agent.into(),
             space: None,
+            space_id: None,
         }];
         entry
     };

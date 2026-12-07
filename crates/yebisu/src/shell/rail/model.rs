@@ -53,7 +53,8 @@ pub(crate) enum RailTarget {
     },
     Agent {
         id: AgentIdentity,
-        workspace_id: String,
+        /// `None` for an agent in no tab of its host.
+        workspace_id: Option<String>,
         boot: String,
         generation: u64,
     },
@@ -91,11 +92,10 @@ fn herdr_text(kind: HerdrKind) -> &'static str {
 impl RailItem {
     /// The spoken name includes the full title and any exact badge counts (S-8).
     pub(crate) fn accessibility_label(&self) -> String {
-        if let (RailItemKind::Agent, Some(space), Some(status)) =
-            (self.kind, &self.space, self.status)
-        {
+        if let (RailItemKind::Agent, Some(status)) = (self.kind, self.status) {
             let prefix = if self.pinned { "Pinned: " } else { "" };
-            return format!("{prefix}{}, {space}, {}", self.name, status.label());
+            let place = self.space.as_ref().unwrap_or(&self.host);
+            return format!("{prefix}{}, {place}, {}", self.name, status.label());
         }
         let mut parts = vec![self.name.clone()];
         match (self.kind, self.status) {

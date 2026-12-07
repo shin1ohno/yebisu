@@ -2,11 +2,11 @@
 use super::session;
 use crate::{
     app::Smoke,
-    core::SessionInfo,
+    core::{SessionInfo, other_machine},
     shell::{
         HerdrKind,
         sidebar::{
-            SidebarState,
+            SidebarState, display_name,
             model::{HostEntry, HostLink, host_link, order_hosts},
         },
     },
@@ -63,6 +63,7 @@ pub(crate) fn herdr2_hosts(
     hidden: &BTreeMap<String, TerminalView>,
 ) -> Vec<HostEntry> {
     let target = current.reconnect.target.as_str();
+    let mut processes = Processes::new();
     let mut hosts = hidden
         .iter()
         .map(|(host, terminal)| (host.as_str(), terminal))
@@ -77,7 +78,7 @@ pub(crate) fn herdr2_hosts(
             #[cfg(test)]
             let catalog = match core {
                 Some(core) if catalog.is_empty() && statuses.is_some() => {
-                    session::bootstrap_catalog(core.name())
+                    session::bootstrap_catalog(core.name(), statuses.as_deref().unwrap_or_default())
                 }
                 _ => catalog,
             };
@@ -100,11 +101,67 @@ pub(crate) fn herdr2_hosts(
             for space in &mut entry.spaces {
                 space.current &= entry.selected;
             }
+            if let Some(core) = core {
+                processes.insert(host.to_owned(), (core.name().to_owned(), core.pids()));
+            }
             Some(entry)
         })
         .collect::<Vec<_>>();
+    drop_relisted(&mut hosts, &processes);
     order_hosts(&mut hosts, &state.host_order);
     hosts
+}
+
+/// Each host's shown session, and the process of every terminal it listed.
+pub(super) type Processes = BTreeMap<String, (String, BTreeMap<String, i32>)>;
+
+/// The terminal address and process of an agent of its host's shown session.
+fn process<'a>(processes: &Processes, host: &str, pane: &'a str) -> Option<(&'a str, i32)> {
+    let (shown, pids) = processes.get(host)?;
+    let (session, address) = session::split_pane_identity(pane);
+    (session == shown)
+        .then(|| pids.get(address))
+        .flatten()
+        .map(|pid| (address, *pid))
+}
+
+/// A core lists the agents of the machines it added, so an agent of a
+/// machine that is a connected host here too would have two rows. Only its
+/// own host's stays. The same terminal has the same address on its machine
+/// and the same process; an agent without a known process keeps its row, and
+/// so does one open in a tab of this host.
+pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
+    let own = hosts
+        .iter()
+        .flat_map(|host| {
+            host.agents.iter().filter_map(|line| {
+                let (address, pid) = process(processes, &host.host, &line.row.identity.pane)?;
+                other_machine(address)
+                    .is_none()
+                    .then(|| (host.host.clone(), address.to_owned(), pid))
+            })
+        })
+        .collect::<Vec<_>>();
+    for host in hosts {
+        let listed = host.agents.len();
+        host.agents.retain(|line| {
+            let relisted = || {
+                let (address, pid) = process(processes, &host.host, &line.row.identity.pane)?;
+                let (_, terminal) = other_machine(address)?;
+                own.iter()
+                    .find(|(owner, a, p)| *owner != host.host && a == terminal && *p == pid)
+            };
+            line.space_id.is_some() || relisted().is_none()
+        });
+        if host.agents.len() < listed {
+            // A name that only a dropped row shared needs no suffix.
+            let rows = host.agents.iter().map(|line| line.row.clone());
+            let rows = rows.collect::<Vec<_>>();
+            for line in &mut host.agents {
+                line.shown = display_name(&line.row, &rows);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]

@@ -1,25 +1,17 @@
 use super::{RailItem, RailItemKind, RailTarget};
 use crate::{
     app::Smoke,
-    board::snapshot,
     shell::{
-        HerdrKind,
-        herdr2_frame::{HERDR2_SESSION, sidebar::herdr2_hosts},
+        herdr2_frame::sidebar::herdr2_hosts,
         sidebar::{
             model::{HostEntry, order_hosts},
             view::host_entries,
         },
         sidebar_list::sources,
+        sidebar_status::SidebarStatus,
     },
     terminal_view::TerminalView,
 };
-
-// Match the sidebar catalog's session-qualified addresses, including its legacy
-// bare addresses for the default session.
-pub(super) fn core_agent_session(pane: &str) -> &str {
-    pane.split_once('\0')
-        .map_or(HERDR2_SESSION, |(session, _)| session)
-}
 
 impl Smoke {
     pub(super) fn rail_core_hosts(&self) -> Vec<HostEntry> {
@@ -30,6 +22,17 @@ impl Smoke {
         self.board
             .terminals(&self.terminal)
             .find(|terminal| terminal.reconnect.target == host)
+    }
+
+    /// The agents of `host` that wait for an answer, in a space or not.
+    pub(super) fn rail_host_needs(&self, host: &str) -> usize {
+        self.rail_agent_items()
+            .iter()
+            .filter(|item| {
+                item.status == Some(SidebarStatus::NeedsYou)
+                    && matches!(&item.target, RailTarget::Agent { id, .. } if id.host == host)
+            })
+            .count()
     }
 
     pub(super) fn rail_agent_items(&self) -> Vec<RailItem> {
@@ -53,26 +56,11 @@ impl Smoke {
                 let host = hosts
                     .iter()
                     .find(|host| host.host == id.host && host.kind == id.kind)?;
-                let workspace_id = match id.kind {
-                    HerdrKind::Herdr1 => {
-                        let terminal = self.terminal_for(&id.host, id.kind)?;
-                        let shown = snapshot(&terminal.live)?;
-                        shown
-                            .panes
-                            .iter()
-                            .find(|pane| pane.pane_id == id.pane)?
-                            .workspace_id
-                            .as_str()
-                    }
-                    HerdrKind::Herdr2 => core_agent_session(&id.pane),
-                };
-                let space = host.spaces.iter().find(|space| space.id == workspace_id)?;
-                let workspace_id = workspace_id.to_owned();
                 Some(RailItem {
                     kind: RailItemKind::Agent,
                     name: line.shown,
                     host: self.setup.host_name(&id.host).to_string(),
-                    space: Some(space.name.clone()),
+                    space: line.space,
                     herdr: id.kind,
                     status: Some(line.row.status),
                     connected: true,
@@ -85,7 +73,7 @@ impl Smoke {
                     icon: Some(line.row.icon),
                     target: RailTarget::Agent {
                         id,
-                        workspace_id,
+                        workspace_id: line.space_id,
                         boot: host.boot.clone(),
                         generation: host.generation,
                     },
