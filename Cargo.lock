@@ -2470,7 +2470,7 @@ dependencies = [
 [[package]]
 name = "herdr-uikit"
 version = "0.1.0"
-source = "git+https://github.com/shin1ohno/herdr-uikit?rev=a28869f0f41155b75ac925946674d6f71d1dc3df#a28869f0f41155b75ac925946674d6f71d1dc3df"
+source = "git+https://github.com/shin1ohno/herdr-uikit?rev=f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5#f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5"
 dependencies = [
  "anyhow",
  "block2",
