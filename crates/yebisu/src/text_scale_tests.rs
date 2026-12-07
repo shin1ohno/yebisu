@@ -310,7 +310,9 @@ fn resizes(wire: &Wire) -> usize {
 #[gpui::test]
 fn a_held_key_steps_slowly_and_sends_one_size(cx: &mut TestAppContext) {
     const REPEAT: Duration = Duration::from_millis(33);
-    let screen = Screen::new(1200.0, 1000.0);
+    // Wide enough for two panes at 150%: a change to one pane would hold the
+    // size until the peer has answered it.
+    let screen = Screen::new(2000.0, 1400.0);
     let (view, cx, wire) = connected(cx, false);
     screen.frame(&view, cx);
     let size = |cx: &mut VisualTestContext| {
