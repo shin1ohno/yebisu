@@ -1,4 +1,5 @@
 use super::{HEADER_SPACING, TOP_BAR};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::snapshot,
@@ -106,7 +107,7 @@ impl Smoke {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(text::NAME))
+                    .text_points(text::NAME)
                     .font_weight(weight::SEMIBOLD)
                     .child("yebisu"),
             )

@@ -2,6 +2,7 @@
 //! Delete, the Edit sheet's Delete Host, and the confirmation. The rules are
 //! in `delete.rs`.
 use super::{delete::settle, view::button};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
@@ -157,13 +158,13 @@ impl Smoke {
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .child(
                 div()
-                    .text_size(px(text::NAME))
+                    .text_points(text::NAME)
                     .font_weight(weight::SEMIBOLD)
                     .child(confirm.title()),
             )
             .children(confirm.lines().into_iter().map(|line| {
                 div()
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .text_color(rgb(color::MUTED))
                     .child(line)
             }))

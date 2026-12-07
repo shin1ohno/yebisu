@@ -1,4 +1,5 @@
 use crate::shell::style;
+use crate::shell::text_size::TextPoints as _;
 use gpui::{
     AnyElement, Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, rgb,
 };
@@ -26,7 +27,7 @@ pub(super) fn icon(kind: RailIcon, enabled: bool) -> AnyElement {
     match kind {
         RailIcon::Expand => div()
             .debug_selector(|| "rail-expand-icon".to_owned())
-            .text_size(px(EXPAND_SIZE))
+            .icon_points(EXPAND_SIZE)
             .text_color(color)
             .child("»")
             .into_any_element(),

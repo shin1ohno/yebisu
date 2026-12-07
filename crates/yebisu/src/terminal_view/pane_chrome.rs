@@ -148,7 +148,7 @@ fn paint_name(
     font.weight = style::weight::BOLD;
     let line = window.text_system().shape_line(
         label.clone(),
-        px(style::text::NAME),
+        crate::shell::text_size::drawn(style::text::NAME),
         &[TextRun {
             len: label.len(),
             font,

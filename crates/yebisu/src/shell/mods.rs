@@ -8,6 +8,7 @@ use super::{
     style::{color, metric, radius, text, weight},
     tab_row::icons::Icon,
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     layout::{DIALOG_WIDTH, OVERLAY_MARGIN, Region, Regions},
@@ -111,7 +112,7 @@ impl Smoke {
                         .rounded(px(radius::CONTROL))
                         .bg(rgb(color::SLATE))
                         .text_color(rgb(color::TEXT))
-                        .text_size(px(text::SMALL))
+                        .text_points(text::SMALL)
                         .font_weight(weight::BOLD)
                         .child(withdrawn.len().to_string()),
                 )
@@ -173,12 +174,12 @@ impl Smoke {
                         .text_color(rgb(color::TEXT))
                         .child(
                             div()
-                                .text_size(px(text::NAME))
+                                .text_points(text::NAME)
                                 .child(mods_item(withdrawn.len()).unwrap_or_default()),
                         )
                         .children(rows.into_iter().map(|row| {
                             div()
-                                .text_size(px(text::NAME))
+                                .text_points(text::NAME)
                                 .text_color(rgb(color::MUTED))
                                 .child(row)
                         })),

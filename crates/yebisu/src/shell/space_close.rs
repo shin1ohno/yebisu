@@ -32,6 +32,7 @@ use super::{
     style::{color, metric, radius, shadow, text},
     tab_row::HOST_UNAVAILABLE,
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{app::Smoke, board::snapshot, core::DocSpace};
 use gpui::{
     AnyElement, Context, Pixels, Point, Role, anchored, deferred, div, prelude::*, px, rgb,
@@ -479,7 +480,7 @@ impl Smoke {
                     .child(confirm.question.title())
                     .child(
                         div()
-                            .text_size(px(text::SECONDARY))
+                            .text_points(text::SECONDARY)
                             .text_color(rgb(color::MUTED))
                             .child(format!(
                                 "{} {}",

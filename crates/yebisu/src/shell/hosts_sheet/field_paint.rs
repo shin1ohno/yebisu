@@ -54,9 +54,12 @@ impl FieldPaint {
             underline: None,
             strikethrough: None,
         };
-        let line = window
-            .text_system()
-            .shape_line(label.into(), px(text::BASE), &[run], None);
+        let line = window.text_system().shape_line(
+            label.into(),
+            crate::shell::text_size::drawn(text::BASE),
+            &[run],
+            None,
+        );
         let start = line.x_for_index(input.byte(input.selected.start));
         let end = line.x_for_index(input.byte(input.selected.end));
         let offset = if active {

@@ -4,6 +4,7 @@
 //! (`render_key_row`, canvas v20, R33). Above a docked keyboard the thin
 //! pager band shows the pane pager (`render_pager_band`).
 
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::style::{color, weight},
@@ -178,7 +179,7 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
         .rounded(px(KEY_RADIUS))
         .items_center()
         .justify_center()
-        .text_size(px(KEY_TEXT))
+        .text_points(KEY_TEXT)
         .text_color(rgb(color::TEXT))
         .when(pressed, |button| {
             button

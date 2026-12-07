@@ -5,6 +5,7 @@ use super::{
     herdr2_frame::panes,
     style::{color, metric, radius, shadow, text},
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{actions, app::Smoke};
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
 use sheprd_commands::Command;
@@ -581,7 +582,7 @@ fn overflow_row(
         )
         .children(entry.reason.map(|reason| {
             div()
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .text_color(rgb(color::DISABLED))
                 .child(reason)
         }))

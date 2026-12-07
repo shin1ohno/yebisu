@@ -3,6 +3,7 @@
 //! so typed text and IME callbacks land here and never in the terminal.
 //! It keeps ASCII digits only, at most five; Return asks the sheet to
 //! forward and Escape to close.
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     input::Input,
     shell::style::{color, metric, radius, text},
@@ -149,7 +150,7 @@ impl PortField {
         font.features = FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
         let line = window.text_system().shape_line(
             label.to_owned().into(),
-            px(FONT_SIZE),
+            crate::shell::text_size::drawn(FONT_SIZE),
             &[TextRun {
                 len: label.len(),
                 font,
@@ -219,7 +220,7 @@ impl Render for PortField {
             .border_1()
             .border_color(rgb(border))
             .bg(rgb(color::BACKGROUND))
-            .text_size(px(text::BASE))
+            .text_points(text::BASE)
             .overflow_hidden()
             .on_key_down(cx.listener(Self::key))
             .on_click(cx.listener(|this, _, window, cx| {

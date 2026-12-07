@@ -5,6 +5,7 @@ use super::{
     field_paint::{FieldPaint, border},
     name_field::NameField,
 };
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     layout::SIDEBAR_WIDTH,
@@ -136,7 +137,7 @@ fn step_title(number: u8, done: bool, active: bool, title: &'static str) -> impl
         .child(badge(number, done, active))
         .child(
             div()
-                .text_size(px(text::NAME))
+                .text_points(text::NAME)
                 .font_weight(weight::SEMIBOLD)
                 .child(title),
         )
@@ -213,7 +214,7 @@ impl Smoke {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(text::SECONDARY))
+                            .text_points(text::SECONDARY)
                             .text_color(rgb(color::MUTED))
                             .font_weight(weight::SEMIBOLD)
                             .child("HOSTS"),
@@ -397,7 +398,7 @@ impl Smoke {
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .bg(rgb(color::BACKGROUND))
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .text_color(rgb(color::MUTED))
                     .font_family("SauceCodePro Nerd Font Mono")
                     .child(key_text.to_owned())
@@ -543,7 +544,7 @@ impl Smoke {
                     .child(
                         div()
                             .id("setup-status")
-                            .text_size(px(text::NAME))
+                            .text_points(text::NAME)
                             .text_color(rgb(color::MUTED))
                             .child(self.setup.status.clone()),
                     )
@@ -771,7 +772,7 @@ impl Smoke {
                     .flex_1()
                     .min_w_0()
                     .text_center()
-                    .text_size(px(text::SHEET_TITLE))
+                    .text_points(text::SHEET_TITLE)
                     .font_weight(weight::SEMIBOLD)
                     .child(session.mode.title()),
             )

@@ -255,7 +255,7 @@ impl Smoke {
                 "viewport",
                 json!([(size.width * scale).round(), (size.height * scale).round()]),
             ),
-            ("zoom", json!((scale * 100.0).round())),
+            ("zoom", json!(self.text_scale.percent_in_force())),
             // The window's scene is foreground-active (not behind Control
             // Center, a system alert or another focused scene).
             ("active", json!(window.is_window_active())),

@@ -1,4 +1,5 @@
 use super::{ITEM_GAP, RailItem, RailItemKind, RailTarget, rail_items};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
@@ -197,7 +198,7 @@ impl Smoke {
                         header.child(
                             div()
                                 .flex_none()
-                                .text_size(px(COUNT_SIZE))
+                                .text_points(COUNT_SIZE)
                                 .text_color(rgb(color::YELLOW))
                                 .child(format!("{} needs you", menu.needs)),
                         )
@@ -233,7 +234,7 @@ impl Smoke {
                         row.a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
                             .child(
                                 div()
-                                    .text_size(px(crate::shell::style::text::SMALL))
+                                    .text_points(crate::shell::style::text::SMALL)
                                     .child(reason),
                             )
                     })

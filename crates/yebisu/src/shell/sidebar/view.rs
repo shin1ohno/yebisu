@@ -10,6 +10,7 @@ use super::{
         order_hosts, record_live, snapshot_content,
     },
 };
+use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
@@ -127,7 +128,7 @@ fn heading(text: &'static str) -> gpui::Div {
         .justify_between()
         .h(px(metric::HEADING_ROW))
         .px(px(metric::SIDE))
-        .text_size(px(text::SMALL))
+        .text_points(text::SMALL)
         .font_weight(weight::SEMIBOLD)
         .text_color(rgb(color::MUTED))
         .child(text)
@@ -170,7 +171,7 @@ fn host_mark(host: &str, name: &str) -> Option<AnyElement> {
 
 fn second_line(text: String) -> gpui::Div {
     div()
-        .text_size(px(text::SECONDARY))
+        .text_points(text::SECONDARY)
         .text_color(rgb(color::MUTED))
         .min_w_0()
         .truncate()
@@ -249,7 +250,7 @@ impl Badge {
         div()
             .flex_none()
             .rounded(px(radius::BADGE))
-            .text_size(px(text::SMALL))
+            .text_points(text::SMALL)
             .font_weight(weight::BOLD)
             .text_color(rgb(self.ink))
             .when_some(self.fill, |tag, color| tag.bg(rgb(color)))
@@ -341,7 +342,7 @@ impl Smoke {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(text::NAME))
+                    .text_points(text::NAME)
                     .font_weight(weight::SEMIBOLD)
                     .child("yebisu"),
             )
@@ -504,7 +505,7 @@ impl Smoke {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(text::NAME))
+                            .text_points(text::NAME)
                             .font_weight(weight::BOLD)
                             .child(name),
                     )
@@ -626,7 +627,7 @@ impl Smoke {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(text::SMALL))
+                            .text_points(text::SMALL)
                             .text_color(rgb(color::MUTED))
                             .debug_selector(move || tabs_id)
                             .child(space.tab_count()),
@@ -799,13 +800,13 @@ impl Smoke {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(text::SECONDARY))
+                                    .text_size(drawn(text::SECONDARY))
                                     .font_weight(status.label_weight())
                                     .text_color(rgb(status.label_color()))
                                     .child(status.label()),
                             ),
                     )
-                    .child(second_line(line.place(&host_name))),
+                    .child(second_line(line.place(&host_name)).line_height(px(text::AGENT_LINE))),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
             // press, a secondary click or a Control-click.

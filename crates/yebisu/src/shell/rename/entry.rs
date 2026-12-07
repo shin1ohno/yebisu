@@ -3,6 +3,7 @@
 //! `rail/menu.rs`, `tab_row/menu.rs`), and the palette and the menu bar
 //! (`Rename Tab`, `Rename Space`, `Rename Pane`, run by `actions.rs`).
 use super::{RenameAnchor, RenameObject, RenameTarget};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::snapshot,
@@ -12,7 +13,7 @@ use crate::{
         style::{text, weight},
     },
 };
-use gpui::{AnyElement, ClickEvent, Context, ElementId, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, div, prelude::*};
 use sheprd_commands::Command;
 
 impl Smoke {
@@ -33,7 +34,7 @@ impl Smoke {
         let label = div()
             .min_w_0()
             .truncate()
-            .text_size(px(text::NAME))
+            .text_points(text::NAME)
             .when(space.current, |name| name.font_weight(weight::BOLD));
         let selector = format!("sidebar-space-name-{}-{}", row.host, space.id);
         div()

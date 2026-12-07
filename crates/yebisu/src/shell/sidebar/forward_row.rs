@@ -4,6 +4,7 @@
 //! host; a long press offers Open and Stop (Dismiss once ended). The rows
 //! stay when their host is collapsed, so a running forward never hides.
 use super::long_press::{AGENT_MENU_WIDTH, PressedRow, long_press_layer};
+use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
     app::Smoke,
     forwards::State,
@@ -70,7 +71,7 @@ impl Smoke {
             .pb(px(PADDING_VERTICAL))
             .pr(px(PADDING_RIGHT))
             .pl(px(PADDING_LEFT))
-            .text_size(px(text::BASE))
+            .text_points(text::BASE)
             .line_height(px(LINE_HEIGHT))
             .child(
                 div()
@@ -106,7 +107,7 @@ impl Smoke {
             element = element.child(
                 div()
                     .pl(px(metric::INSET))
-                    .text_size(px(text::SECONDARY))
+                    .text_size(drawn(text::SECONDARY))
                     .text_color(rgb(color::MUTED))
                     .child(reason.text(&name, remote)),
             );
@@ -215,7 +216,7 @@ impl Smoke {
                     .px(px(MENU_ROW_LEFT))
                     .flex()
                     .items_center()
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .font_weight(crate::shell::style::weight::BOLD)
                     .text_color(rgb(color::MUTED))
                     .child(forward_sheet::LIST_HEADING),
@@ -245,7 +246,7 @@ impl Smoke {
                 .items_center()
                 .rounded(px(crate::shell::style::radius::CONTROL))
                 .bg(rgb(MENU_BUTTON_FILL))
-                .text_size(px(text::BASE))
+                .text_points(text::BASE)
                 .child(label)
         };
         let mut buttons = div().flex().items_center().gap(px(metric::INLINE_GAP));
@@ -315,7 +316,7 @@ impl Smoke {
         if let State::Ended(reason) = state {
             row = row.child(
                 div()
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .text_color(rgb(color::MUTED))
                     .child(reason.text(name, remote)),
             );

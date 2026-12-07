@@ -4,6 +4,7 @@
 //! press, inside the terminal's bounds, and reserves no layout height. It is
 //! a front layer: presses and scrolls on it never reach the terminal.
 use super::touch::{Card, Phase, Proof};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::style::{color, metric, radius, shadow, text, weight},
@@ -136,7 +137,7 @@ impl Smoke {
             .child(
                 div()
                     .debug_selector(|| "url-card-heading".into())
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .font_weight(weight::SEMIBOLD)
                     .child(heading(&card)),
             )
@@ -148,13 +149,13 @@ impl Smoke {
                     .min_h_0()
                     .overflow_y_scroll()
                     .whitespace_normal()
-                    .text_size(px(text::SECONDARY))
+                    .text_points(text::SECONDARY)
                     .child(target.unwrap_or_default()),
             )
             .children(card.label.as_ref().map(|label| {
                 div()
                     .debug_selector(|| "url-card-label".into())
-                    .text_size(px(text::SMALL))
+                    .text_points(text::SMALL)
                     .text_color(rgb(color::MUTED))
                     .truncate()
                     .child(format!("Link text: {}", drawn(label)))

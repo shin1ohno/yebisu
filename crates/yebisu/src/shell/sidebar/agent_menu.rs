@@ -6,6 +6,7 @@
 //! `open_herdr2_row` (Herdr 2 pins are not implemented and its panes are
 //! not renamed, `shell/rename/herdr2.rs`).
 use super::{AgentIdentity, long_press::AGENT_MENU_WIDTH, view::SidebarTap};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
@@ -295,7 +296,7 @@ impl Smoke {
             div()
                 .px(px(metric::SIDE))
                 .pb(px(metric::MENU_PADDING))
-                .text_size(px(text::SECONDARY))
+                .text_points(text::SECONDARY)
                 .text_color(rgb(color::DISABLED))
                 .child(why)
         }));

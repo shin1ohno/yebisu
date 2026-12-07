@@ -3,6 +3,7 @@
 //! the button goes with the next surface at offset 0. The design is written
 //! in the issue (there is no canvas file): 32 pt high, 16 pt from the pane's
 //! right edge and 12 pt from its bottom.
+use crate::shell::text_size::TextPoints as _;
 use crate::{app::Smoke, shell::style::color};
 use gpui::{
     AnyElement, Bounds, Context, PathBuilder, Pixels, Role, canvas, div, point, prelude::*, px,
@@ -90,7 +91,7 @@ impl Smoke {
                     .bg(rgb(color::RAISED))
                     .border_1()
                     .border_color(rgb(color::SEPARATOR))
-                    .text_size(px(TEXT))
+                    .text_points(TEXT)
                     .text_color(rgb(color::TEXT))
                     .cursor_pointer()
                     .child(down_arrow())

@@ -1,20 +1,24 @@
-//! App zoom: one size for the whole window, text, boxes and spacing alike.
+//! App zoom: one size for the whole window.
 //!
-//! herdr-uikit draws the window larger (`set_window_content_scale`): at 125%
-//! GPUI lays out a window 1 / 1.25 as large at 1.25 times the resolution, so
-//! every size in this crate stays as written. Only lengths that UIKit fixes on
-//! the screen (the status bar, a docked keyboard) are divided by the scale.
+//! Above 100% text, boxes and spacing grow alike. herdr-uikit draws the window
+//! larger (`set_window_content_scale`): at 125% GPUI lays out a window 1 / 1.25
+//! as large at 1.25 times the resolution, so every size in this crate stays as
+//! written. Only lengths that UIKit fixes on the screen (the status bar, a
+//! docked keyboard) are divided by the scale.
+//!
+//! Below 100% the window keeps its scale, so every control stays as easy to
+//! tap, and only text shrinks (`shell/text_size.rs`, `terminal_font`).
 use crate::{
     app::Smoke,
     layout::{ControlsReach, Size},
-    shell::fit,
+    shell::{fit, text_size},
 };
 use gpui::{Context, Keystroke, Pixels, Subscription, Task, Window, WindowInsets, px};
 use sheprd_commands::Command;
 use std::time::{Duration, Instant};
 
 /// Every size offered, in percent and ascending.
-const STEPS: [u16; 6] = [100, 110, 125, 150, 175, 200];
+const STEPS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 
 /// A held key repeats every 33 ms; it moves one step in this time.
 const KEY_INTERVAL: Duration = Duration::from_millis(120);
@@ -22,6 +26,9 @@ const KEY_INTERVAL: Duration = Duration::from_millis(120);
 /// The terminal's program hears of its new size once, this long after the
 /// last step.
 const RESIZE_HOLD: Duration = Duration::from_millis(200);
+
+/// The smallest terminal text, also the lower end of the font setting.
+const TERMINAL_MINIMUM: f32 = 8.0;
 
 /// One of `STEPS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,9 +50,25 @@ impl TextScale {
         self.0
     }
 
-    /// UIKit points per GPUI pixel.
-    pub(crate) fn factor(self) -> f32 {
-        f32::from(self.0) / 100.0
+    /// UIKit points per GPUI pixel; never below 1.
+    pub(crate) fn window_factor(self) -> f32 {
+        f32::from(self.0.max(100)) / 100.0
+    }
+
+    /// How far text shrinks inside the window; never above 1.
+    fn text_factor(self) -> f32 {
+        f32::from(self.0.min(100)) / 100.0
+    }
+
+    /// The terminal's text size and line height where 100% has `size` and `line`.
+    pub(crate) fn terminal_font(self, (size, line): (f32, f32)) -> (f32, f32) {
+        let drawn = (size * self.text_factor()).max(TERMINAL_MINIMUM).min(size);
+        (drawn, line * drawn / size)
+    }
+
+    /// Whether boxes and spacing are larger than at 100%.
+    pub(crate) fn enlarges(self) -> bool {
+        self > Self::default()
     }
 
     pub(crate) fn all() -> impl DoubleEndedIterator<Item = Self> {
@@ -161,6 +184,12 @@ impl TextScaleState {
         self.after(step).is_some_and(|next| next != self.shown())
     }
 
+    /// The percentage of the frame being drawn (Simulator QA).
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    pub(crate) fn percent_in_force(&self) -> f32 {
+        (self.in_force * self.shown().text_factor() * 100.0).round()
+    }
+
     pub(crate) fn holds_resize(&self) -> bool {
         self.resize_hold.is_some()
     }
@@ -188,7 +217,9 @@ impl Smoke {
             .rev()
             .find(|step| self.window_holds(*step, window))
             .unwrap_or_default();
-        let wanted = self.text_scale.shown().factor();
+        let shown = self.text_scale.shown();
+        text_size::set_factor(shown.text_factor());
+        let wanted = shown.window_factor();
         #[cfg(test)]
         {
             self.text_scale.requested = Some(wanted);
@@ -210,7 +241,7 @@ impl Smoke {
         // the very limit would otherwise change its answer with each frame.
         let at_step = |length: f32| {
             let points = (length * self.text_scale.in_force * 64.0).round() / 64.0;
-            points / step.factor()
+            points / step.window_factor()
         };
         let viewport = window.viewport_size();
         let size = Size::new(
@@ -231,7 +262,7 @@ impl Smoke {
         };
         let terminal = self.compact_fit_for(size, &insets).unwrap_or_else(|| {
             let fills_screen = self.platform_window_fills_screen(window);
-            self.layout_at(size, &insets, controls, fills_screen, step.factor())
+            self.layout_at(size, &insets, controls, fills_screen, step.window_factor())
                 .terminal
         });
         fit::too_small(terminal).is_none()
