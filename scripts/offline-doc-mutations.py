@@ -155,7 +155,7 @@ def case(name, path, anchor, replacement, test, assertion_file):
 
 
 FAKE_SPACE = 'crate::core::DocSpace { id: match &selection { InitialDocSelection::Space(id) => id.clone(), InitialDocSelection::Local => String::new() }, name: String::new(), auto_name: false, folder: String::new(), tabs: Vec::new(), busy: Vec::new() }'
-FALLBACK = '.unwrap_or_else(|| crate::core::DocCatalog { state: DocRows::Readable(vec![' + FAKE_SPACE + ']), selected: None, local_tabs: 1, version: 0 })'
+FALLBACK = '.unwrap_or_else(|| crate::core::DocCatalog { state: DocRows::Readable(vec![' + FAKE_SPACE + ']), selected: None, local: vec![Vec::new()], version: 0 })'
 
 APPLY = """    super::start_selection::apply(
         initial_doc_selection,
@@ -188,8 +188,8 @@ MOVE_SECTION = APPLY + """    #[cfg(test)]
 
 CASES = [
     case("document rows", SESSION, "if let Some(doc) = &entry.doc {", "if let Some(doc) = &entry.doc && false {", "offline_doc_projection_preserves_document_rows", ROWS_TEST),
-    case("fabricated local row", SESSION, "if doc.local_tabs > 0 {", "if true {", "offline_doc_projection_preserves_document_rows", ROWS_TEST),
-    case("missing local row", SESSION, "if doc.local_tabs > 0 {", "if false {", "offline_doc_empty_unreadable_and_local_rules", ROWS_TEST),
+    case("fabricated local row", SESSION, "if !doc.local.is_empty() {", "if true {", "offline_doc_projection_preserves_document_rows", ROWS_TEST),
+    case("missing local row", SESSION, "if !doc.local.is_empty() {", "if false {", "offline_doc_empty_unreadable_and_local_rules", ROWS_TEST),
     case("departure snapshot", "crates/yebisu/src/board.rs", "                previous.note_listed();\n", "", "offline_doc_snapshots_unnoted_drawable_catalog_on_departure", ROWS_TEST),
     case("cached activity", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);\n        entry.spaces = listed_spaces(current, listed);", '        let (spaces, agents) = catalog_content(&entry.host, entry.generation, "", listed, &[], state);\n        entry.spaces = spaces;\n        entry.agents = agents;', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
     case("observe cached statuses", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);", '        state.forget(&entry.host, HerdrKind::Herdr2);\n        let _ = catalog_content(&entry.host, entry.generation, "", listed, &[], state);', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
@@ -224,7 +224,7 @@ CASES = [
     case("unreadable fresh document", SELECT, "let DocRows::Readable(spaces) = catalog.state else {\n        return Err(crate::Error::CoreDocSelectionUnavailable);\n    };", "let spaces = match catalog.state { DocRows::Readable(spaces) => spaces, _ => vec![" + FAKE_SPACE + "] };", "initial_selection_rejects_unreadable_document", SELECT_TEST),
     case("fresh space membership", SELECT, "if !spaces.iter().any(|space| space.id == id) {", "if false {", "initial_selection_rejects_missing_space", SELECT_TEST),
     case("deleted space without side effects", SELECT, "if !spaces.iter().any(|space| space.id == id) {", "if false {", "initial_selection_deleted_space_has_no_wire_side_effects", SELECT_TEST),
-    case("fresh local membership", SELECT, "if catalog.local_tabs == 0 {", "if false {", "initial_selection_rejects_missing_local", SELECT_TEST),
+    case("fresh local membership", SELECT, "if catalog.local.is_empty() {", "if false {", "initial_selection_rejects_missing_local", SELECT_TEST),
     case("apply selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "initial_selection_space_selects_fresh_target", SELECT_TEST),
     case("first local surface selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "initial_selection_local_restores_saved_tabs", SELECT_TEST),
     case("first surface selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "offline_doc_reopens_second_space", ROWS_TEST),

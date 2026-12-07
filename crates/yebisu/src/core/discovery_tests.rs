@@ -33,6 +33,22 @@ fn discovery_launches_python_in_isolated_mode_with_the_script_on_stdin() {
     )));
 }
 
+/// A core lists the terminals of the machines it added too; only its own
+/// live ones get a tab unasked.
+#[test]
+fn another_machines_terminal_gets_no_tab_of_its_own() -> crate::Result<()> {
+    let list = SessionList::default();
+    let output = br#"["external",["c0ffee",[{"address":"t1","state":"live"},{"address":"box/t7","state":"live","status":{"state":"blocked"}}]]]"#;
+    assert!(poll(&list, Some(output))?);
+    let tabs = external(&list)
+        .tabs
+        .into_iter()
+        .map(|tab| tab.panes)
+        .collect::<Vec<_>>();
+    assert_eq!(tabs, [["t1"]]);
+    Ok(())
+}
+
 #[test]
 fn one_discovery_failure_keeps_confirmed_external_sessions() -> crate::Result<()> {
     let list = SessionList::default();

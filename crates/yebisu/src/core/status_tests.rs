@@ -240,6 +240,7 @@ fn the_core_listing_fills_the_session_statuses() {
         listed.iter().any(|s| s.address == "t1") && listed.iter().all(|s| s.status.is_none()),
         "the mock's terminals, none reporting a status: {listed:?}"
     );
+    assert_eq!(session.pids().get("t1"), Some(&100));
 }
 
 #[test]

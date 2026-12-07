@@ -235,7 +235,7 @@ fn offline_doc_projection_preserves_document_rows() {
             },
         ]),
         selected: Some("two".into()),
-        local_tabs: 0,
+        local: Vec::new(),
         version: 1,
     };
     let listed = [SessionInfo {
@@ -486,7 +486,7 @@ fn offline_doc_cached(
         doc: Some(crate::core::DocCatalog {
             state,
             selected: None,
-            local_tabs,
+            local: (0..local_tabs).map(|n| vec![format!("t9{n}")]).collect(),
             version: 1,
         }),
     }

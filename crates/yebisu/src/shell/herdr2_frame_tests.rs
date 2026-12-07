@@ -5,6 +5,8 @@ use crate::shell::{
     sidebar::{SidebarState, model::HostLink},
 };
 
+#[path = "herdr2_frame_tests/agent_places.rs"]
+mod agent_places;
 #[path = "herdr2_frame_tests/chrome.rs"]
 mod chrome;
 #[path = "herdr2_frame_tests/connection.rs"]
@@ -77,7 +79,7 @@ fn host_entry(
     rows::host_entry(
         entry,
         HERDR2_SESSION,
-        (&rows::bootstrap_catalog(HERDR2_SESSION), &[]),
+        (&rows::bootstrap_catalog(HERDR2_SESSION, statuses), &[]),
         statuses,
         state,
     )

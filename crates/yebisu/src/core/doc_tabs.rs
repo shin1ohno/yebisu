@@ -122,11 +122,8 @@ impl DocTabs {
         self.tried = true;
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         backup()?;
-        let tabs = match &self.local {
-            Some((tabs, _)) => tabs,
-            None => &workspace.tabs,
-        };
-        let tabs = tabs
+        let tabs = self
+            .local(workspace)
             .iter()
             .map(|tab| {
                 let panes = tab.layout.ids.iter().map(|terminal| {
@@ -270,8 +267,9 @@ impl DocTabs {
     /// Close Space (#231): the space leaves the document, then its live
     /// terminals end, in the official app's order (`window.rs`
     /// `space.close`: `remove_space`, then `close_terminals`). A terminal
-    /// whose kill fails keeps running in no document block, so it shows as
-    /// an iPad-only tab rather than going unseen; the error says so.
+    /// whose kill fails keeps running in no document block; the error says
+    /// so. One of this core can come back as an iPad-only tab
+    /// (`reconcile_live`), another machine's does not.
     pub(super) fn close_space(
         &self,
         backend: &CoreBackend,
@@ -532,7 +530,14 @@ impl DocTabs {
                 .space
                 .clone()
                 .filter(|_| self.local.is_some()),
-            local_tabs: self.local_tabs(workspace),
+            local: self
+                .local(workspace)
+                .iter()
+                .map(|tab| {
+                    let ids = tab.layout.ids.iter();
+                    ids.map(|id| id.as_str().to_owned()).collect()
+                })
+                .collect(),
             version: self.version,
         })
     }
@@ -558,10 +563,14 @@ impl DocTabs {
             "last": self.stats.last})
     }
 
-    fn local_tabs(&self, workspace: &Workspace) -> usize {
+    fn local<'a>(&'a self, workspace: &'a Workspace) -> &'a [Tab] {
         self.local
             .as_ref()
-            .map_or(workspace.tabs.len(), |(tabs, _)| tabs.len())
+            .map_or(&workspace.tabs, |(tabs, _)| tabs)
+    }
+
+    fn local_tabs(&self, workspace: &Workspace) -> usize {
+        self.local(workspace).len()
     }
 
     fn view(&self) -> Option<&View> {

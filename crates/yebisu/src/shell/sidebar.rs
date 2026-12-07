@@ -224,6 +224,7 @@ pub(crate) struct AgentIdentity {
 pub(crate) struct AgentRow {
     pub(crate) identity: AgentIdentity,
     pub(crate) name: String,
+    /// From 1; 0 for an agent in no tab.
     pub(crate) tab: u64,
     pub(crate) status: SidebarStatus,
     pub(crate) received: u64,
@@ -285,26 +286,30 @@ pub(crate) fn display_name(row: &AgentRow, all: &[AgentRow]) -> String {
             && other.identity.kind == row.identity.kind
     });
     if collides {
-        format!(
-            "{} · tab {} · pane {}",
-            row.name, row.tab, row.identity.pane
-        )
+        let tab = match row.tab {
+            0 => String::new(),
+            tab => format!(" · tab {tab}"),
+        };
+        format!("{}{tab} · pane {}", row.name, row.identity.pane)
     } else {
         row.name.clone()
     }
 }
 
-/// Spoken name: always includes tab and pane (S-8).
+/// Spoken name: always includes the pane, and the tab of one in a tab (S-8).
 pub(crate) fn accessibility_name(row: &AgentRow, host: &HostName) -> String {
     let kind = match row.identity.kind {
         HerdrKind::Herdr1 => "",
         HerdrKind::Herdr2 => ", Herdr 2",
     };
+    let tab = match row.tab {
+        0 => String::new(),
+        tab => format!(", tab {tab}"),
+    };
     format!(
-        "{}, {}, tab {}, pane {}, {host}{kind}",
+        "{}, {}{tab}, pane {}, {host}{kind}",
         row.name,
         row.status.label(),
-        row.tab,
         row.identity.pane,
     )
 }

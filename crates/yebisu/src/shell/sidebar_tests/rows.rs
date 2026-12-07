@@ -119,6 +119,7 @@ fn status_less_terminal_is_not_an_agent() {
         .map(|row| model::AgentLine {
             shown: row.name.clone(),
             space: Some("Space".into()),
+            space_id: Some("s".into()),
             row,
         })
         .collect();

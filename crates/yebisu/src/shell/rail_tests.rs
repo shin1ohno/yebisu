@@ -10,6 +10,8 @@ mod agent_icon;
 mod canvas;
 #[path = "rail_tests/collapse.rs"]
 mod collapse;
+#[path = "rail_tests/document_spaces.rs"]
+mod document_spaces;
 #[path = "rail_tests/entries.rs"]
 mod entries;
 #[path = "rail_tests/navigation.rs"]

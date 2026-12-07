@@ -237,8 +237,8 @@ pub(crate) struct DocCatalog {
     pub(crate) state: DocRows,
     /// The document space drawn; `None` while the iPad-only tabs are.
     pub(crate) selected: Option<String>,
-    /// The iPad-only tabs: terminals of this core in no document block.
-    pub(crate) local_tabs: usize,
+    /// The terminals of each iPad-only tab: they are in no document block.
+    pub(crate) local: Vec<Vec<String>>,
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
@@ -263,6 +263,12 @@ pub(crate) struct DocSpace {
     /// Its live terminals that run a program or an agent: Close Space
     /// asks first when there is one (#231).
     pub(crate) busy: Vec<String>,
+}
+
+/// The machine and its own terminal address, for a terminal of another
+/// machine this core added (`box/t7`); `None` for this core's own.
+pub(crate) fn other_machine(address: &str) -> Option<(&str, &str)> {
+    address.split_once('/')
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -702,6 +708,10 @@ impl Session {
     /// `None` before the first list (Close Space asks from it, #249).
     pub(crate) fn busy(&self) -> Option<Vec<String>> {
         self.statuses.busy()
+    }
+    /// The process of each terminal the poll listed last.
+    pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {
+        self.statuses.pids()
     }
     #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {

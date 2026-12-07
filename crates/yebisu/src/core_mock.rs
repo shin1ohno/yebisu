@@ -331,7 +331,7 @@ impl Host {
                     );
                     let mut channel = None;
                     let terminal = |id: &str| {
-                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"screen":"","cols":80,"rows":24});
+                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":80,"rows":24});
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {

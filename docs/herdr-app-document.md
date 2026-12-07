@@ -123,6 +123,21 @@ tests it runs one at a time:
 
     YEBISU_HERDR_CORE_TEST_BINARY=/path/to/herdr-core cargo test -p yebisu herdr_doc_live -- --ignored --test-threads=1
 
+## Which row an agent marks
+
+herdr-core lists every terminal it knows: those in document tabs, those in
+iPad-only tabs, those in no tab (another client's `hc run`), and those of the
+machines it added (`box/t7`). A space row's dot and tags come only from the
+terminals in its tabs, and `default` is the row of the iPad-only tabs. The
+collapsed rail counts the same way (`place` in `shell/herdr2_frame/session.rs`).
+
+AGENTS keeps an agent in no tab, named by its host alone, or by its machine
+and the host that listed it (`box · pro-dev`). When that machine is a connected
+host here too, only its own row stays: the two lists give one terminal the same
+address on its machine and the same process id. Only the session each host
+shows is compared. Another machine's terminal gets an iPad-only tab when its
+row is tapped, never on its own.
+
 ## Ended terminals leave the document
 
 The official app keeps its model true to herdr-core on every listing

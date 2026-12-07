@@ -3,7 +3,6 @@
 use super::{
     DIVIDER_WIDTH, EDGE_PAD, FOOTER_BUTTON_HEIGHT, HOST_DIVIDER_MARGIN, ITEM_GAP,
     RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace,
-    agents::core_agent_session,
     icons::{RailIcon, icon},
     menu::long_press_layer,
     rail_items, rail_metrics,
@@ -112,7 +111,7 @@ impl Smoke {
                                     .agents
                                     .iter()
                                     .filter(|line| {
-                                        core_agent_session(&line.row.identity.pane) == space.id
+                                        line.space_id.as_deref() == Some(space.id.as_str())
                                     })
                                     .map(|line| line.row.status)
                                     .collect(),

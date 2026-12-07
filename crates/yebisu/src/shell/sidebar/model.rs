@@ -207,7 +207,12 @@ fn space_entry_with_reason(
 pub(crate) struct AgentLine {
     pub(crate) row: AgentRow,
     pub(crate) shown: String,
+    /// The name shown before the host: its space, or the other machine that
+    /// runs it.
     pub(crate) space: Option<String>,
+    /// The space row (`SpaceEntry::id`) whose status it counts in; `None`
+    /// for an agent in no tab of this host.
+    pub(crate) space_id: Option<String>,
 }
 
 impl AgentLine {
@@ -435,6 +440,7 @@ pub(crate) fn snapshot_content(
             lines.push(AgentLine {
                 shown: display_name(row, &rows),
                 space: Some(name.clone()),
+                space_id: Some(space.workspace_id.clone()),
                 row: row.clone(),
             });
         }
@@ -473,6 +479,7 @@ pub(crate) fn snapshot_content(
         lines.push(AgentLine {
             shown: row.name.clone(),
             space: None,
+            space_id: None,
             row,
         });
     }
