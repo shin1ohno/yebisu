@@ -257,6 +257,13 @@ fn offset(this: &Smoke) -> Option<u64> {
         .map(|scroll| scroll.offset_from_bottom)
 }
 
+/// The lines the only pane holds, its history and its screen.
+fn lines(this: &Smoke) -> Option<u64> {
+    let surface = this.terminal.live.surface.as_ref()?;
+    let scroll = surface.panes.first()?.scroll?;
+    Some(scroll.max_offset_from_bottom + scroll.viewport_rows)
+}
+
 /// T33 (issue #137 PR 6): a Herdr 2 pane scrolled back shows Jump to
 /// bottom; the tap and starting a composition return it to the bottom, and
 /// nothing goes to a program that reads the mouse.
@@ -271,7 +278,11 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     });
     // History: the mock core echoes what is typed.
     typed(&view, cx, &wire, &"history\r\n".repeat(80));
-    pump(&view, cx, |this| offset(this) == Some(0));
+    // All of it, at the bottom: rows that arrive after the wheel would move
+    // the offset of a scrolled-back pane.
+    pump(&view, cx, |this| {
+        offset(this) == Some(0) && lines(this).is_some_and(|lines| lines > 80)
+    });
     let back = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
         wheel(view, cx, &pane, 10.);
         pump(view, cx, |this| offset(this) == Some(10));

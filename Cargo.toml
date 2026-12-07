@@ -11,7 +11,7 @@ version = "0.1.1"
 [workspace.dependencies]
 base64 = "0.23.1"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
-herdr-uikit = { git = "https://github.com/shin1ohno/herdr-uikit", rev = "a28869f0f41155b75ac925946674d6f71d1dc3df" }
+herdr-uikit = { git = "https://github.com/shin1ohno/herdr-uikit", rev = "f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5" }
 "herdr-ssh" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
 "sheprd-core-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
 "sheprd-backend" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }

@@ -36,7 +36,7 @@ impl Smoke {
     pub(in crate::shell) fn key_surface(&self, size: Size, ime: &Edges<Pixels>) -> Surface {
         bar::surface(
             self.shell.fit.keyboard_placement,
-            crate::shell::fit::software_keyboard_docked(size, ime),
+            crate::shell::fit::software_keyboard_docked(size, ime, self.text_scale.in_force),
             self.hardware_keyboard_attached(),
             self.native_field_open(),
         )
@@ -70,7 +70,7 @@ impl Smoke {
     ) -> Option<Layout> {
         bar::layout(
             self.shell.fit.keyboard_placement,
-            crate::shell::fit::software_keyboard_docked(size, ime),
+            crate::shell::fit::software_keyboard_docked(size, ime, self.text_scale.in_force),
             size.height,
             previous,
             self.hardware_keyboard_attached(),
@@ -127,7 +127,8 @@ impl Smoke {
                 self.shell.fit.keyboard_placement,
                 crate::shell::fit::software_keyboard_docked(
                     size,
-                    &self.platform_insets(window).ime
+                    &self.platform_insets(window).ime,
+                    self.text_scale.in_force,
                 ),
                 size.height,
                 layout,

@@ -62,6 +62,8 @@ mod terminal_links;
 mod terminal_view;
 #[cfg(any(target_os = "ios", test))]
 mod text_gate;
+#[cfg(any(target_os = "ios", test))]
+mod text_scale;
 
 #[cfg(any(target_os = "ios", test))]
 mod input_geometry;

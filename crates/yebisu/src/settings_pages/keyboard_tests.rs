@@ -122,7 +122,9 @@ fn herdr_prefix_chords_stay_available_under_priority_with_command_control() {
                 .iter()
                 .find(|page| page.label == row.label)
                 .unwrap_or_else(|| panic!("missing {}", row.label));
-            let app_key_masked = row.info.command == Command::Palette && priority && control;
+            let app_key = row.info.command == Command::Palette
+                || Step::for_command(row.info.command).is_some();
+            let app_key_masked = app_key && priority && control;
             assert_eq!(
                 page.shortcut_eligible,
                 catalog_availability(&terminal, row) && !app_key_masked

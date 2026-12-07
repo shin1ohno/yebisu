@@ -43,6 +43,9 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         RenameWorkspace => (2, 1),
         Find => (2, 2),
         ToggleSidebar => (2, 3),
+        IncreaseFontSize => (2, 4),
+        DecreaseFontSize => (2, 5),
+        ResetFontSize => (2, 6),
         _ => return None,
     })
 }

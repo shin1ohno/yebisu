@@ -238,22 +238,22 @@ const WINDOW_TOP: f32 = 32.0;
 
 #[test]
 fn a_window_with_controls_moves_its_top_row_into_the_band() {
-    let band = super::super::top_band(WINDOW_TOP, true);
+    let band = super::super::top_band(WINDOW_TOP, true, 1.0);
     assert_eq!(band.safe_top, 0.0);
     assert_eq!(band.status_icons, super::super::STATUS_ICONS_REACH);
     // Clear of the screen's top edge (10 pt on the iPadOS 26.5 Simulator)
     // there is no status bar to keep clear of.
-    let clear = super::super::top_band(10.0, true);
+    let clear = super::super::top_band(10.0, true, 1.0);
     assert_eq!((clear.safe_top, clear.status_icons), (0.0, 0.0));
 }
 
 #[test]
 fn full_screen_and_a_mac_keep_the_reported_top() {
     for top in [0.0, 24.0, WINDOW_TOP] {
-        let band = super::super::top_band(top, false);
+        let band = super::super::top_band(top, false, 1.0);
         assert_eq!((band.safe_top, band.status_icons), (top, 0.0));
     }
-    let nan = super::super::top_band(f32::NAN, false);
+    let nan = super::super::top_band(f32::NAN, false, 1.0);
     assert_eq!((nan.safe_top, nan.status_icons), (0.0, 0.0));
 }
 

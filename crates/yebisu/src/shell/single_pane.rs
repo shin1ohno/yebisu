@@ -16,7 +16,7 @@ use sheprd_client::protocol::ClientShellSnapshot;
 use sheprd_commands::Command;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -330,14 +330,15 @@ impl ColumnMetrics {
 /// The latest column, shared between the UI thread (writer) and the Herdr 2
 /// worker (reader). The view hands its mailbox to the worker it starts
 /// (`Session::start`), and the worker reads only that one. Production code
-/// uses the one process-wide mailbox; a test builds its own with
-/// [`Mailbox::detached`] so it never leaks into another test's worker.
+/// uses the one process-wide mailbox. In tests each view has its own: tests
+/// run side by side, and another one's column would rearrange the panes.
 #[derive(Clone, Debug)]
 pub(crate) struct Mailbox(Arc<Mutex<Option<ColumnMetrics>>>);
 
 impl Mailbox {
+    #[cfg(not(test))]
     fn global() -> Self {
-        static GLOBAL: OnceLock<Mailbox> = OnceLock::new();
+        static GLOBAL: std::sync::OnceLock<Mailbox> = std::sync::OnceLock::new();
         GLOBAL.get_or_init(Self::detached).clone()
     }
 
@@ -355,8 +356,14 @@ impl Mailbox {
 }
 
 impl Default for Mailbox {
+    #[cfg(not(test))]
     fn default() -> Self {
         Self::global()
+    }
+
+    #[cfg(test)]
+    fn default() -> Self {
+        Self::detached()
     }
 }
 

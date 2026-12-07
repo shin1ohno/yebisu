@@ -106,11 +106,15 @@ Later moves, oldest first:
   through a transform over its old bounds gets its transform reset and its
   frame refit (`scene_fit.rs`), and each geometry change records
   `scene_fit_*` diagnostic codes.
+- The app zoom moved it to the PR 47 merge commit
+  f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5, a descendant of a28869f:
+  `set_window_content_scale` and `window_content_scale`. Lengths passed to
+  the library, native font sizes included, are in GPUI pixels.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to a28869f. A later bump appends its move to this list.
+identical from 99d7928 to f201b3f. A later bump appends its move to this list.
 
-The current pin is herdr-uikit a28869f0f41155b75ac925946674d6f71d1dc3df.
+The current pin is herdr-uikit f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.

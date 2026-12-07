@@ -25,6 +25,7 @@ use crate::{
         ControlsClearance, ControlsReach, Rect, Regions, Size, TERMINAL_MIN_HEIGHT,
         TERMINAL_MIN_WIDTH, TerminalFit, TooSmall,
     },
+    text_scale::Step,
 };
 use gpui::{AnyElement, Context, Edges, Pixels, Window, canvas, div, prelude::*, px, rgb};
 
@@ -128,6 +129,15 @@ pub(crate) fn status_bar_overflow_with(available_width: f32, m5_width: f32) -> V
     moved
 }
 
+/// `too_small` in points, for a window at the content scale `scale`.
+fn in_points(too_small: &TooSmall, scale: f32) -> TooSmall {
+    let points = |size: Size| Size::new(size.width * scale, size.height * scale);
+    TooSmall {
+        available: points(too_small.available),
+        minimum: points(too_small.minimum),
+    }
+}
+
 /// The message under the title: what the terminal needs and what it has.
 pub(crate) fn too_small_message(too_small: &TooSmall) -> String {
     format!(
@@ -176,13 +186,16 @@ pub(crate) fn docked_keyboard_height(window: Size, keyboard: Option<Rect>) -> f3
     }
 }
 
+/// A docked keyboard taller than this on the screen is the software keyboard;
+/// the measured bar of a hardware keyboard's input assistant was ≤71 pt.
+pub(crate) const SOFTWARE_KEYBOARD_MIN_HEIGHT: f32 = 120.0;
+
 /// Whether the bottom inset is a full-width docked software keyboard. The
 /// keyboard guide also includes short bars (a hardware keyboard's input
-/// assistant, or a safe-area inset), which are not.
-pub(crate) fn software_keyboard_docked(window: Size, ime: &Edges<Pixels>) -> bool {
-    // Same discriminator as the status bar; the measured assistant was ≤71 pt.
-    const SOFTWARE_KEYBOARD_MIN_HEIGHT: f32 = 120.0;
-    docked_keyboard_height(window, ime_keyboard(window, ime)) > SOFTWARE_KEYBOARD_MIN_HEIGHT
+/// assistant, or a safe-area inset), which are not. `scale` is the window's
+/// content scale: the keyboard keeps its size on the screen.
+pub(crate) fn software_keyboard_docked(window: Size, ime: &Edges<Pixels>, scale: f32) -> bool {
+    docked_keyboard_height(window, ime_keyboard(window, ime)) * scale > SOFTWARE_KEYBOARD_MIN_HEIGHT
 }
 
 /// The keyboard as a rect from the platform's keyboard insets, `None` when
@@ -300,8 +313,12 @@ impl Smoke {
                         .max_w(px(420.))
                         .text_size(px(text::NAME))
                         .text_color(rgb(color::MUTED))
-                        .child(too_small_message(&verdict)),
+                        .child(too_small_message(&in_points(
+                            &verdict,
+                            self.text_scale.in_force,
+                        ))),
                 )
+                .children(self.too_small_zoom_reset(cx))
                 .child(
                     canvas(
                         |_, _, _| (),
@@ -321,6 +338,25 @@ impl Smoke {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The way back from a size that left no room, without a keyboard.
+    fn too_small_zoom_reset(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const LABEL: &str = "Zoom to 100%";
+        self.text_scale.can(Step::Reset).then(|| {
+            crate::settings_sheet::button("too-small-zoom-reset", LABEL, true)
+                .relative()
+                .flex()
+                .items_center()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.step_text_scale(Step::Reset, cx);
+                }))
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::TOO_SMALL_ZOOM_RESET,
+                    LABEL,
+                ))
+                .into_any_element()
+        })
     }
 
     pub(super) fn hardware_keyboard_attached(&self) -> bool {

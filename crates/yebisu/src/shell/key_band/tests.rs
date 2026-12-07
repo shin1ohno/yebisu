@@ -274,7 +274,7 @@ fn only_a_full_width_docked_software_keyboard_counts_as_docked() {
         (0., 0., false),
     ] {
         assert_eq!(
-            fit::software_keyboard_docked(window, &insets(height, left).ime),
+            fit::software_keyboard_docked(window, &insets(height, left).ime, 1.0),
             expected,
             "{height} {left}"
         );

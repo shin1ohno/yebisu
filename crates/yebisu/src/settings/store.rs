@@ -43,6 +43,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         board_hidden: boolean("board_hidden")?,
         drag_select: optional_boolean("drag_select", true)?,
         copy_on_select: optional_boolean("copy_on_select", false)?,
+        text_scale: super::text_scale::load(&value),
         ..Values::default()
     };
     super::input_options::load(&value, &mut values);
@@ -81,6 +82,7 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         }
         if let Some(document) = document.as_object_mut() {
             super::input_options::save(document, values);
+            super::text_scale::save(document, values.text_scale);
         }
         let bytes = serde_json::to_vec(&document)
             .map_err(|_| Error::Settings("invalid local settings".into()))?;

@@ -235,8 +235,8 @@ impl Smoke {
 
     /// The root fields only the window knows: the docked keyboard's height
     /// in points (0 without one; above about 120 it is the software
-    /// keyboard, `status_bar::SOFTWARE_KEYBOARD_MIN_HEIGHT`) and the
-    /// viewport (width, height).
+    /// keyboard, `fit::SOFTWARE_KEYBOARD_MIN_HEIGHT`), the viewport
+    /// (width, height) in points, and the app zoom shown in percent.
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(crate) fn qa_ax_window_fields(
         &self,
@@ -246,11 +246,16 @@ impl Smoke {
         use serde_json::json;
         let viewport = window.viewport_size();
         let size = Size::new(f32::from(viewport.width), f32::from(viewport.height));
+        let scale = self.text_scale.in_force;
         let ime = self.platform_insets(window).ime;
         let keyboard = fit::docked_keyboard_height(size, fit::ime_keyboard(size, &ime));
         vec![
-            ("keyboard", json!(keyboard.round())),
-            ("viewport", json!([size.width.round(), size.height.round()])),
+            ("keyboard", json!((keyboard * scale).round())),
+            (
+                "viewport",
+                json!([(size.width * scale).round(), (size.height * scale).round()]),
+            ),
+            ("zoom", json!((scale * 100.0).round())),
             // The window's scene is foreground-active (not behind Control
             // Center, a system alert or another focused scene).
             ("active", json!(window.is_window_active())),

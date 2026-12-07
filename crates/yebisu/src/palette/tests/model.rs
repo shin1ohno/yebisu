@@ -154,6 +154,9 @@ fn browse_groups_and_missing_tabs() {
             (2, Command::RenameWorkspace),
             (2, Command::Find),
             (2, Command::ToggleSidebar),
+            (2, Command::IncreaseFontSize),
+            (2, Command::DecreaseFontSize),
+            (2, Command::ResetFontSize),
         ]);
         let actual: Vec<_> = grouped
             .iter()

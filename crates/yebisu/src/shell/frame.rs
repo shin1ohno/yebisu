@@ -172,7 +172,7 @@ impl Smoke {
         size: Size,
         ime: &gpui::Edges<gpui::Pixels>,
     ) -> bool {
-        fit::software_keyboard_docked(size, ime)
+        fit::software_keyboard_docked(size, ime, self.text_scale.in_force)
             && self.key_surface(size, ime) == key_band::bar::Surface::Bar
     }
 
@@ -210,6 +210,20 @@ impl Smoke {
         controls: ControlsReach,
         fills_screen: bool,
     ) -> Layout {
+        let scale = self.text_scale.in_force;
+        self.layout_at(size, platform, controls, fills_screen, scale)
+    }
+
+    /// `layout_for` at the content scale `scale`, whose GPUI pixels every
+    /// length is in (`text_scale.rs` asks for sizes not yet in force).
+    pub(crate) fn layout_at(
+        &self,
+        size: Size,
+        platform: &gpui::WindowInsets,
+        controls: ControlsReach,
+        fills_screen: bool,
+        scale: f32,
+    ) -> Layout {
         let safe = platform.safe_area;
         // An iPad window showing its window controls; never full screen
         // (no controls) or a Mac (traffic lights, whose own rules apply).
@@ -221,7 +235,7 @@ impl Smoke {
             && !self.platform_traffic_lights_over_content()
             && controls.clearance().shows_controls();
         let reported_top = f32::from(safe.top);
-        let top = layout::top_band(reported_top, windowed);
+        let top = layout::top_band(reported_top, windowed, scale);
         let in_band = self.layout_in_band(size, platform, controls, windowed, top);
         if top.status_icons <= 0.0 {
             return in_band;
@@ -241,7 +255,7 @@ impl Smoke {
             platform,
             controls,
             windowed,
-            layout::top_band(reported_top, false),
+            layout::top_band(reported_top, false, scale),
         );
         if content(&below) > content(&in_band) {
             below
@@ -427,6 +441,7 @@ impl Smoke {
         }
         self.shell.frame.observing_bounds = true;
         cx.observe_window_bounds(window, |this, window, cx| {
+            this.read_content_scale(window);
             let collapsed = this.frame_layout(window).sidebar_collapsed;
             if this.shell.frame.sidebar_collapsed != collapsed {
                 this.shell.frame.sidebar_collapsed = collapsed;

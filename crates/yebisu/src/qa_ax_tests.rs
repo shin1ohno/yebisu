@@ -231,8 +231,9 @@ fn qa_ax_window_fields_name_the_keyboard_and_viewport(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let fields = view.update_in(cx, |this, window, _| this.qa_ax_window_fields(window));
     let names: Vec<&str> = fields.iter().map(|(key, _)| *key).collect();
-    assert_eq!(names, ["keyboard", "viewport", "active"]);
+    assert_eq!(names, ["keyboard", "viewport", "zoom", "active"]);
     assert_eq!(fields[0].1, 0.0, "no keyboard in a test window");
     let viewport = fields[1].1.as_array().map(Vec::len);
     assert_eq!(viewport, Some(2), "{:?}", fields[1].1);
+    assert_eq!(fields[2].1, 100.0);
 }
