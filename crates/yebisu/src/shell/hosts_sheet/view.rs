@@ -1,6 +1,10 @@
 //! Drawing for the first-run frame, the Hosts sheet and the Add host sheet.
 //! Colours and sizes follow canvas AddHost.dc.html; no rule lives here.
-use super::{DEVELOPER_BUTTONS, developer_items, name_field::NameField};
+use super::{
+    DEVELOPER_BUTTONS, developer_items,
+    field_paint::{FieldPaint, border},
+    name_field::NameField,
+};
 use crate::{
     app::Smoke,
     layout::SIDEBAR_WIDTH,
@@ -39,6 +43,8 @@ const FINGERPRINT_SIDE_PADDING: f32 = 14.;
 const UPCOMING_STEP_OPACITY: f32 = 0.6;
 
 const KEY_COPY_LABEL: &str = "Copy authorized_keys line";
+pub(super) const HOST_PLACEHOLDER: &str = "user@host[:port]";
+const ADD_HOST_LABEL: &str = "Add host";
 const HOST_OPEN_LABEL: &str = "Open";
 
 pub(super) fn button(
@@ -287,7 +293,7 @@ impl Smoke {
         };
         let height = (sheet_height(available_height) - (top - margin)).max(0.);
         let body = if is_add {
-            self.add_host_sheet(cx)
+            self.add_host_sheet(window, cx)
         } else {
             self.hosts_list_sheet(cx)
         };
@@ -506,8 +512,12 @@ impl Smoke {
                 this.return_keys_to_terminal(window, cx);
             }))
             .into_any_element();
-        let add = button("hosts-add", "Add host", !busy, true)
+        let add = button("hosts-add", ADD_HOST_LABEL, !busy, true)
             .on_click(cx.listener(|this, _, _, cx| this.hosts_open_add(SheetMode::Add, "", cx)))
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::HOSTS_ADD,
+                ADD_HOST_LABEL,
+            ))
             .into_any_element();
         let header = self.sheet_header("Hosts", close, add);
         div()
@@ -543,7 +553,19 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn add_host_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The Host field keeps typed text: it has the focus, no job runs and the
+    /// host is not yet trusted.
+    fn host_field_active(&self, window: &Window) -> bool {
+        let editable = self
+            .shell
+            .hosts_sheet
+            .add
+            .as_ref()
+            .is_some_and(|session| session.flow.can_edit_host());
+        editable && !self.setup.busy && self.focus.is_focused(window)
+    }
+
+    fn add_host_sheet(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         self.hosts_sync_field();
         let Some(session) = self.shell.hosts_sheet.add.clone() else {
             return div().into_any_element();
@@ -558,31 +580,36 @@ impl Smoke {
         let input_entity = cx.entity();
         let field = div()
             .id("target-field")
+            .debug_selector(|| "target-field".into())
             .flex_1()
             .min_w_0()
             .h(px(HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
-            .flex()
-            .items_center()
             .overflow_hidden()
             .rounded(px(radius::CONTROL))
             .border_1()
-            .border_color(rgb(color::ACCENT))
+            .border_color(rgb(border(self.host_field_active(window))))
             .bg(rgb(color::BACKGROUND))
             .relative()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
                 window.request_virtual_keyboard();
             }))
-            .child(if self.setup_input.text.is_empty() {
-                "user@host[:port]".to_owned()
-            } else {
-                self.setup_input.text.clone()
-            })
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
+                        input_entity.update(cx, |this, cx| {
+                            let active = this.host_field_active(window);
+                            this.shell.hosts_sheet.host_field = FieldPaint::paint(
+                                &this.setup_input,
+                                HOST_PLACEHOLDER,
+                                active,
+                                bounds,
+                                window,
+                                cx,
+                            );
+                        });
                         let focus = input_entity.read(cx).focus.clone();
                         window.handle_input(
                             &focus,
@@ -591,11 +618,12 @@ impl Smoke {
                         );
                     },
                 )
-                .absolute()
-                .top_0()
-                .left_0()
                 .size_full(),
-            );
+            )
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::HOSTS_HOST_FIELD,
+                "Host",
+            ));
         let scan_control = if scanning {
             button("host-scan-cancel", "Cancel", true, false)
                 .h(px(HOST_CONTROL_HEIGHT))

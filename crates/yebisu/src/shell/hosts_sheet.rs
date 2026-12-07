@@ -16,11 +16,14 @@ use sheprd_client::ssh::HostKeyScan;
 mod actions;
 pub(crate) mod delete;
 mod delete_view;
+mod field_paint;
 mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
 mod view;
+
+pub(crate) use field_paint::FieldPaint;
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
 pub(crate) const fn developer_buttons_allowed(ios: bool, simulator: bool) -> bool {
@@ -49,6 +52,8 @@ pub(crate) struct HostsSheetState {
     /// The Add host sheet, when open. It sits over the list.
     pub(crate) add: Option<AddHostSession>,
     name: Option<gpui::Entity<name_field::NameField>>,
+    /// The Host field as last drawn; its text is `Smoke::setup_input`.
+    pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,

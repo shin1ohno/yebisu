@@ -69,10 +69,15 @@ impl AddHostFlow {
         !self.scanning && self.step == AddHostStep::Trust && self.scanned_fingerprint.is_some()
     }
 
+    /// Whether the host can be edited: no job runs and it is not yet trusted.
+    pub(crate) fn can_edit_host(&self) -> bool {
+        !self.scanning && self.step != AddHostStep::SignIn
+    }
+
     /// The host field changed. A scan result never outlives the text it was
     /// taken for. Ignored while a job runs and after the host is trusted.
     pub(crate) fn edit_host(&mut self, text: &str) -> bool {
-        if self.scanning || self.step == AddHostStep::SignIn || self.typed_host == text {
+        if !self.can_edit_host() || self.typed_host == text {
             return false;
         }
         self.typed_host = text.to_owned();

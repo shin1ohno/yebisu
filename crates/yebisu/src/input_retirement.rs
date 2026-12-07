@@ -73,6 +73,27 @@ impl Smoke {
         }
     }
 
+    /// Whether the retirement's owner, the terminal or the palette over it,
+    /// has the window focus. The SDK fences the old client before it asks to
+    /// prepare, so a request that prepare must decline for focus leaves the
+    /// window without a live text client, and no field can raise the keyboard.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn retirement_owner_focused(
+        &self,
+        local_palette: bool,
+        window: &gpui::Window,
+    ) -> bool {
+        if local_palette {
+            self.actions
+                .palette
+                .session
+                .as_ref()
+                .is_some_and(|session| session.focus.is_focused(window))
+        } else {
+            self.terminal_focus.is_focused(window)
+        }
+    }
+
     /// Batch nested host/connect operations into one request for their final owner.
     /// No timer retries: a refused native entry stays fenced until another explicit
     /// transition. In particular, native key/text callbacks cannot be recovered by

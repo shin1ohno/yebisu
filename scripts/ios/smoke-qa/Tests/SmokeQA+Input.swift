@@ -46,6 +46,44 @@ extension SmokeQA {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    // Owner report 2026-12-07: the connection was dialed again while the Add host sheet was open,
+    // and from then on no field in the window could raise the keyboard. A return from Home dials
+    // under the sheet too, also in a QA launch, where the redial timer is off.
+    func testSH1156SheetFieldsKeyboard() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
+        let qa = QAAx(app)
+        try launchPeerTerminal(app, qa, "YEBISU_SH1_156_QA")
+        let hosts = qa.element(QAIds.footerHosts).exists ? QAIds.footerHosts : QAIds.railHosts
+        let before = try pressSettled(qa, hosts, movesKeyboard: true, what: "the Hosts sheet is open") {
+            $0.string("sheet") == "hosts"
+        }
+        try leaveForeground(app, qa, "Home with the Hosts sheet open")
+        app.activate()
+        try requireState(app, [.runningForeground], "back with the Hosts sheet open")
+        try qa.waitState("the return dialed again under the sheet", timeout: 30) {
+            $0.int("generation") != before.int("generation") && $0.bool("connected") == true && $0.string("sheet") == "hosts"
+        }
+        try pressSettled(qa, QAIds.hostsAdd, movesKeyboard: true, what: "the Add host sheet is open") {
+            $0.string("sheet") == "add-host"
+        }
+        for (name, field) in [("host", QAIds.hostsHostField), ("name", QAIds.hostsNameField)] {
+            let presses = qa.read()?.presses(field) ?? 0
+            try pressSettled(qa, field, movesKeyboard: true, what: "the \(name) field took the tap") {
+                $0.presses(field) > presses
+            }
+            do {
+                try qa.waitState("the software keyboard is up for the \(name) field", timeout: 10) { $0.keyboardUp }
+            } catch {
+                save("sh1-156-sheet-\(name)-no-keyboard")
+                throw error
+            }
+            let settled = try qa.settledKeyboard("the \(name) field")
+            save("sh1-156-sheet-\(name)")
+            XCTAssertTrue(settled.keyboardUp, "the \(name) field lost the software keyboard (\(settled.keyboard) pt)")
+        }
+    }
+
     /// Types `text` and waits until the private peer received input since (before S4: sleep(1) or
     /// sleep(2)); sh1-156-check.py decides from the peer's receipts whether the letters arrived.
     func typed(_ app: XCUIApplication, _ qa: QAAx, _ text: String) {
