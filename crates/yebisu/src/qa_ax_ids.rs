@@ -158,8 +158,10 @@ pub(crate) const BAND_IMAGE_ONLY: &str = "qa.band.image-only";
 /// The status bar's Reconnect chip (shell/status_bar.rs), shown while
 /// disconnected.
 pub(crate) const STATUS_RECONNECT: &str = "qa.status.reconnect";
-/// The sidebar footer's Settings (shell/footer.rs) and the rail's Settings
-/// (shell/rail/view.rs), which opens the same sheet when the sidebar is a rail.
+/// The sidebar footer's Hosts and Settings (shell/footer.rs) and the rail's
+/// (shell/rail/view.rs), which open the same sheets when the sidebar is a rail.
+pub(crate) const FOOTER_HOSTS: &str = "qa.footer.hosts";
+pub(crate) const RAIL_HOSTS: &str = "qa.rail.hosts";
 pub(crate) const FOOTER_SETTINGS: &str = "qa.footer.settings";
 pub(crate) const RAIL_SETTINGS: &str = "qa.rail.settings";
 /// The rail's Expand sidebar button and the sidebar's Collapse button, so a
@@ -580,6 +582,11 @@ pub(crate) const HOSTS_DELETE_QA_ALPHA: &str = "qa.hosts.delete.qa-alpha";
 pub(crate) const HOSTS_EDIT_DELETE: &str = "qa.hosts.edit-delete";
 pub(crate) const HOSTS_DELETE_CONFIRM: &str = "qa.hosts.delete-confirm";
 pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
+/// The Hosts sheet's Add host and the Add host sheet's two text fields
+/// (shell/hosts_sheet/view.rs, name_field.rs).
+pub(crate) const HOSTS_ADD: &str = "qa.hosts.add";
+pub(crate) const HOSTS_HOST_FIELD: &str = "qa.hosts.host-field";
+pub(crate) const HOSTS_NAME_FIELD: &str = "qa.hosts.name-field";
 pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
 /// An AGENTS row menu's Open and Pin/Unpin (SH1-347,
 /// shell/sidebar/agent_menu.rs), the Herdr 2 mock's agent row (t2 under

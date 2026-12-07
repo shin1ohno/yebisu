@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SH1-156: pointer click and Select after a discarded composition, judged by
-the private peer's receipts. Simulator UIKit typing, not physical keyboard proof."""
+the private peer's receipts; then the Add host fields raise the software keyboard
+after a dial under the sheet. Simulator UIKit typing, not physical keyboard proof."""
 import importlib.util
 import json
 from pathlib import Path
@@ -20,6 +21,7 @@ _live_spec = importlib.util.spec_from_file_location("live_jsonl", Path(__file__)
 live_jsonl = importlib.util.module_from_spec(_live_spec)
 _live_spec.loader.exec_module(live_jsonl)
 TEST = "testSH1156PointerClickAfterDiscard"
+SHEET_TEST = "testSH1156SheetFieldsKeyboard"
 # Typed by the XCTest: after the click, after Select on and off, and after
 # Settings closed with no touch on the terminal (R7).
 EXPECTED = "clicked" + "released" + "settings"
@@ -83,6 +85,41 @@ def terminate(device):
         raise RuntimeError("could not terminate the app before reading its files (simctl exit %d)" % result.returncode)
 
 
+def xcodebuild_test_command(project, device, result, test):
+    return ["xcodebuild", "test", "-project", str(project / "SmokeOracle.xcodeproj"), "-scheme", "SmokeOracle", "-destination", "id=" + device, "-derivedDataPath", str(ROOT / "target/ios-smoke/build"), "-resultBundlePath", str(result), "CODE_SIGNING_ALLOWED=NO", "-only-testing:SmokeOracle/SmokeQA/" + test]
+
+
+def copy_receipts(container, directory, prefix=""):
+    for source, target in [("p0-smoke.jsonl", "app.jsonl"), ("p4-peer.jsonl", "peer.jsonl")]:
+        if (container / "Documents" / source).is_file():
+            shutil.copyfile(container / "Documents" / source, directory / (prefix + target))
+
+
+def export_screenshots(result, directory, export):
+    if not result.exists():
+        return
+    run("xcrun", "xcresulttool", "export", "attachments", "--path", str(result), "--output-path", str(export))
+    for test in json.loads((export / "manifest.json").read_text()):
+        for attachment in test["attachments"]:
+            stage = attachment["suggestedHumanReadableName"].split("_0_")[0]
+            if stage.startswith("sh1-156-") or stage == "missing-control":
+                shutil.copyfile(export / attachment["exportedFileName"], directory / (stage + ".png"))
+
+
+def sheet_fields(project, device, directory, container):
+    """The Add host fields raise the keyboard after a dial under the sheet (qa.state's keyboard)."""
+    result = directory / "sheet-fields.xcresult"
+    try:
+        tested = run(*xcodebuild_test_command(project, device, result, SHEET_TEST))
+    finally:
+        terminate(device)
+        copy_receipts(container, directory, "sheet-")
+        export_screenshots(result, directory, directory / "sheet-attachments")
+    if SHEET_TEST + "]' passed" not in tested.stdout:
+        raise RuntimeError("the Add host keyboard XCTest did not execute and pass")
+    print("SH1-156 PASS: the Add host fields raised the keyboard after a dial under the sheet", flush=True)
+
+
 def main():
     directory = ROOT / "target/ios-sh1-156" / time.strftime("%Y%m%d-%H%M%S")
     directory.mkdir(parents=True)
@@ -105,7 +142,8 @@ def main():
     result = directory / "result.xcresult"
     try:
         try:
-            tested = sim_ready.run_test(xctest_command := ["xcodebuild", "test", "-project", str(project / "SmokeOracle.xcodeproj"), "-scheme", "SmokeOracle", "-destination", "id=" + device, "-derivedDataPath", str(ROOT / "target/ios-smoke/build"), "-resultBundlePath", str(result), "CODE_SIGNING_ALLOWED=NO", "-only-testing:SmokeOracle/SmokeQA/" + TEST], lambda: subprocess.run(xctest_command, text=True, capture_output=True))
+            command = xcodebuild_test_command(project, device, result, TEST)
+            tested = sim_ready.run_test(command, lambda: subprocess.run(command, text=True, capture_output=True))
         finally:
             # Stop the app before its files are read, also when XCTest failed.
             terminate(device)
@@ -113,25 +151,17 @@ def main():
         resend_budget.record("sh1-156-check", tested.stdout)
         print(tested.stderr, flush=True)
         # Keep the receipts even when the XCTest failed: they show what arrived.
-        for source, target in [("p0-smoke.jsonl", "app.jsonl"), ("p4-peer.jsonl", "peer.jsonl")]:
-            if (container / "Documents" / source).is_file():
-                shutil.copyfile(container / "Documents" / source, directory / target)
+        copy_receipts(container, directory)
         if (directory / "peer.jsonl").is_file():
             received = live_jsonl.read_records(directory / "peer.jsonl")
             (directory / "received.txt").write_text(typed(received))
-        export = directory / "attachments"
-        if result.exists():
-            run("xcrun", "xcresulttool", "export", "attachments", "--path", str(result), "--output-path", str(export))
-            for test in json.loads((export / "manifest.json").read_text()):
-                for attachment in test["attachments"]:
-                    stage = attachment["suggestedHumanReadableName"].split("_0_")[0]
-                    if stage.startswith("sh1-156-") or stage == "missing-control":
-                        shutil.copyfile(export / attachment["exportedFileName"], directory / (stage + ".png"))
+        export_screenshots(result, directory, directory / "attachments")
         if tested.returncode != 0 or TEST + "]' passed" not in tested.stdout:
             raise RuntimeError("SH1-156 XCTest did not execute and pass")
         records = live_jsonl.read_records(directory / "app.jsonl")
         messages = live_jsonl.read_records(directory / "peer.jsonl")
         validate(records, messages)
+        sheet_fields(project, device, directory, container)
         print("SH1-156 receiving-system evidence", directory, flush=True)
     finally:
         if settings.exists():

@@ -201,7 +201,8 @@ fn footer_button(item: FooterItem, cx: &mut Context<Smoke>) -> AnyElement {
             .rounded(px(radius::CONTROL))
             .h(px(FOOTER_ROW_HEIGHT))
             .child(Icon::Hosts.draw(color::MUTED))
-            .child(HOSTS),
+            .child(HOSTS)
+            .children(crate::qa_ax::mark(crate::qa_ax::ids::FOOTER_HOSTS, HOSTS)),
         FooterItem::Settings => {
             Icon::Settings
                 .button(id, SETTINGS, true)

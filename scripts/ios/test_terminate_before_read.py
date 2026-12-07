@@ -43,7 +43,7 @@ class OrderTests(unittest.TestCase):
     def test_xctest_then_terminate_then_the_first_read(self):
         reads = {"p3-check.py": "collect(result", "p9-check.py": "collect_evidence(", "p10-check.py": "observations.read_text().splitlines()[previous:]",
                  "sh1-153-check.py": "shutil.copyfile(container", "p8-native-check.py": "shutil.copyfile(container",
-                 "selection-settings-check.py": "live_jsonl.read_records(observations", "sh1-156-check.py": "shutil.copyfile(container",
+                 "selection-settings-check.py": "live_jsonl.read_records(observations", "sh1-156-check.py": "copy_receipts(container",
                  "sh1-152-check.py": "shutil.copyfile(path, directory", "p12-check.py": "shutil.copyfile(documents / source",
                  "smoke-check.py": "shutil.copyfile(receipts", "p11-check.py": 'records=[record for line in (container/"Documents/p0-smoke.jsonl")',
                  "p14-check.py": '(out / name).write_bytes(path.read_bytes())', "p15-check.py": "records = [json.loads(line)"}

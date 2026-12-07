@@ -1,10 +1,13 @@
+use super::field_paint::{FieldPaint, border};
 use crate::{
     hosts::MAX_HOST_NAME_BYTES,
     input::Input,
-    shell::style::{color, metric, radius, text},
+    shell::style::{color, metric, radius},
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
+
+pub(super) const PLACEHOLDER: &str = "Optional";
 
 pub(super) struct NameField {
     input: Input,
@@ -13,7 +16,7 @@ pub(super) struct NameField {
     suggested_for: Option<String>,
     edited: bool,
     enabled: bool,
-    layout: Option<(ShapedLine, Bounds<Pixels>)>,
+    pub(super) painted: FieldPaint,
 }
 
 impl NameField {
@@ -28,7 +31,7 @@ impl NameField {
             suggested_for: None,
             edited: false,
             enabled: true,
-            layout: None,
+            painted: FieldPaint::default(),
         }
     }
 
@@ -75,7 +78,6 @@ impl NameField {
             return;
         }
         self.input.replace(range, text, marked, selected);
-        self.layout = None;
         self.edited = true;
         self.manual = true;
         window.notify_text_input_changed(&self.focus);
@@ -138,61 +140,14 @@ impl NameField {
         window.prevent_default();
     }
 
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self.focus.is_focused(window);
-        let placeholder = self.input.text.is_empty() && !focused;
-        let (label, ink) = if placeholder {
-            ("Optional", color::MUTED)
-        } else {
-            (self.input.text.as_str(), color::TEXT)
-        };
-        let line = window.text_system().shape_line(
-            label.into(),
-            px(text::BASE),
-            &[TextRun {
-                len: label.len(),
-                font: window.text_style().font(),
-                color: rgb(ink).into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }],
-            None,
-        );
-        let caret = line.x_for_index(self.input.byte(self.input.selected.end));
-        let offset = if focused {
-            (caret + px(1.) - bounds.size.width).max(px(0.))
-        } else {
-            px(0.)
-        };
-        let text_bounds = Bounds::new(bounds.origin - point(offset, px(0.)), bounds.size);
-        if focused {
-            let start = line.x_for_index(self.input.byte(self.input.selected.start));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(text_bounds.left() + start.min(caret), bounds.top() + px(9.)),
-                    size(
-                        (caret - start).abs().max(px(1.)),
-                        bounds.size.height - px(18.),
-                    ),
-                ),
-                rgb(color::ACCENT),
-            ));
-        }
-        let _ = line.paint(
-            text_bounds.origin,
-            bounds.size.height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        self.layout = (!placeholder).then_some((line, text_bounds));
+    /// The field takes typed text: it has the focus and no job runs.
+    pub(super) fn active(&self, window: &Window) -> bool {
+        self.enabled && self.focus.is_focused(window)
     }
 }
 
 impl Render for NameField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         div()
             .id("host-name-field")
@@ -202,7 +157,7 @@ impl Render for NameField {
             .px(px(metric::INSET))
             .rounded(px(radius::CONTROL))
             .border_1()
-            .border_color(rgb(color::RAISED))
+            .border_color(rgb(border(self.active(window))))
             .bg(rgb(color::BACKGROUND))
             .overflow_hidden()
             .on_key_down(cx.listener(Self::key))
@@ -216,19 +171,33 @@ impl Render for NameField {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, cx| {
-                        entity.update(cx, |this, cx| this.paint(bounds, window, cx));
+                        entity.update(cx, |this, cx| {
+                            let active = this.active(window);
+                            this.painted = FieldPaint::paint(
+                                &this.input,
+                                PLACEHOLDER,
+                                active,
+                                bounds,
+                                window,
+                                cx,
+                            );
+                        });
                         let focus = entity.read(cx).focus.clone();
                         window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
                     },
                 )
                 .size_full(),
             )
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::HOSTS_NAME_FIELD,
+                "Name",
+            ))
     }
 }
 
 impl EntityInputHandler for NameField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
-        self.enabled && self.focus.is_focused(window)
+        self.active(window)
     }
 
     fn text_for_range(
@@ -300,13 +269,7 @@ impl EntityInputHandler for NameField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (line, bounds) = self.layout.as_ref()?;
-        let start = line.x_for_index(self.input.byte(range.start));
-        let end = line.x_for_index(self.input.byte(range.end.max(range.start)));
-        Some(Bounds::new(
-            bounds.origin + point(start.min(end), px(0.)),
-            size((end - start).abs().max(px(1.)), bounds.size.height),
-        ))
+        self.painted.bounds_for_range(&self.input, range)
     }
 
     fn character_index_for_point(
@@ -315,8 +278,6 @@ impl EntityInputHandler for NameField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        let (line, bounds) = self.layout.as_ref()?;
-        let index = line.closest_index_for_x(point.x - bounds.left());
-        Some(self.input.text.get(..index)?.encode_utf16().count())
+        self.painted.index_for_point(&self.input, point)
     }
 }

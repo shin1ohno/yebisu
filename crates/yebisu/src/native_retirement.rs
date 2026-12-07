@@ -41,15 +41,7 @@ impl Smoke {
                 .native
                 .as_ref()
                 .is_some_and(|binding| binding.context.window_handle() == window.window_handle())
-            && if ticket.local_palette() {
-                self.actions
-                    .palette
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| session.focus.is_focused(window))
-            } else {
-                self.terminal_focus.is_focused(window)
-            }
+            && self.retirement_owner_focused(ticket.local_palette(), window)
     }
 
     pub(crate) fn request_text_retirement(&mut self) {
@@ -87,8 +79,13 @@ impl Smoke {
         binding
             .context
             .spawn(async move |_| {
-                let _ = task.update(|this, _, cx| {
-                    this.submit_text_retirement();
+                let _ = task.update(|this, window, cx| {
+                    // A sheet over the terminal keeps the live client its
+                    // fields type into; the terminal stays fenced.
+                    let local_palette = this.local_palette_retirement().is_some();
+                    if this.retirement_owner_focused(local_palette, window) {
+                        this.submit_text_retirement();
+                    }
                     cx.notify();
                 });
             })

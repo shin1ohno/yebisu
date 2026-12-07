@@ -77,6 +77,11 @@ impl Smoke {
             &self.setup_input
         }
     }
+    /// The Add host sheet's Host field as drawn, while it shows `setup_input`.
+    fn host_field(&self) -> Option<&crate::shell::hosts_sheet::FieldPaint> {
+        let sheet = &self.shell.hosts_sheet;
+        (!self.smoke_mode && sheet.add.is_some()).then_some(&sheet.host_field)
+    }
     fn active_input_mut(&mut self) -> &mut Input {
         if self.terminal_owns_text_input() {
             &mut self.terminal.input.composition
@@ -294,8 +299,13 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        if self.settings_modal || !self.terminal_owns_text_input() {
+        if self.settings_modal {
             return None;
+        }
+        if !self.terminal_owns_text_input() {
+            return self
+                .host_field()?
+                .bounds_for_range(&self.setup_input, range);
         }
         self.refresh_terminal_input();
         self.terminal.input.destination.as_ref()?;
@@ -320,10 +330,13 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        if self.settings_modal
-            || !self.terminal_owns_text_input()
-            || !self.terminal.geometry.contains(point)
-        {
+        if self.settings_modal {
+            return None;
+        }
+        if !self.terminal_owns_text_input() {
+            return self.host_field()?.index_for_point(&self.setup_input, point);
+        }
+        if !self.terminal.geometry.contains(point) {
             return None;
         }
         let t = &self.terminal;

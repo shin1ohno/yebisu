@@ -228,8 +228,8 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(
-                        rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 // The footer's path (L2b): open L7's sheet and
                                 // hand the keys to it, so a sheet over a live
                                 // terminal takes the typing (review 9714 F1).
@@ -238,8 +238,11 @@ impl Smoke {
                                     window,
                                     cx,
                                 );
-                            }),
-                        ),
+                            }))
+                            .children(crate::qa_ax::mark(
+                                crate::qa_ax::ids::RAIL_HOSTS,
+                                crate::shell::footer::HOSTS,
+                            )),
                     )
                     .child(
                         rail_button(

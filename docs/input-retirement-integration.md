@@ -11,6 +11,15 @@ terminal, Select off and Paste keep the settled P8 resume boundary
 (p8-contract.md). The sections below describe the 1ec8df9 adoption and are kept
 as history where they disagree.
 
+The app submits only while the retirement's owner, the terminal or the command
+palette, has the window focus (`retirement_owner_focused`). The SDK fences the old
+client before it calls prepare, so a Decline leaves the window with a fenced client
+and no successor (`Declined { old_fenced: true }`): UIKit then refuses first
+responder and no field in the window can raise the keyboard. A redial or a return
+to the foreground under an open sheet therefore submits nothing. The terminal stays
+fenced by the discard gate, the sheet's fields keep the live client, and the next
+transition with the terminal focused submits.
+
 # Previous consumer adoption at SDK 1ec8df9
 
 The sections below headed Historical preserve PR22's original investigation.

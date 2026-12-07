@@ -185,3 +185,57 @@ fn reconnect_starts_a_herdr1_views_attempts_over(cx: &mut TestAppContext) {
         assert_eq!(hidden(this).redial, Redial::default());
     });
 }
+
+/// Owner report 2026-12-07: a redial under the Add host sheet retired the
+/// window's text client, and no field could raise the keyboard. The sheet
+/// holds the focus, so the redial's request must not be submitted; it may be
+/// again once the sheet gives the focus back. This checks the condition; the
+/// iOS-only request that applies it is checked in the Simulator
+/// (`testSH1156SheetFieldsKeyboard`).
+#[gpui::test]
+fn a_redial_under_a_sheet_leaves_the_text_client_to_the_sheet(cx: &mut TestAppContext) {
+    let (view, cx) = shown(cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.retirement_owner_focused(false, window), "no terminal");
+            this.footer_tap(crate::shell::footer::FooterItem::Hosts, window, cx);
+            this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
+            lose(&mut this.terminal);
+        })
+    });
+    wait(&view, cx, "the shown link ends", |this| {
+        ended(&this.terminal.link)
+    });
+    let start = Instant::now();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.redial.enabled = true;
+            this.terminal.test_client = Some(client());
+            this.poll_core_redial_at(start, cx);
+            this.poll_core_redial_at(start + Duration::from_secs(1), cx);
+            assert!(this.terminal.test_client.is_none(), "not dialed");
+            // Every other condition of a request holds: only the focus stops it.
+            assert!(this.begin_text_retirement(40).is_some());
+            this.cancel_text_retirement();
+            assert!(!this.retirement_owner_focused(false, window));
+        })
+    });
+    wait(&view, cx, "the shown view reconnects", |this| {
+        this.terminal.live.connected
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(!this.retirement_owner_focused(false, window));
+            this.hosts_close(cx);
+            this.return_keys_to_terminal(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, _| {
+            assert!(this.terminal.input.requires_gesture());
+            assert!(this.retirement_owner_focused(false, window));
+        })
+    });
+}
