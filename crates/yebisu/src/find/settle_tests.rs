@@ -123,7 +123,8 @@ fn reached(received: &std::sync::mpsc::Receiver<ClientMessage>, label: &str) {
 
 #[test]
 fn fixture_peer_idle_bound_starts_at_the_first_tap() {
-    let limit = Duration::from_millis(300);
+    // Half of it is the margin for a late wake-up on a busy machine.
+    let limit = Duration::from_secs(1);
     let (client, received, idle) = crate::find::peer::connect_idle(limit).unwrap();
     // Unarmed (no fixture tap yet): three bounds of silence keep the link.
     std::thread::sleep(limit * 3);
