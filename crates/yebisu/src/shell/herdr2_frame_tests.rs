@@ -7,6 +7,8 @@ use crate::shell::{
 
 #[path = "herdr2_frame_tests/agent_places.rs"]
 mod agent_places;
+#[path = "herdr2_frame_tests/attach_views.rs"]
+mod attach_views;
 #[path = "herdr2_frame_tests/chrome.rs"]
 mod chrome;
 #[path = "herdr2_frame_tests/connection.rs"]

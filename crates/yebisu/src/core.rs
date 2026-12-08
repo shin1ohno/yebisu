@@ -1,4 +1,7 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+mod attach;
+#[cfg(test)]
+mod attach_tests;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -712,6 +715,10 @@ impl Session {
     /// The process of each terminal the poll listed last.
     pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {
         self.statuses.pids()
+    }
+    /// The terminal each viewer (`hc attach`) of the same list shows.
+    pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
+        self.statuses.views()
     }
     #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {

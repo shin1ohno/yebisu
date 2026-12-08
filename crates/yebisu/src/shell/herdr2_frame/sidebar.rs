@@ -64,6 +64,7 @@ pub(crate) fn herdr2_hosts(
 ) -> Vec<HostEntry> {
     let target = current.reconnect.target.as_str();
     let mut processes = Processes::new();
+    let mut views = Views::new();
     let mut hosts = hidden
         .iter()
         .map(|(host, terminal)| (host.as_str(), terminal))
@@ -103,10 +104,12 @@ pub(crate) fn herdr2_hosts(
             }
             if let Some(core) = core {
                 processes.insert(host.to_owned(), (core.name().to_owned(), core.pids()));
+                views.insert(host.to_owned(), (core.name().to_owned(), core.views()));
             }
             Some(entry)
         })
         .collect::<Vec<_>>();
+    drop_viewers(&mut hosts, &views);
     drop_relisted(&mut hosts, &processes);
     order_hosts(&mut hosts, &state.host_order);
     hosts
@@ -163,6 +166,13 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
         }
     }
 }
+
+/// Each host's shown session, and the terminal each viewer of it shows.
+pub(super) type Views = BTreeMap<String, (String, BTreeMap<String, String>)>;
+
+/// A terminal that runs `hc attach X` shows agent X's status as its own, so
+/// one agent would have two rows.
+pub(super) fn drop_viewers(_hosts: &mut [HostEntry], _views: &Views) {}
 
 #[derive(Clone)]
 pub(crate) enum CoreRow {
