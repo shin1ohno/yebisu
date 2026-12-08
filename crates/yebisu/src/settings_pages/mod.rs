@@ -12,6 +12,7 @@ pub(crate) mod keyboard;
 pub(crate) mod sections;
 pub(crate) mod sheet_layout;
 pub(crate) mod toolbar_sync;
+pub(crate) mod window_report;
 
 #[cfg(test)]
 mod tests;
