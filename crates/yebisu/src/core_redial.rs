@@ -223,8 +223,8 @@ impl Smoke {
         }
     }
 
-    /// Reconnect and a return from Background, on a Mac of a minimised
-    /// window, start every view's attempts over. A live link is not touched.
+    /// Reconnect, a return from Background and, on a Mac, every Active start
+    /// every view's attempts over. A live link is not touched.
     pub(crate) fn reset_redials(&mut self) {
         self.terminal.redial.reset();
         for view in self

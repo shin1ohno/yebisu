@@ -61,7 +61,9 @@ If the window is still white, look in yebisu's log (below) for a second
 
 A minimised or hidden window keeps every connection and port forward, and a
 connection that breaks meanwhile is dialed again as with the window open. The
-return starts over for a host that was given up (`Return: Automatic`).
+return starts over for a host that was given up (`Return: Automatic`), and so
+does any return from another app: yebisu dials a lost host again whenever it
+becomes the active app.
 Notifications arrive as when another app is in front. Only the display is no
 longer kept awake. A sleeping Mac still loses its connections.
 

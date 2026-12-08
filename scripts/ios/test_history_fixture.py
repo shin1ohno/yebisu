@@ -177,6 +177,9 @@ class FixtureTests(unittest.TestCase):
 
     def test_wrong_run_and_control_timeout_fail_without_terminal_output(self):
         for case in ("wrong-run", "unknown", "timeout"):
+            # Only `timeout` waits for the lifetime to end; the others end when
+            # their command arrives, which a slow machine may delay.
+            lifetime = "1" if case == "timeout" else "30"
             with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
                 master, slave = os.openpty()
                 self.addCleanup(os.close, master)
@@ -184,7 +187,7 @@ class FixtureTests(unittest.TestCase):
                 receipt = Path(root) / "fixture.json"
                 process = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "run",
                                             "--run-id", "run-1", "--receipt", str(receipt),
-                                            "--columns", "120", "--rows", "8", "--timeout", "1"],
+                                            "--columns", "120", "--rows", "8", "--timeout", lifetime],
                                            stdin=slave, stdout=slave, stderr=subprocess.PIPE, close_fds=True)
                 os.close(slave)
                 self.addCleanup(lambda p=process: p.kill() if p.poll() is None else None)
@@ -202,7 +205,7 @@ class FixtureTests(unittest.TestCase):
                     temporary.write_text(json.dumps({"run_id": "run-1", "sequence": 1,
                                                      "op": "unknown", "terminal": "t1"}))
                     temporary.replace(directory / "command-00000001.json")
-                self.assertNotEqual(process.wait(timeout=10), 0)
+                self.assertNotEqual(process.wait(timeout=int(lifetime) + 10), 0)
                 failure = json.loads(receipt.read_text())
                 self.assertEqual(failure["phase"], "failed")
                 if case == "timeout":

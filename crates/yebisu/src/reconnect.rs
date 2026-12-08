@@ -185,7 +185,10 @@ impl Smoke {
                 // A minimised Mac window suspends nothing, but its return too
                 // starts over what was given up meanwhile.
                 let start_over = std::mem::take(&mut self.minimised) || returned;
-                if start_over {
+                // On a Mac every return, from another app too, starts the
+                // attempts over; a live link is not touched. An iPad's
+                // Inactive keeps what it had.
+                if start_over || self.on_mac {
                     self.reset_redials();
                 }
                 // Capture only hosts suspended before connect_terminal creates new entries.
