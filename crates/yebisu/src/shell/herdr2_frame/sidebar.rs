@@ -157,13 +157,17 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
             line.space_id.is_some() || relisted().is_none()
         });
         if host.agents.len() < listed {
-            // A name that only a dropped row shared needs no suffix.
-            let rows = host.agents.iter().map(|line| line.row.clone());
-            let rows = rows.collect::<Vec<_>>();
-            for line in &mut host.agents {
-                line.shown = display_name(&line.row, &rows);
-            }
+            rename(host);
         }
+    }
+}
+
+/// A name that only a dropped row shared needs no suffix.
+fn rename(host: &mut HostEntry) {
+    let rows = host.agents.iter().map(|line| line.row.clone());
+    let rows = rows.collect::<Vec<_>>();
+    for line in &mut host.agents {
+        line.shown = display_name(&line.row, &rows);
     }
 }
 
@@ -171,8 +175,47 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
 pub(super) type Views = BTreeMap<String, (String, BTreeMap<String, String>)>;
 
 /// A terminal that runs `hc attach X` shows agent X's status as its own, so
-/// one agent would have two rows.
-pub(super) fn drop_viewers(_hosts: &mut [HostEntry], _views: &Views) {}
+/// one agent would have two rows. When the viewer and X are both agents of
+/// a host's shown session, one row stays: the one in a tab, else X's own.
+/// A view whose X is not such an agent drops nothing, and a host's views
+/// never touch another host's rows.
+pub(super) fn drop_viewers(hosts: &mut [HostEntry], views: &Views) {
+    for host in hosts {
+        let Some((shown, shows)) = views.get(&host.host) else {
+            continue;
+        };
+        let in_tab = host
+            .agents
+            .iter()
+            .filter_map(|line| {
+                let (session, address) = session::split_pane_identity(&line.row.identity.pane);
+                (session == shown).then(|| (address.to_owned(), line.space_id.is_some()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let dropped = shows
+            .iter()
+            .filter_map(|(viewer, target)| {
+                let viewer_tab = *in_tab.get(viewer)?;
+                let target_tab = *in_tab.get(target)?;
+                let gone = if viewer_tab && !target_tab {
+                    target
+                } else {
+                    viewer
+                };
+                Some((viewer.as_str(), target.as_str(), gone.as_str()))
+            })
+            .collect::<Vec<_>>();
+        if dropped.is_empty() {
+            continue;
+        }
+        tracing::debug!(host = %host.host, ?dropped, "agents: one row per viewed agent");
+        host.agents.retain(|line| {
+            let (session, address) = session::split_pane_identity(&line.row.identity.pane);
+            session != shown || !dropped.iter().any(|(_, _, gone)| *gone == address)
+        });
+        rename(host);
+    }
+}
 
 #[derive(Clone)]
 pub(crate) enum CoreRow {

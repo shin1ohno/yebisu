@@ -119,7 +119,7 @@ pub(crate) struct StatusMailbox {
 }
 
 /// What one list says about its terminals beside their statuses.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Listing {
     /// The process of each terminal. One terminal has the same one in its
     /// own core's list and in the list of a core that added its machine.
@@ -155,7 +155,11 @@ impl StatusMailbox {
 
     /// The terminal each viewer of the last list shows.
     pub(crate) fn views(&self) -> BTreeMap<String, String> {
-        BTreeMap::new()
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .views
+            .clone()
     }
 
     /// Keeps what `terminals`, one list, says beside the statuses: which
@@ -170,7 +174,7 @@ impl StatusMailbox {
                 .iter()
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
-            views: BTreeMap::new(),
+            views: super::attach::views(terminals),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }
