@@ -1105,6 +1105,9 @@ device, macOS or iPadOS version, the SHA and each result.
    marked text and the line shows its `^[[13;…u`.
 4. In Claude Code, queue a message while a command runs and press
    Control+Return: it is sent. Shift+Return adds a line instead of sending.
+5. On a Mac (needs herdr-uikit 9d0955f, herdr-uikit pull request 50), type
+   some text and press Control+Return at once: the text arrives complete and
+   in order, then the Control+Return key. Repeat with Shift+Return.
 
 Known limits (herdr-uikit pull request 49):
 
@@ -1116,3 +1119,29 @@ Known limits (herdr-uikit pull request 49):
   commands share this. The order of queued keys is a separate task.
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
+
+## Window size on an external display (owner, physical iPad)
+
+The app lets iPadOS resize its window: the Info.plist has no
+`UIRequiresFullScreen` and its launch screen has an entry (Apple TN3192).
+Whether that stops the stretched picture on an external display can only be
+seen on the iPad. Settings > About now starts with the build, the zoom and the
+sizes UIKit reports, in points. Record the model, iPadOS and the build number.
+
+1. Open yebisu on the external display and change the size of its window by
+   dragging a corner.
+2. Open Settings > About and take one screenshot that shows the whole top of
+   the page.
+3. Say whether the terminal and the sidebar look stretched.
+
+Read the screenshot with this table (Scene, Window, View and Screen are the
+lines of About; the sizes are examples to compare against the window you
+dragged):
+
+| About | Meaning | Next |
+|---|---|---|
+| Not stretched | Fixed by the Info.plist change | Check once more that full screen, rotation and zoom 80 and 200% still look right |
+| Scene and Screen both at the window's old size | iPadOS still keeps the scene at its old size; the Info.plist was not the trigger | A launch storyboard in place of the launch screen entry is tried first; then a report to Apple with a test app |
+| Scene at the old size, Screen at the display's size | The new size did not reach the scene | Look at how the scene moves to the external display; reopening the app is the way around it for now |
+| Scene at the new size, Window at the old size or scaling not 1 x 1 | The window was put back behind the scene | Refit the window again after UIKit's size notification |
+| All sizes new and the picture stretched | A fault of the drawing, not of the window | Redo the diagnosis; no fourth fix of the same layer |
