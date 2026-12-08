@@ -138,6 +138,24 @@ address on its machine and the same process id. Only the session each host
 shows is compared. Another machine's terminal gets an iPad-only tab when its
 row is tapped, never on its own.
 
+A terminal that runs `hc attach X` (or `herdr-core attach X`) only shows the
+terminal X, and herdr-core copies X's status and title into it, so the one
+agent is listed twice by the same host. The status poll reads each
+terminal's foreground command line from the same `core.list` that gives
+the statuses and process ids (`core/attach.rs`), and AGENTS keeps one row
+for the pair (`drop_viewers` in `shell/herdr2_frame/sidebar.rs`): the row
+in a tab stays, else X's own. X is read as `hc attach` takes it: an
+address, else a name, alone or on its machine (`box/review`), that names
+one terminal of the same list. Nothing else counts: two agents with the
+same app, status or title keep their rows, and a command line with no
+target, `--help` or an option yebisu does not know, a name two terminals
+share, a target that left the list or one that is not an agent drops
+nothing. Only the session each host shows is compared, as above. A viewer
+that yebisu cannot see stays a second row: one that runs `hc attach`
+behind `ssh` (its foreground is `ssh`), a Herdr 1 pane, a viewer in a
+session the host does not show (TODO.md), and a viewer that detached and
+kept the copied status (SH1-618).
+
 ## Ended terminals leave the document
 
 The official app keeps its model true to herdr-core on every listing
