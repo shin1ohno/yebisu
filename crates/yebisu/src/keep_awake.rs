@@ -55,7 +55,8 @@ pub(crate) enum Acquired {
 
 impl KeepAwake {
     /// Inactive (Control Center, the app switcher) keeps the hold, as it keeps
-    /// both transports (`reconnect.rs`).
+    /// both transports (`reconnect.rs`). Background releases it on a Mac too:
+    /// its connections stay, but nobody watches a minimised window.
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase) {
         match phase {
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => {

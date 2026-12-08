@@ -33,22 +33,47 @@ impl Reconnect {
         *generation
     }
 }
+/// Whether this process is the iPad app running on a Mac.
+pub(crate) fn on_mac() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        herdr_uikit::ios_app_on_mac()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        false
+    }
+}
+
+/// The phase as connections, port forwards and notifications follow it.
+/// iPadOS suspends an app soon after Background, so they stop there. A Mac
+/// sends Background for a minimised window and keeps the app running, so there
+/// it means no more than Inactive. Closing the window still ends them: the
+/// window's view is dropped, and Disconnected stays Disconnected.
+fn connection_phase(phase: AppLifecyclePhase, on_mac: bool) -> AppLifecyclePhase {
+    match phase {
+        AppLifecyclePhase::Background if on_mac => AppLifecyclePhase::Inactive,
+        phase => phase,
+    }
+}
+
 impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        let connections = connection_phase(phase, self.on_mac);
         // An inactive scene (app switcher, Control Center) may never deliver
         // the finger's end: drop a claimed touch range without copying. Here,
         // since `lifecycle_inner` returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
             self.abort_touch_selection(cx);
         }
-        self.input_transition(|this| this.lifecycle_inner(phase, cx));
+        self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.
         self.flush_before_suspension(phase);
         // Outside it as well, so that early return cannot keep the display lit.
         self.keep_awake.lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
-        self.forwards_lifecycle(phase);
+        self.forwards_lifecycle(connections);
         self.sync_keep_awake(cx);
     }
 
@@ -77,9 +102,15 @@ impl Smoke {
             }));
         }
     }
-    fn lifecycle_inner(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+    /// `connections` is `phase` through `connection_phase`.
+    fn lifecycle_inner(
+        &mut self,
+        phase: AppLifecyclePhase,
+        connections: AppLifecyclePhase,
+        cx: &mut Context<Self>,
+    ) {
         self.settings_lifecycle(phase);
-        self.notification_lifecycle(phase);
+        self.notification_lifecycle(connections);
         crate::diagnostics::record(match phase {
             AppLifecyclePhase::Active => "active",
             AppLifecyclePhase::Foreground => "foreground",
@@ -87,7 +118,7 @@ impl Smoke {
             AppLifecyclePhase::Background => "background",
             AppLifecyclePhase::Disconnected => "scene_disconnected",
         });
-        match phase {
+        match connections {
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => {
                 if self.terminal.reconnect.suspended {
                     return;
@@ -151,7 +182,10 @@ impl Smoke {
                     terminal.restore_stop_reason();
                 }
                 let returned = std::mem::replace(&mut self.terminal.reconnect.suspended, false);
-                if returned {
+                // A minimised Mac window suspends nothing, but its return too
+                // starts over what was given up meanwhile.
+                let start_over = std::mem::take(&mut self.minimised) || returned;
+                if start_over {
                     self.reset_redials();
                 }
                 // Capture only hosts suspended before connect_terminal creates new entries.
@@ -204,13 +238,21 @@ impl Smoke {
                 for (host, name) in core_sessions {
                     self.redial_hidden_core(host, name, cx);
                 }
-                if returned {
+                if start_over {
                     self.auto_connect_on_return(cx);
                 }
             }
             // Losing scene focus is not backgrounding: retain both transports,
             // their input destinations and any staged clipboard ownership.
-            AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {}
+            AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {
+                // A minimised window draws no frame, and only a frame reports
+                // a lost focus. Herdr 1 holds back the notifications of the
+                // tab a focused client shows, so say it here.
+                if phase == AppLifecyclePhase::Background {
+                    self.minimised = true;
+                    self.terminal.report_surface_focus(false);
+                }
+            }
         }
         self.observation.record(serde_json::json!({"kind":"lifecycle","phase":format!("{phase:?}"),"generation":self.terminal.link.generation,"suspended":self.terminal.reconnect.suspended,"connected":self.terminal.live.connected,"herdr1":self.terminal.link.handle.is_some(),"core":self.terminal.core.is_some()}));
         cx.notify();
@@ -224,6 +266,10 @@ mod tests;
 #[cfg(test)]
 #[path = "inactive_tests.rs"]
 mod inactive_tests;
+
+#[cfg(test)]
+#[path = "mac_minimise_tests.rs"]
+mod mac_minimise_tests;
 
 #[cfg(test)]
 #[path = "return_space_tests.rs"]

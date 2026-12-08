@@ -9,7 +9,8 @@
 //! runs in [`worker`]. The list is not saved: each process starts with none
 //! (owner decision 8). While the app is off screen a forward pauses after
 //! [`PAUSE_GRACE`] and resumes on its previous local port when the app is
-//! active again (owner decision 6).
+//! active again (owner decision 6). On a Mac a minimised window pauses none
+//! (`reconnect.rs`).
 mod error;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod qa;
@@ -166,13 +167,17 @@ pub(crate) struct Forwards {
 }
 
 impl Forwards {
-    /// The app's forwards, over its SSH connector.
-    pub(crate) fn new() -> Self {
+    /// The app's forwards, over its SSH connector. On a Mac none pauses, so
+    /// [`OPEN_HINT`] does not apply.
+    pub(crate) fn new(on_mac: bool) -> Self {
         #[cfg(target_os = "ios")]
         let connector: Arc<dyn Connector> = Arc::new(worker::SshConnector);
         #[cfg(not(target_os = "ios"))]
         let connector: Arc<dyn Connector> = Arc::new(worker::Unavailable);
-        Self::with(connector, worker::listen)
+        Self {
+            open_hint_shown: on_mac,
+            ..Self::with(connector, worker::listen)
+        }
     }
 
     /// Forwards over `connector`, listening with `bind`; for tests.
@@ -512,8 +517,9 @@ impl Smoke {
         }
     }
 
-    /// Called for every lifecycle phase, outside `lifecycle_inner`, whose
-    /// early return for a second Background must not keep a forward open.
+    /// Called for every lifecycle phase as connections follow it
+    /// (`reconnect.rs`), outside `lifecycle_inner`, whose early return for a
+    /// second Background must not keep a forward open.
     pub(crate) fn forwards_lifecycle(&mut self, phase: AppLifecyclePhase) {
         match phase {
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => {

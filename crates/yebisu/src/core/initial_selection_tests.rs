@@ -410,6 +410,8 @@ fn initial_selection_first_read_timeout_fails_closed() {
     let _release = Release(host.doc().clone());
     let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
     let inbox = Arc::new(Mutex::new(crate::live::Live::default()));
+    // Before the request, whose 10 s limit a late wake must not shorten.
+    let start = Instant::now();
     let session = super::Session::start_named(
         super::SessionTarget {
             host: "timeout".into(),
@@ -430,12 +432,12 @@ fn initial_selection_first_read_timeout_fails_closed() {
         host.doc().wait_for_doc_get(),
         "first doc.get did not enter the gate"
     );
-    let start = Instant::now();
+    let waiting = Instant::now();
     while !session.finished.load(Ordering::Acquire)
         && !inbox.lock().unwrap_or_else(|e| e.into_inner()).connected
     {
         assert!(
-            start.elapsed() < Duration::from_secs(13),
+            waiting.elapsed() < Duration::from_secs(13),
             "attempt did not reach a result"
         );
         std::thread::sleep(Duration::from_millis(5));

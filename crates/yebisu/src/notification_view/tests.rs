@@ -568,3 +568,41 @@ fn expired_status_is_redrawn_away_by_the_notification_tick(cx: &mut TestAppConte
         assert!(this.notifications.status.contains("Busy"));
     });
 }
+
+/// Minimised on a Mac is like another app in front: earlier notifications
+/// stay, and an event goes to the system.
+#[gpui::test]
+fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    for on_mac in [true, false] {
+        let view = cx.new(Smoke::new);
+        view.update(cx, |this, cx| {
+            this.on_mac = on_mac;
+            this.notifications.policy.route = Route::System;
+            let target = current_target(this);
+            this.notifications.posted.push_back(Posted {
+                tag: "before".into(),
+                target,
+                received: Instant::now(),
+            });
+            this.lifecycle(Phase::Inactive, cx);
+            this.lifecycle(Phase::Background, cx);
+            assert!(!this.notifications.active);
+
+            let live = ready_live();
+            let received = Instant::now() - Duration::from_secs(2);
+            let event = Event::capture(&live, semantic(&live), received)
+                .unwrap_or_else(|e| panic!("capture: {e:?}"));
+            let pending = &mut this.terminal.live.notifications.pending;
+            pending.push_back(event);
+            this.collect_notifications(cx);
+            let posted = this.notifications.posted.len();
+            if on_mac {
+                assert_eq!(posted, 2, "{}", this.notifications.status);
+            } else {
+                assert_eq!(posted, 0);
+                assert_eq!(this.notifications.status, "Notifications: Disconnected");
+            }
+        });
+    }
+}

@@ -125,6 +125,25 @@ fn a_connected_host_keeps_the_display_awake_until_it_disconnects(cx: &mut TestAp
     assert_eq!(cx.active_idle_sleep_preventions(), 0);
 }
 
+/// Its connections stay (`reconnect.rs`), but nobody watches them.
+#[gpui::test]
+fn a_minimised_mac_window_releases_the_display(cx: &mut TestAppContext) {
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, cx| {
+        this.on_mac = true;
+        this.terminal.live.connected = true;
+        this.sync_keep_awake(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.active_idle_sleep_preventions(), 1);
+    view.update(cx, |this, cx| {
+        this.lifecycle(AppLifecyclePhase::Background, cx);
+        assert!(this.terminal.live.connected);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.active_idle_sleep_preventions(), 0);
+}
+
 #[gpui::test]
 fn backgrounding_releases_the_display_and_returning_holds_it(cx: &mut TestAppContext) {
     let view = cx.new(Smoke::new);
