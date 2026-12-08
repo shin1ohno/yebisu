@@ -328,6 +328,36 @@ fn a_return_asks_again_only_once_the_launch_restore_is_over(cx: &mut TestAppCont
     assert_eq!(asked(&log), [ONE]);
 }
 
+/// Once for each return of a minimised Mac window, not whenever another app
+/// was in front, and never under `Return: Tap reconnect`.
+#[gpui::test]
+fn a_minimised_mac_window_asks_again_on_its_return(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase::{Active, Background, Foreground, Inactive};
+    let (view, cx) = smoke(cx);
+    let (probe, log) = answering(&[]);
+    view.update(cx, |this, _| {
+        this.on_mac = true;
+        this.setup.hosts = vec![ONE.into()];
+        this.launch.phase = super::super::Phase::Done;
+        this.launch.running_probe = Some(probe);
+    });
+    for (automatic, phases, total) in [
+        (true, &[Inactive, Active][..], 0),
+        (true, &[Inactive, Background, Foreground, Active], 1),
+        (true, &[Inactive, Active], 1),
+        (false, &[Inactive, Background, Foreground, Active], 1),
+    ] {
+        view.update(cx, |this, cx| {
+            this.terminal.reconnect.automatic = automatic;
+            for phase in phases {
+                this.lifecycle(*phase, cx);
+            }
+        });
+        cx.run_until_parked();
+        assert_eq!(asked(&log).len(), total, "{automatic} {phases:?}");
+    }
+}
+
 fn mock_backend() -> sheprd_core_client::CoreBackend {
     crate::core_mock::recorded(false)
         .unwrap_or_else(|e| panic!("{e}"))

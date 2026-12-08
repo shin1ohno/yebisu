@@ -22,6 +22,8 @@ pub(crate) struct Smoke {
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
+    /// A Mac's Background came and no Active since.
+    pub(crate) minimised: bool,
     pub(crate) notifications: crate::notification_view::State,
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     pub(crate) observer: crate::p11_observer::Harness,
@@ -197,6 +199,7 @@ impl Smoke {
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             on_mac,
+            minimised: false,
             notifications: Default::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
             observer: Default::default(),

@@ -182,7 +182,10 @@ impl Smoke {
                     terminal.restore_stop_reason();
                 }
                 let returned = std::mem::replace(&mut self.terminal.reconnect.suspended, false);
-                if returned {
+                // A minimised Mac window suspends nothing, but its return too
+                // starts over what was given up meanwhile.
+                let start_over = std::mem::take(&mut self.minimised) || returned;
+                if start_over {
                     self.reset_redials();
                 }
                 // Capture only hosts suspended before connect_terminal creates new entries.
@@ -235,7 +238,7 @@ impl Smoke {
                 for (host, name) in core_sessions {
                     self.redial_hidden_core(host, name, cx);
                 }
-                if returned {
+                if start_over {
                     self.auto_connect_on_return(cx);
                 }
             }
@@ -246,6 +249,7 @@ impl Smoke {
                 // a lost focus. Herdr 1 holds back the notifications of the
                 // tab a focused client shows, so say it here.
                 if phase == AppLifecyclePhase::Background {
+                    self.minimised = true;
                     self.terminal.report_surface_focus(false);
                 }
             }

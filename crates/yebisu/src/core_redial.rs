@@ -87,7 +87,8 @@ impl Redial {
         self.attempts >= GIVE_UP
     }
 
-    /// Reconnect or a return to the foreground starts over.
+    /// Reconnect or a return from Background starts over, on a Mac the
+    /// return of a minimised window.
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -222,8 +223,8 @@ impl Smoke {
         }
     }
 
-    /// Reconnect and a return to the foreground start every view's attempts
-    /// over.
+    /// Reconnect and a return from Background, on a Mac of a minimised
+    /// window, start every view's attempts over. A live link is not touched.
     pub(crate) fn reset_redials(&mut self) {
         self.terminal.redial.reset();
         for view in self

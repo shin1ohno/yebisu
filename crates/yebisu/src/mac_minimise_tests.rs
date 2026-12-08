@@ -126,6 +126,47 @@ fn herdr1_readers(this: &Smoke) -> Vec<Arc<AtomicBool>> {
         .collect()
 }
 
+/// Ends the links of every host but `keep` from the far side, and gives each
+/// ended view a peer for its next dial.
+#[track_caller]
+fn lose_links(window: WindowHandle<Smoke>, cx: &mut TestAppContext, probe: &Probe, keep: &str) {
+    update(window, cx, |this, _| {
+        for terminal in this.board.terminals(&this.terminal) {
+            if let Some(handle) = &terminal.link.handle
+                && terminal.reconnect.target != keep
+            {
+                handle.disconnect();
+            }
+        }
+    });
+    probe.close.store(true, Ordering::Release);
+    wait("the links ended", || {
+        update(window, cx, |this, cx| {
+            this.poll_terminal(cx);
+            let mut terminals = this.board.terminals(&this.terminal);
+            terminals.all(|t| match &t.core {
+                _ if t.reconnect.target == keep => true,
+                Some(core) => core.finished() && !t.live.connected,
+                None => {
+                    t.link.drained.load(Ordering::Acquire)
+                        && t.link.reader.as_ref().is_none_or(|r| r.is_finished())
+                }
+            })
+        })
+    });
+    update(window, cx, |this, _| {
+        for terminal in this.board.terminals_mut(&mut this.terminal) {
+            if terminal.core_mode {
+                let (backend, _) =
+                    crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+                terminal.core_test_backend = Some(backend);
+            } else if terminal.reconnect.target != keep {
+                terminal.test_client = Some(client());
+            }
+        }
+    });
+}
+
 #[track_caller]
 fn assert_paused(this: &Smoke) {
     for terminal in this.board.terminals(&this.terminal) {
@@ -209,37 +250,11 @@ fn a_link_lost_while_minimised_is_dialed_again(cx: &mut TestAppContext) {
         let (window, probe) = connected(cx, true, shown);
         let before = update(window, cx, |this, cx| {
             send(this, MINIMISE, cx);
-            for terminal in this.board.terminals(&this.terminal) {
-                if let Some(handle) = &terminal.link.handle {
-                    handle.disconnect();
-                }
-            }
             links(this)
         });
-        probe.close.store(true, Ordering::Release);
-        wait("every link ended", || {
-            update(window, cx, |this, cx| {
-                this.poll_terminal(cx);
-                this.board.terminals(&this.terminal).all(|t| match &t.core {
-                    Some(core) => core.finished() && !t.live.connected,
-                    None => {
-                        t.link.drained.load(Ordering::Acquire)
-                            && t.link.reader.as_ref().is_none_or(|r| r.is_finished())
-                    }
-                })
-            })
-        });
+        lose_links(window, cx, &probe, "");
         let start = Instant::now();
         update(window, cx, |this, cx| {
-            for terminal in this.board.terminals_mut(&mut this.terminal) {
-                if terminal.core_mode {
-                    let (backend, _) =
-                        crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
-                    terminal.core_test_backend = Some(backend);
-                } else {
-                    terminal.test_client = Some(client());
-                }
-            }
             this.redial.enabled = true;
             this.poll_core_redial_at(start, cx);
             this.poll_core_redial_at(start + Duration::from_secs(1), cx);
@@ -253,6 +268,50 @@ fn a_link_lost_while_minimised_is_dialed_again(cx: &mut TestAppContext) {
             }
             send(this, RESTORE, cx);
             assert_eq!(links(this), dialed, "the return dialed once more");
+        });
+    }
+}
+
+/// The network was away for longer than the redial tries. The return starts
+/// over, as on an iPad, and leaves the link that lived alone.
+#[gpui::test]
+fn a_return_dials_what_was_given_up_while_minimised(cx: &mut TestAppContext) {
+    for (shown, automatic) in SHOWN.into_iter().flat_map(|s| [(s, true), (s, false)]) {
+        let (window, probe) = connected(cx, true, shown);
+        let before = update(window, cx, |this, cx| {
+            send(this, MINIMISE, cx);
+            links(this)
+        });
+        lose_links(window, cx, &probe, OTHER);
+        let mut at = Instant::now();
+        update(window, cx, |this, cx| {
+            this.redial.enabled = true;
+            for terminal in this.board.terminals_mut(&mut this.terminal) {
+                terminal.reconnect.automatic = automatic;
+                while terminal.reconnect.target == HOST && !terminal.redial.gave_up() {
+                    at += Duration::from_secs(61);
+                    terminal.redial.due(at);
+                }
+            }
+            for _ in 0..3 {
+                at += Duration::from_secs(61);
+                this.poll_core_redial_at(at, cx);
+            }
+            assert_eq!(links(this), before, "dialed after giving up");
+            send(this, RESTORE, cx);
+            this.poll_core_redial_at(at, cx);
+            this.poll_core_redial_at(at + Duration::from_secs(1), cx);
+        });
+        if automatic {
+            wait_connected(window, cx, 3);
+        }
+        cx.run_until_parked();
+        update(window, cx, |this, _| {
+            for (old, new) in before.iter().zip(links(this)) {
+                assert_eq!((&old.0, old.1), (&new.0, new.1));
+                let dialed = automatic && new.0 == HOST;
+                assert_eq!(old.2 != new.2, dialed, "{} {shown:?} {automatic}", new.0);
+            }
         });
     }
 }

@@ -60,21 +60,22 @@ If the window is still white, look in yebisu's log (below) for a second
 ## Minimise the window
 
 A minimised or hidden window keeps every connection and port forward, and a
-connection that breaks meanwhile is dialed again as with the window open.
+connection that breaks meanwhile is dialed again as with the window open. The
+return starts over for a host that was given up (`Return: Automatic`).
 Notifications arrive as when another app is in front. Only the display is no
 longer kept awake. A sleeping Mac still loses its connections.
 
 Host tests replay the events. Only a Mac proves that macOS sends them to an
-iPad app and lets it go on working, so the owner checks, in about ten minutes:
+iPad app and lets it go on working, so the owner checks, in about three minutes:
 
-1. Connect two hosts, forward a port of one that serves a page, and set
-   Settings > Notifications to Delivery: System. In a Herdr 1 tab, start an
-   agent on a task of about five minutes; leave that tab open and minimise the
-   window with the yellow button.
-2. Leave it minimised until the agent ends: its notification appears. Then load
-   the forwarded page in Safari: it opens.
-3. Click the Dock icon. Every host is connected at once. Hide yebisu with Cmd-H
-   for a minute and open it again: the same.
+1. Connect two hosts and set Settings > Notifications to Delivery: System. In a
+   Herdr 1 tab, start an agent on a task of about one minute; leave that tab
+   open and minimise the window with the yellow button.
+2. Leave it minimised until the agent ends: its notification appears.
+3. Click the Dock icon: every host is connected at once. Hide yebisu with Cmd-H
+   and click the Dock icon again: the same.
+
+If you use a port forward, open its page in Safari during step 2: it loads.
 
 yebisu's log (below) then has `background`, `foreground` and `active` with no
 `connecting` or `herdr2_connecting` between or right after them.

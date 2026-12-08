@@ -85,9 +85,9 @@ impl Smoke {
         }
     }
 
-    /// A return to the foreground: hosts whose server started meanwhile, once
-    /// the launch restore is over, its spaces listed too (it asks its own
-    /// hosts first).
+    /// A return from Background, on a Mac of a minimised window: hosts whose
+    /// server started meanwhile, once the launch restore is over, its spaces
+    /// listed too (it asks its own hosts first).
     pub(crate) fn auto_connect_on_return(&mut self, cx: &mut Context<Self>) {
         if matches!(self.launch.phase, super::Phase::Done) && self.launch.pending == 0 {
             self.auto_connect_hosts(&BTreeSet::new(), cx);
