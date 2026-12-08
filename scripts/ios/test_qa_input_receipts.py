@@ -80,7 +80,7 @@ class ReceiptGates(unittest.TestCase):
         text = (SRC / "app.rs").read_text()
         run = body(text, "pub(crate) fn run(")
         self.assertEqual(run.count("qa_ax::input::register_global(cx)"), 1)
-        self.assertLess(run.index("register_global(cx)"), run.index("cx.open_window("))
+        self.assertLess(run.index("register_global(cx)"), run.index("\n        open_main_window(cx);"))
         self.assertEqual(text.count("register_global("), 1)
         self.assertNotIn("register_global", body(text, "fn render("))
 
