@@ -316,6 +316,54 @@ fn a_return_dials_what_was_given_up_while_minimised(cx: &mut TestAppContext) {
     }
 }
 
+/// Control Center or a click on another app and back: Inactive, then Active.
+/// A Mac starts the attempts over for what was given up, as for a minimised
+/// window, and leaves the link that lived alone; `Return: Tap reconnect` still
+/// dials nothing, and an iPad changes nothing.
+#[gpui::test]
+fn an_active_after_inactive_dials_what_was_given_up_on_a_mac(cx: &mut TestAppContext) {
+    let cases = SHOWN
+        .into_iter()
+        .flat_map(|s| [(s, true, true), (s, true, false), (s, false, true)]);
+    for (shown, on_mac, automatic) in cases {
+        let (window, probe) = connected(cx, on_mac, shown);
+        let before = update(window, cx, |this, _| links(this));
+        lose_links(window, cx, &probe, OTHER);
+        let mut at = Instant::now();
+        update(window, cx, |this, cx| {
+            this.redial.enabled = true;
+            for terminal in this.board.terminals_mut(&mut this.terminal) {
+                terminal.reconnect.automatic = automatic;
+                while terminal.reconnect.target == HOST && !terminal.redial.gave_up() {
+                    at += Duration::from_secs(61);
+                    terminal.redial.due(at);
+                }
+            }
+            for _ in 0..3 {
+                at += Duration::from_secs(61);
+                this.poll_core_redial_at(at, cx);
+            }
+            assert_eq!(links(this), before, "dialed after giving up");
+            send(this, [Phase::Inactive, Phase::Active], cx);
+            this.poll_core_redial_at(at, cx);
+            this.poll_core_redial_at(at + Duration::from_secs(1), cx);
+        });
+        let dials = on_mac && automatic;
+        if dials {
+            wait_connected(window, cx, 3);
+        }
+        cx.run_until_parked();
+        update(window, cx, |this, _| {
+            for (old, new) in before.iter().zip(links(this)) {
+                assert_eq!((&old.0, old.1), (&new.0, new.1));
+                let dialed = dials && new.0 == HOST;
+                let case = format!("{} {shown:?} mac {on_mac} automatic {automatic}", new.0);
+                assert_eq!(old.2 != new.2, dialed, "{case}");
+            }
+        });
+    }
+}
+
 /// Background comes first for a closed window too, and leaves nothing
 /// suspended for Disconnected to return early on.
 #[gpui::test]

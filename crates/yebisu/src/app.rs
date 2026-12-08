@@ -22,7 +22,8 @@ pub(crate) struct Smoke {
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
-    /// A Mac's Background came and no Active since.
+    /// A Mac's Background came and no Active since: the return asks again
+    /// for hosts without a view (other Active phases only redial).
     pub(crate) minimised: bool,
     pub(crate) notifications: crate::notification_view::State,
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
