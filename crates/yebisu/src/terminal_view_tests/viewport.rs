@@ -302,6 +302,28 @@ fn background_terminal_does_not_reclaim_geometry(cx: &mut TestAppContext) {
     case.assert_reclaim();
 }
 
+/// No frame is drawn once the window is minimised, so the phase reports it.
+#[gpui::test]
+fn a_minimised_mac_window_reports_the_lost_focus_once(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    let (case, cx) = reclaim_fixture(cx);
+    case.view.update(cx, |this, cx| {
+        this.on_mac = true;
+        for phase in [Phase::Inactive, Phase::Background, Phase::Background] {
+            this.lifecycle(phase, cx);
+        }
+    });
+    assert_eq!(case.geometry_messages(), [GeometryMessage::Focus(false)]);
+
+    case.view.update(cx, |this, cx| {
+        for phase in [Phase::Foreground, Phase::Active] {
+            this.lifecycle(phase, cx);
+        }
+    });
+    case.draw_frame(cx, 0, 0);
+    assert_eq!(case.geometry_messages(), [GeometryMessage::Focus(true)]);
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum GeometryMessage {
     Resize(ClientSurfaceSize),

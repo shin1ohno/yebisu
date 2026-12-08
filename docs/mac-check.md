@@ -32,7 +32,7 @@ registers a device; `just mac-register` is the owner's one-time step for that.
 
 ## Close the window, then click the Dock icon
 
-Closing the window leaves yebisu running with every connection paused. A click
+Closing the window leaves yebisu running with every connection ended. A click
 on the Dock icon, or File > New Window, opens a new window, which connects as a
 launch does: it shows the last host and space and dials the other hosts. With
 `Return: Tap reconnect` it waits for Reconnect.
@@ -56,6 +56,28 @@ checks the real ones, in about two minutes:
 
 If the window is still white, look in yebisu's log (below) for a second
 `window_opened`. Without one, macOS did not ask yebisu for a window.
+
+## Minimise the window
+
+A minimised or hidden window keeps every connection and port forward, and a
+connection that breaks meanwhile is dialed again as with the window open.
+Notifications arrive as when another app is in front. Only the display is no
+longer kept awake. A sleeping Mac still loses its connections.
+
+Host tests replay the events. Only a Mac proves that macOS sends them to an
+iPad app and lets it go on working, so the owner checks, in about ten minutes:
+
+1. Connect two hosts, forward a port of one that serves a page, and set
+   Settings > Notifications to Delivery: System. In a Herdr 1 tab, start an
+   agent on a task of about five minutes; leave that tab open and minimise the
+   window with the yellow button.
+2. Leave it minimised until the agent ends: its notification appears. Then load
+   the forwarded page in Safari: it opens.
+3. Click the Dock icon. Every host is connected at once. Hide yebisu with Cmd-H
+   for a minute and open it again: the same.
+
+yebisu's log (below) then has `background`, `foreground` and `active` with no
+`connecting` or `herdr2_connecting` between or right after them.
 
 ## Steps and exit statuses
 

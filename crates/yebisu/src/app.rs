@@ -19,6 +19,9 @@ pub(crate) struct Smoke {
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
     pub(crate) forwards: crate::forwards::Forwards,
+    /// The iPad app on a Mac, where a minimised window stays connected
+    /// (`reconnect.rs`).
+    pub(crate) on_mac: bool,
     pub(crate) notifications: crate::notification_view::State,
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     pub(crate) observer: crate::p11_observer::Harness,
@@ -115,6 +118,7 @@ pub(crate) fn history_lifecycle(phase: gpui::AppLifecyclePhase) {
 impl Smoke {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
+        let on_mac = crate::reconnect::on_mac();
         let mut pixels = image::RgbaImage::from_fn(32, 32, |x, y| {
             if (x / 8 + y / 8) % 2 == 0 {
                 image::Rgba([235, 203, 139, 255])
@@ -191,7 +195,8 @@ impl Smoke {
             find: None,
             find_handoff: Default::default(),
             find_open_retry: None,
-            forwards: crate::forwards::Forwards::new(),
+            forwards: crate::forwards::Forwards::new(on_mac),
+            on_mac,
             notifications: Default::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
             observer: Default::default(),

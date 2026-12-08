@@ -235,3 +235,35 @@ fn second_background_still_pauses(cx: &mut TestAppContext) {
         assert_eq!(local(&this.forwards, remote), remote);
     });
 }
+
+/// A minimised window on a Mac: the app runs on, so no pause is even
+/// scheduled and the return has nothing to resume. A closed one still pauses.
+#[gpui::test]
+fn a_minimised_mac_window_keeps_a_forward_open(cx: &mut TestAppContext) {
+    let (forwards, seen, remote) = listening_forward(Fake::default());
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, cx| {
+        this.on_mac = true;
+        this.setup.hosts = vec![HOST.to_owned()];
+        this.forwards = forwards;
+        let local = local(&this.forwards, remote);
+        for phase in [
+            AppLifecyclePhase::Inactive,
+            AppLifecyclePhase::Background,
+            AppLifecyclePhase::Foreground,
+            AppLifecyclePhase::Active,
+        ] {
+            this.lifecycle(phase, cx);
+            this.poll_forwards(cx);
+            assert!(!this.forwards.background, "{phase:?}");
+            assert!(this.forwards.pausing.is_none(), "{phase:?}");
+            assert!(listening(&this.forwards, remote), "{phase:?}");
+            assert!(accepts(local), "{phase:?}");
+        }
+        assert_eq!(Seen::count(&seen.connects), 1, "never connected again");
+        this.lifecycle(AppLifecyclePhase::Background, cx);
+        this.lifecycle(AppLifecyclePhase::Disconnected, cx);
+        assert!(this.forwards.background);
+        assert!(this.forwards.pausing.is_some());
+    });
+}

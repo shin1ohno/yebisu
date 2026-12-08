@@ -111,6 +111,15 @@ fn url_label_and_first_open_hint() {
 }
 
 #[test]
+fn the_open_hint_is_for_an_ipad_only() {
+    assert!(!Forwards::new(false).open_hint_shown);
+    assert!(
+        Forwards::new(true).open_hint_shown,
+        "no forward pauses there"
+    );
+}
+
+#[test]
 fn other_state_labels() {
     let (mut forwards, _) = forwards(Fake {
         probe: || Err(forward::Error::Prohibited),

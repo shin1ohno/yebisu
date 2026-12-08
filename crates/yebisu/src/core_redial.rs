@@ -5,9 +5,9 @@
 //! Reconnect. An incompatible server or a Herdr 1 version mismatch is never
 //! redialed. A Herdr 1 link ended on its own when its event reader drained
 //! with no stop reason (`link.rs`); a failed dial drains it too. A view stopped on
-//! purpose (Detach, Background, its space removed, another host chosen
-//! while it was selected and then left) holds no ended worker, so it is
-//! never a candidate. A view auto-connect opened is dialed only while its
+//! purpose (Detach, Background on an iPad, its space removed, another host
+//! chosen while it was selected and then left) holds no ended worker, so it
+//! is never a candidate. A view auto-connect opened is dialed only while its
 //! server answers (`launch_restore/auto_connect.rs`).
 use crate::{app::Smoke, terminal_view::TerminalView};
 use gpui::Context;

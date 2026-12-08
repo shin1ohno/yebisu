@@ -64,7 +64,8 @@ When the system grants no time, the forwards close at once. Back within the
 5 s, nothing stops. Active again, a paused forward reopens on its previous
 local port first; when that port was taken meanwhile the status line says so
 and Safari's old tab needs a new Open. Inactive and Foreground (Safari beside
-yebisu in Split View or Windowed Apps) change nothing. An ended forward never
+yebisu in Split View or Windowed Apps) change nothing. On a Mac a minimised
+window pauses no forward, and the first Open adds no hint. An ended forward never
 restarts on its own. The grace is `PAUSE_GRACE` in `crates/yebisu/src/forwards.rs`
 and may change after owner check O2.
 

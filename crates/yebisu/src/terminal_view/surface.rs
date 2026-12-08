@@ -114,7 +114,7 @@ impl TerminalView {
         }
     }
 
-    pub(super) fn report_surface_focus(&mut self, active: bool) {
+    pub(crate) fn report_surface_focus(&mut self, active: bool) {
         if self.core_mode || (active && (self.reconnect.suspended || self.navigating.is_some())) {
             return;
         }
