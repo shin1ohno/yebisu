@@ -110,11 +110,21 @@ Later moves, oldest first:
   f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5, a descendant of a28869f:
   `set_window_content_scale` and `window_content_scale`. Lengths passed to
   the library, native font sizes included, are in GPUI pixels.
+- Enter with modifiers on a Mac moved it to the PR 49 merge commit
+  243d52013619b8ba0be93009e398222bfc5eb7a0, a descendant of f201b3f (it
+  includes PR 48): on a Mac, priority key commands for Return with Control,
+  Control and Shift, Shift, Option, and Option and Shift make UIKit deliver
+  these as presses with their modifiers, as on an iPad. Before, AppKit typed
+  U+2028 for Control and a line feed for the others, so a terminal program
+  saw plain Enter or an invisible character (`control_keys.rs`). Pressing
+  one of them while text is marked confirms the text and sends no key.
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to f201b3f. A later bump appends its move to this list.
+identical from 99d7928 to 243d520 (`git diff f201b3f 243d520 --
+src/window/text_input/probe` is empty, as is the diff from 99d7928 to
+f201b3f). A later bump appends its move to this list.
 
-The current pin is herdr-uikit f201b3f29193bf1b9df1e24ebbc4aa209d6c2ad5.
+The current pin is herdr-uikit 243d52013619b8ba0be93009e398222bfc5eb7a0.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.

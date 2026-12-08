@@ -1,5 +1,8 @@
 use super::*;
-use crate::{input_geometry::InputGeometry, mock_peer, terminal_painter::TerminalPainter};
+use crate::{
+    discard_recovery_tests::expected_key, input_geometry::InputGeometry, mock_peer,
+    terminal_painter::TerminalPainter,
+};
 use gpui::EntityInputHandler;
 use gpui::{
     Bounds, Empty, KeyDownEvent, Keystroke, Point, TestAppContext, canvas, font, point, prelude::*,
@@ -158,6 +161,81 @@ fn printable_key_and_commit_arrive_once_with_repeat_and_release() {
     assert!(input.held.release("c").is_none());
     input.key_down(&key("left", false), false);
     assert!(input.held.release("left").is_none());
+}
+// The modifier bits `key_input` sends: shift 1, control 2, alt 4.
+const SHIFT: u8 = 1;
+const CONTROL: u8 = 2;
+const ALT: u8 = 4;
+const ENTER_KEYS: [(&str, u8); 6] = [
+    ("enter", 0),
+    ("ctrl-enter", CONTROL),
+    ("ctrl-shift-enter", CONTROL | SHIFT),
+    ("shift-enter", SHIFT),
+    ("alt-enter", ALT),
+    ("alt-shift-enter", ALT | SHIFT),
+];
+/// On a Mac, herdr-uikit lists a key command for each of these chords, so
+/// UIKit hands GPUI the same press as on an iPad. This is yebisu's half of
+/// that route: the key that press becomes, with exactly its modifiers. The
+/// herdr-uikit pin does not change the answer; the test guards it.
+#[test]
+fn enter_with_each_modifier_set_is_sent_with_exactly_those_modifiers() {
+    for report_all in [false, true] {
+        for (name, modifiers) in ENTER_KEYS {
+            let mut input = ready();
+            let sent = input
+                .key_down(&key(name, false), report_all)
+                .map(|input| input.event);
+            assert_eq!(
+                sent,
+                Some(expected_key(
+                    ClientKeyCode::Enter,
+                    modifiers,
+                    ClientKeyKind::Press,
+                    report_all
+                )),
+                "{name} with report_all={report_all}"
+            );
+        }
+    }
+}
+/// A key command that confirms a composition sends no key of its own, so a
+/// press that reaches yebisu while text is marked must not become one.
+#[test]
+fn enter_with_each_modifier_set_sends_no_key_while_a_composition_is_open() {
+    for (name, _) in ENTER_KEYS {
+        let mut input = marked();
+        assert!(
+            input.key_down(&key(name, false), true).is_none(),
+            "{name} was sent during a composition"
+        );
+        assert_eq!(input.composition.text, "a😀かな", "{name} changed the text");
+    }
+}
+#[test]
+fn control_letters_are_sent_as_their_letter_with_control() {
+    for (name, letter) in [
+        ("ctrl-c", 'c'),
+        ("ctrl-j", 'j'),
+        ("ctrl-x", 'x'),
+        ("ctrl-s", 's'),
+        ("ctrl-a", 'a'),
+    ] {
+        let mut input = ready();
+        let sent = input
+            .key_down(&key(name, false), false)
+            .map(|input| input.event);
+        assert_eq!(
+            sent,
+            Some(expected_key(
+                ClientKeyCode::Char(letter),
+                CONTROL,
+                ClientKeyKind::Press,
+                false
+            )),
+            "{name}"
+        );
+    }
 }
 #[test]
 fn option_and_command_variants_change_semantics() {
