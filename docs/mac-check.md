@@ -30,6 +30,33 @@ registers a device; `just mac-register` is the owner's one-time step for that.
    Other apps are never listed or touched, and `just mac` never uses `rm` or
    `sudo` on `/Applications`.
 
+## Close the window, then click the Dock icon
+
+Closing the window leaves yebisu running with every connection paused. A click
+on the Dock icon, or File > New Window, opens a new window, which connects as a
+launch does: it shows the last host and space and dials the other hosts. With
+`Return: Tap reconnect` it waits for Reconnect.
+
+| Kept | Lost with the window |
+|---|---|
+| everything on the terminals' screens, also a half-typed command | text still being composed |
+| the host, the space and, on Herdr 2, the tab | text in open sheets and fields, and the sheets themselves |
+| saved hosts, settings and zoom | scroll positions and port forwards |
+
+`just ios-reopen` closes and opens the window twice in the Simulator with a mock
+host (`scripts/ios/reopen-check.py`). It replays the Mac's events, so the owner
+checks the real ones, in about two minutes:
+
+1. Open a host's second tab and type `echo abc` without Return. Click the red
+   button, then the Dock icon. The same host and tab return with `echo abc`.
+2. Do not click into the window. Press Return, then Ctrl-C, then Cmd-comma:
+   Settings opens. Close it, open and close Host > Forward port… in the menu
+   bar, then compose and confirm one Japanese word.
+3. Close the window and click the Dock icon once more. The terminal returns.
+
+If the window is still white, look in yebisu's log (below) for a second
+`window_opened`. Without one, macOS did not ask yebisu for a window.
+
 ## Steps and exit statuses
 
 Every failure ends with `error: just mac failed at step STEP: REASON`.
@@ -96,5 +123,5 @@ Verified on 2026-11-24 on a Mac17,9 with macOS 26.7.3 and Xcode 27.2:
   would override `rust-toolchain.toml`; `mac.sh` clears it so the pinned
   toolchain and its iOS targets apply.
 
-This covers launch on the Mac only. It is not physical-iPad acceptance, and
-IME and hardware-keyboard behavior on the Mac are not checked here.
+`just mac` covers launch on the Mac only. It is not physical-iPad acceptance,
+and it does not check IME or hardware-keyboard behavior on the Mac.

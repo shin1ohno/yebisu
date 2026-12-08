@@ -4,6 +4,8 @@ use gpui::{
     AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
     rgb,
 };
+#[cfg(target_os = "ios")]
+use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
 
 const TITLE: &str = "yebisu · GPUI 0.3.12 · P0";
@@ -90,6 +92,8 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// `follow_lifecycle`; ends with the view.
+    _lifecycle_events: Option<gpui::Subscription>,
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -259,7 +263,33 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             redial: Default::default(),
+            _lifecycle_events: None,
         }
+    }
+
+    /// Answers the app's lifecycle phases for as long as this view lives. The
+    /// view keeps the subscription, so a closed window's view answers none
+    /// after a new window has taken its place.
+    pub(crate) fn follow_lifecycle(&mut self, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        self._lifecycle_events = Some(cx.on_app_lifecycle(move |phase, cx| {
+            #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+            history_lifecycle(phase);
+            let _ = weak.update(cx, |this, cx| {
+                if matches!(
+                    phase,
+                    gpui::AppLifecyclePhase::Inactive
+                        | gpui::AppLifecyclePhase::Background
+                        | gpui::AppLifecyclePhase::Disconnected
+                ) {
+                    this.host_entry_suspended = true;
+                    this.retire_host_entry(cx);
+                } else {
+                    this.host_entry_suspended = false;
+                }
+                this.lifecycle(phase, cx)
+            });
+        }));
     }
 }
 
@@ -520,18 +550,14 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
-    use gpui::{App, WindowOptions};
     #[cfg(not(target_abi = "sim"))]
-    let history_qa = match crate::history_device::start_requested(
+    if let Err(error) = crate::history_device::start_requested(
         std::env::var_os("YEBISU_HISTORY_QA").as_deref(),
         crate::history_device::HistoryQa::start,
     ) {
-        Ok(qa) => qa,
-        Err(error) => {
-            eprintln!("{error}");
-            return;
-        }
-    };
+        eprintln!("{error}");
+        return;
+    }
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::p11_observer::capture::start().is_err() {
         return; // A requested capture that failed cannot run QA.
@@ -544,196 +570,197 @@ pub(crate) fn run() {
     if let Err(error) = crate::diagnostics::init() {
         eprintln!("yebisu diagnostics initialization failed: {error}");
     }
-    herdr_uikit::application().run(move |cx: &mut App| {
+    let application = herdr_uikit::application();
+    // On a Mac the process outlives its last window, and a click on the Dock
+    // icon then connects a scene that stays empty unless a window is opened
+    // here. With a window open the app is only brought forward.
+    application.on_reopen(|cx| {
+        if cx.windows().is_empty() {
+            open_main_window(cx);
+        }
+    });
+    application.run(|cx: &mut App| {
         // Once per process: every call adds a global listener (not in render).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::qa_ax::input::register_global(cx);
-        match cx.open_window(WindowOptions::default(), |window, cx| {
-            let entity = cx.new(Smoke::new);
-            let notification_owner = entity.downgrade();
-            cx.on_system_notification_response(move |response, cx| {
-                let _ = notification_owner.update(cx, |this, cx| {
-                    this.open_notification(&response.tag, response.action_id.is_some(), cx)
-                });
-            });
-            let weak = entity.downgrade();
-            cx.on_app_lifecycle(move |phase, cx| {
-                #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-                history_lifecycle(phase);
-                let _ = weak.update(cx, |this, cx| {
-                    if matches!(
-                        phase,
-                        gpui::AppLifecyclePhase::Inactive
-                            | gpui::AppLifecyclePhase::Background
-                            | gpui::AppLifecyclePhase::Disconnected
-                    ) {
-                        this.host_entry_suspended = true;
-                        this.retire_host_entry(cx);
-                    } else {
-                        this.host_entry_suspended = false;
-                    }
-                    this.lifecycle(phase, cx)
-                });
-            })
-            .detach();
-            entity.update(cx, |this, cx| {
-                #[cfg(not(target_abi = "sim"))]
-                {
-                    crate::history_device::seed_selected_session(
-                        &mut this.shell.herdr2,
-                        history_qa.as_ref().map(|qa| &qa.manifest),
-                    );
-                    this.history_qa = history_qa;
-                }
-                #[cfg(target_abi = "sim")]
-                if std::env::var_os("YEBISU_P12_QA").is_some() {
-                    // This fixture never loads saved hosts/settings or accesses keys.
-                    return;
-                }
-                #[cfg(all(target_abi = "sim", feature = "test-support"))]
-                if crate::offline_doc_qa::enabled() || crate::palette::qa::fixture_kind().is_some()
-                {
-                    return;
-                }
-                #[cfg(all(target_abi = "sim", feature = "test-support"))]
-                if crate::p15_settings_view::entry_fixture_enabled() {
-                    let Some(root) = crate::p15_settings_view::settings_root() else {
-                        this.settings_error = Some("Entry fixture storage unavailable".into());
-                        return;
-                    };
-                    match crate::settings::SettingsHost::open(root.clone()) {
-                        Ok(settings) => this.settings = Some(settings),
-                        Err(_) => {
-                            this.settings_error = Some("Entry fixture settings unavailable".into());
-                            return;
-                        }
-                    }
-                    let work = cx.background_executor().spawn(async move {
-                        let store = crate::hosts::Store { root };
-                        store.save_with_name(crate::p15_settings_view::ENTRY_ALPHA, None)?;
-                        store.save_with_name(crate::p15_settings_view::ENTRY_BETA, None)?;
-                        Ok::<_, crate::Error>(())
-                    });
-                    cx.spawn(async move |weak, cx| {
-                        let seeded = work.await;
-                        let _ = weak.update(cx, |this, cx| {
-                            if seeded.is_ok() {
-                                this.setup.hosts = vec![
-                                    crate::p15_settings_view::ENTRY_ALPHA.into(),
-                                    crate::p15_settings_view::ENTRY_BETA.into(),
-                                ];
-                                this.setup.loaded = true;
-                            } else {
-                                this.settings_error =
-                                    Some("Entry fixture hosts unavailable".into());
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                    return;
-                }
-                this.start_settings(cx);
-                this.query_notification_permission();
-                this.start_job(crate::setup::Job::Load, cx);
-                #[cfg(target_abi = "sim")]
-                this.start_launch_restore(cx);
-                #[cfg(not(target_abi = "sim"))]
-                if crate::history_device::restore_allowed(this.history_qa.is_some()) {
-                    this.start_launch_restore(cx);
-                }
-            });
-            #[cfg(all(target_abi = "sim", feature = "test-support"))]
-            let palette_fixture = entity.update(cx, crate::palette::qa::launch_fixture);
-            #[cfg(all(target_abi = "sim", not(feature = "test-support")))]
-            let palette_fixture = false;
-            #[cfg(target_abi = "sim")]
-            if !palette_fixture && std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
-                #[cfg(feature = "test-support")]
-                {
-                    !crate::offline_doc_qa::enabled()
-                }
-                #[cfg(not(feature = "test-support"))]
-                {
-                    true
-                }
-            } {
-                entity.update(cx, |this, cx| {
-                    #[cfg(feature = "test-support")]
-                    if crate::p15_settings_view::entry_fixture_enabled() {
-                        this.terminal
-                            .reconnect
-                            .begin(crate::p15_settings_view::ENTRY_ALPHA.into());
-                        let generation = this.terminal.link.reset();
-                        this.terminal
-                            .link
-                            .install(generation, crate::mock_peer::connect_board());
-                        this.terminal.open = true;
-                        this.terminal.needs_focus = true;
-                        this.start_host_connection(crate::p15_settings_view::ENTRY_BETA.into(), cx);
-                        cx.notify();
-                        return;
-                    }
-                    this.terminal.reconnect.begin("qa@private-peer".into());
-                    let generation = this.terminal.link.reset();
-                    if std::env::var_os("YEBISU_P12_QA").is_some() {
-                        match crate::mock_peer::connect_p12() {
-                            Ok((client, gate)) => {
-                                this.p12_qa.gate = Some(gate);
-                                this.terminal.link.install(generation, Ok(client));
-                            }
-                            Err(error) => this.terminal.link.install(generation, Err(error)),
-                        }
-                    } else if std::env::var_os("YEBISU_P13_QA").is_some() {
-                        this.terminal
-                            .link
-                            .install(generation, crate::find::peer::connect_fixture());
-                        this.actions.board_hidden = true;
-                    } else {
-                        this.terminal
-                            .link
-                            .install(generation, crate::mock_peer::connect());
-                    }
-                    this.terminal.open = true;
-                    this.terminal.needs_focus = true;
-                    if std::env::var_os("YEBISU_BOARD_QA").is_some() {
-                        this.terminal.link.reset();
-                        this.terminal.reconnect.begin("qa-alpha".into());
-                        let generation = this.terminal.link.generation;
-                        this.terminal
-                            .link
-                            .install(generation, crate::mock_peer::connect_board());
-                        this.start_host_connection("qa-beta".into(), cx);
-                    }
-                    cx.notify();
-                });
-            }
-            #[cfg(target_abi = "sim")]
-            if !palette_fixture && std::env::var_os("YEBISU_CORE_QA").is_some() {
-                entity.update(cx, |this, cx| {
-                    #[cfg(feature = "test-support")]
-                    if crate::offline_doc_qa::enabled() {
-                        crate::offline_doc_qa::launch(this, cx);
-                        return;
-                    }
-                    this.setup.busy = false;
-                    this.setup_input.set_text("qa@private-core".into());
-                    this.connect_core(cx);
-                });
-            }
-            let focus = entity.read(cx).focus.clone();
-            focus.focus(window, cx);
-            entity
-        }) {
-            Ok(_) => {
-                crate::diagnostics::record("window_opened");
-                eprintln!("yebisu GPUI window opened");
-            }
-            Err(error) => {
-                crate::diagnostics::record("window_error");
-                eprintln!("yebisu window error: {error:#}");
-                cx.quit();
-            }
-        }
+        open_main_window(cx);
     });
 }
+
+/// Opens the app's window with a new view: at launch, and again when the user
+/// opens the app after its last window closed. What must happen once per
+/// process stays in `run`.
+#[cfg(target_os = "ios")]
+fn open_main_window(cx: &mut App) {
+    match cx.open_window(WindowOptions::default(), |window, cx| {
+        let entity = cx.new(Smoke::new);
+        let notification_owner = entity.downgrade();
+        cx.on_system_notification_response(move |response, cx| {
+            let _ = notification_owner.update(cx, |this, cx| {
+                this.open_notification(&response.tag, response.action_id.is_some(), cx)
+            });
+        });
+        entity.update(cx, Smoke::follow_lifecycle);
+        entity.update(cx, |this, cx| {
+            #[cfg(not(target_abi = "sim"))]
+            {
+                let history_qa = crate::history_device::active().cloned();
+                crate::history_device::seed_selected_session(
+                    &mut this.shell.herdr2,
+                    history_qa.as_ref().map(|qa| &qa.manifest),
+                );
+                this.history_qa = history_qa;
+            }
+            #[cfg(target_abi = "sim")]
+            if std::env::var_os("YEBISU_P12_QA").is_some() {
+                // This fixture never loads saved hosts/settings or accesses keys.
+                return;
+            }
+            #[cfg(all(target_abi = "sim", feature = "test-support"))]
+            if crate::offline_doc_qa::enabled() || crate::palette::qa::fixture_kind().is_some() {
+                return;
+            }
+            #[cfg(all(target_abi = "sim", feature = "test-support"))]
+            if crate::p15_settings_view::entry_fixture_enabled() {
+                let Some(root) = crate::p15_settings_view::settings_root() else {
+                    this.settings_error = Some("Entry fixture storage unavailable".into());
+                    return;
+                };
+                match crate::settings::SettingsHost::open(root.clone()) {
+                    Ok(settings) => this.settings = Some(settings),
+                    Err(_) => {
+                        this.settings_error = Some("Entry fixture settings unavailable".into());
+                        return;
+                    }
+                }
+                let work = cx.background_executor().spawn(async move {
+                    let store = crate::hosts::Store { root };
+                    store.save_with_name(crate::p15_settings_view::ENTRY_ALPHA, None)?;
+                    store.save_with_name(crate::p15_settings_view::ENTRY_BETA, None)?;
+                    Ok::<_, crate::Error>(())
+                });
+                cx.spawn(async move |weak, cx| {
+                    let seeded = work.await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if seeded.is_ok() {
+                            this.setup.hosts = vec![
+                                crate::p15_settings_view::ENTRY_ALPHA.into(),
+                                crate::p15_settings_view::ENTRY_BETA.into(),
+                            ];
+                            this.setup.loaded = true;
+                        } else {
+                            this.settings_error = Some("Entry fixture hosts unavailable".into());
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                return;
+            }
+            this.start_settings(cx);
+            this.query_notification_permission();
+            this.start_job(crate::setup::Job::Load, cx);
+            #[cfg(target_abi = "sim")]
+            this.start_launch_restore(cx);
+            #[cfg(not(target_abi = "sim"))]
+            if crate::history_device::restore_allowed(this.history_qa.is_some()) {
+                this.start_launch_restore(cx);
+            }
+        });
+        #[cfg(all(target_abi = "sim", feature = "test-support"))]
+        let palette_fixture = entity.update(cx, crate::palette::qa::launch_fixture);
+        #[cfg(all(target_abi = "sim", not(feature = "test-support")))]
+        let palette_fixture = false;
+        #[cfg(target_abi = "sim")]
+        if !palette_fixture && std::env::var_os("YEBISU_TERMINAL_QA").is_some() && {
+            #[cfg(feature = "test-support")]
+            {
+                !crate::offline_doc_qa::enabled()
+            }
+            #[cfg(not(feature = "test-support"))]
+            {
+                true
+            }
+        } {
+            entity.update(cx, |this, cx| {
+                #[cfg(feature = "test-support")]
+                if crate::p15_settings_view::entry_fixture_enabled() {
+                    this.terminal
+                        .reconnect
+                        .begin(crate::p15_settings_view::ENTRY_ALPHA.into());
+                    let generation = this.terminal.link.reset();
+                    this.terminal
+                        .link
+                        .install(generation, crate::mock_peer::connect_board());
+                    this.terminal.open = true;
+                    this.terminal.needs_focus = true;
+                    this.start_host_connection(crate::p15_settings_view::ENTRY_BETA.into(), cx);
+                    cx.notify();
+                    return;
+                }
+                this.terminal.reconnect.begin("qa@private-peer".into());
+                let generation = this.terminal.link.reset();
+                if std::env::var_os("YEBISU_P12_QA").is_some() {
+                    match crate::mock_peer::connect_p12() {
+                        Ok((client, gate)) => {
+                            this.p12_qa.gate = Some(gate);
+                            this.terminal.link.install(generation, Ok(client));
+                        }
+                        Err(error) => this.terminal.link.install(generation, Err(error)),
+                    }
+                } else if std::env::var_os("YEBISU_P13_QA").is_some() {
+                    this.terminal
+                        .link
+                        .install(generation, crate::find::peer::connect_fixture());
+                    this.actions.board_hidden = true;
+                } else {
+                    this.terminal
+                        .link
+                        .install(generation, crate::mock_peer::connect());
+                }
+                this.terminal.open = true;
+                this.terminal.needs_focus = true;
+                if std::env::var_os("YEBISU_BOARD_QA").is_some() {
+                    this.terminal.link.reset();
+                    this.terminal.reconnect.begin("qa-alpha".into());
+                    let generation = this.terminal.link.generation;
+                    this.terminal
+                        .link
+                        .install(generation, crate::mock_peer::connect_board());
+                    this.start_host_connection("qa-beta".into(), cx);
+                }
+                cx.notify();
+            });
+        }
+        #[cfg(target_abi = "sim")]
+        if !palette_fixture && std::env::var_os("YEBISU_CORE_QA").is_some() {
+            entity.update(cx, |this, cx| {
+                #[cfg(feature = "test-support")]
+                if crate::offline_doc_qa::enabled() {
+                    crate::offline_doc_qa::launch(this, cx);
+                    return;
+                }
+                this.setup.busy = false;
+                this.setup_input.set_text("qa@private-core".into());
+                this.connect_core(cx);
+            });
+        }
+        let focus = entity.read(cx).focus.clone();
+        focus.focus(window, cx);
+        entity
+    }) {
+        Ok(_) => {
+            crate::diagnostics::record("window_opened");
+            eprintln!("yebisu GPUI window opened");
+        }
+        Err(error) => {
+            crate::diagnostics::record("window_error");
+            eprintln!("yebisu window error: {error:#}");
+            cx.quit();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "reopen_tests.rs"]
+mod reopen_tests;
