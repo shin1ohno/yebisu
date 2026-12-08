@@ -10,6 +10,7 @@ use crate::{
         general::Document,
         sections::{self, Section},
         sheet_layout::{HeaderInset, header_inset, sheet_frame},
+        window_report::{self, Report},
     },
     shell::style::{color, metric, radius, shadow, text, tint, weight},
 };
@@ -150,6 +151,7 @@ impl Smoke {
                 .flex()
                 .flex_col()
                 .gap(px(metric::SIDE))
+                .child(self.settings_window_report(window))
                 .child(Document::Notice.text())
                 .child(Document::License.text())
                 .into_any_element(),
@@ -574,6 +576,23 @@ impl Smoke {
             );
         }
         choice_row("Board", None, options).into_any_element()
+    }
+
+    /// The build, zoom and window sizes at the top of About. Read each time
+    /// the page is drawn; nothing here is logged.
+    fn settings_window_report(&self, window: &Window) -> AnyElement {
+        let safe = self.platform_insets(window).safe_area;
+        let report = Report {
+            build: window_report::build_number(),
+            zoom_percent: self.text_scale.shown().percent(),
+            sizes: window_report::read_sizes(window),
+            safe_area: (f32::from(safe.top), f32::from(safe.bottom)),
+        };
+        div()
+            .id("settings-window-report")
+            .debug_selector(|| "settings-window-report".into())
+            .child(report.text())
+            .into_any_element()
     }
 
     fn settings_choices(

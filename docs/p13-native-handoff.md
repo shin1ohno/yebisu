@@ -118,13 +118,19 @@ Later moves, oldest first:
   U+2028 for Control and a line feed for the others, so a terminal program
   saw plain Enter or an invisible character (`control_keys.rs`). Pressing
   one of them while text is marked confirms the text and sends no key.
+- Window geometry and key order on a Mac moved it to the PR 51 merge commit
+  70a6c3a1835be0871c73339eef5d2b647c1eface, a descendant of 243d520 (it
+  includes PR 50): `window_geometry` reports the sizes UIKit holds for a
+  window (scene, window, view, screen, the window's transform scale) and
+  `ios_app_on_mac` says whether the app runs on a Mac. PR 50 keeps the typed
+  order of text and key chords on a Mac (`control_keys.rs`).
 
 None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to 243d520 (`git diff f201b3f 243d520 --
+identical from 99d7928 to 70a6c3a (`git diff 243d520 70a6c3a --
 src/window/text_input/probe` is empty, as is the diff from 99d7928 to
-f201b3f). A later bump appends its move to this list.
+243d520). A later bump appends its move to this list.
 
-The current pin is herdr-uikit 243d52013619b8ba0be93009e398222bfc5eb7a0.
+The current pin is herdr-uikit 70a6c3a1835be0871c73339eef5d2b647c1eface.
 
 The SDK permanently fences the old captured object before the callback, then
 installs its distinct replacement. Its receipt is not an OS cancellation ack.
