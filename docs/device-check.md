@@ -1070,3 +1070,49 @@ and each result in PR QA.
 8. With the official app on the Mac, split a document tab past two panes on the
    iPad; the Mac shows the same tree. A stack or mod tab stays as it is, with
    every terminal reachable from the iPad.
+
+## Enter with Control, Shift and Option (owner, Mac Designed for iPad and physical iPad)
+
+Needs herdr-uikit 243d520 or later (`Cargo.toml`). On a Mac, AppKit took these
+chords before the app: Control+Return typed the invisible U+2028, and Shift,
+Option and Option+Shift with Return arrived as plain Return. The Simulator
+cannot show this; only the signed app on a Mac can. Use a Herdr 2 terminal:
+the bytes below are what its encoder writes after `CSI > 5u` (herdr-gpui
+`sheprd-terminal` `input/kitty.rs`, `legacy_text` and `csi_u`). Record the
+device, macOS or iPadOS version, the SHA and each result.
+
+1. In a shell of the terminal run
+   `printf '\e[>5u'; timeout --foreground 20 cat -v; printf '\e[<u'`.
+   Press one key from the table, then plain Return to end the line, and read
+   what `cat -v` printed. Ctrl+C does not end it, because the first `printf`
+   changes what Ctrl+C sends; the 20 seconds do. Run it again for each row.
+
+   | Key (the main Return key) | Expected line | Before the fix on a Mac |
+   |---|---|---|
+   | Return | empty line (the terminal turns `\r` into the line end) | same |
+   | Control+Return | `^[[13;5u` | `M-bM-^@M-(` (U+2028) |
+   | Control+Shift+Return | `^[[13;6u` | `M-bM-^@M-(` |
+   | Shift+Return | `^[[13;2u` | empty line |
+   | Option+Return | `^[[13;3u` | empty line |
+   | Option+Shift+Return | `^[[13;4u` | empty line |
+
+2. With a hardware keyboard on the iPad, repeat the table. The output must be
+   the same as on the Mac; this change does not touch the iPad.
+3. On the Mac with Japanese input, type a few characters so the text is still
+   marked (underlined), then press Shift+Return. The text is confirmed once,
+   not lost and not doubled, and no `^[[13;2u` follows. Repeat with
+   Option+Return and with Control+Return; press the same key again with no
+   marked text and the line shows its `^[[13;…u`.
+4. In Claude Code, queue a message while a command runs and press
+   Control+Return: it is sent. Shift+Return adds a line instead of sending.
+
+Known limits (herdr-uikit pull request 49):
+
+- Keypad Enter with Shift or Option stays plain Enter. Keypad Enter with
+  Control is read from U+2028 as Control+Return.
+- If the app stalls and several keys pile up, a key command's press arrives
+  before the characters typed earlier. Shift+Return right after the Return that
+  confirms a composition then duplicates the confirmed text; the Control
+  commands share this. The order of queued keys is a separate task.
+- Holding Shift+Return past a composition it confirmed makes the repeat arrive
+  as a new press, so Shift+Return is sent where plain Return was sent before.
