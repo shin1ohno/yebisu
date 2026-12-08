@@ -1120,28 +1120,34 @@ Known limits (herdr-uikit pull request 49):
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
 
-## Window size on an external display (owner, physical iPad)
+## Window size on the iPad mini (A20 Pro) (owner, physical iPad mini)
 
-The app lets iPadOS resize its window: the Info.plist has no
-`UIRequiresFullScreen` and its launch screen has an entry (Apple TN3192).
-Whether that stops the stretched picture on an external display can only be
-seen on the iPad. Settings > About now starts with the build, the zoom and the
-sizes UIKit reports, in points. Record the model, iPadOS and the build number.
+On this iPad a TestFlight build can look stretched as soon as its window has
+another shape, on the built-in screen as well as on an external display.
+SpringBoard then gives the app the screen of the iPad mini (A17 Pro),
+744 x 1133 pt in place of 756 x 1158, and scales the picture to the window.
+In the iOS 27.2 Simulator this happened only when both of these were true:
 
-1. Open yebisu on the external display and change the size of its window by
-   dragging a corner.
-2. Open Settings > About and take one screenshot that shows the whole top of
-   the page.
-3. Say whether the terminal and the sidebar look stretched.
+- iPadOS is a beta release (it reports the release type `Beta`), and
+- the app has the entitlement `beta-reports-active`, which every TestFlight
+  build needs.
 
-Read the screenshot with this table (Scene, Window, View and Screen are the
-lines of About; the sizes are examples to compare against the window you
-dragged):
+The Simulator has no release type, so `Beta` was injected there. With one of
+the two missing, the same bundle got the real size. The launch screen (entry
+or storyboard), the SDK keys, `UISupportedDevices` and `MinimumOSVersion` made
+no difference, so no bundle setting is known to prevent it. An iPad Pro gets
+its real size in both cases. No external display is needed for the check:
 
-| About | Meaning | Next |
+1. In the iPad's Settings > General > About, tap the iPadOS version and note
+   the version and the build in brackets. A beta build ends in a small letter.
+2. If it is a beta, install the release version of iPadOS when Software Update
+   offers it. Keep yebisu installed: deleting it loses its hosts and keys.
+3. Open yebisu, drag a corner of its window to another shape, open Settings >
+   About and take one screenshot of the top of the page.
+
+| About in yebisu | Meaning | Next |
 |---|---|---|
-| Not stretched | Fixed by the Info.plist change | Check once more that full screen, rotation and zoom 80 and 200% still look right |
-| Scene and Screen both at the window's old size | iPadOS still keeps the scene at its old size; the Info.plist was not the trigger | A launch storyboard in place of the launch screen entry is tried first; then a report to Apple with a test app |
-| Scene at the old size, Screen at the display's size | The new size did not reach the scene | Look at how the scene moves to the external display; reopening the app is the way around it for now |
+| Scene is the size of the window, Screen 1158 x 756 | Fixed by the release version of iPadOS | Record the model, iPadOS and the build of yebisu |
+| Scene and Screen 1133 x 744 on a beta of iPadOS | The known fault | Wait for the release version, or use a build without `beta-reports-active` (Ad Hoc or App Store) |
+| Scene and Screen 1133 x 744 on a release version of iPadOS | The explanation above is wrong or not complete | Redo the diagnosis with the version and the build |
 | Scene at the new size, Window at the old size or scaling not 1 x 1 | The window was put back behind the scene | Refit the window again after UIKit's size notification |
-| All sizes new and the picture stretched | A fault of the drawing, not of the window | Redo the diagnosis; no fourth fix of the same layer |
