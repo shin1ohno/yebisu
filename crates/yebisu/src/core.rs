@@ -778,6 +778,15 @@ impl Session {
         rows
     }
 
+    /// A test's catalog for `epoch`, as the worker publishes its own.
+    #[cfg(test)]
+    pub(crate) fn publish_sessions(&self, epoch: u64, rows: Vec<SessionInfo>) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .publish(epoch, rows);
+    }
+
     #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
     pub(crate) fn publish_discovery(
         &self,

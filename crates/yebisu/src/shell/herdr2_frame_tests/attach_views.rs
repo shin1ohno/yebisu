@@ -217,3 +217,125 @@ fn a_viewer_of_the_shown_session_drops_no_row_of_another() {
         ]
     );
 }
+
+/// A connected host whose session listed `terminals` (address, process),
+/// each an agent, where each viewer of `pairs` shows its terminal and
+/// `in_tab` sits in a tab of `default`.
+fn listed(
+    host: &str,
+    terminals: &[(&str, i32)],
+    pairs: &[(&str, &str)],
+    in_tab: Option<&str>,
+) -> TerminalView {
+    let core = Session::start(
+        host.into(),
+        1,
+        Arc::new(Mutex::new(Live::default())),
+        || Err(crate::Error::Ssh("fixture: never connects".into())),
+        None,
+        Mailbox::detached(),
+    )
+    .unwrap_or_else(|e| panic!("session: {e}"));
+    let mailbox = core.statuses_mailbox();
+    mailbox.publish_pids(terminals);
+    mailbox.publish_views(pairs);
+    mailbox.publish(
+        terminals
+            .iter()
+            .map(|(address, _)| copied(address, "done"))
+            .collect(),
+    );
+    let tabs = in_tab.map_or_else(Vec::new, |viewer| vec![tab("a", &[viewer])]);
+    let mut terminal = TerminalView {
+        core_mode: true,
+        core: Some(core),
+        ..TerminalView::default()
+    };
+    if let Some(core) = &terminal.core {
+        core.publish_sessions(
+            terminal.live.input_epoch,
+            vec![session("default", tabs, None)],
+        );
+    }
+    terminal.reconnect.target = host.into();
+    terminal.live.connected = true;
+    terminal
+}
+
+/// Every host's rows, as (host, pane), sorted.
+fn agents(hosts: &[HostEntry]) -> Vec<(String, String)> {
+    let mut agents = hosts
+        .iter()
+        .flat_map(|host| {
+            host.agents
+                .iter()
+                .map(|line| (host.host.clone(), line.row.identity.pane.clone()))
+        })
+        .collect::<Vec<_>>();
+    agents.sort();
+    agents
+}
+
+fn agent(host: &str, pane: &str) -> (String, String) {
+    (host.to_owned(), pane.to_owned())
+}
+
+/// Review F1, scenario A (the #330 shape): pro-dev added work-pro's machine
+/// as `box`, and on work-pro `t5` runs `hc attach t3`. pro-dev relists both,
+/// with their processes, and reads the same view on its machine or not. The
+/// pair keeps one row, on work-pro, whichever of the two the viewer rule
+/// keeps there: a relisted row matches its own host's rows as they were
+/// before the viewer rule.
+#[test]
+fn a_viewer_pair_another_host_relists_has_one_row() {
+    for relisted_view in [&[][..], &[("box/t5", "box/t3")][..]] {
+        for (viewer_tab, kept) in [(false, "t3"), (true, "t5")] {
+            let owner = listed(
+                "work-pro",
+                &[("t3", 100), ("t5", 200)],
+                &[("t5", "t3")],
+                viewer_tab.then_some("t5"),
+            );
+            let hidden = BTreeMap::from([("work-pro".to_owned(), owner)]);
+            let shown = listed(
+                "pro-dev",
+                &[("box/t3", 100), ("box/t5", 200)],
+                relisted_view,
+                None,
+            );
+            assert_eq!(
+                agents(&herdr2_hosts(&SidebarState::default(), &shown, &hidden)),
+                [agent("work-pro", kept)],
+                "viewer in a tab: {viewer_tab}, pro-dev's views: {relisted_view:?}"
+            );
+        }
+    }
+}
+
+/// Review F1, scenario C: on host H, `t1r3` runs `hc attach m/t3r`, an
+/// agent of the connected host M that H added as machine `m`. With the
+/// viewer in no tab, the agent's own row on M is its one row: H drops the
+/// viewer and the relisted agent both. With the viewer in a tab, H keeps
+/// the viewer's row and M its own, since a host's views never drop another
+/// host's rows.
+#[test]
+fn a_viewer_of_an_agent_another_host_owns_leaves_its_own_row() {
+    for (viewer_tab, rows) in [
+        (false, vec![agent("M", "t3r")]),
+        (true, vec![agent("H", "t1r3"), agent("M", "t3r")]),
+    ] {
+        let owner = listed("M", &[("t3r", 300)], &[], None);
+        let hidden = BTreeMap::from([("M".to_owned(), owner)]);
+        let shown = listed(
+            "H",
+            &[("t1r3", 1), ("m/t3r", 300)],
+            &[("t1r3", "m/t3r")],
+            viewer_tab.then_some("t1r3"),
+        );
+        assert_eq!(
+            agents(&herdr2_hosts(&SidebarState::default(), &shown, &hidden)),
+            rows,
+            "viewer in a tab: {viewer_tab}"
+        );
+    }
+}

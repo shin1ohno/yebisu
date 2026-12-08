@@ -3,11 +3,16 @@
 //! `hc attach sh1-cloud/t3r` and showed that agent's status as its own.
 use super::{
     attach::{attach_target, views},
-    status::{PollPlan, StatusMailbox, StatusSource},
+    status::{PollPlan, StatusMailbox, StatusPoll, StatusSource},
 };
+use crate::live::Live;
 use serde_json::{Value, json};
 use sheprd_core_client::wire::Terminal;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+    time::{Duration, Instant},
+};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -197,5 +202,112 @@ fn views_and_pids_come_from_one_list() -> Outcome {
     mailbox.clear();
     assert_eq!(mailbox.pids(), BTreeMap::new());
     assert_eq!(mailbox.views(), BTreeMap::new());
+    Ok(())
+}
+
+/// A viewer on a machine the host added runs `hc attach` there: its target
+/// is a terminal of that machine, never one of the host's own with the same
+/// address or name (review F2).
+#[test]
+fn a_viewer_on_another_machine_shows_a_terminal_of_that_machine() -> Outcome {
+    let list = [
+        running("sh1-cloud/t9", None, &["hc", "attach", "t3r"])?,
+        running("sh1-cloud/t8", None, &["hc", "attach", "review"])?,
+        // A machine of that machine: not one this list names.
+        running("sh1-cloud/t7", None, &["hc", "attach", "box/t1"])?,
+        agent("sh1-cloud/t3r", None)?,
+        agent("t3r", None)?,
+        agent("sh1-cloud/t2", Some("review"))?,
+        agent("t4", Some("review"))?,
+        agent("box/t1", None)?,
+    ];
+    assert_eq!(
+        views(&list),
+        pairs(&[
+            ("sh1-cloud/t8", "sh1-cloud/t2"),
+            ("sh1-cloud/t9", "sh1-cloud/t3r")
+        ])
+    );
+    Ok(())
+}
+
+/// A failed `core.list` keeps the last processes and views, both from the
+/// same list; failures in a row past `STALE_AFTER` forget both together
+/// (review N3).
+#[test]
+fn a_failed_list_keeps_the_pids_and_views_of_one_list() -> Outcome {
+    let viewer = |words: &[&str]| -> Result<Terminal, serde_json::Error> {
+        let mut viewer = running("t1r3", None, words)?;
+        viewer.pid = Some(40491);
+        Ok(viewer)
+    };
+    let mut shown = agent("sh1-cloud/t3r", None)?;
+    shown.pid = Some(2_224_294);
+    let attached = vec![viewer(&["hc", "attach", "sh1-cloud/t3r"])?, shown];
+    let pids = BTreeMap::from([
+        ("sh1-cloud/t3r".to_owned(), 2_224_294),
+        ("t1r3".to_owned(), 40491),
+    ]);
+    let shows = pairs(&[("t1r3", "sh1-cloud/t3r")]);
+    let (backend, _wire) = crate::core_mock::recorded(false)?;
+
+    // One list, then a failed one: the mailbox keeps the first.
+    let mut answers = vec![Some(attached.clone()), None];
+    answers.reverse();
+    let mailbox = StatusMailbox::default();
+    let mut list = PollPlan {
+        source: StatusSource::Terminals(Box::new(move || answers.pop().flatten())),
+        period: Duration::from_millis(1),
+    }
+    .listing(&backend, &mailbox)
+    .ok_or("no listing")?;
+    list().ok_or("list 1")?;
+    assert!(list().is_none(), "the second list fails");
+    assert_eq!(
+        (mailbox.pids(), mailbox.views()),
+        (pids.clone(), shows.clone())
+    );
+
+    // Through the poll: never one list's pids beside another's views, and
+    // both gone once the failures make the statuses stale.
+    let mut first = Some(attached);
+    let mailbox = StatusMailbox::default();
+    let period = Duration::from_millis(50);
+    let list = PollPlan {
+        source: StatusSource::Terminals(Box::new(move || first.take())),
+        period,
+    }
+    .listing(&backend, &mailbox)
+    .ok_or("no listing")?;
+    let _poll = StatusPoll::start(
+        list,
+        mailbox.clone(),
+        Arc::new(Mutex::new(Live::default())),
+        Arc::new(AtomicBool::new(false)),
+        period,
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut listed = false;
+    loop {
+        // Read twice: a sample is one state only when no write came between.
+        let (before, seen_views) = (mailbox.pids(), mailbox.views());
+        if before == mailbox.pids() {
+            let seen = (before, seen_views);
+            assert!(
+                seen == (pids.clone(), shows.clone()) || seen == (BTreeMap::new(), BTreeMap::new()),
+                "pids and views of different lists: {seen:?}"
+            );
+        }
+        listed |= mailbox.latest().is_some();
+        if listed && mailbox.latest().is_none() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the poll never went stale");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        (mailbox.pids(), mailbox.views()),
+        (BTreeMap::new(), BTreeMap::new())
+    );
     Ok(())
 }
