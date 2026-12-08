@@ -42,13 +42,18 @@ pub(crate) fn attach_target(argv: &[String]) -> Option<&str> {
 }
 
 /// Each terminal of `terminals` that shows another one of the same list,
-/// and the address of the one it shows.
+/// and the address of the one it shows. A viewer on a machine this core
+/// added ran `hc attach` there, so its target is one of that machine's
+/// terminals, never one of this core's own.
 pub(crate) fn views(terminals: &[Terminal]) -> BTreeMap<String, String> {
     terminals
         .iter()
         .filter_map(|viewer| {
             let target = attach_target(&viewer.foreground.as_ref()?.argv)?;
-            let shown = resolve(terminals, target)?;
+            let shown = match other_machine(&viewer.address) {
+                Some((machine, _)) => resolve(terminals, &format!("{machine}/{target}"))?,
+                None => resolve(terminals, target)?,
+            };
             (shown != viewer.address).then(|| (viewer.address.clone(), shown.to_owned()))
         })
         .collect()

@@ -109,8 +109,11 @@ pub(crate) fn herdr2_hosts(
             Some(entry)
         })
         .collect::<Vec<_>>();
+    // A relisted row is matched against its own host's rows as listed: the
+    // viewer rule may drop the twin there, and the relisted row goes too.
+    let own = own_agents(&hosts, &processes);
     drop_viewers(&mut hosts, &views);
-    drop_relisted(&mut hosts, &processes);
+    drop_relisted_of(&mut hosts, &processes, &own);
     order_hosts(&mut hosts, &state.host_order);
     hosts
 }
@@ -128,13 +131,11 @@ fn process<'a>(processes: &Processes, host: &str, pane: &'a str) -> Option<(&'a 
         .map(|pid| (address, *pid))
 }
 
-/// A core lists the agents of the machines it added, so an agent of a
-/// machine that is a connected host here too would have two rows. Only its
-/// own host's stays. The same terminal has the same address on its machine
-/// and the same process; an agent without a known process keeps its row, and
-/// so does one open in a tab of this host.
-pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
-    let own = hosts
+/// An agent of a host's own machine: host, address and process.
+type OwnAgent = (String, String, i32);
+
+fn own_agents(hosts: &[HostEntry], processes: &Processes) -> Vec<OwnAgent> {
+    hosts
         .iter()
         .flat_map(|host| {
             host.agents.iter().filter_map(|line| {
@@ -144,7 +145,23 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
                     .then(|| (host.host.clone(), address.to_owned(), pid))
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// `drop_relisted_of` against the rows `hosts` holds now.
+#[cfg(test)]
+pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
+    let own = own_agents(hosts, processes);
+    drop_relisted_of(hosts, processes, &own);
+}
+
+/// A core lists the agents of the machines it added, so an agent of a
+/// machine that is a connected host here too would have two rows. Only its
+/// own host's stays. The same terminal has the same address on its machine
+/// and the same process; an agent without a known process keeps its row, and
+/// so does one open in a tab of this host. `own` holds each host's own
+/// agents as listed, before any other rule dropped one.
+fn drop_relisted_of(hosts: &mut [HostEntry], processes: &Processes, own: &[OwnAgent]) {
     for host in hosts {
         let listed = host.agents.len();
         host.agents.retain(|line| {
