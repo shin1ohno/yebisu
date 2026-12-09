@@ -9,6 +9,7 @@
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
+use sheprd_core_client::wire::Terminal;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -47,6 +48,9 @@ pub(crate) enum StatusSource {
     /// A test's own listing.
     #[cfg(test)]
     Custom(List),
+    /// A test's own terminals, kept as the application keeps `core.list`'s.
+    #[cfg(test)]
+    Terminals(Box<dyn FnMut() -> Option<Vec<Terminal>> + Send>),
 }
 
 /// The poll a session runs: what it lists and how often.
@@ -71,8 +75,8 @@ impl Default for PollPlan {
 
 impl PollPlan {
     /// The listing for `backend`, or `None` when this plan has no poll.
-    /// The application's listing also keeps in `mailbox` which live
-    /// terminals run a program or an agent, for Close Space (#249).
+    /// The application's listing also keeps in `mailbox` what the same list
+    /// says beside the statuses (`StatusMailbox::note`).
     pub(super) fn listing(
         self,
         backend: &sheprd_core_client::CoreBackend,
@@ -81,26 +85,23 @@ impl PollPlan {
         match self.source {
             StatusSource::Core => {
                 let backend = backend.clone();
-                let busy = mailbox.busy.clone();
-                let pids = mailbox.pids.clone();
+                let mailbox = mailbox.clone();
                 Some(Box::new(move || {
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
-                    *busy.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(super::running::busy(&list.terminals));
-                    *pids.lock().unwrap_or_else(PoisonError::into_inner) = list
-                        .terminals
-                        .iter()
-                        .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
-                        .collect();
-                    Some(list.terminals.iter().map(CoreStatus::from).collect())
+                    Some(mailbox.note(&list.terminals))
                 }))
             }
             #[cfg(test)]
             StatusSource::Off => None,
             #[cfg(test)]
             StatusSource::Custom(list) => Some(list),
+            #[cfg(test)]
+            StatusSource::Terminals(mut list) => {
+                let mailbox = mailbox.clone();
+                Some(Box::new(move || Some(mailbox.note(&list()?))))
+            }
         }
     }
 }
@@ -113,10 +114,19 @@ pub(crate) struct StatusMailbox {
     /// The live terminals of the same list that run a program or an agent
     /// (`running::busy`); `None` until a list answered.
     busy: Arc<Mutex<Option<Vec<String>>>>,
-    /// The process of each terminal of the same list. One terminal has the
-    /// same one in its own core's list and in the list of a core that added
-    /// its machine.
-    pids: Arc<Mutex<BTreeMap<String, i32>>>,
+    /// The processes and views of the same list, kept and cleared together.
+    listing: Arc<Mutex<Listing>>,
+}
+
+/// What one list says about its terminals beside their statuses.
+#[derive(Default)]
+struct Listing {
+    /// The process of each terminal. One terminal has the same one in its
+    /// own core's list and in the list of a core that added its machine.
+    pids: BTreeMap<String, i32>,
+    /// Each terminal that only shows another (`hc attach`), and the address
+    /// of the one it shows (`attach::views`).
+    views: BTreeMap<String, String>,
 }
 
 impl StatusMailbox {
@@ -136,17 +146,58 @@ impl StatusMailbox {
     }
 
     pub(crate) fn pids(&self) -> BTreeMap<String, i32> {
-        self.pids
+        self.listing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pids
             .clone()
+    }
+
+    /// The terminal each viewer of the last list shows.
+    pub(crate) fn views(&self) -> BTreeMap<String, String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .views
+            .clone()
+    }
+
+    /// Keeps what `terminals`, one list, says beside the statuses: which
+    /// live terminals run a program or an agent (Close Space, #249), the
+    /// process of each and the terminal each viewer shows. Returns their
+    /// statuses.
+    fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+        *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(super::running::busy(terminals));
+        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
+            pids: terminals
+                .iter()
+                .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
+                .collect(),
+            views: super::attach::views(terminals),
+        };
+        terminals.iter().map(CoreStatus::from).collect()
     }
 
     #[cfg(test)]
     pub(crate) fn publish_pids(&self, pids: &[(&str, i32)]) {
-        *self.pids.lock().unwrap_or_else(PoisonError::into_inner) = pids
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pids = pids
             .iter()
             .map(|(address, pid)| ((*address).to_owned(), *pid))
+            .collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_views(&self, views: &[(&str, &str)]) {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .views = views
+            .iter()
+            .map(|(viewer, shown)| ((*viewer).to_owned(), (*shown).to_owned()))
             .collect();
     }
 
@@ -161,10 +212,7 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        self.pids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
         self.statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

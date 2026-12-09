@@ -64,6 +64,7 @@ pub(crate) fn herdr2_hosts(
 ) -> Vec<HostEntry> {
     let target = current.reconnect.target.as_str();
     let mut processes = Processes::new();
+    let mut views = Views::new();
     let mut hosts = hidden
         .iter()
         .map(|(host, terminal)| (host.as_str(), terminal))
@@ -103,11 +104,16 @@ pub(crate) fn herdr2_hosts(
             }
             if let Some(core) = core {
                 processes.insert(host.to_owned(), (core.name().to_owned(), core.pids()));
+                views.insert(host.to_owned(), (core.name().to_owned(), core.views()));
             }
             Some(entry)
         })
         .collect::<Vec<_>>();
-    drop_relisted(&mut hosts, &processes);
+    // A relisted row is matched against its own host's rows as listed: the
+    // viewer rule may drop the twin there, and the relisted row goes too.
+    let own = own_agents(&hosts, &processes);
+    drop_viewers(&mut hosts, &views);
+    drop_relisted_of(&mut hosts, &processes, &own);
     order_hosts(&mut hosts, &state.host_order);
     hosts
 }
@@ -125,13 +131,11 @@ fn process<'a>(processes: &Processes, host: &str, pane: &'a str) -> Option<(&'a 
         .map(|pid| (address, *pid))
 }
 
-/// A core lists the agents of the machines it added, so an agent of a
-/// machine that is a connected host here too would have two rows. Only its
-/// own host's stays. The same terminal has the same address on its machine
-/// and the same process; an agent without a known process keeps its row, and
-/// so does one open in a tab of this host.
-pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
-    let own = hosts
+/// An agent of a host's own machine: host, address and process.
+type OwnAgent = (String, String, i32);
+
+fn own_agents(hosts: &[HostEntry], processes: &Processes) -> Vec<OwnAgent> {
+    hosts
         .iter()
         .flat_map(|host| {
             host.agents.iter().filter_map(|line| {
@@ -141,7 +145,23 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
                     .then(|| (host.host.clone(), address.to_owned(), pid))
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// `drop_relisted_of` against the rows `hosts` holds now.
+#[cfg(test)]
+pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
+    let own = own_agents(hosts, processes);
+    drop_relisted_of(hosts, processes, &own);
+}
+
+/// A core lists the agents of the machines it added, so an agent of a
+/// machine that is a connected host here too would have two rows. Only its
+/// own host's stays. The same terminal has the same address on its machine
+/// and the same process; an agent without a known process keeps its row, and
+/// so does one open in a tab of this host. `own` holds each host's own
+/// agents as listed, before any other rule dropped one.
+fn drop_relisted_of(hosts: &mut [HostEntry], processes: &Processes, own: &[OwnAgent]) {
     for host in hosts {
         let listed = host.agents.len();
         host.agents.retain(|line| {
@@ -154,13 +174,63 @@ pub(super) fn drop_relisted(hosts: &mut [HostEntry], processes: &Processes) {
             line.space_id.is_some() || relisted().is_none()
         });
         if host.agents.len() < listed {
-            // A name that only a dropped row shared needs no suffix.
-            let rows = host.agents.iter().map(|line| line.row.clone());
-            let rows = rows.collect::<Vec<_>>();
-            for line in &mut host.agents {
-                line.shown = display_name(&line.row, &rows);
-            }
+            rename(host);
         }
+    }
+}
+
+/// A name that only a dropped row shared needs no suffix.
+fn rename(host: &mut HostEntry) {
+    let rows = host.agents.iter().map(|line| line.row.clone());
+    let rows = rows.collect::<Vec<_>>();
+    for line in &mut host.agents {
+        line.shown = display_name(&line.row, &rows);
+    }
+}
+
+/// Each host's shown session, and the terminal each viewer of it shows.
+pub(super) type Views = BTreeMap<String, (String, BTreeMap<String, String>)>;
+
+/// A terminal that runs `hc attach X` shows agent X's status as its own, so
+/// one agent would have two rows. When the viewer and X are both agents of
+/// a host's shown session, one row stays: the one in a tab, else X's own.
+/// A view whose X is not such an agent drops nothing, and a host's views
+/// never touch another host's rows.
+pub(super) fn drop_viewers(hosts: &mut [HostEntry], views: &Views) {
+    for host in hosts {
+        let Some((shown, shows)) = views.get(&host.host) else {
+            continue;
+        };
+        let in_tab = host
+            .agents
+            .iter()
+            .filter_map(|line| {
+                let (session, address) = session::split_pane_identity(&line.row.identity.pane);
+                (session == shown).then(|| (address.to_owned(), line.space_id.is_some()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let dropped = shows
+            .iter()
+            .filter_map(|(viewer, target)| {
+                let viewer_tab = *in_tab.get(viewer)?;
+                let target_tab = *in_tab.get(target)?;
+                let gone = if viewer_tab && !target_tab {
+                    target
+                } else {
+                    viewer
+                };
+                Some((viewer.as_str(), target.as_str(), gone.as_str()))
+            })
+            .collect::<Vec<_>>();
+        if dropped.is_empty() {
+            continue;
+        }
+        tracing::debug!(host = %host.host, ?dropped, "agents: one row per viewed agent");
+        host.agents.retain(|line| {
+            let (session, address) = session::split_pane_identity(&line.row.identity.pane);
+            session != shown || !dropped.iter().any(|(_, _, gone)| *gone == address)
+        });
+        rename(host);
     }
 }
 
