@@ -191,8 +191,8 @@ impl Peer {
         else {
             return Err("a new private host must ask for trust".into());
         };
-        hosts.trust(&peer.target, &keys).map_err(text)?;
-        peer.pins = hosts.pins(&peer.target).map_err(text)?;
+        hosts.trust(&peer.target.pin_name(), &keys).map_err(text)?;
+        peer.pins = hosts.pins(&peer.target.pin_name()).map_err(text)?;
         Ok(peer)
     }
 

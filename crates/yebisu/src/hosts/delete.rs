@@ -39,16 +39,22 @@ impl Store {
         }
         // Another saved target (another user, say) on the same host and port
         // still needs the pin: it is the same name in known_hosts.
-        let name = parsed.known_hosts_name();
+        let name = parsed.pin_name();
         let shared = hosts.targets.iter().any(|other| {
-            parse(other).is_ok_and(|other| other.known_hosts_name().eq_ignore_ascii_case(&name))
+            parse(other).is_ok_and(|other| {
+                other
+                    .pin_name()
+                    .as_str()
+                    .eq_ignore_ascii_case(name.as_str())
+            })
         });
         if !shared {
             // The pins change below, so no P15 read may keep the old ones,
             // nor a dial that read them while they changed.
             #[cfg(any(target_os = "ios", test))]
             crate::host_settings::authority::owner().bump_trust();
-            let forgotten = KnownHosts::new(self.root.join("ssh/known_hosts")).forget(&parsed);
+            let forgotten =
+                KnownHosts::new(self.root.join("ssh/known_hosts")).forget(&parsed.pin_name());
             #[cfg(any(target_os = "ios", test))]
             crate::host_settings::authority::owner().bump_trust();
             forgotten.map_err(|error| Error::Ssh(error.to_string()))?;

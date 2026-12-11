@@ -44,7 +44,7 @@ class WiringTests(unittest.TestCase):
 
     def test_deleting_a_host_moves_the_trust_revision_before_and_after_the_pins_go(self):
         source = text("hosts/delete.rs")
-        forget = source.index(".forget(&parsed)")
+        forget = source.index(".forget(&parsed.pin_name())")
         before = source.index("owner().bump_trust();")
         after = source.index("owner().bump_trust();", forget)
         propagate = source.index("forgotten.map_err(")

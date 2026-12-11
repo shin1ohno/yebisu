@@ -53,7 +53,10 @@ impl Reason {
             forward::Error::Prohibited => Self::Prohibited,
             forward::Error::Connect(failure) => Self::from_connect(*failure),
             forward::Error::ConnectionLost(_) => Self::ConnectionLost,
-            forward::Error::Io(_) | forward::Error::Timeout => Self::ConnectTimeout,
+            // A failed jump of the forward's route: the connection did not come up.
+            forward::Error::Io(_) | forward::Error::Jump { .. } | forward::Error::Timeout => {
+                Self::ConnectTimeout
+            }
             forward::Error::Busy
             | forward::Error::InvalidPort
             | forward::Error::NotLoopback

@@ -23,6 +23,8 @@ pub(super) fn classify(exit: &TunnelExit) -> Exit {
         } => Exit::Failed(Error::Protocol),
         TunnelExit::Ssh(Failure::Cancelled) => Exit::Failed(Error::Cancelled),
         TunnelExit::Ssh(_) => Exit::Failed(Error::Transport),
+        // A failed jump of a route is a transport failure, as the destination's.
+        TunnelExit::Jump { .. } => Exit::Failed(Error::Transport),
     }
 }
 

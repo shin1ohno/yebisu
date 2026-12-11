@@ -12,14 +12,14 @@ version = "0.1.1"
 base64 = "0.23.1"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 herdr-uikit = { git = "https://github.com/shin1ohno/herdr-uikit", rev = "70a6c3a1835be0871c73339eef5d2b647c1eface" }
-"herdr-ssh" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-core-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-backend" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-credentials" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-commands" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-i18n" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
-"sheprd-terminal" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "1e7dbccdec9cfc0215b2f1168eb4d713466a92ea" }
+"herdr-ssh" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-core-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-backend" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-credentials" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-commands" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-i18n" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+"sheprd-terminal" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
 # Option E (#238): the GPUI-free receiving core of the mod renderer, pinned by
 # revision like the other sibling repositories (never a path dependency).
 yebisu-mod-renderer = { git = "https://github.com/shin1ohno/yebisu-modhost", rev = "eaa462b792a0a493277da78ddab531ed95166957" }
