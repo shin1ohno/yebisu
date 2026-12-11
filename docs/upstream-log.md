@@ -65,6 +65,7 @@ no route table, so every SSH entry point resolves the direct route under
 | `KnownHosts::{pins, trust, forget}` take `&PinName`; `Target::known_hosts_name` is now `pin_name` | `hosts.rs`, `hosts/delete.rs` and the tests pass `target.pin_name()`; `scripts/tests/test_p15_wiring.py` reads the delete fence at `.forget(&parsed.pin_name())` |
 | `TunnelExit::Jump` | `host_settings/exit.rs`: `Exit::Failed(Error::Transport)` |
 | `forward::Error::Jump` | `forwards/error.rs`: `Reason::ConnectTimeout`, as for any other connection that did not come up |
+| the pinned rev itself | `scripts/ios/p15-check.py` expects the new `herdr-ssh` rev in the Simulator build's provenance, as every bump does (`test_p15_check.py` compares it with `Cargo.toml`) |
 
 The fork's Linux CI ran green on both PRs. Its macOS jobs (the iOS type check,
 `herdr-ssh` and `sheprd-client ssh` on macos-15) were cancelled: no hosted
