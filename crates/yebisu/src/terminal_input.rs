@@ -6,7 +6,7 @@ use crate::{
     live::Live,
     terminal::{HeldKeys, InputTarget},
 };
-use gpui::KeyDownEvent;
+use gpui::{KeyDownEvent, Keystroke};
 use sheprd_client::{ConnectOptions, protocol::ClientPaneInputEvent};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +100,20 @@ impl KeyDrop {
             Self::SizeHold => "key_dropped_size_hold",
         }
     }
+}
+
+/// Ctrl-C and Ctrl-D mean "interrupt" and "end of input" to the remote
+/// program, never an edit of marked text, so they end an open composition
+/// instead of waiting behind it. Other keys keep the IME's meaning: Enter
+/// and Escape confirm or cancel, and Ctrl-J, Ctrl-K or Ctrl-L convert.
+fn ends_composition(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.control
+        && !modifiers.alt
+        && !modifiers.shift
+        && !modifiers.platform
+        && !modifiers.function
+        && matches!(keystroke.key.as_str(), "c" | "d")
 }
 
 /// A semantic event keeps the identity observed when it was generated.
@@ -390,8 +404,16 @@ impl TerminalInput {
             self.key_resumes = false;
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() || !self.composition.text.is_empty() {
+        if self.tap_hold.is_some() {
             return None;
+        }
+        if !self.composition.text.is_empty() {
+            if !ends_composition(&event.keystroke) {
+                return None;
+            }
+            // The same discard as a remote pane change: the fence holds any
+            // late native commit until the native client is retired.
+            self.discard();
         }
         let mut mapped = event.clone();
         if self.options.command_control && mapped.keystroke.modifiers.platform {

@@ -922,3 +922,32 @@ fn tap_hold_ends_only_with_a_gesture() {
     assert_eq!(input.held_until_tap(), None);
     assert!(input.commit("z").is_some(), "the tap did not end the hold");
 }
+
+/// D1: Ctrl-C and Ctrl-D mean interrupt and end of input, never an edit of
+/// marked text, so they end the composition and reach the terminal. The
+/// discarded text stays fenced until the native client is retired; the next
+/// character after that arrives.
+#[test]
+fn ctrl_c_and_ctrl_d_during_composition_discard_and_send() {
+    for (name, letter) in [("ctrl-c", 'c'), ("ctrl-d", 'd')] {
+        let mut input = marked();
+        let sent = input
+            .key_down(&key(name, false), false)
+            .map(|input| input.event);
+        assert_eq!(
+            sent,
+            Some(expected_key(
+                ClientKeyCode::Char(letter),
+                CONTROL,
+                ClientKeyKind::Press,
+                false
+            )),
+            "{name}"
+        );
+        assert!(input.composition.text.is_empty(), "{name} kept the text");
+        assert!(input.composition.marked.is_none(), "{name} kept the mark");
+        assert!(input.commit("a😀かな").is_none(), "{name}: a late commit");
+        assert!(input.acknowledge_retirement(input.retirement_revision()));
+        assert!(input.commit("z").is_some(), "{name}: the next character");
+    }
+}
