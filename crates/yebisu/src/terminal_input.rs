@@ -75,6 +75,33 @@ pub(crate) fn frame_pending(live: &Live) -> bool {
         }
 }
 
+/// Why a fresh control key press did not reach the terminal. Ctrl-C and
+/// Ctrl-D used to vanish here with no record (D1, D2, D8 in the ctrl-keys
+/// report); each reason now leaves a static code, never the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyDrop {
+    /// A native field closed under the user (#270); a tap ends it.
+    HeldForTap,
+    /// No destination: not connected, a frame pending, a detach.
+    NoDestination,
+    /// An IME composition owns the key (Enter, Escape, IME commands).
+    Composing,
+    /// The window is too small for one pane (L9).
+    SizeHold,
+}
+
+impl KeyDrop {
+    /// The diagnostics code (`diagnostics::CODES`).
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::HeldForTap => "key_dropped_held_for_tap",
+            Self::NoDestination => "key_dropped_no_destination",
+            Self::Composing => "key_dropped_composing",
+            Self::SizeHold => "key_dropped_size_hold",
+        }
+    }
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -230,6 +257,43 @@ impl TerminalInput {
         } else {
             None
         };
+        self.report(reason, observation);
+    }
+    /// Why a fresh control key press that `key_down` answered (`sent`)
+    /// does not reach the terminal, if it does not. A repeat or a key
+    /// without Control is never reported: a printable key `key_down`
+    /// declines is UIKit's to type, not a drop.
+    pub fn key_drop(&self, event: &KeyDownEvent, sent: bool) -> Option<KeyDrop> {
+        if event.is_held || !event.keystroke.modifiers.control {
+            return None;
+        }
+        if sent {
+            // `queue` refuses it (L9).
+            return self.size_hold.then_some(KeyDrop::SizeHold);
+        }
+        if self.tap_hold.is_some() {
+            Some(KeyDrop::HeldForTap)
+        } else if self.destination.is_none() {
+            Some(KeyDrop::NoDestination)
+        } else if !self.composition.text.is_empty() {
+            Some(KeyDrop::Composing)
+        } else {
+            None
+        }
+    }
+    /// Records a dropped control key: its static code in the diagnostics log
+    /// on every press, and its reason once per reason, as `report_drop`.
+    pub fn report_key_drop(&self, dropped: KeyDrop, observation: &crate::observation::Observation) {
+        crate::diagnostics::record(dropped.code());
+        let reason = match dropped {
+            KeyDrop::HeldForTap => "held-for-tap",
+            KeyDrop::NoDestination => self.gap.unwrap_or("no-destination"),
+            KeyDrop::Composing => "composing",
+            KeyDrop::SizeHold => "size-hold",
+        };
+        self.report(Some(reason), observation);
+    }
+    fn report(&self, reason: Option<&'static str>, observation: &crate::observation::Observation) {
         if self.reported.get() == reason {
             return;
         }

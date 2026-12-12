@@ -11,6 +11,9 @@ use gpui::{
 use sheprd_client::{ClientEvent, protocol::*};
 use std::sync::Arc;
 
+#[path = "terminal_input_tests/key_drop.rs"]
+mod key_drop;
+
 fn live() -> Live {
     let mut live = Live::default();
     live.connected = true;

@@ -512,6 +512,12 @@ impl Smoke {
             .terminal
             .input
             .key_down(event, self.terminal.input.report_all);
+        // A control key that cannot reach the terminal leaves why (D1, D2).
+        if let Some(dropped) = self.terminal.input.key_drop(event, input.is_some()) {
+            self.terminal
+                .input
+                .report_key_drop(dropped, &self.observation);
+        }
         let modifiers = event.keystroke.modifiers;
         let printable = !(modifiers.control || modifiers.platform || modifiers.function);
         // A fresh key ends Select. GPUI declines a printable key and UIKit
