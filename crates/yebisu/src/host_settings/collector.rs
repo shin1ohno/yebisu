@@ -46,7 +46,9 @@ pub(super) struct SshConnector;
 
 impl Connector for SshConnector {
     fn open(&self, authority: &ReadAuthority, command: &str) -> Result<Box<dyn Channel>, Error> {
-        let (stream, tunnel) = herdr_ssh::exec(
+        // The retained route: the jumps and pins the dial resolved.
+        let (stream, tunnel) = herdr_ssh::exec_via(
+            authority.route(),
             authority.target(),
             authority.key(),
             authority.pins(),

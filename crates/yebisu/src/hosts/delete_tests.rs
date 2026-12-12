@@ -124,6 +124,7 @@ fn delete_forgets_every_record_of_the_host_and_only_that_host() -> Result<()> {
         targets: vec![MINI.into()],
         selected: MINI.into(),
         names: [(MINI.into(), format!("name of {MINI}"))].into(),
+        ssh_options: Default::default(),
     };
     assert_eq!(after, expected);
     // What a relaunch reads is the same.

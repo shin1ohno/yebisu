@@ -1,13 +1,13 @@
 //! The dial of one Herdr 2 core connection. It leaves the connection owner's
-//! copy of the key and pins for P15 reads (host_settings/authority.rs): the
-//! same Keychain read, host-key pins and exec the SDK's convenience call made,
-//! except that the key and pins stay in hand and the signer logs nothing.
+//! copy of the key and the resolved route for P15 reads
+//! (host_settings/authority.rs): the same Keychain read, route table,
+//! host-key pins and exec the SDK's convenience call made, except that the
+//! key and route stay in hand and the signer logs nothing.
 use crate::{
     Error, Result,
     host_settings::authority::{Retained, owner},
-    hosts::Store,
 };
-use herdr_ssh::{ClientKey, Pins, SignError, Target, Tunnel};
+use herdr_ssh::{ClientKey, Pins, SignError, Tunnel};
 use sheprd_credentials::device_key::DeviceKey;
 use std::os::unix::net::UnixStream;
 
@@ -24,11 +24,11 @@ pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
         return sheprd_client::exec_ssh_stream(host, command)
             .map_err(|error| Error::Ssh(error.to_string()));
     };
-    let target = Target::parse(host).map_err(|error| Error::Ssh(error.to_string()))?;
-    let root = sheprd_client::local_path::state_dir()
-        .ok_or_else(|| Error::Ssh("missing application container".into()))?;
-    let pins = Store { root }.pins(host)?;
-    if !matches!(&pins, Pins::Keys(keys) if !keys.is_empty()) {
+    // The published route table (`hosts/routes.rs`): the jumps, the pin
+    // name and the pins of each leg, as every other dial of `host` reads.
+    let resolved =
+        sheprd_client::ssh::resolve(host).map_err(|error| Error::Ssh(error.to_string()))?;
+    if !matches!(&resolved.pins, Pins::Keys(keys) if !keys.is_empty()) {
         return Err(Error::UntrustedHost);
     }
     let device = DeviceKey::load_or_create(KEY_LABEL)
@@ -41,13 +41,18 @@ pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
         })
     };
     let key = ClientKey::new(public, sign).map_err(|error| Error::Ssh(error.to_string()))?;
-    let (stream, tunnel) = herdr_ssh::exec(&target, &key, &pins, command)
-        .map_err(|error| Error::Ssh(error.to_string()))?;
+    let (stream, tunnel) = herdr_ssh::exec_via(
+        &resolved.route,
+        &resolved.target,
+        &key,
+        &resolved.pins,
+        command,
+    )
+    .map_err(|error| Error::Ssh(error.to_string()))?;
     owner.retain(Retained {
         host: host.to_owned(),
-        target,
+        resolved,
         key,
-        pins,
         credential_revision,
         trust_revision,
     });

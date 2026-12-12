@@ -38,6 +38,10 @@ ios-sim wait="5":
 ios-forward:
     python3 scripts/guarded.py python3 scripts/ios/forward-check.py
 
+# L5 (ssh -J): a forward to a private sshd through a second one as the jump host, in the Simulator.
+ios-jump:
+    python3 scripts/guarded.py python3 scripts/ios/jump-check.py
+
 ios-p2:
     python3 scripts/guarded.py python3 scripts/ios/p2-check.py
 

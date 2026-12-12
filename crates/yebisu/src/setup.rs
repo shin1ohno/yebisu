@@ -1,22 +1,51 @@
 //! All Keychain, network and filesystem work lives in background jobs.
-#[cfg(any(target_os = "ios", test))]
-use crate::hosts::HostName;
-#[cfg(target_os = "ios")]
-use crate::{
-    Error,
-    hosts::{Store, authentication_gate},
+use crate::hosts::{
+    HostName, Store,
+    mutants::{Mutant, mutated},
+    route_messages,
+    routes::{self, RouteError},
+    settings_file_guard,
+    ssh_options::SshOptions,
 };
-use crate::{Result, hosts::SavedHosts, shell::add_host::Probe};
+#[cfg(target_os = "ios")]
+use crate::hosts::{authentication_gate, commit::Baseline};
+use crate::{Error, Result, hosts::SavedHosts, shell::add_host::Probe};
+use herdr_ssh::JumpFailure;
 #[cfg(target_os = "ios")]
 use sheprd_client::ssh;
-use sheprd_client::ssh::{HostKeyScan, NewHostKey};
+use sheprd_client::ssh::{HostKeyFingerprint, HostKeyScan, NewHostKey, RouteSpec, SshFailure};
 use std::collections::BTreeMap;
+
+/// The SSH options a job uses for its target (C1.1): what is saved for it,
+/// or the options typed in the Hosts sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Pending {
+    Saved,
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the U1 Hosts sheet sends typed options")
+    )]
+    Typed(SshOptions),
+}
+
+impl Pending {
+    /// The options this job uses: the typed ones, or `target`'s saved ones.
+    pub(crate) fn options(&self, saved: &SavedHosts, target: &str) -> SshOptions {
+        match self {
+            Self::Saved => saved.options_of(target),
+            Self::Typed(options) => options.clone(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Setup {
     pub(crate) busy: bool,
     pub(crate) hosts: Vec<String>,
     host_names: BTreeMap<String, String>,
+    /// The saved hosts' SSH options, for the Hosts sheet (U1).
+    #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
+    host_options: BTreeMap<String, SshOptions>,
     pub(crate) status: String,
     pub(crate) target: String,
     pub(crate) fingerprints: String,
@@ -34,9 +63,9 @@ pub(crate) struct Setup {
 pub(crate) enum Job {
     Load,
     SaveFailure,
-    Scan(String),
-    Trust(String, NewHostKey, Option<String>),
-    Authenticate(String, Option<String>),
+    Scan(String, Pending),
+    Trust(String, NewHostKey, Option<String>, Pending),
+    Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
 }
@@ -45,11 +74,14 @@ pub(crate) enum Job {
 pub(crate) enum Reply {
     Loaded(String, String),
     Hosts(SavedHosts, String),
-    Scanned(String, HostKeyScan, String),
+    /// The target, the options the scan used, what it found and the shown
+    /// fingerprints.
+    Scanned(String, SshOptions, HostKeyScan, String),
     /// The host offered a key that differs from the pinned one: both
     /// fingerprints, nothing trusted.
     Mismatch {
         target: String,
+        options: SshOptions,
         expected: String,
         seen: String,
     },
@@ -81,8 +113,7 @@ fn probe_facts(probe: &ssh::HostProbe) -> Probe {
     }
 }
 
-#[cfg(target_os = "ios")]
-fn join_fingerprints(list: &[ssh::HostKeyFingerprint]) -> String {
+fn join_fingerprints(list: &[HostKeyFingerprint]) -> String {
     list.iter()
         .map(|f| format!("{} {}", f.kind, f.fingerprint))
         .collect::<Vec<_>>()
@@ -96,81 +127,270 @@ fn store() -> Result<Store> {
     Ok(Store { root })
 }
 
+/// The Load (C1.7, F-7): reads the hosts and publishes their routes while
+/// holding the settings-file guard, before any reply, so no startup dial
+/// precedes the table. On any error the published table is empty.
+pub(crate) fn load_reply(store: Result<Store>) -> Result<Reply> {
+    let store = match store {
+        Ok(store) => store,
+        Err(error) => {
+            routes::publish_empty();
+            return Err(error);
+        }
+    };
+    let guard = match settings_file_guard::lock() {
+        Ok(guard) => guard,
+        Err(error) => {
+            routes::publish_empty();
+            return Err(error);
+        }
+    };
+    let hosts = match store.load_hosts() {
+        Ok(hosts) => hosts,
+        Err(error) => {
+            routes::publish_empty();
+            return Err(error);
+        }
+    };
+    let published = routes::publish(&hosts);
+    drop(guard);
+    published?;
+    let target = &hosts.selected;
+    let fingerprints = if target.is_empty() {
+        String::new()
+    } else {
+        match store.fingerprints(target) {
+            Ok(value) => value,
+            Err(Error::UntrustedHost) => "Host has no trusted key; scan again.".into(),
+            Err(e) => return Err(e),
+        }
+    };
+    Ok(Reply::Hosts(hosts, fingerprints))
+}
+
+/// What a routed scan found: sheprd-client's `RoutedScan`, which only the
+/// iOS build has.
+#[derive(Debug)]
+pub(crate) enum RoutedFound {
+    New(NewHostKey),
+    Trusted {
+        pinned: Vec<HostKeyFingerprint>,
+    },
+    Changed {
+        pinned: Vec<HostKeyFingerprint>,
+        offered: Vec<HostKeyFingerprint>,
+    },
+    Refused(SshFailure),
+}
+
+impl RoutedFound {
+    /// The outcome as the authentication gate reads it: only `Trusted`
+    /// passes.
+    #[cfg_attr(
+        not(target_os = "ios"),
+        allow(dead_code, reason = "the iOS Authenticate arm gates on it")
+    )]
+    pub(crate) fn into_scan(self) -> HostKeyScan {
+        match self {
+            Self::New(key) => HostKeyScan::New(key),
+            Self::Trusted { .. } => HostKeyScan::Trusted,
+            Self::Changed { .. } => HostKeyScan::Refused(SshFailure::HostKey),
+            Self::Refused(failure) => HostKeyScan::Refused(failure),
+        }
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl From<sheprd_client::ssh::RoutedScan> for RoutedFound {
+    fn from(scan: sheprd_client::ssh::RoutedScan) -> Self {
+        use sheprd_client::ssh::RoutedScan;
+        match scan {
+            RoutedScan::New(key) => Self::New(key),
+            RoutedScan::Trusted { pinned } => Self::Trusted { pinned },
+            RoutedScan::Changed { pinned, offered } => Self::Changed { pinned, offered },
+            RoutedScan::Refused(failure) => Self::Refused(failure),
+        }
+    }
+}
+
+/// Why a routed scan or probe stopped before an outcome.
+#[derive(Debug)]
+pub(crate) enum ScanStop {
+    /// Jump `leg` failed.
+    Jump { leg: usize, failure: JumpFailure },
+    /// Jump `leg` and the destination share a pinned key (F-5).
+    RouteKeyShared { leg: usize },
+    /// The SDK has no route for the host.
+    RouteUnknown,
+    /// Anything else, already as this app's error.
+    Other(Error),
+}
+
+#[cfg(target_os = "ios")]
+impl From<sheprd_client::Error> for ScanStop {
+    fn from(error: sheprd_client::Error) -> Self {
+        use sheprd_client::ssh::Error as Ssh;
+        match error {
+            sheprd_client::Error::Ssh(Ssh::Jump { leg, failure }) => Self::Jump { leg, failure },
+            sheprd_client::Error::Ssh(Ssh::RouteKeyShared { leg }) => Self::RouteKeyShared { leg },
+            sheprd_client::Error::Ssh(Ssh::RouteUnknown) => Self::RouteUnknown,
+            other => Self::Other(Error::Ssh(other.to_string())),
+        }
+    }
+}
+
+impl ScanStop {
+    /// The error shown: a route failure's C1.6 text from the route's saved
+    /// targets `hops` (first contacted first) and `target`, with its
+    /// diagnostic code recorded.
+    pub(crate) fn into_error(self, hops: &[String], target: &str) -> Error {
+        let message = match self {
+            Self::Jump { leg, failure } => route_messages::jump(hops, target, leg, failure),
+            Self::RouteKeyShared { leg } => route_messages::route_key_shared(hops, target, leg),
+            Self::RouteUnknown => route_messages::route_unknown(),
+            Self::Other(error) => return error,
+        };
+        crate::diagnostics::record(message.code);
+        Error::RouteFailed { text: message.text }
+    }
+}
+
+/// Scans `target` with `pending`'s options over `saved`. The would-be saved
+/// hosts are validated first (F-9): options the commit would refuse never
+/// reach a jump.
+pub(crate) fn scan(
+    saved: &SavedHosts,
+    target: String,
+    pending: &Pending,
+    scanner: impl FnOnce(&RouteSpec) -> std::result::Result<RoutedFound, ScanStop>,
+) -> Result<Reply> {
+    let options = if mutated(Mutant::ScanSavedOptions) {
+        saved.options_of(&target)
+    } else {
+        pending.options(saved, &target)
+    };
+    let after = routes::pending_after(saved, &target, &options);
+    if mutated(Mutant::ScanFirst) {
+        let spec = routes::spec(saved, &target, &options).map_err(refused)?;
+        let hops = routes::chain(&after, &target).map_err(refused)?;
+        let reply = scan_reply(target, options, &spec, &hops, scanner);
+        routes::validate(&after).map_err(refused)?;
+        return reply;
+    }
+    routes::validate(&after).map_err(refused)?;
+    let spec = routes::spec(saved, &target, &options).map_err(refused)?;
+    let hops = routes::chain(&after, &target).map_err(refused)?;
+    scan_reply(target, options, &spec, &hops, scanner)
+}
+
+/// The reply of ONE scanner call over `spec`; `hops` are the spec's jumps as
+/// saved targets, for the texts.
+pub(crate) fn scan_reply(
+    target: String,
+    options: SshOptions,
+    spec: &RouteSpec,
+    hops: &[String],
+    scanner: impl FnOnce(&RouteSpec) -> std::result::Result<RoutedFound, ScanStop>,
+) -> Result<Reply> {
+    match scanner(spec) {
+        Ok(RoutedFound::New(key)) => {
+            let fingerprints = join_fingerprints(&key.fingerprints);
+            Ok(Reply::Scanned(
+                target,
+                options,
+                HostKeyScan::New(key),
+                fingerprints,
+            ))
+        }
+        Ok(RoutedFound::Trusted { pinned }) => Ok(Reply::Scanned(
+            target,
+            options,
+            HostKeyScan::Trusted,
+            join_fingerprints(&pinned),
+        )),
+        Ok(RoutedFound::Changed { pinned, offered }) => Ok(Reply::Mismatch {
+            expected: join_fingerprints(&pinned),
+            seen: join_fingerprints(&offered),
+            target,
+            options,
+        }),
+        Ok(RoutedFound::Refused(failure)) => Ok(Reply::Scanned(
+            target,
+            options,
+            HostKeyScan::Refused(failure),
+            String::new(),
+        )),
+        Err(stop) => Err(stop.into_error(hops, &target)),
+    }
+}
+
+/// A refused route, with its diagnostic code.
+fn refused(error: RouteError) -> Error {
+    crate::diagnostics::record("route_options_invalid");
+    Error::Route(error)
+}
+
 #[cfg(target_os = "ios")]
 pub(crate) fn execute(job: Job) -> Result<Reply> {
-    let map = |e: sheprd_client::Error| Error::Ssh(e.to_string());
     match job {
-        Job::Load => {
-            let store = store()?;
-            let hosts = store.load_hosts()?;
-            let target = &hosts.selected;
-            let fingerprints = if target.is_empty() {
-                String::new()
-            } else {
-                match store.fingerprints(target) {
-                    Ok(value) => value,
-                    Err(Error::UntrustedHost) => "Host has no trusted key; scan again.".into(),
-                    Err(e) => return Err(e),
-                }
-            };
-            Ok(Reply::Hosts(hosts, fingerprints))
-        }
+        Job::Load => load_reply(store()),
         Job::SaveFailure => Err(Error::Storage(std::io::Error::other(
             "Developer-injected save failure; saved hosts unchanged",
         ))),
-        Job::Scan(target) => {
-            let scan = ssh::scan_host_key(&target).map_err(map)?;
-            if matches!(scan, HostKeyScan::Refused(ssh::SshFailure::HostKey))
-                && let Ok(Some(change)) = ssh::changed_host_key(&target)
-            {
-                return Ok(Reply::Mismatch {
-                    expected: join_fingerprints(&change.pinned),
-                    seen: join_fingerprints(&change.offered.fingerprints),
-                    target,
-                });
-            }
-            let fingerprints = match &scan {
-                HostKeyScan::New(key) => key
-                    .fingerprints
-                    .iter()
-                    .map(|f| format!("{} {}", f.kind, f.fingerprint))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                HostKeyScan::Trusted => store()?.fingerprints(&target)?,
-                HostKeyScan::Refused(_) => String::new(),
-            };
-            Ok(Reply::Scanned(target, scan, fingerprints))
+        Job::Scan(target, pending) => {
+            // Saved hosts give the jumps, their pin names and chains only.
+            let saved = store()?.load_hosts()?;
+            scan(&saved, target, &pending, |spec| {
+                ssh::scan_host_key_routed(spec)
+                    .map(RoutedFound::from)
+                    .map_err(ScanStop::from)
+            })
         }
-        Job::Trust(target, key, name) => {
-            // Before the write, so no read uses the pins while they change;
-            // after it, since a failed write may still have changed them and a
-            // dial in between may have read the old ones.
-            let owner = crate::host_settings::authority::owner();
-            owner.bump_trust();
-            let trusted = ssh::trust_host_key(&key);
-            owner.bump_trust();
-            trusted.map_err(map)?;
+        Job::Trust(target, key, name, pending) => {
             let store = store()?;
-            // Failure is displayed even when pins were saved but the target was not.
-            store.save_with_name(&target, name.as_deref())?;
+            let saved = store.load_hosts()?;
+            let baseline = Baseline::of(&saved, &target);
+            let options = pending.options(&saved, &target);
+            // The owner is saved first, then the key is pinned under its pin
+            // name, between two trust-revision bumps (`hosts/commit.rs`).
+            let hosts =
+                store.save_and_trust(&target, name.as_deref(), &options, &key, &baseline)?;
             Ok(Reply::Saved(
-                store.load_hosts()?,
-                store.fingerprints(&target)?,
+                hosts,
+                store.fingerprints_named(key.pin_name())?,
             ))
         }
-        Job::Authenticate(target, name) => {
+        Job::Authenticate(target, name, pending) => {
+            let store = store()?;
+            let saved = store.load_hosts()?;
+            let baseline = Baseline::of(&saved, &target);
+            let options = pending.options(&saved, &target);
+            // The same checks as the Scan arm, before anything is dialed (F-9).
+            let after = routes::pending_after(&saved, &target, &options);
+            routes::validate(&after).map_err(refused)?;
+            let spec = routes::spec(&saved, &target, &options).map_err(refused)?;
+            let hops = routes::chain(&after, &target).map_err(refused)?;
             // Scan sends no credentials. The authenticated probe independently checks
             // pins on its new connection, closing the scan/connect race.
-            authentication_gate(&ssh::scan_host_key(&target).map_err(map)?)?;
-            let probe = ssh::probe_host(&target, "default").map_err(map)?;
+            let found = ssh::scan_host_key_routed(&spec)
+                .map(RoutedFound::from)
+                .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
+            authentication_gate(&found.into_scan())?;
+            let probe = ssh::probe_host_routed("default", &spec)
+                .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
                 return Err(Error::Ssh(format!("authentication refused: {failure:?}")));
             }
             let facts = probe_facts(&probe);
-            let store = store()?;
-            store.save_with_name(&target, name.as_deref())?;
+            // Typed options are saved only after the sign-in; `Saved` keeps
+            // what is stored (F-4 option B).
+            let options = match &pending {
+                Pending::Typed(options) => Some(options),
+                Pending::Saved => None,
+            };
+            let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
             Ok(Reply::SignedIn(
-                store.load_hosts()?,
+                hosts,
                 format!("SSH authenticated: {probe:?}"),
                 facts,
             ))
@@ -193,10 +413,17 @@ impl Setup {
         HostName::with_saved(target, self.saved_name(target))
     }
 
+    /// The saved options of `target`, if it has any.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
+    pub(crate) fn saved_options(&self, target: &str) -> Option<&SshOptions> {
+        self.host_options.get(target)
+    }
+
     fn set_hosts(&mut self, hosts: SavedHosts) {
         self.target = hosts.selected;
         self.hosts = hosts.targets;
         self.host_names = hosts.names;
+        self.host_options = hosts.ssh_options;
     }
 
     pub(crate) fn apply(&mut self, reply: Result<Reply>) {
@@ -216,17 +443,11 @@ impl Setup {
                 self.status = "Enter user@host[:port], then scan the host key.".into();
             }
             Ok(Reply::Hosts(hosts, fingerprints)) => {
-                let SavedHosts {
-                    selected,
-                    targets,
-                    names,
-                } = hosts;
-                self.apply(Ok(Reply::Loaded(selected, fingerprints)));
-                self.hosts = targets;
-                self.host_names = names;
+                self.apply(Ok(Reply::Loaded(hosts.selected.clone(), fingerprints)));
+                self.set_hosts(hosts);
                 self.status = "Saved hosts loaded. Select a host or enter a new target.".into();
             }
-            Ok(Reply::Scanned(target, scan, fingerprints)) => {
+            Ok(Reply::Scanned(target, _, scan, fingerprints)) => {
                 self.target = target.clone();
                 self.fingerprints = fingerprints;
                 self.pending = None;
@@ -274,7 +495,8 @@ impl Setup {
 }
 
 // Deliberately no credential regeneration in P2. A host key is forgotten
-// only with its saved host (`Job::Delete`, #250).
+// with its saved host, or when a write leaves its pin name without a saved
+// owner (`hosts/commit.rs`).
 
 #[cfg(test)]
 mod tests;
@@ -282,7 +504,7 @@ mod tests;
 // Host UI adapter tests never access a real credential store or host.
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn execute(_: Job) -> Result<Reply> {
-    Err(crate::Error::Ssh(
+    Err(Error::Ssh(
         "native setup is unavailable in host UI tests".into(),
     ))
 }

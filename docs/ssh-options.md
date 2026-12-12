@@ -1,7 +1,8 @@
 # SSH options on saved hosts: contracts C1 and C2
 
-Status: W0, frozen 2026-12-10. Nothing below is built yet. M1 updates this
-line when the yebisu side lands.
+Status: W0, frozen 2026-12-10. The fork side (F1, F2) is pinned; the yebisu
+model, storage, pin ownership and routing (M1) are built; the Hosts sheet UI
+(U1) is not.
 
 This page is the reference that the fork PRs F1 and F2 (`shin1ohno/herdr-gpui`)
 and the yebisu PRs V1, M1 and U1 build against. It states names, types,

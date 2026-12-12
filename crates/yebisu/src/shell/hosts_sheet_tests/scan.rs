@@ -71,6 +71,7 @@ fn mismatch_shows_both_fingerprints() {
     let mut state = scanning_state();
     state.observe(&Ok(Reply::Mismatch {
         target: HOST.into(),
+        options: Default::default(),
         expected: "ED25519 SHA256:EXPECTED".into(),
         seen: "ED25519 SHA256:SEEN".into(),
     }));

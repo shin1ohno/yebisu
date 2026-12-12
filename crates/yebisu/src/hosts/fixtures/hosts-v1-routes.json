@@ -1,0 +1,1 @@
+{"version":1,"targets":["sh1@pro-dev.home.local","alex@box.home.local","sh1@100.126.36.47"],"selected":"alex@box.home.local","names":{"sh1@pro-dev.home.local":"pro-dev"},"ssh_options":{"alex@box.home.local":{"jumps":["sh1@pro-dev.home.local"]},"sh1@100.126.36.47":{"host_key_alias":"work-pro.home.local"}}}

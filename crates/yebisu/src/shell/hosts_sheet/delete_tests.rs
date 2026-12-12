@@ -34,6 +34,7 @@ fn window<'a>(
                 selected: hosts.first().cloned().unwrap_or_default(),
                 targets: hosts,
                 names: [(B.to_owned(), "Mini".to_owned())].into(),
+                ssh_options: Default::default(),
             },
             String::new(),
         )));
@@ -257,6 +258,7 @@ fn the_edit_sheet_deletes_the_host_it_opened_for(cx: &mut TestAppContext) {
                 targets: vec![A.into(), C.into()],
                 selected: A.into(),
                 names: Default::default(),
+                ssh_options: Default::default(),
             },
             B.into(),
         )));
@@ -296,6 +298,7 @@ fn deleting_the_connected_host_disconnects_it_and_selects_the_next(cx: &mut Test
                 targets: vec![A.into(), C.into()],
                 selected: C.into(),
                 names: Default::default(),
+                ssh_options: Default::default(),
             },
             B.into(),
         )));

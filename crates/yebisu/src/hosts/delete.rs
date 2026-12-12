@@ -1,22 +1,26 @@
 //! Deleting a saved host (#250): every record this iPad keeps for it.
 //!
-//! The order makes a crash or a failed step safe. The records beside the
-//! hosts file go first (settings-file approval, host-key pin, then Herdr 2 layouts); the
-//! hosts file is rewritten last, through the same pending file and rename as
-//! a save, so it is either the old file or the new one. Until that rename the
-//! host is still listed: a stop before it leaves a saved host whose pin may
-//! be gone, which refuses to sign in (fail closed) until the user deletes it
-//! again or trusts its key again. Deleting again finishes the job, because a
-//! record that is already gone is not an error. After the rename only the
-//! pre-list `yebisu-target` file can be left, and a hosts file shadows it.
+//! The delete goes through `Store::commit` (`hosts/commit.rs`), whose order
+//! makes a crash or a failed step safe. The records beside the hosts file go
+//! first (settings-file approval, the host-key pins no other saved host owns,
+//! then Herdr 2 layouts); the hosts file is rewritten last, through the same
+//! pending file and rename as a save, so it is either the old file or the new
+//! one. Until that rename the host is still listed: a stop before it leaves a
+//! saved host whose pin may be gone, which refuses to sign in (fail closed)
+//! until the user deletes it again or trusts its key again. Deleting again
+//! finishes the job, because a record that is already gone is not an error.
+//! After the rename only the pre-list `yebisu-target` file can be left, and a
+//! hosts file shadows it.
+//!
+//! A host that is a jump of another saved host is not deleted: its
+//! dependants' SSH options name it (C1.4).
 //!
 //! Never touched: the device key in the Keychain (one for the whole iPad),
 //! and the iPad's public key in the host's `authorized_keys`, which this iPad
 //! cannot reach. The launch record (`yebisu-connections.json`) drops a host
 //! that is no longer saved by itself (`launch_restore.rs`).
-use super::{SavedHosts, Store, parse};
-use crate::{Error, Result};
-use herdr_ssh::KnownHosts;
+use super::{SavedHosts, Store, commit::Change};
+use crate::Result;
 use std::{fs, path::Path};
 
 impl Store {
@@ -24,45 +28,11 @@ impl Store {
     /// the Herdr 2 layout directory (`core::workspace_root`). A target that
     /// is not saved changes nothing.
     pub(crate) fn delete(&self, target: &str, layouts: Option<&Path>) -> Result<SavedHosts> {
-        let parsed = parse(target)?;
-        let guard = super::settings_file_guard::lock()?;
-        guard.retire()?;
-        let mut hosts = self.load_hosts()?;
-        let Some(index) = hosts.targets.iter().position(|saved| saved == target) else {
-            return Ok(hosts);
-        };
-        self.forget_settings_file_locked(target, &guard)?;
-        hosts.targets.remove(index);
-        hosts.names.remove(target);
-        if hosts.selected == target {
-            hosts.selected = next_selection(&hosts.targets, index);
+        let committed = self.commit(target, Change::Delete { layouts }, None, None)?;
+        if committed.written {
+            self.forget_legacy_target(target);
         }
-        // Another saved target (another user, say) on the same host and port
-        // still needs the pin: it is the same name in known_hosts.
-        let name = parsed.pin_name();
-        let shared = hosts.targets.iter().any(|other| {
-            parse(other).is_ok_and(|other| {
-                other
-                    .pin_name()
-                    .as_str()
-                    .eq_ignore_ascii_case(name.as_str())
-            })
-        });
-        if !shared {
-            // The pins change below, so no P15 read may keep the old ones,
-            // nor a dial that read them while they changed.
-            #[cfg(any(target_os = "ios", test))]
-            crate::host_settings::authority::owner().bump_trust();
-            let forgotten =
-                KnownHosts::new(self.root.join("ssh/known_hosts")).forget(&parsed.pin_name());
-            #[cfg(any(target_os = "ios", test))]
-            crate::host_settings::authority::owner().bump_trust();
-            forgotten.map_err(|error| Error::Ssh(error.to_string()))?;
-        }
-        crate::core::forget_host_layouts(layouts, target)?;
-        self.write(&hosts)?;
-        self.forget_legacy_target(target);
-        Ok(hosts)
+        Ok(committed.hosts)
     }
 
     /// The single-host file of builds before the host list. The hosts file

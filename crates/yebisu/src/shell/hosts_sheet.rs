@@ -136,7 +136,7 @@ impl HostsSheetState {
             return;
         };
         match result {
-            Ok(Reply::Scanned(target, scan, fingerprints)) => {
+            Ok(Reply::Scanned(target, _, scan, fingerprints)) => {
                 let outcome = match scan {
                     HostKeyScan::New(_) => ScanOutcome::New {
                         fingerprint: fingerprints.clone(),
@@ -152,6 +152,7 @@ impl HostsSheetState {
                 target,
                 expected,
                 seen,
+                ..
             }) => session.finish_scan(
                 target,
                 ScanOutcome::Mismatch {

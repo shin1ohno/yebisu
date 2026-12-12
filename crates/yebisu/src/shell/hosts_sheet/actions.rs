@@ -1,6 +1,10 @@
 //! What each tap in the Hosts and Add host sheets starts. The rules are in
 //! `AddHostFlow`; these functions only check them and start the jobs.
-use crate::{app::Smoke, setup::Job, shell::add_host::SheetMode};
+use crate::{
+    app::Smoke,
+    setup::{Job, Pending},
+    shell::add_host::SheetMode,
+};
 use gpui::Context;
 use std::{cell::Cell, rc::Rc};
 
@@ -85,7 +89,7 @@ impl Smoke {
         else {
             return;
         };
-        self.start_job(Job::Scan(target), cx);
+        self.start_job(Job::Scan(target, Pending::Saved), cx);
     }
 
     pub(crate) fn hosts_cancel_scan(&mut self, cx: &mut Context<Self>) {
@@ -125,7 +129,7 @@ impl Smoke {
             .is_some_and(|session| session.flow.begin_trust());
         if started {
             let name = self.host_name_to_save(&target, cx);
-            self.start_job(Job::Trust(target, key, name), cx);
+            self.start_job(Job::Trust(target, key, name, Pending::Saved), cx);
         }
     }
 
@@ -160,7 +164,7 @@ impl Smoke {
         }
         self.setup_input.set_text(target.clone());
         let name = self.host_name_to_save(&target, cx);
-        self.start_job(Job::Authenticate(target, name), cx);
+        self.start_job(Job::Authenticate(target, name, Pending::Saved), cx);
     }
 
     fn host_name_to_save(&self, target: &str, cx: &Context<Self>) -> Option<String> {

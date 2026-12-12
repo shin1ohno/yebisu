@@ -209,3 +209,41 @@ fn forgetting_an_absent_entry_preserves_other_approval() -> Result<()> {
     fs::remove_dir_all(&store.root)?;
     Ok(())
 }
+
+/// YT-4: concurrent saves with SSH options go through `Store::commit` under
+/// the guard, so none is lost and the file always decodes.
+#[test]
+fn concurrent_option_saves_all_land_in_one_valid_file() -> Result<()> {
+    let store = fixture("options");
+    store.save("jump@j:22")?;
+    let barrier = Arc::new(Barrier::new(8));
+    let workers: Vec<_> = (0..8)
+        .map(|index| {
+            let root = store.root.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                let options = super::ssh_options::SshOptions {
+                    jumps: vec!["jump@j:22".into()],
+                    host_key_alias: None,
+                };
+                Store { root }.save_host(&format!("u{index}@h{index}"), None, Some(&options), None)
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker
+            .join()
+            .map_err(|_| std::io::Error::other("worker panicked"))??;
+    }
+    let hosts = store.load_hosts()?;
+    assert_eq!(hosts.targets.len(), 9);
+    for index in 0..8 {
+        assert_eq!(
+            hosts.options_of(&format!("u{index}@h{index}")).jumps,
+            ["jump@j:22"]
+        );
+    }
+    let _ = fs::remove_dir_all(&store.root);
+    Ok(())
+}

@@ -66,6 +66,22 @@ const CODES: &[&str] = &[
     // How a Herdr 2 link's tunnel ended locally (the SDK's teardown receipt).
     "core_teardown_complete",
     "core_teardown_unproven",
+    // Saved-host routes (docs/ssh-options.md C1.6): a jump's failure class,
+    // a refused route or table, and pins forgotten because no saved host
+    // owns their name any more. Codes only: no host, user, port or alias.
+    // keep-sorted start
+    "pins_forgotten_unowned",
+    "route_jump_auth",
+    "route_jump_channel",
+    "route_jump_host_key",
+    "route_jump_next_unreachable",
+    "route_jump_prohibited",
+    "route_jump_unreachable",
+    "route_key_shared",
+    "route_options_invalid",
+    "route_table_refused",
+    "route_unknown",
+    // keep-sorted end
     "panic",
 ];
 /// `herdr_uikit::DIAGNOSTIC_CODES`, repeated here because the host build of
