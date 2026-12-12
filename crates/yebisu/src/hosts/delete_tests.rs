@@ -51,7 +51,7 @@ impl Fixture {
         let mut pins = String::new();
         for target in targets {
             store.save_with_name(target, Some(&format!("name of {target}")))?;
-            let name = parse(target)?.known_hosts_name();
+            let name = parse(target)?.pin_name().as_str().to_owned();
             if !pins.contains(&format!("{name} ")) {
                 pins.push_str(&format!("{name} ssh-ed25519 {KEY}\n"));
             }

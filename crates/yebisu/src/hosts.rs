@@ -121,7 +121,7 @@ impl Store {
 
     pub(crate) fn pins(&self, target: &str) -> Result<Pins> {
         KnownHosts::new(self.root.join("ssh/known_hosts"))
-            .pins(&parse(target)?)
+            .pins(&parse(target)?.pin_name())
             .map_err(|e| Error::Ssh(e.to_string()))
     }
 

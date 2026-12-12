@@ -41,3 +41,33 @@ checks every fork rev plus resolved fork lock SHA, and restores every manifest
 and the lockfile byte-for-byte if Cargo or the revision checks fail. Python
 3.11+ uses `tomllib`; the supported Xcode stock Python 3.9 uses pip's bundled
 `tomli` parser. No dependency is installed by the recipe.
+
+## Fork bump: `1e7dbcc` to `23a1c60` (V1 of the `-J` change, 2026-12-12)
+
+`just bump-fork 23a1c60596547623b9cd06d712ae5790bb50fd8a` moved every Herdr
+fork dependency from `1e7dbccdec9cfc0215b2f1168eb4d713466a92ea` to the merge
+of shin1ohno/herdr-gpui#32. The lock diff changes only the ten fork packages'
+git source IDs: no registry package and no GPUI package changed.
+
+The range holds three fork merges:
+
+- #30 `900641db1`: `sheprd-core-client` stream reads no longer end early on a
+  stale wake. It is a fork fix outside the `-J` change and comes with the rev.
+- #31 `f80c48c` (F1) and #32 `23a1c60` (F2): contract C2
+  ([ssh-options-c2.md](ssh-options-c2.md)).
+
+yebisu migrates the changed fork APIs with no behaviour change. It publishes
+no route table, so every SSH entry point resolves the direct route under
+`target.pin_name()`, as before (C2.7, "unpublished").
+
+| Fork API | yebisu change |
+|---|---|
+| `KnownHosts::{pins, trust, forget}` take `&PinName`; `Target::known_hosts_name` is now `pin_name` | `hosts.rs`, `hosts/delete.rs` and the tests pass `target.pin_name()`; `scripts/tests/test_p15_wiring.py` reads the delete fence at `.forget(&parsed.pin_name())` |
+| `TunnelExit::Jump` | `host_settings/exit.rs`: `Exit::Failed(Error::Transport)` |
+| `forward::Error::Jump` | `forwards/error.rs`: `Reason::ConnectTimeout`, as for any other connection that did not come up |
+| the pinned rev itself | `scripts/ios/p15-check.py` expects the new `herdr-ssh` rev in the Simulator build's provenance, as every bump does (`test_p15_check.py` compares it with `Cargo.toml`) |
+
+The fork's Linux CI ran green on both PRs. Its macOS jobs (the iOS type check,
+`herdr-ssh` and `sheprd-client ssh` on macos-15) were cancelled: no hosted
+macOS runner was acquired, and the owner chose to merge at Linux green
+(2026-12-11). yebisu's CI on this bump is the first iOS compile of C2.

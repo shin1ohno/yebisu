@@ -95,21 +95,21 @@ fn trust_does_not_overwrite_existing_pins_and_reports_disk_failure() -> Result<(
     fs::create_dir_all(f.0.join("ssh"))?;
     fs::write(&path, format!("mac ssh-ed25519 {KEY}\n"))?;
     let pins = KnownHosts::new(&path)
-        .pins(&parse("a@mac")?)
+        .pins(&parse("a@mac")?.pin_name())
         .map_err(|e| Error::Ssh(e.to_string()))?;
     let Pins::Keys(keys) = pins else {
         return Err(Error::UntrustedHost);
     };
     assert!(
         KnownHosts::new(&path)
-            .trust(&parse("a@mac")?, &keys)
+            .trust(&parse("a@mac")?.pin_name(), &keys)
             .is_err()
     );
     let broken = f.0.join("file");
     fs::write(&broken, "not a directory")?;
     assert!(
         KnownHosts::new(broken.join("known_hosts"))
-            .trust(&parse("a@new")?, &keys)
+            .trust(&parse("a@new")?.pin_name(), &keys)
             .is_err()
     );
     assert_eq!(f.store().fingerprints("a@mac")?, FINGERPRINT);

@@ -349,7 +349,7 @@ def build_owned(session, directory, source, device, environment, head):
                     sdk=[dict(name='herdr-uikit', url='https://github.com/shin1ohno/herdr-uikit',
                               revision='70a6c3a1835be0871c73339eef5d2b647c1eface'),
                          dict(name='herdr-ssh', url='https://github.com/shin1ohno/herdr-gpui',
-                              revision='1e7dbccdec9cfc0215b2f1168eb4d713466a92ea')])
+                              revision='23a1c60596547623b9cd06d712ae5790bb50fd8a')])
     return session.build_install(directory, source, device,
                                  ['--package', 'yebisu', '--bin', 'yebisu'],
                                  environment, expected=expected)
