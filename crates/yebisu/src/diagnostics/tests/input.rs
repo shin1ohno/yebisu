@@ -119,3 +119,32 @@ fn the_ios_list_comparison_tells_lists_apart() {
     assert!(same_bytes(b"herdr", b"herdr"));
     assert!(!same_bytes(b"herdr", b"herdx"));
 }
+
+/// F1 of the ctrl-keys report: a dropped control key leaves its reason code
+/// in the log, and nothing of the key.
+#[test]
+fn a_dropped_control_key_records_its_reason_code_only() {
+    use crate::terminal_input::{KeyDrop, TerminalInput};
+    let (sender, _records) = sync_channel::<serde_json::Value>(8);
+    let observation = crate::observation::Observation::injected(sender);
+    let input = TerminalInput::default();
+    let codes = captured(|| {
+        for dropped in [
+            KeyDrop::HeldForTap,
+            KeyDrop::NoDestination,
+            KeyDrop::Composing,
+            KeyDrop::SizeHold,
+        ] {
+            input.report_key_drop(dropped, &observation);
+        }
+    });
+    assert_eq!(
+        codes,
+        [
+            "key_dropped_held_for_tap",
+            "key_dropped_no_destination",
+            "key_dropped_composing",
+            "key_dropped_size_hold"
+        ]
+    );
+}

@@ -82,6 +82,14 @@ const CODES: &[&str] = &[
     "route_table_refused",
     "route_unknown",
     // keep-sorted end
+    // A fresh control key press that could not reach the terminal, and why
+    // (`terminal_input::KeyDrop`): never which key.
+    // keep-sorted start
+    "key_dropped_composing",
+    "key_dropped_held_for_tap",
+    "key_dropped_no_destination",
+    "key_dropped_size_hold",
+    // keep-sorted end
     "panic",
 ];
 /// `herdr_uikit::DIAGNOSTIC_CODES`, repeated here because the host build of
