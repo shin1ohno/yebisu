@@ -4,7 +4,8 @@ use crate::{
     terminal_input::GeneratedInput,
 };
 use gpui::{
-    AnyElement, Context, KeyDownEvent, KeyUpEvent, Keystroke, Window, div, prelude::*, rgb,
+    AnyElement, Context, KeyDownEvent, KeyUpEvent, Keystroke, ModifiersChangedEvent, Window, div,
+    prelude::*, rgb,
 };
 
 pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
@@ -650,6 +651,26 @@ impl Smoke {
                 true
             }
             Route::Native | Route::Terminal | Route::Replay => false,
+        }
+    }
+
+    /// A modifier went down or up on the focused terminal. After Ctrl-C
+    /// ended a composition, the SDK refuses retirement while Control is
+    /// held, and its release is no key up (`terminal_key_up`): the last
+    /// modifier's release submits the pending request once more, or the
+    /// next typed character would meet the fence.
+    pub(crate) fn terminal_modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        cx: &mut Context<Self>,
+    ) {
+        self.link_hover_modifiers(event, cx);
+        if !event.modifiers.modified()
+            && self.terminal.input.requires_gesture()
+            && !self.input_modal()
+            && self.find.is_none()
+        {
+            self.request_text_retirement();
         }
     }
 

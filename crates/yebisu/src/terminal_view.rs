@@ -444,7 +444,7 @@ impl Smoke {
             .on_key_up(cx.listener(Self::terminal_key_up))
             // L66: on the focused terminal, where a hardware Command arrives.
             .on_modifiers_changed(
-                cx.listener(|this, event, _, cx| this.link_hover_modifiers(event, cx)),
+                cx.listener(|this, event, _, cx| this.terminal_modifiers_changed(event, cx)),
             )
             .when(legacy.toolbar, |view| {
                 view.child(
