@@ -7,8 +7,9 @@ use super::{
     collector::{Channel, Connector, Step},
     service::{Service, Status},
 };
-use herdr_ssh::{ClientKey, Pins, Target, TunnelExit};
+use herdr_ssh::{ClientKey, Pins, Route, Target, TunnelExit};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
+use sheprd_client::ssh::Resolved;
 use std::{
     collections::VecDeque,
     io,
@@ -50,11 +51,24 @@ pub(crate) fn key_seed(host: &str) -> u8 {
 pub(crate) fn retained(host: &str, credential: u64, trust: u64) -> Retained {
     Retained {
         host: host.to_owned(),
-        target: Target::parse(host).unwrap_or_else(|e| panic!("{e}")),
+        resolved: direct(
+            Target::parse(host).unwrap_or_else(|e| panic!("{e}")),
+            Pins::None,
+        ),
         key: software_key(key_seed(host)),
-        pins: Pins::None,
         credential_revision: credential,
         trust_revision: trust,
+    }
+}
+
+/// A direct route to `target` with `pins`, as `resolve` gives a host with
+/// no jumps.
+pub(crate) fn direct(target: Target, pins: Pins) -> Resolved {
+    Resolved {
+        route: Route::direct(),
+        pin_name: target.pin_name(),
+        target,
+        pins,
     }
 }
 

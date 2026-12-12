@@ -46,6 +46,23 @@ pub enum Error {
     InvalidKeyLine,
     #[error("host is untrusted or its key has changed; authentication refused")]
     UntrustedHost,
+    /// The target's saved state changed after the job started (F-4).
+    #[error("The host changed while signing in. Scan again.")]
+    ChangedMeanwhile,
+    /// The scanned key's pin name is not the one the save would use.
+    #[error("The SSH options changed after the scan. Scan again.")]
+    PinNameMismatch,
+    /// A host other saved hosts reach through cannot be deleted.
+    #[error("{target} is a jump for {dependants}. Remove it from their SSH options first.")]
+    JumpInUse { target: String, dependants: String },
+    /// The saved hosts' routes refuse the change (C1.2).
+    #[cfg(any(target_os = "ios", test))]
+    #[error(transparent)]
+    Route(crate::hosts::routes::RouteError),
+    /// A route failed at a jump or was refused: the C1.6 text, built from
+    /// the failure and the route's saved targets only.
+    #[error("{text}")]
+    RouteFailed { text: String },
     #[error("could not save or read the connection: {0}")]
     Storage(#[from] std::io::Error),
     #[error("SSH operation failed: {0}")]

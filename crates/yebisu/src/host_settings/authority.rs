@@ -5,7 +5,8 @@
 //! never loads, creates, recovers or looks for a key: with no copy there is
 //! nothing to read with (security-plan-2 sections 1 and 2).
 use super::{ConfigPath, Error, HostId, Identity};
-use herdr_ssh::{ClientKey, Pins, Target};
+use herdr_ssh::{ClientKey, Pins, Route, Target};
+use sheprd_client::ssh::Resolved;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -17,37 +18,41 @@ use std::{
     time::Instant,
 };
 
-/// What `core::connect` kept from one dial, before its generation is known.
+/// What `core::connect` kept from one dial, before its generation is known:
+/// the route, target and pins it resolved, and the key it signed with.
 pub(crate) struct Retained {
     pub(crate) host: String,
-    pub(crate) target: Target,
+    pub(crate) resolved: Resolved,
     pub(crate) key: ClientKey,
-    pub(crate) pins: Pins,
     pub(crate) credential_revision: u64,
     pub(crate) trust_revision: u64,
 }
 
-/// An immutable copy of the key and pins one connection dialed with.
+/// An immutable copy of the key and resolved route one connection dialed
+/// with.
 #[derive(Clone)]
 pub(crate) struct ReadAuthority {
     host: String,
-    target: Target,
+    resolved: Resolved,
     key: ClientKey,
-    pins: Pins,
     generation: u64,
     credential_revision: u64,
     trust_revision: u64,
 }
 
 impl ReadAuthority {
+    /// The jumps the dial went through, each with its pins.
+    pub(crate) fn route(&self) -> &Route {
+        &self.resolved.route
+    }
     pub(crate) fn target(&self) -> &Target {
-        &self.target
+        &self.resolved.target
     }
     pub(crate) fn key(&self) -> &ClientKey {
         &self.key
     }
     pub(crate) fn pins(&self) -> &Pins {
-        &self.pins
+        &self.resolved.pins
     }
 }
 
@@ -261,9 +266,8 @@ impl Owner {
         inner.trip_for(host);
         let bound = ReadAuthority {
             host: retained.host,
-            target: retained.target,
+            resolved: retained.resolved,
             key: retained.key,
-            pins: retained.pins,
             generation,
             credential_revision: retained.credential_revision,
             trust_revision: retained.trust_revision,

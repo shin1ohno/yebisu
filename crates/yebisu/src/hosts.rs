@@ -1,8 +1,15 @@
 //! Container-local endpoint persistence; host fingerprints are always read from pins.
+pub(crate) mod commit;
 mod delete;
 mod display;
+pub(crate) mod jump_lines;
+pub(crate) mod mutants;
+pub(crate) mod pin_owners;
+pub(crate) mod route_messages;
+pub(crate) mod routes;
 mod settings_file;
 pub(crate) mod settings_file_guard;
+pub(crate) mod ssh_options;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;
@@ -10,7 +17,8 @@ pub(crate) use display::HostName;
 pub(crate) use settings_file::SettingsFile;
 
 use crate::{Error, Result};
-use herdr_ssh::{KnownHosts, Pins, Target};
+use herdr_ssh::{KnownHosts, PinName, Pins, Target};
+use ssh_options::SshOptions;
 use std::{
     collections::BTreeMap,
     fs,
@@ -53,6 +61,7 @@ impl Store {
                     },
                     selected: target,
                     names: BTreeMap::new(),
+                    ssh_options: BTreeMap::new(),
                 })
             }
             Err(e) => Err(e.into()),
@@ -64,50 +73,16 @@ impl Store {
         self.save_with_name(target, None)
     }
 
-    /// Omitted names keep the existing value; an explicit empty name clears it.
-    pub(crate) fn save_with_name(&self, target: &str, name: Option<&str>) -> Result<()> {
-        parse(target)?;
-        let guard = settings_file_guard::lock()?;
-        let mut hosts = self.load_hosts()?;
-        if !hosts.targets.iter().any(|t| t == target) {
-            guard.retire()?;
-            self.forget_settings_file_locked(target, &guard)?;
-            if hosts.targets.len() >= 32 {
-                return Err(invalid("at most 32 saved hosts"));
-            }
-            hosts.targets.push(target.to_owned());
-        }
-        if let Some(name) = name {
-            let name = name.trim();
-            if name.is_empty() {
-                hosts.names.remove(target);
-            } else {
-                if !valid_name(name) {
-                    return Err(invalid("invalid display name"));
-                }
-                hosts.names.insert(target.to_owned(), name.to_owned());
-            }
-        }
-        hosts.selected = target.to_owned();
-        self.write(&hosts)
-    }
-
     /// Replaces `yebisu-hosts.json` with `hosts`: written to a pending file,
     /// flushed, renamed over the old one and the directory flushed, so a
-    /// crash leaves either the old file or the new one, never a mix.
+    /// crash leaves either the old file or the new one, never a mix. Only
+    /// `Store::commit` calls it (`hosts/commit.rs`).
     fn write(&self, hosts: &SavedHosts) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         let path = self.root.join("yebisu-target.pending");
         let result = (|| -> Result<()> {
             let mut file = fs::File::create(&path)?;
-            file.write_all(
-                serde_json::json!({
-                    "version": 1, "targets": hosts.targets, "selected": hosts.selected,
-                    "names": hosts.names,
-                })
-                .to_string()
-                .as_bytes(),
-            )?;
+            file.write_all(hosts.encode().to_string().as_bytes())?;
             file.sync_all()?;
             fs::rename(&path, self.root.join("yebisu-hosts.json"))?;
             fs::File::open(&self.root)?.sync_all()?;
@@ -119,14 +94,26 @@ impl Store {
         result
     }
 
+    /// The pins of the saved `target`, under its pin name.
+    #[cfg(all(test, not(target_os = "ios")))]
     pub(crate) fn pins(&self, target: &str) -> Result<Pins> {
+        self.pins_named(&routes::pin_name(&self.load_hosts()?, target)?)
+    }
+
+    fn pins_named(&self, name: &PinName) -> Result<Pins> {
         KnownHosts::new(self.root.join("ssh/known_hosts"))
-            .pins(&parse(target)?.pin_name())
+            .pins(name)
             .map_err(|e| Error::Ssh(e.to_string()))
     }
 
+    /// The fingerprints pinned for the saved `target`, under its pin name.
     pub(crate) fn fingerprints(&self, target: &str) -> Result<String> {
-        match self.pins(target)? {
+        self.fingerprints_named(&routes::pin_name(&self.load_hosts()?, target)?)
+    }
+
+    /// The fingerprints pinned under `name`, one per line.
+    pub(crate) fn fingerprints_named(&self, name: &PinName) -> Result<String> {
+        match self.pins_named(name)? {
             Pins::None => Err(Error::UntrustedHost),
             Pins::Keys(keys) if keys.is_empty() => Err(Error::UntrustedHost),
             Pins::Keys(keys) => Ok(keys
@@ -153,11 +140,33 @@ fn parse(target: &str) -> Result<Target> {
 }
 
 #[cfg(all(test, not(target_os = "ios")))]
+mod commit_order_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod commit_tests;
+#[cfg(all(test, not(target_os = "ios")))]
 mod delete_settings_file_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod delete_tests;
 #[cfg(all(test, not(target_os = "ios")))]
+mod jump_lines_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod pin_owners_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) mod pin_support;
+#[cfg(all(test, not(target_os = "ios")))]
+mod route_messages_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod routes_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod scan_tests;
+#[cfg(all(test, not(target_os = "ios")))]
 mod settings_file_race_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod single_writer_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod ssh_options_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod storage_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(all(test, not(target_os = "ios")))]
@@ -168,17 +177,45 @@ pub(crate) struct SavedHosts {
     pub targets: Vec<String>,
     pub selected: String,
     pub names: BTreeMap<String, String>,
+    /// Targets with non-empty SSH options (C1.4); absent means none.
+    pub ssh_options: BTreeMap<String, SshOptions>,
 }
 fn invalid(message: &str) -> Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message).into()
 }
 pub(crate) const MAX_HOST_NAME_BYTES: usize = 128;
+/// The most saved hosts, as the SDK's route table holds.
+pub(crate) const MAX_SAVED_HOSTS: usize = sheprd_client::ssh::MAX_ROUTED_HOSTS;
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_HOST_NAME_BYTES && !name.chars().any(char::is_control)
 }
 
 impl SavedHosts {
+    /// `target`'s stored options, or none.
+    pub(crate) fn options_of(&self, target: &str) -> SshOptions {
+        self.ssh_options.get(target).cloned().unwrap_or_default()
+    }
+
+    /// The file's JSON: `ssh_options` holds only non-empty options, sorted,
+    /// and is omitted when no target has any.
+    fn encode(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({
+            "version": 1, "targets": self.targets, "selected": self.selected,
+            "names": self.names,
+        });
+        let options: serde_json::Map<String, serde_json::Value> = self
+            .ssh_options
+            .iter()
+            .filter(|(_, options)| !options.is_empty())
+            .map(|(target, options)| (target.clone(), encode_options(options)))
+            .collect();
+        if !options.is_empty() {
+            value["ssh_options"] = serde_json::Value::Object(options);
+        }
+        value
+    }
+
     fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > 65536 {
             return Err(invalid("saved hosts too large"));
@@ -191,7 +228,7 @@ impl SavedHosts {
         let targets = value["targets"]
             .as_array()
             .ok_or_else(|| invalid("missing hosts"))?;
-        if targets.len() > 32 {
+        if targets.len() > MAX_SAVED_HOSTS {
             return Err(invalid("too many hosts"));
         }
         let mut result = Self::default();
@@ -221,6 +258,65 @@ impl SavedHosts {
                 }
             }
         }
+        if let Some(options) = value.get("ssh_options") {
+            result.ssh_options = decode_options(options, &result.targets)?;
+        }
+        routes::validate(&result).map_err(|error| invalid(&error.to_string()))?;
         Ok(result)
     }
+}
+
+fn encode_options(options: &SshOptions) -> serde_json::Value {
+    let mut entry = serde_json::Map::new();
+    if !options.jumps.is_empty() {
+        entry.insert("jumps".into(), serde_json::json!(options.jumps));
+    }
+    if let Some(alias) = &options.host_key_alias {
+        entry.insert("host_key_alias".into(), alias.as_str().into());
+    }
+    serde_json::Value::Object(entry)
+}
+
+/// The strict decode of `ssh_options` (C1.4): any failure refuses the file.
+fn decode_options(
+    value: &serde_json::Value,
+    targets: &[String],
+) -> Result<BTreeMap<String, SshOptions>> {
+    let entries = value
+        .as_object()
+        .ok_or_else(|| invalid("invalid SSH options"))?;
+    let mut decoded = BTreeMap::new();
+    for (target, entry) in entries {
+        if !targets.contains(target) {
+            return Err(invalid("SSH options for a host that is not saved"));
+        }
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| invalid("invalid SSH options"))?;
+        let mut options = SshOptions::default();
+        for (key, field) in entry {
+            match key.as_str() {
+                "jumps" => {
+                    let jumps = field
+                        .as_array()
+                        .filter(|jumps| (1..=herdr_ssh::MAX_JUMPS).contains(&jumps.len()))
+                        .ok_or_else(|| invalid("invalid jumps"))?;
+                    for jump in jumps {
+                        let jump = jump.as_str().ok_or_else(|| invalid("invalid jump"))?;
+                        options.jumps.push(jump.to_owned());
+                    }
+                }
+                "host_key_alias" => {
+                    let alias = field.as_str().ok_or_else(|| invalid("invalid alias"))?;
+                    options.host_key_alias =
+                        Some(PinName::alias(alias).map_err(|error| invalid(&error.to_string()))?);
+                }
+                _ => return Err(invalid("unknown SSH option")),
+            }
+        }
+        if !options.is_empty() {
+            decoded.insert(target.clone(), options);
+        }
+    }
+    Ok(decoded)
 }

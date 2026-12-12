@@ -22,6 +22,7 @@ fn changed_host_is_refused_without_showing_a_fingerprint() {
     let mut setup = Setup::default();
     setup.apply(Ok(Reply::Scanned(
         "a@mac".into(),
+        SshOptions::default(),
         HostKeyScan::Refused(SshFailure::HostKey),
         String::new(),
     )));
@@ -104,10 +105,37 @@ fn mismatch_reply_clears_the_pending_key_and_trusts_nothing() {
     };
     setup.apply(Ok(Reply::Mismatch {
         target: "a@host".into(),
+        options: SshOptions::default(),
         expected: "ED25519 SHA256:A".into(),
         seen: "ED25519 SHA256:B".into(),
     }));
     assert!(setup.pending.is_none());
     assert!(setup.fingerprints.is_empty());
     assert!(setup.status.contains("Refused"));
+}
+
+/// YT-7: the Load's hosts go through `set_hosts`, which keeps the saved
+/// options for the sheet; a job's options are the typed ones, or the saved
+/// ones for `Pending::Saved`.
+#[test]
+fn loaded_hosts_keep_their_options_and_a_job_reads_its_pending_options() {
+    let options = SshOptions {
+        jumps: vec!["existing@host".into()],
+        host_key_alias: None,
+    };
+    let mut hosts = saved_hosts("a@host");
+    hosts.ssh_options.insert("a@host".into(), options.clone());
+    let mut setup = Setup::default();
+    setup.apply(Ok(Reply::Hosts(hosts.clone(), String::new())));
+    assert_eq!(setup.saved_options("a@host"), Some(&options));
+    assert_eq!(setup.saved_options("existing@host"), None);
+    assert_eq!(Pending::Saved.options(&hosts, "a@host"), options);
+    assert_eq!(
+        Pending::Typed(SshOptions::default()).options(&hosts, "a@host"),
+        SshOptions::default()
+    );
+    assert_eq!(
+        Pending::Saved.options(&hosts, "existing@host"),
+        SshOptions::default()
+    );
 }

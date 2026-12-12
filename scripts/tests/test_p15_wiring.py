@@ -18,17 +18,28 @@ def text(relative):
 
 
 class WiringTests(unittest.TestCase):
+    def commit(self):
+        """`Store::commit`, the one write path of hosts and pins (C1.3)."""
+        source = text("hosts/commit.rs")
+        start = source.index("pub(super) fn commit(")
+        return source[start:source.index("\nfn ", start)]
+
     def test_trust_revision_moves_before_and_after_every_trust_attempt_before_its_error_returns(self):
-        source = text("setup.rs")
-        trust = source.index("Job::Trust(target, key, name) =>")
-        end = source.index("Job::Authenticate", trust)
-        block = source[trust:end]
+        setup = text("setup.rs")
+        trust = setup.index("Job::Trust(target, key, name, pending) =>")
+        arm = setup[trust:setup.index("Job::Authenticate", trust)]
+        self.assertIn("store.save_and_trust(", arm)
+        self.assertNotIn("trust_host_key", arm)
+        block = self.commit()
         self.assertIn("let owner = crate::host_settings::authority::owner();", block)
-        attempt = block.index("let trusted = ssh::trust_host_key(&key);")
         before = block.index("owner.bump_trust();")
+        write = block.index("self.write(&after)?;")
+        attempt = block.index("key.trust_host_key()?;")
         after = block.index("owner.bump_trust();", attempt)
-        propagate = block.index("trusted.map_err(map)?;")
-        self.assertLess(before, attempt)
+        propagate = block.index("result?;")
+        # The owner is written before its pin (F-3), between the two bumps.
+        self.assertLess(before, write)
+        self.assertLess(write, attempt)
         self.assertLess(attempt, after)
         self.assertLess(after, propagate)
 
@@ -43,18 +54,41 @@ class WiringTests(unittest.TestCase):
         self.assertLess(after, propagate)
 
     def test_deleting_a_host_moves_the_trust_revision_before_and_after_the_pins_go(self):
-        source = text("hosts/delete.rs")
-        forget = source.index(".forget(&parsed.pin_name())")
-        before = source.index("owner().bump_trust();")
-        after = source.index("owner().bump_trust();", forget)
-        propagate = source.index("forgotten.map_err(")
+        self.assertIn("self.commit(target, Change::Delete", text("hosts/delete.rs"))
+        block = self.commit()
+        before = block.index("owner.bump_trust();")
+        forget = block.index(".forget_if_matches(name, &pins)")
+        write = block.index("self.write(&after)?;")
+        publish = block.index("routes::publish(&after)?;")
+        after = block.index("owner.bump_trust();", publish)
+        propagate = block.index("result?;")
+        # Pins go before their owner (invariant P), and the table follows
+        # the file it was built from.
         self.assertLess(before, forget)
+        self.assertLess(forget, write)
+        self.assertLess(write, publish)
+        self.assertLess(publish, after)
         self.assertLess(after, propagate)
+
+    def test_the_load_publishes_the_routes_under_the_guard_before_it_replies(self):
+        setup = text("setup.rs")
+        start = setup.index("pub(crate) fn load_reply(")
+        block = setup[start:setup.index("\n}\n", start)]
+        guard = block.index("settings_file_guard::lock()")
+        load = block.index("store.load_hosts()")
+        publish = block.index("routes::publish(&hosts)")
+        release = block.index("drop(guard);")
+        reply = block.index("Ok(Reply::Hosts(")
+        self.assertLess(guard, load)
+        self.assertLess(load, publish)
+        self.assertLess(publish, release)
+        self.assertLess(release, reply)
+        self.assertIn("Job::Load => load_reply(store()),", setup)
 
     def test_the_dial_snapshots_revisions_before_it_reads_pins_and_the_key(self):
         source = text("core/dial.rs")
         revisions = source.index("owner.revisions()")
-        pins = source.index(".pins(host)")
+        pins = source.index("sheprd_client::ssh::resolve(host)")
         key = source.index("DeviceKey::load_or_create")
         retain = source.index("owner.retain(")
         self.assertLess(revisions, pins)
@@ -132,13 +166,13 @@ class WiringTests(unittest.TestCase):
         tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"], text=True).splitlines()
         self.assertTrue(all(str(path.relative_to(ROOT)) in tracked for path in production))
         collector = text("host_settings/collector.rs")
-        self.assertIn("herdr_ssh::exec(", collector, "collector positive control")
-        found = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "herdr_ssh::exec(", "--", "crates/yebisu/src/host_settings/collector.rs"], text=True, capture_output=True)
+        self.assertIn("herdr_ssh::exec_via(", collector, "collector positive control")
+        found = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "herdr_ssh::exec_via(", "--", "crates/yebisu/src/host_settings/collector.rs"], text=True, capture_output=True)
         self.assertEqual(found.returncode, 0, "git grep positive control")
         calls = []
         for path in production:
             source = path.read_text(encoding="utf-8")
-            for forbidden in ("DeviceKey", "load_or_create", "exec_ssh_stream", "run_ssh_command", "herdr_ssh::exec("):
+            for forbidden in ("DeviceKey", "load_or_create", "exec_ssh_stream", "run_ssh_command", "herdr_ssh::exec(", "herdr_ssh::exec_via("):
                 self.assertNotIn(forbidden, source, str(path))
             if ".set_settings_file(" in source:
                 calls.append(path.name)
@@ -146,11 +180,13 @@ class WiringTests(unittest.TestCase):
         setter = text("hosts/settings_file.rs")
         self.assertIn("token.epoch != guard.epoch()?", setter)
         self.assertIn("!self.load_hosts()?", setter)
-        delete = text("hosts/delete.rs")
-        self.assertLess(delete.index("guard.retire()?;"), delete.index("forget_settings_file_locked"))
-        self.assertLess(delete.index("forget_settings_file_locked"), delete.index("self.write(&hosts)?;"))
-        save = text("hosts.rs")
-        self.assertLess(save.index("forget_settings_file_locked"), save.index("hosts.targets.push"))
+        commit = text("hosts/commit.rs")
+        block = self.commit()
+        self.assertLess(block.index("guard.retire()?;"), block.index("forget_settings_file_locked"))
+        self.assertLess(block.index("forget_settings_file_locked"), block.index("self.write(&after)?;"))
+        # The new host is pushed by `changed_hosts`, called after the retire.
+        self.assertLess(block.index("forget_settings_file_locked"), block.index("changed_hosts("))
+        self.assertIn("after.targets.push", commit[commit.index("fn changed_hosts("):])
 
     def test_fixture_target_gate_is_on_the_actual_mock_route(self):
         terminal = text("terminal_view.rs")
@@ -182,7 +218,7 @@ class WiringTests(unittest.TestCase):
         for path in (SRC / "host_settings").glob("*.rs"):
             if path.name.endswith("_tests.rs") or path.name.startswith(("receiving", "test_support")):
                 continue
-            calls = len(re.findall(r"herdr_ssh::exec\(", path.read_text(encoding="utf-8")))
+            calls = len(re.findall(r"herdr_ssh::exec(_via)?\(", path.read_text(encoding="utf-8")))
             self.assertEqual(calls, 1 if path.name == "collector.rs" else 0, path.name)
 
 

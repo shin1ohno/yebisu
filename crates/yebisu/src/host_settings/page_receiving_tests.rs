@@ -33,9 +33,11 @@ pub(super) fn connect(peer: &Peer, key: &ClientKey, generation: u64) {
     let (credential_revision, trust_revision) = value(owner().revisions());
     owner().retain(Retained {
         host: peer.host.clone(),
-        target: peer.target.clone(),
+        resolved: crate::host_settings::test_support::direct(
+            peer.target.clone(),
+            peer.pins.clone(),
+        ),
         key: key.clone(),
-        pins: peer.pins.clone(),
         credential_revision,
         trust_revision,
     });

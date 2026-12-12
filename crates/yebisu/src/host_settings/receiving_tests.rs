@@ -40,9 +40,11 @@ fn rig_keyed(
     let owner = leaked_owner();
     owner.retain(Retained {
         host: peer.host.clone(),
-        target: peer.target.clone(),
+        resolved: crate::host_settings::test_support::direct(
+            peer.target.clone(),
+            peer.pins.clone(),
+        ),
         key,
-        pins: peer.pins.clone(),
         credential_revision: 0,
         trust_revision: 0,
     });
@@ -475,9 +477,11 @@ fn two_peers_a_switch_mid_read_and_a_missing_or_unauthorized_key() -> Result<(),
     let owner = leaked_owner();
     owner.retain(Retained {
         host: a.peer.host.clone(),
-        target: a.peer.target.clone(),
+        resolved: crate::host_settings::test_support::direct(
+            a.peer.target.clone(),
+            a.peer.pins.clone(),
+        ),
         key: software_key(41),
-        pins: a.peer.pins.clone(),
         credential_revision: 0,
         trust_revision: 0,
     });
@@ -494,9 +498,11 @@ fn two_peers_a_switch_mid_read_and_a_missing_or_unauthorized_key() -> Result<(),
     }
     owner.retain(Retained {
         host: b.peer.host.clone(),
-        target: b.peer.target.clone(),
+        resolved: crate::host_settings::test_support::direct(
+            b.peer.target.clone(),
+            b.peer.pins.clone(),
+        ),
         key: software_key(41),
-        pins: b.peer.pins.clone(),
         credential_revision: 0,
         trust_revision: 0,
     });
@@ -531,9 +537,11 @@ fn two_peers_a_switch_mid_read_and_a_missing_or_unauthorized_key() -> Result<(),
     let stranger = leaked_owner();
     stranger.retain(Retained {
         host: b.peer.host.clone(),
-        target: b.peer.target.clone(),
+        resolved: crate::host_settings::test_support::direct(
+            b.peer.target.clone(),
+            b.peer.pins.clone(),
+        ),
         key: software_key(99),
-        pins: b.peer.pins.clone(),
         credential_revision: 0,
         trust_revision: 0,
     });

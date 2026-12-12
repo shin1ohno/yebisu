@@ -11,6 +11,7 @@ pub(crate) fn named_setup() -> Setup {
             targets: vec![STUDIO.into(), MINI.into()],
             selected: STUDIO.into(),
             names: [(STUDIO.into(), "Studio Mac".into())].into(),
+            ssh_options: Default::default(),
         },
         String::new(),
     )));

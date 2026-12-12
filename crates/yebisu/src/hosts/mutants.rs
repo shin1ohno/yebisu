@@ -1,0 +1,54 @@
+//! Negative-control seams for M1's tests (YT-3b, YT-5, YT-9). Each names one
+//! step that a host test can remove on its own thread, to show that the row
+//! proving the step fails without it. Outside host tests every step runs.
+
+/// One removable step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mutant {
+    /// NC-1: `Store::commit` forgets no orphaned pins.
+    NoForget,
+    /// NC-2: the target's own name is not a forget candidate.
+    NoOwnName,
+    /// NC-3: candidates are forgotten without the owner check.
+    NoOwnerCheck,
+    /// YT-5l: the commit skips the baseline check (F-4).
+    NoBaseline,
+    /// YT-3b, YT-5m: the key disjointness checks are skipped (F-5).
+    NoKeyCheck,
+    /// YT-9b: the Scan arm builds its spec from the saved options.
+    ScanSavedOptions,
+    /// YT-9f: the Scan arm scans before it validates (F-9).
+    ScanFirst,
+}
+
+#[cfg(all(test, not(target_os = "ios")))]
+thread_local! {
+    static ACTIVE: std::cell::Cell<Option<Mutant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether `mutant`'s step is removed on this thread.
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn mutated(mutant: Mutant) -> bool {
+    ACTIVE.with(|active| active.get() == Some(mutant))
+}
+
+/// Whether `mutant`'s step is removed: never outside host tests.
+#[cfg(not(all(test, not(target_os = "ios"))))]
+pub(crate) fn mutated(_mutant: Mutant) -> bool {
+    false
+}
+
+/// Runs `body` with `mutant`'s step removed on this thread, then restores it,
+/// also when `body` panics.
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn with<T>(mutant: Mutant, body: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTIVE.with(|active| active.set(None));
+        }
+    }
+    ACTIVE.with(|active| active.set(Some(mutant)));
+    let _restore = Restore;
+    body()
+}

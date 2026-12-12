@@ -14,7 +14,7 @@ use std::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// What the settings page shows for the selected host.
@@ -240,7 +240,9 @@ impl Shared {
         // again right before anything is sent. Arming hands the owner this
         // read's cancel flag: a credential, trust, host or view change from
         // now on stops it in flight, not only at publication.
-        let Some(deadline) = context.accepted_at.checked_add(TIMEOUT) else {
+        let budget =
+            TIMEOUT.saturating_add(jump_allowance(context.authority.route().jumps().len()));
+        let Some(deadline) = context.accepted_at.checked_add(budget) else {
             return Outcome::File(FileState::Failed(Error::Exhausted));
         };
         if cancel.load(Ordering::Acquire) || !self.owner.arm(context, cancel) {
@@ -311,6 +313,13 @@ impl Shared {
     }
 }
 
+/// The extra time a read through `jumps` jump hosts gets: the SDK's
+/// `JUMP_ALLOWANCE` per jump (C2), on top of `TIMEOUT`.
+pub(super) fn jump_allowance(jumps: usize) -> Duration {
+    let jumps = u32::try_from(jumps).unwrap_or(u32::MAX);
+    sheprd_client::ssh::JUMP_ALLOWANCE.saturating_mul(jumps)
+}
+
 /// The identity a result is for; exported for the tests' stale-reply cases.
 #[cfg(test)]
 pub(super) fn identity_of(status: &Status) -> Option<&super::Identity> {
@@ -324,3 +333,7 @@ pub(super) fn identity_of(status: &Status) -> Option<&super::Identity> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "routed_tests.rs"]
+mod routed_tests;
