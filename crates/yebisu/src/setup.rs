@@ -76,11 +76,24 @@ pub(crate) enum Reply {
     Hosts(SavedHosts, String),
     /// The target, the options the scan used, what it found and the shown
     /// fingerprints.
-    Scanned(String, SshOptions, HostKeyScan, String),
+    Scanned(
+        String,
+        #[cfg_attr(
+            target_os = "ios",
+            allow(dead_code, reason = "the U1 Hosts sheet keeps the scan's options")
+        )]
+        SshOptions,
+        HostKeyScan,
+        String,
+    ),
     /// The host offered a key that differs from the pinned one: both
     /// fingerprints, nothing trusted.
     Mismatch {
         target: String,
+        #[cfg_attr(
+            target_os = "ios",
+            allow(dead_code, reason = "the U1 Hosts sheet keeps the scan's options")
+        )]
         options: SshOptions,
         expected: String,
         seen: String,
@@ -201,14 +214,13 @@ impl RoutedFound {
 }
 
 #[cfg(target_os = "ios")]
-impl From<sheprd_client::ssh::RoutedScan> for RoutedFound {
-    fn from(scan: sheprd_client::ssh::RoutedScan) -> Self {
-        use sheprd_client::ssh::RoutedScan;
+impl From<ssh::RoutedScan> for RoutedFound {
+    fn from(scan: ssh::RoutedScan) -> Self {
         match scan {
-            RoutedScan::New(key) => Self::New(key),
-            RoutedScan::Trusted { pinned } => Self::Trusted { pinned },
-            RoutedScan::Changed { pinned, offered } => Self::Changed { pinned, offered },
-            RoutedScan::Refused(failure) => Self::Refused(failure),
+            ssh::RoutedScan::New(key) => Self::New(key),
+            ssh::RoutedScan::Trusted { pinned } => Self::Trusted { pinned },
+            ssh::RoutedScan::Changed { pinned, offered } => Self::Changed { pinned, offered },
+            ssh::RoutedScan::Refused(failure) => Self::Refused(failure),
         }
     }
 }
