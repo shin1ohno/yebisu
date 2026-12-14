@@ -1120,6 +1120,59 @@ Known limits (herdr-uikit pull request 49):
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
 
+## SSH options: jumps and HostKeyAlias (U1; owner, iPad Pro 13-inch M5 first, then the Mac Designed for iPad)
+
+`docs/ssh-options.md` states the behaviour (C1.1-C1.8). Hosts named here are
+examples from the plan: use the owner's own. Record device, iPadOS/macOS
+version and each result in the U1 PR comments and here. D2 and D5 are the live
+probe L6.
+
+0. **D0** Every saved host opens as before: Herdr 1, Herdr 2 and Forward port….
+1. **D1** Type `-J pro-dev` first: the summary says a jump is written as
+   `user@host[:port]`. Then add a host reachable only from pro-dev with
+   `-J sh1@pro-dev.home.local` (the pro-dev target as saved). The summary shows
+   "Through sh1@pro-dev.home.local". Install the shown pro-dev line, Scan,
+   compare the fingerprint on the host itself, turn on "I compared…", Trust,
+   Sign in. Herdr opens. Typing and Japanese input work.
+2. **D2** (L6) Before D1, keep pro-dev's line as plain `restrict`. Scan shows
+   "sh1@pro-dev.home.local does not allow forwarding for this iPad…", and
+   nothing connects directly. Install the line, and D1 succeeds.
+3. **D3** Background the app for a minute and return. The routed host redials
+   by itself (#337) and shows connected.
+4. **D4** Forward port… on the routed host (`python3 -m http.server 8000`
+   there). Safari opens the page.
+5. **D5** (L6) With `sh1@work-pro.home.local` saved and trusted, Add
+   `sh1@100.126.36.47` with SSH options `-o BatchMode=yes -o
+   HostKeyAlias=work-pro.home.local -o ConnectTimeout=10`. Pass: the summary
+   says "Direct · key checked as work-pro.home.local"; Scan shows "Pinned host
+   key verified" with the same fingerprint as work-pro's; there is no Trust
+   step; Sign in opens Herdr. Then Delete `sh1@work-pro.home.local`: the
+   aliased host still connects with no Trust step. Then Delete the aliased host
+   and Add `sh1@work-pro.home.local` again: the Trust step appears (the pin was
+   forgotten with its last owner). If 100.126.36.47 is unreachable (the iPad
+   not on the owner's tailnet), use work-pro's LAN address in its place, with
+   the same options.
+6. **D6** Two jumps (`-J sh1@pro-dev.home.local,<second target>` or a saved
+   second jump that itself uses pro-dev). The summary lists both. It opens.
+   Each jump's line lists only its next host.
+7. **D7** Try to delete pro-dev while it is a jump. It is refused, naming the
+   dependent target.
+8. **D8** Stop sshd on the jump (or cut its network) while a routed terminal is
+   open. The message names `sh1@pro-dev.home.local`. After restoring, the host
+   reconnects.
+9. **D9** Edit the SSH options of a connected host. The live terminal keeps
+   running, and the next reconnect uses the new route.
+10. **D10** Repeat D1, D4 and D5 on the Mac.
+11. **D11** (B1 on device) On a test host: Edit, set `-o HostKeyAlias=<a name
+    nobody uses>`, Scan (Trust step appears), Trust, Sign in; Delete the host;
+    Add it again with no options: the Trust step appears, not "Pinned host key
+    verified".
+12. **Perf** Herdr 2 tap-to-first-frame through one jump, from a screen
+    recording (frames from the row tap to the first terminal frame). Record the
+    baseline first: the jump host itself opened directly, same iPad and LAN.
+    Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
+    discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another
