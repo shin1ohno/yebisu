@@ -11,8 +11,10 @@ Modelled on forward-check.py (issue 140), whose sshd, key-line and run helpers i
 2. The app, bundled and installed on the Simulator $HERDR_IOS_SIMULATOR names, gets J and T as
    saved hosts (T selected, named `forward-qa` for SmokeQA's row id) and both keys pinned.
 3. XCUITest SmokeQA/testForwardKeyLine prints the app's key line. T's authorized_keys gets it
-   without `restrict` (forward-check.py); J's gets the jump line this script builds with a Python
-   port of `next_hops` and `ClientKey::jump_line`, checked first against FT-14's strings (L5 d).
+   without `restrict` (forward-check.py). With T saved routed, SmokeQA/testJumpLine prints the
+   line the Edit host sheet shows for J (`qa.hosts.jump-line.0`, L5 d); it must equal the line a
+   Python port of `next_hops` and `ClientKey::jump_line` builds (checked first against FT-14's
+   strings), and J's authorized_keys gets the app's line.
 4. SmokeQA/testForwardPort runs once per phase, the app terminated before each phase's files are
    written and before any file is read:
    - direct: T saved without options, the connect-time baseline;
@@ -22,7 +24,10 @@ Modelled on forward-check.py (issue 140), whose sshd, key-line and run helpers i
    - nc (L5 b): J's line is the plain `restrict` key line; the forward must fail and J's sshd.log
      must show the refused `direct-tcpip`.
    The routed connect time may exceed the direct one by at most 1 s (plan-3 §5.3 M1 Perf).
-5. The run's logs and summary.json stay in target/ios-jump/RUN.
+5. B1 (L5 e): T saved direct and pinned under its own name; SmokeQA/testJumpAliasDelete moves it
+   to an unused HostKeyAlias with Trust, deletes it and adds it again: the new scan must ask for
+   Trust (`qa.state` step=trust), and no pin of T's key may be left in known_hosts.
+6. The run's logs and summary.json stay in target/ios-jump/RUN.
 """
 import argparse
 import importlib.util
@@ -41,6 +46,11 @@ FORWARD_SPEC.loader.exec_module(forward)
 
 JUMP_LINE_LIMIT = 8191
 ALIAS = "jump-qa-t.invalid"
+# L5 (e)'s alias: a name no saved host uses.
+E_ALIAS = "jump-qa-e.invalid"
+# testJumpLine's line and testJumpAliasDelete's last step (SmokeQA+SshOptions.swift).
+APP_LINE = re.compile(r"^JUMP-LINE (restrict,\S.*?)\s*$", re.M)
+E_STEP = re.compile(r"^JUMP-E step=([a-z-]+)\s*$", re.M)
 # The app's key fields: the algorithm and the base64 blob, without the comment.
 KEY_FIELDS = re.compile(r"^(ecdsa-sha2-nistp256 [A-Za-z0-9+/]+=*)(?: (.*))?$")
 CONNECTED = re.compile(r"QAAX wait ok 'the wire peer is connected' after ([0-9.]+) s")
@@ -195,6 +205,27 @@ def check_ft14():
         raise RuntimeError("the jump-line port disagrees with FT-14: %s" % ", ".join(wrong))
 
 
+def app_jump_line(log):
+    """The line testJumpLine printed from `qa.hosts.jump-line.0` (L5 d): the last one."""
+    found = APP_LINE.findall(log)
+    if not found:
+        raise RuntimeError("testJumpLine printed no JUMP-LINE")
+    return found[-1]
+
+
+def line_verdict(app, port):
+    """The app's line must be byte-for-byte the port's (FT-14-checked) line."""
+    return {"app": app, "port": port, "match": app == port}
+
+
+def alias_delete_verdict(code, log, pinned):
+    """L5 (e): the test passed, its last scan asked for Trust, and no pin of T's key is left."""
+    steps = E_STEP.findall(log)
+    step = steps[-1] if steps else None
+    return {"exit": code, "step": step, "target_pinned_under": pinned,
+            "pass": code == 0 and step == "trust" and pinned == []}
+
+
 # --- The run.
 
 def hosts_json(jump, target, options):
@@ -309,7 +340,8 @@ def main(argv=None):
         spec = root / "scripts/ios/smoke-qa"
         forward.run("xcodegen", "generate", "--spec", str(spec / "project.yml"), "--project", str(spec))
         environment = dict(os.environ, TEST_RUNNER_FORWARD_QA_TARGET=target,
-                           TEST_RUNNER_FORWARD_QA_MARKER=marker, TEST_RUNNER_FORWARD_QA_PORT=str(args.port))
+                           TEST_RUNNER_FORWARD_QA_MARKER=marker, TEST_RUNNER_FORWARD_QA_PORT=str(args.port),
+                           TEST_RUNNER_JUMP_QA_TARGET=target, TEST_RUNNER_JUMP_QA_ALIAS=E_ALIAS)
 
         def seed(phase):
             forward.terminate(device)
@@ -327,9 +359,18 @@ def main(argv=None):
         app_line = forward.key_line_from_log(keys)
         fields, comment = split_key_line(app_line)
         routed = {"targets": [jump, target], "ssh_options": {target: phase_options("routed", jump)}}
-        line = jump_line(fields, comment, next_hops(routed)[jump])
+        port_line = jump_line(fields, comment, next_hops(routed)[jump])
+        seed("routed")
+        code, shown = xcodebuild_phase(spec, device, root, out, "testJumpLine", "line", environment)
+        forward.terminate(device)
+        if code != 0:
+            raise RuntimeError("testJumpLine failed")
+        verdict = line_verdict(app_jump_line(shown), port_line)
+        summary["jump_line"] = verdict
+        if not verdict["match"]:
+            raise RuntimeError("the app's jump line differs from the FT-14-checked port's line")
+        line = verdict["app"]
         (sshds["target"][0] / "authorized_keys").write_text(forward.authorized_line(app_line) + "\n")
-        summary["jump_line"] = line
         for phase in PHASES:
             if phase == "nc":
                 (sshds["jump"][0] / "authorized_keys").write_text(app_line.strip() + "\n")
@@ -356,14 +397,22 @@ def main(argv=None):
                 if names != [ALIAS]:
                     raise RuntimeError("alias: T's key is pinned under %s" % names)
             summary["phases"][phase] = record
+        seed("direct")
+        code, log = xcodebuild_phase(spec, device, root, out, "testJumpAliasDelete", "alias-delete", environment)
+        forward.terminate(device)
+        pinned = pinned_names((state / "ssh/known_hosts").read_text(), public["target"])
+        summary["alias_delete"] = alias_delete_verdict(code, log, pinned)
+        if not summary["alias_delete"]["pass"]:
+            raise RuntimeError("alias-delete (L5 e): %s" % summary["alias_delete"])
         summary["perf"] = perf_verdict(summary["phases"]["direct"]["connect_s"],
                                        summary["phases"]["routed"]["connect_s"])
         summary["result"] = "pass" if summary["perf"]["pass"] else "fail"
         (out / "summary.json").write_text(json.dumps(summary, indent=2))
         if not summary["perf"]["pass"]:
             raise RuntimeError("the jump added %.3f s to the connect (limit 1 s)" % summary["perf"]["added_s"])
-        print("JUMP PASS: the app forwarded 127.0.0.1:%d to T through J; the alias pin held; "
-              "a plain restrict line at J refused the route." % args.port, flush=True)
+        print("JUMP PASS: the app forwarded 127.0.0.1:%d to T through J with the line it shows; the "
+              "alias pin held; a plain restrict line at J refused the route; a deleted alias "
+              "left no pin." % args.port, flush=True)
     finally:
         (out / "summary.json").write_text(json.dumps(summary, indent=2))
         if not args.keep:

@@ -185,6 +185,8 @@ def xcodebuild_test_command(project, device, derived_data, result):
             "-only-testing:SmokeOracle/SmokeQA/testP9HerdrDoc()",
             # #144 D3: Rename Space writes the document (SmokeQA+HerdrDoc.swift).
             "-only-testing:SmokeOracle/SmokeQA/testP9HerdrDocRename()",
+            # YT-11: the SSH options field's codes by QA id (SmokeQA+SshOptions.swift).
+            "-only-testing:SmokeOracle/SmokeQA/testSshOptionsField()",
             # The pure checks of QAAx.press's decisions (no app; under a second).
             "-only-testing:SmokeOracle/QAAxLogicTests",
             "-destination", "id=" + device, "-derivedDataPath", str(derived_data),
