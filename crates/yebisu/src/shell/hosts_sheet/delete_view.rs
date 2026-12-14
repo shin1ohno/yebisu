@@ -183,12 +183,16 @@ impl Smoke {
                             )),
                     )
                     .child(
-                        red_button("host-delete-confirm", "Delete Host", !busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.hosts_confirm_delete(cx)))
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::HOSTS_DELETE_CONFIRM,
-                                "Delete host",
-                            )),
+                        red_button(
+                            "host-delete-confirm",
+                            "Delete Host",
+                            !busy && !confirm.refused(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.hosts_confirm_delete(cx)))
+                        .children(crate::qa_ax::mark(
+                            crate::qa_ax::ids::HOSTS_DELETE_CONFIRM,
+                            "Delete host",
+                        )),
                     ),
             );
         Some(

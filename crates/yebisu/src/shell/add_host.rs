@@ -4,7 +4,7 @@
 //! after a failure. The sheet view and the background jobs live in
 //! `hosts_sheet`; they call these methods and never decide a rule themselves.
 use super::HerdrKind;
-use crate::layout::OVERLAY_MARGIN;
+use crate::{hosts::ssh_options::SshOptions, layout::OVERLAY_MARGIN, setup::Pending};
 
 /// Width of the Add host sheet on a wide window (design text, sheet sizes).
 pub(crate) const SHEET_WIDTH: f32 = 620.0;
@@ -29,6 +29,38 @@ pub(crate) enum AddHostStep {
     SignIn,
 }
 
+/// The SSH options field as the flow holds it (C1.1): its parsed options,
+/// or why the text is refused, with the `qa.state` code and the reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TypedOptions {
+    Valid(SshOptions),
+    Refused { code: &'static str, text: String },
+}
+
+impl Default for TypedOptions {
+    /// An empty field: no options.
+    fn default() -> Self {
+        Self::Valid(SshOptions::default())
+    }
+}
+
+impl TypedOptions {
+    pub(crate) fn valid(&self) -> Option<&SshOptions> {
+        match self {
+            Self::Valid(options) => Some(options),
+            Self::Refused { .. } => None,
+        }
+    }
+
+    /// `ok`, or `error:<code>` (C1.8).
+    pub(crate) fn qa_code(&self) -> String {
+        match self {
+            Self::Valid(_) => "ok".into(),
+            Self::Refused { code, .. } => format!("error:{code}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AddHostFlow {
     pub(crate) step: AddHostStep,
@@ -36,6 +68,54 @@ pub(crate) struct AddHostFlow {
     /// A host-key job (a scan or a trust) is in flight.
     pub(crate) scanning: bool,
     pub(crate) scanned_fingerprint: Option<String>,
+    /// The SSH options field's text and what it parses to.
+    pub(crate) options_text: String,
+    pub(crate) options: TypedOptions,
+    /// The options the running or finished scan used; its reply and the
+    /// fingerprint on screen belong to them.
+    pub(crate) scanned_options: Option<SshOptions>,
+    /// "I compared this fingerprint on {target} itself" is on (review N12).
+    pub(crate) compared: bool,
+}
+
+/// Negative-control seam for the I-compared gate (YT-9e): a host test can
+/// remove the gate on its own thread to show the row that proves it fails.
+#[cfg(test)]
+pub(crate) mod gate_mutant {
+    use std::cell::Cell;
+
+    thread_local! {
+        static NO_COMPARED_GATE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn removed() -> bool {
+        NO_COMPARED_GATE.with(Cell::get)
+    }
+
+    /// Runs `body` without the gate, then restores it, also on a panic.
+    pub(crate) fn without_compared_gate<T>(body: impl FnOnce() -> T) -> T {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                NO_COMPARED_GATE.with(|gate| gate.set(false));
+            }
+        }
+        NO_COMPARED_GATE.with(|gate| gate.set(true));
+        let _restore = Restore;
+        body()
+    }
+}
+
+/// Whether Trust waits for "I compared…": always outside host tests.
+fn compared_gate() -> bool {
+    #[cfg(test)]
+    {
+        !gate_mutant::removed()
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
 }
 
 /// What a finished scan found, already reduced to what the sheet needs.
@@ -58,15 +138,56 @@ pub(crate) enum ScanOutcome {
 }
 
 impl AddHostFlow {
-    pub(crate) fn can_scan(&self) -> bool {
+    /// The host part of `can_scan`, as before the SSH options field
+    /// (scripts/ios/layout-mutations.py mutates this line: l7-double-scan).
+    fn host_ready(&self) -> bool {
         !self.scanning && self.step != AddHostStep::SignIn && !self.typed_host.trim().is_empty()
     }
 
+    pub(crate) fn can_scan(&self) -> bool {
+        self.host_ready() && self.options.valid().is_some()
+    }
+
     /// Trust only after a successful scan (`app_setup.rs:181-186`). Editing
-    /// the host clears the scan, so the fingerprint on screen always belongs
-    /// to the host in the field.
+    /// the host or the options clears the scan, so the fingerprint on screen
+    /// always belongs to the host and route in the fields. A key seen through
+    /// jumps also waits for "I compared…" (review N12); a direct one does not.
     pub(crate) fn can_trust(&self) -> bool {
-        !self.scanning && self.step == AddHostStep::Trust && self.scanned_fingerprint.is_some()
+        !self.scanning
+            && self.step == AddHostStep::Trust
+            && self.scanned_fingerprint.is_some()
+            && (self.compared || !self.routed() || !compared_gate())
+    }
+
+    /// The scan on screen went through at least one jump.
+    pub(crate) fn routed(&self) -> bool {
+        self.scanned_options
+            .as_ref()
+            .is_some_and(|options| !options.jumps.is_empty())
+    }
+
+    /// The last jump the scanned key was seen through.
+    pub(crate) fn last_jump(&self) -> Option<&str> {
+        self.scanned_options
+            .as_ref()
+            .and_then(|options| options.jumps.last())
+            .map(String::as_str)
+    }
+
+    /// Turns "I compared…" on or off; only while a routed key waits for Trust.
+    pub(crate) fn set_compared(&mut self, compared: bool) -> bool {
+        if self.scanning || self.step != AddHostStep::Trust || !self.routed() {
+            return false;
+        }
+        self.compared = compared;
+        true
+    }
+
+    fn clear_scan(&mut self) {
+        self.scanned_fingerprint = None;
+        self.scanned_options = None;
+        self.compared = false;
+        self.step = AddHostStep::Address;
     }
 
     /// Whether the host can be edited: no job runs and it is not yet trusted.
@@ -81,29 +202,66 @@ impl AddHostFlow {
             return false;
         }
         self.typed_host = text.to_owned();
-        self.scanned_fingerprint = None;
-        self.step = AddHostStep::Address;
+        self.clear_scan();
+        true
+    }
+
+    /// The SSH options field changed to `text`, which parses to `options`
+    /// (also called when only `options` changed, as the host or the saved
+    /// hosts moved). A new text clears the scan, as `edit_host` does; both
+    /// are refused while a job runs and after the host is trusted.
+    pub(crate) fn sync_options(&mut self, text: &str, options: TypedOptions) -> bool {
+        if self.options_text == text && self.options == options {
+            return false;
+        }
+        if !self.can_edit_host() {
+            return false;
+        }
+        if self.options_text != text || self.options.valid() != options.valid() {
+            self.clear_scan();
+        }
+        self.options_text = text.to_owned();
+        self.options = options;
         true
     }
 
     /// Start a scan; returns the host to scan, or `None` when not allowed.
+    /// The scan is bound to the options in the field now.
     pub(crate) fn begin_scan(&mut self) -> Option<String> {
         if !self.can_scan() {
             return None;
         }
+        let options = self.options.valid().cloned();
         self.scanning = true;
-        self.scanned_fingerprint = None;
-        self.step = AddHostStep::Address;
+        self.clear_scan();
+        self.scanned_options = options;
         Some(self.typed_host.trim().to_owned())
     }
 
-    /// Apply a scan reply. A reply for another host, or when no scan runs,
-    /// is stale and changes nothing. The typed host is kept on every outcome.
+    /// Apply a scan reply for the options the scan started with.
     pub(crate) fn finish_scan(&mut self, target: &str, outcome: &ScanOutcome) -> bool {
-        if !self.scanning || self.step != AddHostStep::Address || target != self.typed_host.trim() {
+        let options = self.scanned_options.clone().unwrap_or_default();
+        self.finish_bound_scan(target, &options, outcome)
+    }
+
+    /// Apply a scan reply. A reply is bound to (target, canonical options):
+    /// one for another host or other options, or when no scan runs, is stale
+    /// and changes nothing. The typed host is kept on every outcome.
+    pub(crate) fn finish_bound_scan(
+        &mut self,
+        target: &str,
+        options: &SshOptions,
+        outcome: &ScanOutcome,
+    ) -> bool {
+        if !self.scanning
+            || self.step != AddHostStep::Address
+            || target != self.typed_host.trim()
+            || self.scanned_options.as_ref() != Some(options)
+        {
             return false;
         }
         self.scanning = false;
+        self.compared = false;
         match outcome {
             ScanOutcome::New { fingerprint } => {
                 self.scanned_fingerprint = Some(fingerprint.clone());
@@ -147,16 +305,14 @@ impl AddHostFlow {
         if trusted {
             self.step = AddHostStep::SignIn;
         } else {
-            self.scanned_fingerprint = None;
-            self.step = AddHostStep::Address;
+            self.clear_scan();
         }
     }
 
     /// "Not this host": back to the address with the text kept.
     pub(crate) fn reject_key(&mut self) {
         if !self.scanning && self.step == AddHostStep::Trust {
-            self.scanned_fingerprint = None;
-            self.step = AddHostStep::Address;
+            self.clear_scan();
         }
     }
 }
@@ -260,6 +416,15 @@ pub(crate) struct AddHostSession {
     pub(crate) signing_in: bool,
 }
 
+/// What the sheet says after an applied scan reply.
+fn scan_notice(outcome: ScanOutcome) -> Option<Notice> {
+    match outcome {
+        ScanOutcome::Failed(reason) => Some(Notice::ScanFailed(reason)),
+        ScanOutcome::Mismatch { expected, seen } => Some(Notice::Mismatch { expected, seen }),
+        ScanOutcome::New { .. } | ScanOutcome::Pinned { .. } => None,
+    }
+}
+
 impl AddHostSession {
     pub(crate) fn new(mode: SheetMode, host: &str) -> Self {
         let step = match mode {
@@ -314,15 +479,23 @@ impl AddHostSession {
         Some(target)
     }
 
+    /// A failed scan, or a reply bound to the options the scan started with.
     pub(crate) fn finish_scan(&mut self, target: &str, outcome: ScanOutcome) {
-        if !self.flow.finish_scan(target, &outcome) {
-            return;
+        if self.flow.finish_scan(target, &outcome) {
+            self.notice = scan_notice(outcome);
         }
-        self.notice = match outcome {
-            ScanOutcome::Failed(reason) => Some(Notice::ScanFailed(reason)),
-            ScanOutcome::Mismatch { expected, seen } => Some(Notice::Mismatch { expected, seen }),
-            ScanOutcome::New { .. } | ScanOutcome::Pinned { .. } => None,
-        };
+    }
+
+    /// A scan reply for `target` scanned with `options`; a stale one is dropped.
+    pub(crate) fn finish_bound_scan(
+        &mut self,
+        target: &str,
+        options: &SshOptions,
+        outcome: ScanOutcome,
+    ) {
+        if self.flow.finish_bound_scan(target, options, &outcome) {
+            self.notice = scan_notice(outcome);
+        }
     }
 
     pub(crate) fn cancel_scan(&mut self) {
@@ -340,8 +513,32 @@ impl AddHostSession {
             self.notice = Some(Notice::TrustFailed(reason));
         }
     }
+
+    /// The options a job of this sheet sends (§3.8): Open uses what is
+    /// saved. Add and Edit send the field's options: a scan the ones typed
+    /// now; Trust (which saves them, review N11) and sign-in (which saves
+    /// them after it succeeds) the ones the scan on screen used. `None`
+    /// while the field is refused.
+    pub(crate) fn pending(&self) -> Option<Pending> {
+        if self.mode == SheetMode::Open {
+            return Some(Pending::Saved);
+        }
+        let options = match self.flow.step {
+            AddHostStep::Address => self.flow.options.valid(),
+            AddHostStep::Trust | AddHostStep::SignIn => self
+                .flow
+                .scanned_options
+                .as_ref()
+                .or_else(|| self.flow.options.valid()),
+        };
+        options.cloned().map(Pending::Typed)
+    }
 }
 
 #[cfg(test)]
 #[path = "add_host_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "add_host_options_tests.rs"]
+mod options_tests;

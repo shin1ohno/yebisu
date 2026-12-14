@@ -13,6 +13,8 @@ mod first_run;
 mod footer;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
+#[path = "hosts_sheet_tests/ssh_options.rs"]
+mod ssh_options;
 #[path = "hosts_sheet_tests/step3.rs"]
 mod step3;
 // NewHostKey::fixture_for_tests is not built for iOS (sheprd-client host_key.rs:92),

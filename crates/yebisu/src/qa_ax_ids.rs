@@ -596,6 +596,23 @@ pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 pub(crate) const HOSTS_ADD: &str = "qa.hosts.add";
 pub(crate) const HOSTS_HOST_FIELD: &str = "qa.hosts.host-field";
 pub(crate) const HOSTS_NAME_FIELD: &str = "qa.hosts.name-field";
+/// SSH options in the Add host and Edit host sheets (U1, plan 3.9): the
+/// field (shell/hosts_sheet/options_field.rs), its live summary labelled
+/// with the summary text, and "I compared this fingerprint…"
+/// (options_view.rs); one row per jump line in route order, labelled with
+/// the line (jump_lines_view.rs).
+pub(crate) const HOSTS_OPTIONS_FIELD: &str = "qa.hosts.options-field";
+pub(crate) const HOSTS_OPTIONS_SUMMARY: &str = "qa.hosts.options-summary";
+pub(crate) const HOSTS_COMPARED: &str = "qa.hosts.compared";
+pub(crate) const HOSTS_JUMP_LINE_0: &str = "qa.hosts.jump-line.0";
+pub(crate) const HOSTS_JUMP_LINE_1: &str = "qa.hosts.jump-line.1";
+pub(crate) const HOSTS_JUMP_LINE_2: &str = "qa.hosts.jump-line.2";
+pub(crate) const HOSTS_JUMP_LINE_3: &str = "qa.hosts.jump-line.3";
+/// Scan and Trust key (shell/hosts_sheet/view.rs), and the Edit button of
+/// the saved host jump-check.py names `forward-qa`, which L5 (e) presses.
+pub(crate) const HOSTS_SCAN: &str = "qa.hosts.scan";
+pub(crate) const HOSTS_TRUST: &str = "qa.hosts.trust";
+pub(crate) const HOSTS_EDIT_FORWARD_QA: &str = "qa.hosts.edit.forward-qa";
 pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
 /// An AGENTS row menu's Open and Pin/Unpin (SH1-347,
 /// shell/sidebar/agent_menu.rs), the Herdr 2 mock's agent row (t2 under

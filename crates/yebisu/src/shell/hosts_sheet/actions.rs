@@ -1,10 +1,6 @@
 //! What each tap in the Hosts and Add host sheets starts. The rules are in
 //! `AddHostFlow`; these functions only check them and start the jobs.
-use crate::{
-    app::Smoke,
-    setup::{Job, Pending},
-    shell::add_host::SheetMode,
-};
+use crate::{app::Smoke, setup::Job, shell::add_host::SheetMode};
 use gpui::Context;
 use std::{cell::Cell, rc::Rc};
 
@@ -30,6 +26,7 @@ impl Smoke {
         self.setup_input.set_text(host.to_owned());
         let over_terminal = self.shell.hosts_sheet.over_terminal || self.terminal.open;
         self.shell.hosts_sheet.open_add(mode, host);
+        self.hosts_open_options(mode, host);
         self.shell.hosts_sheet.over_terminal = over_terminal;
         self.hosts_sheet_takes_input();
         cx.notify();
@@ -77,19 +74,21 @@ impl Smoke {
 
     pub(crate) fn hosts_scan(&mut self, cx: &mut Context<Self>) {
         self.hosts_sync_field();
+        self.hosts_sync_options(cx);
         if self.setup.busy || self.nearby_needs_username() {
             return;
         }
-        let Some(target) = self
+        // The scan goes through the typed route (C1.7), bound to it.
+        let Some((target, pending)) = self
             .shell
             .hosts_sheet
             .add
             .as_mut()
-            .and_then(|session| session.begin_scan())
+            .and_then(|session| session.begin_scan().zip(session.pending()))
         else {
             return;
         };
-        self.start_job(Job::Scan(target, Pending::Saved), cx);
+        self.start_job(Job::Scan(target, pending), cx);
     }
 
     pub(crate) fn hosts_cancel_scan(&mut self, cx: &mut Context<Self>) {
@@ -110,8 +109,12 @@ impl Smoke {
         if self.setup.busy {
             return;
         }
-        let typed = match self.shell.hosts_sheet.add.as_ref() {
-            Some(session) if session.flow.can_trust() => session.flow.typed_host.trim().to_owned(),
+        // Trust saves the options the scan used (review N11).
+        let (typed, pending) = match self.shell.hosts_sheet.add.as_ref() {
+            Some(session) if session.flow.can_trust() => match session.pending() {
+                Some(pending) => (session.flow.typed_host.trim().to_owned(), pending),
+                None => return,
+            },
             _ => return,
         };
         // Keep trust bound to the scanned target (app_setup.rs history).
@@ -129,7 +132,7 @@ impl Smoke {
             .is_some_and(|session| session.flow.begin_trust());
         if started {
             let name = self.host_name_to_save(&target, cx);
-            self.start_job(Job::Trust(target, key, name, Pending::Saved), cx);
+            self.start_job(Job::Trust(target, key, name, pending), cx);
         }
     }
 
@@ -147,13 +150,11 @@ impl Smoke {
         if self.setup.busy {
             return;
         }
-        let Some(target) = self
-            .shell
-            .hosts_sheet
-            .add
-            .as_mut()
-            .and_then(|session| session.begin_sign_in())
-        else {
+        // Typed options are saved only after the sign-in succeeds (§3.8).
+        let Some((target, pending)) = self.shell.hosts_sheet.add.as_mut().and_then(|session| {
+            let pending = session.pending()?;
+            session.begin_sign_in().map(|target| (target, pending))
+        }) else {
             return;
         };
         let open = self.hosts_open_signing_in();
@@ -164,7 +165,7 @@ impl Smoke {
         }
         self.setup_input.set_text(target.clone());
         let name = self.host_name_to_save(&target, cx);
-        self.start_job(Job::Authenticate(target, name, Pending::Saved), cx);
+        self.start_job(Job::Authenticate(target, name, pending), cx);
     }
 
     fn host_name_to_save(&self, target: &str, cx: &Context<Self>) -> Option<String> {
