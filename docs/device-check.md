@@ -1162,6 +1162,8 @@ probe L6.
    reconnects.
 9. **D9** Edit the SSH options of a connected host. The live terminal keeps
    running, and the next reconnect uses the new route.
+   Also press Backspace in the SSH options field: the character before the
+   cursor disappears (the CI Simulator did not show this).
 10. **D10** Repeat D1, D4 and D5 on the Mac.
 11. **D11** (B1 on device) On a test host: Edit, set `-o HostKeyAlias=<a name
     nobody uses>`, Scan (Trust step appears), Trust, Sign in; Delete the host;
