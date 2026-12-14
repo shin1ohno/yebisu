@@ -3,7 +3,7 @@ import XCTest
 // U1 (docs/ssh-options.md C1.8): the SSH options field of the Add host and Edit host sheets.
 // Every press is by QA identifier (AGENTS.md:18); results are read from qa.state (`options`,
 // `jumps`, `alias`, `step`, `compared`) and from the labels of the summary and jump-line marks.
-// testSshOptionsField (YT-11) runs in CI (scripts/ios/p9-check.py) over the private-peer terminal:
+// testSshOptionsField (YT-11) runs in CI (scripts/ios/p9-check.py) outside the P0 smoke mode:
 // YEBISU_SSH_OPTIONS_QA gives the sheet's route check the fixture hosts qa@qa-alpha.invalid and
 // sh1@pro-dev.home.local (which the plan calls pro-dev); nothing is saved. testJumpLine (L5 d) and
 // testJumpAliasDelete (L5 e) need the private sshds and the saved hosts
@@ -19,6 +19,22 @@ extension SmokeQA {
         try qa.waitState("the wire peer is connected", timeout: 60) {
             $0.string("screen") == "terminal" && $0.bool("connected") == true
         }
+    }
+
+    /// The app with the SSH options fixture, without YEBISU_SMOKE_OBSERVE: in that P0 smoke mode
+    /// typed text goes to the P0 input, not to the Host field (input.rs `active_input`). With no
+    /// host saved the first-run Add host sheet opens by itself; a saved host is dialled on the
+    /// wire peer (YEBISU_TERMINAL_QA), and the Hosts sheet is one press away.
+    private func launchOptionsFixture(_ app: XCUIApplication, _ qa: QAAx) throws {
+        app.terminate()
+        app.launchEnvironment = ["YEBISU_QA_AX": "1", "YEBISU_TERMINAL_QA": "1", "YEBISU_SSH_OPTIONS_QA": "1"]
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let state = try qa.waitState("the first-run sheet or the connected wire peer", timeout: 60) {
+            ($0.string("screen") == "first-run" && $0.string("sheet") != nil)
+                || ($0.string("screen") == "terminal" && $0.bool("connected") == true)
+        }
+        print("SSH-OPTIONS launched: screen=\(state.string("screen") ?? "nil") sheet=\(state.string("sheet") ?? "nil")")
     }
 
     private func jumpEnvironment(_ name: String) throws -> String {
@@ -38,8 +54,11 @@ extension SmokeQA {
         }
     }
 
-    /// The Add host sheet with an empty SSH options field.
+    /// The Add host sheet with an empty SSH options field: the first-run one when it is open.
     private func openAddHost(_ qa: QAAx) throws {
+        if let state = qa.read(), state.string("sheet") == "add-host", state.string("step") == "address" {
+            return
+        }
         try openHostsList(qa)
         try pressSettled(qa, QAIds.hostsAdd, movesKeyboard: true, what: "the Add host sheet is open") {
             $0.string("sheet") == "add-host" && $0.string("step") == "address"
@@ -79,7 +98,7 @@ extension SmokeQA {
         executionTimeAllowance = 600
         let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
         let qa = QAAx(app)
-        try launchPeerTerminal(app, qa, "YEBISU_SSH_OPTIONS_QA")
+        try launchOptionsFixture(app, qa)
         try openAddHost(qa)
         try typeInto(app, qa, QAIds.hostsHostField, "qa@target.invalid")
         let jump = "-J qa@qa-alpha.invalid"
