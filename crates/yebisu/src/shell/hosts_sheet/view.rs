@@ -4,6 +4,8 @@ use super::{
     DEVELOPER_BUTTONS, developer_items,
     field_paint::{FieldPaint, border},
     name_field::NameField,
+    options_summary,
+    options_view::fingerprint_intro,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -265,6 +267,9 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.shell.hosts_sheet.note_terminal(self.terminal.open);
+        if self.shell.hosts_sheet.add.is_none() {
+            self.report_options_qa(None);
+        }
         if !self.shell.hosts_sheet.visible() {
             return None;
         }
@@ -461,12 +466,19 @@ impl Smoke {
         if hosts.is_empty() {
             rows = rows.child(div().text_color(rgb(color::MUTED)).child("No hosts yet."));
         }
+        let saved = options_summary::saved_hosts(&self.setup);
         for (index, host) in hosts.into_iter().enumerate() {
             let display = self.setup.host_name(&host);
-            let label = self
-                .setup
-                .saved_name(&host)
-                .map_or_else(|| host.clone(), |_| format!("{display} · {host}"));
+            // The route's hops as saved targets; never a display name.
+            let via = options_summary::via(&saved, &host);
+            let label = self.setup.saved_name(&host).map_or_else(
+                || format!("{host}{via}"),
+                |_| format!("{display} · {host}{via}"),
+            );
+            // jump-check.py's saved host (L5 e) opens its Edit sheet by QA id.
+            let edit_mark = (self.setup.saved_name(&host) == Some("forward-qa"))
+                .then(|| crate::qa_ax::mark(crate::qa_ax::ids::HOSTS_EDIT_FORWARD_QA, "Edit"))
+                .flatten();
             let open_host = host.clone();
             let edit_host = host.clone();
             // The saved-host QA fixture uses the same host selection identifier
@@ -483,9 +495,11 @@ impl Smoke {
                 .children(open_mark)
                 .into_any_element();
             let edit = button(format!("host-edit-{index}"), "Edit", !busy, false)
+                .relative()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.hosts_open_add(SheetMode::Edit, &edit_host, cx);
                 }))
+                .children(edit_mark)
                 .into_any_element();
             rows = rows.child(self.hosts_list_row(index, &host, label, [open, edit], cx));
         }
@@ -568,13 +582,21 @@ impl Smoke {
 
     fn add_host_sheet(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         self.hosts_sync_field();
+        let summary = self.hosts_sync_options(cx);
         let Some(session) = self.shell.hosts_sheet.add.clone() else {
             return div().into_any_element();
         };
         let flow = &session.flow;
+        if let Some(summary) = &summary {
+            self.report_options_qa(Some((flow, summary)));
+        }
         let key_line = self.hosts_key_line();
         let key_ready = key_line.is_some();
         let key = self.key_block(key_line, cx);
+        // The jump hosts' lines go in before Scan: the scan goes through them.
+        let jump_lines = (session.mode != SheetMode::Open)
+            .then(|| self.hosts_jump_lines(flow))
+            .and_then(|lines| self.jump_lines_block(&lines, cx));
         let scanning = flow.scanning && flow.step == AddHostStep::Address;
         let trusting = flow.scanning && flow.step == AddHostStep::Trust;
         let host_done = flow.step == AddHostStep::SignIn;
@@ -638,7 +660,9 @@ impl Smoke {
             )
             .h(px(HOST_CONTROL_HEIGHT))
             .aria_label("Scan host key")
+            .relative()
             .on_click(cx.listener(|this, _, _, cx| this.hosts_scan(cx)))
+            .children(crate::qa_ax::mark(crate::qa_ax::ids::HOSTS_SCAN, "Scan"))
         };
         let mut check = div()
             .ml(px(STEP_INDENT))
@@ -659,6 +683,9 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .child("Add your SSH username before the host."),
             );
+        }
+        if let (SheetMode::Add | SheetMode::Edit, Some(summary)) = (session.mode, &summary) {
+            check = check.child(self.options_block(flow, summary, cx));
         }
         if session.mode != SheetMode::Open {
             let name = self
@@ -695,7 +722,7 @@ impl Smoke {
                     .child(
                         div()
                             .text_color(rgb(color::MUTED))
-                            .child("Compare this with the host before you trust it:"),
+                            .child(fingerprint_intro(flow)),
                     )
                     .child(
                         div()
@@ -703,6 +730,7 @@ impl Smoke {
                             .font_family("SauceCodePro Nerd Font Mono")
                             .child(fingerprint.clone()),
                     )
+                    .children(self.compared_toggle(flow, cx))
                     .child(
                         div()
                             .flex()
@@ -720,7 +748,12 @@ impl Smoke {
                                 button("host-trust", "Trust key", flow.can_trust(), true)
                                     .aria_label("Trust the compared fingerprint and save")
                                     .font_weight(weight::SEMIBOLD)
-                                    .on_click(cx.listener(|this, _, _, cx| this.hosts_trust(cx))),
+                                    .relative()
+                                    .on_click(cx.listener(|this, _, _, cx| this.hosts_trust(cx)))
+                                    .children(crate::qa_ax::mark(
+                                        crate::qa_ax::ids::HOSTS_TRUST,
+                                        "Trust key",
+                                    )),
                             ),
                     ),
             );
@@ -803,7 +836,15 @@ impl Smoke {
                     .child(
                         step()
                             .child(step_title(1, key_ready, !key_ready, "Allow this iPad on the host"))
-                            .child(div().ml(px(STEP_INDENT)).child(key)),
+                            .child(
+                                div()
+                                    .ml(px(STEP_INDENT))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(metric::INLINE_GAP))
+                                    .child(key)
+                                    .children(jump_lines),
+                            ),
                     )
                     .child(
                         step()

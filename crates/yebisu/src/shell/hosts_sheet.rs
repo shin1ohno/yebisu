@@ -14,15 +14,22 @@ use gpui::{AnyElement, Context, Window};
 use sheprd_client::ssh::HostKeyScan;
 
 mod actions;
+mod connect_errors;
 pub(crate) mod delete;
 mod delete_view;
 mod field_paint;
+mod jump_lines_view;
+pub(crate) mod jump_rows;
 mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
+mod options_field;
+pub(crate) mod options_summary;
+mod options_view;
 mod view;
 
+pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
@@ -52,6 +59,10 @@ pub(crate) struct HostsSheetState {
     /// The Add host sheet, when open. It sits over the list.
     pub(crate) add: Option<AddHostSession>,
     name: Option<gpui::Entity<name_field::NameField>>,
+    /// The SSH options field of the open Add host or Edit host sheet.
+    options: Option<gpui::Entity<options_field::OptionsField>>,
+    /// The jump hosts' lines the worker made for the open sheet.
+    pub(crate) lines: jump_lines_view::LineCache,
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
     pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
@@ -79,6 +90,8 @@ impl HostsSheetState {
         self.delete = None;
         self.swipes.close_all();
         self.name = None;
+        self.options = None;
+        self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
         self.add = Some(AddHostSession::new(mode, host));
     }
@@ -89,6 +102,8 @@ impl HostsSheetState {
         self.delete = None;
         self.swipes.close_all();
         self.name = None;
+        self.options = None;
+        self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
         self.over_terminal = false;
     }
@@ -130,13 +145,14 @@ impl HostsSheetState {
     }
 
     /// Move the Add host flow with a finished background job. Replies for a
-    /// job the user cancelled never get here (`Setup::epoch`).
+    /// job the user cancelled never get here (`Setup::epoch`); a scan reply
+    /// for other options than the scan on screen is dropped by the flow.
     pub(crate) fn observe(&mut self, result: &crate::Result<Reply>) {
         let Some(session) = self.add.as_mut() else {
             return;
         };
         match result {
-            Ok(Reply::Scanned(target, _, scan, fingerprints)) => {
+            Ok(Reply::Scanned(target, options, scan, fingerprints)) => {
                 let outcome = match scan {
                     HostKeyScan::New(_) => ScanOutcome::New {
                         fingerprint: fingerprints.clone(),
@@ -146,15 +162,16 @@ impl HostsSheetState {
                     },
                     HostKeyScan::Refused(failure) => ScanOutcome::Failed(failure.to_string()),
                 };
-                session.finish_scan(target, outcome);
+                session.finish_bound_scan(target, options, outcome);
             }
             Ok(Reply::Mismatch {
                 target,
+                options,
                 expected,
                 seen,
-                ..
-            }) => session.finish_scan(
+            }) => session.finish_bound_scan(
                 target,
+                options,
                 ScanOutcome::Mismatch {
                     expected: expected.clone(),
                     seen: seen.clone(),

@@ -2,7 +2,7 @@
 //! confirmed; a connected host disconnects first and the selection moves on.
 use super::*;
 use crate::{
-    hosts::SavedHosts,
+    hosts::{SavedHosts, ssh_options::SshOptions},
     mock_peer,
     setup::Reply,
     shell::{add_host::SheetMode, hosts_sheet::delete_view::SWIPE_DELETE_WIDTH},
@@ -11,6 +11,7 @@ use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
     VisualTestContext, point, size,
 };
+use herdr_ssh::PinName;
 use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
 
 /// The saved-host QA fixture: its row and Delete carry QA identifiers.
@@ -127,6 +128,7 @@ fn only_a_connected_host_is_told_it_disconnects_first() {
         host: B.into(),
         name: "Mini".into(),
         connected: false,
+        ..DeleteConfirm::default()
     };
     assert_eq!(confirm.title(), "Delete Mini?");
     let says_disconnect = |confirm: &DeleteConfirm| {
@@ -145,6 +147,55 @@ fn only_a_connected_host_is_told_it_disconnects_first() {
     );
     confirm.connected = true;
     assert!(says_disconnect(&confirm));
+}
+
+/// U1 (§3.7): a host that is a jump of another saved host cannot be
+/// deleted; the confirmation says why with the store's own words, and only
+/// saved targets are named (B2).
+#[test]
+fn a_jump_in_use_is_refused_and_a_shared_key_is_kept() {
+    let mut saved = SavedHosts {
+        targets: vec![A.into(), B.into(), C.into()],
+        selected: A.into(),
+        names: [(B.to_owned(), "Mini".to_owned())].into(),
+        ssh_options: Default::default(),
+    };
+    saved.ssh_options.insert(
+        C.into(),
+        SshOptions {
+            jumps: vec![B.into()],
+            host_key_alias: None,
+        },
+    );
+    let refused = DeleteConfirm::new(&saved, B, "Mini".into(), false);
+    assert!(refused.refused());
+    assert_eq!(refused.jump_for, vec![C.to_owned()]);
+    assert_eq!(
+        refused.lines(),
+        vec![format!(
+            "{B} is a jump for {C}. Remove it from their SSH options first."
+        )]
+    );
+    assert!(refused.lines().iter().all(|line| !line.contains("Mini")));
+    let direct = DeleteConfirm::new(&saved, C, "studio".into(), false);
+    assert!(!direct.refused(), "a host that only uses a jump can go");
+    assert!(direct.shared.is_empty());
+    // A second host checks its key as A's name: A's pin stays.
+    saved.ssh_options.insert(
+        C.into(),
+        SshOptions {
+            jumps: Vec::new(),
+            host_key_alias: PinName::alias("qa-alpha.invalid").ok(),
+        },
+    );
+    let shared = DeleteConfirm::new(&saved, A, "qa-alpha".into(), false);
+    assert!(!shared.refused());
+    assert_eq!(shared.shared, vec![C.to_owned()]);
+    assert!(
+        shared
+            .lines()
+            .contains(&format!("The key stays pinned: also used by {C}"))
+    );
 }
 
 #[gpui::test]

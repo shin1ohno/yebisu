@@ -6,7 +6,7 @@
 //! draws them.
 use crate::{
     app::Smoke,
-    hosts::{SavedHosts, next_selection},
+    hosts::{SavedHosts, next_selection, pin_owners, routes},
     setup::Job,
     terminal_view::TerminalView,
 };
@@ -14,30 +14,89 @@ use gpui::{Context, ScrollHandle, point, px};
 use std::collections::BTreeMap;
 
 /// The confirmation the user answers before anything is deleted.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DeleteConfirm {
     pub(crate) host: String,
     /// The name the Hosts list shows for it.
     pub(crate) name: String,
     /// The host has a connection open, which closes first.
     pub(crate) connected: bool,
+    /// Saved hosts that reach others through this one (§3.7): Delete is
+    /// refused while any is left.
+    pub(crate) jump_for: Vec<String>,
+    /// Other saved hosts whose pin name is this host's: its key stays.
+    pub(crate) shared: Vec<String>,
 }
 
 impl DeleteConfirm {
+    /// The confirmation for `host` over `saved`, as saved targets only.
+    pub(crate) fn new(saved: &SavedHosts, host: &str, name: String, connected: bool) -> Self {
+        let jump_for = saved
+            .targets
+            .iter()
+            .filter(|target| {
+                *target != host
+                    && saved
+                        .options_of(target)
+                        .jumps
+                        .iter()
+                        .any(|jump| jump == host)
+            })
+            .cloned()
+            .collect();
+        let shared = routes::pin_name(saved, host)
+            .map(|pin_name| {
+                pin_owners::owners(saved, &pin_name)
+                    .into_iter()
+                    .filter(|owner| *owner != host)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            host: host.to_owned(),
+            name,
+            connected,
+            jump_for,
+            shared,
+        }
+    }
+
     pub(crate) fn title(&self) -> String {
         format!("Delete {}?", self.name)
     }
 
-    pub(crate) fn lines(&self) -> Vec<&'static str> {
+    /// The host is a jump of another saved host: Delete is refused.
+    pub(crate) fn refused(&self) -> bool {
+        !self.jump_for.is_empty()
+    }
+
+    pub(crate) fn lines(&self) -> Vec<String> {
+        if self.refused() {
+            // The same text as the store's refusal (`Error::JumpInUse`).
+            return vec![
+                crate::Error::JumpInUse {
+                    target: self.host.clone(),
+                    dependants: self.jump_for.join(", "),
+                }
+                .to_string(),
+            ];
+        }
         let mut lines = Vec::new();
         if self.connected {
-            lines.push("Yebisu disconnects from it first.");
+            lines.push("Yebisu disconnects from it first.".to_owned());
         }
         lines.push(
-            "This iPad forgets the host, its trusted host key, its saved tabs and what reopens at launch. Adding it again starts with the host key check.",
+            "This iPad forgets the host, its trusted host key, its saved tabs and what reopens at launch. Adding it again starts with the host key check.".to_owned(),
         );
+        if !self.shared.is_empty() {
+            lines.push(format!(
+                "The key stays pinned: also used by {}",
+                self.shared.join(", ")
+            ));
+        }
         lines.push(
-            "This iPad's public key stays in ~/.ssh/authorized_keys on the host. Remove it there if the host no longer needs it.",
+            "This iPad's public key stays in ~/.ssh/authorized_keys on the host. Remove it there if the host no longer needs it.".to_owned(),
         );
         lines
     }
@@ -99,11 +158,13 @@ impl Smoke {
         if self.setup.busy || !self.setup.hosts.iter().any(|saved| saved == host) {
             return;
         }
-        self.shell.hosts_sheet.delete = Some(DeleteConfirm {
-            host: host.to_owned(),
-            name: self.setup.host_name(host).display().to_owned(),
-            connected: self.host_connected(host),
-        });
+        let saved = super::options_summary::saved_hosts(&self.setup);
+        self.shell.hosts_sheet.delete = Some(DeleteConfirm::new(
+            &saved,
+            host,
+            self.setup.host_name(host).display().to_owned(),
+            self.host_connected(host),
+        ));
         cx.notify();
     }
 
@@ -115,7 +176,15 @@ impl Smoke {
 
     /// OK: disconnect, move the selection, then delete in the background.
     pub(crate) fn hosts_confirm_delete(&mut self, cx: &mut Context<Self>) {
-        if self.setup.busy {
+        // A jump of another host is refused before anything disconnects.
+        if self.setup.busy
+            || self
+                .shell
+                .hosts_sheet
+                .delete
+                .as_ref()
+                .is_some_and(DeleteConfirm::refused)
+        {
             return;
         }
         let Some(confirm) = self.shell.hosts_sheet.delete.take() else {

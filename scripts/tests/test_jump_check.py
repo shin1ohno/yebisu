@@ -1,5 +1,6 @@
 """jump-check.py's own rules (L5): the Python port of next_hops and ClientKey::jump_line against
-FT-14's strings and YT-6's rows, the files it seeds, and its verdicts. Host-run; no Simulator."""
+FT-14's strings and YT-6's rows, the files it seeds, its verdicts, and U1's passes (d), the app's
+own jump line, and (e), B1 after an alias Trust and Delete. Host-run; no Simulator."""
 import importlib.util
 import json
 from pathlib import Path
@@ -164,6 +165,85 @@ class Verdicts(unittest.TestCase):
                      "but the request was denied."):
             self.assertTrue(jump_check.REFUSED.search(line), line)
         self.assertFalse(jump_check.REFUSED.search("Accepted publickey for me"))
+
+
+class AppLine(unittest.TestCase):
+    """L5 (d): J gets the line the app shows (testJumpLine prints `qa.hosts.jump-line.0`), and the
+    run stops unless it is byte for byte the line the FT-14-checked port builds."""
+
+    PORT = jump_check.jump_line(FIELDS, "herdr-ipad-sim", ["127.0.0.1:2202"])
+
+    def test_the_printed_line_is_read_and_matches(self):
+        log = "QAAX press confirmed\nJUMP-LINE %s\nTest Case passed\n" % self.PORT
+        line = jump_check.app_jump_line(log)
+        self.assertEqual(line, self.PORT)
+        self.assertEqual(jump_check.line_verdict(line, self.PORT),
+                         {"app": self.PORT, "port": self.PORT, "match": True})
+
+    def test_the_last_printed_line_wins(self):
+        earlier = jump_check.jump_line(FIELDS, "herdr-ipad-sim", ["127.0.0.1:2203"])
+        log = "JUMP-LINE %s\nJUMP-LINE %s\n" % (earlier, self.PORT)
+        self.assertEqual(jump_check.app_jump_line(log), self.PORT)
+
+    def test_no_line_refuses_to_go_on(self):
+        for log in ("", "JUMP-LINE Line for me@127.0.0.1:2201 — forwards to 127.0.0.1:2202\n",
+                    "FORWARD-KEY-LINE restrict %s ipad\n" % FIELDS):
+            with self.assertRaises(RuntimeError, msg=log):
+                jump_check.app_jump_line(log)
+
+    def test_nc_a_line_for_another_route_does_not_match(self):
+        other = jump_check.jump_line(FIELDS, "herdr-ipad-sim", ["127.0.0.1:2203"])
+        self.assertFalse(jump_check.line_verdict(other, self.PORT)["match"])
+        forward = jump_check.jump_line(FIELDS, "herdr-ipad-sim", ["127.0.0.1:2202", "localhost:*"])
+        self.assertFalse(jump_check.line_verdict(forward, self.PORT)["match"])
+
+
+class AliasDelete(unittest.TestCase):
+    """L5 (e), B1: after an alias Trust, Delete and Add, the scan asks for Trust and no pin of T's
+    key is left; every other outcome fails the run."""
+
+    LOG = "JUMP-E alias trusted\nJUMP-E deleted\nJUMP-E step=trust\n"
+
+    def test_trust_again_and_no_pin_passes(self):
+        verdict = jump_check.alias_delete_verdict(0, self.LOG, [])
+        self.assertEqual(verdict, {"exit": 0, "step": "trust", "target_pinned_under": [], "pass": True})
+
+    def test_nc_each_failure_fails(self):
+        signed_in = self.LOG.replace("step=trust", "step=sign-in")
+        for code, log, pinned, why in (
+                (0, signed_in, [], "the old key was still pinned: no Trust step"),
+                (0, self.LOG, ["[127.0.0.1]:2202"], "a pin under the own name was left"),
+                (0, self.LOG, [jump_check.E_ALIAS], "a pin under the alias was left"),
+                (65, self.LOG, [], "the XCUITest failed"),
+                (0, "JUMP-E deleted\n", [], "no step printed")):
+            self.assertFalse(jump_check.alias_delete_verdict(code, log, pinned)["pass"], why)
+
+    def test_the_alias_is_unused(self):
+        self.assertNotEqual(jump_check.E_ALIAS, jump_check.ALIAS)
+        _, host, _ = jump_check.parse_target("x@" + jump_check.E_ALIAS)
+        self.assertEqual(host, jump_check.E_ALIAS)
+
+
+class Wiring(unittest.TestCase):
+    """The tests jump-check.py runs exist, read the variables it passes and print what it reads."""
+
+    SWIFT = (ROOT / "scripts/ios/smoke-qa/Tests/SmokeQA+SshOptions.swift").read_text(encoding="utf-8")
+    SCRIPT = (ROOT / "scripts/ios/jump-check.py").read_text(encoding="utf-8")
+
+    def test_the_tests_and_their_output(self):
+        for name in ("func testJumpLine()", "func testJumpAliasDelete()", "func testSshOptionsField()"):
+            self.assertIn(name, self.SWIFT)
+        self.assertIn('print("JUMP-LINE \\(row.label)")', self.SWIFT)
+        self.assertIn('print("JUMP-E step=', self.SWIFT)
+        for variable in ("JUMP_QA_TARGET", "JUMP_QA_ALIAS"):
+            self.assertIn('jumpEnvironment("%s")' % variable, self.SWIFT)
+            self.assertIn("TEST_RUNNER_%s=" % variable, self.SCRIPT)
+        for test in ('"testJumpLine"', '"testJumpAliasDelete"'):
+            self.assertIn(test, self.SCRIPT)
+
+    def test_yt11_runs_in_ci(self):
+        p9 = (ROOT / "scripts/ios/p9-check.py").read_text(encoding="utf-8")
+        self.assertIn('"-only-testing:SmokeOracle/SmokeQA/testSshOptionsField()"', p9)
 
 
 class Recipe(unittest.TestCase):

@@ -175,6 +175,7 @@ impl Smoke {
         terminal.needs_focus = true;
         #[cfg(test)]
         let test_client = terminal.test_client.take();
+        let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(client) = test_client {
@@ -200,17 +201,20 @@ impl Smoke {
                 };
             }
             // Same P2 trust gate. The SSH bridge independently verifies pins again.
-            let scan = sheprd_client::ssh::scan_host_key(&target)
-                .map_err(|e| crate::Error::Ssh(e.to_string()))?;
+            // A routed host's failure names its jumps (C1.6).
+            let routed = |e: sheprd_client::Error| {
+                crate::shell::hosts_sheet::connect_error(e, &hops, &target)
+            };
+            let scan = sheprd_client::ssh::scan_host_key(&target).map_err(routed)?;
             crate::hosts::authentication_gate(&scan)?;
             sheprd_client::connect(
                 ConnectTarget::Ssh {
-                    target,
+                    target: target.clone(),
                     session: "default".into(),
                 },
                 ConnectOptions::default(),
             )
-            .map_err(|e| crate::Error::Ssh(e.to_string()))
+            .map_err(routed)
         });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
