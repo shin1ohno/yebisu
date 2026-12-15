@@ -910,9 +910,8 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_cl
             "connection does not match the allocated target",
         ));
     }
-    let scan =
-        sheprd_client::ssh::scan_host_key(host).map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    crate::hosts::authentication_gate(&scan)?;
+    // Through the saved route for a host with jumps, as the dial goes.
+    crate::shell::hosts_sheet::connect_scan::check(host)?;
     let command = sheprd_client::core_connect_command(session)
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
     let (stream, tunnel) = dial::dial(host, &command)?;

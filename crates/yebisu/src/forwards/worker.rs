@@ -74,17 +74,16 @@ impl Link for herdr_ssh::Forward {
     }
 }
 
-/// The app's SSH: the same host-key gate as the terminal (`core.rs`,
-/// `terminal_view.rs`), then the device key and pinned host keys.
+/// The app's SSH: the same host-key gate as the terminal
+/// (`shell/hosts_sheet/connect_scan.rs`, through the saved route for a host
+/// with jumps), then the device key and pinned host keys.
 #[cfg(target_os = "ios")]
 pub(crate) struct SshConnector;
 
 #[cfg(target_os = "ios")]
 impl Connector for SshConnector {
     fn trusted(&self, host: &str) -> crate::Result<()> {
-        let scan = sheprd_client::ssh::scan_host_key(host)
-            .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-        crate::hosts::authentication_gate(&scan)
+        crate::shell::hosts_sheet::connect_scan::check(host)
     }
 
     fn connect(&self, host: &str) -> Result<Box<dyn Link>, Reason> {
