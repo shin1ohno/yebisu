@@ -15,6 +15,7 @@ use sheprd_client::ssh::HostKeyScan;
 
 mod actions;
 mod connect_errors;
+pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
 mod field_paint;

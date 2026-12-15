@@ -19,6 +19,11 @@ pub(crate) enum Mutant {
     ScanSavedOptions,
     /// YT-9f: the Scan arm scans before it validates (F-9).
     ScanFirst,
+    /// YT-12a: the connect-time check scans a host with jumps directly.
+    ConnectScanDirect,
+    /// YT-12b: the connect-time check reads any refused routed scan as an
+    /// untrusted key.
+    ConnectRefusalAsKey,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

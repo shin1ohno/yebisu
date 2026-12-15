@@ -200,13 +200,13 @@ impl Smoke {
                     crate::mock_peer::connect()
                 };
             }
-            // Same P2 trust gate. The SSH bridge independently verifies pins again.
+            // Same P2 trust gate, through the saved route for a host with
+            // jumps. The SSH bridge independently verifies pins again.
             // A routed host's failure names its jumps (C1.6).
+            crate::shell::hosts_sheet::connect_scan::check(&target)?;
             let routed = |e: sheprd_client::Error| {
                 crate::shell::hosts_sheet::connect_error(e, &hops, &target)
             };
-            let scan = sheprd_client::ssh::scan_host_key(&target).map_err(routed)?;
-            crate::hosts::authentication_gate(&scan)?;
             sheprd_client::connect(
                 ConnectTarget::Ssh {
                     target: target.clone(),

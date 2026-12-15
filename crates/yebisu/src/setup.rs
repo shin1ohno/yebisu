@@ -134,7 +134,7 @@ fn join_fingerprints(list: &[HostKeyFingerprint]) -> String {
 }
 
 #[cfg(target_os = "ios")]
-fn store() -> Result<Store> {
+pub(crate) fn store() -> Result<Store> {
     let root = sheprd_client::local_path::state_dir()
         .ok_or_else(|| Error::Ssh("missing application container".into()))?;
     Ok(Store { root })
