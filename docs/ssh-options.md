@@ -73,7 +73,15 @@ sections, referred to below by number:
   `RouteTableError`, `set_routes`, `route_jumps`, `Resolved`, `resolve`; the
   table states.
 - C2.8 Routed scan and probe: `RoutedScan`, `scan_host_key_routed`,
-  `probe_host_routed`, `NewHostKey::pin_name`.
+  `probe_host_routed`, `NewHostKey::pin_name`. yebisu calls
+  `scan_host_key_routed` from the Scan and Authenticate arms of `setup.rs`
+  and from the connect-time check of a saved host with jumps
+  (`shell/hosts_sheet/connect_scan.rs`, C1.7), which the Herdr 1 connect
+  (`terminal_view.rs`), the Herdr 2 connect (`core.rs`) and a forward
+  (`forwards/worker.rs` `SshConnector::trusted`) make before they dial.
+  `scan_host_key(target)` reads no route table: it scans the target itself
+  under the target's own pin name, so yebisu calls it only for a host
+  without jumps.
 - C2.9 `ssh::Error::{Jump, JumpLine, RouteKeyShared, RouteUnknown}`.
 - C2.10 Consumers and fork CI.
 
@@ -622,17 +630,19 @@ The Trust reply's fingerprints are read with
 | `setup.rs:144-160` Trust | `save_and_trust` (C1.3) and `fingerprints_named(key.pin_name())` |
 | `setup.rs:161-177` Authenticate | gate on `scan_host_key_routed(&spec)` = `Trusted`; `probe_host_routed("default", &spec)`; save per the table above |
 | `setup.rs:178-181` Delete | `store.delete`, through commit |
-| `terminal_view.rs:203-213` Herdr 1 | no change (the SDK table). U1 maps `ssh::Error::{Jump, RouteUnknown, RouteKeyShared}` to C1.6 text here |
-| `core.rs:902-918` | no change |
+| `terminal_view.rs:203-213` Herdr 1 | the connect-time check below, then `connect` through the SDK table. U1 maps `ssh::Error::{Jump, RouteUnknown, RouteKeyShared}` of the connect to C1.6 text here |
+| `core.rs:902-918` | the connect-time check below, then `core/dial.rs` |
+| `shell/hosts_sheet/connect_scan.rs` connect-time check (fix after M1) | `check(target)`: `store()?.load_hosts()?`; a target whose saved `chain` is empty (no jumps, or not saved) gets `scan_host_key(target)` and `authentication_gate` as before; one with jumps gets ONE `scan_host_key_routed(&routes::spec(&saved, target, &saved.options_of(target)))` and is never scanned directly. A scan failure has the C1.6 text from the saved `chain`. `Trusted` passes; `New`, `Changed` and `Refused(HostKey)` are `UntrustedHost`; any other `Refused(f)` is `Error::Ssh(through(f, chain))`, not a key failure. A saved route that no longer holds is `Error::Route` before any scan. Each connect still checks the pins again when it dials |
 | `core/dial.rs:18-55` | revisions first (unchanged), then `sheprd_client::ssh::resolve(host)` and `herdr_ssh::exec_via(&r.route, &r.target, &key, &r.pins, command)`. `Retained` holds the `Resolved` |
 | `host_settings/collector.rs:48-54`, `authority.rs:20-51` | `exec_via` with the retained `Resolved`; the `service.rs:243` total gains `JUMP_ALLOWANCE × jumps` |
 | `core.rs:829-832`, `:860-863`; `core/discovery.rs:44-50`; `core/vacate.rs:135`; `shell/herdr2_frame/names.rs:82`; `actions/herdr_keys/host.rs:334`; `shell/herdr2_frame/new_space.rs:225-226`; `forwards/scan.rs:91` | no change (the SDK table; the allowance is applied inside the SDK) |
-| `forwards/worker.rs:84-93` | no change (the SDK table) |
+| `forwards/worker.rs:84-93` | `SshConnector::trusted`: the connect-time check above; `forward_connect` through the SDK table. `Reason::from_gate` keeps `UntrustedHost` → `Untrusted` and any other error → `ConnectTimeout` |
 | `hosts.rs:122-138` `pins`, `fingerprints` | V1: `&target.pin_name()`. M1: under `routes::pin_name(&saved, target)`; plus `fingerprints_named` |
 | `hosts/delete.rs:26-60` | jump-reference refusal, then commit (C1.3, C1.4) |
 | `setup.rs:276-277` comment | "forgotten with its saved host, or when a write leaves its pin name without a saved owner (`hosts/commit.rs`)" |
 
-Proof: YT-7, YT-7b, YT-8, YT-9a to YT-9f, YT-5l.
+Proof: YT-7, YT-7b, YT-8, YT-9a to YT-9f, YT-5l, YT-12a to YT-12d and the
+YT-12 fence.
 
 ### C1.8 `qa.state` fields (U1)
 
@@ -751,6 +761,10 @@ for the second review's changes.
 | YT-9f (new, F-9) | M1 | a pending option that breaks another host's invariants is refused before the scanner is called. NC: scan first |
 | YT-10 | M1, U1 | messages: every row of C1.6, no display name, no server text |
 | YT-11 | U1 | Simulator XCUITest by QA id and `qa.state` |
+| YT-12a (new, fix) | after M1 | the connect-time check of a host with jumps makes one `scan_host_key_routed` with the saved jump and pin name (an alias too) and no direct scan. NC: `ConnectScanDirect` scans it directly and the row fails |
+| YT-12b (new, fix) | after M1 | a jump failure of that check has its C1.6 text; an unreached destination names the last jump and is not "Host key mismatch"; `New`, `Changed` and `Refused(HostKey)` are. NC: `ConnectRefusalAsKey` reads every refusal as a key and the row fails |
+| YT-12c, YT-12d (new, fix) | after M1 | a host without jumps, or not saved, keeps one direct scan and today's gate; a saved route that no longer holds is refused before any scan |
+| YT-12 fence (new, fix) | after M1 | `scripts/tests/test_connect_scan_wiring.py`: the three connect sites go through `connect_scan::check`, and no other source calls `scan_host_key(` (NC: a site that scans on its own fails) |
 | fences | V1, M1 | `scripts/tests/test_p15_wiring.py` checks of C1.3 "Source fences" |
 
 Live probes L1 to L6 (plan-3 §5.5) use the line the app's code path produces.
