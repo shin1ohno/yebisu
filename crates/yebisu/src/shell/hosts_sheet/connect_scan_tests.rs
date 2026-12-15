@@ -1,8 +1,8 @@
-//! YT-12: the host-key check before a connect. A host saved with jumps is
-//! scanned through its saved route and never directly; any other host keeps
-//! the direct scan; a failure on the route names the jump and is a key
-//! mismatch only when the key is. The recorder answers as the SDK would and
-//! keeps every call.
+//! YT-12: the host-key check before a connect. A host saved with jumps or a
+//! HostKeyAlias is scanned through its saved route and never directly; any
+//! other host keeps the direct scan; a failure on the route names the jump
+//! and is a key mismatch only when the key is. The recorder answers as the
+//! SDK would and keeps every call.
 use super::*;
 use crate::{
     hosts::{
@@ -27,6 +27,9 @@ const TARGET: &str = "sh1@claude.local:2222";
 const DIRECT: &str = "sh1@pro-dev.home.local";
 const ALIASED: &str = "alex@box.home.local";
 const ALIAS: &str = "box-through-work";
+/// Saved with `-o HostKeyAlias=ALIAS_ONLY_KEY` and no jump.
+const ALIAS_ONLY: &str = "sam@lab.home.local";
+const ALIAS_ONLY_KEY: &str = "lab-key";
 
 fn ok<T>(result: Result<T>) -> std::result::Result<T, String> {
     result.map_err(|error| error.to_string())
@@ -34,10 +37,11 @@ fn ok<T>(result: Result<T>) -> std::result::Result<T, String> {
 
 fn saved() -> std::result::Result<SavedHosts, String> {
     Ok(hosts(
-        &[JUMP, DIRECT, ALIASED, TARGET],
+        &[JUMP, DIRECT, ALIASED, ALIAS_ONLY, TARGET],
         &[
             (TARGET, ok(options(&[JUMP], None))?),
             (ALIASED, ok(options(&[JUMP], Some(ALIAS)))?),
+            (ALIAS_ONLY, ok(options(&[], Some(ALIAS_ONLY_KEY)))?),
         ],
     ))
 }
@@ -93,8 +97,8 @@ fn parsed(target: &str) -> std::result::Result<Target, String> {
 }
 
 /// The connect to `target` asked for ONE scan, through `target`'s saved
-/// route: its jump `jump` and its saved pin name.
-fn routed_once(saved: &SavedHosts, target: &str, scanner: Recorder) -> Row {
+/// route: its saved jumps `through` and its saved pin name.
+fn routed_once(saved: &SavedHosts, target: &str, through: &[&str], scanner: Recorder) -> Row {
     let calls = scanner.calls.into_inner();
     check(
         !calls.iter().any(|call| matches!(call, Call::Direct(_))),
@@ -113,11 +117,16 @@ fn routed_once(saved: &SavedHosts, target: &str, scanner: Recorder) -> Row {
     )?;
     let jumps = spec.jumps();
     check(
-        jumps.len() == 1
-            && jumps[0].target() == &parsed(JUMP)?
-            && jumps[0].pin_name() == &ok(routes::pin_name(saved, JUMP))?,
-        "the route does not go through the saved jump",
-    )
+        jumps.len() == through.len(),
+        "the route does not go through the saved jumps",
+    )?;
+    for (hop, jump) in jumps.iter().zip(through) {
+        check(
+            hop.target() == &parsed(jump)? && hop.pin_name() == &ok(routes::pin_name(saved, jump))?,
+            "the route does not go through the saved jumps",
+        )?;
+    }
+    Ok(())
 }
 
 /// 12a: the owner's host passes the check through its jump.
@@ -125,7 +134,7 @@ fn row_12a() -> Row {
     let saved = saved()?;
     let scanner = trusted();
     ok(gate(&saved, TARGET, &scanner))?;
-    routed_once(&saved, TARGET, scanner)
+    routed_once(&saved, TARGET, &[JUMP], scanner)
 }
 
 #[test]
@@ -151,18 +160,45 @@ fn yt_12a_an_alias_with_jumps_is_checked_under_the_alias() -> Row {
         alias.as_str() == ALIAS,
         "the saved pin name is not the alias",
     )?;
-    routed_once(&saved, ALIASED, scanner)
+    routed_once(&saved, ALIASED, &[JUMP], scanner)
+}
+
+/// 12a: a host saved with an alias and no jump is checked under the alias,
+/// where Add host pinned its key, and not under its own name.
+fn row_12a_alias_only() -> Row {
+    let saved = saved()?;
+    let scanner = trusted();
+    ok(gate(&saved, ALIAS_ONLY, &scanner))?;
+    let alias = ok(routes::pin_name(&saved, ALIAS_ONLY))?;
+    check(
+        alias.as_str() == ALIAS_ONLY_KEY,
+        "the saved pin name is not the alias",
+    )?;
+    routed_once(&saved, ALIAS_ONLY, &[], scanner)
 }
 
 #[test]
-fn yt_12c_a_host_without_jumps_keeps_the_direct_scan() -> Row {
+fn yt_12a_an_alias_without_jumps_is_checked_under_the_alias() -> Row {
+    row_12a_alias_only()
+}
+
+#[test]
+fn yt_12a_nc_an_alias_without_jumps_scanned_directly_fails_the_row() {
+    assert_eq!(
+        mutants::with(Mutant::ConnectScanDirect, row_12a_alias_only),
+        Err("the routed host was scanned directly".into())
+    );
+}
+
+#[test]
+fn yt_12c_a_host_without_jumps_or_alias_keeps_the_direct_scan() -> Row {
     let saved = saved()?;
     for host in [DIRECT, JUMP, "sh1@unsaved.home.local"] {
         let scanner = trusted();
         ok(gate(&saved, host, &scanner))?;
         check(
             scanner.calls.into_inner() == vec![Call::Direct(host.to_owned())],
-            "a host without jumps was not scanned directly once",
+            "a host without jumps or alias was not scanned directly once",
         )?;
     }
     Ok(())
@@ -263,6 +299,26 @@ fn yt_12b_nc_every_refusal_read_as_a_key_fails_the_row() {
         mutants::with(Mutant::ConnectRefusalAsKey, row_12b_unreached),
         Err("an unreachable destination is labelled Host key mismatch".into())
     );
+}
+
+#[test]
+fn yt_12b_an_alias_host_not_reached_is_no_key_mismatch() -> Row {
+    let saved = saved()?;
+    let scanner = recorder(
+        || Ok(HostKeyScan::Trusted),
+        || Ok(RoutedFound::Refused(SshFailure::Unreachable)),
+    );
+    let Err(error) = gate(&saved, ALIAS_ONLY, &scanner) else {
+        return Err("the check passed".into());
+    };
+    check(
+        error.to_string() == "SSH operation failed: the host is unreachable",
+        "an alias host's failure is not its own text",
+    )?;
+    check(
+        offline_reason(&error.to_string()) == OfflineReason::NotConnected,
+        "an unreachable alias host is shown as another reason",
+    )
 }
 
 #[test]

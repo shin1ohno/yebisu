@@ -75,13 +75,13 @@ sections, referred to below by number:
 - C2.8 Routed scan and probe: `RoutedScan`, `scan_host_key_routed`,
   `probe_host_routed`, `NewHostKey::pin_name`. yebisu calls
   `scan_host_key_routed` from the Scan and Authenticate arms of `setup.rs`
-  and from the connect-time check of a saved host with jumps
-  (`shell/hosts_sheet/connect_scan.rs`, C1.7), which the Herdr 1 connect
-  (`terminal_view.rs`), the Herdr 2 connect (`core.rs`) and a forward
-  (`forwards/worker.rs` `SshConnector::trusted`) make before they dial.
-  `scan_host_key(target)` reads no route table: it scans the target itself
-  under the target's own pin name, so yebisu calls it only for a host
-  without jumps.
+  and from the connect-time check of a saved host with jumps or a
+  HostKeyAlias (`shell/hosts_sheet/connect_scan.rs`, C1.7), which the
+  Herdr 1 connect (`terminal_view.rs`), the Herdr 2 connect (`core.rs`) and
+  a forward (`forwards/worker.rs` `SshConnector::trusted`) make before they
+  dial. `scan_host_key(target)` reads no route table: it scans the target
+  itself under the target's own pin name, so yebisu calls it only for a
+  host without jumps and without an alias.
 - C2.9 `ssh::Error::{Jump, JumpLine, RouteKeyShared, RouteUnknown}`.
 - C2.10 Consumers and fork CI.
 
@@ -632,7 +632,7 @@ The Trust reply's fingerprints are read with
 | `setup.rs:178-181` Delete | `store.delete`, through commit |
 | `terminal_view.rs:203-213` Herdr 1 | the connect-time check below, then `connect` through the SDK table. U1 maps `ssh::Error::{Jump, RouteUnknown, RouteKeyShared}` of the connect to C1.6 text here |
 | `core.rs:902-918` | the connect-time check below, then `core/dial.rs` |
-| `shell/hosts_sheet/connect_scan.rs` connect-time check (fix after M1) | `check(target)`: `store()?.load_hosts()?`; a target whose saved `chain` is empty (no jumps, or not saved) gets `scan_host_key(target)` and `authentication_gate` as before; one with jumps gets ONE `scan_host_key_routed(&routes::spec(&saved, target, &saved.options_of(target)))` and is never scanned directly. A scan failure has the C1.6 text from the saved `chain`. `Trusted` passes; `New`, `Changed` and `Refused(HostKey)` are `UntrustedHost`; any other `Refused(f)` is `Error::Ssh(through(f, chain))`, not a key failure. A saved route that no longer holds is `Error::Route` before any scan. Each connect still checks the pins again when it dials |
+| `shell/hosts_sheet/connect_scan.rs` connect-time check (fix after M1) | `check(target)`: `store()?.load_hosts()?`; a target whose saved `chain` is empty and that has no `host_key_alias` (no options, or not saved) gets `scan_host_key(target)` and `authentication_gate` as before; one with jumps or an alias gets ONE `scan_host_key_routed(&routes::spec(&saved, target, &saved.options_of(target)))` and is never scanned directly (an alias alone: a spec with no jumps, checked under the alias where Add host pinned the key). A scan failure has the C1.6 text from the saved `chain`. `Trusted` passes; `New`, `Changed` and `Refused(HostKey)` are `UntrustedHost`; any other `Refused(f)` is `Error::Ssh(through(f, chain))`, not a key failure. A saved route that no longer holds is `Error::Route` before any scan. Each connect still checks the pins again when it dials |
 | `core/dial.rs:18-55` | revisions first (unchanged), then `sheprd_client::ssh::resolve(host)` and `herdr_ssh::exec_via(&r.route, &r.target, &key, &r.pins, command)`. `Retained` holds the `Resolved` |
 | `host_settings/collector.rs:48-54`, `authority.rs:20-51` | `exec_via` with the retained `Resolved`; the `service.rs:243` total gains `JUMP_ALLOWANCE × jumps` |
 | `core.rs:829-832`, `:860-863`; `core/discovery.rs:44-50`; `core/vacate.rs:135`; `shell/herdr2_frame/names.rs:82`; `actions/herdr_keys/host.rs:334`; `shell/herdr2_frame/new_space.rs:225-226`; `forwards/scan.rs:91` | no change (the SDK table; the allowance is applied inside the SDK) |
@@ -761,9 +761,9 @@ for the second review's changes.
 | YT-9f (new, F-9) | M1 | a pending option that breaks another host's invariants is refused before the scanner is called. NC: scan first |
 | YT-10 | M1, U1 | messages: every row of C1.6, no display name, no server text |
 | YT-11 | U1 | Simulator XCUITest by QA id and `qa.state` |
-| YT-12a (new, fix) | after M1 | the connect-time check of a host with jumps makes one `scan_host_key_routed` with the saved jump and pin name (an alias too) and no direct scan. NC: `ConnectScanDirect` scans it directly and the row fails |
-| YT-12b (new, fix) | after M1 | a jump failure of that check has its C1.6 text; an unreached destination names the last jump and is not "Host key mismatch"; `New`, `Changed` and `Refused(HostKey)` are. NC: `ConnectRefusalAsKey` reads every refusal as a key and the row fails |
-| YT-12c, YT-12d (new, fix) | after M1 | a host without jumps, or not saved, keeps one direct scan and today's gate; a saved route that no longer holds is refused before any scan |
+| YT-12a (new, fix) | after M1 | the connect-time check of a host with jumps makes one `scan_host_key_routed` with the saved jump and pin name (an alias too) and no direct scan; a host with an alias and no jump makes one with no jumps under the alias. NC: `ConnectScanDirect` scans each directly and the rows fail |
+| YT-12b (new, fix) | after M1 | a jump failure of that check has its C1.6 text; an unreached destination names the last jump (an alias host with no jump: its own failure text) and is not "Host key mismatch"; `New`, `Changed` and `Refused(HostKey)` are. NC: `ConnectRefusalAsKey` reads every refusal as a key and the row fails |
+| YT-12c, YT-12d (new, fix) | after M1 | a host without jumps and without an alias, or not saved, keeps one direct scan and today's gate; a saved route that no longer holds is refused before any scan |
 | YT-12 fence (new, fix) | after M1 | `scripts/tests/test_connect_scan_wiring.py`: the three connect sites go through `connect_scan::check`, and no other source calls `scan_host_key(` (NC: a site that scans on its own fails) |
 | fences | V1, M1 | `scripts/tests/test_p15_wiring.py` checks of C1.3 "Source fences" |
 

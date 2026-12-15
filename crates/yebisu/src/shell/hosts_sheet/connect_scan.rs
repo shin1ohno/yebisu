@@ -1,9 +1,10 @@
 //! The host-key check before a connect (C1.7 connect sites: the Herdr 1
 //! terminal in `terminal_view.rs`, Herdr 2 in `core.rs`, a forward in
-//! `forwards/worker.rs`). A saved host with jumps is scanned through its
-//! saved route, under its saved pin name, as Add host scanned it (the
-//! `setup.rs` Scan arm): its target is never scanned directly, because this
-//! iPad may not reach it. Any other host keeps the direct scan. The connect
+//! `forwards/worker.rs`). A saved host with jumps or a HostKeyAlias is
+//! scanned through its saved route, under its saved pin name, as Add host
+//! scanned it (the `setup.rs` Scan arm): a host with jumps is never scanned
+//! directly, because this iPad may not reach it, and an alias's pins are not
+//! under the target's own name. Any other host keeps the direct scan. The connect
 //! itself resolves the SDK's route table and checks the pins again; this
 //! check decides whether to dial and what a failure says.
 use super::connect_errors::stop_error;
@@ -21,10 +22,11 @@ use sheprd_client::ssh::{HostKeyScan, RouteSpec, SshFailure};
 /// The scan a connect to a target asks for.
 #[derive(Debug)]
 pub(crate) enum Plan {
-    /// No saved jumps: the target itself, as before routes.
+    /// No saved jumps and no alias: the target itself, as before routes.
     Direct,
-    /// Saved jumps: the saved route, with its jumps as saved targets, first
-    /// contacted first, for the failure texts.
+    /// Saved jumps or an alias: the saved route, with its jumps (none for an
+    /// alias alone) as saved targets, first contacted first, for the failure
+    /// texts.
     Routed { spec: RouteSpec, hops: Vec<String> },
 }
 
@@ -41,10 +43,11 @@ pub(crate) trait Scanner {
 /// refused before anything is scanned.
 pub(crate) fn plan(saved: &SavedHosts, target: &str) -> Result<Plan> {
     let hops = routes::chain(saved, target).map_err(Error::Route)?;
-    if hops.is_empty() || mutated(Mutant::ConnectScanDirect) {
+    let options = saved.options_of(target);
+    if (hops.is_empty() && options.host_key_alias.is_none()) || mutated(Mutant::ConnectScanDirect) {
         return Ok(Plan::Direct);
     }
-    let spec = routes::spec(saved, target, &saved.options_of(target)).map_err(Error::Route)?;
+    let spec = routes::spec(saved, target, &options).map_err(Error::Route)?;
     Ok(Plan::Routed { spec, hops })
 }
 
