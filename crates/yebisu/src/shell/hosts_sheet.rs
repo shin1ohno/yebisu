@@ -19,6 +19,7 @@ pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
 mod field_paint;
+mod job_focus;
 mod jump_lines_view;
 pub(crate) mod jump_rows;
 mod name_field;
@@ -219,6 +220,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.release_focus_during_job(window, cx);
         self.draw_hosts_sheet(window, cx)
     }
 
