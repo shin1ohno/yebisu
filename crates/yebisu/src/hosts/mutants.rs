@@ -24,6 +24,9 @@ pub(crate) enum Mutant {
     /// YT-12b: the connect-time check reads any refused routed scan as an
     /// untrusted key.
     ConnectRefusalAsKey,
+    /// YT-13: a job started from the Hosts sheet leaves the window focus on
+    /// the sheet's field (`shell/hosts_sheet/job_focus.rs`).
+    JobKeepsFocus,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

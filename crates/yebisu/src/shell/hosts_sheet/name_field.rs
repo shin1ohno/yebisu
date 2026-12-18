@@ -142,7 +142,12 @@ impl NameField {
 
     /// The field takes typed text: it has the focus and no job runs.
     pub(super) fn active(&self, window: &Window) -> bool {
-        self.enabled && self.focus.is_focused(window)
+        self.enabled && self.focused(window)
+    }
+
+    /// The field holds the window focus, whether or not it takes text now.
+    pub(super) fn focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 }
 

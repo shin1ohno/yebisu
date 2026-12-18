@@ -11,6 +11,11 @@ mod developer;
 mod first_run;
 #[path = "hosts_sheet_tests/footer.rs"]
 mod footer;
+// mutants::with is a host-test seam (hosts/mutants.rs), and job_focus.rs uses
+// NewHostKey::fixture_for_tests too, as trust.rs below does.
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/job_focus.rs"]
+mod job_focus;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
 #[path = "hosts_sheet_tests/ssh_options.rs"]
