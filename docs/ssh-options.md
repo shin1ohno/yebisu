@@ -669,8 +669,18 @@ Sheet rules the fields observe:
   does not need it.
 - The Hosts list row is `name · user@host[:port] · via {hop} → {hop}`, hops as
   saved targets. The alias is not shown in the row.
+- While a setup job runs (Scan, Trust, Sign in, Delete), no field of the Hosts
+  or Add host sheet holds the window focus. The frame that first draws the
+  job blurs the focused field, and the next frame blurs a field that gets the
+  focus while the job runs (`shell/hosts_sheet/job_focus.rs`). The reply
+  gives no focus back. The keyboard stays down after Scan until the user taps
+  a field. Before this rule, the field kept the focus and took text again at
+  the reply. herdr-uikit resigned its text view when the job started and took
+  it back at the reply, and an iPad crashed inside UIKit while it took the
+  view back (build 55 of main 25e045d, 2026-12-18). The UIKit cause is not
+  confirmed on a device.
 
-Proof: YT-9e, YT-11.
+Proof: YT-9e, YT-11, YT-13.
 
 ## Optional jump hardening
 
@@ -765,6 +775,7 @@ for the second review's changes.
 | YT-12b (new, fix) | after M1 | a jump failure of that check has its C1.6 text; an unreached destination names the last jump (an alias host with no jump: its own failure text) and is not "Host key mismatch"; `New`, `Changed` and `Refused(HostKey)` are. NC: `ConnectRefusalAsKey` reads every refusal as a key and the row fails |
 | YT-12c, YT-12d (new, fix) | after M1 | a host without jumps and without an alias, or not saved, keeps one direct scan and today's gate; a saved route that no longer holds is refused before any scan |
 | YT-12 fence (new, fix) | after M1 | `scripts/tests/test_connect_scan_wiring.py`: the three connect sites go through `connect_scan::check`, and no other source calls `scan_host_key(` (NC: a site that scans on its own fails) |
+| YT-13a to YT-13e (new, fix) | after M1 | `shell/hosts_sheet_tests/job_focus.rs`: with the host and `-J` typed, Scan from the SSH options field or the Host field leaves no field taking text while the job runs and after its reply; a field focused while the job runs loses the focus; a tap after the reply takes a field again; Trust and Sign in release the focus as Scan does. NC: `JobKeepsFocus` leaves the focus on the field and the 13a and 13b rows fail, the field taking text again at the reply |
 | fences | V1, M1 | `scripts/tests/test_p15_wiring.py` checks of C1.3 "Source fences" |
 
 Live probes L1 to L6 (plan-3 §5.5) use the line the app's code path produces.
