@@ -28,10 +28,17 @@ def fixture():
         text_view = "herdr_uikit::window::text_input::view_class::GPUITextInputView0.1.0"
         before = text_view if case.endswith("text") else "HerdrUIKitGPUIView"
         after = ("HerdrUIKitGPUIView" if case.endswith("text") else text_view) if success else before
-        record(case, "sh1-152-capture", 1, stage=0, count=2, token=1, responder=before, generation=1, destination="A")
-        status = "Current" if success else ("Revoked(ResignedOutside)" if case.startswith("E3f") else "Revoked(Dismissed)")
+        # SH1-758: E3c and E3f long-press a selection, which shows the edit bar and no UIKit menu:
+        # no capture, token or replay.
+        selected = case in oracle.base.SELECTED_AT_MENU
+        if selected:
+            record(case, "sh1-152-bar", 1, stage=0, selection="日本語", select_mode=False)
+            status = None
+        else:
+            record(case, "sh1-152-capture", 1, stage=0, count=2, token=1, responder=before, generation=1, destination="A")
+            status = "Current" if success else "Revoked(Dismissed)"
+            record(case, "sh1-152-replay", 3, stage=0, count=0 if case == "E3i" else 2, ordinary=False)
         record(case, "sh1-152-result", 4, stage=0, clipboard=f"sh1-152-clip-{case}-0", status=status, responder=after, generation=2, destination="B")
-        record(case, "sh1-152-replay", 3, stage=0, count=0 if case == "E3i" else 2, ordinary=False)
         if case in ("E3d", "E3e"):
             record(case, "lifecycle", 2, phase="Background" if case == "E3d" else "Inactive")
         if case == "E3h":
@@ -84,6 +91,9 @@ class TransitionsTests(unittest.TestCase):
             ("reconnect", "reconnect did not change"), ("destination", "destination did not change"),
             ("extra-key", "differs from one x"), ("external-class", "external responder path"),
             ("switch-class", "successful internal switch"),
+            ("bar-beside-native", "UIKit menu beside the edit bar"), ("bar-replay", "replay with no presented menu"),
+            ("bar-missing", "expected one sh1-152-bar"), ("bar-stale-copy", "stale Copy modified clipboard"),
+            ("bar-token", "irreversibly revoke"),
         ]:
             records, messages, wire, log = copy.deepcopy(fixture())
             find = lambda case, kind, stage=None: next(r for r in records if r["case"] == case and r["kind"] == kind and (stage is None or r.get("stage") == stage))
@@ -101,6 +111,12 @@ class TransitionsTests(unittest.TestCase):
             elif mutation == "destination": find("E3a", "sh1-152-result", 0)["destination"] = "A"
             elif mutation == "external-class": find("E3f-key", "sh1-152-result", 0)["responder"] = "UITextField"
             elif mutation == "switch-class": find("E3g-text", "sh1-152-result", 0)["responder"] = find("E3g-text", "sh1-152-capture", 0)["responder"]
+            # As before SH1-758: a UIKit menu beside the edit bar, and its retained items replayed.
+            elif mutation == "bar-beside-native": records.append({"case": "E3c", "kind": "sh1-152-capture", "time": 1, "stage": 0, "count": 2, "token": 1})
+            elif mutation == "bar-replay": records.append({"case": "E3f-key", "kind": "sh1-152-replay", "time": 3, "stage": 0, "count": 2, "ordinary": False})
+            elif mutation == "bar-missing": records.remove(find("E3c", "sh1-152-bar", 0))
+            elif mutation == "bar-stale-copy": find("E3c", "sh1-152-result", 0)["clipboard"] = "日本語"
+            elif mutation == "bar-token": find("E3f-text", "sh1-152-result", 0)["status"] = "Revoked(ResignedOutside)"
             else:
                 index = next(i for i, m in enumerate(messages) if m["ClientShellPaneInput"]["events"] == [{"Paste":"sh1-152-end-E4-text-0"}])
                 messages.insert(index, {"ClientShellPaneInput":{"pane_id":"w1:p1", "events":[{"Key":{"code":{"Char":"z"},"modifiers":0,"kind":"Press"}}]}})

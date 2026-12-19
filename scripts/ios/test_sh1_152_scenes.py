@@ -16,9 +16,12 @@ def fixture():
         for stage, (window, pane) in enumerate([(0, "w1:p1"), (1, "w1:p3")]):
             clip = f"sh1-152-clip-{case}-{stage}"
             text = "AAA-152" if stage == 0 else "BBB-152"
-            record("sh1-152-capture", 10 * stage + 1, stage=stage, window=window, count=2, scene=f"scene-{stage}", token=stage + 1)
-            if case in ("E5b", "E5c") and (stage == 0 or case == "E5b"):
+            # SH1-758: a long press on a selection shows the edit bar and no UIKit menu.
+            if oracle.SELECTED[case][stage]:
                 record("sh1-152-selection", 10 * stage, stage=stage, window=window, text=text)
+                record("sh1-152-bar", 10 * stage + 1, stage=stage, window=window, selection=text, select_mode=False)
+            else:
+                record("sh1-152-capture", 10 * stage + 1, stage=stage, window=window, count=2, scene=f"scene-{stage}", token=stage + 1)
             actions = oracle.EXECUTED[case][stage]
             for action in actions:
                 record("edit-menu-exec", 10 * stage + 2, window=window, action=action, result="executed")
@@ -28,8 +31,6 @@ def fixture():
             values = [{"Paste": f"sh1-152-start-{case}-{stage}"}, *events, {"Paste": f"sh1-152-end-{case}-{stage}"}]
             messages.extend({"ClientShellPaneInput": {"pane_id": pane, "events": [v]}} for v in values)
         record("sh1-152-second-ready", 5, window=1, accepted=True)
-        if case == "E5c":
-            record("sh1-152-cross-scene-replay", 11, window=1, sent=[True, True])
         if case == "E5d":
             record("sh1-152-close-other", 6, window=1, closed=True)
     return records, messages
@@ -43,7 +44,10 @@ class ScenesTests(unittest.TestCase):
         for mutation, expected in [
             ("same-scene", "two real scenes"), ("wrong-pane", "wrong pane"), ("stale-paste", "wrong pane"),
             ("stale-exec", "native executions"), ("copy-other", "own scene"), ("stale-copy", "stale Copy"),
-            ("not-closed", "not closed"), ("no-replay", "retained items"), ("shared-token", "shared a menu token"),
+            ("not-closed", "not closed"), ("replayed", "were replayed in scene B"), ("shared-token", "shared a menu token"),
+            ("bar-beside-native", "UIKit menu beside the edit bar"), ("bar-same-window", "two real scenes"),
+            ("bar-missing", "expected one sh1-152-bar"), ("bar-other-selection", "own scene"),
+            ("bar-cancel-copied", "stale Copy"), ("bar-native-copy", "native executions"),
         ]:
             records, messages = copy.deepcopy(fixture())
             find = lambda case, kind, stage=None: next(r for r in records if r["case"] == case and r["kind"] == kind and (stage is None or r.get("stage") == stage))
@@ -58,8 +62,15 @@ class ScenesTests(unittest.TestCase):
             elif mutation == "copy-other": find("E5b", "sh1-152-result", 1)["clipboard"] = "AAA-152"
             elif mutation == "stale-copy": find("E5c", "sh1-152-result", 1)["clipboard"] = "AAA-152"
             elif mutation == "not-closed": find("E5d", "sh1-152-close-other")["closed"] = False
-            elif mutation == "no-replay": find("E5c", "sh1-152-cross-scene-replay")["sent"] = []
-            else: find("E5b", "sh1-152-capture", 1)["token"] = 1
+            # As before SH1-758: scene A's UIKit menu retained its items and scene B replayed them.
+            elif mutation == "replayed": records.append({"case": "E5c", "kind": "sh1-152-cross-scene-replay", "time": 11, "window": 1, "sent": [True, True]})
+            elif mutation == "bar-beside-native": records.append({"case": "E5b", "kind": "sh1-152-capture", "time": 1, "stage": 0, "window": 0, "count": 2, "scene": "scene-0", "token": 1})
+            elif mutation == "bar-same-window": find("E5b", "sh1-152-bar", 1)["window"] = 0
+            elif mutation == "bar-missing": records.remove(find("E5c", "sh1-152-bar", 0))
+            elif mutation == "bar-other-selection": find("E5b", "sh1-152-bar", 1)["selection"] = "AAA-152"
+            elif mutation == "bar-cancel-copied": find("E5c", "sh1-152-result", 0)["clipboard"] = "AAA-152"
+            elif mutation == "bar-native-copy": records.append({"case": "E5b", "kind": "edit-menu-exec", "time": 2, "window": 0, "action": "Copy", "result": "executed"})
+            else: find("E5a", "sh1-152-capture", 1)["token"] = 1
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, expected):
                 oracle.validate(records, messages)
 

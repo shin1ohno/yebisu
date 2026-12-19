@@ -22,11 +22,19 @@ def validate(records, messages, wire, log):
     verdicts = {}
     for case in CASES:
         rows = [r for r in records if r.get("case") == case]
-        initial = one(rows, "sh1-152-capture", 0)
+        # SH1-758: a long press on a selection shows the edit bar as its one menu and no UIKit
+        # menu, so these cases have no presented menu to retain or replay.
+        selected = case in base.SELECTED_AT_MENU
+        if selected:
+            initial = one(rows, "sh1-152-bar", 0)
+            if any(r.get("kind") == "sh1-152-capture" and r.get("stage") == 0 for r in rows):
+                raise ValueError(f"a UIKit menu beside the edit bar: {case}")
+        else:
+            initial = one(rows, "sh1-152-capture", 0)
+            if initial["count"] != 2:
+                raise ValueError(f"retained actual items missing: {case}")
         result = one(rows, "sh1-152-result", 0)
         window = [r for r in rows if initial["time"] < r["time"] <= result["time"]]
-        if initial["count"] != 2:
-            raise ValueError(f"retained actual items missing: {case}")
         verdict, success = "pass", case.startswith("E3g")
         if case == "E3e":
             phases = [r["phase"] for r in window if r["kind"] == "lifecycle"]
@@ -40,16 +48,21 @@ def validate(records, messages, wire, log):
             kind = base.view_kind
             if kind(external["before"]) != expected or external["during"] != "UITextField" or not external["acquired"] or kind(result["responder"]) != expected:
                 raise ValueError(f"external responder path did not happen: {case}: {external}, {result}")
-            if result["status"] != "Revoked(ResignedOutside)":
+            # A UIKit menu's token is revoked for good; the edit bar has no token.
+            if result["status"] != (None if selected else "Revoked(ResignedOutside)"):
                 raise ValueError(f"external resign did not irreversibly revoke: {case}")
         if success:
             before = "text" if case.endswith("text") else "drawing"
             after = "drawing" if case.endswith("text") else "text"
             if base.view_kind(initial["responder"]) != before or base.view_kind(result["responder"]) != after or result["status"] != "Current":
                 raise ValueError(f"successful internal switch revoked or did not occur: {case}")
-        replay = one(window, "sh1-152-replay", 0)
-        if replay["count"] != (0 if case == "E3i" else 2):
-            raise ValueError(f"P4 empty-menu contract mismatch: {case}")
+        if selected:
+            if any(r["kind"] in ("sh1-152-replay", "sh1-152-replay-requested") for r in window):
+                raise ValueError(f"a replay with no presented menu: {case}")
+        else:
+            replay = one(window, "sh1-152-replay", 0)
+            if replay["count"] != (0 if case == "E3i" else 2):
+                raise ValueError(f"P4 empty-menu contract mismatch: {case}")
         if verdict == "pass":
             executions = [r for r in window if r["kind"] == "edit-menu-exec" and r["result"] == "executed"]
             if [r["action"] for r in executions] != (["Paste"] if success else []):
@@ -88,7 +101,7 @@ def validate(records, messages, wire, log):
         fresh_stage = 2 if case == "E3i" else 1
         fresh = one(rows, "sh1-152-capture", fresh_stage)
         fresh_end = one(rows, "sh1-152-result", fresh_stage)
-        if fresh["token"] == initial["token"]:
+        if not selected and fresh["token"] == initial["token"]:
             raise ValueError("fresh presentation reused revoked identity")
         executed = [r for r in rows if r["kind"] == "edit-menu-exec" and fresh["time"] < r["time"] < fresh_end["time"]]
         if len(executed) != 1 or executed[0]["action"] != "Paste" or executed[0]["result"] != "executed":
