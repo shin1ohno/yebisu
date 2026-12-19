@@ -20,7 +20,7 @@ use crate::{
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 
 /// The edit bar's buttons by their debug selectors, in its order.
-const ITEMS: [&str; 5] = [
+pub(super) const ITEMS: [&str; 5] = [
     "edit-bar-copy",
     "edit-bar-copy-one-line",
     "edit-bar-paste",
@@ -28,7 +28,7 @@ const ITEMS: [&str; 5] = [
     "edit-bar-cancel",
 ];
 
-fn redraw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn redraw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
@@ -111,7 +111,7 @@ fn hs_5_nc_the_bar_drawn_during_the_drag_is_a_menu_too_early(cx: &mut TestAppCon
 
 /// Which side of `target` the bar is on: just above it or just below it,
 /// a gap for the menu's arrow away, or elsewhere.
-fn side(bar: Bounds<Pixels>, target: Bounds<Pixels>) -> &'static str {
+pub(super) fn side(bar: Bounds<Pixels>, target: Bounds<Pixels>) -> &'static str {
     // GPUI rounds the anchored position to whole points.
     let near = |gap: Pixels| gap >= px(0.) && gap <= px(SELECTION_GAP + 1.);
     if near(target.top() - bar.bottom()) {

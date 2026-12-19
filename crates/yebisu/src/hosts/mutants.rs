@@ -41,6 +41,10 @@ pub(crate) enum Mutant {
     /// terminal's top after the lift (`shell/edit_bar_place.rs`), as before
     /// SH1-758, instead of where the iPadOS edit menu goes.
     EditBarAtTop,
+    /// HS-7: a long press or a secondary click on an existing selection
+    /// shows the iPadOS edit menu beside the edit bar, which stays at the
+    /// terminal's top (`edit_menu_gestures.rs`), as before SH1-758.
+    SelectionNativeMenu,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

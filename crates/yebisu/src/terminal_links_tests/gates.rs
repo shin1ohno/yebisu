@@ -65,9 +65,10 @@ fn edit_surface(
     cx.run_until_parked();
 }
 
-/// T3: Select mode and an active selection keep the native menu; no card.
+/// T3: Select mode and an active selection keep the selection's menu, the
+/// edit bar, with no iPadOS menu beside it (SH1-758); no card.
 #[gpui::test]
-fn t3_select_mode_keeps_the_native_menu(cx: &mut TestAppContext) {
+fn t3_select_mode_keeps_the_edit_bar_as_its_menu(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
     let calls = record(&view, cx);
     view.update(cx, |this, _| this.handoff.select_mode = true);
@@ -75,16 +76,25 @@ fn t3_select_mode_keeps_the_native_menu(cx: &mut TestAppContext) {
     hold(cx, at);
     lift(cx, at);
     assert!(card(&view, cx).is_none(), "a card over Select mode");
-    assert_eq!(calls.borrow().presented.len(), 1, "native menu");
+    assert_eq!(
+        calls.borrow().presented.len(),
+        0,
+        "an iPadOS menu beside the edit bar"
+    );
+    assert!(
+        view.read_with(cx, |this, _| this.is_selecting()),
+        "the edit bar left"
+    );
     assert_eq!(cx.opened_url(), None);
     view.update(cx, |this, _| this.handoff.select_mode = false);
     assert_eq!(received(&view, cx, &wire), []);
 }
 
-/// T3: a selection a double tap started (not passive) keeps the native
-/// menu; the selection is untouched.
+/// T3: a selection a double tap started (not passive) keeps its menu, the
+/// edit bar, with no iPadOS menu beside it (SH1-758); the selection is
+/// untouched.
 #[gpui::test]
-fn t3_an_active_selection_keeps_the_native_menu(cx: &mut TestAppContext) {
+fn t3_an_active_selection_keeps_the_edit_bar_as_its_menu(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx);
     let calls = record(&view, cx);
     let word = target(&view, cx, "path");
@@ -98,7 +108,15 @@ fn t3_an_active_selection_keeps_the_native_menu(cx: &mut TestAppContext) {
     hold(cx, at);
     lift(cx, at);
     assert!(card(&view, cx).is_none(), "a card over a selection");
-    assert_eq!(calls.borrow().presented.len(), 1, "native menu");
+    assert_eq!(
+        calls.borrow().presented.len(),
+        0,
+        "an iPadOS menu beside the edit bar"
+    );
+    assert!(
+        view.read_with(cx, |this, _| this.is_selecting()),
+        "the edit bar left"
+    );
     let after = view.update(cx, |this, _| {
         this.handoff.selection.as_ref().and_then(|s| s.text())
     });

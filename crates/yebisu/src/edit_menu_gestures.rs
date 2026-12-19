@@ -1,7 +1,11 @@
-use crate::app::Smoke;
+use crate::{
+    app::Smoke,
+    edit_menu::MenuToken,
+    hosts::mutants::{Mutant, mutated},
+};
 use gpui::{
     Context, DispatchPhase, HitboxBehavior, LongPressEvent, Modifiers, MouseButton, MouseDownEvent,
-    TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
+    Pixels, Point, TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
 };
 
 /// A pointer press that asks for the edit menu: the secondary button, or the
@@ -15,11 +19,38 @@ pub(crate) fn secondary_press(button: MouseButton, modifiers: &Modifiers) -> boo
 }
 
 impl Smoke {
+    /// The edit menu a long press or a secondary click at `at` asks for.
+    /// While typing is paused for a selection, the edit bar (Copy, Copy as
+    /// One Line, Paste, Paste image, Cancel) already is the selection's
+    /// menu: it moves next to the selection, where iPadOS puts its edit
+    /// menu (`shell/edit_bar_place.rs`), and no iPadOS menu shows beside it
+    /// (SH1-758). Otherwise the iPadOS menu shows at `at`. Returns the
+    /// iPadOS menu's token, `None` when none shows.
+    fn edit_menu_at(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<MenuToken> {
+        if !self.is_selecting() || mutated(Mutant::SelectionNativeMenu) {
+            return self.present_edit_menu(at, window, cx);
+        }
+        // As the iPadOS menu does, the press focuses the terminal.
+        self.terminal_focus.focus(window, cx);
+        self.dismiss_edit_menu(window);
+        self.place_edit_bar_at_selection();
+        crate::qa_ax::count("menu_bar");
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        self.sh1_152_bar();
+        cx.notify();
+        None
+    }
+
     /// A secondary click on the terminal's content area opens the edit menu
     /// there; anywhere else (sidebar, rail, tab row, status bar, an overlay)
     /// it opens nothing. The SDK leaves UIKit's own secondary-click menu
     /// empty (herdr-uikit af7c496), so this is the only edit menu a pointer
-    /// can open.
+    /// can open. With a selection it is the edit bar (`edit_menu_at`).
     pub(crate) fn secondary_click(
         &mut self,
         event: &MouseDownEvent,
@@ -32,7 +63,7 @@ impl Smoke {
             && self.terminal.geometry.contains(event.position)
             && !self.front_layers.covers(event.position, window)
         {
-            if self.present_edit_menu(event.position, window, cx).is_some() {
+            if self.edit_menu_at(event.position, window, cx).is_some() {
                 crate::qa_ax::count("menu_presented");
             }
             window.prevent_default();
@@ -82,7 +113,7 @@ impl Smoke {
                                 // card instead of the edit menu (option B).
                                 if !this.url_card_long_press(event.start_position, window, cx) {
                                     this.edit_menu.gesture =
-                                        this.present_edit_menu(event.start_position, window, cx);
+                                        this.edit_menu_at(event.start_position, window, cx);
                                     // Touch and hold, then drag selects
                                     // (handoff_view/hold_selection.rs).
                                     this.arm_hold_selection(event.start_position);

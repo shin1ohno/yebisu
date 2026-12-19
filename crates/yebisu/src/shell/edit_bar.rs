@@ -5,8 +5,9 @@
 //! is paused. Cancel ends the selection and resumes typing the same way the
 //! `Select` toggle does (`toggle_selection_inner`). The frame (L2a) places the
 //! bar and the status text; this module owns what they contain. A touch and
-//! hold, then drag, gets the bar as its one edit menu, next to the range
-//! where iPadOS puts its edit menu (`edit_bar_place.rs`).
+//! hold, then drag, and a long press or a secondary click on a selection get
+//! the bar as their one edit menu, next to the selection where iPadOS puts
+//! its edit menu (`edit_bar_place.rs`).
 use super::{
     ChromeState, EntryAction, EntryPoint, Place,
     style::{color, metric, radius, shadow, weight},

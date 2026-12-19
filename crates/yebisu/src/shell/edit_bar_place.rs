@@ -4,8 +4,10 @@
 //! terminal's top. The lift now shows only the bar, placed as iPadOS places
 //! its edit menu: centred over the range, above it when there is room in the
 //! terminal, else below it, kept inside the terminal. While the finger drags
-//! the range it is hidden, as iPadOS hides its menu during a drag. Other
-//! selections keep the bar at the terminal's top.
+//! the range it is hidden, as iPadOS hides its menu during a drag. A long
+//! press or a secondary click on an existing selection moves the bar there
+//! too, and shows no iPadOS menu (`edit_menu_gestures.rs`). Other
+//! selections keep the bar at the terminal's top until then.
 use super::{EDIT_BAR_HEIGHT, EditBarItem};
 use crate::{
     app::Smoke,
@@ -61,8 +63,9 @@ pub(crate) fn bar_size(items: &[EditBarItem], canvas_width: f32) -> (f32, f32) {
 }
 
 impl Smoke {
-    /// A touch and hold, then drag, ended its range: the bar is now that
-    /// range's edit menu, placed next to it.
+    /// A touch and hold, then drag, ended its range, or a long press or a
+    /// secondary click asked for the current selection's menu: the bar is
+    /// now that selection's edit menu, placed next to it.
     pub(crate) fn place_edit_bar_at_selection(&mut self) {
         self.shell.edit_bar.held = self
             .handoff

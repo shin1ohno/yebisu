@@ -200,6 +200,17 @@ impl Smoke {
         }).detach();
     }
 
+    /// A long press or a secondary click on a selection showed the edit bar
+    /// as its one menu, and no UIKit menu (SH1-758): the oracles read this
+    /// record where a UIKit menu leaves `sh1-152-capture`.
+    pub(crate) fn sh1_152_bar(&self) {
+        if case().is_empty() {
+            return;
+        }
+        let selection = self.handoff.selection.as_ref().and_then(Selection::text);
+        self.observation.record(serde_json::json!({"kind":"sh1-152-bar", "stage":self.menu_qa.stage, "selection":selection, "select_mode":self.handoff.select_mode}));
+    }
+
     fn sh1_152_marker(&mut self, edge: &str) {
         self.refresh_terminal_input();
         self.sync_handoff();
@@ -315,11 +326,20 @@ impl Smoke {
                 }
             }
             "End" => {
+                // A selection's edit bar leaves no capture (SH1-758): its
+                // case reads the key window's responder.
+                let responder = self
+                    .menu_qa
+                    .capture
+                    .as_ref()
+                    .map(|c| c.window.clone())
+                    .or_else(native::key_window)
+                    .and_then(|w| native::responder(&w));
                 self.observation.record(serde_json::json!({"kind":"sh1-152-result", "case":case(), "stage":self.menu_qa.stage,
                     "clipboard":cx.read_from_clipboard().and_then(|c| c.text()),
                     "generation":self.terminal.link.generation, "destination":self.handoff.stamp.as_ref().map(|s| format!("{:?}",s.destination.target)),
                     "status":self.menu_qa.token.map(|t| format!("{:?}", herdr_uikit::native_edit_menu_status(window.window_handle(),t))),
-                    "responder":self.menu_qa.capture.as_ref().and_then(|c| native::responder(&c.window))}));
+                    "responder":responder}));
                 self.sh1_152_marker("end");
             }
             "Replay" | "Ordinary" => {
@@ -391,8 +411,9 @@ impl Smoke {
             "E3f-text" | "E3f-key" => {
                 let capture = self.menu_qa.capture.clone();
                 cx.spawn(async move |weak, cx| {
-                    let Some(capture) = capture else { return; };
-                    let result = native::external_round_trip(&capture);
+                    // The selection's edit bar leaves no capture (SH1-758).
+                    let Some(window) = capture.map(|c| c.window.clone()).or_else(native::key_window) else { return; };
+                    let result = native::external_round_trip(&window);
                     let _ = weak.update(cx, |this,_| {
                         this.observation.record(serde_json::json!({"kind":"sh1-152-external","case":case(),"result":result}));
                         crate::qa_ax::count("sh152_external");
