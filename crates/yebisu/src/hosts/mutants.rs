@@ -33,6 +33,14 @@ pub(crate) enum Mutant {
     /// HS-4: the Name and SSH options fields drop UIKit's
     /// `setSelectedTextRange:` (`shell/hosts_sheet/field_selection.rs`).
     NoFieldSelection,
+    /// HS-5: the lift of a touch and hold, then drag, shows the iPadOS edit
+    /// menu beside the edit bar, two menus at once
+    /// (`handoff_view/hold_selection.rs`), as before SH1-758.
+    LiftNativeMenu,
+    /// HS-6: the edit bar is drawn during the drag and stays at the
+    /// terminal's top after the lift (`shell/edit_bar_place.rs`), as before
+    /// SH1-758, instead of where the iPadOS edit menu goes.
+    EditBarAtTop,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

@@ -4,14 +4,19 @@
 //! Copy, Copy as One Line, Paste, Paste image and Cancel, and the status bar explains why typing
 //! is paused. Cancel ends the selection and resumes typing the same way the
 //! `Select` toggle does (`toggle_selection_inner`). The frame (L2a) places the
-//! bar and the status text; this module owns what they contain.
+//! bar and the status text; this module owns what they contain. A touch and
+//! hold, then drag, gets the bar as its one edit menu, next to the range
+//! where iPadOS puts its edit menu (`edit_bar_place.rs`).
 use super::{
     ChromeState, EntryAction, EntryPoint, Place,
     style::{color, metric, radius, shadow, weight},
     tab_row::icons::Icon,
 };
 use crate::app::Smoke;
-use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Role, Window, anchored, div, prelude::*, px, rgb};
+
+#[path = "edit_bar_place.rs"]
+pub(crate) mod place;
 
 /// Status bar wording while typing is paused for a selection (design D5).
 pub(crate) const PAUSED_TYPING_STATUS: &str = "Typing is paused until you cancel the selection";
@@ -37,6 +42,8 @@ const BAR_TOP: f32 = 4.0;
 pub(crate) struct EditBarState {
     /// Width the frame offers the bar; `None` until the frame reports it.
     available_width: Option<f32>,
+    /// The touch range the bar was placed next to (`place`).
+    held: Option<place::HeldRange>,
     /// Every button whose click handler ran, in order (tests only).
     #[cfg(test)]
     pub(crate) pressed: Vec<EditBarItem>,
@@ -197,13 +204,14 @@ impl Smoke {
 
     pub(crate) fn render_edit_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let selecting = self.is_selecting();
-        if !selecting {
+        if !selecting || self.edit_bar_hidden_for_drag() {
             return None;
         }
         let items = match self.shell.edit_bar.available_width {
             Some(width) => edit_bar_fit(selecting, width).shown,
             None => edit_bar_items(selecting),
         };
+        let origin = self.edit_bar_origin(&items);
         let available_width = self.shell.edit_bar.available_width;
         let mut bar = edit_bar_surface().when_some(available_width, |bar, width| {
             bar.max_w(px((width - BAR_MARGIN * 2.).max(0.)))
@@ -211,7 +219,20 @@ impl Smoke {
         for (index, item) in items.into_iter().enumerate() {
             bar = bar.child(edit_bar_button(item, index > 0, cx));
         }
-        Some(bar.into_any_element())
+        Some(match origin {
+            // Next to the touch range, as iPadOS places its edit menu.
+            Some(origin) => anchored()
+                .position(origin)
+                .snap_to_window()
+                .child(bar)
+                .into_any_element(),
+            // Over the terminal's top edge.
+            None => bar
+                .absolute()
+                .left(px(BAR_MARGIN))
+                .top(px(BAR_TOP))
+                .into_any_element(),
+        })
     }
 
     /// Cancel: clears the selection and resumes typing (`input.rs:153`).
@@ -241,9 +262,6 @@ fn edit_bar_surface() -> gpui::Stateful<gpui::Div> {
     div()
         .id("edit-bar")
         .debug_selector(|| "edit-bar".into())
-        .absolute()
-        .left(px(BAR_MARGIN))
-        .top(px(BAR_TOP))
         .flex()
         .bg(rgb(color::RAISED))
         .rounded(px(radius::EDIT_BAR))

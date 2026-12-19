@@ -7,6 +7,8 @@ mod chrome;
 mod fit;
 #[path = "edit_bar_tests/live_output.rs"]
 mod live_output;
+#[path = "edit_bar_tests/place.rs"]
+mod place;
 #[path = "edit_bar_tests/scroll.rs"]
 mod scroll;
 #[path = "edit_bar_tests/status.rs"]

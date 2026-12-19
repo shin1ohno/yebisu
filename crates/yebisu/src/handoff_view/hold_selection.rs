@@ -3,9 +3,16 @@
 //! the native edit menu, as before (`edit_menu_gestures.rs`). If it then
 //! travels past the touch slop onto another cell before it lifts, the menu
 //! goes and a range from the held cell follows the finger, as a pointer
-//! drag's does; the lift ends the range (Copy on selection copies then) and
-//! shows the edit menu at the lift, so Copy is one tap away. A hold that
-//! never leaves its cell keeps its menu and selects nothing (SH1-152 item 3).
+//! drag's does; the lift ends the range (Copy on selection copies then). A
+//! hold that never leaves its cell keeps its menu and selects nothing
+//! (SH1-152 item 3).
+//!
+//! The range gets one menu, the edit bar (Copy, Copy as One Line, Paste,
+//! Paste image, Cancel), hidden while the finger drags and placed at the
+//! lift where iPadOS puts its edit menu: next to the range
+//! (`shell/edit_bar_place.rs`). The lift shows no iPadOS edit menu: it
+//! offers only Copy and Paste (herdr-uikit builds it), and shown at the lift
+//! it sat beside the bar, two menus at once (SH1-758).
 //!
 //! Without this a finger outside Select mode had no way to start a range:
 //! GPUI's recognizer turns a finger drag into a pan and synthesizes a tap's
@@ -122,7 +129,7 @@ impl Smoke {
     }
 
     /// The held finger lifted at `position`: a range it dragged out ends
-    /// there and gets the edit menu.
+    /// there and gets the edit bar as its one menu.
     pub(crate) fn hold_selection_ended(
         &mut self,
         position: Point<Pixels>,
@@ -140,9 +147,13 @@ impl Smoke {
             .as_ref()
             .is_some_and(|selection| !selection.dragging)
         {
-            // The lift is not a held press: no Cancelled will dismiss this.
+            // The hold's own menu went when the range started, and a lift is
+            // not a held press: no Cancelled follows it to dismiss a menu.
             self.edit_menu.gesture = None;
-            let _ = self.present_edit_menu(position, window, cx);
+            self.place_edit_bar_at_selection();
+            if mutated(Mutant::LiftNativeMenu) {
+                let _ = self.present_edit_menu(position, window, cx);
+            }
         }
     }
 
