@@ -35,23 +35,37 @@ def segments(messages):
 
 
 VISIBLE = re.compile(r"^SH1-152 VISIBLE (\S+) selected=(true|false) labels=(.*)$", re.M)
+EDIT_BAR = re.compile(r"^SH1-152 EDIT BAR (\S+) items=(\S*) ", re.M)
 SELECTED_AT_MENU = {"E2-text", "E2-key", "E2-core", "E3c", "E3f-text", "E3f-key", "E5b", "E5c"}
+# The edit bar's items EditMenuQA must see (QAIds.swift); Paste image may sit in a narrow
+# window's overflow.
+BAR_ITEMS = ("qa.edit-bar.copy", "qa.edit-bar.copy-one-line", "qa.edit-bar.paste", "qa.edit-bar.cancel")
 
 
 def visible_menus(log, cases):
-    """Owner rule: only usable items are shown (Paste alone, or Copy and Paste with a selection)."""
-    seen = {}
+    """Owner rule: only usable items are shown, in one menu. Without a selection UIKit's edit menu
+    shows Paste alone. With a selection the edit bar is the one menu and UIKit shows none (SH1-758)."""
+    seen, bars = {}, {}
+    for case, items in EDIT_BAR.findall(log):
+        bars.setdefault(case, []).append(items.split(",") if items else [])
     for case, selected, labels in VISIBLE.findall(log):
         selected = selected == "true"
-        expected = ["Copy", "Paste"] if selected else ["Paste"]
-        if sorted(labels.split(",")) != expected:
-            raise ValueError(f"visible menu violates usable-items rule: {case} selected={selected} {labels}")
+        expected = [] if selected else ["Paste"]
+        if sorted(labels.split(",") if labels else []) != expected:
+            raise ValueError(f"visible menu violates the usable-items, one-menu rule: {case} selected={selected} {labels}")
         seen.setdefault(case, []).append(selected)
     for case in cases:
         if case not in seen:
             raise ValueError(f"visible menu not recorded: {case}")
         if seen[case][0] != (case in SELECTED_AT_MENU):
             raise ValueError(f"first menu selection state differs from the case: {case}")
+        shown = bars.get(case, [])
+        if len(shown) != seen[case].count(True):
+            raise ValueError(f"edit bar not recorded for each menu with a selection: {case}")
+        for items in shown:
+            missing = [item for item in BAR_ITEMS if item not in items]
+            if missing:
+                raise ValueError(f"edit bar items missing: {case} {missing}")
     return "SH1-152 visible menus PASS: " + ", ".join(f"{c}={len(v)}" for c, v in sorted(seen.items()))
 
 
@@ -119,25 +133,38 @@ def validate_basic(records, messages, wire):
         rows = [r for r in records if r.get("case") == case]
         results = [r for r in rows if r.get("kind") == "sh1-152-result"]
         captures = [r for r in rows if r.get("kind") == "sh1-152-capture"]
+        bars = [r for r in rows if r.get("kind") == "sh1-152-bar"]
         executions = [r for r in rows if r.get("kind") == "edit-menu-exec"]
-        if len(results) != 1 or len(captures) != 1 or captures[0]["count"] != 2:
-            raise ValueError(f"missing/duplicated actual presentation: {case}")
         copy = case.startswith("E2")
         expected = "日本語" if copy else f"sh1-152-clip-{case}-0"
+        if copy:
+            # SH1-758: the long press on the selection showed the edit bar as its one menu, no UIKit
+            # menu; the bar's Copy is no native execution.
+            if len(results) != 1 or captures or len(bars) != 1 or bars[0].get("selection") != expected:
+                raise ValueError(f"missing/duplicated edit bar, or a UIKit menu beside it: {case}")
+            if executions:
+                raise ValueError(f"native execution beside the edit bar: {case}")
+            if not bars[0]["time"] < results[0]["time"]:
+                raise ValueError(f"edit bar outside the case's interval: {case}")
+        else:
+            if len(results) != 1 or len(captures) != 1 or captures[0]["count"] != 2 or bars:
+                raise ValueError(f"missing/duplicated actual presentation: {case}")
+            if len(executions) != 1 or executions[0]["result"] != "executed" or executions[0]["action"] != "Paste":
+                raise ValueError(f"native execution mismatch: {case}")
+            if not captures[0]["time"] < executions[0]["time"] < results[0]["time"]:
+                raise ValueError(f"execution outside captured interval: {case}")
         if results[0]["clipboard"] != expected:
             raise ValueError(f"clipboard mismatch: {case}")
-        if len(executions) != 1 or executions[0]["result"] != "executed" or executions[0]["action"] != ("Copy" if copy else "Paste"):
-            raise ValueError(f"native execution mismatch: {case}")
-        if not captures[0]["time"] < executions[0]["time"] < results[0]["time"]:
-            raise ValueError(f"execution outside captured interval: {case}")
         if case.endswith("core"):
             semantic = [r for r in rows if r.get("kind") == "terminal-input"]
             if [r["variant"] for r in semantic] != ([] if copy else ["Paste"]):
                 raise ValueError(f"core semantic event mismatch: {case}")
             destination = core_intervals(wire)[(case, 0)]["destination"]
             # The QA host allocates the terminal, so the menu's own recorded
-            # destination is the expectation rather than a fixed id.
-            if captures[0].get("destination") != f'Pane("{destination}")' or any(r["terminal"] != destination for r in semantic):
+            # destination is the expectation rather than a fixed id (the edit
+            # bar records none).
+            stray = any(r["terminal"] != destination for r in semantic)
+            if stray or (not copy and captures[0].get("destination") != f'Pane("{destination}")'):
                 raise ValueError(f"core semantic/wire destination mismatch: {case}")
             expected_bytes = b"" if copy else b"\x1b[200~" + expected.encode() + b"\x1b[201~"
             if core_segment(wire, case) != expected_bytes:

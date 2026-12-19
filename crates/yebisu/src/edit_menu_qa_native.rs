@@ -150,17 +150,35 @@ pub(crate) fn delegate(capture: &Capture, owned: bool) -> Option<(Elements, Elem
     }
 }
 
-pub(crate) fn external_round_trip(capture: &Capture) -> serde_json::Value {
+/// An outside text field in `window` takes first responder and gives it up.
+pub(crate) fn external_round_trip(window: &AnyObject) -> serde_json::Value {
     unsafe {
-        let before = responder(&capture.window);
+        let before = responder(window);
         let field: Retained<AnyObject> = msg_send![class!(UITextField), new];
-        let _: () = msg_send![&*capture.window, addSubview:&*field];
+        let _: () = msg_send![window, addSubview:&*field];
         let acquired: bool = msg_send![&*field, becomeFirstResponder];
-        let during = responder(&capture.window);
+        let during = responder(window);
         let released: bool = msg_send![&*field, resignFirstResponder];
         let _: () = msg_send![&*field, removeFromSuperview];
         serde_json::json!({"before":before,"during":during,"acquired":acquired,"released":released})
     }
+}
+
+/// The app's key window. A long press on a selection presents no UIKit
+/// menu (SH1-758), so no capture names the window the case runs in; the E3
+/// and E5 cases with a selection run in the key window.
+pub(crate) fn key_window() -> Option<Retained<AnyObject>> {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+        let windows: Retained<NSArray<AnyObject>> = msg_send![app, windows];
+        for window in windows {
+            let key: bool = msg_send![&*window, isKeyWindow];
+            if key {
+                return Some(window);
+            }
+        }
+    }
+    None
 }
 
 /// Issue #163 (`edit_menu_trace`): each app window's kind, key state, edit menu

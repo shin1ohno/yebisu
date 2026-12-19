@@ -514,3 +514,11 @@ mod touch_selection_scroll_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "handoff_view/hold_selection_tests.rs"]
 mod hold_selection_tests;
+
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/hold_menu_tests.rs"]
+mod hold_menu_tests;
+
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/selection_menu_tests.rs"]
+mod selection_menu_tests;

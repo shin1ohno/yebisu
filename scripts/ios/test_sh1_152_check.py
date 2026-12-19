@@ -15,11 +15,15 @@ class MenuOracleTests(unittest.TestCase):
         for case in oracle.BASIC_CASES:
             copying = case.startswith("E2")
             payload = f"sh1-152-clip-{case}-0"
-            records.extend([
-                {"case": case, "kind": "sh1-152-capture", "count": 2, "time": 1, "destination": 'Pane("t3")' if case.endswith("core") else 'Pane("w1:p1")'},
-                {"case": case, "kind": "edit-menu-exec", "result": "executed", "action": "Copy" if copying else "Paste", "time": 2},
-                {"case": case, "kind": "sh1-152-result", "clipboard": "日本語" if copying else payload, "time": 3},
-            ])
+            if copying:
+                # SH1-758: the selection's long press shows the edit bar, whose Copy is no native execution.
+                records.append({"case": case, "kind": "sh1-152-bar", "stage": 0, "selection": "日本語", "time": 1})
+            else:
+                records.extend([
+                    {"case": case, "kind": "sh1-152-capture", "count": 2, "time": 1, "destination": 'Pane("t3")' if case.endswith("core") else 'Pane("w1:p1")'},
+                    {"case": case, "kind": "edit-menu-exec", "result": "executed", "action": "Paste", "time": 2},
+                ])
+            records.append({"case": case, "kind": "sh1-152-result", "clipboard": "日本語" if copying else payload, "time": 3})
             values = [f"sh1-152-start-{case}-0", *([] if copying else [payload]), f"sh1-152-end-{case}-0"]
             if case.endswith("core"):
                 if not copying:
@@ -32,7 +36,8 @@ class MenuOracleTests(unittest.TestCase):
     def test_real_shape_positive_and_same_text_key_wrong_pane_outside_interval_negatives(self):
         fixture = self.fixture()
         self.assertIn("PASS", oracle.validate_basic(*fixture))
-        for mutation in ["key", "pane", "outside", "duplicate", "clipboard", "core-key", "core-pane", "core-byte", "core-menu-destination"]:
+        for mutation in ["key", "pane", "outside", "duplicate", "clipboard", "core-key", "core-pane", "core-byte", "core-menu-destination",
+                         "bar-beside-native", "bar-native-copy", "bar-missing", "bar-selection", "bar-after-end"]:
             records, messages, wire = copy.deepcopy(fixture)
             if mutation == "key":
                 messages[1]["ClientShellPaneInput"]["events"] = [{"Key": {"code": {"Char": "sh1-152-clip-E1-text-0"}}}]
@@ -51,6 +56,17 @@ class MenuOracleTests(unittest.TestCase):
                 next(r for r in records if r.get("case") == "E1-core" and r.get("kind") == "sh1-152-capture")["destination"] = 'Pane("t1")'
             elif mutation == "core-pane":
                 wire[1]["terminal"] = "core-B"
+            elif mutation == "bar-beside-native":
+                # Two menus at once, as before SH1-758: a UIKit menu beside the edit bar.
+                records.append({"case": "E2-text", "kind": "sh1-152-capture", "count": 2, "time": 1, "destination": 'Pane("w1:p1")'})
+            elif mutation == "bar-native-copy":
+                records.append({"case": "E2-key", "kind": "edit-menu-exec", "result": "executed", "action": "Copy", "time": 2})
+            elif mutation == "bar-missing":
+                records.remove(next(r for r in records if r.get("case") == "E2-core" and r.get("kind") == "sh1-152-bar"))
+            elif mutation == "bar-selection":
+                next(r for r in records if r.get("case") == "E2-text" and r.get("kind") == "sh1-152-bar")["selection"] = "日本"
+            elif mutation == "bar-after-end":
+                next(r for r in records if r.get("case") == "E2-key" and r.get("kind") == "sh1-152-bar")["time"] = 4
             else:
                 wire[1]["bytes"] = list(b"sh1-152-clip-E1-core-0")
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
@@ -83,20 +99,27 @@ class MenuOracleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 oracle.segments(invalid)
 
-    def test_visible_menu_shows_only_usable_items(self):
+    def test_visible_menu_shows_only_usable_items_in_one_menu(self):
         cases = ["E1-text", "E2-text", "E3c"]
+        items = "qa.edit-bar.copy,qa.edit-bar.copy-one-line,qa.edit-bar.paste,qa.edit-bar.paste-image,qa.edit-bar.cancel"
         log = "\n".join([
             "SH1-152 VISIBLE E1-text selected=false labels=Paste",
-            "SH1-152 VISIBLE E2-text selected=true labels=Copy,Paste",
-            "SH1-152 VISIBLE E3c selected=true labels=Paste,Copy",
+            "SH1-152 VISIBLE E2-text selected=true labels=",
+            f"SH1-152 EDIT BAR E2-text items={items} top=(10.0, 4.0, 300.0, 44.0) placed=(40.0, 70.0, 300.0, 44.0)",
+            "SH1-152 VISIBLE E3c selected=true labels=",
+            f"SH1-152 EDIT BAR E3c items={items} top=(10.0, 4.0, 300.0, 44.0) placed=(40.0, 70.0, 300.0, 44.0)",
             "SH1-152 VISIBLE E3c selected=false labels=Paste",
         ])
         self.assertIn("PASS", oracle.visible_menus(log, cases))
         for bad, expected in [
             (log.replace("E1-text selected=false labels=Paste", "E1-text selected=false labels=Copy,Paste"), "usable-items"),
-            (log.replace("E2-text selected=true labels=Copy,Paste", "E2-text selected=true labels=Paste"), "usable-items"),
-            (log.replace("E2-text selected=true", "E2-text selected=false").replace("labels=Copy,Paste\nSH1-152 VISIBLE E3c selected=true", "labels=Paste\nSH1-152 VISIBLE E3c selected=true"), "first menu selection"),
+            # SH1-758: UIKit's Copy and Paste beside the edit bar are two menus at once.
+            (log.replace("E2-text selected=true labels=", "E2-text selected=true labels=Copy,Paste"), "one-menu rule"),
+            (log.replace("E2-text selected=true", "E2-text selected=false").replace("E2-text selected=false labels=", "E2-text selected=false labels=Paste"), "first menu selection"),
             ("\n".join(log.splitlines()[1:]), "not recorded"),
+            ("\n".join(line for line in log.splitlines() if not line.startswith("SH1-152 EDIT BAR E3c")), "edit bar not recorded"),
+            (log.replace(f"E2-text items={items}", "E2-text items=qa.edit-bar.copy,qa.edit-bar.cancel"), "edit bar items missing"),
+            (log.replace(f"E3c items={items}", "E3c items="), "edit bar items missing"),
         ]:
             with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, expected):
                 oracle.visible_menus(bad, cases)

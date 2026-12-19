@@ -90,9 +90,13 @@ final class EditMenuQA: XCTestCase {
             if !automaticMarkers { try begin(QAIds.sh152Begin, ax) }
             if name.hasPrefix("E2") { try select(QAIds.sh152Select, ax) }
             try menu(app, ax, name, selected: name.hasPrefix("E2"))
-            let action = name.hasPrefix("E2") ? "Copy" : "Paste"
-            XCTAssertTrue(app.menuItems[action].isEnabled)
-            choose(action, app, ax)
+            if name.hasPrefix("E2") {
+                // The selection's one menu is the edit bar (SH1-758): its Copy.
+                try chooseBar(QAIds.editBarCopy, "edit_bar_copy", app, ax)
+            } else {
+                XCTAssertTrue(app.menuItems["Paste"].isEnabled)
+                choose("Paste", app, ax)
+            }
             if automaticMarkers {
                 let marker = "sh1-152-end-\(name)-0"
                 try ax.waitState("\(name) End at peer") {
@@ -138,7 +142,9 @@ final class EditMenuQA: XCTestCase {
                     try ax.settledKeyboard("\(name) after Restore")
                 }
             }
-            try replay(QAIds.sh152Replay, ordinary: false, app, ax)
+            // With a selection the long press showed the edit bar and no UIKit menu (SH1-758): no
+            // presented menu is left to replay.
+            if !selected { try replay(QAIds.sh152Replay, ordinary: false, app, ax) }
             try end(QAIds.sh152End, app, ax)
             save("stale-\(name)")
             if name == "E3i" {
@@ -196,8 +202,13 @@ final class EditMenuQA: XCTestCase {
             if selectFirst { try select(QAIds.sh152Select, ax) }
             try menu(app, ax, name, selected: selectFirst)
             if name == "E5a" { choose("Paste", app, ax) }
-            else if name == "E5b" { choose("Copy", app, ax) }
-            else {
+            else if name == "E5b" || name == "E5c" {
+                // The selection's one menu is the edit bar (SH1-758). Its Cancel closes it, so
+                // scene B's bar is the only one carrying the bar's identifiers.
+                if name == "E5b" { try chooseBar(QAIds.editBarCopy, "edit_bar_copy", app, ax) }
+                try chooseBar(QAIds.editBarCancel, "edit_bar_cancel", app, ax)
+                ax.keyboardMayMove("\(name) edit bar Cancel")
+            } else {
                 dismissTap(app, ax)
                 dismissed(app, name)
             }
@@ -209,7 +220,8 @@ final class EditMenuQA: XCTestCase {
             try begin(QAIds.sh152TwoBegin, ax)
             if name == "E5b" { try select(QAIds.sh152TwoSelect, ax) }
             try menu(app, ax, name, selected: name == "E5b")
-            choose(name == "E5b" ? "Copy" : "Paste", app, ax)
+            if name == "E5b" { try chooseBar(QAIds.editBarCopy, "edit_bar_copy", app, ax) }
+            else { choose("Paste", app, ax) }
             try end(QAIds.sh152TwoEnd, app, ax)
             save(name)
             // Leave one scene session, as every other case expects at launch.
@@ -414,10 +426,11 @@ final class EditMenuQA: XCTestCase {
         return CGVector(dx: 0.5, dy: 0.5)
     }
 
-    // Owner rule (iOS convention): only usable items are shown. Without a selection the menu is
-    // Paste alone; with a selection it is Copy and Paste. The long press is on the terminal's own
+    // Owner rule (iOS convention): only usable items are shown. Without a selection the long press
+    // shows UIKit's edit menu with Paste alone. With a selection it shows one menu, the edit bar with
+    // yebisu's items, and no UIKit menu (SH1-758, `bar`). The long press is on the terminal's own
     // frame (qa.terminal.input): where in the terminal does not matter, the selection does
-    // (edit_menu_gestures.rs presents for any point of the terminal grid).
+    // (edit_menu_gestures.rs answers any point of the terminal grid).
     private func menu(_ app: XCUIApplication, _ ax: QAAx, _ name: String, selected: Bool) throws {
         // Only the E1 cases, which check what the menu presents, raise the keyboard first: a tap
         // would clear an E2 selection, and it moves the responder the E3 to E5 cases test
@@ -425,23 +438,64 @@ final class EditMenuQA: XCTestCase {
         if name.hasPrefix("E1") { try keyboardUpBeforePress(app, ax, name) }
         try ax.settleIfMoved("\(name) before the long press")
         let before = try ax.waitState("\(name) qa.state before the long press", timeout: 5) { _ in true }
+        // A selection already shows the edit bar, over the terminal's top edge.
+        var top = CGRect.null
+        if selected { top = try ax.find(QAIds.editBarCopy, timeout: 5).frame }
         let terminal = try ax.find(QAIds.terminalInput)
         // Upper third: the menu opens above the press, away from the QA strip under the terminal.
         try ax.coordinate(terminal, id: QAIds.terminalInput, at: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.8)
         // The long press focuses the terminal; the keyboard moved after it in 6 of 126 Mac mini
         // long presses (48c8b55).
         ax.keyboardMayMove("\(name) long press")
+        if selected {
+            try bar(app, ax, name, before: before, top: top)
+            return
+        }
         XCTAssertTrue(app.menuItems["Paste"].waitForExistence(timeout: 4), "real menu missing: \(name)\n\(app.debugDescription)")
         let labels = app.menuItems.allElementsBoundByIndex.map { $0.label }
         print("SH1-152 VISIBLE \(name) selected=\(selected) labels=\(labels.joined(separator: ","))")
-        XCTAssertEqual(labels.sorted(), selected ? ["Copy", "Paste"] : ["Paste"])
-        if !selected { XCTAssertFalse(app.menuItems["Copy"].exists, "Copy shown without a selection: \(name)") }
+        XCTAssertEqual(labels.sorted(), ["Paste"])
+        XCTAssertFalse(app.menuItems["Copy"].exists, "Copy shown without a selection: \(name)")
         save("menu-\(name)")
         // The app records the presented commands 150 ms after UIKit builds the menu; a command
         // chosen before that would precede its capture. A second long press would be a second
         // presentation, so a press that did not reach the terminal is not repeated.
         let captured = wait("\(name) menu capture recorded", ax, seconds: 5) { $0.count("sh152_capture") > before.count("sh152_capture") }
         print("SH1-152 LONG PRESS \(name) presses[\(QAIds.terminalInput)] \(before.presses(QAIds.terminalInput)) -> \(captured?.presses(QAIds.terminalInput) ?? -1)")
+    }
+
+    // SH1-758: with a selection the long press shows one menu, the edit bar with yebisu's items
+    // (Copy, Copy as One Line, Paste, Paste image, Cancel), moved from the terminal's top edge to the
+    // selection, where iPadOS puts its edit menu; UIKit's edit menu does not show. `menu_bar` counts
+    // the presses the app answered with the bar (edit_menu_gestures.rs). The bar's place against the
+    // selection is checked by host tests (HS-6, HS-7) and on a device (docs/selection-device-check.md);
+    // here it must have left the top edge. Paste image may sit in the overflow of a narrow window.
+    private func bar(_ app: XCUIApplication, _ ax: QAAx, _ name: String, before: QAState, top: CGRect) throws {
+        try ax.waitState("\(name) long press answered with the edit bar", timeout: 5) {
+            $0.count("menu_bar") > before.count("menu_bar")
+        }
+        // Every UIKit edit menu this app presents has Paste, and it showed well within this wait
+        // after the press when a selection still got one (`menu` waits 4 s).
+        let native = app.menuItems["Paste"].waitForExistence(timeout: 3)
+        let labels = app.menuItems.allElementsBoundByIndex.map { $0.label }
+        print("SH1-152 VISIBLE \(name) selected=true labels=\(labels.joined(separator: ","))")
+        XCTAssertFalse(native, "a UIKit edit menu beside the edit bar: \(name) \(labels)")
+        let items = [QAIds.editBarCopy, QAIds.editBarCopyOneLine, QAIds.editBarPaste, QAIds.editBarPasteImage,
+                     QAIds.editBarCancel].filter { ax.element($0).exists }
+        let placed = try ax.find(QAIds.editBarCopy, timeout: 5).frame
+        print("SH1-152 EDIT BAR \(name) items=\(items.joined(separator: ",")) top=\(top) placed=\(placed)")
+        for id in [QAIds.editBarCopy, QAIds.editBarCopyOneLine, QAIds.editBarPaste, QAIds.editBarCancel] {
+            XCTAssertTrue(items.contains(id), "edit bar item missing: \(name) \(id)")
+        }
+        XCTAssertGreaterThan(abs(placed.minY - top.minY), 1, "the edit bar stayed at the terminal's top: \(name)")
+        save("menu-\(name)")
+    }
+
+    // Presses an edit bar item by its QA identifier and waits until its handler counted it
+    // (`edit_bar_copy`, `edit_bar_cancel`: shell/edit_bar.rs).
+    private func chooseBar(_ id: String, _ counter: String, _ app: XCUIApplication, _ ax: QAAx) throws {
+        let before = try ax.waitState("qa.state before \(id)", timeout: 5) { _ in true }
+        try press(id, app, ax, what: "\(counter) counted") { $0.count(counter) > before.count(counter) }
     }
 
     // The long press focuses the terminal. If the software keyboard was down, it rises and UIKit
@@ -552,7 +606,10 @@ final class EditMenuQA: XCTestCase {
                 field($0, "generation") != field(before, "generation") && $0.bool("connected") == true && !$0.isNull("surface")
             }
         case "E3c":
-            wait("\(name) Mutate menu revoked", ax) { $0.count("menu_revoked") > before.count("menu_revoked") }
+            // The selection goes, and its edit bar with it: the bar was its one menu (SH1-758).
+            wait("\(name) Mutate selection cleared", ax) { $0.bool("selecting") == false }
+            XCTAssertTrue(ax.element(QAIds.editBarCopy).waitForNonExistence(timeout: 5),
+                          "the edit bar outlived its selection: \(name)")
         case "E3f-text", "E3f-key":
             wait("\(name) Mutate external responder", ax) { $0.count("sh152_external") > before.count("sh152_external") }
         case "E3g-text", "E3g-key":

@@ -1,6 +1,8 @@
 //! HS-1 to HS-3: touch and hold, then drag selects terminal text with a
 //! finger, outside Select mode and with no keyboard, in both Start modes;
 //! a hold that stays on its cell keeps the edit menu and selects nothing.
+//! The menu the range gets at the lift is HS-5 and HS-6
+//! (`hold_menu_tests.rs`), which share these fixtures.
 //! Raw `TouchEvent`s go through GPUI's real recognizer and its long-press
 //! timer. NC: `NoHoldSelection` restores the hold that only opened the
 //! menu, and the rows fail with no range.
@@ -19,17 +21,17 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-type Row = Result<(), String>;
+pub(super) type Row = Result<(), String>;
 
 const FINGER: u64 = 70;
 
-/// The edit menus shown, each with whether Copy was offered, and the
-/// dismissals.
+/// The iPadOS edit menus shown, each with whether Copy was offered, and
+/// the dismissals.
 #[derive(Default)]
-struct Menus {
+pub(super) struct Menus {
     published: Option<Availability>,
-    presented: Vec<bool>,
-    dismissed: usize,
+    pub(super) presented: Vec<bool>,
+    pub(super) dismissed: usize,
 }
 struct Recorder(Rc<RefCell<Menus>>);
 impl MenuPresenter for Recorder {
@@ -52,7 +54,7 @@ impl MenuPresenter for Recorder {
 
 /// A connected terminal with Select off, the given Start mode and a
 /// recording edit menu. Keep the wire: dropping it ends the peer.
-fn terminal<'a>(
+pub(super) fn terminal<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
     drag_select: bool,
@@ -73,25 +75,26 @@ fn terminal<'a>(
 }
 
 /// A finger down at `at`, held past GPUI's long-press delay.
-fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, FINGER, TouchPhase::Started, at);
     cx.executor().advance_clock(Duration::from_millis(501));
     cx.run_until_parked();
 }
 
-fn moved(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn moved(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, FINGER, TouchPhase::Moved, at);
     cx.run_until_parked();
 }
 
-fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, FINGER, TouchPhase::Ended, at);
     cx.run_until_parked();
 }
 
 /// HS-1: hold on (1, 7), drag through (5, 7) to (12, 7), lift. The range
 /// follows the finger before the lift, the hold's menu goes when the range
-/// starts, and the lift shows a menu that offers Copy.
+/// starts, and the lift shows no iPadOS edit menu: the edit bar, with Copy,
+/// is the range's one menu (HS-5).
 fn hold_then_drag(cx: &mut TestAppContext, drag_select: bool) -> Row {
     let host = if drag_select {
         "hold-drag"
@@ -119,7 +122,7 @@ fn hold_then_drag(cx: &mut TestAppContext, drag_select: bool) -> Row {
         1,
         Some(((1, 7), (12, 7), false)),
         Some("ANSI palette".to_owned()),
-        Some(true),
+        None,
     );
     if seen == expected {
         Ok(())

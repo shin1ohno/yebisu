@@ -100,7 +100,8 @@ class EditMenuQAIdentifiers(unittest.TestCase):
         self.assertIn('let automaticMarkers = name == "E1-text"', basic)
         self.assertIn("if !automaticMarkers { try begin(QAIds.sh152Begin, ax) }", basic)
         end_receipt = basic.index('$0.count("sh152_end") == 1 && $0.peerPastes.contains(marker)')
-        self.assertLess(basic.index("choose(action, app, ax)"), end_receipt)
+        self.assertLess(basic.index('choose("Paste", app, ax)'), end_receipt)
+        self.assertLess(basic.index('try chooseBar(QAIds.editBarCopy, "edit_bar_copy", app, ax)'), end_receipt)
         launch = launch_path(self.code)
         self.assertIn('if automaticMarkers { app.launchEnvironment["YEBISU_SH1_152_AUTO_MARKERS"] = "1" }', launch)
         receipt = launch.index('$0.count("sh152_start") == 1 && $0.peerPastes.contains(marker)')
@@ -139,7 +140,31 @@ class EditMenuQAIdentifiers(unittest.TestCase):
                       self.code)
         self.assertIn('print("SH1-152 E7 system Edit Paste selected")', self.code)
         self.assertIn('print("SH1-152 E7 unverified: system Edit not exposed; device item 9")', self.code)
-        self.assertIn('XCTAssertEqual(labels.sorted(), selected ? ["Copy", "Paste"] : ["Paste"])', self.code)
+        self.assertIn('XCTAssertEqual(labels.sorted(), ["Paste"])', self.code)
+        self.assertIn('print("SH1-152 VISIBLE \\(name) selected=true labels=\\(labels.joined(separator: ","))")', self.code)
+        self.assertIn('print("SH1-152 EDIT BAR \\(name) items=\\(items.joined(separator: ",")) top=\\(top) placed=\\(placed)")',
+                      self.code)
+
+    def test_a_selection_gets_one_menu_the_edit_bar(self):
+        # SH1-758: a long press on a selection shows the edit bar there and no UIKit edit menu.
+        menu = body(self.code, "private func menu(")
+        self.assertLess(menu.index("ax.find(QAIds.editBarCopy"), menu.index("press(forDuration:"))
+        self.assertLess(menu.index("try bar(app, ax, name, before: before, top: top)"), menu.index('app.menuItems["Paste"]'))
+        bar = body(self.code, "private func bar(")
+        self.assertIn('$0.count("menu_bar") > before.count("menu_bar")', bar)
+        self.assertIn('XCTAssertFalse(native, "a UIKit edit menu beside the edit bar', bar)
+        self.assertIn("XCTAssertGreaterThan(abs(placed.minY - top.minY), 1", bar)
+        for item in ("QAIds.editBarCopy", "QAIds.editBarCopyOneLine", "QAIds.editBarPaste", "QAIds.editBarCancel"):
+            with self.subTest(item=item):
+                self.assertIn(item, bar)
+        transitions = body(self.code, "func testSH1152Transitions(")
+        self.assertIn("if !selected { try replay(QAIds.sh152Replay, ordinary: false, app, ax) }", transitions)
+        scenes = body(self.code, "func testSH1152TwoScenes(")
+        self.assertEqual(scenes.count('try chooseBar(QAIds.editBarCopy, "edit_bar_copy", app, ax)'), 2)
+        # Scene A's bar closes before scene B shows its own: one bar per identifier.
+        self.assertLess(scenes.index('try chooseBar(QAIds.editBarCancel, "edit_bar_cancel", app, ax)'),
+                        scenes.index("try second(app, ax)"))
+        self.assertNotIn('choose("Copy"', self.code)
 
 
 class SmokeQAEditMenuIdentifiers(unittest.TestCase):

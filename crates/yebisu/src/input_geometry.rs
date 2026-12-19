@@ -146,6 +146,44 @@ impl InputGeometry {
         Some((column, row.clamp(rect.y, last)))
     }
 
+    /// Where frame cell `(column, row)` is drawn, the inverse of `cell_at`:
+    /// in the popup, in the pane whose cells hold it, or on the grid, and a
+    /// pane drawn between rows where it is drawn. `None` when nothing on
+    /// the surface draws the cell.
+    pub fn cell_bounds(
+        &self,
+        surface: &PaneSurfaceFrame,
+        (column, row): (u16, u16),
+    ) -> Option<Bounds<Pixels>> {
+        let (origin, rect) = if let Some(popup) = &surface.popup {
+            (self.area(Some(surface)).origin, whole(&popup.frame))
+        } else {
+            let panes = self.framed_panes(surface);
+            if panes.is_empty() {
+                (self.grid.origin, whole(&surface.frame))
+            } else {
+                let placement = panes
+                    .iter()
+                    .find(|placement| terminal::in_rect(placement.pane.inner_rect, column, row))?;
+                (placement.body.origin, placement.pane.inner_rect)
+            }
+        };
+        if !terminal::in_rect(rect, column, row) {
+            return None;
+        }
+        let mut at = origin
+            + point(
+                px(f32::from(column - rect.x) * self.cell_width),
+                px(f32::from(row - rect.y) * self.cell_height),
+            );
+        if let Some((slid, offset)) = self.slide.filter(|_| surface.popup.is_none())
+            && terminal::in_rect(slid, column, row)
+        {
+            at.y += px(offset * self.cell_height);
+        }
+        Some(Bounds::new(at, self.cell_size(1, 1)))
+    }
+
     fn cell_at_rest(
         &self,
         surface: &PaneSurfaceFrame,
@@ -228,3 +266,7 @@ fn inset(bounds: Bounds<Pixels>, left: f32, top: f32, right: f32, bottom: f32) -
         ),
     )
 }
+
+#[cfg(test)]
+#[path = "input_geometry/cell_bounds_tests.rs"]
+mod cell_bounds_tests;
