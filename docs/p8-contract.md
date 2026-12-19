@@ -42,7 +42,14 @@ In explicit Select mode, a finger drag starting on an eligible terminal cell
 selects immediately; movement extends the range and release includes its final
 position. Cancelled contacts discard the in-progress range without copying.
 Outside Select mode, finger pans retain scrolling and a stationary long press
-retains the native edit menu. A contact that catches an existing fling stops
+retains the native edit menu. Touch and hold, then drag selects without Select
+mode or a keyboard, in both Start modes (handoff_view/hold_selection.rs): once
+the held finger travels past the 8 px touch slop onto another cell, the hold's
+menu is dismissed and a range from the held cell follows the finger; the lift
+ends it (Copy on selection copies then) and presents the edit menu there. It
+is a pointer range, not a claimed one: output elsewhere keeps it while its
+cells are unchanged, and a Cancelled contact discards it without copying. A
+hold that starts a link card never selects. A contact that catches an existing fling stops
 that fling; the following fresh contact can start a selection. Trackpad pointer
 drags use the existing pointer path. Copy on selection runs on release only.
 

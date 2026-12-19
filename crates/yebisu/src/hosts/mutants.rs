@@ -27,6 +27,12 @@ pub(crate) enum Mutant {
     /// YT-13: a job started from the Hosts sheet leaves the window focus on
     /// the sheet's field (`shell/hosts_sheet/job_focus.rs`).
     JobKeepsFocus,
+    /// HS-1: a finger held on the terminal never drags out a range
+    /// (`handoff_view/hold_selection.rs`), as before touch and hold, then drag.
+    NoHoldSelection,
+    /// HS-4: the Name and SSH options fields drop UIKit's
+    /// `setSelectedTextRange:` (`shell/hosts_sheet/field_selection.rs`).
+    NoFieldSelection,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

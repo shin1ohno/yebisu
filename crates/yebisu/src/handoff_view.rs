@@ -5,6 +5,8 @@ use crate::{
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
+#[path = "handoff_view/hold_selection.rs"]
+mod hold_selection;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -507,3 +509,8 @@ mod touch_selection_matrix_tests;
 #[cfg(test)]
 #[path = "handoff_view/touch_selection_scroll_tests.rs"]
 mod touch_selection_scroll_tests;
+
+// mutants::with is a host-test seam (hosts/mutants.rs).
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/hold_selection_tests.rs"]
+mod hold_selection_tests;

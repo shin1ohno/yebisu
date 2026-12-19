@@ -1030,6 +1030,25 @@ and `scripts/ios/touch-selection-check.py` runs forward, reverse and hold
 touches, Copy with pasteboard readback, and a pan after Select off on an iPad
 Simulator, judging the wire peer's receipts. Neither replaces this section.
 
+## Selection with no hardware keyboard (owner, physical iPad)
+
+Owner report: range selection did nothing unless a hardware keyboard was
+attached. Disconnect every keyboard and trackpad first, and record the iPad
+model, iPadOS, SHA and Herdr kind (1/2) for each row.
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| HW1 | On the terminal with Select off, in Start: Drag and in Start: Select, touch and hold a word until the menu shows, then drag along the row without lifting; lift | The menu goes when the finger leaves its cell; the highlight follows the finger; at the lift a menu offers Copy and pastes exactly the highlighted text | Pending owner device QA |
+| HW2 | Hold still, and hold with a small tremble, then lift | Only the menu (Paste), no highlight, typing reaches the terminal next (SH1-152 item 3) | Pending owner device QA |
+| HW3 | Hold and drag while a host prints elsewhere on the screen (for example `top` in another pane or a spinner line) | The range stays while its own cells are unchanged | Pending owner device QA |
+| HW4 | Overflow **Select text**, then drag a finger (no hold) on a quiet host and on a busy one | Selects on the quiet host; record whether the busy host drops the drag (known follow-up in the selection report) | Pending owner device QA |
+| HW5 | Add host and Edit host: in Name and SSH options, type text, then select part of it with two fingers on the software keyboard (its trackpad) or the system's selection gesture, and type a letter | The letter replaces the selected part; record whether iPadOS offered any selection gesture there | Pending owner device QA |
+
+Host tests cover HW1-HW3 and the HW5 handler (`handoff_view/hold_selection_tests.rs`,
+`shell/hosts_sheet/field_selection_tests.rs`); whether UIKit sends
+`setSelectedTextRange:` to these fields with no hardware keyboard is only
+visible on a device.
+
 ## Option B — touch and hold a link to open it (owner, physical iPad)
 
 Record date, exact SHA, model, iPadOS, Herdr kind (1/2), observed result and evidence (screen

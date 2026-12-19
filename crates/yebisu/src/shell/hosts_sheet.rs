@@ -19,6 +19,7 @@ pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
 mod field_paint;
+mod field_selection;
 mod job_focus;
 mod jump_lines_view;
 pub(crate) mod jump_rows;

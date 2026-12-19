@@ -36,6 +36,9 @@ pub(crate) struct Handoff {
     #[cfg(test)]
     pub completion_gate: Option<gpui::Task<()>>,
     pub touch_owner: Option<TouchOwner>,
+    /// A finger held on a terminal cell that may still drag out a range
+    /// (handoff_view/hold_selection.rs). Cleared by every `cancel`.
+    pub hold: Option<Hold>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
     pub select_mode: bool,
@@ -74,6 +77,7 @@ impl Handoff {
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
         self.touch_owner = None;
+        self.hold = None;
         self.select_mode = false;
         self.passive_highlight = self.keep_highlight_on_key;
         if self.keep_highlight_on_key {
@@ -86,6 +90,7 @@ impl Handoff {
     }
     pub fn cancel(&mut self) {
         self.touch_owner = None;
+        self.hold = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }
@@ -116,6 +121,16 @@ impl Handoff {
 pub(crate) struct TouchOwner {
     pub geometry: crate::input_geometry::InputGeometry,
     pub _activation: gpui::Subscription,
+}
+
+/// A long press on the terminal that took the edit menu path: touch and
+/// hold, then drag (handoff_view/hold_selection.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// The finger rests on `cell`; no range yet, the menu is up.
+    Armed { cell: (u16, u16) },
+    /// The finger left its cell: the range from there follows it.
+    Selecting,
 }
 
 pub(crate) struct Selection {
