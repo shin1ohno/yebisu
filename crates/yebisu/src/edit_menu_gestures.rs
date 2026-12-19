@@ -64,36 +64,56 @@ impl Smoke {
                     if phase != DispatchPhase::Bubble {
                         return;
                     }
-                    let _ = entity.update(cx, |this, cx| match event.phase {
-                        TouchPhase::Started
-                            if !window.default_prevented()
-                                && hitbox.is_hovered_at(event.start_position, window)
-                                && this.terminal.geometry.contains(event.start_position)
-                                && !this.front_layers.covers(event.start_position, window) =>
-                        {
-                            // A link outside an active selection: the link
-                            // card instead of the edit menu (option B).
-                            if !this.url_card_long_press(event.start_position, window, cx) {
-                                this.edit_menu.gesture =
-                                    this.present_edit_menu(event.start_position, window, cx);
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
+                    let _ = entity.update(cx, |this, cx| {
+                        match event.phase {
+                            // A new press never continues an earlier hold.
+                            TouchPhase::Started => this.handoff.hold = None,
+                            TouchPhase::Cancelled => this.hold_selection_cancelled(cx),
+                            _ => {}
                         }
-                        TouchPhase::Ended => this.url_card_release(window, cx),
-                        TouchPhase::Cancelled if this.url_card_cancelled(cx) => {}
-                        TouchPhase::Cancelled => {
-                            if let Some(token) = this.edit_menu.gesture.take()
-                                && this
-                                    .edit_menu
-                                    .ticket
-                                    .as_ref()
-                                    .is_some_and(|ticket| ticket.token == token)
+                        match event.phase {
+                            TouchPhase::Started
+                                if !window.default_prevented()
+                                    && hitbox.is_hovered_at(event.start_position, window)
+                                    && this.terminal.geometry.contains(event.start_position)
+                                    && !this.front_layers.covers(event.start_position, window) =>
                             {
-                                this.dismiss_edit_menu(window);
+                                // A link outside an active selection: the link
+                                // card instead of the edit menu (option B).
+                                if !this.url_card_long_press(event.start_position, window, cx) {
+                                    this.edit_menu.gesture =
+                                        this.present_edit_menu(event.start_position, window, cx);
+                                    // Touch and hold, then drag selects
+                                    // (handoff_view/hold_selection.rs).
+                                    this.arm_hold_selection(event.start_position);
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
                             }
+                            TouchPhase::Moved => this.hold_selection_moved(
+                                event.start_position,
+                                event.position,
+                                window,
+                                cx,
+                            ),
+                            TouchPhase::Ended => {
+                                this.url_card_release(window, cx);
+                                this.hold_selection_ended(event.position, window, cx);
+                            }
+                            TouchPhase::Cancelled if this.url_card_cancelled(cx) => {}
+                            TouchPhase::Cancelled => {
+                                if let Some(token) = this.edit_menu.gesture.take()
+                                    && this
+                                        .edit_menu
+                                        .ticket
+                                        .as_ref()
+                                        .is_some_and(|ticket| ticket.token == token)
+                                {
+                                    this.dismiss_edit_menu(window);
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     });
                 });
                 paint(bounds, (), window, cx);

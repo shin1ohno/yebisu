@@ -279,4 +279,17 @@ impl EntityInputHandler for OptionsField {
     ) -> Option<usize> {
         self.painted.index_for_point(&self.input, point)
     }
+
+    /// UIKit's selection without a hardware keyboard (`field_selection`).
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active(window) && super::field_selection::select(&mut self.input, range) {
+            window.notify_text_selection_changed(&self.focus);
+            cx.notify();
+        }
+    }
 }
