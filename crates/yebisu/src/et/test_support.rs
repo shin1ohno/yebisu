@@ -6,7 +6,6 @@ use super::{
     seam::{Link, Plan, Start, Started, Watch},
 };
 use std::{
-    io::Cursor,
     net::SocketAddrV4,
     sync::{
         Arc, Mutex, PoisonError,
@@ -20,6 +19,10 @@ pub(crate) struct FakeLink {
     pub(crate) alive: AtomicBool,
     pub(crate) checks: AtomicUsize,
     pub(crate) kills: AtomicUsize,
+    /// The session's watch refused a reconnection.
+    pub(crate) refused: AtomicBool,
+    /// The session ended on its own error.
+    pub(crate) failed: AtomicBool,
 }
 
 impl FakeLink {
@@ -28,6 +31,8 @@ impl FakeLink {
             alive: AtomicBool::new(alive),
             checks: AtomicUsize::new(0),
             kills: AtomicUsize::new(0),
+            refused: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
         })
     }
 
@@ -48,6 +53,39 @@ impl Link for FakeLink {
 
     fn kill(&self) {
         self.kills.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
+    }
+
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+}
+
+/// A session's stream between connections: no bytes yet, input buffered;
+/// it reads its end once the session ended on its own error, as
+/// yebisu-et's stream does. A refusal changes nothing here: yebisu-et keeps
+/// such a session waiting.
+pub(crate) struct Waiting(pub(crate) Arc<FakeLink>);
+
+impl std::io::Read for Waiting {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        if self.0.failed.load(Ordering::Acquire) {
+            return Ok(0);
+        }
+        Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
+    }
+}
+
+impl std::io::Write for Waiting {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -112,7 +150,7 @@ impl Start for FakeClient {
         *self.watch.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan.watch);
         let link: Arc<dyn Link> = self.link.clone();
         Ok(Started {
-            stream: Box::new(Cursor::new(Vec::new())),
+            stream: Box::new(Waiting(self.link.clone())),
             link,
         })
     }

@@ -24,6 +24,12 @@ pub(crate) fn parks(view: &mut TerminalView) -> bool {
     if mutated(Mutant::EtCoreDropped) {
         return false;
     }
+    // The return asks only what `liveness.rs`'s `ask` asks: a manual view
+    // or a version mismatch gives its link up, as before ET.
+    let asked = view.reconnect.automatic && view.live.version_mismatch.get().is_none();
+    if !asked && !mutated(Mutant::EtParksUnasked) {
+        return false;
+    }
     let Some(core) = &view.core else {
         return false;
     };

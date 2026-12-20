@@ -6,7 +6,10 @@
 //! passkey stays inside yebisu-et and is never stored, logged or returned.
 //! The session dials only the plan's tailnet address, and every reconnection
 //! first asks the plan's watch: a connection the server closed counts as a
-//! cut (pinning), and a revoked or pinned host is not reconnected.
+//! cut (pinning), and a revoked or pinned host is not reconnected. yebisu-et
+//! keeps a session whose dials fail waiting for the next, so the link reports
+//! the refusal (`Link::refused`) and the app's stream ends there
+//! (`transport.rs`, `Carrying`): the core ends and the redial takes SSH.
 //!
 //! KILL_SESSION waits for etserver's answer, so `kill` and `end` run it on
 //! a thread of their own: the caller may be the UI thread.
@@ -14,14 +17,17 @@ use super::seam::{Duplex, Link, Plan, Start, Started, Watch};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, SocketAddrV4, TcpStream},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use yebisu_et::{
     bootstrap::{self, IdPasskeyReader},
     proto::InitialPayload,
     secret::{ClientId, Passkey},
-    session::{Session, Timing},
+    session::{Session, Status, Timing},
     stream::{self, Dial, EtHandle},
 };
 
@@ -58,11 +64,16 @@ impl Start for Client {
         )?;
         let handle = Arc::new(OnceLock::new());
         let dial = Dialer::new(address, watch, Arc::clone(&handle));
+        let refused = dial.refusal();
         let (stream, started) = stream::spawn(session, dial.boxed(), timing)?;
         let _ = handle.set(started.clone());
         Ok(Started {
             stream: Box::new(stream),
-            link: Arc::new(EtLink { handle: started }),
+            link: Arc::new(EtLink {
+                handle: started,
+                refused,
+                killed: AtomicBool::new(false),
+            }),
         })
     }
 }
@@ -116,8 +127,9 @@ pub(crate) struct Dialer {
     handle: Arc<OnceLock<EtHandle>>,
     /// Losses already counted.
     losses: u64,
-    /// The watch refused a reconnection: every later dial fails at once.
-    refused: bool,
+    /// The watch refused a reconnection: every later dial fails at once,
+    /// and the link reports it (`EtLink::refused`).
+    refused: Arc<AtomicBool>,
 }
 
 impl Dialer {
@@ -131,8 +143,13 @@ impl Dialer {
             watch,
             handle,
             losses: 0,
-            refused: false,
+            refused: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Set once the watch refused a reconnection.
+    pub(crate) fn refusal(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.refused)
     }
 
     fn boxed(mut self) -> Dial {
@@ -142,18 +159,18 @@ impl Dialer {
     /// Whether the next connection may be opened. A loss the server caused
     /// (it closed the connection) is a cut; a reconnection asks the watch.
     pub(crate) fn may_dial(&mut self, losses: u64, server_closed: bool) -> bool {
-        if self.refused {
+        if self.refused.load(Ordering::Acquire) {
             return false;
         }
         if losses > self.losses {
             self.losses = losses;
             if server_closed && !self.watch.cut() {
-                self.refused = true;
+                self.refused.store(true, Ordering::Release);
                 return false;
             }
         }
         if losses > 0 && !self.watch.may_reconnect() {
-            self.refused = true;
+            self.refused.store(true, Ordering::Release);
             return false;
         }
         true
@@ -182,6 +199,10 @@ fn server_closed(handle: &EtHandle) -> bool {
 /// A started session's controls.
 struct EtLink {
     handle: EtHandle,
+    /// The dialer's refusal (`Dialer::refusal`).
+    refused: Arc<AtomicBool>,
+    /// The app ended the session itself.
+    killed: AtomicBool,
 }
 
 impl Link for EtLink {
@@ -189,7 +210,20 @@ impl Link for EtLink {
         self.handle.check_now()
     }
 
+    fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
+    }
+
+    /// Ended without the app's kill and without the command's exit status:
+    /// a reset, a refused recovery or a lost handshake.
+    fn failed(&self) -> bool {
+        !self.killed.load(Ordering::Acquire)
+            && self.handle.status() == Status::Ended
+            && self.handle.exit_status().is_none()
+    }
+
     fn kill(&self) {
+        self.killed.store(true, Ordering::Release);
         let handle = self.handle.clone();
         spawn_kill(move || {
             handle.kill();
@@ -197,6 +231,7 @@ impl Link for EtLink {
     }
 
     fn end(&self, stream: Box<dyn Duplex>) {
+        self.killed.store(true, Ordering::Release);
         let handle = self.handle.clone();
         // The stream lives until KILL_SESSION went out: dropping it stops
         // the session's worker.

@@ -157,6 +157,10 @@ fn third_close_stops(host: &str) -> Result<(), String> {
     if !super::pinning::pinned(host) {
         return Err("the host is not pinned to SSH".into());
     }
+    // The link reports it, so the app's stream ends (review B1).
+    if !dialer.refusal().load(std::sync::atomic::Ordering::Acquire) {
+        return Err("the refusal is not reported".into());
+    }
     Ok(())
 }
 
@@ -186,4 +190,8 @@ fn e2a_a_revoked_session_is_not_reconnected() {
     assert!(!dialer.may_dial(2, false));
     revisions.set(Some((2, 2)));
     assert!(!dialer.may_dial(3, false), "a refusal is final");
+    assert!(
+        dialer.refusal().load(std::sync::atomic::Ordering::Acquire),
+        "the refusal is not reported"
+    );
 }

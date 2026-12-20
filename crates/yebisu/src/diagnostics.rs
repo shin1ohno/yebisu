@@ -91,6 +91,7 @@ const CODES: &[&str] = &[
     "et_lost",
     "et_parked",
     "et_pinned_ssh",
+    "et_refused_end",
     "et_revoked",
     "et_ssh_after_loss",
     "et_ssh_core_failed",

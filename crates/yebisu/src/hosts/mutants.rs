@@ -104,6 +104,15 @@ pub(crate) enum Mutant {
     /// E3: a parked ET link that does not answer on the return is kept
     /// (`liveness.rs`).
     EtLossKept,
+    /// B1: a session whose watch refused to reconnect keeps its stream
+    /// open, so the core never ends (`et/transport.rs`).
+    EtRefusalKept,
+    /// N1: a session that cannot go on leaves its host's next dial on ET
+    /// (`et/transport.rs`).
+    EtFailureNotLost,
+    /// N2: Background parks the ET link of a view that the return does not
+    /// ask (`et/park.rs`).
+    EtParksUnasked,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

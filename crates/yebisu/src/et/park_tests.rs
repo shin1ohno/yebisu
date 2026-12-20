@@ -289,3 +289,41 @@ fn e3_an_ssh_link_is_given_up_at_background_as_before(cx: &mut TestAppContext) {
         assert!(!this.terminal.reconnect.parked);
     });
 }
+
+/// Review N2's row: a manual view is not asked on the return
+/// (`liveness.rs`, `ask`), so Background gives its ET link up as before ET
+/// instead of parking a link nothing checks.
+fn manual_view_gives_its_link_up(cx: &mut TestAppContext, host: &'static str) -> Row {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (link, _held, _revisions, _generation) = parked_link(&view, cx, host, true)?;
+    view.update(cx, |this, cx| {
+        this.terminal.reconnect.automatic = false;
+        this.lifecycle(AppLifecyclePhase::Background, cx);
+        if this.terminal.core.is_some() || this.terminal.reconnect.parked {
+            return Err("a manual view parked its ET link".to_owned());
+        }
+        Ok(())
+    })?;
+    if link.checks() != 0 {
+        return Err("the given-up link was asked".into());
+    }
+    Ok(())
+}
+
+#[gpui::test]
+fn n2_a_manual_view_gives_its_et_link_up_at_background(cx: &mut TestAppContext) {
+    assert_eq!(
+        manual_view_gives_its_link_up(cx, "n2-manual@invalid.test"),
+        Ok(())
+    );
+}
+
+#[gpui::test]
+fn n2_nc_parking_a_manual_view_fails_the_row(cx: &mut TestAppContext) {
+    assert_eq!(
+        mutants::with(Mutant::EtParksUnasked, || {
+            manual_view_gives_its_link_up(cx, "n2-manual-nc@invalid.test")
+        }),
+        Err("a manual view parked its ET link".into())
+    );
+}

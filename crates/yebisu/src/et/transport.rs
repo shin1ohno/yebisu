@@ -45,21 +45,55 @@ pub(crate) enum Dialed<S> {
 /// and ends the session when the core lets it go: a detach, a switch, a
 /// loss or the view's end (KILL_SESSION, never waiting). A parked link's
 /// core is held, so a Background ends nothing.
+///
+/// A session that will not reconnect (its watch refused: the host was
+/// pinned to SSH or the session revoked) ends the stream: reads see the
+/// end, so the core ends and its redial runs, writes fail, and the host's
+/// next dial is SSH. So does a session that ended on its own error (T5).
 pub(crate) struct Carrying {
     stream: Box<dyn Duplex>,
     link: Arc<dyn Link>,
     /// The link it was registered under (`registry::register`).
     generation: Option<u64>,
+    /// The saved target, marked lost when the session cannot go on.
+    target: String,
+}
+
+impl Carrying {
+    /// Whether the session can no longer carry the core; marks the host
+    /// lost when it cannot.
+    fn gone(&self) -> bool {
+        let refused = self.link.refused() && !mutated(Mutant::EtRefusalKept);
+        let gone = refused || self.link.failed();
+        if gone && !mutated(Mutant::EtFailureNotLost) {
+            registry::mark_lost(&self.target);
+        }
+        gone
+    }
 }
 
 impl Read for Carrying {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.stream.read(bytes)
+        if self.link.refused() && self.gone() {
+            crate::diagnostics::record("et_refused_end");
+            return Ok(0);
+        }
+        let read = self.stream.read(bytes);
+        if matches!(read, Ok(0)) || read.as_ref().is_err_and(|error| !waiting(error)) {
+            self.gone();
+        }
+        read
     }
 }
 
 impl Write for Carrying {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.link.refused() && self.gone() {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the ET session will not reconnect",
+            ));
+        }
         self.stream.write(bytes)
     }
 
@@ -76,9 +110,18 @@ impl Drop for Carrying {
         if let Some(generation) = self.generation {
             registry::forget(generation);
         }
+        self.gone();
         let closed: Box<dyn Duplex> = Box::new(io::Cursor::new(Vec::new()));
         self.link.end(std::mem::replace(&mut self.stream, closed));
     }
+}
+
+/// A read that found no data yet; the session goes on.
+fn waiting(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
 }
 
 /// The transport `host` takes. Gathers the lost mark only for a host with a
@@ -136,6 +179,7 @@ pub(crate) fn dial<S>(
                         stream,
                         link,
                         generation,
+                        target: host.target.to_owned(),
                     }));
                 }
                 Err(error) => {

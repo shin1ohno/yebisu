@@ -58,6 +58,17 @@ pub(crate) trait Link: Send + Sync {
     /// Ends the session with KILL_SESSION and drops its passkey. Never
     /// waits for an answer.
     fn kill(&self);
+    /// The session will not reconnect: its watch refused (a pinned or
+    /// revoked host). yebisu-et keeps such a session waiting, so the app's
+    /// stream ends it (`transport.rs`, `Carrying`).
+    fn refused(&self) -> bool {
+        false
+    }
+    /// The session ended on its own error, not the app's kill or the
+    /// command's exit: the host's next dial is SSH (T5).
+    fn failed(&self) -> bool {
+        false
+    }
     /// `kill`, then closes `stream`, the session's own: a session whose
     /// stream closes first may never send KILL_SESSION. Never waits either.
     fn end(&self, stream: Box<dyn Duplex>) {
@@ -74,9 +85,11 @@ pub(crate) struct Started {
 
 /// An ET client.
 pub(crate) trait Start: Send + Sync {
-    /// Runs the bootstrap over `plan.bootstrap`, dials `plan.address` and
-    /// completes the handshake. An error is a failed start: the caller dials
-    /// SSH instead.
+    /// Runs the bootstrap over `plan.bootstrap` and starts the session,
+    /// whose worker dials `plan.address`: it may return before the first
+    /// connection, so a host out of reach fails later, in `Core::over`
+    /// (`transport.rs`, `core_over`). An error is a failed start: the caller
+    /// dials SSH instead.
     fn start(&self, plan: Plan) -> crate::Result<Started>;
 }
 

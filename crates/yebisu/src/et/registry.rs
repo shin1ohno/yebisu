@@ -177,11 +177,19 @@ pub(crate) fn abandon(generation: u64) -> bool {
     if let Some(link) = entry.link.upgrade() {
         link.kill();
     }
-    LOST.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(entry.guard.host().to_owned());
-    crate::diagnostics::record("et_lost");
+    mark_lost(entry.guard.host());
     true
+}
+
+/// Marks `host`'s ET link lost: its next dial is SSH.
+pub(crate) fn mark_lost(host: &str) {
+    let fresh = LOST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(host.to_owned());
+    if fresh {
+        crate::diagnostics::record("et_lost");
+    }
 }
 
 /// Revokes and kills every ET session of `host`: its ET setting changed or
