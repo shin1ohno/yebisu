@@ -30,6 +30,9 @@ pub(crate) struct Link {
     published_epoch: Arc<AtomicU64>,
     pub drained: Arc<AtomicBool>,
     pub handle: Option<ClientHandle>,
+    /// `check_liveness` calls that reached a handle.
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub liveness_checks: u32,
 }
 impl Default for Link {
     fn default() -> Self {
@@ -46,6 +49,8 @@ impl Default for Link {
             inbox: Arc::new(Mutex::new(live)),
             drained: Arc::default(),
             handle: None,
+            #[cfg(all(test, not(target_os = "ios")))]
+            liveness_checks: 0,
         }
     }
 }
@@ -179,6 +184,19 @@ impl Link {
     }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
+    }
+    /// Has the host prove the link alive (`ClientHandle::check_liveness`):
+    /// the fork pings it now and ends the link when no answer comes within
+    /// its liveness timeout; `core_redial` then dials it as any link that
+    /// ended on its own. Nothing without a handle.
+    pub fn check_liveness(&mut self) {
+        if let Some(handle) = &self.handle {
+            handle.check_liveness();
+            #[cfg(all(test, not(target_os = "ios")))]
+            {
+                self.liveness_checks += 1;
+            }
+        }
     }
 }
 impl Drop for Link {

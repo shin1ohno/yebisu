@@ -75,7 +75,15 @@ mod terminal_controls;
 mod terminal_input;
 
 #[cfg(any(target_os = "ios", test))]
+mod background_grace;
+#[cfg(any(target_os = "ios", test))]
+mod grace;
+#[cfg(any(target_os = "ios", test))]
+mod liveness;
+#[cfg(any(target_os = "ios", test))]
 mod reconnect;
+#[cfg(any(target_os = "ios", test))]
+mod suspend;
 
 #[cfg(any(target_os = "ios", test))]
 mod launch_restore;

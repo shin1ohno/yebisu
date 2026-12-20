@@ -65,8 +65,9 @@ pub(crate) enum HerdrKind {
 pub(crate) struct ChromeState {
     pub(crate) kind: HerdrKind,
     pub(crate) connected: bool,
-    /// Herdr 2 only: the session is still being dialed (no frame yet and its
-    /// worker has not stopped). Neither connected nor failed.
+    /// Neither connected nor failed: a Herdr 2 session still being dialed
+    /// (no frame yet and its worker has not stopped), or a Herdr 1 link
+    /// dialed again after Background under its last frame.
     pub(crate) connecting: bool,
     /// Herdr 2 only: the drawn `default` session's `herdr-app` document is
     /// readable, so its spaces can be renamed (#144 D3).

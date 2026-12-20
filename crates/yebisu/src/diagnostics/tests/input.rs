@@ -69,7 +69,9 @@ fn the_log_file_holds_only_time_pid_and_the_static_code() -> TestResult {
         .map(|line| {
             let value: serde_json::Value = serde_json::from_str(line)?;
             let keys = value.as_object().map_or(0, serde_json::Map::len);
-            assert_eq!(keys, 3, "{line}");
+            // time, pid, event and ms: nothing of the payload.
+            assert_eq!(keys, 4, "{line}");
+            assert!(value["ms"].is_u64(), "{line}");
             Ok(value["event"].as_str().unwrap_or_default().to_owned())
         })
         .collect::<Result<_, serde_json::Error>>()?;

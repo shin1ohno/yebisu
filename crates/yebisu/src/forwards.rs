@@ -19,7 +19,10 @@ pub(crate) mod worker;
 
 pub(crate) use error::{InputError, Reason};
 
-use crate::app::Smoke;
+use crate::{
+    app::Smoke,
+    hosts::mutants::{Mutant, mutated},
+};
 use gpui::{AppLifecyclePhase, Context};
 use std::{
     num::NonZeroU16,
@@ -164,6 +167,9 @@ pub(crate) struct Forwards {
     /// The app is off screen: a forward that reports paused stays paused.
     background: bool,
     open_hint_shown: bool,
+    /// `reopen` calls, for the Background grace's tests.
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub(crate) reopened: u32,
 }
 
 impl Forwards {
@@ -189,6 +195,8 @@ impl Forwards {
             pausing: None,
             background: false,
             open_hint_shown: false,
+            #[cfg(all(test, not(target_os = "ios")))]
+            reopened: 0,
         }
     }
 
@@ -314,15 +322,24 @@ impl Forwards {
         now: Instant,
         begin: impl FnOnce() -> Option<T>,
     ) {
+        self.background_after(PAUSE_GRACE, now, begin);
+    }
+
+    /// As [`Forwards::background`], with `grace` in place of
+    /// [`PAUSE_GRACE`]: the end of the app's Background grace, which already
+    /// gave the forwards their time off screen, closes them at once
+    /// (review N3).
+    pub(crate) fn background_after<T: Send + 'static>(
+        &mut self,
+        grace: Duration,
+        now: Instant,
+        begin: impl FnOnce() -> Option<T>,
+    ) {
         if std::mem::replace(&mut self.background, true) || !self.has_live() {
             return;
         }
         let task = begin();
-        let deadline = if task.is_some() {
-            now + PAUSE_GRACE
-        } else {
-            now
-        };
+        let deadline = if task.is_some() { now + grace } else { now };
         let mut done = Vec::new();
         for forward in self
             .entries
@@ -364,6 +381,39 @@ impl Forwards {
             }
         }
         self.entries = entries;
+    }
+
+    /// The app is active after a Background grace that may have run out
+    /// unseen: the system can suspend the app before the grace's timer gives
+    /// the forwards up, after the grace or when it ends the background time
+    /// early, and take their listening sockets meanwhile (review 15). Every
+    /// running forward closes now and opens again on its port once its
+    /// worker reports it paused (`poll`); a paused one opens now, once: the
+    /// worker `active` starts for it is not closed again. Not `background`
+    /// then `active`: with background time `background` closes only after
+    /// [`PAUSE_GRACE`], and `active` cancels that close.
+    pub(crate) fn reopen(&mut self) {
+        #[cfg(all(test, not(target_os = "ios")))]
+        {
+            self.reopened += 1;
+        }
+        // Which forwards run before `active` resumes the paused ones; it
+        // keeps the entries and their order.
+        let running: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|forward| forward.state.live() || mutated(Mutant::ReopenClosesResumed))
+            .collect();
+        self.active();
+        let now = Instant::now();
+        for (forward, running) in self.entries.iter_mut().zip(running) {
+            if !running || !forward.state.live() {
+                continue;
+            }
+            if let Some(worker) = forward.worker.as_mut() {
+                worker.send(Command::PauseAt(now));
+            }
+        }
     }
 
     /// Takes each worker's latest report. `name` gives a host's display
@@ -530,6 +580,15 @@ impl Smoke {
             AppLifecyclePhase::Active => self.forwards.active(),
             AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {}
         }
+    }
+
+    /// The Background grace ran out (`background_grace.rs`): the forwards
+    /// close at once, holding background time only until they have.
+    pub(crate) fn forwards_after_grace(&mut self) {
+        self.forwards
+            .background_after(Duration::ZERO, Instant::now(), || {
+                BackgroundTask::begin("Closing port forwards")
+            });
     }
 }
 

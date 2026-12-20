@@ -22,6 +22,8 @@ mod lifecycle;
 mod model;
 #[path = "forwards_tests/reasons.rs"]
 mod reasons;
+#[path = "forwards_tests/reopen.rs"]
+mod reopen;
 #[path = "forwards_tests/scan.rs"]
 mod scan;
 #[path = "forwards_tests/worker.rs"]
@@ -75,6 +77,11 @@ pub(super) struct Seen {
     pub(super) end: Mutex<Option<fn() -> forward::Error>>,
     /// Relays block until this is set, when `hold_relays` is.
     pub(super) release: AtomicBool,
+    /// `wait_end` calls: one per round a serving worker completes without
+    /// pausing, since a worker due to pause returns before asking.
+    pub(super) rounds: AtomicUsize,
+    /// While set, each connect waits after it is counted.
+    pub(super) hold_connects: AtomicBool,
 }
 
 impl Seen {
@@ -129,6 +136,9 @@ impl Connector for Fake {
 
     fn connect(&self, _: &str) -> Result<Box<dyn Link>, Reason> {
         self.seen.called(&self.seen.connects);
+        while self.seen.hold_connects.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
         if let Some(reason) = self.connect {
             return Err(reason);
         }
@@ -168,6 +178,7 @@ impl Link for FakeLink {
     }
 
     fn wait_end(&self, _: Duration) -> Option<forward::Error> {
+        self.seen.rounds.fetch_add(1, Ordering::SeqCst);
         let end = self
             .seen
             .end

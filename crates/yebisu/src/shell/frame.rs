@@ -118,6 +118,18 @@ impl Smoke {
                 .core
                 .as_ref()
                 .is_some_and(|session| !session.finished());
+        // A Herdr 1 link dialed again after Background, under the frame it
+        // last showed, until its reader ends (a failed dial ends it too).
+        let connecting = connecting
+            || (!core
+                && !connected
+                && self.terminal.retains_frame()
+                && !self.terminal.reconnect.suspended
+                && !self
+                    .terminal
+                    .link
+                    .drained
+                    .load(std::sync::atomic::Ordering::Acquire));
         ChromeState {
             kind: if core {
                 HerdrKind::Herdr2
@@ -551,3 +563,7 @@ mod trailing_clearance_tests;
 #[cfg(test)]
 #[path = "frame_fill_screen_tests.rs"]
 mod fill_screen_tests;
+
+#[cfg(test)]
+#[path = "frame_reconnecting_tests.rs"]
+mod reconnecting_tests;
