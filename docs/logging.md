@@ -20,7 +20,9 @@ adds its wait, which is short while the queue is not full. It records startup, w
 lifecycle, the iPad's Background grace (`grace_held`, `grace_refused`,
 `grace_expired`, `grace_return`, `grace_return_late`, `grace_return_stalled`,
 `grace_redial_unanswered`;
-docs/p5-design.md), connection transitions, the display keep-awake hold (`keep_awake_on`,
+docs/p5-design.md), the ET transport of Herdr 2 (`et_dialed`, `et_parked`,
+`et_lost`, `et_revoked`, `et_pinned_ssh` and the `et_ssh_*` reasons a dial
+took SSH; docs/et-transport.md), connection transitions, the display keep-awake hold (`keep_awake_on`,
 `keep_awake_off`, `keep_awake_refused`) and error categories. It does not serialize
 tracing messages, span fields, host messages, addresses, terminal output,
 keys, IME, clipboard data, credentials or error bodies. A panic hook enqueues

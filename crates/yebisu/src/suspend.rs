@@ -20,7 +20,8 @@ impl Smoke {
     }
 
     /// The hidden views: each keeps its last Live, paused, and the Herdr 2
-    /// space to dial on the return.
+    /// space to dial on the return. One carried by ET keeps its link
+    /// (`et/park.rs`).
     pub(crate) fn suspend_hidden(&mut self) {
         for terminal in self
             .board
@@ -28,6 +29,9 @@ impl Smoke {
             .values_mut()
             .chain(self.board.hidden_core.values_mut())
         {
+            if crate::et::park::parks(terminal) {
+                continue;
+            }
             terminal.reconnect_pending = false;
             let held = terminal.core.take().map(|core| core.name().to_owned());
             // A view opened by auto-connect that still waits for its
@@ -53,9 +57,13 @@ impl Smoke {
     }
 
     /// The selected view: its Live starts over, so no input reaches a
-    /// destination of the old connection.
+    /// destination of the old connection. One carried by ET keeps its link
+    /// (`et/park.rs`).
     pub(crate) fn suspend_selected(&mut self) {
         if !self.terminal.open && self.terminal.reconnect.target.is_empty() {
+            return;
+        }
+        if crate::et::park::parks(&mut self.terminal) {
             return;
         }
         let mismatch = self.terminal.link.stop_reason.clone();

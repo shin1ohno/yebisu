@@ -56,4 +56,24 @@ impl Session {
         }
         Some(Probe { answer })
     }
+
+    /// `check_liveness` for a link carried by ET: the session's own check
+    /// (`et/registry.rs`, `Carried::check`), which kills a revoked session,
+    /// on a thread of its own. `None` once the worker has stopped.
+    pub(crate) fn check_et_liveness(&self, carried: crate::et::registry::Carried) -> Option<Probe> {
+        if self.finished() {
+            return None;
+        }
+        let answer = Arc::new(OnceLock::new());
+        let written = Arc::clone(&answer);
+        let spawned = std::thread::Builder::new()
+            .name("yebisu-et-liveness".into())
+            .spawn(move || {
+                let _ = written.set(carried.check());
+            });
+        if spawned.is_err() {
+            let _ = answer.set(false);
+        }
+        Some(Probe { answer })
+    }
 }

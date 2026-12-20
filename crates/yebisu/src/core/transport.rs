@@ -1,0 +1,98 @@
+//! The dial of a Herdr 2 link (E2a): over ET when the host has an ET
+//! destination and may use it (`et/transport.rs` decides), else over SSH
+//! with host-key pinning, exactly as every link was dialed before. The ET
+//! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
+//! host without pins is refused over ET as over SSH. Device only: host
+//! tests drive `et/transport.rs` with a fake client.
+use super::{dial, history, ssh_stream};
+use crate::et::{
+    destination,
+    registry::Revisions,
+    seam::{self, Bootstrap, Duplex},
+    settings,
+    transport::{self as et_transport, Dialed, Env, Host},
+};
+use sheprd_core_client::{Core, CoreBackend};
+use std::time::Duration;
+
+pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
+    #[cfg(not(target_abi = "sim"))]
+    if let Some(qa) = crate::history_device::active()
+        && (qa.manifest.host != host || qa.manifest.core_session != session)
+    {
+        return Err(crate::Error::HistoryConfig(
+            "connection does not match the allocated target",
+        ));
+    }
+    // Through the saved route for a host with jumps, as the dial goes.
+    crate::shell::hosts_sheet::connect_scan::check(host)?;
+    let command = sheprd_client::core_connect_command(session)
+        .map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let et_destination = crate::setup::store()
+        .ok()
+        .and_then(|store| settings::destination_in(&store.root, host));
+    // Read only for a host with an ET destination: the default dial reads
+    // what it read before.
+    let jumps = et_destination.is_some() && has_jumps(host);
+    let facts = Host {
+        target: host,
+        destination: et_destination,
+        jumps,
+        history_qa: history_qa(),
+    };
+    let env = Env {
+        client: seam::client(),
+        resolve: &destination::system_resolve,
+        revisions: owner_revisions(),
+        current: Box::new(owner_revisions),
+    };
+    let bootstrap: Bootstrap = {
+        let host = host.to_owned();
+        Box::new(move |command: &str| {
+            let (stream, tunnel) = dial::dial(&host, command)?;
+            Ok(Box::new(ssh_stream::SshStream { stream, tunnel }) as Box<dyn Duplex>)
+        })
+    };
+    match et_transport::dial(&facts, &command, env, bootstrap, || {
+        dial::dial(host, &command)
+    })? {
+        Dialed::Et(stream) => Ok(history::backend(Core::over(stream)?)),
+        Dialed::Ssh((stream, tunnel)) => {
+            stream.set_read_timeout(Some(Duration::from_millis(10)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+            let stream = ssh_stream::SshStream { stream, tunnel };
+            #[cfg(not(target_abi = "sim"))]
+            {
+                super::connect_history_stream(stream, crate::history_device::active().is_some())
+            }
+            #[cfg(target_abi = "sim")]
+            Ok(history::backend(Core::over(stream)?))
+        }
+    }
+}
+
+/// Whether the saved `host` is reached through jumps; unknown counts as
+/// jumps, so ET is not tried.
+fn has_jumps(host: &str) -> bool {
+    match crate::setup::store().and_then(|store| store.load_hosts()) {
+        Ok(hosts) => !hosts.options_of(host).jumps.is_empty(),
+        Err(_) => true,
+    }
+}
+
+/// A history QA run observes the SSH stream; it never runs on ET.
+fn history_qa() -> bool {
+    #[cfg(not(target_abi = "sim"))]
+    {
+        crate::history_device::active().is_some()
+    }
+    #[cfg(target_abi = "sim")]
+    {
+        false
+    }
+}
+
+/// The host settings owner's revisions, for revocation (`et/registry.rs`).
+fn owner_revisions() -> Option<Revisions> {
+    crate::host_settings::authority::owner().revisions().ok()
+}
