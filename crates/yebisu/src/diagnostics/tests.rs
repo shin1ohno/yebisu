@@ -70,9 +70,10 @@ fn privacy(secret: &'static str) -> TestResult {
         let keys = value
             .as_object()
             .ok_or_else(|| io::Error::other("not object"))?;
-        assert_eq!(keys.len(), 3);
+        assert_eq!(keys.len(), 4);
         assert!(value["time"].is_number());
         assert!(value["pid"].is_number());
+        assert!(value["ms"].is_u64());
     }
     Ok(())
 }

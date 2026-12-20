@@ -47,6 +47,9 @@ pub(crate) enum Mutant {
     SelectionNativeMenu,
     /// A0: Background leaves every view's link connected (`suspend.rs`).
     SuspendKeepsLinks,
+    /// M0: a diagnostic's `ms` is wall-clock time, not the time since the
+    /// process started (`diagnostics.rs`).
+    WallClockMs,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

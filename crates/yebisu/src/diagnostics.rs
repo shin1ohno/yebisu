@@ -3,8 +3,11 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, SyncSender, sync_channel},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        OnceLock,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tracing::{Metadata, Subscriber, field::Visit, span};
 
@@ -326,7 +329,7 @@ impl Writer {
             .unwrap_or_default()
             .as_secs_f64();
         let mut line = serde_json::to_vec(&serde_json::json!({
-            "event": code, "time": time, "pid": std::process::id()
+            "event": code, "time": time, "pid": std::process::id(), "ms": process_ms()
         }))?;
         line.push(b'\n');
         if self.bytes + line.len() as u64 > MAX_BYTES {
@@ -352,5 +355,26 @@ impl Writer {
     }
 }
 
+/// Milliseconds since this process wrote its first line, on the monotonic
+/// clock: the time between two lines, which `time` (the system clock, set
+/// by the user or the network) does not give.
+fn process_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    if crate::hosts::mutants::mutated(crate::hosts::mutants::Mutant::WallClockMs) {
+        return SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            });
+    }
+    let start = *START.get_or_init(Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 #[cfg(test)]
 mod tests;
+
+// mutants::with is a host-test seam (hosts/mutants.rs).
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "diagnostics_ms_tests.rs"]
+mod ms_tests;
