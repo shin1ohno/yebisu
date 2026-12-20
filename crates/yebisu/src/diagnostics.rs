@@ -82,6 +82,28 @@ const CODES: &[&str] = &[
     "grace_return_late",
     "grace_return_stalled",
     // keep-sorted end
+    // The ET transport of Herdr 2 (docs/et-transport.md): a link dialed
+    // over ET, why a dial of a host with an ET destination took SSH, a link
+    // parked through a Background, lost, revoked, and a host pinned to SSH
+    // after repeated cuts. Codes only: no host, address or id.
+    // keep-sorted start
+    "et_dialed",
+    "et_lost",
+    "et_parked",
+    "et_pinned_ssh",
+    "et_refused_end",
+    "et_revoked",
+    "et_ssh_after_loss",
+    "et_ssh_core_failed",
+    "et_ssh_history_qa",
+    "et_ssh_jumps",
+    "et_ssh_no_revisions",
+    "et_ssh_outside_tailnet",
+    "et_ssh_pinned",
+    "et_ssh_start_failed",
+    "et_ssh_unavailable",
+    "et_ssh_unresolved",
+    // keep-sorted end
     // Saved-host routes (docs/ssh-options.md C1.6): a jump's failure class,
     // a refused route or table, and pins forgotten because no saved host
     // owns their name any more. Codes only: no host, user, port or alias.

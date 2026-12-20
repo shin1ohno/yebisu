@@ -83,6 +83,36 @@ pub(crate) enum Mutant {
     /// A2: Background keeps the selected view's Live, and with it an input
     /// destination, instead of keeping only its frame (`suspend.rs`).
     RetainKeepsLive,
+    /// E2a: an ET destination counts as inside the tailnet wherever it
+    /// resolves (`et/destination.rs`).
+    EtAnyAddress,
+    /// E2b: a host without an ET setting dials ET at its own address, as if
+    /// ET were the default (`et/transport.rs`).
+    EtByDefault,
+    /// E2a: the server side's cuts never pin a host to SSH
+    /// (`et/pinning.rs`).
+    EtIgnoresCuts,
+    /// E2a: a session made under other credential and trust revisions
+    /// still counts as valid (`et/registry.rs`).
+    EtIgnoresRevisions,
+    /// E2a: a core that lets its ET stream go leaves the session running on
+    /// the host (`et/transport.rs`).
+    EtKeepsOnDrop,
+    /// E3: Background gives up a link carried by ET like any other
+    /// (`et/park.rs`).
+    EtCoreDropped,
+    /// E3: a parked ET link that does not answer on the return is kept
+    /// (`liveness.rs`).
+    EtLossKept,
+    /// B1: a session whose watch refused to reconnect keeps its stream
+    /// open, so the core never ends (`et/transport.rs`).
+    EtRefusalKept,
+    /// N1: a session that cannot go on leaves its host's next dial on ET
+    /// (`et/transport.rs`).
+    EtFailureNotLost,
+    /// N2: Background parks the ET link of a view that the return does not
+    /// ask (`et/park.rs`).
+    EtParksUnasked,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

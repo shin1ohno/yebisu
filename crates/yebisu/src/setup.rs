@@ -408,7 +408,10 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             ))
         }
         Job::Delete(target) => {
-            let hosts = store()?.delete(&target, crate::core::workspace_root().as_deref())?;
+            let store = store()?;
+            let hosts = store.delete(&target, crate::core::workspace_root().as_deref())?;
+            // Its ET setting goes too, and its ET sessions end (E2a).
+            crate::et::settings::forget(&store.root, &target);
             Ok(Reply::Deleted(hosts, target))
         }
     }

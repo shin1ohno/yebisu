@@ -41,8 +41,10 @@ fn wiped_on_drop<T: ZeroizeOnDrop>() -> bool {
     needs_drop::<T>()
 }
 
-/// The passkey promises ZeroizeOnDrop and must have drop glue to keep it; the
-/// prover holds the passkey, and the secretbox ciphers wipe their key copies.
+/// The passkey promises ZeroizeOnDrop and must have drop glue to keep it
+/// (mutation `secret-drop-glue`). The other three lines only show that drop
+/// glue exists: crypto_secretbox's cipher has a Drop of its own, so they stay
+/// true whatever this crate does and cannot show that a key is wiped.
 #[test]
 fn secrets_have_drop_glue() {
     assert!(wiped_on_drop::<Passkey>());

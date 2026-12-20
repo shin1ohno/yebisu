@@ -687,6 +687,7 @@ impl Smoke {
         if let (SheetMode::Add | SheetMode::Edit, Some(summary)) = (session.mode, &summary) {
             check = check.child(self.options_block(flow, summary, cx));
         }
+        check = check.children(self.et_block(cx));
         if session.mode != SheetMode::Open {
             let name = self
                 .shell

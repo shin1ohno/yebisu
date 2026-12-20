@@ -55,6 +55,35 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   ET:src/base/Packet.hpp:80-85). A length below 2 or above 128 MiB is refused
   (ET:src/base/BackedReader.cpp:52-84). A CatchupBuffer entry is one serialized
   packet without its length (ET:src/base/Connection.cpp:186-188).
+- **Data packet cap.** This client accepts a data packet of at most 1 MiB
+  (`backed::MAX_DATA_PACKET`), far below ET's 128 MiB, and refuses a larger
+  declared length before any of its body is read. etterminal reads a pipe
+  session's output 16 KiB at a time
+  (ET:src/terminal/UserTerminalHandlerUnix.cpp:295-296, :394, :433), so
+  etserver's packets stay near 16.4 KiB and no genuine packet is refused. A
+  larger packet ends the session, because the next catchup would carry it
+  again. The same cap applies to every CatchupBuffer entry.
+- **Catchup memory budget.** This client accepts a CatchupBuffer of at most
+  32 MiB (`backed::CATCHUP_BUDGET`) and refuses a larger declared length before
+  any of its body is read; that ends the session and E2a falls back to SSH.
+  etserver may hold more after a long disconnection with heavy output (64 MiB
+  plus a disconnect buffer, ET:src/base/BackedWriter.hpp:31-34). The frame is
+  moved out of the receive buffer, not copied, and its entries are opened one
+  at a time in place, so a recovery holds at most the frame (32 MiB), the entry
+  being opened (its ciphertext and plaintext, 1 MiB each), the output waiting
+  for the reader (4 MiB plus one packet) and this client's own catchup, built
+  from the backup below.
+- **Backup.** This client keeps the packets it sent, at most 8 MiB
+  (`backed::BACKUP_LIMIT`, proposed), for etserver's next recovery, and drops
+  the oldest beyond that, as ET trims while connected
+  (ET:src/base/BackedWriter.cpp:37-40). A recovery that asks for a dropped
+  packet, or claims more packets than were sent, ends the session
+  (ET:src/base/BackedWriter.cpp:87-111).
+- **Counting.** A packet counts toward the SequenceHeader only once it
+  authenticates, decodes as its type and fits the session's order (below). A
+  packet whose type or flag was rewritten leaves the count where it was, so
+  the next recovery asks for the genuine packet again, as ET's reader uncounts
+  a packet that does not decode (ET:src/base/BackedReader.cpp:39-45).
 - The ciphertext is `crypto_secretbox_easy` (XSalsa20-Poly1305, tag first)
   under the 32-byte passkey. Each direction keeps a 24-byte nonce that starts
   at zero with its last byte 0 (client to server) or 1 (server to client), and
@@ -70,7 +99,8 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   (ET:src/terminal/TerminalServer.cpp:603-608, :742-743), and a payload that
   does not decode as its type. Each of these is a loss.
 - This client never rekeys. A reconnection answered with NEW_CLIENT or
-  `resetRequired` is a loss, so a key and nonce pair cannot repeat (T16).
+  `resetRequired`, or a SequenceHeader that asks for a reset, ends the session
+  before anything more is sealed, so a key and nonce pair cannot repeat (T16).
 
 ## C-ET: the contract (frozen in W0)
 
@@ -80,10 +110,15 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   (F:sheprd-core-client/src/connection.rs:138-147).
 - A read returns `TimedOut` about every 10 ms, also while disconnected. Core
   treats that kind as waiting (F:sheprd-core-client/src/connection.rs:378-383).
-  A read returns EOF only when the session has ended.
-- A write goes into a bounded resend buffer. When the buffer is full, the write
-  waits at most 5 s and then returns an error
+  A read returns EOF only when the session has ended and its output has been
+  read.
+- A write goes into a bounded resend buffer: 256 KiB of input not yet sealed
+  (`session::INPUT_LIMIT`), then the backup. When the buffer is full, the write
+  waits at most 5 s and then returns `TimedOut`
   (F:sheprd-core-client/src/connection.rs:32).
+- While 4 MiB of output (`session::OUTPUT_LIMIT`) wait for the reader, the
+  session stops reading the socket and leaves the rest to TCP's window. Its
+  clocks pause meanwhile: a reader that stalls is not a dead link.
 - A TERMINAL_BUFFER marked `is_stderr`
   (ET:src/terminal/UserTerminalHandlerUnix.cpp:37-60) never enters the Herdr 2
   stream. It goes to a separate 64 KiB buffer that drops its oldest bytes, and
@@ -97,11 +132,44 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   reconnects (ET:src/terminal/TerminalClient.cpp:687-697). Sending does not
   extend the timer (the same as the fix in ET master 1e7a769).
 - After a handshake, a connection does not count as connected until one
-  authenticated packet has been received (adversarial review item 3: a
-  recorded handshake can be replayed).
+  authenticated packet has been received on it (adversarial review item 3: a
+  recorded handshake can be replayed). CatchupBuffer entries do not count,
+  because a recorded catchup can be replayed with the handshake. Right after a
+  recovery the client sends one KEEP_ALIVE, so etserver's echo, sealed after
+  it, confirms the connection. Until it is confirmed, the connection is lost
+  when 5 s pass with no step completing and no byte arriving, so a large
+  catchup on a slow link completes as long as it keeps arriving (review
+  7d32a9f0, item 1). A peer that trickles bytes can hold an unconfirmed
+  connection open, but nothing beyond the recovery's KEEP_ALIVE is sealed on
+  it.
+- **Start order** (review of W0, item 2). On a new session the first packet
+  sealed is the INITIAL_PAYLOAD and the first packet accepted is etserver's
+  INITIAL_RESPONSE (ET:src/terminal/TerminalServer.cpp:417-418, :796-799).
+  KEEP_ALIVE, input, `check_now()` and `kill()` start only after the
+  INITIAL_RESPONSE. Any other packet before it, and any INITIAL_RESPONSE after
+  it, is a loss: an empty payload decodes both as KEEP_ALIVE and as
+  INITIAL_RESPONSE, and the type byte that tells them apart has no MAC.
+- **Accepted outcomes.** The first connection succeeds only with NEW_CLIENT
+  and `resetRequired` false, a reconnection only with RETURNING_CLIENT and
+  `resetRequired` false, in both cases after the reset proof verifies
+  (ET:src/base/ClientConnection.cpp:193-207). Every other proven answer ends
+  the session before anything more is sealed (T5, T16).
+- **Answers without a proof.** A final answer without a challenge or a proof
+  (INVALID_KEY, MISMATCHED_PROTOCOL, RETRY_LATER,
+  ET:src/base/ServerConnection.cpp:76-79, :135-160) is a loss. RETRY_LATER is
+  retried after 1 s on a reconnection, at most 30 times in a row
+  (`session::RETRY_LATER_LIMIT`); INVALID_KEY, MISMATCHED_PROTOCOL and an
+  answer that skips the challenge end the session. Every failure before
+  etserver's INITIAL_RESPONSE ends the session, RETRY_LATER on the first
+  connection, a failed dial and a timeout included, so a passkey never starts
+  a second session (T16; review 7d32a9f0, item 3).
 - `check_now()` sends one KEEP_ALIVE and reports the link alive if an
-  authenticated reply arrives within 3 s. It runs on a worker and never blocks
-  the UI thread (R:AGENTS.md:9).
+  authenticated reply arrives within 3 s. The probe has its own 3 s deadline,
+  apart from the keep-alive clock's, and a probe left unanswered loses the
+  connection (review 7d32a9f0, item 2). While the output waits for its reader,
+  the session reads nothing and sends the probe only once the reader catches
+  up, so `check_now()` reports false without losing the connection. It runs on
+  a worker and never blocks the UI thread (R:AGENTS.md:9).
 - `kill()` sends KILL_SESSION (ET:docs/protocol.md:143): a TERMINAL_INFO with
   `command = KILL_SESSION` and `commandversion = 1`
   (ET:src/terminal/TerminalClient.cpp:438-443).
@@ -114,13 +182,17 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   (ET:src/terminal/TerminalClientMain.cpp:544-546).
 - It passes `-l "$HOME/.local/state/yebisu-et"` (mode 700) and writes one line
   to etterminal's standard input:
-  `XXX<16 letters or digits>/<32 letters or digits>_xterm-256color`
-  (ET:src/terminal/TerminalMain.cpp:146-161). Unlike the C++ client, it never
+  `XXX<13 letters or digits>/<32 letters or digits>_xterm-256color`, a
+  16-character id as the C++ client sends
+  (ET:src/terminal/SshSetupHandler.cpp:184-188,
+  ET:src/terminal/TerminalMain.cpp:146-161). Unlike the C++ client, it never
   puts the line in an argv `echo` (ET:src/terminal/SshSetupHandler.cpp:98-99).
 - Because the `XXX` prefix makes etterminal generate a new id and passkey
   (ET:src/terminal/TerminalMain.cpp:149-155), the client reads the real pair
   from the `IDPASSKEY:` line (ET:src/terminal/TerminalMain.cpp:233), with a
-  bounded, strict parser (ET:src/terminal/SshSetupHandler.cpp:19-48).
+  bounded, strict parser (ET:src/terminal/SshSetupHandler.cpp:19-48): the
+  first `IDPASSKEY:` counts, the line must start within 64 KiB of output, and
+  the placeholder passkey printed back is refused.
 - The InitialPayload is a pipe session: `no_pty = true`, the command
   `sheprd_client::core_connect_command(session)`
   (F:sheprd-client/src/ssh/core.rs:6-18, also used at Y:core.rs:915),
@@ -134,8 +206,12 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 - **Passkey storage and lifetime.** The passkey lives only in the device's
   memory. A pipe session cannot continue after the client process dies
   (ET:docs/protocol.md:131-137), so storing it would be of no use. `Passkey`
-  has no Debug, Display, Clone or serde, is zeroized on drop and is never
-  logged. Its lifetime is the shorter of the process and D5 (proposed 1 h).
+  has no Debug, Display, Clone or serde and is never logged. Its own bytes are
+  zeroized on drop, but the wipe is best effort: moving a value may leave its
+  bytes in the old stack slot, each secretbox cipher keeps its own key copy,
+  and blake2's MAC keeps the key in a block that it wipes only under blake2's
+  `zeroize` feature, which stays off because enabling it changes Cargo.lock.
+  Its lifetime is the shorter of the process and D5 (proposed 1 h).
   The client sends KILL_SESSION on an explicit disconnect, on host removal and
   on the revocation conditions of E2a.
 - **Instead of host-key pinning.** The passkey is received only inside an SSH
@@ -161,9 +237,9 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 
 | # | Threat | Mitigation | Verified by |
 |---|---|---|---|
-| T1 | The passkey leaks from device memory, a crash log or diagnostics | Memory only, zeroize, no Debug, diagnostics allowlist | E1a type tests, E1d log grep |
+| T1 | The passkey leaks from device memory, a crash log or diagnostics | Memory only, best-effort zeroize, no Debug, diagnostics allowlist | E1a type tests, E1d log grep |
 | T2 | The passkey appears in the host's argv or logs | Passed on standard input. `XXX` makes etterminal generate a new one | E1d grep with a control, E2a command string test |
-| T3 | Impersonation of the server on reconnection (instead of a pin) | A replayed handshake cannot be prevented, so the client is not connected until an authenticated packet arrives. Every payload is MACed | E1b replay server, E1d |
+| T3 | Impersonation of the server on reconnection (instead of a pin) | A replayed handshake cannot be prevented, so the client is not connected until an authenticated packet arrives on the connection. Every payload is MACed | E1b replay test (tests/handshake.rs), E1d |
 | T4 | Replay of the client's proof | The proof is bound to the challenge (ET:src/base/CryptoHandler.cpp:34-50). The bypass through the legacy request is T9 | E1b |
 | T5 | A forced reset breaks the Herdr 2 frame | A reset is a loss, and SSH dials anew | E1b, E3 |
 | T6 | Nonce reuse across reconnections | One crypto state per direction that never goes back | E1a property test |
@@ -172,10 +248,10 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 | T9 | Takeover through the plaintext client id and the legacy handshake (ET:src/base/ServerConnection.cpp:105-116) | Tailnet destinations only, H2, closing the id's leak paths, SSH pinning after repeated cuts. DoS and history loss remain | E1d hijack.rs, H2 |
 | T10 | Other users on the host | The registration endpoint is a 0777 unix socket (ET:src/terminal/UserTerminalRouter.cpp:13-16), but replacing a terminal needs the same passkey (:142-148) and the uid comes from the peer credentials (:116-125). What leaks is the log file name and the client id in logs, material for T9, closed by the private `-l` directory and D9 | E1d log permissions |
 | T11 | Lost device | Key revocation, stopping by the marker, D5 | E4 |
-| T12 | Crafted packets from a malicious host | Bounded, strict decoders that never panic | E1a |
-| T13 | A rewritten SequenceHeader makes catchup skip data | The nonce advances only for authentic packets (ET:src/base/CryptoHandler.cpp:201-212). A gap is a loss | E1b |
+| T12 | Crafted packets from a malicious host | Bounded, strict decoders that never panic; the 1 MiB packet cap and the 32 MiB catchup budget | E1a, E1b |
+| T13 | A rewritten SequenceHeader makes catchup skip data | The nonce advances only for authentic packets that decode as their type (ET:src/base/CryptoHandler.cpp:201-212). A gap is a loss | E1b |
 | T14 | Supply chain of the new crate and of CI's PPA | Cargo.lock pinning, pinned apt version, SHA-pinned actions | E1d review |
-| T15 | Rewriting the packet type or encryption flag (outside the MAC) | Flag other than 1, a KEEP_ALIVE with a payload and unknown types are losses. On the tailnet, WireGuard prevents on-path rewriting | E1a, E1b |
+| T15 | Rewriting the packet type or encryption flag (outside the MAC) | Flag other than 1, a KEEP_ALIVE with a payload, an INITIAL_RESPONSE out of order and unknown types are losses that leave the count, so recovery resends the genuine packet. On the tailnet, WireGuard prevents on-path rewriting | E1a, E1b |
 | T16 | Key and nonce reuse by retrying the first connection | A failed first connection discards its passkey. NEW_CLIENT or `resetRequired` on reconnection is a loss before anything is encrypted | E1b negative control |
 
 ## Reconnection takeover (unsolved in ET 7.1.1)
@@ -262,8 +338,14 @@ owner's devices (setup does not manage the ACL today).
 ## Verification in this crate
 
 - Tests live in `crates/yebisu-et/tests/`, one file per layer: `secret.rs`,
-  `wire.rs`, `proto.rs`, `crypto.rs`. They run under `just test`
-  (`cargo test --workspace`).
+  `wire.rs`, `proto.rs`, `crypto.rs`, `handshake.rs`, `backed.rs`,
+  `keepalive.rs`, `session.rs`, `stream.rs` and `bootstrap.rs`. They run under
+  `just test` (`cargo test --workspace`).
+- `tests/support/fake_server.rs` is a fake etserver: the server side of the
+  handshake, recovery and session, with hostile answers on demand. Its proofs
+  are built from CryptoHandler.cpp's message layout, apart from the crate's
+  `Prover`. The session tests drive it with simulated time, so a 600 s stall
+  takes no wall time; the stream tests serve it on a localhost TCP port.
 - Known-answer vectors are in `tests/support/*_vectors.rs`, generated by
   `crates/yebisu-et/scripts/et-vectors.py` from ET's source at the pinned
   commit and from libsodium, the library etserver links. The script also
@@ -273,4 +355,5 @@ owner's devices (setup does not manage the ACL today).
 - `crates/yebisu-et/scripts/mutations.py` is the negative control of every
   check: each case breaks one property in the source and requires the test
   that guards it to fail (`--check-anchors` validates the cases without
-  cargo).
+  cargo). One check has no case: the packet counters' `CounterExhausted`
+  needs 2^64 packets to reach.

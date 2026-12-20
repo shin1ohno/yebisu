@@ -91,12 +91,16 @@ pub fn keyed_hash(key: &[u8; PASSKEY_LEN], message: &[u8]) -> Result<[u8; PROOF_
     Ok(out)
 }
 
+/// The MAC keeps the key in its first block and wipes it only under blake2's
+/// `zeroize` feature, which stays off here because turning it on changes
+/// Cargo.lock; docs/et-transport.md records the copy under T1.
 fn keyed_mac(key: &[u8; PASSKEY_LEN]) -> Result<Blake2bMac<U32>> {
     <Blake2bMac<U32> as blake2::digest::KeyInit>::new_from_slice(key).map_err(|_| Error::Primitive)
 }
 
-/// Keys a cipher from the passkey in place, without a copy of the key on the
-/// stack; the cipher wipes its own copy when it drops.
+/// Keys a cipher from the passkey. The cipher keeps its own copy of the key
+/// and wipes it when it drops, but moving the cipher may leave earlier copies
+/// on the stack, so the wipe is best effort (docs/et-transport.md, T1).
 fn cipher(passkey: &Passkey) -> Result<XSalsa20Poly1305> {
     <XSalsa20Poly1305 as crypto_secretbox::KeyInit>::new_from_slice(passkey.key())
         .map_err(|_| Error::Primitive)
@@ -174,14 +178,28 @@ impl Opener {
     /// counter where it was (ET:src/base/CryptoHandler.cpp:201-212), so a
     /// forged or replayed packet cannot move this side out of step.
     pub fn open(&mut self, packet: &SealedPacket) -> Result<Vec<u8>> {
+        self.open_with(packet, |plaintext| Ok(plaintext.to_vec()))
+    }
+
+    /// Opens the next packet and hands its plaintext to `accept`. The counter
+    /// advances only when the packet authenticates and `accept` takes it, as
+    /// ET's reader uncounts a packet that does not decode
+    /// (ET:src/base/BackedReader.cpp:39-45): the next recovery then asks the
+    /// peer to send it again instead of skipping it.
+    pub fn open_with<T>(
+        &mut self,
+        packet: &SealedPacket,
+        accept: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let counter = self.counter.checked_add(1).ok_or(Error::CounterExhausted)?;
         let nonce = Nonce::from(packet_nonce(self.direction, counter));
         let plaintext = self
             .cipher
             .decrypt(&nonce, packet.ciphertext())
             .map_err(|_| Error::Authentication)?;
+        let accepted = accept(&plaintext)?;
         self.counter = counter;
-        Ok(plaintext)
+        Ok(accepted)
     }
 
     /// The packets opened so far.

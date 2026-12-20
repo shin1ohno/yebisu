@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 pub(crate) struct Reconnect {
     pub automatic: bool,
     pub suspended: bool,
+    /// The link outlived the last Background on ET (`et/park.rs`); the
+    /// return asks it instead of dialing.
+    pub parked: bool,
     pub target: String,
     pub core_session_on_return: Option<String>,
     generations: BTreeMap<String, u64>,
@@ -19,6 +22,7 @@ impl Default for Reconnect {
         Self {
             automatic: true,
             suspended: false,
+            parked: false,
             target: String::new(),
             core_session_on_return: None,
             generations: BTreeMap::new(),
@@ -194,8 +198,10 @@ impl Smoke {
                         .then(|| (host.clone(), name))
                     })
                     .collect::<Vec<_>>();
+                // A link parked on ET is asked, not dialed (`et/park.rs`).
                 if returned
                     && self.terminal.open
+                    && !self.terminal.reconnect.parked
                     && self.terminal.reconnect.automatic
                     && self.terminal.live.version_mismatch.get().is_none()
                 {
@@ -209,6 +215,9 @@ impl Smoke {
                 }
                 if start_over {
                     self.auto_connect_on_return(cx);
+                }
+                if returned {
+                    self.check_parked_links(cx);
                 }
             }
             // Losing scene focus is not backgrounding: retain both transports,

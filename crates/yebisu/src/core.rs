@@ -92,6 +92,11 @@ mod stop_guard_tests;
 mod store;
 #[cfg(test)]
 mod tests;
+// The dial: ET or SSH (E2a).
+#[cfg(target_os = "ios")]
+mod transport;
+#[cfg(target_os = "ios")]
+pub(crate) use transport::connect;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
@@ -904,33 +909,6 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
         return Some(root.join(format!("qa-{}", std::process::id())));
     }
     Some(root)
-}
-
-#[cfg(target_os = "ios")]
-pub(crate) fn connect(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
-    use std::time::Duration;
-    #[cfg(not(target_abi = "sim"))]
-    if let Some(qa) = crate::history_device::active()
-        && (qa.manifest.host != host || qa.manifest.core_session != session)
-    {
-        return Err(crate::Error::HistoryConfig(
-            "connection does not match the allocated target",
-        ));
-    }
-    // Through the saved route for a host with jumps, as the dial goes.
-    crate::shell::hosts_sheet::connect_scan::check(host)?;
-    let command = sheprd_client::core_connect_command(session)
-        .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    let (stream, tunnel) = dial::dial(host, &command)?;
-    stream.set_read_timeout(Some(Duration::from_millis(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let stream = ssh_stream::SshStream { stream, tunnel };
-    #[cfg(not(target_abi = "sim"))]
-    {
-        connect_history_stream(stream, crate::history_device::active().is_some())
-    }
-    #[cfg(target_abi = "sim")]
-    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]

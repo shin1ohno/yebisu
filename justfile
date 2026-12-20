@@ -24,6 +24,8 @@ test:
     python3 scripts/guarded.py cargo test --locked --workspace
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
+    # Trial only, reverted in the next commit: record the negative controls of review 7d32a9f0.
+    python3 scripts/guarded.py python3 -I -B crates/yebisu-et/scripts/mutations.py session-catchup-progress keepalive-probe-deadline keepalive-probe-missed keepalive-missed keepalive-poll-extends session-handshake-timeout handshake-replay session-keepalive-missed session-keepalive-missed-600 stream-redial
 
 bump-fork REV:
     python3 scripts/bump-fork.py {{REV}}

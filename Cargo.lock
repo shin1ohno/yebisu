@@ -7388,6 +7388,7 @@ dependencies = [
  "toml 1.1.6+spec-1.1.0",
  "tracing",
  "unicode-width",
+ "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
 ]

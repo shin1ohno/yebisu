@@ -56,7 +56,8 @@ impl Liveness {
 }
 
 /// Asks `view`'s link, unless it is not redialed anyway: a manual view or
-/// a version mismatch waits for Reconnect.
+/// a version mismatch waits for Reconnect. A link carried by ET is asked
+/// with its session's own check (`et/registry.rs`, `Carried::check`).
 fn ask(view: &mut TerminalView) -> Option<Asked> {
     if !view.reconnect.automatic || view.live.version_mismatch.get().is_some() {
         return None;
@@ -65,9 +66,13 @@ fn ask(view: &mut TerminalView) -> Option<Asked> {
         view.link.check_liveness();
         return None;
     };
+    let probe = match crate::et::registry::carried(view.link.generation) {
+        Some(carried) => core.check_et_liveness(carried)?,
+        None => core.check_liveness()?,
+    };
     Some(Asked {
         generation: view.link.generation,
-        probe: core.check_liveness()?,
+        probe,
     })
 }
 
@@ -89,6 +94,41 @@ impl Smoke {
         {
             asked.extend(ask(view));
         }
+        self.await_answers(asked, cx);
+    }
+
+    /// E3: the return after a Background that parked links on ET
+    /// (`et/park.rs`) asks each of them; one whose session ended meanwhile
+    /// is dialed again at once, over SSH.
+    pub(crate) fn check_parked_links(&mut self, cx: &mut Context<Self>) {
+        let mut asked = Vec::new();
+        let mut ended = Vec::new();
+        for view in std::iter::once(&mut self.terminal)
+            .chain(self.board.hidden.values_mut())
+            .chain(self.board.hidden_core.values_mut())
+        {
+            if !std::mem::take(&mut view.reconnect.parked) {
+                continue;
+            }
+            match ask(view) {
+                Some(link) => asked.push(link),
+                None if view.core.as_ref().is_some_and(|core| core.finished()) => {
+                    ended.push(view.link.generation);
+                }
+                None => {}
+            }
+        }
+        for generation in ended {
+            self.redial_unanswered(generation, cx);
+        }
+        if !asked.is_empty() {
+            self.await_answers(asked, cx);
+        }
+    }
+
+    /// Reads the answers of `asked` until each answered, failed or ran out
+    /// of time; replaces the reads of an earlier return.
+    fn await_answers(&mut self, asked: Vec<Asked>, cx: &mut Context<Self>) {
         let liveness = &mut self.grace.liveness;
         liveness.round = liveness.round.wrapping_add(1);
         liveness.asked = asked;
@@ -142,10 +182,19 @@ impl Smoke {
     }
 
     /// The same dial as `core_redial` makes for a link that ended, for the
-    /// view whose link is still `generation`.
+    /// view whose link is still `generation`. A link carried by ET is
+    /// abandoned first: its session is killed, its queued input cancelled,
+    /// and its host's dial is SSH (E3).
     fn redial_unanswered(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if mutated(Mutant::EtLossKept) && crate::et::registry::carried(generation).is_some() {
+            return;
+        }
+        let lost_et = crate::et::registry::abandon(generation);
         if self.terminal.link.current(generation) {
             if self.terminal.open && self.terminal.core.is_some() {
+                if lost_et && let Some(core) = &self.terminal.core {
+                    core.invalidate_input();
+                }
                 crate::diagnostics::record("grace_redial_unanswered");
                 // The frame stays on screen while the dial runs.
                 self.terminal.retain_frame(self.board.selection);
@@ -170,6 +219,9 @@ impl Smoke {
             // (`open_auto_connected`), and `core_redial` keeps asking for
             // the space when its server cannot be asked (review B1).
             view.core.take().map(|core| {
+                if lost_et {
+                    core.invalidate_input();
+                }
                 let name = core.name().to_owned();
                 view.reconnect.core_session_on_return = Some(name.clone());
                 view.live.connected = false;

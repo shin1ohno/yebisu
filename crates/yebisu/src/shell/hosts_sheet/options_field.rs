@@ -3,6 +3,9 @@
 //! frame (`options_summary`) and feeds `AddHostFlow::sync_options`, which
 //! may refuse an edit (a job runs, or the host is trusted): the sheet then
 //! puts the flow's text back.
+//!
+//! E2b: the Edit host sheet's ET destination is the same field with its
+//! own identifiers, placeholder and length (`options_et.rs`).
 use super::field_paint::{FieldPaint, border};
 use crate::{
     hosts::ssh_options::MAX_OPTIONS_BYTES,
@@ -13,25 +16,72 @@ use gpui::{prelude::*, *};
 use std::ops::Range;
 
 pub(super) const PLACEHOLDER: &str = "-J user@jump";
-/// The field takes a little more than the parser reads, so a too-long text
-/// shows its reason instead of stopping the keyboard.
-const MAX_FIELD_BYTES: usize = 2 * MAX_OPTIONS_BYTES;
+pub(super) const ET_PLACEHOLDER: &str = "host.tailnet-name.ts.net";
+
+/// Which of the sheet's one-line fields this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FieldKind {
+    SshOptions,
+    EtDestination,
+}
+
+impl FieldKind {
+    const fn id(self) -> &'static str {
+        match self {
+            Self::SshOptions => "host-options-field",
+            Self::EtDestination => "host-et-destination",
+        }
+    }
+
+    const fn placeholder(self) -> &'static str {
+        match self {
+            Self::SshOptions => PLACEHOLDER,
+            Self::EtDestination => ET_PLACEHOLDER,
+        }
+    }
+
+    fn qa_mark(self) -> Option<AnyElement> {
+        match self {
+            Self::SshOptions => {
+                crate::qa_ax::mark(crate::qa_ax::ids::HOSTS_OPTIONS_FIELD, "SSH options")
+            }
+            Self::EtDestination => {
+                crate::qa_ax::mark(crate::qa_ax::ids::HOSTS_ET_DESTINATION, "ET destination")
+            }
+        }
+    }
+
+    /// The field takes a little more than the parser reads, so a too-long
+    /// text shows its reason instead of stopping the keyboard.
+    const fn max_bytes(self) -> usize {
+        match self {
+            Self::SshOptions => 2 * MAX_OPTIONS_BYTES,
+            Self::EtDestination => 2 * crate::et::destination::MAX_DESTINATION_BYTES,
+        }
+    }
+}
 
 pub(super) struct OptionsField {
     input: Input,
     focus: FocusHandle,
     enabled: bool,
+    kind: FieldKind,
     pub(super) painted: FieldPaint,
 }
 
 impl OptionsField {
     pub(super) fn new(text: String, cx: &mut Context<Self>) -> Self {
+        Self::of(FieldKind::SshOptions, text, cx)
+    }
+
+    pub(super) fn of(kind: FieldKind, text: String, cx: &mut Context<Self>) -> Self {
         let mut input = Input::default();
         input.set_text(text);
         Self {
             input,
             focus: cx.focus_handle(),
             enabled: true,
+            kind,
             painted: FieldPaint::default(),
         }
     }
@@ -70,7 +120,7 @@ impl OptionsField {
             .unwrap_or(&self.input.selected);
         let start = self.input.byte(chosen.start);
         let end = self.input.byte(chosen.end.max(chosen.start));
-        if self.input.text.len() - (end - start) + text.len() > MAX_FIELD_BYTES {
+        if self.input.text.len() - (end - start) + text.len() > self.kind.max_bytes() {
             return;
         }
         self.input.replace(range, text, marked, selected);
@@ -148,9 +198,10 @@ impl OptionsField {
 impl Render for OptionsField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        let kind = self.kind;
         div()
-            .id("host-options-field")
-            .debug_selector(|| "host-options-field".into())
+            .id(kind.id())
+            .debug_selector(move || kind.id().into())
             .track_focus(&self.focus)
             .h(px(super::view::HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
@@ -174,7 +225,7 @@ impl Render for OptionsField {
                             let active = this.active(window);
                             this.painted = FieldPaint::paint(
                                 &this.input,
-                                PLACEHOLDER,
+                                kind.placeholder(),
                                 active,
                                 bounds,
                                 window,
@@ -187,10 +238,7 @@ impl Render for OptionsField {
                 )
                 .size_full(),
             )
-            .children(crate::qa_ax::mark(
-                crate::qa_ax::ids::HOSTS_OPTIONS_FIELD,
-                "SSH options",
-            ))
+            .children(kind.qa_mark())
     }
 }
 
