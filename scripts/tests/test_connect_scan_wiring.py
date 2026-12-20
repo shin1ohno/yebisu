@@ -20,7 +20,7 @@ ROUTED = re.compile(r"\bscan_host_key_routed\(")
 # The connect sites and the text that starts each one's connect.
 SITES = {
     "terminal_view.rs": "fn start_herdr1_connection_inner(",
-    "core.rs": "pub(crate) fn connect(host: &str, session: &str)",
+    "core/transport.rs": "pub(crate) fn connect(host: &str, session: &str)",
     "forwards/worker.rs": "impl Connector for SshConnector {",
 }
 

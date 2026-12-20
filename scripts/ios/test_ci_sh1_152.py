@@ -236,6 +236,8 @@ UNRELATED = {
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
     "error": "crate error type; a break here fails the compile in the check job",
+    "et": "outside the checks: the ET transport of Herdr 2, called from core/transport.rs, liveness.rs, suspend.rs and "
+          "the Edit host sheet; it dials ET only for a host saved with an ET destination, which no edit-menu check saves",
     "find": "P13 search; test_find_search_change_skips_it keeps search changes off edit-menu pull requests. Its closing-press "
             "check runs on every terminal KeyDown (terminal_controls.rs) but owns no key unless search was open; push to main runs edit-menu",
     "find_view": "P13 search bar and its open/close focus, which no edit-menu check opens (same decision as find)",
