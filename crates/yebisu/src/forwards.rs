@@ -164,6 +164,9 @@ pub(crate) struct Forwards {
     /// The app is off screen: a forward that reports paused stays paused.
     background: bool,
     open_hint_shown: bool,
+    /// `reopen` calls, for the Background grace's tests.
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub(crate) reopened: u32,
 }
 
 impl Forwards {
@@ -189,6 +192,8 @@ impl Forwards {
             pausing: None,
             background: false,
             open_hint_shown: false,
+            #[cfg(all(test, not(target_os = "ios")))]
+            reopened: 0,
         }
     }
 
@@ -364,6 +369,29 @@ impl Forwards {
             }
         }
         self.entries = entries;
+    }
+
+    /// The app is active after a Background grace that may have run out
+    /// unseen: the system can suspend the app before the grace's timer gives
+    /// the forwards up, and take their listening sockets meanwhile (review
+    /// 15). Every running forward closes now and opens again on its port
+    /// once its worker reports it paused (`poll`); a paused one opens now.
+    pub(crate) fn reopen(&mut self) {
+        #[cfg(all(test, not(target_os = "ios")))]
+        {
+            self.reopened += 1;
+        }
+        self.active();
+        let now = Instant::now();
+        for forward in self
+            .entries
+            .iter_mut()
+            .filter(|forward| forward.state.live())
+        {
+            if let Some(worker) = forward.worker.as_mut() {
+                worker.send(Command::PauseAt(now));
+            }
+        }
     }
 
     /// Takes each worker's latest report. `name` gives a host's display

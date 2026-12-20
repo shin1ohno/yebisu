@@ -22,6 +22,8 @@ mod lifecycle;
 mod model;
 #[path = "forwards_tests/reasons.rs"]
 mod reasons;
+#[path = "forwards_tests/reopen.rs"]
+mod reopen;
 #[path = "forwards_tests/scan.rs"]
 mod scan;
 #[path = "forwards_tests/worker.rs"]

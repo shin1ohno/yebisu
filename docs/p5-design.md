@@ -14,7 +14,19 @@ not an empty replacement. The existing known_hosts file alone supplies trust;
 saving an address never trusts it. All file, SSH and Keychain calls run on a
 background worker. The UI serializes store jobs and displays errors.
 
-Inactive/Background/Disconnected invalidates the current Link immediately.
+Inactive invalidates nothing. On an iPad, Background keeps the links for a
+20 s grace while the system grants background time, and invalidates them as
+before at the grace's end, when the system refuses background time, and at
+Disconnected; a Mac's Background counts as Inactive. Port forwards stay open
+during the grace. Active within the grace asks each kept link whether it lives
+and dials again only one that fails: a Herdr 2 link that does not answer a
+request within 2 s, a Herdr 1 link the fork's liveness check ends. Active later
+than the grace does the same and also reopens the port forwards, since the
+system may have suspended the app meanwhile. The grace measures time on the
+system clock, which runs while the device sleeps, and its timer counts only
+for its own hold. Host tests and Simulator QA launches get no grace unless a
+test grants it.
+
 Active after suspension makes one new attempt by default, through the existing
 P2 scan/authentication gate and independently pin-checking SSH connection.
 Version mismatch disables automatic attempts. Network failure is displayed;

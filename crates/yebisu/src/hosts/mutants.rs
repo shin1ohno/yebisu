@@ -50,6 +50,20 @@ pub(crate) enum Mutant {
     /// M0: a diagnostic's `ms` is wall-clock time, not the time since the
     /// process started (`diagnostics.rs`).
     WallClockMs,
+    /// A1 (2): the grace's end gives nothing up (`reconnect.rs`).
+    GraceKeepsAtExpiry,
+    /// A1 (3): a return within the grace dials every view again, as a
+    /// return after Background did (`reconnect.rs`).
+    GraceRedialsAll,
+    /// A1 (6), review 14: a grace timer of an earlier hold ends the current
+    /// one (`grace.rs`).
+    GraceIgnoresGeneration,
+    /// A1, review 13: a Herdr 2 link counts as alive while `Core::is_lost`
+    /// is false, without asking it anything (`core/liveness.rs`).
+    LivenessReadsFlag,
+    /// A1, review 15: a return later than the grace leaves the port
+    /// forwards as they are (`liveness.rs`).
+    LateKeepsForwards,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

@@ -57,6 +57,7 @@ mod image_tests;
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod live_core_tests;
+pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
@@ -395,6 +396,8 @@ pub(crate) struct Session {
     /// The diagnostics code of the failure that ended the worker; unset
     /// while it runs and when it stopped without one (`ended_code`).
     ended: Arc<OnceLock<&'static str>>,
+    /// The worker's connection once dialed, for `check_liveness`.
+    connection: liveness::Connection,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -536,6 +539,8 @@ impl Session {
         let stopped = stop.clone();
         let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
+        let connection = liveness::Connection::default();
+        let dialed_connection = connection.clone();
         let retire_host = host.clone();
         std::thread::Builder::new()
             .name("yebisu-core".into())
@@ -567,6 +572,7 @@ impl Session {
                     let writes_ready =
                         Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
                     crate::diagnostics::record("herdr2_connected");
+                    let _ = dialed_connection.set(backend.clone());
                     // Its own thread, never the worker loop below. Dropped
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
@@ -672,6 +678,7 @@ impl Session {
             removal,
             finished,
             ended,
+            connection,
         })
     }
     /// The worker has stopped: dial failure, a lost session or a retirement.

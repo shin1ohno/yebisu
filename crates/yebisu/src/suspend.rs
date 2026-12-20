@@ -9,6 +9,16 @@ use crate::{
 use std::sync::{Arc, Mutex};
 
 impl Smoke {
+    /// Every view's link, at a Background without a grace, at the grace's
+    /// end (`background_grace.rs`) and at Disconnected.
+    pub(crate) fn suspend_links(&mut self) {
+        self.handoff.cancel();
+        self.handoff.selection = None;
+        self.terminal.reconnect.suspended = true;
+        self.suspend_hidden();
+        self.suspend_selected();
+    }
+
     /// The hidden views: each keeps its last Live, paused, and the Herdr 2
     /// space to dial on the return.
     pub(crate) fn suspend_hidden(&mut self) {

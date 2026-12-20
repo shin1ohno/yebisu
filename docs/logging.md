@@ -17,7 +17,9 @@ process wrote its first line, on the monotonic clock, so the time between two
 lines (an `active` and the next `herdr2_connected`, say) does not move when the
 system clock is set. The writer takes `ms` when it writes the line; the queue
 adds its wait, which is short while the queue is not full. It records startup, window result,
-lifecycle, connection transitions, the display keep-awake hold (`keep_awake_on`,
+lifecycle, the iPad's Background grace (`grace_held`, `grace_refused`,
+`grace_expired`, `grace_return`, `grace_return_late`, `grace_redial_unanswered`;
+docs/p5-design.md), connection transitions, the display keep-awake hold (`keep_awake_on`,
 `keep_awake_off`, `keep_awake_refused`) and error categories. It does not serialize
 tracing messages, span fields, host messages, addresses, terminal output,
 keys, IME, clipboard data, credentials or error bodies. A panic hook enqueues

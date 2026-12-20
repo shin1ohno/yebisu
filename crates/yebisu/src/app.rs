@@ -19,6 +19,8 @@ pub(crate) struct Smoke {
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
     pub(crate) forwards: crate::forwards::Forwards,
+    /// The iPad's Background grace (`background_grace.rs`).
+    pub(crate) grace: crate::background_grace::BackgroundGrace,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -199,6 +201,7 @@ impl Smoke {
             find_handoff: Default::default(),
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
+            grace: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),

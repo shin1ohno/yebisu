@@ -69,6 +69,18 @@ const CODES: &[&str] = &[
     // How a Herdr 2 link's tunnel ended locally (the SDK's teardown receipt).
     "core_teardown_complete",
     "core_teardown_unproven",
+    // The iPad's Background grace (docs/p5-design.md): the links held, the
+    // system refused background time, the grace ran out, a return to held
+    // links (late: after the grace), and a held link dialed again because
+    // it did not answer. Codes only: no host or space name.
+    // keep-sorted start
+    "grace_expired",
+    "grace_held",
+    "grace_redial_unanswered",
+    "grace_refused",
+    "grace_return",
+    "grace_return_late",
+    // keep-sorted end
     // Saved-host routes (docs/ssh-options.md C1.6): a jump's failure class,
     // a refused route or table, and pins forgotten because no saved host
     // owns their name any more. Codes only: no host, user, port or alias.

@@ -49,7 +49,8 @@ pub(crate) fn on_mac() -> bool {
 }
 
 /// The phase as connections, port forwards and notifications follow it.
-/// iPadOS suspends an app soon after Background, so they stop there. A Mac
+/// iPadOS suspends an app soon after Background, so they stop there, once
+/// the grace the system grants has run out (`background_grace.rs`). A Mac
 /// sends Background for a minimised window and keeps the app running, so there
 /// it means no more than Inactive. Closing the window still ends them: the
 /// window's view is dropped, and Disconnected stays Disconnected.
@@ -62,7 +63,9 @@ fn connection_phase(phase: AppLifecyclePhase, on_mac: bool) -> AppLifecyclePhase
 
 impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
-        let connections = connection_phase(phase, self.on_mac);
+        // An iPad's Background holds the links for a grace, as Inactive.
+        let entered = self.enter_grace(phase, connection_phase(phase, self.on_mac), cx);
+        let connections = entered.connections;
         // An inactive scene (app switcher, Control Center) may never deliver
         // the finger's end: drop a claimed touch range without copying. Here,
         // since `lifecycle_inner` returns early while suspended.
@@ -77,7 +80,13 @@ impl Smoke {
         self.keep_awake.lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
         self.forwards_lifecycle(connections);
+        if let Some(late) = entered.held {
+            self.check_held_links(late, cx);
+        }
         self.sync_keep_awake(cx);
+        // Background time a Disconnected ended, given back once the links
+        // are given up.
+        drop(entered.task);
     }
 
     /// UIKit may suspend the process right after Inactive or Background, and
@@ -126,11 +135,7 @@ impl Smoke {
                 if self.terminal.reconnect.suspended {
                     return;
                 }
-                self.handoff.cancel();
-                self.handoff.selection = None;
-                self.terminal.reconnect.suspended = true;
-                self.suspend_hidden();
-                self.suspend_selected();
+                self.suspend_links();
             }
             AppLifecyclePhase::Active => {
                 self.terminal.restore_stop_reason();
@@ -209,11 +214,16 @@ impl Smoke {
             // Losing scene focus is not backgrounding: retain both transports,
             // their input destinations and any staged clipboard ownership.
             AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {
-                // A minimised window draws no frame, and only a frame reports
-                // a lost focus. Herdr 1 holds back the notifications of the
-                // tab a focused client shows, so say it here.
+                // A minimised window, or an iPad holding its links off
+                // screen, draws no frame, and only a frame reports a lost
+                // focus. Herdr 1 holds back the notifications of the tab a
+                // focused client shows, so say it here. Only a Mac's return
+                // asks again for hosts without a view; an iPad's return to
+                // held links keeps them (`liveness.rs`).
                 if phase == AppLifecyclePhase::Background {
-                    self.minimised = true;
+                    if self.on_mac {
+                        self.minimised = true;
+                    }
                     self.terminal.report_surface_focus(false);
                 }
             }
