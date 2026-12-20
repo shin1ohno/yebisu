@@ -5,6 +5,8 @@
 //! threat T1). On an established connection every error is a loss: the caller
 //! drops the connection and reconnects or falls back to SSH.
 
+use crate::proto::ConnectStatus;
+
 /// Why an EternalTerminal operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -71,6 +73,73 @@ pub enum Error {
     /// A client id that is not 16 ASCII letters or digits.
     #[error("client id is not 16 ASCII letters or digits")]
     ClientId,
+    /// A data packet above this client's cap, which is lower than ET's.
+    #[error("data packet of {length} bytes exceeds the {max}-byte cap")]
+    DataPacketTooLarge { length: usize, max: usize },
+    /// A CatchupBuffer above this client's memory budget.
+    #[error("catchup of {length} bytes exceeds the {budget}-byte budget")]
+    CatchupTooLarge { length: usize, budget: usize },
+    /// A CatchupBuffer that is not a list of serialized packets.
+    #[error("catchup buffer is malformed")]
+    CatchupEncoding,
+    /// A first answer without the auth challenge this client asks for.
+    #[error("connect response has no auth challenge")]
+    MissingChallenge,
+    /// A final answer that refuses the connection.
+    #[error("etserver refused the connection: {0:?}")]
+    Refused(ConnectStatus),
+    /// RETRY_LATER: etserver is recovering after a restart.
+    #[error("etserver asks to retry later")]
+    RetryLater,
+    /// A proven final answer that this attempt cannot use.
+    #[error("connect status {status:?} with resetRequired {reset_required} is unusable here")]
+    UnexpectedStatus {
+        status: ConnectStatus,
+        reset_required: bool,
+    },
+    /// A SequenceHeader that asks for a reset this client never makes.
+    #[error("sequence header asks for a reset")]
+    UnexpectedReset,
+    /// A SequenceHeader with a negative sequence number.
+    #[error("sequence header carries {0}")]
+    NegativeSequence(i32),
+    /// A peer that claims more of this client's packets than it sent.
+    #[error("peer claims {claimed} packets, but {sent} were sent")]
+    SequenceAhead { claimed: u64, sent: u64 },
+    /// A peer that wants packets this client no longer keeps.
+    #[error("peer wants packets from {wanted}, but the backup starts at {kept}")]
+    CatchupUnavailable { wanted: u64, kept: u64 },
+    /// A packet out of the session's order: anything before INITIAL_RESPONSE,
+    /// or a second INITIAL_RESPONSE.
+    #[error("packet type {0} is out of order")]
+    OutOfOrder(u8),
+    /// etserver could not start the command. The text stays out of the error.
+    #[error("etserver could not start the session")]
+    InitialResponse,
+    /// A keep-alive went unanswered for a whole interval.
+    #[error("keep-alive unanswered")]
+    KeepAliveMissed,
+    /// The peer did not finish the handshake or recovery in time.
+    #[error("handshake timed out")]
+    HandshakeTimeout,
+    /// RETRY_LATER answered too many attempts in a row.
+    #[error("etserver asked to retry later {0} times in a row")]
+    RetryLimit(u32),
+    /// The socket closed.
+    #[error("connection closed")]
+    Closed,
+    /// The session has ended.
+    #[error("session has ended")]
+    Ended,
+    /// A socket error.
+    #[error("socket error: {0}")]
+    Io(#[from] std::io::Error),
+    /// etterminal's output has no valid `IDPASSKEY:` line.
+    #[error("etterminal output has no valid IDPASSKEY line")]
+    IdPasskey,
+    /// etterminal printed more than the bound before its `IDPASSKEY:` line.
+    #[error("etterminal printed more than {0} bytes before IDPASSKEY")]
+    BootstrapOutput(usize),
 }
 
 /// The crate's result, with [`Error`] by default.
