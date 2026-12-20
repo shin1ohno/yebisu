@@ -2,11 +2,12 @@
 
 /// Decodes a hex string; any odd length or non-hex digit is an error.
 pub fn hex(text: &str) -> Result<Vec<u8>, String> {
-    let pairs = text.as_bytes().chunks_exact(2);
-    if !pairs.remainder().is_empty() {
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return Err(format!("odd hex length {}", text.len()));
     }
     pairs
+        .iter()
         .map(|pair| {
             std::str::from_utf8(pair)
                 .ok()
