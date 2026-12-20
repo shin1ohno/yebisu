@@ -80,8 +80,8 @@ impl Smoke {
         self.keep_awake.lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
         self.forwards_lifecycle(connections);
-        if let Some(late) = entered.held {
-            self.check_held_links(late, cx);
+        if let Some(reopen) = entered.held {
+            self.check_held_links(reopen, cx);
         }
         self.sync_keep_awake(cx);
         // Background time a Disconnected ended, given back once the links

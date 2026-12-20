@@ -373,9 +373,12 @@ impl Forwards {
 
     /// The app is active after a Background grace that may have run out
     /// unseen: the system can suspend the app before the grace's timer gives
-    /// the forwards up, and take their listening sockets meanwhile (review
-    /// 15). Every running forward closes now and opens again on its port
-    /// once its worker reports it paused (`poll`); a paused one opens now.
+    /// the forwards up, after the grace or when it ends the background time
+    /// early, and take their listening sockets meanwhile (review 15). Every
+    /// running forward closes now and opens again on its port once its
+    /// worker reports it paused (`poll`); a paused one opens now. Not
+    /// `background` then `active`: with background time `background` closes
+    /// only after [`PAUSE_GRACE`], and `active` cancels that close.
     pub(crate) fn reopen(&mut self) {
         #[cfg(all(test, not(target_os = "ios")))]
         {

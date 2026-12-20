@@ -12,7 +12,7 @@ use std::{
 };
 
 /// How long a held link has to answer before it is dialed again.
-pub(crate) const DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(3);
 
 /// The connection a session's worker dialed, once it has.
 pub(crate) type Connection = Arc<OnceLock<CoreBackend>>;

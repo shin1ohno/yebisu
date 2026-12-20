@@ -5,7 +5,7 @@
 //! mutant removes the step and the row fails on it.
 use crate::{
     app::Smoke,
-    grace::{GRACE, OVERDUE, seams},
+    grace::{GRACE, OVERDUE, SEEN, seams},
     hosts::mutants::{self, Mutant},
     mock_peer,
 };
@@ -191,6 +191,28 @@ fn late_return(cx: &mut TestAppContext) -> Row {
     Ok(())
 }
 
+/// Contract change item 3: the system ended the background time within
+/// the grace and suspended the app. The first mark after the suspension
+/// runs as the app comes back, before the Active; the return keeps the
+/// links for the checks and opens the port forwards again.
+fn stalled_return(cx: &mut TestAppContext) -> Row {
+    let view = connected(cx)?;
+    let before = generations(&view, cx);
+    phase(&view, cx, AppLifecyclePhase::Background);
+    wait(cx, SEEN);
+    seams::pass(Duration::from_secs(10));
+    wait(cx, SEEN);
+    kept(&view, cx, "the mark after the suspension gave the links up")?;
+    phase(&view, cx, AppLifecyclePhase::Active);
+    if generations(&view, cx) != before {
+        return Err("the stalled return dialed the links again".into());
+    }
+    if view.update(cx, |this, _| this.forwards.reopened) != 1 {
+        return Err("a return after the grace was cut short left the forwards".into());
+    }
+    Ok(())
+}
+
 #[gpui::test]
 fn a1_return_within_the_grace_keeps_and_checks_every_link(cx: &mut TestAppContext) {
     assert_eq!(return_within_the_grace(cx), Ok(()));
@@ -241,6 +263,40 @@ fn a1_nc_a_late_return_that_keeps_the_forwards_fails_the_row(cx: &mut TestAppCon
         mutants::with(Mutant::LateKeepsForwards, || late_return(cx)),
         Err("a late return left the forwards".into())
     );
+}
+
+#[gpui::test]
+fn a1_a_return_after_the_grace_was_cut_short_reopens_the_forwards(cx: &mut TestAppContext) {
+    assert_eq!(stalled_return(cx), Ok(()));
+}
+
+#[gpui::test]
+fn a1_nc_a_stall_taken_for_a_running_hold_fails_the_row(cx: &mut TestAppContext) {
+    assert_eq!(
+        mutants::with(Mutant::GraceIgnoresStall, || stalled_return(cx)),
+        Err("a return after the grace was cut short left the forwards".into())
+    );
+}
+
+/// (6b), review 14: the grace's timer that fires after the return changes
+/// nothing, overdue or not.
+#[gpui::test]
+fn a1_6b_the_grace_timer_after_the_return_changes_nothing(cx: &mut TestAppContext) {
+    let view = connected(cx).unwrap_or_else(|e| panic!("{e}"));
+    let before = generations(&view, cx);
+    phase(&view, cx, AppLifecyclePhase::Background);
+    phase(&view, cx, AppLifecyclePhase::Active);
+    wait(cx, GRACE);
+    assert_eq!(
+        kept(&view, cx, "the timer after the return gave the links up"),
+        Ok(())
+    );
+    wait(cx, OVERDUE);
+    assert_eq!(
+        kept(&view, cx, "the timer after the return gave the links up"),
+        Ok(())
+    );
+    assert_eq!(generations(&view, cx), before);
 }
 
 /// (5): no background time, no grace: the links go at once, as before.

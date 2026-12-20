@@ -64,6 +64,10 @@ pub(crate) enum Mutant {
     /// A1, review 15: a return later than the grace leaves the port
     /// forwards as they are (`liveness.rs`).
     LateKeepsForwards,
+    /// A1, review 15: a return within the grace after the app stopped
+    /// running counts as one in which it ran throughout, and leaves the
+    /// port forwards as they are (`grace.rs`).
+    GraceIgnoresStall,
     /// A2: the retained frame's metadata is drawn with a newer surface
     /// (`terminal_view/retained.rs`).
     RetainedPairsNewSurface,

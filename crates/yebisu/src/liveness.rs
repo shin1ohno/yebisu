@@ -1,8 +1,8 @@
 //! A return to links the Background grace held (`background_grace.rs`):
 //! each link is asked whether it lives, and only one that does not answer
 //! is dialed again, so a return to live links waits for nothing (owner:
-//! no wait of seconds on a return). A late return also opens the port
-//! forwards again (review 15).
+//! no wait of seconds on a return). A late return, or one after the system
+//! cut the grace short, also opens the port forwards again (review 15).
 //!
 //! Herdr 1: the fork pings the link and ends it when no answer comes within
 //! its liveness timeout (`Link::check_liveness`); `core_redial` dials it
@@ -74,10 +74,11 @@ fn ask(view: &mut TerminalView, hidden: Option<String>) -> Option<Asked> {
 }
 
 impl Smoke {
-    /// An Active found the links held; `late` when more than the grace
-    /// passed, so the system may have suspended the app meanwhile.
-    pub(crate) fn check_held_links(&mut self, late: bool, cx: &mut Context<Self>) {
-        if late && !mutated(Mutant::LateKeepsForwards) {
+    /// An Active found the links held; `reopen` when the system may have
+    /// suspended the app meanwhile: more than the grace passed, or the app
+    /// stopped running within it (`Return::reopens_forwards`).
+    pub(crate) fn check_held_links(&mut self, reopen: bool, cx: &mut Context<Self>) {
+        if reopen && !mutated(Mutant::LateKeepsForwards) {
             self.forwards.reopen();
         }
         let mut asked = Vec::new();

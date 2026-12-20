@@ -9,8 +9,9 @@ drive the grace with a test clock and Simulator QA launches have no grace, so
 only a device shows the following. Keep the diagnostics log of each run
 (`target/ios-device/yebisu/yebisu.jsonl` once copied): its `ms` field orders
 `background`, `grace_held`, `grace_expired`, `grace_return`,
-`grace_return_late`, `grace_redial_unanswered` and `herdr2_connected` within
-one process (docs/logging.md); it does not count the time the iPad slept.
+`grace_return_late`, `grace_return_stalled`, `grace_redial_unanswered` and
+`herdr2_connected` within one process (docs/logging.md); it does not count the
+time the iPad slept.
 
 1. With a Herdr 1 host and a Herdr 2 space open, and a hidden host of each kind
    where available, go to the Home screen and come back within 10 s. Expect the
@@ -20,11 +21,12 @@ one process (docs/logging.md); it does not count the time the iPad slept.
    `grace_expired` about 20 s after `background`, the hosts' sessions detached
    on the server side, and the return to reconnect as before.
 3. Lock the iPad within the grace, wait one minute, unlock and open yebisu.
-   Expect `grace_return_late` (or `grace_expired` if iPadOS ran the timer),
+   Expect `grace_return_late` or `grace_return_stalled` (or `grace_expired` if
+   iPadOS ran the timer),
    only the links that no longer answer dialed again, and each port forward
    reachable from Safari again on its port.
 4. Within the grace, turn Wi-Fi off and on again, then return. Expect the Herdr
-   2 space dialed again within about 2 s of the return
+   2 space dialed again within about 3 s of the return
    (`grace_redial_unanswered`) and the Herdr 1 host after the fork's liveness
    timeout.
 5. Repeat step 1 with Return: Tap reconnect and with a version-mismatched host:

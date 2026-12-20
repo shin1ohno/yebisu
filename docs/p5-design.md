@@ -18,14 +18,17 @@ Inactive invalidates nothing. On an iPad, Background keeps the links for a
 20 s grace while the system grants background time, and invalidates them as
 before at the grace's end, when the system refuses background time, and at
 Disconnected; a Mac's Background counts as Inactive. Port forwards stay open
-during the grace. Active within the grace asks each kept link whether it lives
-and dials again only one that fails: a Herdr 2 link that does not answer a
-request within 2 s, a Herdr 1 link the fork's liveness check ends. Active later
-than the grace does the same and also reopens the port forwards, since the
-system may have suspended the app meanwhile. The grace measures time on the
-system clock, which runs while the device sleeps, and its timer counts only
-for its own hold. Host tests and Simulator QA launches get no grace unless a
-test grants it.
+during the grace. Active sends each kept link a request with a short deadline
+and dials again only one that fails: a Herdr 2 link that does not answer
+`Core::list` within 3 s, a Herdr 1 link the fork's liveness check ends. Active
+later than the grace, or after the app stopped running for more than 3 s
+within it because the system ended the background time early, does the same
+and also closes and reopens the port forwards, since the system may have
+suspended the app and taken their sockets meanwhile. The grace measures time
+on the system clock, which runs while the device sleeps; its timer and its
+marks that the app still runs count only for their own hold, and a clock set
+back counts as a late return. Host tests and Simulator QA launches get no grace
+unless a test grants it.
 
 While the selected view's link is dialed again after Background, or after a
 kept link did not answer, the view keeps drawing its last coherent snapshot and

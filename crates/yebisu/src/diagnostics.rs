@@ -80,6 +80,7 @@ const CODES: &[&str] = &[
     "grace_refused",
     "grace_return",
     "grace_return_late",
+    "grace_return_stalled",
     // keep-sorted end
     // Saved-host routes (docs/ssh-options.md C1.6): a jump's failure class,
     // a refused route or table, and pins forgotten because no saved host

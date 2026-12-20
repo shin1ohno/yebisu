@@ -1,11 +1,11 @@
 //! The iPad's Background grace on the app (docs/p5-design.md): `grace.rs`
 //! decides; this asks the system for background time, arms the grace's
-//! timer, gives the links up at its end and hands a return to held links to
-//! `liveness.rs`. A Mac never holds: its Background stays Inactive
-//! (`reconnect.rs`).
+//! timer and the marks that the app still runs, gives the links up at the
+//! timer's end and hands a return to held links to `liveness.rs`. A Mac
+//! never holds: its Background stays Inactive (`reconnect.rs`).
 use crate::{
     app::Smoke,
-    grace::{GRACE, Grace, Leave, Return, Task},
+    grace::{GRACE, Grace, Leave, Return, SEEN, Task},
     hosts::mutants::{Mutant, mutated},
     liveness::Liveness,
 };
@@ -60,7 +60,8 @@ fn system_task() -> Option<Task> {
 pub(crate) struct Entered {
     /// The phase the links, port forwards and notifications follow.
     pub(crate) connections: AppLifecyclePhase,
-    /// An Active that found the links held; `true` when it came late.
+    /// An Active that found the links held; `true` when the port forwards
+    /// open again too (`Return::reopens_forwards`).
     pub(crate) held: Option<bool>,
     /// Background time to give back once the links are given up.
     pub(crate) task: Option<Task>,
@@ -102,18 +103,21 @@ impl Smoke {
             }
             AppLifecyclePhase::Disconnected => entered.task = self.grace.state.release(),
             AppLifecyclePhase::Active => {
-                if let Return::Held { late } = self.grace.state.active(now) {
-                    crate::diagnostics::record(if late {
-                        "grace_return_late"
-                    } else {
-                        "grace_return"
-                    });
+                let back = self.grace.state.active(now);
+                let code = match back {
+                    Return::AsBefore => None,
+                    Return::Within => Some("grace_return"),
+                    Return::Late => Some("grace_return_late"),
+                    Return::Stalled => Some("grace_return_stalled"),
+                };
+                if let Some(code) = code {
+                    crate::diagnostics::record(code);
                     if mutated(Mutant::GraceRedialsAll) {
                         // As a return after Background: give everything up
                         // here, and the Active below dials it all again.
                         self.input_transition(Smoke::suspend_links);
                     } else {
-                        entered.held = Some(late);
+                        entered.held = Some(back.reopens_forwards());
                     }
                 }
             }
@@ -122,12 +126,30 @@ impl Smoke {
         entered
     }
 
-    /// The grace's timer: a detached task that ends with the app's view.
+    /// The grace's timer, and a mark every [`SEEN`] that the app still
+    /// runs, which tells a hold the system cut short (`Grace::seen`):
+    /// detached tasks that end with the app's view; the marks end with the
+    /// hold.
     fn arm_grace(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(GRACE).await;
             weak.update(cx, |this, cx| this.grace_expired(generation, cx))
                 .ok();
+        })
+        .detach();
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor().timer(SEEN).await;
+                let holding = weak
+                    .update(cx, |this, _| {
+                        let now = (this.grace.now)();
+                        this.grace.state.seen(generation, now)
+                    })
+                    .unwrap_or(false);
+                if !holding {
+                    break;
+                }
+            }
         })
         .detach();
     }
