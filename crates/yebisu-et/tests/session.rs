@@ -172,6 +172,28 @@ fn a_cut_connection_resumes_without_loss_or_duplication() -> TestResult {
     Ok(())
 }
 
+/// A catchup larger than one handshake clock's worth of the link still
+/// completes, because bytes arriving are progress (review 7d32a9f0, item 1).
+#[test]
+fn a_slow_catchup_completes() -> TestResult {
+    let mut link = Link::started()?;
+    link.cut();
+    let chunk = vec![b'c'; 64 * 1024];
+    let mut sent = Vec::new();
+    for _ in 0..64 {
+        link.server.send_stdout(&chunk)?;
+        sent.extend_from_slice(&chunk);
+    }
+    // 256 KiB per 500 ms step: the 4 MiB catchup takes about 8 s to arrive.
+    link.down_rate = Some(256 * 1024);
+    link.run(Duration::from_secs(20), false)?;
+    assert_eq!(link.session.status(), Status::Connected);
+    assert_eq!(link.session.losses(), 1);
+    assert_eq!(link.output.len(), sent.len());
+    assert!(link.output == sent);
+    Ok(())
+}
+
 /// The link goes silent for `stall`, as a half-open TCP connection or a
 /// suspended network does, while both ends keep writing.
 fn stall(stall: Duration) -> TestResult {

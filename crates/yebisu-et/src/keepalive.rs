@@ -30,6 +30,10 @@ pub struct KeepAlive {
     interval: Duration,
     deadline: Option<Instant>,
     waiting: bool,
+    /// When an extra probe, sent by `check_now()`, counts as unanswered. It
+    /// has its own deadline, so a probe sent just before the clock's own
+    /// deadline still gets its full wait (review 7d32a9f0, item 2).
+    probe: Option<Instant>,
 }
 
 impl KeepAlive {
@@ -39,6 +43,7 @@ impl KeepAlive {
             interval,
             deadline: None,
             waiting: false,
+            probe: None,
         }
     }
 
@@ -46,12 +51,14 @@ impl KeepAlive {
     pub fn start(&mut self, now: Instant) {
         self.deadline = Some(now + self.interval);
         self.waiting = false;
+        self.probe = None;
     }
 
     /// Stops the clock, as when the connection goes away.
     pub fn stop(&mut self) {
         self.deadline = None;
         self.waiting = false;
+        self.probe = None;
     }
 
     /// Whether the clock runs.
@@ -61,7 +68,7 @@ impl KeepAlive {
 
     /// Whether a probe awaits its answer.
     pub fn waiting(&self) -> bool {
-        self.waiting
+        self.waiting || self.probe.is_some()
     }
 
     /// When the clock next needs attention.
@@ -75,19 +82,27 @@ impl KeepAlive {
         if self.deadline.is_some() {
             self.deadline = Some(now + self.interval);
             self.waiting = false;
+            self.probe = None;
         }
     }
 
-    /// A probe was sent outside the clock, as `check_now()` does: its answer
-    /// is now awaited, and the deadline stays where it was.
-    pub fn probed(&mut self) {
-        if self.deadline.is_some() {
-            self.waiting = true;
+    /// A probe was sent outside the clock at `now`, as `check_now()` does:
+    /// unless an authenticated packet arrives within `wait`, the connection
+    /// is lost. The clock's own deadline stays where it was.
+    pub fn probed(&mut self, now: Instant, wait: Duration) {
+        if self.deadline.is_some() && self.probe.is_none() {
+            self.probe = Some(now + wait);
         }
     }
 
     /// What to do at `now`.
     pub fn poll(&mut self, now: Instant) -> Due {
+        if let Some(probe) = self.probe
+            && now >= probe
+        {
+            self.probe = None;
+            return Due::Missed;
+        }
         match self.deadline {
             Some(deadline) if now >= deadline => {
                 self.deadline = Some(now + self.interval);

@@ -139,6 +139,20 @@ fn the_stream_resumes_after_a_cut() -> TestResult {
     Ok(())
 }
 
+/// While connected, an unanswered probe makes `check_now()` wait out
+/// `Timing::check` before it reports false (review 7d32a9f0, item 6).
+#[test]
+fn an_unanswered_check_waits_its_time() -> TestResult {
+    let served = serve(FakeServer::new()?)?;
+    let (_stream, handle) = open(&served)?;
+    assert!(eventually(|| handle.status() == Status::Connected));
+    served.lock()?.echo = false;
+    let start = Instant::now();
+    assert!(!handle.check_now());
+    assert!(start.elapsed() >= timing().check);
+    Ok(())
+}
+
 #[test]
 fn an_unanswered_keep_alive_reconnects() -> TestResult {
     let served = serve(FakeServer::new()?)?;

@@ -147,8 +147,10 @@ impl EtHandle {
     }
 
     /// Sends one KEEP_ALIVE and reports whether an authenticated packet
-    /// arrives within `Timing::check`. False at once while not connected.
-    /// Blocks the caller, so it belongs on a worker, never the UI thread.
+    /// arrives within `Timing::check`. False at once while not connected,
+    /// and false while the output waits for its reader, which holds the
+    /// probe back. Blocks the caller, so it belongs on a worker, never the UI
+    /// thread.
     pub fn check_now(&self) -> bool {
         let Ok(mut state) = self.shared.state.lock() else {
             return false;
@@ -175,7 +177,8 @@ impl EtHandle {
     }
 
     /// Sends KILL_SESSION and reports whether etserver acknowledged it within
-    /// `Timing::check`.
+    /// `Timing::check`. Blocks the caller up to that long, so it belongs on a
+    /// worker, never the UI thread (review 7d32a9f0, item 5).
     pub fn kill(&self) -> bool {
         let Ok(mut state) = self.shared.state.lock() else {
             return false;

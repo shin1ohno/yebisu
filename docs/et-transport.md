@@ -136,8 +136,12 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   recorded handshake can be replayed). CatchupBuffer entries do not count,
   because a recorded catchup can be replayed with the handshake. Right after a
   recovery the client sends one KEEP_ALIVE, so etserver's echo, sealed after
-  it, confirms the connection. Each handshake or recovery step, and the
-  confirmation, must arrive within 5 s; otherwise the connection is lost.
+  it, confirms the connection. Until it is confirmed, the connection is lost
+  when 5 s pass with no step completing and no byte arriving, so a large
+  catchup on a slow link completes as long as it keeps arriving (review
+  7d32a9f0, item 1). A peer that trickles bytes can hold an unconfirmed
+  connection open, but nothing beyond the recovery's KEEP_ALIVE is sealed on
+  it.
 - **Start order** (review of W0, item 2). On a new session the first packet
   sealed is the INITIAL_PAYLOAD and the first packet accepted is etserver's
   INITIAL_RESPONSE (ET:src/terminal/TerminalServer.cpp:417-418, :796-799).
@@ -153,14 +157,19 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 - **Answers without a proof.** A final answer without a challenge or a proof
   (INVALID_KEY, MISMATCHED_PROTOCOL, RETRY_LATER,
   ET:src/base/ServerConnection.cpp:76-79, :135-160) is a loss. RETRY_LATER is
-  retried after 1 s, at most 30 times in a row
+  retried after 1 s on a reconnection, at most 30 times in a row
   (`session::RETRY_LATER_LIMIT`); INVALID_KEY, MISMATCHED_PROTOCOL and an
-  answer that skips the challenge end the session. Any failure of the first
-  connection after its INITIAL_PAYLOAD was sealed ends the session too, so a
-  passkey never starts a second session (T16).
+  answer that skips the challenge end the session. Every failure before
+  etserver's INITIAL_RESPONSE ends the session, RETRY_LATER on the first
+  connection, a failed dial and a timeout included, so a passkey never starts
+  a second session (T16; review 7d32a9f0, item 3).
 - `check_now()` sends one KEEP_ALIVE and reports the link alive if an
-  authenticated reply arrives within 3 s. It runs on a worker and never blocks
-  the UI thread (R:AGENTS.md:9).
+  authenticated reply arrives within 3 s. The probe has its own 3 s deadline,
+  apart from the keep-alive clock's, and a probe left unanswered loses the
+  connection (review 7d32a9f0, item 2). While the output waits for its reader,
+  the session reads nothing and sends the probe only once the reader catches
+  up, so `check_now()` reports false without losing the connection. It runs on
+  a worker and never blocks the UI thread (R:AGENTS.md:9).
 - `kill()` sends KILL_SESSION (ET:docs/protocol.md:143): a TERMINAL_INFO with
   `command = KILL_SESSION` and `commandversion = 1`
   (ET:src/terminal/TerminalClient.cpp:438-443).

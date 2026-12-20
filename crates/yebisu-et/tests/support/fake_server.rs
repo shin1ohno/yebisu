@@ -636,6 +636,9 @@ pub struct Link {
     pub output: Vec<u8>,
     /// Whether the link reads the session's output.
     pub reading: bool,
+    /// At most this many of etserver's bytes reach the session per `pump`,
+    /// as on a slow link; `None` is no limit.
+    pub down_rate: Option<usize>,
     /// etserver's bytes the session has not read yet, as TCP holds them.
     down: Vec<u8>,
     next_dial: Instant,
@@ -656,6 +659,7 @@ impl Link {
             now,
             output: Vec::new(),
             reading: true,
+            down_rate: None,
             down: Vec::new(),
             next_dial: now,
         })
@@ -691,14 +695,16 @@ impl Link {
 
     /// Moves bytes both ways until neither side has more to say.
     pub fn pump(&mut self) {
+        let mut budget = self.down_rate.unwrap_or(usize::MAX);
         for _ in 0..10_000 {
             self.session.poll(self.now);
             let up = self.session.take_transmit();
             self.server.receive(&up);
             self.down.extend(self.server.take_transmit());
             let mut moved = !up.is_empty();
-            while !self.down.is_empty() && self.session.wants_bytes() {
-                let count = self.down.len().min(LINK_CHUNK);
+            while !self.down.is_empty() && self.session.wants_bytes() && budget > 0 {
+                let count = self.down.len().min(LINK_CHUNK).min(budget);
+                budget -= count;
                 let chunk: Vec<u8> = self.down.drain(..count).collect();
                 self.session.receive(self.now, &chunk);
                 moved = true;
