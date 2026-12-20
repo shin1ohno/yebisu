@@ -67,6 +67,10 @@ pub enum Error {
     Storage(#[from] std::io::Error),
     #[error("SSH operation failed: {0}")]
     Ssh(String),
+    /// An ET start or session failed (et/client.rs); no yebisu-et error
+    /// carries a secret.
+    #[error("ET: {0}")]
+    Et(#[from] yebisu_et::Error),
     #[error(transparent)]
     Forward(#[from] herdr_ssh::forward::Error),
     #[error("could not open the GPUI window: {0}")]

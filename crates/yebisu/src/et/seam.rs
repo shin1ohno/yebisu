@@ -4,12 +4,8 @@
 //! pinning and the device key: the start receives the bootstrap channel
 //! already opened on a pinned host, never a way to open one itself.
 //!
-//! Until the client's session layer (units E1b and E1c) is linked into the
-//! app, [`client`] has none, every dial is SSH, and the Hosts sheet does not
-//! offer ET.
-// The client that reads the plan, calls the watch and builds `Started` is
-// linked with units E1b and E1c; until then only host tests' fake does.
-#![allow(dead_code, reason = "the ET client's side of the seam")]
+//! The client is units E1b and E1c (crates/yebisu-et) behind `client.rs`;
+//! host tests drive the seam with a fake (`test_support.rs`).
 use std::{
     io::{Read, Write},
     net::SocketAddrV4,
@@ -62,6 +58,12 @@ pub(crate) trait Link: Send + Sync {
     /// Ends the session with KILL_SESSION and drops its passkey. Never
     /// waits for an answer.
     fn kill(&self);
+    /// `kill`, then closes `stream`, the session's own: a session whose
+    /// stream closes first may never send KILL_SESSION. Never waits either.
+    fn end(&self, stream: Box<dyn Duplex>) {
+        self.kill();
+        drop(stream);
+    }
 }
 
 /// A started session: the stream for `Core::over` and its control.
@@ -78,16 +80,20 @@ pub(crate) trait Start: Send + Sync {
     fn start(&self, plan: Plan) -> crate::Result<Started>;
 }
 
-/// The ET client linked into this build: none until the client's session
-/// layer lands (see the module's comment).
+/// The ET client linked into this build.
 pub(crate) fn client() -> Option<&'static dyn Start> {
-    None
+    Some(&super::client::CLIENT)
 }
 
-/// The Edit host sheet offers ET only when a client is linked; host tests
-/// offer it on their own thread to exercise the setting (E2b).
+/// The Edit host sheet offers ET when a client is linked; host tests offer
+/// it only on a thread that asks (`offer_on_this_thread`), so the other
+/// tests' sheets stay as they were.
 pub(crate) fn offered() -> bool {
-    client().is_some() || offered_in_tests()
+    if cfg!(test) {
+        offered_in_tests()
+    } else {
+        client().is_some()
+    }
 }
 
 #[cfg(test)]

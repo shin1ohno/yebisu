@@ -76,7 +76,8 @@ impl Drop for Carrying {
         if let Some(generation) = self.generation {
             registry::forget(generation);
         }
-        self.link.kill();
+        let closed: Box<dyn Duplex> = Box::new(io::Cursor::new(Vec::new()));
+        self.link.end(std::mem::replace(&mut self.stream, closed));
     }
 }
 

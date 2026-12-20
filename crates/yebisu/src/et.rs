@@ -11,6 +11,7 @@
 //! holds what a link carried by ET needs after its dial: the control that
 //! asks it whether it lives and ends its session ([`registry`]). A link
 //! carried by ET outlives a Background ([`park`]).
+pub(crate) mod client;
 pub(crate) mod destination;
 pub(crate) mod park;
 pub(crate) mod pinning;
@@ -21,6 +22,8 @@ pub(crate) mod settings;
 pub(crate) mod transport;
 
 // Host tests: the mutants (`hosts/mutants.rs`) are their negative controls.
+#[cfg(all(test, not(target_os = "ios")))]
+mod client_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod destination_tests;
 #[cfg(all(test, not(target_os = "ios")))]

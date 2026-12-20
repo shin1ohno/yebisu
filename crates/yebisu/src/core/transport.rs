@@ -50,6 +50,10 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
         let host = host.to_owned();
         Box::new(move |command: &str| {
             let (stream, tunnel) = dial::dial(&host, command)?;
+            // Short reads, so the start-up's own deadline holds
+            // (`et/client.rs`, `read_id_passkey`).
+            stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
             Ok(Box::new(ssh_stream::SshStream { stream, tunnel }) as Box<dyn Duplex>)
         })
     };
