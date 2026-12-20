@@ -19,7 +19,10 @@ pub(crate) mod worker;
 
 pub(crate) use error::{InputError, Reason};
 
-use crate::app::Smoke;
+use crate::{
+    app::Smoke,
+    hosts::mutants::{Mutant, mutated},
+};
 use gpui::{AppLifecyclePhase, Context};
 use std::{
     num::NonZeroU16,
@@ -385,21 +388,28 @@ impl Forwards {
     /// the forwards up, after the grace or when it ends the background time
     /// early, and take their listening sockets meanwhile (review 15). Every
     /// running forward closes now and opens again on its port once its
-    /// worker reports it paused (`poll`); a paused one opens now. Not
-    /// `background` then `active`: with background time `background` closes
-    /// only after [`PAUSE_GRACE`], and `active` cancels that close.
+    /// worker reports it paused (`poll`); a paused one opens now, once: the
+    /// worker `active` starts for it is not closed again. Not `background`
+    /// then `active`: with background time `background` closes only after
+    /// [`PAUSE_GRACE`], and `active` cancels that close.
     pub(crate) fn reopen(&mut self) {
         #[cfg(all(test, not(target_os = "ios")))]
         {
             self.reopened += 1;
         }
+        // Which forwards run before `active` resumes the paused ones; it
+        // keeps the entries and their order.
+        let running: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|forward| forward.state.live() || mutated(Mutant::ReopenClosesResumed))
+            .collect();
         self.active();
         let now = Instant::now();
-        for forward in self
-            .entries
-            .iter_mut()
-            .filter(|forward| forward.state.live())
-        {
+        for (forward, running) in self.entries.iter_mut().zip(running) {
+            if !running || !forward.state.live() {
+                continue;
+            }
             if let Some(worker) = forward.worker.as_mut() {
                 worker.send(Command::PauseAt(now));
             }

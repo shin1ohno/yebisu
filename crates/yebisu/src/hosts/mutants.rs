@@ -73,6 +73,10 @@ pub(crate) enum Mutant {
     /// its silent session, so an auto-connected one is never dialed again
     /// (`liveness.rs`).
     SilentSessionKept,
+    /// A1, review 15: a return after a grace that may have run out closes
+    /// again the paused forward it has just opened, so it connects twice
+    /// (`forwards.rs`).
+    ReopenClosesResumed,
     /// A2: the retained frame's metadata is drawn with a newer surface
     /// (`terminal_view/retained.rs`).
     RetainedPairsNewSurface,
