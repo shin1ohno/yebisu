@@ -49,11 +49,19 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual({r["upstream_repository"] for r in rows},
                          {UPSTREAM, "https://github.com/herdrdev/herdr",
                           "https://github.com/shin1ohno/herdr-uikit",
-                          "https://github.com/shin1ohno/herdr-gpui"})
+                          "https://github.com/shin1ohno/herdr-gpui",
+                          "https://github.com/MisterTea/EternalTerminal"})
         uikit = [r for r in rows if r["upstream_repository"].endswith("/herdr-uikit")]
         self.assertEqual({r["upstream_ref"] for r in uikit}, {"main"})
         self.assertEqual({r["source_path"] for r in uikit},
                          {"src/window/text_input/keymap.rs", "src/window/text_input/keys.rs"})
+        # ET tags its releases on the release branch, which master does not
+        # contain, so a triage of master would refuse the 7.1.1 position.
+        et = [r for r in rows if r["upstream_repository"].endswith("/EternalTerminal")]
+        self.assertEqual({r["upstream_ref"] for r in et}, {"release"})
+        self.assertEqual({r["destination"] for r in et},
+                         {"crates/yebisu-et/src/proto.rs", "crates/yebisu-et/src/wire.rs",
+                          "crates/yebisu-et/src/crypto.rs"})
 
     def test_missing_model_and_unregistered_crate_copy_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

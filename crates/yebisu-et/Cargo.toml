@@ -1,0 +1,23 @@
+[package]
+name = "yebisu-et"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "EternalTerminal 7.1.1 client wire, crypto and secrets for yebisu (no GPUI, no iOS)"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Keyed BLAKE2b, libsodium's crypto_generichash; its MAC verifies in constant
+# time. Already locked through russh's ssh-key and argon2.
+blake2 = "0.11.0"
+# XSalsa20-Poly1305, libsodium's crypto_secretbox_easy (owner decision D8).
+# No getrandom: this crate never draws a key or a nonce from the OS.
+crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"] }
+# Hand-derived messages of ET's proto2 files; no build script, no protoc (D8).
+prost = "0.14.6"
+thiserror.workspace = true
+zeroize = "1.9.1"

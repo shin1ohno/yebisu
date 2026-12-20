@@ -124,3 +124,12 @@ crates/sheprd-gpui/src/config/notifications.rs and sound/playback.rs.
 assets/sounds/done.mp3 and request.mp3 are unmodified Apache-2.0 Herdr assets,
 originally from herdrdev/herdr 8ac9542757292f7a8d42a2d532bc6a8a33c7ffce.
 See docs/p14-sound-notice.md for decoder attribution.
+
+The EternalTerminal client in crates/yebisu-et is a reimplementation modeled
+on EternalTerminal (https://github.com/MisterTea/EternalTerminal), Apache-2.0,
+tag et-v7.1.1 (revision a8318ca4598756ca3c5f4711cce12a65faeff57d): the message
+definitions of proto/ET.proto and proto/ETerminal.proto, the framing of
+src/base/SocketHandler.hpp, src/base/BackedReader.cpp and BackedWriter.cpp, and
+the packet crypto and proofs of src/base/CryptoHandler.cpp. No code is copied;
+PROVENANCE.tsv records the sources. No upstream NOTICE file was present at that
+revision.
