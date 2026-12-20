@@ -62,9 +62,25 @@ fn an_extra_probe_is_awaited() {
     let start = Instant::now();
     let mut clock = KeepAlive::new(KEEP_ALIVE_INTERVAL);
     clock.start(start);
-    clock.probed();
+    clock.probed(after(start, 1_000), Duration::from_secs(3));
     assert!(clock.waiting());
-    assert_eq!(clock.poll(after(start, 5_000)), Due::Missed);
+    assert_eq!(clock.poll(after(start, 3_999)), Due::Wait);
+    assert_eq!(clock.poll(after(start, 4_000)), Due::Missed);
+}
+
+/// A probe sent just before the clock's deadline still waits its own time
+/// (review 7d32a9f0, item 2).
+#[test]
+fn a_probe_near_the_deadline_gets_its_full_wait() {
+    let start = Instant::now();
+    let mut clock = KeepAlive::new(KEEP_ALIVE_INTERVAL);
+    clock.start(start);
+    clock.probed(after(start, 4_950), Duration::from_secs(3));
+    assert_eq!(clock.poll(after(start, 5_000)), Due::Send);
+    assert_eq!(clock.poll(after(start, 7_949)), Due::Wait);
+    clock.received(after(start, 5_030));
+    assert!(!clock.waiting());
+    assert_eq!(clock.poll(after(start, 7_950)), Due::Wait);
 }
 
 #[test]
@@ -72,7 +88,7 @@ fn a_stopped_clock_never_fires() {
     let start = Instant::now();
     let mut clock = KeepAlive::new(KEEP_ALIVE_INTERVAL);
     clock.received(start);
-    clock.probed();
+    clock.probed(start, Duration::from_secs(3));
     assert!(!clock.running());
     assert_eq!(clock.poll(after(start, 600_000)), Due::Wait);
     clock.start(start);

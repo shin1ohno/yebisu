@@ -237,6 +237,11 @@ impl Session {
             return;
         }
         self.received.extend_from_slice(bytes);
+        if !bytes.is_empty() && !self.live && self.deadline.is_some() {
+            // Bytes arriving are progress: a large catchup on a slow link
+            // may take longer than one step's clock (review 7d32a9f0, item 1).
+            self.deadline = Some(now + self.timing.handshake);
+        }
         if let Err(error) = self.advance(now) {
             self.lose(error);
         }
@@ -561,7 +566,7 @@ impl Session {
         }
         if std::mem::take(&mut self.probe) {
             self.seal(ClientPacket::KeepAlive)?;
-            self.keepalive.probed();
+            self.keepalive.probed(now, self.timing.check);
         }
         while !self.input.is_empty() {
             let count = self.input.len().min(INPUT_CHUNK);
