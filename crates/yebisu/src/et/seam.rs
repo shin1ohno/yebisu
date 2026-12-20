@@ -89,31 +89,31 @@ pub(crate) fn client() -> Option<&'static dyn Start> {
 /// it only on a thread that asks (`offer_on_this_thread`), so the other
 /// tests' sheets stay as they were.
 pub(crate) fn offered() -> bool {
-    if cfg!(test) {
+    if cfg!(all(test, not(target_os = "ios"))) {
         offered_in_tests()
     } else {
         client().is_some()
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 thread_local! {
     static OFFERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 fn offered_in_tests() -> bool {
     OFFERED.with(std::cell::Cell::get)
 }
 
-#[cfg(not(test))]
+#[cfg(not(all(test, not(target_os = "ios"))))]
 const fn offered_in_tests() -> bool {
     false
 }
 
 /// Offers ET on this thread, as a build with a client would; each host
 /// test runs on a thread of its own.
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn offer_on_this_thread() {
     OFFERED.with(|offered| offered.set(true));
 }
