@@ -9,7 +9,7 @@ use super::{
     registry::{self, Revisions},
     seam::{Bootstrap, DISCONNECT_TIMEOUT, Duplex, Start},
     test_support::{BOOTSTRAP_COMMAND, FakeClient, FakeLink, FakeRevisions},
-    transport::{Dialed, Env, Host, dial},
+    transport::{Dialed, Env, Host, core_over, dial},
 };
 use crate::hosts::mutants::{self, Mutant};
 use std::{
@@ -202,6 +202,57 @@ fn e2a_a_tailnet_destination_dials_et_through_the_pinned_bootstrap() {
     drop(dialed);
     assert_eq!(link.kills(), 1);
     assert!(registry::carried(generation).is_none());
+}
+
+#[test]
+fn e2a_a_core_that_does_not_start_over_et_falls_back_to_ssh_in_the_same_dial() {
+    let link = FakeLink::new(true);
+    let client = FakeClient::new(link.clone(), false);
+    let (dialed, _) = run(
+        &host("e2a-core@invalid.test", Some("pro-dev.tail.ts.net")),
+        generation(),
+        &Bootstraps::default(),
+        ok_run(&client),
+        Ok(SSH),
+    );
+    let Ok(dialed) = dialed else {
+        panic!("the dial failed");
+    };
+    let ssh_dials = Cell::new(0);
+    let core = core_over(
+        dialed,
+        |_| Err::<&str, _>(crate::Error::Ssh("hc connect did not answer".into())),
+        |stream| Ok(stream),
+        || {
+            ssh_dials.set(ssh_dials.get() + 1);
+            Ok(SSH)
+        },
+    );
+    assert_eq!(core.ok(), Some(SSH));
+    assert_eq!(ssh_dials.get(), 1);
+    assert_eq!(link.kills(), 1, "the ET session it gave up ends");
+}
+
+#[test]
+fn e2a_a_core_that_starts_over_et_dials_nothing_else() {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let (dialed, _) = run(
+        &host("e2a-core-ok@invalid.test", Some("pro-dev.tail.ts.net")),
+        generation(),
+        &Bootstraps::default(),
+        ok_run(&client),
+        Ok(SSH),
+    );
+    let Ok(dialed) = dialed else {
+        panic!("the dial failed");
+    };
+    let core = core_over(
+        dialed,
+        |_| Ok("et core"),
+        |_| Ok("ssh core"),
+        || -> crate::Result<&'static str> { panic!("SSH was dialed") },
+    );
+    assert_eq!(core.ok(), Some("et core"));
 }
 
 fn dropped_stream_kills() -> bool {

@@ -154,3 +154,26 @@ pub(crate) fn dial<S>(
     }
     ssh().map(Dialed::Ssh)
 }
+
+/// The core over what [`dial`] produced. A core that does not start over
+/// its ET stream (etserver out of reach after the start, or the session
+/// refused) falls back to SSH within the same dial; the ET stream is
+/// dropped first, which ends its session.
+pub(crate) fn core_over<S, C>(
+    dialed: Dialed<S>,
+    over_et: impl FnOnce(Carrying) -> crate::Result<C>,
+    over_ssh: impl FnOnce(S) -> crate::Result<C>,
+    ssh: impl FnOnce() -> crate::Result<S>,
+) -> crate::Result<C> {
+    match dialed {
+        Dialed::Ssh(stream) => over_ssh(stream),
+        Dialed::Et(stream) => match over_et(stream) {
+            Ok(core) => Ok(core),
+            Err(error) => {
+                crate::diagnostics::record("et_ssh_core_failed");
+                tracing::warn!(%error, "Herdr 2 did not start over ET; dialing SSH");
+                over_ssh(ssh()?)
+            }
+        },
+    }
+}

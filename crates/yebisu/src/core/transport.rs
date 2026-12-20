@@ -10,7 +10,7 @@ use crate::et::{
     registry::Revisions,
     seam::{self, Bootstrap, Duplex},
     settings,
-    transport::{self as et_transport, Dialed, Env, Host},
+    transport::{self as et_transport, Env, Host},
 };
 use sheprd_core_client::{Core, CoreBackend};
 use std::time::Duration;
@@ -57,22 +57,30 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
             Ok(Box::new(ssh_stream::SshStream { stream, tunnel }) as Box<dyn Duplex>)
         })
     };
-    match et_transport::dial(&facts, &command, env, bootstrap, || {
+    let dialed = et_transport::dial(&facts, &command, env, bootstrap, || {
         dial::dial(host, &command)
-    })? {
-        Dialed::Et(stream) => Ok(history::backend(Core::over(stream)?)),
-        Dialed::Ssh((stream, tunnel)) => {
-            stream.set_read_timeout(Some(Duration::from_millis(10)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-            let stream = ssh_stream::SshStream { stream, tunnel };
-            #[cfg(not(target_abi = "sim"))]
-            {
-                super::connect_history_stream(stream, crate::history_device::active().is_some())
-            }
-            #[cfg(target_abi = "sim")]
-            Ok(history::backend(Core::over(stream)?))
-        }
+    })?;
+    et_transport::core_over(
+        dialed,
+        |stream| Ok(history::backend(Core::over(stream)?)),
+        over_ssh,
+        || dial::dial(host, &command),
+    )
+}
+
+/// Herdr 2 over an SSH exec channel, as every link was dialed before ET.
+fn over_ssh(
+    (stream, tunnel): (std::os::unix::net::UnixStream, herdr_ssh::Tunnel),
+) -> crate::Result<CoreBackend> {
+    stream.set_read_timeout(Some(Duration::from_millis(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let stream = ssh_stream::SshStream { stream, tunnel };
+    #[cfg(not(target_abi = "sim"))]
+    {
+        super::connect_history_stream(stream, crate::history_device::active().is_some())
     }
+    #[cfg(target_abi = "sim")]
+    Ok(history::backend(Core::over(stream)?))
 }
 
 /// Whether the saved `host` is reached through jumps; unknown counts as
