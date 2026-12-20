@@ -319,15 +319,24 @@ impl Forwards {
         now: Instant,
         begin: impl FnOnce() -> Option<T>,
     ) {
+        self.background_after(PAUSE_GRACE, now, begin);
+    }
+
+    /// As [`Forwards::background`], with `grace` in place of
+    /// [`PAUSE_GRACE`]: the end of the app's Background grace, which already
+    /// gave the forwards their time off screen, closes them at once
+    /// (review N3).
+    pub(crate) fn background_after<T: Send + 'static>(
+        &mut self,
+        grace: Duration,
+        now: Instant,
+        begin: impl FnOnce() -> Option<T>,
+    ) {
         if std::mem::replace(&mut self.background, true) || !self.has_live() {
             return;
         }
         let task = begin();
-        let deadline = if task.is_some() {
-            now + PAUSE_GRACE
-        } else {
-            now
-        };
+        let deadline = if task.is_some() { now + grace } else { now };
         let mut done = Vec::new();
         for forward in self
             .entries
@@ -561,6 +570,15 @@ impl Smoke {
             AppLifecyclePhase::Active => self.forwards.active(),
             AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {}
         }
+    }
+
+    /// The Background grace ran out (`background_grace.rs`): the forwards
+    /// close at once, holding background time only until they have.
+    pub(crate) fn forwards_after_grace(&mut self) {
+        self.forwards
+            .background_after(Duration::ZERO, Instant::now(), || {
+                BackgroundTask::begin("Closing port forwards")
+            });
     }
 }
 

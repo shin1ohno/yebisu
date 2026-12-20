@@ -1,7 +1,22 @@
-//! A return after a Background grace that may have run out unseen
-//! (`Forwards::reopen`, review 15): each forward closes and opens again on
-//! its local port, whether it was running or paused.
+//! The app's Background grace and the forwards: a return after a grace
+//! that may have run out unseen (`Forwards::reopen`, review 15) closes and
+//! opens each forward again on its local port, whether it was running or
+//! paused; the grace's end closes them at once (review N3).
 use super::*;
+
+#[test]
+fn the_grace_end_closes_a_running_forward_at_once() {
+    let (mut forwards, _, remote) = listening_forward(Fake::default());
+    let start = Instant::now();
+    forwards.background_after(Duration::ZERO, start, || Some(()));
+    poll_until(&mut forwards, |forwards| {
+        state(forwards, remote) == Some(State::Paused)
+    });
+    assert!(
+        start.elapsed() < PAUSE_GRACE,
+        "the forward stayed open for the pause grace after the app's grace"
+    );
+}
 
 #[test]
 fn reopen_opens_a_running_forward_again_on_its_port() {

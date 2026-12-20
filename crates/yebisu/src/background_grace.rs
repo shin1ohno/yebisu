@@ -154,10 +154,11 @@ impl Smoke {
         .detach();
     }
 
-    /// The grace of hold `generation` ran out: the links, the port forwards
-    /// and the notifications go as at a Background without a grace. A
-    /// timer of an earlier hold, one after the return, or one the system
-    /// ran overdue as the app came back changes nothing (`Grace::expire`).
+    /// The grace of hold `generation` ran out: the links and the
+    /// notifications go as at a Background without a grace, and the port
+    /// forwards close at once. A timer of an earlier hold, one after the
+    /// return, or one that runs as the app comes back changes nothing
+    /// (`Grace::expire`).
     fn grace_expired(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(task) = self.grace.state.expire(generation, (self.grace.now)()) else {
             return;
@@ -172,7 +173,7 @@ impl Smoke {
                 this.suspend_links();
             }
         });
-        self.forwards_lifecycle(AppLifecyclePhase::Background);
+        self.forwards_after_grace();
         // Given back only now that every link is given up.
         drop(task);
         cx.notify();

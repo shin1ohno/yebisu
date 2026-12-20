@@ -24,10 +24,9 @@ const TICK: Duration = Duration::from_millis(50);
 
 /// A Herdr 2 view whose link was asked.
 struct Asked {
-    /// The hidden view's host; `None` for the selected view.
-    hidden: Option<String>,
-    /// The view's link when asked: one dialed or left since is not dialed
-    /// again.
+    /// The view's link when asked. Unique in the process, so the view is
+    /// found by it wherever a host switch moved it meanwhile (review N4),
+    /// and one dialed or left since is not dialed again.
     generation: u64,
     probe: Probe,
 }
@@ -58,7 +57,7 @@ impl Liveness {
 
 /// Asks `view`'s link, unless it is not redialed anyway: a manual view or
 /// a version mismatch waits for Reconnect.
-fn ask(view: &mut TerminalView, hidden: Option<String>) -> Option<Asked> {
+fn ask(view: &mut TerminalView) -> Option<Asked> {
     if !view.reconnect.automatic || view.live.version_mismatch.get().is_some() {
         return None;
     }
@@ -67,7 +66,6 @@ fn ask(view: &mut TerminalView, hidden: Option<String>) -> Option<Asked> {
         return None;
     };
     Some(Asked {
-        hidden,
         generation: view.link.generation,
         probe: core.check_liveness()?,
     })
@@ -82,14 +80,14 @@ impl Smoke {
             self.forwards.reopen();
         }
         let mut asked = Vec::new();
-        asked.extend(ask(&mut self.terminal, None));
-        for (host, view) in self
+        asked.extend(ask(&mut self.terminal));
+        for view in self
             .board
             .hidden
-            .iter_mut()
-            .chain(self.board.hidden_core.iter_mut())
+            .values_mut()
+            .chain(self.board.hidden_core.values_mut())
         {
-            asked.extend(ask(view, Some(host.clone())));
+            asked.extend(ask(view));
         }
         let liveness = &mut self.grace.liveness;
         liveness.round = liveness.round.wrapping_add(1);
@@ -125,48 +123,60 @@ impl Smoke {
         self.grace
             .liveness
             .asked
-            .retain_mut(|asked| match asked.probe.answer() {
+            .retain(|asked| match asked.probe.answer() {
                 Some(true) => false,
                 Some(false) => {
-                    unanswered.push((asked.hidden.take(), asked.generation));
+                    unanswered.push(asked.generation);
                     false
                 }
                 None if expired => {
-                    unanswered.push((asked.hidden.take(), asked.generation));
+                    unanswered.push(asked.generation);
                     false
                 }
                 None => true,
             });
-        for (hidden, generation) in unanswered {
-            self.redial_unanswered(hidden, generation, cx);
+        for generation in unanswered {
+            self.redial_unanswered(generation, cx);
         }
         self.grace.liveness.asked.is_empty()
     }
 
-    /// The same dial as `core_redial` makes for a link that ended.
-    fn redial_unanswered(
-        &mut self,
-        hidden: Option<String>,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(host) = hidden else {
-            if self.terminal.open && self.terminal.link.current(generation) {
+    /// The same dial as `core_redial` makes for a link that ended, for the
+    /// view whose link is still `generation`.
+    fn redial_unanswered(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.terminal.link.current(generation) {
+            if self.terminal.open && self.terminal.core.is_some() {
                 crate::diagnostics::record("grace_redial_unanswered");
                 // The frame stays on screen while the dial runs.
                 self.terminal.retain_frame(self.board.selection);
                 self.connect_core(cx);
             }
             return;
-        };
-        let Some(name) = self
+        }
+        let Some((host, view)) = self
             .board
             .hidden_core
-            .get(&host)
-            .filter(|view| view.link.current(generation))
-            .and_then(|view| view.core.as_ref())
-            .map(|core| core.name().to_owned())
+            .iter_mut()
+            .find(|(_, view)| view.link.current(generation))
         else {
+            return;
+        };
+        let host = host.clone();
+        let name = if mutated(Mutant::SilentSessionKept) {
+            view.core.as_ref().map(|core| core.name().to_owned())
+        } else {
+            // The silent session goes first, as at a Background: a view
+            // auto-connect opened is dialed again only while it waits
+            // (`open_auto_connected`), and `core_redial` keeps asking for
+            // the space when its server cannot be asked (review B1).
+            view.core.take().map(|core| {
+                let name = core.name().to_owned();
+                view.reconnect.core_session_on_return = Some(name.clone());
+                view.live.connected = false;
+                name
+            })
+        };
+        let Some(name) = name else {
             return;
         };
         crate::diagnostics::record("grace_redial_unanswered");

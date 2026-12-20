@@ -135,11 +135,20 @@ impl<T> Grace<T> {
 
     /// The timer of hold `generation` ran at `now`. The task back when the
     /// links are to go now: the hold is still the current one, and the
-    /// timer ran in the background rather than overdue as the app came
-    /// back. The caller gives the links up, then drops the task.
+    /// timer ran in the background rather than as the app came back. A
+    /// timer that runs overdue, or after the app stopped running (the
+    /// system cut the grace short), runs as the app comes back: it leaves
+    /// the links to the Active, which checks them and reopens the port
+    /// forwards (review B2). The caller gives the links up, then drops the
+    /// task.
     pub(crate) fn expire(&mut self, generation: u64, now: SystemTime) -> Option<T> {
-        let since = match &self.phase {
-            Phase::Holding { since, .. } => *since,
+        let (since, seen, stalled) = match &self.phase {
+            Phase::Holding {
+                since,
+                seen,
+                stalled,
+                ..
+            } => (*since, *seen, *stalled),
             Phase::Idle | Phase::Released => return None,
         };
         if generation != self.generation && !mutated(Mutant::GraceIgnoresGeneration) {
@@ -149,6 +158,9 @@ impl<T> Grace<T> {
             .duration_since(since)
             .is_ok_and(|held| held >= GRACE + OVERDUE)
         {
+            return None;
+        }
+        if stopped(stalled, seen, now) {
             return None;
         }
         match std::mem::replace(&mut self.phase, Phase::Released) {
@@ -186,9 +198,7 @@ impl<T> Grace<T> {
                 self.generation = self.generation.wrapping_add(1);
                 if !within(since, now, GRACE) {
                     Return::Late
-                } else if (stalled || !within(seen, now, STALL))
-                    && !mutated(Mutant::GraceIgnoresStall)
-                {
+                } else if stopped(stalled, seen, now) {
                     Return::Stalled
                 } else {
                     Return::Within
@@ -203,6 +213,12 @@ impl<T> Grace<T> {
     pub(crate) fn holding(&self) -> bool {
         matches!(self.phase, Phase::Holding { .. })
     }
+}
+
+/// Whether the app stopped running for longer than [`STALL`] during the
+/// hold: a mark found it so, or none ran since `seen`.
+fn stopped(stalled: bool, seen: SystemTime, now: SystemTime) -> bool {
+    (stalled || !within(seen, now, STALL)) && !mutated(Mutant::GraceIgnoresStall)
 }
 
 /// Whether `to` is at most `limit` after `from`; a clock set back is not.

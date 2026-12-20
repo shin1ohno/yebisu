@@ -22,13 +22,13 @@ time the iPad slept.
    on the server side, and the return to reconnect as before.
 3. Lock the iPad within the grace, wait one minute, unlock and open yebisu.
    Expect `grace_return_late` or `grace_return_stalled` (or `grace_expired` if
-   iPadOS ran the timer),
-   only the links that no longer answer dialed again, and each port forward
-   reachable from Safari again on its port.
+   iPadOS ran the timer while the app still ran), only the links that no
+   longer answer dialed again, and each port forward reachable from Safari
+   again on its port.
 4. Within the grace, turn Wi-Fi off and on again, then return. Expect the Herdr
    2 space dialed again within about 3 s of the return
-   (`grace_redial_unanswered`) and the Herdr 1 host after the fork's liveness
-   timeout.
+   (`grace_redial_unanswered`), a hidden space auto-connect opened as well,
+   and the Herdr 1 host after the fork's liveness timeout.
 5. Repeat step 1 with Return: Tap reconnect and with a version-mismatched host:
    neither is dialed on the return.
 6. On a Mac, minimise the window for 30 s and restore it: nothing changes from

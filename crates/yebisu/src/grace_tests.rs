@@ -16,6 +16,16 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 + seconds)
 }
 
+/// Marks hold `generation` running every second after `from` up to `to`.
+fn run<T>(grace: &mut Grace<T>, generation: u64, from: u64, to: u64) {
+    for second in from + 1..=to {
+        assert!(
+            grace.seen(generation, at(second)),
+            "hold {generation} ended"
+        );
+    }
+}
+
 /// Holds at `seconds`; the hold's generation.
 fn hold(grace: &mut Grace<()>, seconds: u64) -> u64 {
     match grace.background(at(seconds), || Some(())) {
@@ -70,6 +80,7 @@ fn the_current_timer_gives_the_task_back_once() {
     let Leave::Hold(generation) = grace.background(at(0), || Some(task)) else {
         panic!("not held");
     };
+    run(&mut grace, generation, 0, 20);
     let task = grace.expire(generation, at(20));
     assert!(task.is_some(), "the timer kept the links");
     assert_eq!(ended.get(), 0, "the task ended before the links went");
@@ -98,6 +109,7 @@ fn a_timer_after_active_or_of_an_earlier_hold_is_ignored() {
         "an earlier hold's timer ended this one"
     );
     assert!(grace.holding());
+    run(&mut grace, second, 10, 30);
     assert!(grace.expire(second, at(30)).is_some());
 }
 
@@ -178,4 +190,26 @@ fn disconnected_ends_the_hold_and_its_task() {
     assert_eq!(ended.get(), 1);
     assert!(grace.expire(generation, at(20)).is_none());
     assert_eq!(grace.active(at(21)), Return::AsBefore);
+}
+
+/// Review B2: the system cut the grace short, and as the app comes back the
+/// grace's timer runs before the Active: with no mark since the app stopped,
+/// or after the first mark found the gap, it leaves the links to the
+/// return, which reopens the port forwards.
+#[test]
+fn a_timer_after_the_app_stopped_leaves_the_links_to_the_return() {
+    let mut grace = Grace::default();
+    let generation = hold(&mut grace, 0);
+    run(&mut grace, generation, 0, 4);
+    assert!(
+        grace.expire(generation, at(25)).is_none(),
+        "no mark since 4 s"
+    );
+    assert!(grace.holding(), "the timer gave the links up");
+    assert_eq!(grace.active(at(25)), Return::Late);
+    let generation = hold(&mut grace, 30);
+    run(&mut grace, generation, 30, 34);
+    assert!(grace.seen(generation, at(50)));
+    assert!(grace.expire(generation, at(50)).is_none(), "the mark's gap");
+    assert_eq!(grace.active(at(50)), Return::Stalled);
 }

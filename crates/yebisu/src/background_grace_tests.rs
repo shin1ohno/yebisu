@@ -213,6 +213,32 @@ fn stalled_return(cx: &mut TestAppContext) -> Row {
     Ok(())
 }
 
+/// Review B2: the system cut the grace short and suspended the app; as it
+/// comes back 25 s after the Background, the grace's timer runs before the
+/// Active. It leaves the links to the return, which checks them and
+/// reopens the port forwards, instead of giving them up.
+fn timer_as_the_app_comes_back(cx: &mut TestAppContext) -> Row {
+    let view = connected(cx)?;
+    let before = generations(&view, cx);
+    phase(&view, cx, AppLifecyclePhase::Background);
+    wait(cx, SEEN);
+    seams::pass(GRACE + Duration::from_secs(5));
+    wait(cx, GRACE);
+    kept(
+        &view,
+        cx,
+        "the timer that ran as the app came back gave the links up",
+    )?;
+    phase(&view, cx, AppLifecyclePhase::Active);
+    if generations(&view, cx) != before {
+        return Err("the return dialed the links again".into());
+    }
+    if view.update(cx, |this, _| this.forwards.reopened) != 1 {
+        return Err("the return after the timer left the forwards".into());
+    }
+    Ok(())
+}
+
 #[gpui::test]
 fn a1_return_within_the_grace_keeps_and_checks_every_link(cx: &mut TestAppContext) {
     assert_eq!(return_within_the_grace(cx), Ok(()));
@@ -275,6 +301,21 @@ fn a1_nc_a_stall_taken_for_a_running_hold_fails_the_row(cx: &mut TestAppContext)
     assert_eq!(
         mutants::with(Mutant::GraceIgnoresStall, || stalled_return(cx)),
         Err("a return after the grace was cut short left the forwards".into())
+    );
+}
+
+#[gpui::test]
+fn a1_b2_a_timer_as_the_app_comes_back_leaves_the_links_to_the_return(cx: &mut TestAppContext) {
+    assert_eq!(timer_as_the_app_comes_back(cx), Ok(()));
+}
+
+#[gpui::test]
+fn a1_nc_a_timer_blind_to_the_stall_fails_the_row(cx: &mut TestAppContext) {
+    assert_eq!(
+        mutants::with(Mutant::GraceIgnoresStall, || timer_as_the_app_comes_back(
+            cx
+        )),
+        Err("the timer that ran as the app came back gave the links up".into())
     );
 }
 

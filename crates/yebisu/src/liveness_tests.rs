@@ -3,7 +3,8 @@
 //! under test is not lost (`Core::is_lost` is false) but does not answer:
 //! the mock core's reader is stopped (`core_mock::transport::Control`).
 //! NC: `LivenessReadsFlag` takes the flag for an answer, and the silent
-//! link is kept.
+//! link is kept. Review B1: a hidden view auto-connect opened is dialed
+//! again too, once its server answers; NC: `SilentSessionKept`.
 use super::TICK;
 use crate::{
     app::Smoke,
@@ -11,17 +12,20 @@ use crate::{
     core_mock::{self, paste::Probe, transport::Control},
     grace::seams,
     hosts::mutants::{self, Mutant},
+    terminal_view::TerminalView,
 };
 use gpui::{AppLifecyclePhase, Entity, TestAppContext};
 use sheprd_core_client::CoreBackend;
 use std::{
-    sync::atomic::Ordering,
+    collections::BTreeSet,
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
 type Row = Result<(), String>;
 
 const HOST: &str = "liveness-core";
+const HIDDEN: &str = "liveness-hidden";
 
 fn backend() -> Result<CoreBackend, String> {
     core_mock::recorded(false)
@@ -105,13 +109,10 @@ fn pass_the_deadline(cx: &mut TestAppContext) {
     }
 }
 
-fn silent_link(cx: &mut TestAppContext) -> Row {
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let control = Control::default();
-    let core = connected(&view, cx, control.clone())?;
-    // Stop the reader at its next read, which a request of its own wakes:
-    // the core is not lost, it only stops answering. That request is
-    // answered once the reader resumes.
+/// Stops `core`'s reader at its next read, which a request of its own
+/// wakes: the core is not lost, it only stops answering. That request is
+/// answered once the reader resumes.
+fn stop_reader(core: &CoreBackend, control: &Control) -> Row {
     control.read.arm();
     let asker = core.clone();
     std::thread::spawn(move || {
@@ -125,6 +126,14 @@ fn silent_link(cx: &mut TestAppContext) -> Row {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    Ok(())
+}
+
+fn silent_link(cx: &mut TestAppContext) -> Row {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let control = Control::default();
+    let core = connected(&view, cx, control.clone())?;
+    stop_reader(&core, &control)?;
     let row = (|| {
         if core.core().is_lost() {
             return Err("the stopped core already counts as lost".to_owned());
@@ -167,6 +176,11 @@ fn a1_an_answering_held_link_is_kept(cx: &mut TestAppContext) {
     connected(&view, cx, Control::default()).unwrap_or_else(|e| panic!("{e}"));
     let before = leave_and_return(&view, cx).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
+        view.update(cx, |this, _| this.grace.liveness.waiting()),
+        1,
+        "the return asked no link"
+    );
+    assert_eq!(
         until(&view, cx, "the link did not answer", |this| {
             this.grace.liveness.answered()
         }),
@@ -181,4 +195,102 @@ fn a1_an_answering_held_link_is_kept(cx: &mut TestAppContext) {
         );
         assert!(this.terminal.core.is_some());
     });
+}
+
+fn hidden(this: &Smoke) -> Option<&TerminalView> {
+    this.board.hidden_core.get(HIDDEN)
+}
+
+/// HIDDEN's server answers for `space-b`.
+fn space_b(_: &str) -> crate::Result<BTreeSet<String>> {
+    Ok(BTreeSet::from(["space-b".to_owned()]))
+}
+
+/// Opens `space-b` on HIDDEN as a hidden view auto-connect opened, on a
+/// core `control` can stop, with its server answering for `space-b`.
+fn hidden_connected(
+    view: &Entity<Smoke>,
+    cx: &mut TestAppContext,
+    control: Control,
+) -> Result<CoreBackend, String> {
+    let (core, _) =
+        core_mock::controlled(Probe::default(), control).map_err(|e| format!("peer: {e}"))?;
+    let dialed = core.clone();
+    view.update(cx, |this, cx| {
+        this.on_mac = false;
+        this.grace.begin = seams::granted;
+        this.grace.now = seams::now;
+        this.setup.hosts.push(HIDDEN.into());
+        this.launch.running_probe = Some(Arc::new(space_b));
+        this.board.hidden_core.insert(
+            HIDDEN.into(),
+            TerminalView {
+                core_test_backend: Some(dialed),
+                auto_connected: true,
+                ..Default::default()
+            },
+        );
+        this.resume_hidden_core(HIDDEN.into(), "space-b".into(), cx);
+    });
+    until(view, cx, "space-b did not connect", |this| {
+        hidden(this).is_some_and(|view| view.live.connected)
+    })?;
+    Ok(core)
+}
+
+/// Review B1: the held hidden view auto-connect opened does not answer; at
+/// the deadline it is dialed again, since its server still answers.
+fn silent_hidden_link(cx: &mut TestAppContext) -> Row {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let control = Control::default();
+    let core = hidden_connected(&view, cx, control.clone())?;
+    stop_reader(&core, &control)?;
+    let row = (|| {
+        if core.core().is_lost() {
+            return Err("the stopped core already counts as lost".to_owned());
+        }
+        let next = backend()?;
+        let before = view.update(cx, |this, cx| {
+            this.lifecycle(AppLifecyclePhase::Background, cx);
+            let Some(held) = this.board.hidden_core.get_mut(HIDDEN) else {
+                return Err("the hidden view went".to_owned());
+            };
+            if held.core.is_none() {
+                return Err("Background gave the hidden link up".to_owned());
+            }
+            held.core_test_backend = Some(next);
+            let generation = held.link.generation;
+            this.lifecycle(AppLifecyclePhase::Active, cx);
+            Ok(generation)
+        })?;
+        let asked = view.update(cx, |this, _| this.grace.liveness.waiting());
+        if asked != 1 {
+            return Err(format!("{asked} links asked, not one"));
+        }
+        pass_the_deadline(cx);
+        until(
+            &view,
+            cx,
+            "the silent hidden link was not dialed again",
+            |this| hidden(this).is_some_and(|view| view.link.generation != before),
+        )?;
+        until(&view, cx, "the new hidden link did not connect", |this| {
+            hidden(this).is_some_and(|view| view.live.connected && view.auto_connected)
+        })
+    })();
+    control.read.resume();
+    row
+}
+
+#[gpui::test]
+fn a1_b1_a_silent_auto_connected_hidden_link_is_dialed_again(cx: &mut TestAppContext) {
+    assert_eq!(silent_hidden_link(cx), Ok(()));
+}
+
+#[gpui::test]
+fn a1_nc_a_hidden_view_that_keeps_its_silent_session_fails_the_row(cx: &mut TestAppContext) {
+    assert_eq!(
+        mutants::with(Mutant::SilentSessionKept, || silent_hidden_link(cx)),
+        Err("the silent hidden link was not dialed again".into())
+    );
 }
