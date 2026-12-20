@@ -67,7 +67,12 @@ impl Smoke {
         self.terminal
             .input
             .sync(&Live::default(), self.terminal.link.generation, None);
-        self.terminal.live = Live::default();
+        // Only the frame stays on screen while the return dials again: the
+        // Live, and with it any input destination, starts over.
+        self.terminal.retain_frame(self.board.selection);
+        if !mutated(Mutant::RetainKeepsLive) {
+            self.terminal.live = Live::default();
+        }
         self.terminal.live.version_mismatch = mismatch;
         self.terminal.live.status = "Paused · input discarded · reconnect on return".into();
         self.terminal.restore_stop_reason();

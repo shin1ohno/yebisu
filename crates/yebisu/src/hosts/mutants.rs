@@ -64,6 +64,12 @@ pub(crate) enum Mutant {
     /// A1, review 15: a return later than the grace leaves the port
     /// forwards as they are (`liveness.rs`).
     LateKeepsForwards,
+    /// A2: the retained frame's metadata is drawn with a newer surface
+    /// (`terminal_view/retained.rs`).
+    RetainedPairsNewSurface,
+    /// A2: Background keeps the selected view's Live, and with it an input
+    /// destination, instead of keeping only its frame (`suspend.rs`).
+    RetainKeepsLive,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

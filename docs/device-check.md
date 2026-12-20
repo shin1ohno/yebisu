@@ -1234,6 +1234,11 @@ the time the iPad slept.
    neither is dialed on the return.
 6. On a Mac, minimise the window for 30 s and restore it: nothing changes from
    before (no grace codes in the log).
+7. After step 2, and after a Herdr 2 dial of step 4, watch the return: the last
+   screen stays drawn under a veil, the status bar reads Connecting, and the
+   new screen replaces it. Type during the veil: nothing typed then reaches
+   the host. Switch host during the veil: the other host's screen shows, not
+   the veiled one.
 
 Record the device, iPadOS version, build, the log lines with `ms`, and each
 outcome in the PR QA.

@@ -27,6 +27,15 @@ system clock, which runs while the device sleeps, and its timer counts only
 for its own hold. Host tests and Simulator QA launches get no grace unless a
 test grants it.
 
+While the selected view's link is dialed again after Background, or after a
+kept link did not answer, the view keeps drawing its last coherent snapshot and
+surface pair under a veil. Only the pair is kept: input, the size sent, the
+focus report and observations read the view's own Live, which starts over, so
+nothing typed meanwhile reaches any destination. The kept pair goes on the
+view's first coherent frame, a host switch or a version mismatch, and a new
+surface alone is never drawn with the kept snapshot. A Herdr 1 view reads
+Connecting meanwhile, until its dial ends.
+
 Active after suspension makes one new attempt by default, through the existing
 P2 scan/authentication gate and independently pin-checking SSH connection.
 Version mismatch disables automatic attempts. Network failure is displayed;

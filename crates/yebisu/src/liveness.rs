@@ -152,6 +152,8 @@ impl Smoke {
         let Some(host) = hidden else {
             if self.terminal.open && self.terminal.link.current(generation) {
                 crate::diagnostics::record("grace_redial_unanswered");
+                // The frame stays on screen while the dial runs.
+                self.terminal.retain_frame(self.board.selection);
                 self.connect_core(cx);
             }
             return;
