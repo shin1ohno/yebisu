@@ -76,6 +76,8 @@ mod terminal_input;
 
 #[cfg(any(target_os = "ios", test))]
 mod reconnect;
+#[cfg(any(target_os = "ios", test))]
+mod suspend;
 
 #[cfg(any(target_os = "ios", test))]
 mod launch_restore;

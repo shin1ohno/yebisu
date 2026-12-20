@@ -1,6 +1,9 @@
 //! Lifecycle policy contains no I/O. Each selected host owns a session counter;
 //! Link's separate monotonic token also fences callbacks across host switches.
-use crate::{app::Smoke, live::Live};
+use crate::app::Smoke;
+// The tests below this module's own code build Live values through `super::*`.
+#[cfg(test)]
+use crate::live::Live;
 use gpui::{AppLifecyclePhase, Context};
 use std::collections::BTreeMap;
 
@@ -126,50 +129,8 @@ impl Smoke {
                 self.handoff.cancel();
                 self.handoff.selection = None;
                 self.terminal.reconnect.suspended = true;
-                for terminal in self
-                    .board
-                    .hidden
-                    .values_mut()
-                    .chain(self.board.hidden_core.values_mut())
-                {
-                    terminal.reconnect_pending = false;
-                    let held = terminal.core.take().map(|core| core.name().to_owned());
-                    // A view opened by auto-connect that still waits for its
-                    // space (`core_redial`) keeps it.
-                    terminal.reconnect.core_session_on_return = if terminal.auto_connected {
-                        held.or_else(|| terminal.reconnect.core_session_on_return.take())
-                    } else {
-                        held
-                    };
-                    terminal.link.pause();
-                    terminal.input.detach();
-                    terminal.live.connected = false;
-                    terminal.restore_stop_reason();
-                    if terminal.live.version_mismatch.get().is_none() {
-                        terminal.live.status = "Paused".into();
-                    }
-                    terminal.reconnect.suspended = true;
-                    terminal.navigating = None;
-                    terminal.link.inbox =
-                        std::sync::Arc::new(std::sync::Mutex::new(terminal.live.clone()));
-                }
-                if self.terminal.open || !self.terminal.reconnect.target.is_empty() {
-                    let mismatch = self.terminal.link.stop_reason.clone();
-                    self.terminal.reconnect_pending = false;
-                    self.terminal.core.take();
-                    self.terminal.link.pause();
-                    self.terminal
-                        .input
-                        .sync(&Live::default(), self.terminal.link.generation, None);
-                    self.terminal.live = Live::default();
-                    self.terminal.live.version_mismatch = mismatch;
-                    self.terminal.live.status =
-                        "Paused · input discarded · reconnect on return".into();
-                    self.terminal.restore_stop_reason();
-                    self.terminal.link.inbox =
-                        std::sync::Arc::new(std::sync::Mutex::new(self.terminal.live.clone()));
-                    self.terminal.size = None;
-                }
+                self.suspend_hidden();
+                self.suspend_selected();
             }
             AppLifecyclePhase::Active => {
                 self.terminal.restore_stop_reason();

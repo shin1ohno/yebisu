@@ -45,6 +45,8 @@ pub(crate) enum Mutant {
     /// shows the iPadOS edit menu beside the edit bar, which stays at the
     /// terminal's top (`edit_menu_gestures.rs`), as before SH1-758.
     SelectionNativeMenu,
+    /// A0: Background leaves every view's link connected (`suspend.rs`).
+    SuspendKeepsLinks,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]
