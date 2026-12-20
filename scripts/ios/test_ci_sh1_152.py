@@ -230,6 +230,9 @@ def menu_names_and_dirs():
 UNRELATED = {
     "action_view": "unreferenced",
     "app_setup": "unreferenced",
+    "background_grace": "outside the checks: the iPad's Background grace, called from reconnect.rs; it grants no grace "
+                        "on a Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so an edit-menu check "
+                        "that backgrounds the app sees the links given up as before",
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
     "error": "crate error type; a break here fails the compile in the check job",
@@ -238,6 +241,7 @@ UNRELATED = {
     "find_view": "P13 search bar and its open/close focus, which no edit-menu check opens (same decision as find)",
     "forwards": "outside the checks: port forwards (issue 140), polled from app.rs and paused from reconnect.rs; no edit-menu check starts one",
     "front_layer": "outside the checks: P12 front layer, called from app.rs",
+    "grace": "the Background grace's state for background_grace.rs, no I/O (same decision as background_grace)",
     "handoff_qa": "YEBISU_HANDOFF_QA is set only by testSH154CoreImage (SmokeQA.swift:532), which none of the four checks runs",
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
@@ -250,6 +254,8 @@ UNRELATED = {
     "keys": "outside the checks: device keys, called from settings/key_ops.rs",
     "launch_restore": "outside the checks: cold-launch restore, called from app.rs and terminal_view.rs; a "
                       "Simulator launch with any YEBISU_ variable skips it, so no edit-menu check reaches it",
+    "liveness": "outside the checks: the return to links the Background grace held, called from reconnect.rs; no "
+                "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
@@ -265,6 +271,7 @@ UNRELATED = {
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "
                          "which only testKeyboardSplitInset (SmokeQA+SplitInset.swift) sets; no edit-menu check runs it",
+    "suspend": "the Background teardown moved unchanged from reconnect.rs (same decision as reconnect)",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",

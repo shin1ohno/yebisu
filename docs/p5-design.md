@@ -35,6 +35,8 @@ nothing typed meanwhile reaches any destination. The kept pair goes on the
 view's first coherent frame, a host switch or a version mismatch, and a new
 surface alone is never drawn with the kept snapshot. A Herdr 1 view reads
 Connecting meanwhile, until its dial ends.
+The device steps for both rules are in
+[background-grace-device-check.md](background-grace-device-check.md).
 
 Active after suspension makes one new attempt by default, through the existing
 P2 scan/authentication gate and independently pin-checking SSH connection.
