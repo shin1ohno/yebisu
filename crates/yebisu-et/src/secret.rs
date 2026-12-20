@@ -3,8 +3,9 @@
 //!
 //! Neither type implements Debug, Display, Clone or serde, so no log line,
 //! panic message, crash report or saved file can carry one (threats T1, T9).
-//! The passkey's bytes are wiped when it drops; copies a primitive makes on
-//! the stack while keying are not, so the wipe is best effort.
+//! The passkey's bytes are wiped where they rest when it drops. Copies are
+//! not: moving a Passkey may leave its 32 bytes in the old stack slot, and a
+//! primitive may copy them while keying, so the wipe is best effort.
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 

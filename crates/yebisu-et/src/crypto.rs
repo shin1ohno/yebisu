@@ -111,7 +111,9 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// Takes the passkey, so no second endpoint can restart its nonces.
+    /// Takes the passkey, so one Passkey keys one endpoint. Parsing the same
+    /// text again would make a second endpoint whose nonces restart at zero,
+    /// so the session layer parses etterminal's passkey once (T6).
     pub fn new(passkey: Passkey, role: Role) -> Result<Self> {
         let (send, receive) = match role {
             Role::Client => (Direction::ClientToServer, Direction::ServerToClient),
