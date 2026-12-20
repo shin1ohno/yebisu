@@ -61,7 +61,10 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual({r["upstream_ref"] for r in et}, {"release"})
         self.assertEqual({r["destination"] for r in et},
                          {"crates/yebisu-et/src/proto.rs", "crates/yebisu-et/src/wire.rs",
-                          "crates/yebisu-et/src/crypto.rs"})
+                          "crates/yebisu-et/src/crypto.rs", "crates/yebisu-et/src/handshake.rs",
+                          "crates/yebisu-et/src/backed.rs", "crates/yebisu-et/src/keepalive.rs",
+                          "crates/yebisu-et/src/session.rs", "crates/yebisu-et/src/bootstrap.rs",
+                          "crates/yebisu-et/tests/support/fake_server.rs"})
 
     def test_missing_model_and_unregistered_crate_copy_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

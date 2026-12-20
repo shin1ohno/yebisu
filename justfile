@@ -24,6 +24,8 @@ test:
     python3 scripts/guarded.py cargo test --locked --workspace
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
+    # Trial only, reverted in the next commit: record the E1b and E1c negative controls.
+    python3 scripts/guarded.py python3 -I -B crates/yebisu-et/scripts/mutations.py proto-unknown-type proto-unknown-status wire-short-ciphertext wire-oversize handshake-missing-challenge handshake-missing-challenge-session handshake-proof-ignored handshake-proof-ignored-session handshake-new-client handshake-new-client-session handshake-reset handshake-reset-session handshake-replay backed-data-cap backed-catchup-budget backed-catchup-entry-cap backed-sequence-reset backed-sequence-reset-session backed-sequence-ahead backed-catchup-unavailable backed-backup-trim backed-backup-trim-session backed-catchup-skip backed-initial-first backed-initial-once backed-type-rewrite backed-flag keepalive-missed keepalive-poll-extends session-role session-start-order session-first-loss session-stderr-apart session-stderr-bound session-sequence-dup session-handshake-timeout session-keepalive-missed session-keepalive-missed-600 session-input-bound session-output-bound session-reader-stall session-retry-limit stream-redial bootstrap-suffix bootstrap-placeholder bootstrap-bound crypto-opener-advance crypto-nonce-reuse
 
 bump-fork REV:
     python3 scripts/bump-fork.py {{REV}}
