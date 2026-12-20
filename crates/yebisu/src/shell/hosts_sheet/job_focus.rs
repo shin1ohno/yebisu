@@ -36,6 +36,11 @@ impl Smoke {
             || sheet
                 .name
                 .as_ref()
+                .is_some_and(|field| field.read(cx).focused(window))
+            || sheet
+                .et
+                .field
+                .as_ref()
                 .is_some_and(|field| field.read(cx).focused(window));
         if field_focused {
             window.blur(cx);

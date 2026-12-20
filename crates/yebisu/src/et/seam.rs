@@ -83,3 +83,31 @@ pub(crate) trait Start: Send + Sync {
 pub(crate) fn client() -> Option<&'static dyn Start> {
     None
 }
+
+/// The Edit host sheet offers ET only when a client is linked; host tests
+/// offer it on their own thread to exercise the setting (E2b).
+pub(crate) fn offered() -> bool {
+    client().is_some() || offered_in_tests()
+}
+
+#[cfg(test)]
+thread_local! {
+    static OFFERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn offered_in_tests() -> bool {
+    OFFERED.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn offered_in_tests() -> bool {
+    false
+}
+
+/// Offers ET on this thread, as a build with a client would; each host
+/// test runs on a thread of its own.
+#[cfg(test)]
+pub(crate) fn offer_on_this_thread() {
+    OFFERED.with(|offered| offered.set(true));
+}

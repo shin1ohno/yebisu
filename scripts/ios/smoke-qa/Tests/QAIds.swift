@@ -114,6 +114,12 @@ enum QAIds {
     static let hostsOptionsSummary = "qa.hosts.options-summary"
     static let hostsCompared = "qa.hosts.compared"
     static let hostsJumpLine0 = "qa.hosts.jump-line.0"
+    // E2b: the Edit host sheet's Herdr 2 transport (options_et.rs); shown
+    // only in a build with an ET client.
+    static let hostsEtSsh = "qa.hosts.et-ssh"
+    static let hostsEtEt = "qa.hosts.et-et"
+    static let hostsEtDestination = "qa.hosts.et-destination"
+    static let hostsEtSave = "qa.hosts.et-save"
     static let hostsScan = "qa.hosts.scan"
     static let hostsTrust = "qa.hosts.trust"
     static let hostsEditForwardQA = "qa.hosts.edit.forward-qa"

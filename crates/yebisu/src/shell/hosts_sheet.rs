@@ -27,6 +27,7 @@ mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
+mod options_et;
 mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
@@ -64,6 +65,8 @@ pub(crate) struct HostsSheetState {
     name: Option<gpui::Entity<name_field::NameField>>,
     /// The SSH options field of the open Add host or Edit host sheet.
     options: Option<gpui::Entity<options_field::OptionsField>>,
+    /// The open Edit host sheet's Herdr 2 transport (E2b).
+    et: options_et::EtEdit,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
@@ -94,6 +97,7 @@ impl HostsSheetState {
         self.swipes.close_all();
         self.name = None;
         self.options = None;
+        self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
         self.add = Some(AddHostSession::new(mode, host));
@@ -106,6 +110,7 @@ impl HostsSheetState {
         self.swipes.close_all();
         self.name = None;
         self.options = None;
+        self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
         self.over_terminal = false;

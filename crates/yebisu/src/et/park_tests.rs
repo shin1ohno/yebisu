@@ -27,6 +27,8 @@ type Row = Result<(), String>;
 
 /// The step GPUI's clock moves by, the same as the reads of the answers.
 const STEP: Duration = Duration::from_millis(50);
+/// How long the app stays away in the survival row.
+const AWAY: Duration = Duration::from_secs(600);
 
 fn backend() -> Result<CoreBackend, String> {
     core_mock::recorded(false)
@@ -120,6 +122,21 @@ fn leave(view: &Entity<Smoke>, cx: &mut TestAppContext, generation: u64) -> Row 
     })
 }
 
+/// The parked link is still the view's, as `leave` left it.
+fn leave_kept(view: &Entity<Smoke>, cx: &mut TestAppContext, generation: u64) -> Row {
+    view.update(cx, |this, _| {
+        let kept = this.terminal.core.is_some()
+            && this.terminal.link.generation == generation
+            && this.terminal.reconnect.parked
+            && this.terminal.reconnect.suspended;
+        if kept {
+            Ok(())
+        } else {
+            Err("the parked link did not outlive ten minutes away".to_owned())
+        }
+    })
+}
+
 /// Comes back with a fresh mock core ready for a dial, if one is made.
 fn come_back(view: &Entity<Smoke>, cx: &mut TestAppContext) -> Row {
     let next = backend()?;
@@ -136,6 +153,10 @@ fn answering_link_survives(cx: &mut TestAppContext) -> Row {
     let (link, _held, _revisions, generation) =
         parked_link(&view, cx, "e3-survive@invalid.test", true)?;
     leave(&view, cx, generation)?;
+    // Ten minutes away (plan E3): nothing of the app gives the link up.
+    cx.executor().advance_clock(AWAY);
+    cx.run_until_parked();
+    leave_kept(&view, cx, generation)?;
     come_back(&view, cx)?;
     until(&view, cx, "the parked link was not asked", |this| {
         this.grace.liveness.answered()

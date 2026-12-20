@@ -83,6 +83,12 @@ fn e2b_a_destination_parses_to_lowercase_and_refuses_bad_text() {
         Destination::parse(&"a".repeat(64)),
         Err(DestinationError::Label)
     );
-    let long = vec!["a"; 127].join(".");
+    // 253 bytes is the longest name; 255 is refused for its length.
+    let longest = vec!["a"; 127].join(".");
+    assert_eq!(
+        Destination::parse(&longest).map(|d| d.as_str().len()),
+        Ok(253)
+    );
+    let long = vec!["a"; 128].join(".");
     assert_eq!(Destination::parse(&long), Err(DestinationError::TooLong));
 }

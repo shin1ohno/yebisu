@@ -27,6 +27,7 @@ impl Smoke {
         let over_terminal = self.shell.hosts_sheet.over_terminal || self.terminal.open;
         self.shell.hosts_sheet.open_add(mode, host);
         self.hosts_open_options(mode, host);
+        self.et_open(mode, host, cx);
         self.shell.hosts_sheet.over_terminal = over_terminal;
         self.hosts_sheet_takes_input();
         cx.notify();

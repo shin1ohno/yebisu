@@ -31,7 +31,10 @@ stopped running runs as the app comes back: it leaves the links to that
 return. The grace measures time on the system clock, which runs while the
 device sleeps; its timer and its marks that the app still runs count only for
 their own hold, and a clock set back counts as a late return. Host tests and
-Simulator QA launches get no grace unless a test grants it.
+Simulator QA launches get no grace unless a test grants it. A Herdr 2 link
+carried by ET (docs/et-transport.md) is not given up where the grace would give
+it up: Active asks its ET session instead, and one that does not answer or was
+revoked is killed and dialed again over SSH (`et/park.rs`).
 
 While the selected view's link is dialed again after Background, or after a
 kept link did not answer, the view keeps drawing its last coherent snapshot and
