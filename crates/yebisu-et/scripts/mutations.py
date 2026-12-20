@@ -207,7 +207,11 @@ def run(command):
 def verdict(case, code, output):
     label, _, _, _, test_file, test, expect = case
     if expect == "clippy::unwrap_used":
-        return code != 0 and "clippy::unwrap_used" in output
+        # clippy names the lint "clippy::unwrap-used" in its note and
+        # "#unwrap_used" in the lint index link; the underscore form with the
+        # clippy:: prefix never appears.
+        return (code != 0 and "used `unwrap()`" in output
+                and ("clippy::unwrap-used" in output or "#unwrap_used" in output))
     if expect == "ambiguous":
         return (code != 0 and "AmbiguousIfImpl" in output
                 and ("error[E0283]" in output or "error[E0282]" in output))

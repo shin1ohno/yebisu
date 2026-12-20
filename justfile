@@ -24,8 +24,6 @@ test:
     python3 scripts/guarded.py cargo test --locked --workspace
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
-    # Trial only, reverted in the next commit: record yebisu-et's negative controls.
-    python3 scripts/guarded.py python3 -I -B crates/yebisu-et/scripts/mutations.py
 
 bump-fork REV:
     python3 scripts/bump-fork.py {{REV}}
