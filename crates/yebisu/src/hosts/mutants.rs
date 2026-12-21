@@ -113,6 +113,25 @@ pub(crate) enum Mutant {
     /// N2: Background parks the ET link of a view that the return does not
     /// ask (`et/park.rs`).
     EtParksUnasked,
+    /// Destination limit: a host set to no limit still dials ET only inside
+    /// the tailnet (`et/destination.rs`).
+    EtLimitIgnored,
+    /// Destination limit: a host saved without a limit, and a host the
+    /// Edit host sheet switches to ET, read as no limit
+    /// (`et/destination.rs`, `Limit::default`).
+    EtLimitByDefault,
+    /// Destination limit, review N1: no limit dials 0.0.0.0/8
+    /// (`et/destination.rs`, `never_dialed`).
+    EtDialsThisNetwork,
+    /// Destination limit, review N1: no limit dials 127.0.0.0/8.
+    EtDialsLoopback,
+    /// Destination limit, review N1: no limit dials 169.254.0.0/16.
+    EtDialsLinkLocal,
+    /// Destination limit, review N1: no limit dials 224.0.0.0/4.
+    EtDialsMulticast,
+    /// Destination limit, review N1: no limit dials 240.0.0.0/4, the
+    /// broadcast address 255.255.255.255 included.
+    EtDialsReserved,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

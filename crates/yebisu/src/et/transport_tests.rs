@@ -3,9 +3,12 @@
 //! tailnet destination dials ET with the plan's bootstrap, address, command
 //! and timeout; a failed start, a refused bootstrap (an unpinned host) and
 //! a LAN answer dial SSH. A core that lets its ET stream go ends the
-//! session; NC `EtKeepsOnDrop`.
+//! session; NC `EtKeepsOnDrop`. Destination limit: a host saved with the
+//! default dials ET only at a tailnet address (NC `EtLimitByDefault`,
+//! `EtAnyAddress`), and a host set to no limit dials ET at a LAN address
+//! (NC `EtLimitIgnored`).
 use super::{
-    destination::{Destination, ET_PORT},
+    destination::{Destination, ET_PORT, HostEt, Limit},
     registry::{self, Revisions},
     seam::{Bootstrap, DISCONNECT_TIMEOUT, Duplex, Start},
     test_support::{BOOTSTRAP_COMMAND, FakeClient, FakeLink, FakeRevisions},
@@ -44,15 +47,28 @@ fn lan_answer(_: &Destination) -> io::Result<Vec<SocketAddr>> {
     ))])
 }
 
+/// `target` saved with `destination` under the default limit, as the
+/// settings file reads a host saved without one.
 fn host<'a>(target: &'a str, destination: Option<&str>) -> Host<'a> {
     Host {
         target,
-        destination: destination.map(|text| {
-            Destination::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+        et: destination.map(|text| HostEt {
+            destination: Destination::parse(text)
+                .unwrap_or_else(|error| panic!("{text}: {error:?}")),
+            limit: Limit::default(),
         }),
         jumps: false,
         history_qa: false,
     }
+}
+
+/// `target` saved with `destination` under `limit`.
+fn limited<'a>(target: &'a str, destination: &str, limit: Limit) -> Host<'a> {
+    let mut host = host(target, Some(destination));
+    if let Some(et) = host.et.as_mut() {
+        et.limit = limit;
+    }
+    host
 }
 
 /// The bootstrap channels opened, and a bootstrap that opens one, or
@@ -415,4 +431,132 @@ fn e2a_a_pinned_host_or_one_with_jumps_dials_ssh() {
         Ok(SSH),
     );
     assert!(matches!(dialed, Ok(Dialed::Ssh(SSH))));
+}
+
+fn lan_run(client: &FakeClient) -> Run<'_> {
+    Run {
+        resolve: &lan_answer,
+        ..ok_run(client)
+    }
+}
+
+/// The address of the last ET start `client` saw.
+fn last_address(client: &FakeClient) -> Option<SocketAddrV4> {
+    client
+        .seen
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .last()
+        .map(|seen| seen.address)
+}
+
+/// The row: a host saved with the default limit dials SSH for a LAN answer,
+/// and ET only at the tailnet address of a mixed one.
+fn default_limit_keeps_et_inside_the_tailnet() -> bool {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let target = "limit-default@invalid.test";
+    let (lan, lan_ssh_dials) = run(
+        &host(target, Some("box.example")),
+        generation(),
+        &Bootstraps::default(),
+        Run {
+            resolve: &lan_answer,
+            ..ok_run(&client)
+        },
+        Ok(SSH),
+    );
+    let lan_took_ssh =
+        matches!(lan, Ok(Dialed::Ssh(SSH))) && lan_ssh_dials == 1 && client.starts() == 0;
+    let (mixed, _) = run(
+        &host(target, Some("box.example")),
+        generation(),
+        &Bootstraps::default(),
+        ok_run(&client),
+        Ok(SSH),
+    );
+    lan_took_ssh
+        && matches!(mixed, Ok(Dialed::Et(_)))
+        && last_address(&client) == Some(SocketAddrV4::new(Ipv4Addr::new(100, 70, 1, 4), ET_PORT))
+}
+
+#[test]
+fn limit_a_host_saved_with_the_default_dials_et_only_inside_the_tailnet() {
+    assert!(default_limit_keeps_et_inside_the_tailnet());
+}
+
+#[test]
+fn limit_nc_no_limit_by_default_or_any_address_fails_the_default_row() {
+    assert!(!mutants::with(
+        Mutant::EtLimitByDefault,
+        default_limit_keeps_et_inside_the_tailnet
+    ));
+    assert!(!mutants::with(
+        Mutant::EtAnyAddress,
+        default_limit_keeps_et_inside_the_tailnet
+    ));
+}
+
+/// The row: a host set to no limit dials ET at the LAN address its
+/// destination resolves to, through the pinned bootstrap, and no SSH.
+fn no_limit_dials_et_at_a_lan_address() -> bool {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let bootstraps = Bootstraps::default();
+    let (dialed, ssh_dials) = run(
+        &limited("limit-any@invalid.test", "box.example", Limit::Any),
+        generation(),
+        &bootstraps,
+        Run {
+            resolve: &lan_answer,
+            ..ok_run(&client)
+        },
+        Ok(SSH),
+    );
+    matches!(dialed, Ok(Dialed::Et(_)))
+        && ssh_dials == 0
+        && bootstraps.opened() == [BOOTSTRAP_COMMAND.to_owned()]
+        && last_address(&client) == Some(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 4), ET_PORT))
+}
+
+#[test]
+fn limit_a_host_set_to_no_limit_dials_et_at_any_address_it_resolves_to() {
+    assert!(no_limit_dials_et_at_a_lan_address());
+}
+
+#[test]
+fn limit_nc_ignoring_the_limit_fails_the_no_limit_row() {
+    assert!(!mutants::with(
+        Mutant::EtLimitIgnored,
+        no_limit_dials_et_at_a_lan_address
+    ));
+}
+
+#[test]
+fn limit_a_host_set_to_no_limit_is_still_pinned_to_ssh_after_three_cuts() {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let target = "limit-any-pinned@invalid.test";
+    let (dialed, _) = run(
+        &limited(target, "box.example", Limit::Any),
+        generation(),
+        &Bootstraps::default(),
+        lan_run(&client),
+        Ok(SSH),
+    );
+    assert!(matches!(dialed, Ok(Dialed::Et(_))));
+    let Some(watch) = client.watch() else {
+        panic!("no watch handed to the client");
+    };
+    assert!(watch.cut() && watch.cut());
+    assert!(!watch.cut(), "the third cut did not stop the client");
+    drop(dialed);
+    let (dialed, _) = run(
+        &limited(target, "box.example", Limit::Any),
+        generation(),
+        &Bootstraps::default(),
+        lan_run(&client),
+        Ok(SSH),
+    );
+    assert!(
+        matches!(dialed, Ok(Dialed::Ssh(SSH))),
+        "a pinned host set to no limit dialed ET"
+    );
 }

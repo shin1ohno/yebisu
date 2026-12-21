@@ -83,11 +83,13 @@ const CODES: &[&str] = &[
     "grace_return_stalled",
     // keep-sorted end
     // The ET transport of Herdr 2 (docs/et-transport.md): a link dialed
-    // over ET, why a dial of a host with an ET destination took SSH, a link
+    // over ET (and outside the tailnet, for a host set to no limit), why a
+    // dial of a host with an ET destination took SSH, a link
     // parked through a Background, lost, revoked, and a host pinned to SSH
     // after repeated cuts. Codes only: no host, address or id.
     // keep-sorted start
     "et_dialed",
+    "et_dialed_outside_tailnet",
     "et_lost",
     "et_parked",
     "et_pinned_ssh",
@@ -98,6 +100,7 @@ const CODES: &[&str] = &[
     "et_ssh_history_qa",
     "et_ssh_jumps",
     "et_ssh_no_revisions",
+    "et_ssh_no_usable_address",
     "et_ssh_outside_tailnet",
     "et_ssh_pinned",
     "et_ssh_start_failed",

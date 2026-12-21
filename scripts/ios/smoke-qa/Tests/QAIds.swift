@@ -115,10 +115,13 @@ enum QAIds {
     static let hostsCompared = "qa.hosts.compared"
     static let hostsJumpLine0 = "qa.hosts.jump-line.0"
     // E2b: the Edit host sheet's Herdr 2 transport (options_et.rs); shown
-    // only in a build with an ET client.
+    // only in a build with an ET client. The destination limit (Tailscale
+    // only, No limit) shows while ET is chosen.
     static let hostsEtSsh = "qa.hosts.et-ssh"
     static let hostsEtEt = "qa.hosts.et-et"
     static let hostsEtDestination = "qa.hosts.et-destination"
+    static let hostsEtLimitTailscale = "qa.hosts.et-limit-tailscale"
+    static let hostsEtLimitAny = "qa.hosts.et-limit-any"
     static let hostsEtSave = "qa.hosts.et-save"
     static let hostsScan = "qa.hosts.scan"
     static let hostsTrust = "qa.hosts.trust"

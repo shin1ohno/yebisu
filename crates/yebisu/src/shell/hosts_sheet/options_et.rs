@@ -1,9 +1,11 @@
-//! E2b: the Edit host sheet's Herdr 2 transport, SSH or ET, and the ET
-//! destination (docs/et-transport.md). SSH is the default and what every
-//! host had before. Save transport writes the choice beside the hosts file
-//! (`et/settings.rs`), and a change ends the host's running ET sessions.
-//! The read and the write run off the UI thread. The block appears only in
-//! a build with an ET client (`et::seam::offered`).
+//! E2b: the Edit host sheet's Herdr 2 transport, SSH or ET, the ET
+//! destination and its limit, Tailscale only or no limit
+//! (docs/et-transport.md). SSH is the default and what every host had
+//! before; ET starts at Tailscale only. Save transport writes the choice
+//! beside the hosts file (`et/settings.rs`), and a change of any of the
+//! three ends the host's running ET sessions. The read and the write run
+//! off the UI thread. The block appears only in a build with an ET client
+//! (`et::seam::offered`).
 use super::{
     options_field::{FieldKind, OptionsField},
     view::button,
@@ -11,7 +13,7 @@ use super::{
 use crate::{
     app::Smoke,
     et::{
-        destination::{Destination, DestinationError},
+        destination::{Destination, DestinationError, HostEt, Limit},
         seam, settings,
     },
     hosts::mutants::{Mutant, mutated},
@@ -25,7 +27,12 @@ use std::path::PathBuf;
 
 pub(crate) const HEADING: &str = "Herdr 2 transport";
 pub(crate) const DESTINATION_LABEL: &str = "ET destination (tailnet name)";
+pub(crate) const DESTINATION_LABEL_ANY: &str = "ET destination (name or address)";
 pub(crate) const NOTE: &str = "ET is used only while this name resolves to a tailnet address (100.64.0.0/10); otherwise Herdr 2 uses SSH.";
+pub(crate) const LIMIT_LABEL: &str = "ET destination limit";
+pub(crate) const LIMIT_TAILSCALE: &str = "Tailscale only";
+pub(crate) const LIMIT_ANY: &str = "No limit";
+pub(crate) const NOTE_ANY: &str = "ET is used at the first address this name resolves to, on any network. Its session id then crosses that network in clear, and only the host's firewall on port 2022 limits who can reach etserver.";
 pub(crate) const SAVE: &str = "Save transport";
 pub(crate) const READ_FAILED: &str = "The ET setting could not be read.";
 pub(crate) const SAVE_FAILED: &str = "The ET setting could not be saved.";
@@ -38,9 +45,9 @@ pub(crate) enum Transport {
     Et,
 }
 
-/// The transport shown for a host whose saved destination is `saved`: SSH
+/// The transport shown for a host whose saved setting is `saved`: SSH
 /// unless one is saved.
-pub(crate) fn shown(saved: Option<&Destination>) -> Transport {
+pub(crate) fn shown(saved: Option<&HostEt>) -> Transport {
     if saved.is_some() || mutated(Mutant::EtByDefault) {
         Transport::Et
     } else {
@@ -48,14 +55,18 @@ pub(crate) fn shown(saved: Option<&Destination>) -> Transport {
     }
 }
 
-/// What Save transport writes: no destination for SSH, the typed one for ET.
+/// What Save transport writes: no setting for SSH, the typed destination
+/// and the chosen limit for ET.
 pub(crate) fn wanted(
     chosen: Transport,
     typed: &str,
-) -> Result<Option<Destination>, DestinationError> {
+    limit: Limit,
+) -> Result<Option<HostEt>, DestinationError> {
     match chosen {
         Transport::Ssh => Ok(None),
-        Transport::Et => Destination::parse(typed).map(Some),
+        Transport::Et => {
+            Destination::parse(typed).map(|destination| Some(HostEt { destination, limit }))
+        }
     }
 }
 
@@ -64,10 +75,13 @@ pub(crate) fn wanted(
 pub(crate) struct EtEdit {
     /// The saved host the block edits; `None` hides the block.
     pub(crate) host: Option<String>,
-    /// The host's saved destination, once read.
-    pub(crate) saved: Option<Option<Destination>>,
+    /// The host's saved setting, once read.
+    pub(crate) saved: Option<Option<HostEt>>,
     /// The transport chosen on screen.
     pub(crate) chosen: Transport,
+    /// The destination limit chosen on screen; Tailscale only unless the
+    /// saved setting says otherwise.
+    pub(crate) limit: Limit,
     pub(super) field: Option<Entity<OptionsField>>,
     /// The last read or write that failed.
     pub(crate) failure: Option<&'static str>,
@@ -113,7 +127,7 @@ fn app_container() -> crate::Result<PathBuf> {
 
 impl Smoke {
     /// Opens the block for an Edit host sheet of `host`, in a build that
-    /// offers ET, and reads the saved destination in the background.
+    /// offers ET, and reads the saved setting in the background.
     pub(super) fn et_open(&mut self, mode: SheetMode, host: &str, cx: &mut Context<Self>) {
         let et = &mut self.shell.hosts_sheet.et;
         et.reset();
@@ -127,7 +141,7 @@ impl Smoke {
         let target = host.to_owned();
         let work = cx.background_executor().spawn(async move {
             let root = container(root)?;
-            settings::load(&root).map(|settings| settings.destination(&target).cloned())
+            settings::load(&root).map(|settings| settings.host(&target).cloned())
         });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
@@ -140,8 +154,11 @@ impl Smoke {
                 match result {
                     Ok(saved) => {
                         et.chosen = shown(saved.as_ref());
-                        if let (Some(field), Some(destination)) = (&et.field, &saved) {
-                            let text = destination.as_str().to_owned();
+                        et.limit = saved
+                            .as_ref()
+                            .map_or_else(Limit::default, |host| host.limit);
+                        if let (Some(field), Some(host)) = (&et.field, &saved) {
+                            let text = host.destination.as_str().to_owned();
                             field.update(cx, |field, _| field.set_text(text));
                         }
                         et.saved = Some(saved);
@@ -168,6 +185,17 @@ impl Smoke {
         cx.notify();
     }
 
+    /// Chooses the destination limit on screen; Save transport writes it.
+    pub(super) fn et_limit(&mut self, limit: Limit, cx: &mut Context<Self>) {
+        let et = &mut self.shell.hosts_sheet.et;
+        if et.saved.is_none() || et.busy || self.setup.busy {
+            return;
+        }
+        et.limit = limit;
+        et.failure = None;
+        cx.notify();
+    }
+
     /// The destination field's text, empty before the field is drawn.
     fn et_typed(&self, cx: &Context<Self>) -> String {
         self.shell
@@ -179,8 +207,9 @@ impl Smoke {
             .unwrap_or_default()
     }
 
-    /// Save transport has a valid change to write and nothing else runs.
-    fn et_can_save(&self, wanted: &Result<Option<Destination>, DestinationError>) -> bool {
+    /// Save transport has a valid change to write and nothing else runs: a
+    /// change of the limit alone counts.
+    fn et_can_save(&self, wanted: &Result<Option<HostEt>, DestinationError>) -> bool {
         let et = &self.shell.hosts_sheet.et;
         !et.busy
             && !self.setup.busy
@@ -190,7 +219,8 @@ impl Smoke {
     /// Writes the chosen transport in the background.
     pub(super) fn et_save(&mut self, cx: &mut Context<Self>) {
         let typed = self.et_typed(cx);
-        let wanted = wanted(self.shell.hosts_sheet.et.chosen, &typed);
+        let et = &self.shell.hosts_sheet.et;
+        let wanted = wanted(et.chosen, &typed, et.limit);
         if !self.et_can_save(&wanted) {
             return;
         }
@@ -228,22 +258,24 @@ impl Smoke {
         cx.notify();
     }
 
-    /// The block under SSH options: the transport, the destination for ET,
-    /// and Save transport. `None` unless an Edit host sheet offers ET.
+    /// The block under SSH options: the transport, the destination and its
+    /// limit for ET, and Save transport. `None` unless an Edit host sheet
+    /// offers ET.
     pub(super) fn et_block(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.shell.hosts_sheet.et.host.as_ref()?;
         let typed = self.et_typed(cx);
         let et = &self.shell.hosts_sheet.et;
         let chosen = et.chosen;
+        let limit = et.limit;
         let idle = et.saved.is_some() && !et.busy && !self.setup.busy;
         let saved_text = et
             .saved
             .as_ref()
             .and_then(Option::as_ref)
-            .map(|destination| destination.as_str().to_owned())
+            .map(|host| host.destination.as_str().to_owned())
             .unwrap_or_default();
         let failure = et.failure;
-        let wanted = wanted(chosen, &typed);
+        let wanted = wanted(chosen, &typed, limit);
         let can_save = self.et_can_save(&wanted);
         let on = |transport: Transport| if chosen == transport { "on" } else { "off" };
         let ssh = button("host-et-ssh", "SSH", idle, chosen == Transport::Ssh)
@@ -279,10 +311,16 @@ impl Smoke {
                 })
                 .clone();
             field.update(cx, |field, _| field.set_enabled(idle));
+            let (label, note) = match limit {
+                Limit::Tailscale => (DESTINATION_LABEL, NOTE),
+                Limit::Any => (DESTINATION_LABEL_ANY, NOTE_ANY),
+            };
             block = block
-                .child(div().text_color(rgb(color::MUTED)).child(DESTINATION_LABEL))
+                .child(div().text_color(rgb(color::MUTED)).child(label))
                 .child(field)
-                .child(div().text_color(rgb(color::MUTED)).child(NOTE));
+                .child(div().text_color(rgb(color::MUTED)).child(LIMIT_LABEL))
+                .child(limit_choice(limit, idle, cx))
+                .child(div().text_color(rgb(color::MUTED)).child(note));
             if let Err(error) = wanted
                 && !typed.trim().is_empty()
             {
@@ -302,6 +340,38 @@ impl Smoke {
                 .into_any_element(),
         )
     }
+}
+
+/// Tailscale only and No limit, the one chosen on screen highlighted.
+fn limit_choice(limit: Limit, idle: bool, cx: &mut Context<Smoke>) -> AnyElement {
+    let on = |value: Limit| if limit == value { "on" } else { "off" };
+    let tailscale = button(
+        "host-et-limit-tailscale",
+        LIMIT_TAILSCALE,
+        idle,
+        limit == Limit::Tailscale,
+    )
+    .aria_label(format!("{LIMIT_TAILSCALE}: {}", on(Limit::Tailscale)))
+    .relative()
+    .on_click(cx.listener(|this, _, _, cx| this.et_limit(Limit::Tailscale, cx)))
+    .children(crate::qa_ax::mark(
+        crate::qa_ax::ids::HOSTS_ET_LIMIT_TAILSCALE,
+        LIMIT_TAILSCALE,
+    ));
+    let any = button("host-et-limit-any", LIMIT_ANY, idle, limit == Limit::Any)
+        .aria_label(format!("{LIMIT_ANY}: {}", on(Limit::Any)))
+        .relative()
+        .on_click(cx.listener(|this, _, _, cx| this.et_limit(Limit::Any, cx)))
+        .children(crate::qa_ax::mark(
+            crate::qa_ax::ids::HOSTS_ET_LIMIT_ANY,
+            LIMIT_ANY,
+        ));
+    div()
+        .flex()
+        .gap(px(metric::INLINE_GAP))
+        .child(tailscale)
+        .child(any)
+        .into_any_element()
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

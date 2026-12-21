@@ -3,7 +3,7 @@
 //! caller (`core/transport.rs` on the device) gathers the facts and owns the
 //! SSH dial; host tests drive this with a fake client (`test_support.rs`).
 use super::{
-    destination::Destination,
+    destination::{self, Destination, HostEt, Limit},
     pinning,
     registry::{self, CurrentRevisions, Guard, Revisions},
     seam::{Bootstrap, DISCONNECT_TIMEOUT, Duplex, Link, Plan, Start, Started},
@@ -20,7 +20,8 @@ use std::{
 pub(crate) struct Host<'a> {
     /// The saved target.
     pub(crate) target: &'a str,
-    pub(crate) destination: Option<Destination>,
+    /// Its ET setting, destination and limit; `None` dials SSH.
+    pub(crate) et: Option<HostEt>,
     pub(crate) jumps: bool,
     pub(crate) history_qa: bool,
 }
@@ -130,11 +131,11 @@ pub(crate) fn choice(host: &Host<'_>, env: &Env<'_>) -> Choice {
     let default = mutated(Mutant::EtByDefault)
         .then(|| own_address(host.target))
         .flatten();
-    let Some(destination) = host.destination.as_ref().or(default.as_ref()) else {
+    let Some(et) = host.et.as_ref().or(default.as_ref()) else {
         return Choice::Ssh(Why::NotChosen);
     };
     let facts = Facts {
-        destination: Some(destination),
+        et: Some(et),
         client: env.client.is_some(),
         jumps: host.jumps,
         history_qa: host.history_qa,
@@ -146,9 +147,12 @@ pub(crate) fn choice(host: &Host<'_>, env: &Env<'_>) -> Choice {
 }
 
 /// The host part of `target` (`user@host:port`), for `EtByDefault` only.
-fn own_address(target: &str) -> Option<Destination> {
+fn own_address(target: &str) -> Option<HostEt> {
     let host = target.rsplit('@').next()?.split(':').next()?;
-    Destination::parse(host).ok()
+    Destination::parse(host).ok().map(|destination| HostEt {
+        destination,
+        limit: Limit::default(),
+    })
 }
 
 /// Dials `host`'s Herdr 2 `command`: over ET when [`choice`] allows it and
@@ -175,6 +179,10 @@ pub(crate) fn dial<S>(
                 Ok(Started { stream, link }) => {
                     let generation = registry::register(&link, guard);
                     crate::diagnostics::record("et_dialed");
+                    // Only a host set to no limit gets here (`pick`).
+                    if !destination::in_tailnet(*address.ip()) {
+                        crate::diagnostics::record("et_dialed_outside_tailnet");
+                    }
                     return Ok(Dialed::Et(Carrying {
                         stream,
                         link,

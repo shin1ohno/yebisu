@@ -3,8 +3,9 @@
 //!
 //! The order matters for the default: a host without an ET destination
 //! decides SSH before anything else is looked at, so its dial resolves no
-//! name and touches nothing of ET (acceptance: SSH unchanged).
-use super::destination::{Destination, pick};
+//! name and touches nothing of ET (acceptance: SSH unchanged). The host's
+//! destination limit applies to the answer only (`destination::pick`).
+use super::destination::{Destination, HostEt, Limit, pick};
 use std::{
     io,
     net::{SocketAddr, SocketAddrV4},
@@ -31,8 +32,13 @@ pub(crate) enum Why {
     NoRevisions,
     /// The destination did not resolve.
     Unresolved,
-    /// The destination resolved, but not inside 100.64.0.0/10.
+    /// The destination resolved, but not inside 100.64.0.0/10, and the host
+    /// is limited to Tailscale.
     OutsideTailnet,
+    /// The destination resolved to no address ET may dial, and the host has
+    /// no limit: IPv6 only, or only classes ET never dials (loopback,
+    /// 0.0.0.0/8, link-local, multicast, reserved).
+    NoUsableAddress,
 }
 
 impl Why {
@@ -48,6 +54,7 @@ impl Why {
             Self::NoRevisions => Some("et_ssh_no_revisions"),
             Self::Unresolved => Some("et_ssh_unresolved"),
             Self::OutsideTailnet => Some("et_ssh_outside_tailnet"),
+            Self::NoUsableAddress => Some("et_ssh_no_usable_address"),
         }
     }
 }
@@ -56,13 +63,14 @@ impl Why {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     Ssh(Why),
-    /// ET at this tailnet address.
+    /// ET at this address, which the host's limit allowed.
     Et(SocketAddrV4),
 }
 
 /// What a dial knows about its host.
 pub(crate) struct Facts<'a> {
-    pub(crate) destination: Option<&'a Destination>,
+    /// The host's ET setting; `None` is the default, SSH.
+    pub(crate) et: Option<&'a HostEt>,
     pub(crate) client: bool,
     pub(crate) jumps: bool,
     pub(crate) history_qa: bool,
@@ -77,7 +85,7 @@ pub(crate) fn choose(
     facts: &Facts<'_>,
     resolve: impl FnOnce(&Destination) -> io::Result<Vec<SocketAddr>>,
 ) -> Choice {
-    let Some(destination) = facts.destination else {
+    let Some(et) = facts.et else {
         return Choice::Ssh(Why::NotChosen);
     };
     let refused = [
@@ -91,8 +99,12 @@ pub(crate) fn choose(
     if let Some((_, why)) = refused.into_iter().find(|(refuses, _)| *refuses) {
         return Choice::Ssh(why);
     }
-    match resolve(destination) {
-        Ok(addresses) => pick(addresses).map_or(Choice::Ssh(Why::OutsideTailnet), Choice::Et),
+    let unqualified = match et.limit {
+        Limit::Tailscale => Why::OutsideTailnet,
+        Limit::Any => Why::NoUsableAddress,
+    };
+    match resolve(&et.destination) {
+        Ok(addresses) => pick(addresses, et.limit).map_or(Choice::Ssh(unqualified), Choice::Et),
         Err(_) => Choice::Ssh(Why::Unresolved),
     }
 }
