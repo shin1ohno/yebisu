@@ -113,6 +113,13 @@ pub(crate) enum Mutant {
     /// N2: Background parks the ET link of a view that the return does not
     /// ask (`et/park.rs`).
     EtParksUnasked,
+    /// Destination limit: a host set to no limit still dials ET only inside
+    /// the tailnet (`et/destination.rs`).
+    EtLimitIgnored,
+    /// Destination limit: a host saved without a limit, and a host the
+    /// Edit host sheet switches to ET, read as no limit
+    /// (`et/destination.rs`, `Limit::default`).
+    EtLimitByDefault,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

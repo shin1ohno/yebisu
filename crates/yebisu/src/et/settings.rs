@@ -1,6 +1,6 @@
 //! Each saved host's ET setting (E2b): the destination its Herdr 2 links
-//! dial ET at. A host without one dials SSH, which is the default and
-//! what every host did before.
+//! dial ET at, and its limit. A host without one dials SSH, which is the
+//! default and what every host did before.
 //!
 //! The settings live in their own file beside the hosts file
 //! (`yebisu-et.json` in the same container directory), so the hosts file
@@ -8,7 +8,16 @@
 //! reads the hosts as before. The file is written through a pending file
 //! and a rename, as the hosts file is. A file that does not decode counts
 //! as no setting: every host dials SSH.
-use super::{destination::Destination, registry};
+//!
+//! An entry names its limit only when it is not the default: a host saved
+//! before the limit existed (`{"destination": ...}`) reads as Tailscale only,
+//! and such a host's entry is written back byte for byte as it was. A build
+//! before the limit refuses a file with a `"limit"` key whole, so it dials
+//! every host over SSH rather than over ET outside the tailnet.
+use super::{
+    destination::{Destination, HostEt, Limit},
+    registry,
+};
 use crate::{Error, Result};
 use std::{
     collections::BTreeMap,
@@ -24,39 +33,44 @@ const MAX_FILE_BYTES: usize = 32 * 1024;
 /// The longest saved target the file accepts, as `hosts::parse` does.
 const MAX_TARGET_BYTES: usize = 1024;
 
-/// The ET destination of each saved target that has one.
+/// The ET setting of each saved target that has one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EtSettings {
-    destinations: BTreeMap<String, Destination>,
+    hosts: BTreeMap<String, HostEt>,
 }
 
 impl EtSettings {
-    /// `target`'s ET destination; `None` dials SSH.
-    pub(crate) fn destination(&self, target: &str) -> Option<&Destination> {
-        self.destinations.get(target)
+    /// `target`'s ET setting; `None` dials SSH.
+    pub(crate) fn host(&self, target: &str) -> Option<&HostEt> {
+        self.hosts.get(target)
     }
 
-    /// Sets or, with `None`, clears `target`'s destination.
-    pub(crate) fn set(&mut self, target: &str, destination: Option<Destination>) {
-        match destination {
-            Some(destination) => {
-                self.destinations.insert(target.to_owned(), destination);
+    /// Sets or, with `None`, clears `target`'s setting.
+    pub(crate) fn set(&mut self, target: &str, et: Option<HostEt>) {
+        match et {
+            Some(et) => {
+                self.hosts.insert(target.to_owned(), et);
             }
             None => {
-                self.destinations.remove(target);
+                self.hosts.remove(target);
             }
         }
     }
 
     pub(crate) fn encode(&self) -> String {
         let hosts: serde_json::Map<String, serde_json::Value> = self
-            .destinations
+            .hosts
             .iter()
-            .map(|(target, destination)| {
-                (
-                    target.clone(),
-                    serde_json::json!({ "destination": destination.as_str() }),
-                )
+            .map(|(target, et)| {
+                let mut entry = serde_json::Map::new();
+                entry.insert(
+                    "destination".to_owned(),
+                    et.destination.as_str().to_owned().into(),
+                );
+                if et.limit != Limit::Tailscale {
+                    entry.insert("limit".to_owned(), et.limit.name().to_owned().into());
+                }
+                (target.clone(), serde_json::Value::Object(entry))
             })
             .collect();
         serde_json::json!({ "version": 1, "hosts": hosts }).to_string()
@@ -91,7 +105,11 @@ impl EtSettings {
             }
             let entry = entry
                 .as_object()
-                .filter(|entry| entry.len() == 1)
+                .filter(|entry| {
+                    entry
+                        .keys()
+                        .all(|key| key == "destination" || key == "limit")
+                })
                 .ok_or_else(|| invalid("invalid ET host entry"))?;
             let destination = entry
                 .get("destination")
@@ -99,7 +117,16 @@ impl EtSettings {
                 .ok_or_else(|| invalid("invalid ET destination"))?;
             let destination =
                 Destination::parse(destination).map_err(|_| invalid("invalid ET destination"))?;
-            settings.destinations.insert(target.clone(), destination);
+            let limit = match entry.get("limit") {
+                None => Limit::default(),
+                Some(limit) => limit
+                    .as_str()
+                    .and_then(Limit::from_name)
+                    .ok_or_else(|| invalid("invalid ET destination limit"))?,
+            };
+            settings
+                .hosts
+                .insert(target.clone(), HostEt { destination, limit });
         }
         Ok(settings)
     }
@@ -123,11 +150,11 @@ pub(crate) fn load(root: &Path) -> Result<EtSettings> {
     }
 }
 
-/// `target`'s destination in `root`; `None` (SSH) also when the file cannot
-/// be read: a broken file never selects ET.
-pub(crate) fn destination_in(root: &Path, target: &str) -> Option<Destination> {
+/// `target`'s setting in `root`; `None` (SSH) also when the file cannot be
+/// read: a broken file never selects ET. Read again on every dial.
+pub(crate) fn host_in(root: &Path, target: &str) -> Option<HostEt> {
     match load(root) {
-        Ok(settings) => settings.destination(target).cloned(),
+        Ok(settings) => settings.host(target).cloned(),
         Err(error) => {
             tracing::warn!(%error, "ET settings unreadable; dialing SSH");
             None
@@ -154,14 +181,14 @@ fn write(root: &Path, settings: &EtSettings) -> Result<()> {
     result
 }
 
-/// Sets `target`'s destination in `root` and revokes its running ET
-/// sessions, whose destination this may have changed (E2a, revocation).
-/// Blocking file I/O: never on the UI thread.
-pub(crate) fn change(root: &Path, target: &str, destination: Option<Destination>) -> Result<()> {
+/// Sets `target`'s setting in `root`, its destination and its limit, and
+/// revokes its running ET sessions, whose destination or network this may
+/// have changed (E2a, revocation). Blocking file I/O: never on the UI thread.
+pub(crate) fn change(root: &Path, target: &str, et: Option<HostEt>) -> Result<()> {
     // A file that does not decode is replaced: it selected nothing anyway.
     let mut settings = load(root).unwrap_or_default();
-    if settings.destination(target) != destination.as_ref() {
-        settings.set(target, destination);
+    if settings.host(target) != et.as_ref() {
+        settings.set(target, et);
         write(root, &settings)?;
     }
     registry::revoke_host(target);

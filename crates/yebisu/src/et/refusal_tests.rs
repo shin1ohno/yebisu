@@ -5,7 +5,7 @@
 //! revisions), where yebisu-et keeps the session waiting for a connection.
 //! N1: the session ended on its own error in the foreground.
 use super::{
-    destination::Destination,
+    destination::{Destination, HostEt, Limit},
     registry::{self, Revisions},
     seam::{Bootstrap, Duplex, Start},
     test_support::{FakeClient, FakeLink, FakeRevisions},
@@ -37,7 +37,12 @@ fn tailnet(_: &Destination) -> io::Result<Vec<SocketAddr>> {
 fn dial_once(target: &str, client: &FakeClient) -> Result<Dialed<&'static str>, String> {
     let host = Host {
         target,
-        destination: Destination::parse("pro-dev.tail.ts.net").ok(),
+        et: Destination::parse("pro-dev.tail.ts.net")
+            .ok()
+            .map(|destination| HostEt {
+                destination,
+                limit: Limit::Tailscale,
+            }),
         jumps: false,
         history_qa: false,
     };

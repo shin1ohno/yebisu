@@ -609,11 +609,14 @@ pub(crate) const HOSTS_JUMP_LINE_1: &str = "qa.hosts.jump-line.1";
 pub(crate) const HOSTS_JUMP_LINE_2: &str = "qa.hosts.jump-line.2";
 pub(crate) const HOSTS_JUMP_LINE_3: &str = "qa.hosts.jump-line.3";
 /// The Edit host sheet's Herdr 2 transport (E2b,
-/// shell/hosts_sheet/options_et.rs): SSH, ET, the ET destination field and
-/// Save transport. The block shows only in a build with an ET client.
+/// shell/hosts_sheet/options_et.rs): SSH, ET, the ET destination field, its
+/// limit (Tailscale only, No limit) and Save transport. The block shows only
+/// in a build with an ET client; the limit only while ET is chosen.
 pub(crate) const HOSTS_ET_SSH: &str = "qa.hosts.et-ssh";
 pub(crate) const HOSTS_ET_ET: &str = "qa.hosts.et-et";
 pub(crate) const HOSTS_ET_DESTINATION: &str = "qa.hosts.et-destination";
+pub(crate) const HOSTS_ET_LIMIT_TAILSCALE: &str = "qa.hosts.et-limit-tailscale";
+pub(crate) const HOSTS_ET_LIMIT_ANY: &str = "qa.hosts.et-limit-any";
 pub(crate) const HOSTS_ET_SAVE: &str = "qa.hosts.et-save";
 /// Scan and Trust key (shell/hosts_sheet/view.rs), and the Edit button of
 /// the saved host jump-check.py names `forward-qa`, which L5 (e) presses.

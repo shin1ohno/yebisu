@@ -4,7 +4,7 @@
 //! opened on a pinned host, reads its `IDPASSKEY:` line with yebisu-et's
 //! strict reader, and hands the id and passkey straight to a session: the
 //! passkey stays inside yebisu-et and is never stored, logged or returned.
-//! The session dials only the plan's tailnet address, and every reconnection
+//! The session dials only the plan's address, and every reconnection
 //! first asks the plan's watch: a connection the server closed counts as a
 //! cut (pinning), and a revoked or pinned host is not reconnected. yebisu-et
 //! keeps a session whose dials fail waiting for the next, so the link reports

@@ -28,15 +28,16 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     crate::shell::hosts_sheet::connect_scan::check(host)?;
     let command = sheprd_client::core_connect_command(session)
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    let et_destination = crate::setup::store()
+    // The host's ET destination and its limit, read again on every dial.
+    let et = crate::setup::store()
         .ok()
-        .and_then(|store| settings::destination_in(&store.root, host));
+        .and_then(|store| settings::host_in(&store.root, host));
     // Read only for a host with an ET destination: the default dial reads
     // what it read before.
-    let jumps = et_destination.is_some() && has_jumps(host);
+    let jumps = et.is_some() && has_jumps(host);
     let facts = Host {
         target: host,
-        destination: et_destination,
+        et,
         jumps,
         history_qa: history_qa(),
     };

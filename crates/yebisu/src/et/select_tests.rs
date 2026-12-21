@@ -1,26 +1,31 @@
 //! E2a: the transport choice. A host without an ET destination decides SSH
 //! before anything is resolved; every refusal is checked before the name
-//! is resolved; only a tailnet answer selects ET.
+//! is resolved; under the default limit only a tailnet answer selects ET,
+//! and under no limit any IPv4 answer does.
 use super::{
-    destination::{Destination, ET_PORT},
+    destination::{Destination, ET_PORT, HostEt, Limit},
     select::{Choice, Facts, Why, choose},
 };
 use std::{
     cell::Cell,
     io,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
 };
 
-fn destination() -> Destination {
+fn destination() -> HostEt {
+    limited(Limit::default())
+}
+
+fn limited(limit: Limit) -> HostEt {
     match Destination::parse("pro-dev.tail.ts.net") {
-        Ok(destination) => destination,
+        Ok(destination) => HostEt { destination, limit },
         Err(error) => panic!("fixture destination: {error:?}"),
     }
 }
 
-fn allowed(destination: &Destination) -> Facts<'_> {
+fn allowed(et: &HostEt) -> Facts<'_> {
     Facts {
-        destination: Some(destination),
+        et: Some(et),
         client: true,
         jumps: false,
         history_qa: false,
@@ -48,7 +53,7 @@ fn e2a_the_default_decides_ssh_without_resolving() {
     let resolved = Cell::new(0);
     let destination = destination();
     let facts = Facts {
-        destination: None,
+        et: None,
         ..allowed(&destination)
     };
     let choice = choose(&facts, |destination| {
@@ -60,9 +65,10 @@ fn e2a_the_default_decides_ssh_without_resolving() {
     assert_eq!(Why::NotChosen.code(), None);
 }
 
+/// Under either limit: the limit changes which answer qualifies, never the
+/// refusals before it.
 #[test]
 fn e2a_each_refusal_decides_ssh_before_resolving() {
-    let destination = destination();
     let refusals: [(fn(&mut Facts<'_>), Why); 6] = [
         (|facts| facts.client = false, Why::Unavailable),
         (|facts| facts.jumps = true, Why::Jumps),
@@ -71,17 +77,20 @@ fn e2a_each_refusal_decides_ssh_before_resolving() {
         (|facts| facts.after_loss = true, Why::AfterLoss),
         (|facts| facts.revisions = false, Why::NoRevisions),
     ];
-    for (refuse, why) in refusals {
-        let mut facts = allowed(&destination);
-        refuse(&mut facts);
-        let resolved = Cell::new(false);
-        let choice = choose(&facts, |destination| {
-            resolved.set(true);
-            tailnet(destination)
-        });
-        assert_eq!(choice, Choice::Ssh(why));
-        assert!(!resolved.get(), "{why:?} resolved the destination");
-        assert!(why.code().is_some(), "{why:?} has no diagnostics code");
+    for limit in [Limit::Tailscale, Limit::Any] {
+        let destination = limited(limit);
+        for (refuse, why) in refusals {
+            let mut facts = allowed(&destination);
+            refuse(&mut facts);
+            let resolved = Cell::new(false);
+            let choice = choose(&facts, |destination| {
+                resolved.set(true);
+                lan(destination)
+            });
+            assert_eq!(choice, Choice::Ssh(why), "{limit:?}");
+            assert!(!resolved.get(), "{why:?} resolved the destination");
+            assert!(why.code().is_some(), "{why:?} has no diagnostics code");
+        }
     }
 }
 
@@ -97,6 +106,35 @@ fn e2a_an_unresolved_or_lan_destination_falls_back_to_ssh() {
             Ipv4Addr::new(192, 168, 1, 9),
             2022
         ))])),
+        Choice::Ssh(Why::OutsideTailnet)
+    );
+}
+
+fn lan(_: &Destination) -> io::Result<Vec<SocketAddr>> {
+    Ok(vec![SocketAddr::from((
+        Ipv4Addr::new(192, 168, 1, 9),
+        2022,
+    ))])
+}
+
+#[test]
+fn limit_no_limit_selects_et_at_a_lan_answer_and_ssh_without_ipv4() {
+    let any = limited(Limit::Any);
+    assert_eq!(
+        choose(&allowed(&any), lan),
+        Choice::Et(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 9), ET_PORT))
+    );
+    let v6_only = |_: &Destination| -> io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from((
+            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 9),
+            2022,
+        ))])
+    };
+    assert_eq!(choose(&allowed(&any), v6_only), Choice::Ssh(Why::NoIpv4));
+    assert_eq!(Why::NoIpv4.code(), Some("et_ssh_no_ipv4"));
+    let tailscale = limited(Limit::Tailscale);
+    assert_eq!(
+        choose(&allowed(&tailscale), lan),
         Choice::Ssh(Why::OutsideTailnet)
     );
 }

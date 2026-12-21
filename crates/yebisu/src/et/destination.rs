@@ -1,12 +1,65 @@
-//! A host's ET destination (E2a): the tailnet name or address the owner
-//! typed, and the check that it resolves inside Tailscale's
-//! 100.64.0.0/10 before any ET byte is sent (docs/et-transport.md,
-//! "Mitigations adopted" 1, https://tailscale.com/docs/concepts/tailscale-ip-addresses).
-//! Only an address inside that range is ever dialed, also when the name
-//! resolves to others besides: the client id travels in clear, and on the
-//! tailnet WireGuard hides it from the path (threat T9).
+//! A host's ET destination (E2a): the name or address the owner typed, its
+//! limit, and the check that applies the limit to what the name resolves to
+//! before any ET byte is sent (docs/et-transport.md, "Destination limit").
+//!
+//! The default limit is Tailscale only: only an address inside Tailscale's
+//! 100.64.0.0/10 (https://tailscale.com/docs/concepts/tailscale-ip-addresses)
+//! is ever dialed, also when the name resolves to others besides: the
+//! client id travels in clear, and on the tailnet WireGuard hides it from
+//! the path (threat T9). A host the owner set to no limit dials the first
+//! IPv4 address the name resolves to, on any network.
 use crate::hosts::mutants::{Mutant, mutated};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+
+/// Which addresses of a host's ET destination may carry ET (owner,
+/// 2026-12-21: Tailscale is not always available).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit {
+    /// Only an address inside 100.64.0.0/10.
+    Tailscale,
+    /// Any IPv4 address the destination resolves to. Only etserver's own
+    /// port guard on the host (H2) limits who can reach the session then.
+    Any,
+}
+
+/// Tailscale only: a host saved before the setting existed, a host the
+/// owner switches to ET, and an entry that names no limit all read as it.
+impl Default for Limit {
+    fn default() -> Self {
+        if mutated(Mutant::EtLimitByDefault) {
+            Self::Any
+        } else {
+            Self::Tailscale
+        }
+    }
+}
+
+impl Limit {
+    /// The value saved in the settings file.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Tailscale => "tailscale",
+            Self::Any => "any",
+        }
+    }
+
+    /// The limit saved as `name`; `None` for any other text.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "tailscale" => Some(Self::Tailscale),
+            "any" => Some(Self::Any),
+            _ => None,
+        }
+    }
+}
+
+/// A saved host's ET setting: where its Herdr 2 links dial ET, and which of
+/// the addresses that resolves to may carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HostEt {
+    pub(crate) destination: Destination,
+    pub(crate) limit: Limit,
+}
 
 /// etserver's port (ET:etc/et.cfg:5-6).
 pub(crate) const ET_PORT: u16 = 2022;
@@ -80,16 +133,26 @@ pub(crate) fn in_tailnet(address: Ipv4Addr) -> bool {
     first == 100 && (second & 0b1100_0000) == 0b0100_0000
 }
 
-/// The first resolved address inside the tailnet, on etserver's port; `None`
-/// when no address is inside it. An IPv4-mapped IPv6 address counts as its
-/// IPv4 address; no other IPv6 address is dialed.
-pub(crate) fn pick(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<SocketAddrV4> {
+/// The address ET dials, on etserver's port: under [`Limit::Tailscale`] the
+/// first resolved address inside the tailnet, under [`Limit::Any`] the
+/// first resolved address, in the resolver's order. `None` when no address
+/// qualifies. An IPv4-mapped IPv6 address counts as its IPv4 address; no
+/// other IPv6 address is dialed under either limit.
+///
+/// This is the only place the limit applies: the session dials this one
+/// address for its whole life, reconnections included (`client.rs`).
+pub(crate) fn pick(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    limit: Limit,
+) -> Option<SocketAddrV4> {
+    let tailscale_only = limit == Limit::Tailscale || mutated(Mutant::EtLimitIgnored);
     addresses.into_iter().find_map(|address| {
         let v4 = match address.ip() {
             IpAddr::V4(v4) => v4,
             IpAddr::V6(v6) => v6.to_ipv4_mapped()?,
         };
-        (in_tailnet(v4) || mutated(Mutant::EtAnyAddress)).then_some(SocketAddrV4::new(v4, ET_PORT))
+        let allowed = !tailscale_only || in_tailnet(v4) || mutated(Mutant::EtAnyAddress);
+        allowed.then_some(SocketAddrV4::new(v4, ET_PORT))
     })
 }
 
