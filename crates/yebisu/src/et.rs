@@ -2,8 +2,9 @@
 //! (docs/et-transport.md, units E2a and E3). SSH stays the default: a host
 //! dials ET only when its owner chose an ET destination for it, the
 //! destination resolves to an address its limit allows (inside the
-//! tailnet's 100.64.0.0/10 by default, any IPv4 address for a host set to
-//! no limit), the host has no jump, and the server side has not cut its ET
+//! tailnet's 100.64.0.0/10 by default, and for a host set to no limit any
+//! IPv4 address except 0.0.0.0/8, loopback, link-local, multicast and
+//! reserved), the host has no jump, and the server side has not cut its ET
 //! link too often. Any other case, and any failure to start ET, dials SSH
 //! with host-key pinning as before.
 //!

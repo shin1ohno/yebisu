@@ -1,7 +1,8 @@
 //! E2a: the transport choice. A host without an ET destination decides SSH
 //! before anything is resolved; every refusal is checked before the name
 //! is resolved; under the default limit only a tailnet answer selects ET,
-//! and under no limit any IPv4 answer does.
+//! and under no limit any IPv4 answer does, apart from the classes ET never
+//! dials.
 use super::{
     destination::{Destination, ET_PORT, HostEt, Limit},
     select::{Choice, Facts, Why, choose},
@@ -118,7 +119,7 @@ fn lan(_: &Destination) -> io::Result<Vec<SocketAddr>> {
 }
 
 #[test]
-fn limit_no_limit_selects_et_at_a_lan_answer_and_ssh_without_ipv4() {
+fn limit_no_limit_selects_et_at_a_lan_answer_and_ssh_without_a_usable_address() {
     let any = limited(Limit::Any);
     assert_eq!(
         choose(&allowed(&any), lan),
@@ -130,8 +131,25 @@ fn limit_no_limit_selects_et_at_a_lan_answer_and_ssh_without_ipv4() {
             2022,
         ))])
     };
-    assert_eq!(choose(&allowed(&any), v6_only), Choice::Ssh(Why::NoIpv4));
-    assert_eq!(Why::NoIpv4.code(), Some("et_ssh_no_ipv4"));
+    assert_eq!(
+        choose(&allowed(&any), v6_only),
+        Choice::Ssh(Why::NoUsableAddress)
+    );
+    // A sinkhole's or a loopback answer is never dialed (review N1).
+    let local = |_: &Destination| -> io::Result<Vec<SocketAddr>> {
+        Ok(vec![
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, 2022)),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 2022)),
+        ])
+    };
+    assert_eq!(
+        choose(&allowed(&any), local),
+        Choice::Ssh(Why::NoUsableAddress)
+    );
+    assert_eq!(
+        Why::NoUsableAddress.code(),
+        Some("et_ssh_no_usable_address")
+    );
     let tailscale = limited(Limit::Tailscale);
     assert_eq!(
         choose(&allowed(&tailscale), lan),

@@ -35,9 +35,10 @@ pub(crate) enum Why {
     /// The destination resolved, but not inside 100.64.0.0/10, and the host
     /// is limited to Tailscale.
     OutsideTailnet,
-    /// The destination resolved to no IPv4 address, and the host has no
-    /// limit.
-    NoIpv4,
+    /// The destination resolved to no address ET may dial, and the host has
+    /// no limit: IPv6 only, or only classes ET never dials (loopback,
+    /// 0.0.0.0/8, link-local, multicast, reserved).
+    NoUsableAddress,
 }
 
 impl Why {
@@ -53,7 +54,7 @@ impl Why {
             Self::NoRevisions => Some("et_ssh_no_revisions"),
             Self::Unresolved => Some("et_ssh_unresolved"),
             Self::OutsideTailnet => Some("et_ssh_outside_tailnet"),
-            Self::NoIpv4 => Some("et_ssh_no_ipv4"),
+            Self::NoUsableAddress => Some("et_ssh_no_usable_address"),
         }
     }
 }
@@ -100,7 +101,7 @@ pub(crate) fn choose(
     }
     let unqualified = match et.limit {
         Limit::Tailscale => Why::OutsideTailnet,
-        Limit::Any => Why::NoIpv4,
+        Limit::Any => Why::NoUsableAddress,
     };
     match resolve(&et.destination) {
         Ok(addresses) => pick(addresses, et.limit).map_or(Choice::Ssh(unqualified), Choice::Et),

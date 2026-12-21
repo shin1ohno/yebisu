@@ -3,7 +3,9 @@
 //! inside, and with `EtLimitByDefault` the default is no limit; the rows
 //! fail. A destination set to no limit dials the first IPv4 address it
 //! resolves to, on any network. NC: with `EtLimitIgnored` it stays inside
-//! the tailnet and the row fails.
+//! the tailnet and the row fails. No limit still never dials 0.0.0.0/8,
+//! loopback, link-local, multicast or reserved addresses (review N1); NC:
+//! each class's own mutant lets that class through, and only that class.
 use super::destination::{Destination, DestinationError, ET_PORT, Limit, in_tailnet, pick};
 use crate::hosts::mutants::{self, Mutant};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
@@ -83,6 +85,127 @@ fn limit_no_limit_still_dials_ipv4_only() {
     );
     let global = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
     assert_eq!(pick([SocketAddr::from((global, 2022))], Limit::Any), None);
+}
+
+/// Each class no limit still refuses: its lowest and highest address, and
+/// the mutant that lets the class through (review N1).
+const NEVER_DIALED: [([u8; 4], [u8; 4], Mutant); 5] = [
+    ([0, 0, 0, 0], [0, 255, 255, 255], Mutant::EtDialsThisNetwork),
+    (
+        [127, 0, 0, 0],
+        [127, 255, 255, 255],
+        Mutant::EtDialsLoopback,
+    ),
+    (
+        [169, 254, 0, 0],
+        [169, 254, 255, 255],
+        Mutant::EtDialsLinkLocal,
+    ),
+    (
+        [224, 0, 0, 0],
+        [239, 255, 255, 255],
+        Mutant::EtDialsMulticast,
+    ),
+    (
+        [240, 0, 0, 0],
+        [255, 255, 255, 255],
+        Mutant::EtDialsReserved,
+    ),
+];
+
+/// The addresses next to the classes' edges, and a tailnet address, all of
+/// which no limit dials.
+const NEIGHBOURS: [[u8; 4]; 7] = [
+    [1, 0, 0, 0],
+    [126, 255, 255, 255],
+    [128, 0, 0, 0],
+    [169, 253, 255, 255],
+    [169, 255, 0, 0],
+    [223, 255, 255, 255],
+    [100, 64, 0, 1],
+];
+
+/// The row: no limit refuses `octets`, also as an IPv4-mapped address, and
+/// dials the next answer of the same resolution instead.
+fn skips(octets: [u8; 4]) -> bool {
+    let address = Ipv4Addr::from(octets);
+    let next = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 2), ET_PORT);
+    pick([SocketAddr::from((address, 2022))], Limit::Any).is_none()
+        && pick(
+            [SocketAddr::from((address.to_ipv6_mapped(), 2022))],
+            Limit::Any,
+        )
+        .is_none()
+        && pick(
+            [SocketAddr::from((address, 2022)), SocketAddr::V4(next)],
+            Limit::Any,
+        ) == Some(next)
+}
+
+/// Whether no limit dials `octets` as it came.
+fn dials(octets: [u8; 4]) -> bool {
+    let address = Ipv4Addr::from(octets);
+    pick([SocketAddr::from((address, 2022))], Limit::Any)
+        == Some(SocketAddrV4::new(address, ET_PORT))
+}
+
+#[test]
+fn limit_no_limit_never_dials_this_network_loopback_link_local_multicast_or_reserved() {
+    for (low, high, _) in NEVER_DIALED {
+        assert!(skips(low), "{low:?} dialed");
+        assert!(skips(high), "{high:?} dialed");
+        // The tailnet's limit refuses them as well.
+        assert_eq!(
+            pick(
+                [SocketAddr::from((Ipv4Addr::from(low), 2022))],
+                Limit::Tailscale
+            ),
+            None
+        );
+    }
+    for octets in NEIGHBOURS {
+        assert!(dials(octets), "{octets:?} refused");
+    }
+}
+
+/// The NC of one class: its mutant lets both edges of the class through,
+/// and every other class stays refused.
+fn class_nc(class: usize) {
+    let Some(&(low, high, mutant)) = NEVER_DIALED.get(class) else {
+        panic!("no class {class}");
+    };
+    mutants::with(mutant, || {
+        assert!(dials(low), "{mutant:?} left {low:?} refused");
+        assert!(dials(high), "{mutant:?} left {high:?} refused");
+        for (other, _, _) in NEVER_DIALED.iter().filter(|row| row.2 != mutant) {
+            assert!(skips(*other), "{mutant:?} let {other:?} through");
+        }
+    });
+}
+
+#[test]
+fn limit_nc_this_network_dialed_without_its_refusal() {
+    class_nc(0);
+}
+
+#[test]
+fn limit_nc_loopback_dialed_without_its_refusal() {
+    class_nc(1);
+}
+
+#[test]
+fn limit_nc_link_local_dialed_without_its_refusal() {
+    class_nc(2);
+}
+
+#[test]
+fn limit_nc_multicast_dialed_without_its_refusal() {
+    class_nc(3);
+}
+
+#[test]
+fn limit_nc_reserved_and_broadcast_dialed_without_their_refusal() {
+    class_nc(4);
 }
 
 #[test]

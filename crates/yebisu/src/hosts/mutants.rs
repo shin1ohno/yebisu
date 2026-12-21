@@ -120,6 +120,18 @@ pub(crate) enum Mutant {
     /// Edit host sheet switches to ET, read as no limit
     /// (`et/destination.rs`, `Limit::default`).
     EtLimitByDefault,
+    /// Destination limit, review N1: no limit dials 0.0.0.0/8
+    /// (`et/destination.rs`, `never_dialed`).
+    EtDialsThisNetwork,
+    /// Destination limit, review N1: no limit dials 127.0.0.0/8.
+    EtDialsLoopback,
+    /// Destination limit, review N1: no limit dials 169.254.0.0/16.
+    EtDialsLinkLocal,
+    /// Destination limit, review N1: no limit dials 224.0.0.0/4.
+    EtDialsMulticast,
+    /// Destination limit, review N1: no limit dials 240.0.0.0/4, the
+    /// broadcast address 255.255.255.255 included.
+    EtDialsReserved,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

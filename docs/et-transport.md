@@ -245,7 +245,7 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 | T4 | Replay of the client's proof | The proof is bound to the challenge (ET:src/base/CryptoHandler.cpp:34-50). The bypass through the legacy request is T9 | E1b |
 | T5 | A forced reset breaks the Herdr 2 frame | A reset is a loss, and SSH dials anew | E1b, E3 |
 | T6 | Nonce reuse across reconnections | One crypto state per direction that never goes back | E1a property test |
-| T7 | No forward secrecy | The tailnet's WireGuard is required under the default limit; a host set to no limit has none. Lifetime D5 | H2 reachability check, E2a |
+| T7 | No forward secrecy | The tailnet's WireGuard is required under the default limit. A host set to no limit has none. Lifetime D5 | H2 reachability check, E2a |
 | T8 | Pre-authentication flaws in the root etserver | 7.1.1 or later, H2, watchdog and synthetics | H1 version check, H2 |
 | T9 | Takeover through the plaintext client id and the legacy handshake (ET:src/base/ServerConnection.cpp:105-116) | Tailnet destinations only unless the owner sets a host to no limit, H2, closing the id's leak paths, SSH pinning after repeated cuts. DoS and history loss remain | E1d hijack.rs, H2 |
 | T10 | Other users on the host | The registration endpoint is a 0777 unix socket (ET:src/terminal/UserTerminalRouter.cpp:13-16), but replacing a terminal needs the same passkey (:142-148) and the uid comes from the peer credentials (:116-125). What leaks is the log file name and the client id in logs, material for T9, closed by the private `-l` directory and D9 | E1d log permissions |
@@ -313,7 +313,7 @@ is authenticated.
 1. E2a uses ET only when the ET destination resolves inside the tailnet's
    100.64.0.0/10 (https://tailscale.com/docs/concepts/tailscale-ip-addresses),
    and SSH otherwise. Every role that installs etserver also installs
-   Tailscale. This is the default destination limit; the owner can lift it
+   Tailscale. This is the default destination limit. The owner can lift it
    per host ("Destination limit").
 2. H2 is required and is a dependency of E2a: port 2022 accepts only the
    tailnet, the LAN prefix of D4 and loopback.
@@ -343,50 +343,75 @@ limit").
 ## Destination limit (per host)
 
 The owner sets a limit for each ET host in the Edit host sheet, next to the
-ET destination: **Tailscale only** or **No limit** (owner, 2026-12-21:
-Tailscale is not always available). The limit exists so that the session
-never goes to a network the owner did not expect.
+ET destination. The choices are **Tailscale only** and **No limit** (owner
+decision of 2026-12-21, because Tailscale is not always available). The
+limit exists so that the session never goes to a network the owner did not
+expect.
 
 - **Tailscale only** is the default. A host the owner switches to ET starts
-  there, and a host saved before the limit existed reads as it: its entry
-  in `yebisu-et.json` has no `"limit"` key, and the app writes the key only
-  for no limit, so such an entry is written back as it was. ET is used only
-  when the destination resolves inside 100.64.0.0/10; otherwise the dial
-  takes SSH and records `et_ssh_outside_tailnet`.
-- **No limit** dials ET at the first IPv4 address (or IPv4-mapped IPv6
-  address) the destination resolves to, in the system resolver's order, on
-  any network: a LAN, a public address, or the tailnet. An answer without
-  such an address takes SSH and records `et_ssh_no_ipv4`; IPv6 is not
-  dialed under either limit. A link that goes outside the tailnet records
-  `et_dialed_outside_tailnet` besides `et_dialed`.
+  there. A host saved before the limit existed reads as Tailscale only,
+  because its entry in `yebisu-et.json` has no `"limit"` key. The app writes
+  the key only for no limit, so such an entry is written back as it was. ET
+  is used only when the destination resolves inside 100.64.0.0/10.
+  Otherwise the dial takes SSH and records `et_ssh_outside_tailnet`.
+- **No limit** dials ET at the first IPv4 address, or IPv4-mapped IPv6
+  address, that the destination resolves to, in the system resolver's
+  order. That address can be on any network, for example a LAN, a public
+  address or the tailnet. Five classes stay refused under no limit (owner
+  decision of 2026-12-21, review N1):
+  - 0.0.0.0/8, the "this network" block,
+  - loopback 127.0.0.0/8,
+  - link-local 169.254.0.0/16,
+  - multicast 224.0.0.0/4,
+  - the reserved 240.0.0.0/4, with the broadcast address 255.255.255.255.
+
+  None of them reaches an etserver on the owner's hosts. A DNS sinkhole
+  answers 0.0.0.0, and a connect to that address reaches the iPad itself,
+  so whatever listens there would read the client id. An answer with no
+  other address takes SSH and records `et_ssh_no_usable_address`. IPv6 is
+  not dialed under either limit. A link that goes outside the tailnet
+  records `et_dialed_outside_tailnet` besides `et_dialed`.
+- **Where no limit carries ET today.** H2 accepts port 2022 only from
+  loopback, the tailnet and 192.168.1.0/24 (setup
+  `cookbooks/eternal-terminal/lib/port_guard.rb`, `FIXED` and `defaults`).
+  That prefix holds the home LAN, the ITM site, which is bridged into the
+  home LAN, and the remote VPN pool. With the current H2, no limit therefore
+  carries ET only when the connection comes from the tailnet, the home LAN,
+  the ITM site or the remote VPN. From any other network, for example a
+  cellular network without Tailscale, the guard drops the connection. Each
+  dial then spends the SSH bootstrap and the 5-second connect timeout
+  (`CONNECT_TIMEOUT` in `et/client.rs`) before it falls back to SSH. ET from
+  other networks needs a wider H2. A wider H2 exposes the root etserver
+  (T8) to those networks, so it is a separate decision.
 - **Consequence of no limit.** The client id then travels that network in
-  clear in every ConnectRequest, and no WireGuard hides the path: anyone on
-  it, or anyone who answers the name in its place, learns the id and can
-  carry out every step of "What an attacker who knows the client id can
-  do", as far as they can reach etserver. **Only the server-side port guard
-  (H2) limits who can connect to port 2022 then.** What stays the same: the
-  passkey is still received only inside the pinned SSH bootstrap and never
-  crosses the ET connection; every payload stays secret and tamper-evident
-  under it; and a server that answers without the passkey cannot complete a
-  session that counts as connected (T3).
+  clear in every ConnectRequest, and no WireGuard hides the path. Anyone on
+  the path, or anyone who answers the name in its place, learns the id.
+  That party can carry out every step of "What an attacker who knows the
+  client id can do", as far as it can reach etserver. **Only the
+  server-side port guard (H2) limits who can connect to port 2022 then.**
+  Three things stay the same. The passkey is still received only inside
+  the pinned SSH bootstrap and never crosses the ET connection. Every
+  payload stays secret and tamper-evident under the passkey. A server that
+  answers without the passkey cannot complete a session that counts as
+  connected (T3).
 - **The address is fixed per session.** The limit applies once, when the
   dial resolves the destination (`et/destination.rs`, `pick`). The session
-  dials that one address for its whole life, reconnections included; a new
-  dial reads the setting and resolves again.
+  dials that one address for its whole life, reconnections included. A new
+  dial reads the setting and resolves the name again.
 - **Every other rule holds under either limit.** The checks before the
-  answer (an ET client in the build, no jumps, no history QA, not pinned,
-  not right after a lost ET link, readable revisions) refuse ET in the same
-  order; 3 server-side cuts within 10 minutes pin the host to SSH until the
-  app exits; a change of the credential or trust revisions revokes the
-  session; and a failed start or a core that does not start over ET falls
-  back to SSH within the same dial.
+  answer refuse ET in the same order under both limits. They are an ET
+  client in the build, no jumps, no history QA, not pinned, not right after
+  a lost ET link, and readable revisions. Three server-side cuts within 10
+  minutes pin the host to SSH until the app exits. A change of the
+  credential or trust revisions revokes the session. A failed start, or a
+  core that does not start over ET, falls back to SSH within the same dial.
 - **A change revokes.** Save transport writes the limit with the
-  destination, and any change of either, the limit alone included, ends the
+  destination. Any change of either, the limit alone included, ends the
   host's running ET sessions with KILL_SESSION, as a change of the ET option
   does (`et/settings.rs`, `change`).
-- **Older builds.** A build before the limit refuses a settings file that has
-  a `"limit"` key as a whole, so it dials every saved host over SSH rather
-  than over ET outside the tailnet.
+- **Older builds.** A build from before the limit refuses, as a whole, a
+  settings file that has a `"limit"` key. It then dials every saved host
+  over SSH rather than over ET outside the tailnet.
 
 ## Verification in this crate
 
