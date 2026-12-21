@@ -4,7 +4,10 @@
 //! written; and a build without an ET client shows no block at all.
 //! Destination limit: ET starts at Tailscale only, also for a host saved
 //! before the limit existed (NC `EtLimitByDefault`), and No limit alone is
-//! saved and ends the host's ET sessions as the ET option does.
+//! saved and ends the host's ET sessions as the ET option does. Optional
+//! destination: with the field empty, Tailscale only cannot be saved and
+//! No limit can, and reads back (NC `EtEmptyRefused`); clearing the field
+//! is saved and ends the host's ET sessions.
 use super::*;
 use crate::{
     et::{
@@ -23,6 +26,10 @@ const HOST: &str = "dev@box.home.local";
 /// The host of the limit's save row, apart from `HOST`: the registry of ET
 /// sessions is the process's, and a change revokes by host.
 const LIMIT_HOST: &str = "dev@limit.home.local";
+/// The hosts of the optional destination's rows, apart from the others'.
+const OPTIONAL_HOST: &str = "dev@optional.home.local";
+const OPTIONAL_NC_HOST: &str = "dev@optional-nc.home.local";
+const CLEAR_HOST: &str = "dev@clear.home.local";
 const TAILNET_NAME: &str = "box.tail1234.ts.net";
 /// Generations of this file's fake ET sessions, apart from other files'.
 const GENERATION: u64 = 1 << 42;
@@ -88,7 +95,13 @@ fn tailnet_name() -> HostEt {
 fn limited(limit: Limit) -> HostEt {
     let destination =
         Destination::parse(TAILNET_NAME).unwrap_or_else(|e| panic!("{TAILNET_NAME}: {e:?}"));
-    HostEt { destination, limit }
+    HostEt::at(destination, limit)
+}
+
+/// No limit without a destination of its own.
+fn own_address() -> HostEt {
+    HostEt::new(None, Limit::Any)
+        .unwrap_or_else(|e| panic!("no limit without a destination: {e:?}"))
 }
 
 #[test]
@@ -114,6 +127,17 @@ fn ssh_writes_no_destination_and_et_writes_the_typed_one() {
     assert_eq!(
         wanted(Transport::Et, "", Limit::Tailscale),
         Err(DestinationError::Empty)
+    );
+    // Only No limit takes an empty field: no destination of its own.
+    for empty in ["", "  "] {
+        assert_eq!(
+            wanted(Transport::Et, empty, Limit::Any),
+            Ok(Some(own_address()))
+        );
+    }
+    assert_eq!(
+        wanted(Transport::Et, "box_1.lan", Limit::Any),
+        Err(DestinationError::Character)
     );
 }
 
@@ -390,4 +414,111 @@ fn limit_no_limit_alone_is_saved_and_ends_the_hosts_et_sessions(cx: &mut TestApp
     });
     cx.run_until_parked();
     assert_eq!(saved_of(&root, LIMIT_HOST), Ok(Some(tailnet_name())));
+}
+
+/// The row: with the destination field empty, Tailscale only cannot be
+/// saved, and No limit can: Save transport writes no destination, and a new
+/// sheet reads it back as ET at No limit with the field empty.
+fn empty_saves_under_no_limit(cx: &mut TestAppContext, host: &str) -> Result<(), String> {
+    seam::offer_on_this_thread();
+    let root = container(host);
+    let (view, sheet) = edit_sheet_of(cx, &root, host);
+    view.update(sheet, |this, cx| this.et_choose(Transport::Et, cx));
+    sheet.run_until_parked();
+    let started = view.update(sheet, |this, cx| {
+        this.et_save(cx);
+        this.shell.hosts_sheet.et.busy
+    });
+    sheet.run_until_parked();
+    if started || root.join(settings::FILE).exists() {
+        return Err("Tailscale only saved an empty destination".into());
+    }
+    let started = view.update(sheet, |this, cx| {
+        this.et_limit(Limit::Any, cx);
+        this.et_save(cx);
+        this.shell.hosts_sheet.et.busy
+    });
+    if !started {
+        return Err("No limit did not save an empty destination".into());
+    }
+    sheet.run_until_parked();
+    if saved_of(&root, host)? != Some(own_address()) {
+        return Err("the empty destination was not saved as such".into());
+    }
+    view.update(sheet, |this, cx| {
+        this.hosts_close(cx);
+        this.hosts_open_add(SheetMode::Edit, host, cx);
+    });
+    sheet.run_until_parked();
+    let read = view.update(sheet, |this, cx| {
+        let et = &this.shell.hosts_sheet.et;
+        let text = et
+            .field
+            .as_ref()
+            .map(|field| field.read(cx).text().to_owned());
+        (et.chosen, et.limit, et.saved.clone(), text)
+    });
+    let expected = (
+        Transport::Et,
+        Limit::Any,
+        Some(Some(own_address())),
+        Some(String::new()),
+    );
+    if read != expected {
+        return Err(format!("a new sheet read {read:?}"));
+    }
+    Ok(())
+}
+
+#[gpui::test]
+fn optional_no_limit_saves_an_empty_destination_and_reads_it_back(cx: &mut TestAppContext) {
+    assert_eq!(empty_saves_under_no_limit(cx, OPTIONAL_HOST), Ok(()));
+}
+
+#[gpui::test]
+fn optional_nc_an_empty_destination_refused_fails_the_row(cx: &mut TestAppContext) {
+    assert_eq!(
+        mutants::with(Mutant::EtEmptyRefused, || {
+            empty_saves_under_no_limit(cx, OPTIONAL_NC_HOST)
+        }),
+        Err("No limit did not save an empty destination".into())
+    );
+}
+
+#[gpui::test]
+fn optional_clearing_the_destination_is_saved_and_ends_the_hosts_et_sessions(
+    cx: &mut TestAppContext,
+) {
+    seam::offer_on_this_thread();
+    let root = container("optional-clear");
+    assert_eq!(
+        settings::change(&root, CLEAR_HOST, Some(limited(Limit::Any))).map_err(|e| e.to_string()),
+        Ok(())
+    );
+    let (view, cx) = edit_sheet_of(cx, &root, CLEAR_HOST);
+    // A running ET session of the host, which the change must end.
+    let link = FakeLink::new(true);
+    let held: Arc<dyn Link> = link.clone();
+    let revisions = FakeRevisions::new((1, 1));
+    registry::insert(
+        GENERATION + 2,
+        &held,
+        Arc::new(Guard::new(CLEAR_HOST, (1, 1), revisions.reader())),
+    );
+    view.update(cx, |this, cx| {
+        let Some(field) = this.shell.hosts_sheet.et.field.clone() else {
+            panic!("no destination field");
+        };
+        assert_eq!(field.read(cx).text(), TAILNET_NAME);
+        field.update(cx, |field, _| field.set_text(String::new()));
+        this.et_save(cx);
+        assert!(
+            this.shell.hosts_sheet.et.busy,
+            "clearing the destination started no write"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(saved_of(&root, CLEAR_HOST), Ok(Some(own_address())));
+    assert_eq!(link.kills(), 1, "the change ended the host's ET session");
+    assert!(registry::carried(GENERATION + 2).is_none());
 }

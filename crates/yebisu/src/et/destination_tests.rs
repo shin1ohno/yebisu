@@ -6,7 +6,11 @@
 //! the tailnet and the row fails. No limit still never dials 0.0.0.0/8,
 //! loopback, link-local, multicast or reserved addresses (review N1); NC:
 //! each class's own mutant lets that class through, and only that class.
-use super::destination::{Destination, DestinationError, ET_PORT, Limit, in_tailnet, pick};
+//! Optional destination: the host's own address is the host part of its
+//! saved target, the address SSH connects to.
+use super::destination::{
+    Destination, DestinationError, ET_PORT, Limit, host_address, in_tailnet, pick,
+};
 use crate::hosts::mutants::{self, Mutant};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 
@@ -281,4 +285,22 @@ fn e2b_a_destination_parses_to_lowercase_and_refuses_bad_text() {
     );
     let long = vec!["a"; 128].join(".");
     assert_eq!(Destination::parse(&long), Err(DestinationError::TooLong));
+}
+
+#[test]
+fn optional_the_host_address_is_the_host_part_of_the_target() {
+    let address = |target: &str| host_address(target).map(|name| name.as_str().to_owned());
+    assert_eq!(
+        address("dev@Box.Home.Arpa:2222"),
+        Some("box.home.arpa".to_owned())
+    );
+    assert_eq!(
+        address("dev@box.home.arpa."),
+        Some("box.home.arpa".to_owned())
+    );
+    assert_eq!(address("dev@192.168.1.5"), Some("192.168.1.5".to_owned()));
+    // An IPv6 address is no name ET resolves; a text without a user is no
+    // saved target.
+    assert_eq!(address("dev@[fd7a:115c:a1e0::1]:22"), None);
+    assert_eq!(address("box.home.arpa"), None);
 }

@@ -1,11 +1,13 @@
 //! E2b: the Edit host sheet's Herdr 2 transport, SSH or ET, the ET
 //! destination and its limit, Tailscale only or no limit
 //! (docs/et-transport.md). SSH is the default and what every host had
-//! before; ET starts at Tailscale only. Save transport writes the choice
-//! beside the hosts file (`et/settings.rs`), and a change of any of the
-//! three ends the host's running ET sessions. The read and the write run
-//! off the UI thread. The block appears only in a build with an ET client
-//! (`et::seam::offered`).
+//! before; ET starts at Tailscale only. Under no limit the destination may
+//! stay empty: ET then dials the host's own address, the one SSH connects
+//! to. Save transport writes the choice beside the hosts file
+//! (`et/settings.rs`), and a change of any of the three, a destination typed
+//! or cleared included, ends the host's running ET sessions. The read and
+//! the write run off the UI thread. The block appears only in a build with
+//! an ET client (`et::seam::offered`).
 use super::{
     options_field::{FieldKind, OptionsField},
     view::button,
@@ -27,12 +29,12 @@ use std::path::PathBuf;
 
 pub(crate) const HEADING: &str = "Herdr 2 transport";
 pub(crate) const DESTINATION_LABEL: &str = "ET destination (tailnet name)";
-pub(crate) const DESTINATION_LABEL_ANY: &str = "ET destination (name or address)";
+pub(crate) const DESTINATION_LABEL_ANY: &str = "ET destination (name or address, optional)";
 pub(crate) const NOTE: &str = "ET is used only while this name resolves to a tailnet address (100.64.0.0/10); otherwise Herdr 2 uses SSH.";
 pub(crate) const LIMIT_LABEL: &str = "ET destination limit";
 pub(crate) const LIMIT_TAILSCALE: &str = "Tailscale only";
 pub(crate) const LIMIT_ANY: &str = "No limit";
-pub(crate) const NOTE_ANY: &str = "ET is used at the first address this name resolves to, on any network. Its session id then crosses that network in clear, and only the host's firewall on port 2022 limits who can reach etserver.";
+pub(crate) const NOTE_ANY: &str = "ET is used at the first address this name resolves to, on any network. Left empty, the name is the host part of the Host field, the address SSH connects to. Its session id then crosses that network in clear, and only the host's firewall on port 2022 limits who can reach etserver.";
 pub(crate) const SAVE: &str = "Save transport";
 pub(crate) const READ_FAILED: &str = "The ET setting could not be read.";
 pub(crate) const SAVE_FAILED: &str = "The ET setting could not be saved.";
@@ -56,7 +58,8 @@ pub(crate) fn shown(saved: Option<&HostEt>) -> Transport {
 }
 
 /// What Save transport writes: no setting for SSH, the typed destination
-/// and the chosen limit for ET.
+/// and the chosen limit for ET. An empty field is no destination, which
+/// only no limit takes (`HostEt::new`).
 pub(crate) fn wanted(
     chosen: Transport,
     typed: &str,
@@ -65,7 +68,11 @@ pub(crate) fn wanted(
     match chosen {
         Transport::Ssh => Ok(None),
         Transport::Et => {
-            Destination::parse(typed).map(|destination| Some(HostEt { destination, limit }))
+            let destination = match typed.trim() {
+                "" => None,
+                text => Some(Destination::parse(text)?),
+            };
+            HostEt::new(destination, limit).map(Some)
         }
     }
 }
@@ -154,11 +161,9 @@ impl Smoke {
                 match result {
                     Ok(saved) => {
                         et.chosen = shown(saved.as_ref());
-                        et.limit = saved
-                            .as_ref()
-                            .map_or_else(Limit::default, |host| host.limit);
+                        et.limit = saved.as_ref().map_or_else(Limit::default, HostEt::limit);
                         if let (Some(field), Some(host)) = (&et.field, &saved) {
-                            let text = host.destination.as_str().to_owned();
+                            let text = field_text(host);
                             field.update(cx, |field, _| field.set_text(text));
                         }
                         et.saved = Some(saved);
@@ -272,7 +277,7 @@ impl Smoke {
             .saved
             .as_ref()
             .and_then(Option::as_ref)
-            .map(|host| host.destination.as_str().to_owned())
+            .map(field_text)
             .unwrap_or_default();
         let failure = et.failure;
         let wanted = wanted(chosen, &typed, limit);
@@ -340,6 +345,15 @@ impl Smoke {
                 .into_any_element(),
         )
     }
+}
+
+/// The destination field's text for a saved setting: empty when it has no
+/// destination of its own.
+fn field_text(saved: &HostEt) -> String {
+    saved
+        .destination()
+        .map(|destination| destination.as_str().to_owned())
+        .unwrap_or_default()
 }
 
 /// Tailscale only and No limit, the one chosen on screen highlighted.

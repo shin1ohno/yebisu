@@ -14,6 +14,11 @@
 //! and such a host's entry is written back byte for byte as it was. A build
 //! before the limit refuses a file with a `"limit"` key whole, so it dials
 //! every host over SSH rather than over ET outside the tailnet.
+//!
+//! An entry has no `"destination"` key only for a host set to no limit that
+//! dials ET at its own address (`{"limit": "any"}`); an entry without one
+//! under Tailscale only, or with an empty one, refuses the file. A build
+//! before the optional destination refuses such a file whole as well.
 use super::{
     destination::{Destination, HostEt, Limit},
     registry,
@@ -63,12 +68,14 @@ impl EtSettings {
             .iter()
             .map(|(target, et)| {
                 let mut entry = serde_json::Map::new();
-                entry.insert(
-                    "destination".to_owned(),
-                    et.destination.as_str().to_owned().into(),
-                );
-                if et.limit != Limit::Tailscale {
-                    entry.insert("limit".to_owned(), et.limit.name().to_owned().into());
+                if let Some(destination) = et.destination() {
+                    entry.insert(
+                        "destination".to_owned(),
+                        destination.as_str().to_owned().into(),
+                    );
+                }
+                if et.limit() != Limit::Tailscale {
+                    entry.insert("limit".to_owned(), et.limit().name().to_owned().into());
                 }
                 (target.clone(), serde_json::Value::Object(entry))
             })
@@ -111,12 +118,15 @@ impl EtSettings {
                         .all(|key| key == "destination" || key == "limit")
                 })
                 .ok_or_else(|| invalid("invalid ET host entry"))?;
-            let destination = entry
-                .get("destination")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| invalid("invalid ET destination"))?;
-            let destination =
-                Destination::parse(destination).map_err(|_| invalid("invalid ET destination"))?;
+            let destination = match entry.get("destination") {
+                None => None,
+                Some(destination) => Some(
+                    destination
+                        .as_str()
+                        .and_then(|text| Destination::parse(text).ok())
+                        .ok_or_else(|| invalid("invalid ET destination"))?,
+                ),
+            };
             let limit = match entry.get("limit") {
                 None => Limit::default(),
                 Some(limit) => limit
@@ -124,9 +134,10 @@ impl EtSettings {
                     .and_then(Limit::from_name)
                     .ok_or_else(|| invalid("invalid ET destination limit"))?,
             };
-            settings
-                .hosts
-                .insert(target.clone(), HostEt { destination, limit });
+            // Only no limit goes without a destination.
+            let et =
+                HostEt::new(destination, limit).map_err(|_| invalid("missing ET destination"))?;
+            settings.hosts.insert(target.clone(), et);
         }
         Ok(settings)
     }
@@ -181,9 +192,10 @@ fn write(root: &Path, settings: &EtSettings) -> Result<()> {
     result
 }
 
-/// Sets `target`'s setting in `root`, its destination and its limit, and
-/// revokes its running ET sessions, whose destination or network this may
-/// have changed (E2a, revocation). Blocking file I/O: never on the UI thread.
+/// Sets `target`'s setting in `root`, its destination (or none) and its
+/// limit, and revokes its running ET sessions, whose destination or network
+/// this may have changed (E2a, revocation): a destination typed or cleared
+/// counts as a change. Blocking file I/O: never on the UI thread.
 pub(crate) fn change(root: &Path, target: &str, et: Option<HostEt>) -> Result<()> {
     // A file that does not decode is replaced: it selected nothing anyway.
     let mut settings = load(root).unwrap_or_default();

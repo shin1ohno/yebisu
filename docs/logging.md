@@ -21,7 +21,8 @@ lifecycle, the iPad's Background grace (`grace_held`, `grace_refused`,
 `grace_expired`, `grace_return`, `grace_return_late`, `grace_return_stalled`,
 `grace_redial_unanswered`;
 docs/p5-design.md), the ET transport of Herdr 2 (`et_dialed`,
-`et_dialed_outside_tailnet` for a host set to no limit, `et_parked`,
+`et_dialed_outside_tailnet` for a host set to no limit,
+`et_dialed_host_address` for one without an ET destination, `et_parked`,
 `et_lost`, `et_revoked`, `et_pinned_ssh`, `et_refused_end` and the `et_ssh_*` reasons a dial
 took SSH; docs/et-transport.md), connection transitions, the display keep-awake hold (`keep_awake_on`,
 `keep_awake_off`, `keep_awake_refused`) and error categories. It does not serialize

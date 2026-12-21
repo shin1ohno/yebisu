@@ -39,10 +39,7 @@ fn dial_once(target: &str, client: &FakeClient) -> Result<Dialed<&'static str>, 
         target,
         et: Destination::parse("pro-dev.tail.ts.net")
             .ok()
-            .map(|destination| HostEt {
-                destination,
-                limit: Limit::Tailscale,
-            }),
+            .map(|destination| HostEt::at(destination, Limit::Tailscale)),
         jumps: false,
         history_qa: false,
     };

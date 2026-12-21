@@ -28,10 +28,10 @@ pub(crate) type Bootstrap = Box<dyn FnOnce(&str) -> crate::Result<Box<dyn Duplex
 
 /// What the app hands an ET start.
 pub(crate) struct Plan {
-    /// The address the destination resolved to and the host's limit
-    /// allowed, on etserver's port (`destination::pick`): inside the tailnet
-    /// unless the owner set the host to no limit. The client dials it and
-    /// nothing else.
+    /// The address the destination, or under no limit without one the
+    /// host's own address, resolved to and the host's limit allowed, on
+    /// etserver's port (`destination::pick`): inside the tailnet unless the
+    /// owner set the host to no limit. The client dials it and nothing else.
     pub(crate) address: SocketAddrV4,
     /// The command etterminal runs: `hc connect` for the session.
     pub(crate) command: String,
