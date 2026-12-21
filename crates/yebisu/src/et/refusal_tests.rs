@@ -37,6 +37,7 @@ fn tailnet(_: &Destination) -> io::Result<Vec<SocketAddr>> {
 fn dial_once(target: &str, client: &FakeClient) -> Result<Dialed<&'static str>, String> {
     let host = Host {
         target,
+        epoch: registry::epoch(target),
         et: Destination::parse("pro-dev.tail.ts.net")
             .ok()
             .map(|destination| HostEt::at(destination, Limit::Tailscale)),

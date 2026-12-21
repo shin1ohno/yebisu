@@ -2,6 +2,8 @@
 //! other credential or trust revisions, or of a host whose ET setting
 //! changed or that was removed, is killed and dropped. NC: with
 //! `EtIgnoresRevisions` a session made under other revisions stays valid.
+//! Review N2: a registration after a revocation of its host, or under
+//! other revisions, is refused (NC `EtRegistersRevoked`).
 use super::{
     registry::{self, Guard},
     seam::{Link, Watch},
@@ -86,31 +88,83 @@ fn e2a_revoking_a_host_kills_its_sessions_only() {
 
 #[test]
 fn e2a_a_dial_registers_its_session_under_its_links_generation_only() {
+    let host = "registry-dial@invalid.test";
     let revisions = FakeRevisions::new((1, 1));
     let link = as_link(&FakeLink::new(true));
     let outside = generation();
     // Outside a link's dial nothing is registered.
-    registry::register(
-        &link,
-        Arc::new(Guard::new(
-            "registry-dial@invalid.test",
-            (1, 1),
-            revisions.reader(),
-        )),
+    assert_eq!(
+        registry::register(
+            &link,
+            Arc::new(Guard::new(host, (1, 1), revisions.reader())),
+            registry::epoch(host),
+        ),
+        Ok(None)
     );
     assert!(registry::carried(outside).is_none());
     let generation = generation();
-    registry::dialing(generation, || {
+    let registered = registry::dialing(generation, || {
         registry::register(
             &link,
-            Arc::new(Guard::new(
-                "registry-dial@invalid.test",
-                (1, 1),
-                revisions.reader(),
-            )),
-        );
+            Arc::new(Guard::new(host, (1, 1), revisions.reader())),
+            registry::epoch(host),
+        )
     });
+    assert_eq!(registered, Ok(Some(generation)));
     assert!(registry::carried(generation).is_some());
+}
+
+/// Review N2, at the registry: a registration whose epoch a revocation of
+/// its host moved on, or whose revisions changed, is refused and revokes its
+/// guard; one taken after the revocation registers.
+fn refused_after_a_revocation(host: &str) -> Result<(), String> {
+    let revisions = FakeRevisions::new((1, 1));
+    let link = as_link(&FakeLink::new(true));
+    let register = |epoch: registry::Epoch| {
+        let guard = Arc::new(Guard::new(host, (1, 1), revisions.reader()));
+        let generation = generation();
+        let registered = registry::dialing(generation, || {
+            registry::register(&link, guard.clone(), epoch)
+        });
+        (registered, guard, generation)
+    };
+    let before = registry::epoch(host);
+    registry::revoke_host(host);
+    let (registered, guard, generation) = register(before);
+    if registered != Err(registry::Revoked) || registry::carried(generation).is_some() {
+        return Err("registered after the revocation".into());
+    }
+    if guard.may_reconnect() {
+        return Err("the refused session may reconnect".into());
+    }
+    let (registered, _, generation) = register(registry::epoch(host));
+    if registered != Ok(Some(generation)) {
+        return Err("a dial after the revocation was refused".into());
+    }
+    revisions.set(Some((1, 2)));
+    let (registered, _, generation) = register(registry::epoch(host));
+    if registered != Err(registry::Revoked) || registry::carried(generation).is_some() {
+        return Err("registered under other revisions".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn n2_a_registration_after_a_revocation_is_refused() {
+    assert_eq!(
+        refused_after_a_revocation("registry-n2@invalid.test"),
+        Ok(())
+    );
+}
+
+#[test]
+fn n2_nc_registering_without_the_check_fails_the_row() {
+    assert_eq!(
+        mutants::with(Mutant::EtRegistersRevoked, || {
+            refused_after_a_revocation("registry-n2-nc@invalid.test")
+        }),
+        Err("registered after the revocation".into())
+    );
 }
 
 #[test]

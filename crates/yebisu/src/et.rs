@@ -38,6 +38,8 @@ mod refusal_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod registry_tests;
 #[cfg(all(test, not(target_os = "ios")))]
+mod revocation_tests;
+#[cfg(all(test, not(target_os = "ios")))]
 mod select_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod settings_tests;

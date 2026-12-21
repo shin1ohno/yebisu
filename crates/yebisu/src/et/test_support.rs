@@ -96,12 +96,16 @@ pub(crate) struct Seen {
     pub(crate) disconnect_timeout: Duration,
 }
 
+/// What happens while a start runs (`FakeClient::meanwhile`).
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
 /// A client whose start succeeds with `link`, or fails when `fails`.
 pub(crate) struct FakeClient {
     pub(crate) link: Arc<FakeLink>,
     pub(crate) fails: bool,
     pub(crate) seen: Mutex<Vec<Seen>>,
     pub(crate) watch: Mutex<Option<Arc<dyn Watch>>>,
+    meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 /// The command the fake runs over the bootstrap channel.
@@ -114,7 +118,17 @@ impl FakeClient {
             fails,
             seen: Mutex::new(Vec::new()),
             watch: Mutex::new(None),
+            meanwhile: Mutex::new(None),
         }
+    }
+
+    /// Runs `action` inside the next start, after its bootstrap and before
+    /// the start returns: something that happens while a dial runs.
+    pub(crate) fn meanwhile(&self, action: impl FnOnce() + Send + 'static) {
+        *self
+            .meanwhile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(action));
     }
 
     pub(crate) fn starts(&self) -> usize {
@@ -144,6 +158,14 @@ impl Start for FakeClient {
                 disconnect_timeout: plan.disconnect_timeout,
             });
         let _channel = (plan.bootstrap)(BOOTSTRAP_COMMAND)?;
+        let meanwhile = self
+            .meanwhile
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(action) = meanwhile {
+            action();
+        }
         if self.fails {
             return Err(crate::Error::Ssh("fake ET start failed".into()));
         }
@@ -156,7 +178,9 @@ impl Start for FakeClient {
     }
 }
 
-/// Revisions a test changes: the owner's, as `Guard` reads them.
+/// Revisions a test changes: the owner's, as `Guard` reads them. A clone
+/// shares them.
+#[derive(Clone)]
 pub(crate) struct FakeRevisions(Arc<Mutex<Option<Revisions>>>);
 
 impl FakeRevisions {

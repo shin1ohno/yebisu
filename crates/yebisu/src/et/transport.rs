@@ -5,14 +5,14 @@
 use super::{
     destination::{self, Destination, HostEt, Limit},
     pinning,
-    registry::{self, CurrentRevisions, Guard, Revisions},
+    registry::{self, CurrentRevisions, Epoch, Guard, Revisions, Revoked},
     seam::{Bootstrap, DISCONNECT_TIMEOUT, Duplex, Link, Plan, Start, Started},
     select::{self, Choice, Facts, Why},
 };
 use crate::hosts::mutants::{Mutant, mutated};
 use std::{
     io::{self, Read, Write},
-    net::SocketAddr,
+    net::{SocketAddr, SocketAddrV4},
     sync::Arc,
 };
 
@@ -22,6 +22,10 @@ pub(crate) struct Host<'a> {
     pub(crate) target: &'a str,
     /// Its ET setting, destination (if any) and limit; `None` dials SSH.
     pub(crate) et: Option<HostEt>,
+    /// Its epoch, taken before `et` was read (`registry::epoch`): a change
+    /// of the setting or the host's removal after that ends the session
+    /// this dial starts, at its registration.
+    pub(crate) epoch: Epoch,
     pub(crate) jumps: bool,
     pub(crate) history_qa: bool,
 }
@@ -170,27 +174,20 @@ pub(crate) fn dial<S>(
             };
             match client.start(plan) {
                 Ok(Started { stream, link }) => {
-                    let generation = registry::register(&link, guard);
-                    crate::diagnostics::record("et_dialed");
-                    // Only a host set to no limit gets here (`pick`).
-                    if !destination::in_tailnet(*address.ip()) {
-                        crate::diagnostics::record("et_dialed_outside_tailnet");
+                    match registry::register(&link, guard, host.epoch) {
+                        Ok(generation) => {
+                            return Ok(Dialed::Et(carrying(
+                                host, address, stream, link, generation,
+                            )));
+                        }
+                        // A change of the host's setting, its removal or other
+                        // revisions came while it dialed (review N2): the
+                        // session ends unregistered, and this dial takes SSH.
+                        Err(Revoked) => {
+                            link.end(stream);
+                            crate::diagnostics::record("et_ssh_revoked");
+                        }
                     }
-                    // A host without a destination of its own, which only
-                    // no limit allows, dialed the address SSH connects to.
-                    if host
-                        .et
-                        .as_ref()
-                        .is_some_and(|et| et.destination().is_none())
-                    {
-                        crate::diagnostics::record("et_dialed_host_address");
-                    }
-                    return Ok(Dialed::Et(Carrying {
-                        stream,
-                        link,
-                        generation,
-                        target: host.target.to_owned(),
-                    }));
                 }
                 Err(error) => {
                     crate::diagnostics::record("et_ssh_start_failed");
@@ -207,6 +204,37 @@ pub(crate) fn dial<S>(
         (Choice::Et(_), _, _) => crate::diagnostics::record("et_ssh_unavailable"),
     }
     ssh().map(Dialed::Ssh)
+}
+
+/// The stream of a session [`dial`] started at `address` and registered
+/// under `generation`.
+fn carrying(
+    host: &Host<'_>,
+    address: SocketAddrV4,
+    stream: Box<dyn Duplex>,
+    link: Arc<dyn Link>,
+    generation: Option<u64>,
+) -> Carrying {
+    crate::diagnostics::record("et_dialed");
+    // Only a host set to no limit gets here (`pick`).
+    if !destination::in_tailnet(*address.ip()) {
+        crate::diagnostics::record("et_dialed_outside_tailnet");
+    }
+    // A host without a destination of its own, which only no limit allows,
+    // dialed the address SSH connects to.
+    if host
+        .et
+        .as_ref()
+        .is_some_and(|et| et.destination().is_none())
+    {
+        crate::diagnostics::record("et_dialed_host_address");
+    }
+    Carrying {
+        stream,
+        link,
+        generation,
+        target: host.target.to_owned(),
+    }
 }
 
 /// The core over what [`dial`] produced. A core that does not start over
