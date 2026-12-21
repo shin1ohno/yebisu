@@ -1,5 +1,5 @@
 //! The dial of a Herdr 2 link (E2a): over ET when the host has an ET
-//! destination and may use it (`et/transport.rs` decides), else over SSH
+//! setting and may use it (`et/transport.rs` decides), else over SSH
 //! with host-key pinning, exactly as every link was dialed before. The ET
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
@@ -28,12 +28,13 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     crate::shell::hosts_sheet::connect_scan::check(host)?;
     let command = sheprd_client::core_connect_command(session)
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    // The host's ET destination and its limit, read again on every dial.
+    // The host's ET destination (or none, under no limit: then the host
+    // part of `host`) and its limit, read again on every dial.
     let et = crate::setup::store()
         .ok()
         .and_then(|store| settings::host_in(&store.root, host));
-    // Read only for a host with an ET destination: the default dial reads
-    // what it read before.
+    // Read only for a host with an ET setting: the default dial reads what
+    // it read before.
     let jumps = et.is_some() && has_jumps(host);
     let facts = Host {
         target: host,

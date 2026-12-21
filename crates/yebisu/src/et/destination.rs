@@ -8,7 +8,9 @@
 //! client id travels in clear, and on the tailnet WireGuard hides it from
 //! the path (threat T9). A host the owner set to no limit dials the first
 //! IPv4 address the name resolves to, on any network, except the classes
-//! `never_dialed` names.
+//! `never_dialed` names. Under no limit the destination is optional: without
+//! one, the name is the host's own address, the one SSH connects to
+//! (`host_address`).
 use crate::hosts::mutants::{Mutant, mutated};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 
@@ -56,11 +58,69 @@ impl Limit {
 }
 
 /// A saved host's ET setting: where its Herdr 2 links dial ET, and which of
-/// the addresses that resolves to may carry it.
+/// the addresses that resolves to may carry it. Only a host set to no limit
+/// goes without a destination of its own (owner, 2026-12-21): its dial
+/// resolves the host's own address instead (`name_for`). Tailscale only
+/// always has one, so the fields are reached through `new` and `at` only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HostEt {
-    pub(crate) destination: Destination,
-    pub(crate) limit: Limit,
+    destination: Option<Destination>,
+    limit: Limit,
+}
+
+impl HostEt {
+    /// ET at `destination`, under `limit`.
+    pub(crate) fn at(destination: Destination, limit: Limit) -> Self {
+        Self {
+            destination: Some(destination),
+            limit,
+        }
+    }
+
+    /// The setting of `destination`, or of none, under `limit`. Tailscale
+    /// only refuses none as empty; no limit takes it.
+    pub(crate) fn new(
+        destination: Option<Destination>,
+        limit: Limit,
+    ) -> Result<Self, DestinationError> {
+        let optional = limit == Limit::Any && !mutated(Mutant::EtEmptyRefused);
+        if destination.is_none() && !optional {
+            return Err(DestinationError::Empty);
+        }
+        Ok(Self { destination, limit })
+    }
+
+    /// The destination the owner typed; `None` resolves the host's own
+    /// address.
+    pub(crate) fn destination(&self) -> Option<&Destination> {
+        self.destination.as_ref()
+    }
+
+    pub(crate) fn limit(&self) -> Limit {
+        self.limit
+    }
+
+    /// The name a dial of the saved `target` resolves: the destination the
+    /// owner typed, which always wins, else the host's own address
+    /// (`host_address`). `None` when the host has no such name: its
+    /// address is IPv6, which ET never dials.
+    pub(crate) fn name_for(&self, target: &str) -> Option<Destination> {
+        match &self.destination {
+            Some(_) if mutated(Mutant::EtHostAddressFirst) => host_address(target),
+            Some(destination) => Some(destination.clone()),
+            None if mutated(Mutant::EtNoHostAddress) => None,
+            None => host_address(target),
+        }
+    }
+}
+
+/// The address SSH connects to for the saved `target` (`user@host[:port]`):
+/// its host part (herdr-ssh `exec/legs.rs`, `tcp`), as a destination. The
+/// target's grammar is the destination's, apart from an IPv6 address in
+/// brackets: `None` for one, and for a target that does not parse.
+pub(crate) fn host_address(target: &str) -> Option<Destination> {
+    let target = herdr_ssh::Target::parse(target).ok()?;
+    Destination::parse(&target.host).ok()
 }
 
 /// etserver's port (ET:etc/et.cfg:5-6).

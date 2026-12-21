@@ -354,6 +354,8 @@ expect.
   the key only for no limit, so such an entry is written back as it was. ET
   is used only when the destination resolves inside 100.64.0.0/10.
   Otherwise the dial takes SSH and records `et_ssh_outside_tailnet`.
+  Tailscale only needs a destination. While the field is empty, Save
+  transport stays off.
 - **No limit** dials ET at the first IPv4 address, or IPv4-mapped IPv6
   address, that the destination resolves to, in the system resolver's
   order. That address can be on any network, for example a LAN, a public
@@ -371,6 +373,23 @@ expect.
   other address takes SSH and records `et_ssh_no_usable_address`. IPv6 is
   not dialed under either limit. A link that goes outside the tailnet
   records `et_dialed_outside_tailnet` besides `et_dialed`.
+- **No limit without a destination.** Under no limit the ET destination may
+  stay empty (owner request of 2026-12-21). The dial then uses the host's
+  own address: the host part of its saved target (`user@host[:port]`),
+  which is the address SSH connects to (herdr-ssh `exec/legs.rs`, `tcp`).
+  There is no second address field. The dial resolves that name once and
+  applies the same rules as to a typed destination: the first IPv4 address
+  in the resolver's order, never one of the five refused classes, and
+  `et_ssh_no_usable_address` when no address is left. A host saved with an
+  IPv6 address has no name to resolve, so it takes SSH with the same code.
+  A destination the owner typed always wins over the host's address. A link
+  dialed at the host's address records `et_dialed_host_address` besides
+  `et_dialed`. The settings file writes such a host as `{"limit": "any"}`,
+  without a `"destination"` key (`et/destination.rs`, `HostEt::new` and
+  `name_for`). An entry without a destination under Tailscale only, or with
+  an empty `"destination"` value, refuses the file. The host's address
+  cannot change under a running session, because the saved target is the
+  host itself: an edited Host field saves another host.
 - **Where no limit carries ET today.** H2 accepts port 2022 only from
   loopback, the tailnet and 192.168.1.0/24 (setup
   `cookbooks/eternal-terminal/lib/port_guard.rb`, `FIXED` and `defaults`).
@@ -395,9 +414,10 @@ expect.
   answers without the passkey cannot complete a session that counts as
   connected (T3).
 - **The address is fixed per session.** The limit applies once, when the
-  dial resolves the destination (`et/destination.rs`, `pick`). The session
-  dials that one address for its whole life, reconnections included. A new
-  dial reads the setting and resolves the name again.
+  dial resolves the destination, or the host's address for a host set to
+  no limit without one (`et/destination.rs`, `pick`). The session dials
+  that one address for its whole life, reconnections included. A new dial
+  reads the setting and resolves the name again.
 - **Every other rule holds under either limit.** The checks before the
   answer refuse ET in the same order under both limits. They are an ET
   client in the build, no jumps, no history QA, not pinned, not right after
@@ -408,10 +428,13 @@ expect.
 - **A change revokes.** Save transport writes the limit with the
   destination. Any change of either, the limit alone included, ends the
   host's running ET sessions with KILL_SESSION, as a change of the ET option
-  does (`et/settings.rs`, `change`).
+  does (`et/settings.rs`, `change`). Typing a destination into an empty
+  field, or clearing one under no limit, is such a change.
 - **Older builds.** A build from before the limit refuses, as a whole, a
   settings file that has a `"limit"` key. It then dials every saved host
-  over SSH rather than over ET outside the tailnet.
+  over SSH rather than over ET outside the tailnet. A build that has the
+  limit but not the optional destination (PR #359) refuses, in the same
+  way, a file with an entry that has no destination.
 
 ## Verification in this crate
 

@@ -132,6 +132,17 @@ pub(crate) enum Mutant {
     /// Destination limit, review N1: no limit dials 240.0.0.0/4, the
     /// broadcast address 255.255.255.255 included.
     EtDialsReserved,
+    /// Optional destination: no limit refuses an empty ET destination as
+    /// Tailscale only does, so the Edit host sheet cannot save it and the
+    /// settings file does not read it (`et/destination.rs`, `HostEt::new`).
+    EtEmptyRefused,
+    /// Optional destination: a host set to no limit without a destination
+    /// of its own resolves nothing and dials SSH, instead of resolving the
+    /// address SSH connects to (`et/destination.rs`, `HostEt::name_for`).
+    EtNoHostAddress,
+    /// Optional destination: a host with a destination of its own resolves
+    /// the address SSH connects to instead (`HostEt::name_for`).
+    EtHostAddressFirst,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

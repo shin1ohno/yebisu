@@ -6,7 +6,11 @@
 //! session; NC `EtKeepsOnDrop`. Destination limit: a host saved with the
 //! default dials ET only at a tailnet address (NC `EtLimitByDefault`,
 //! `EtAnyAddress`), and a host set to no limit dials ET at a LAN address
-//! (NC `EtLimitIgnored`).
+//! (NC `EtLimitIgnored`). Optional destination: a host set to no limit
+//! without a destination of its own dials ET at what the host part of its
+//! target resolves to, resolved once (NC `EtNoHostAddress`), never at
+//! loopback or 0.0.0.0 (NC `EtDialsLoopback`, `EtDialsThisNetwork`), and a
+//! destination of its own wins (NC `EtHostAddressFirst`).
 use super::{
     destination::{Destination, ET_PORT, HostEt, Limit},
     registry::{self, Revisions},
@@ -16,7 +20,7 @@ use super::{
 };
 use crate::hosts::mutants::{self, Mutant};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     io::{self, Cursor},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{
@@ -47,16 +51,19 @@ fn lan_answer(_: &Destination) -> io::Result<Vec<SocketAddr>> {
     ))])
 }
 
+/// `destination` under `limit`.
+fn setting(destination: &str, limit: Limit) -> HostEt {
+    let parsed =
+        Destination::parse(destination).unwrap_or_else(|error| panic!("{destination}: {error:?}"));
+    HostEt::at(parsed, limit)
+}
+
 /// `target` saved with `destination` under the default limit, as the
 /// settings file reads a host saved without one.
 fn host<'a>(target: &'a str, destination: Option<&str>) -> Host<'a> {
     Host {
         target,
-        et: destination.map(|text| HostEt {
-            destination: Destination::parse(text)
-                .unwrap_or_else(|error| panic!("{text}: {error:?}")),
-            limit: Limit::default(),
-        }),
+        et: destination.map(|text| setting(text, Limit::default())),
         jumps: false,
         history_qa: false,
     }
@@ -64,11 +71,20 @@ fn host<'a>(target: &'a str, destination: Option<&str>) -> Host<'a> {
 
 /// `target` saved with `destination` under `limit`.
 fn limited<'a>(target: &'a str, destination: &str, limit: Limit) -> Host<'a> {
-    let mut host = host(target, Some(destination));
-    if let Some(et) = host.et.as_mut() {
-        et.limit = limit;
+    Host {
+        et: Some(setting(destination, limit)),
+        ..host(target, None)
     }
-    host
+}
+
+/// `target` set to no limit without a destination of its own.
+fn own_address(target: &str) -> Host<'_> {
+    let et = HostEt::new(None, Limit::Any)
+        .unwrap_or_else(|error| panic!("no limit without a destination: {error:?}"));
+    Host {
+        et: Some(et),
+        ..host(target, None)
+    }
 }
 
 /// The bootstrap channels opened, and a bootstrap that opens one, or
@@ -558,5 +574,151 @@ fn limit_a_host_set_to_no_limit_is_still_pinned_to_ssh_after_three_cuts() {
     assert!(
         matches!(dialed, Ok(Dialed::Ssh(SSH))),
         "a pinned host set to no limit dialed ET"
+    );
+}
+
+/// The row: a host set to no limit without a destination of its own dials
+/// ET at what the host part of its target resolves to, resolved once,
+/// through the pinned bootstrap, and no SSH.
+fn own_address_dials_et(target: &str) -> Result<(), String> {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let bootstraps = Bootstraps::default();
+    let names = RefCell::new(Vec::new());
+    let resolve = |name: &Destination| {
+        names.borrow_mut().push(name.as_str().to_owned());
+        lan_answer(name)
+    };
+    let (dialed, ssh_dials) = run(
+        &own_address(target),
+        generation(),
+        &bootstraps,
+        Run {
+            resolve: &resolve,
+            ..ok_run(&client)
+        },
+        Ok(SSH),
+    );
+    let names = names.take();
+    if names != ["box.home.arpa"] {
+        return Err(format!("resolved {names:?}"));
+    }
+    if !matches!(dialed, Ok(Dialed::Et(_))) || ssh_dials != 0 {
+        return Err("not dialed over ET".into());
+    }
+    if bootstraps.opened() != [BOOTSTRAP_COMMAND.to_owned()] {
+        return Err("the start skipped the pinned bootstrap".into());
+    }
+    let lan_address = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 4), ET_PORT);
+    if last_address(&client) != Some(lan_address) {
+        return Err("the plan's address is not the answer".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn optional_no_limit_without_a_destination_dials_et_at_the_host_address() {
+    assert_eq!(own_address_dials_et("limit-own@box.home.arpa"), Ok(()));
+}
+
+#[test]
+fn optional_nc_no_host_address_fails_the_dial_row() {
+    assert_eq!(
+        mutants::with(Mutant::EtNoHostAddress, || own_address_dials_et(
+            "limit-own-nc@box.home.arpa"
+        )),
+        Err("resolved []".into())
+    );
+}
+
+/// The row: the host's own address meets the classes ET never dials, as a
+/// destination does: `target` answered with `answer` dials SSH and starts
+/// no ET.
+fn own_address_skips(target: &str, answer: Ipv4Addr) -> bool {
+    let client = FakeClient::new(FakeLink::new(true), false);
+    let resolve = move |_: &Destination| -> io::Result<Vec<SocketAddr>> {
+        Ok(vec![SocketAddr::from((answer, 2022))])
+    };
+    let (dialed, ssh_dials) = run(
+        &own_address(target),
+        generation(),
+        &Bootstraps::default(),
+        Run {
+            resolve: &resolve,
+            ..ok_run(&client)
+        },
+        Ok(SSH),
+    );
+    matches!(dialed, Ok(Dialed::Ssh(SSH))) && ssh_dials == 1 && client.starts() == 0
+}
+
+#[test]
+fn optional_the_host_address_is_never_dialed_at_loopback_or_this_network() {
+    // A loopback literal in the Host field, and a name a sinkhole answers.
+    assert!(own_address_skips(
+        "limit-own-loopback@127.0.0.1",
+        Ipv4Addr::LOCALHOST
+    ));
+    assert!(own_address_skips(
+        "limit-own-sinkhole@blocked.example",
+        Ipv4Addr::UNSPECIFIED
+    ));
+}
+
+#[test]
+fn optional_nc_dialing_loopback_or_this_network_fails_the_row() {
+    assert!(!mutants::with(Mutant::EtDialsLoopback, || {
+        own_address_skips("limit-own-loopback-nc@127.0.0.1", Ipv4Addr::LOCALHOST)
+    }));
+    assert!(!mutants::with(Mutant::EtDialsThisNetwork, || {
+        own_address_skips(
+            "limit-own-sinkhole-nc@blocked.example",
+            Ipv4Addr::UNSPECIFIED,
+        )
+    }));
+}
+
+/// The row: a destination of its own wins over the host part of the
+/// target, under either limit: the dial resolves the destination only.
+fn the_destination_wins(target: &str) -> Result<(), String> {
+    for limit in [Limit::Tailscale, Limit::Any] {
+        let client = FakeClient::new(FakeLink::new(true), false);
+        let names = RefCell::new(Vec::new());
+        let resolve = |name: &Destination| {
+            names.borrow_mut().push(name.as_str().to_owned());
+            tailnet_answer(name)
+        };
+        let (dialed, _) = run(
+            &limited(target, "box.tail.ts.net", limit),
+            generation(),
+            &Bootstraps::default(),
+            Run {
+                resolve: &resolve,
+                ..ok_run(&client)
+            },
+            Ok(SSH),
+        );
+        let names = names.take();
+        if names != ["box.tail.ts.net"] {
+            return Err(format!("{limit:?} resolved {names:?}"));
+        }
+        if !matches!(dialed, Ok(Dialed::Et(_))) {
+            return Err(format!("{limit:?} did not dial ET"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn optional_a_destination_of_its_own_wins_over_the_host_address() {
+    assert_eq!(the_destination_wins("limit-named@box.lan"), Ok(()));
+}
+
+#[test]
+fn optional_nc_host_address_first_fails_the_dial_row() {
+    assert_eq!(
+        mutants::with(Mutant::EtHostAddressFirst, || the_destination_wins(
+            "limit-named-nc@box.lan"
+        )),
+        Err(r#"Tailscale resolved ["box.lan"]"#.into())
     );
 }

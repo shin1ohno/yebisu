@@ -18,9 +18,9 @@ use std::{
 
 /// What the dial knows about its host.
 pub(crate) struct Host<'a> {
-    /// The saved target.
+    /// The saved target, `user@host[:port]`.
     pub(crate) target: &'a str,
-    /// Its ET setting, destination and limit; `None` dials SSH.
+    /// Its ET setting, destination (if any) and limit; `None` dials SSH.
     pub(crate) et: Option<HostEt>,
     pub(crate) jumps: bool,
     pub(crate) history_qa: bool,
@@ -125,16 +125,18 @@ fn waiting(error: &io::Error) -> bool {
     )
 }
 
-/// The transport `host` takes. Gathers the lost mark only for a host with a
-/// destination, so the default dial changes no ET state.
+/// The transport `host` takes. Gathers the lost mark only for a host with an
+/// ET setting, so the default dial changes no ET state.
 pub(crate) fn choice(host: &Host<'_>, env: &Env<'_>) -> Choice {
     let default = mutated(Mutant::EtByDefault)
-        .then(|| own_address(host.target))
-        .flatten();
+        .then(|| destination::host_address(host.target))
+        .flatten()
+        .map(|own| HostEt::at(own, Limit::default()));
     let Some(et) = host.et.as_ref().or(default.as_ref()) else {
         return Choice::Ssh(Why::NotChosen);
     };
     let facts = Facts {
+        target: host.target,
         et: Some(et),
         client: env.client.is_some(),
         jumps: host.jumps,
@@ -144,15 +146,6 @@ pub(crate) fn choice(host: &Host<'_>, env: &Env<'_>) -> Choice {
         revisions: env.revisions.is_some(),
     };
     select::choose(&facts, env.resolve)
-}
-
-/// The host part of `target` (`user@host:port`), for `EtByDefault` only.
-fn own_address(target: &str) -> Option<HostEt> {
-    let host = target.rsplit('@').next()?.split(':').next()?;
-    Destination::parse(host).ok().map(|destination| HostEt {
-        destination,
-        limit: Limit::default(),
-    })
 }
 
 /// Dials `host`'s Herdr 2 `command`: over ET when [`choice`] allows it and
@@ -182,6 +175,15 @@ pub(crate) fn dial<S>(
                     // Only a host set to no limit gets here (`pick`).
                     if !destination::in_tailnet(*address.ip()) {
                         crate::diagnostics::record("et_dialed_outside_tailnet");
+                    }
+                    // A host without a destination of its own, which only
+                    // no limit allows, dialed the address SSH connects to.
+                    if host
+                        .et
+                        .as_ref()
+                        .is_some_and(|et| et.destination().is_none())
+                    {
+                        crate::diagnostics::record("et_dialed_host_address");
                     }
                     return Ok(Dialed::Et(Carrying {
                         stream,
