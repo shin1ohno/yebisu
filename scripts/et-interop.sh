@@ -26,9 +26,13 @@ fi
 
 WORK="$RUNNER_TEMP/et-interop"
 export YEBISU_ET_INTEROP_HOME="$WORK/home"
-export YEBISU_ET_INTEROP_RECORD="$WORK/secrets/sessions"
+export YEBISU_ET_INTEROP_RECORDS="$WORK/secrets/sessions"
 export YEBISU_ET_INTEROP_PORT="$ET_PORT"
 ET_LOG_DIR="$YEBISU_ET_INTEROP_HOME/.local/state/yebisu-et"
+# How long the audit waits for a session's client id in etserver's log.
+ID_WAIT_SECONDS=20
+# Not a client id (those are 16 letters or digits), so no log can hold it.
+NEVER_ISSUED_ID=yebisu-never-issued
 
 fail() {
   echo "::error::$*" >&2
@@ -68,9 +72,9 @@ install_etserver() {
 
 prepare() {
   rm -rf "$WORK"
-  mkdir -p "$YEBISU_ET_INTEROP_HOME" "$(dirname "$YEBISU_ET_INTEROP_RECORD")"
-  chmod 700 "$WORK" "$YEBISU_ET_INTEROP_HOME" "$(dirname "$YEBISU_ET_INTEROP_RECORD")"
-  : >"$YEBISU_ET_INTEROP_RECORD"
+  mkdir -p "$YEBISU_ET_INTEROP_HOME" "$YEBISU_ET_INTEROP_RECORDS"
+  chmod 700 "$WORK" "$YEBISU_ET_INTEROP_HOME" "$(dirname "$YEBISU_ET_INTEROP_RECORDS")" \
+    "$YEBISU_ET_INTEROP_RECORDS"
 }
 
 run_tests() {
@@ -79,11 +83,24 @@ run_tests() {
   audit_logs
 }
 
+# Whether etserver's logs (the remaining arguments) hold the id $1 within $2
+# seconds. etserver flushes every log line (ET:src/base/LogHandler.cpp:27), so
+# a logged id is found at the first try; the wait only bounds a slow write.
+server_logs_hold() {
+  local id=$1 seconds=$2 tries=0
+  shift 2
+  until sudo grep -qF -- "$id" "$@"; do
+    tries=$((tries + 1))
+    ((tries < seconds * 10)) || return 1
+    sleep 0.1
+  done
+}
+
 # T1, T2, T10: etterminal's log stays in the private `-l` directory, no log
 # holds a passkey, and etserver's log mode is recorded. The id grep is the
 # control that shows the passkey grep reads the right files.
 audit_logs() {
-  local mode sessions loose server_logs id passkey
+  local mode loose server_logs records record name id passkey extra
   mode=$(stat -c %a "$ET_LOG_DIR")
   echo "etterminal log directory: $mode $ET_LOG_DIR"
   [[ "$mode" == 700 ]] || fail "etterminal's log directory is $mode, not 700"
@@ -94,18 +111,30 @@ audit_logs() {
   ((${#server_logs[@]} > 0)) || fail "no etserver log under /tmp"
   echo "etserver logs (mode, owner, path):"
   sudo stat -c '%a %U %n' "${server_logs[@]}"
-  sessions=$(wc -l <"$YEBISU_ET_INTEROP_RECORD")
-  ((sessions >= 6)) || fail "only $sessions sessions were recorded"
-  while read -r id passkey; do
-    sudo grep -qF -- "$id" "${server_logs[@]}" ||
-      fail "control: a session's client id is not in etserver's log"
+  # One file per session, named after its client id (tests/support/etserver.rs).
+  mapfile -t records < <(find "$YEBISU_ET_INTEROP_RECORDS" -type f | sort)
+  ((${#records[@]} >= 6)) || fail "only ${#records[@]} sessions were recorded"
+  for record in "${records[@]}"; do
+    name=$(basename "$record")
+    id='' passkey='' extra=''
+    read -r id passkey extra <"$record" || true
+    # A malformed record would make every check below meaningless; the
+    # passkey is never printed.
+    [[ "$id" =~ ^[A-Za-z0-9]{16}$ && "$passkey" =~ ^[A-Za-z0-9]{32}$ &&
+      -z "$extra" && "$id" == "$name" ]] || fail "malformed session record $name"
+    server_logs_hold "$id" "$ID_WAIT_SECONDS" "${server_logs[@]}" ||
+      fail "control: client id $id is not in etserver's log after ${ID_WAIT_SECONDS}s"
     compgen -G "$ET_LOG_DIR/*$id*" >/dev/null ||
-      fail "control: no etterminal log is named after a session's client id"
+      fail "control: no etterminal log is named after client id $id"
     if sudo grep -rqF -- "$passkey" "${server_logs[@]}" "$ET_LOG_DIR"; then
       fail "a passkey appears in a log"
     fi
-  done <"$YEBISU_ET_INTEROP_RECORD"
-  echo "log audit: $sessions sessions; every id found, no passkey in etserver's or etterminal's logs"
+  done
+  # The id control must be able to fail: an id no session used is not found.
+  if server_logs_hold "$NEVER_ISSUED_ID" 1 "${server_logs[@]}"; then
+    fail "control: etserver's log holds $NEVER_ISSUED_ID, which no session used"
+  fi
+  echo "log audit: ${#records[@]} sessions; every id found, an unused id not found, no passkey in etserver's or etterminal's logs"
 }
 
 # Each case breaks one property, then the test that guards it must fail

@@ -7,9 +7,9 @@
 //! it installed etserver, with this environment:
 //! - `YEBISU_ET_INTEROP_HOME`: the HOME etterminal runs under, so that the
 //!   script can check its private `-l` directory afterwards;
-//! - `YEBISU_ET_INTEROP_RECORD`: a file in a private directory where every
-//!   bootstrap appends the throwaway client id and passkey it got, for the
-//!   script's grep of the logs (T1, T2);
+//! - `YEBISU_ET_INTEROP_RECORDS`: a private directory where every bootstrap
+//!   writes the throwaway client id and passkey it got to a file of its own,
+//!   for the script's grep of the logs (T1, T2);
 //! - `YEBISU_ET_INTEROP_PORT`: etserver's port, 2022 when unset.
 
 #![allow(dead_code)]
@@ -17,6 +17,7 @@
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -76,7 +77,7 @@ impl Credentials {
 /// input, and the crate's `IdPasskeyReader` must accept the real output.
 pub fn bootstrap() -> Result<Credentials, Failure> {
     let home = required("YEBISU_ET_INTEROP_HOME")?;
-    let record = required("YEBISU_ET_INTEROP_RECORD")?;
+    let records = required("YEBISU_ET_INTEROP_RECORDS")?;
     let mut child = Command::new("/bin/sh")
         .arg("-c")
         .arg(bootstrap::COMMAND)
@@ -131,13 +132,28 @@ pub fn bootstrap() -> Result<Credentials, Failure> {
         return Err(format!("the bootstrap command exited with {status}").into());
     }
     let credentials = parse_line(&raw)?;
-    let mut file = OpenOptions::new().append(true).create(true).open(record)?;
-    writeln!(file, "{} {}", credentials.id, credentials.passkey)?;
+    record(Path::new(&records), &credentials)?;
     // etserver takes the registration from its router at most 100 ms later
     // (ET:src/terminal/TerminalServer.cpp:145-157); until then the id is
     // unknown and the first connection would be refused.
     thread::sleep(Duration::from_secs(1));
     Ok(credentials)
+}
+
+/// Writes `<id> <passkey>` to a new file named after the id. The tests run in
+/// parallel, and lines appended to one shared file could interleave:
+/// `writeln!` on a File issues one write(2) per piece, so two sessions could
+/// leave one line with both ids, which the audit then cannot find.
+fn record(records: &Path, credentials: &Credentials) -> TestResult {
+    // The id becomes a file name: only 16 letters or digits pass.
+    let id = credentials.client_id()?;
+    let line = format!("{} {}\n", id.as_str(), credentials.passkey);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(records.join(id.as_str()))?;
+    file.write_all(line.as_bytes())?;
+    Ok(())
 }
 
 /// The id and passkey after the first marker, which the crate's reader has

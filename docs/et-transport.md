@@ -503,8 +503,10 @@ expect.
   cut or silence it. These tests are `#[ignore]`d, so `just test` skips them.
 - After the tests, the script audits the logs (T1, T2, T10): etterminal's
   `-l` directory is mode 700 and its logs are not readable by others,
-  etserver's log modes are printed, and no passkey appears in either log,
-  with each session's client id as the control. Its negative controls break
-  one property each (a changed input byte, a sequence claimed one too high, a
-  "wrong" passkey that is the right one, the capture opened with another
-  key) and require the guarding test to fail.
+  etserver's log modes are printed, and no passkey appears in either log.
+  Each session's client id is the control: it must be in etserver's log, and
+  an id that no session used must not be. Every bootstrap records its id and
+  passkey in a file of its own, since the tests run in parallel. The script's
+  negative controls break one property each (a changed input byte, a sequence
+  claimed one too high, a "wrong" passkey that is the right one, the capture
+  opened with another key) and require the guarding test to fail.
