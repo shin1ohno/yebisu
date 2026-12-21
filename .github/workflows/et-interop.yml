@@ -1,0 +1,52 @@
+name: ET interop
+# E1d (docs/et-transport.md): yebisu-et against a real etserver 7.1.1 on an
+# ephemeral Ubuntu runner. A workflow of its own rather than a job in ci.yml:
+# it needs no macOS runner, ci.yml runs on a push only for main, and this file
+# keeps every action pinned by SHA with read-only permissions.
+on:
+  push:
+    paths:
+      - 'crates/yebisu-et/**'
+      - 'scripts/et-interop.sh'
+      - '.github/workflows/et-interop.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+  pull_request:
+    paths:
+      - 'crates/yebisu-et/**'
+      - 'scripts/et-interop.sh'
+      - '.github/workflows/et-interop.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  et-interop:
+    # Pinned to noble: the etserver package is the PPA's noble build.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Install etserver 7.1.1
+        run: bash scripts/et-interop.sh install
+      - name: Build the tests
+        run: cargo test --locked -p yebisu-et --test interop --test hijack --no-run
+      - name: Interop, takeover and log audit
+        run: bash scripts/et-interop.sh test
+      - name: Negative controls
+        run: bash scripts/et-interop.sh negative-controls
+      - name: etserver state after a failure
+        if: failure()
+        run: bash scripts/et-interop.sh diagnose

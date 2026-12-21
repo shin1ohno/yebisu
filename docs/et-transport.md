@@ -253,7 +253,7 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 | T11 | Lost device | Key revocation, stopping by the marker, D5 | E4 |
 | T12 | Crafted packets from a malicious host | Bounded, strict decoders that never panic; the 1 MiB packet cap and the 32 MiB catchup budget | E1a, E1b |
 | T13 | A rewritten SequenceHeader makes catchup skip data | The nonce advances only for authentic packets that decode as their type (ET:src/base/CryptoHandler.cpp:201-212). A gap is a loss | E1b |
-| T14 | Supply chain of the new crate and of CI's PPA | Cargo.lock pinning, pinned apt version, SHA-pinned actions | E1d review |
+| T14 | Supply chain of the new crate and of CI's PPA | Cargo.lock pinning, the PPA's .deb pinned by SHA-256, SHA-pinned actions | E1d review |
 | T15 | Rewriting the packet type or encryption flag (outside the MAC) | Flag other than 1, a KEEP_ALIVE with a payload, an INITIAL_RESPONSE out of order and unknown types are losses that leave the count, so recovery resends the genuine packet. On the tailnet, WireGuard prevents on-path rewriting | E1a, E1b |
 | T16 | Key and nonce reuse by retrying the first connection | A failed first connection discards its passkey. NEW_CLIENT or `resetRequired` on reconnection is a loss before anything is encrypted | E1b negative control |
 
@@ -487,3 +487,26 @@ expect.
   that guards it to fail (`--check-anchors` validates the cases without
   cargo). One check has no case: the packet counters' `CounterExhausted`
   needs 2^64 packets to reach.
+- E1d runs the client against a real etserver 7.1.1 in its own workflow,
+  `.github/workflows/et-interop.yml`: one Ubuntu 24.04 job, actions pinned by
+  SHA, read-only permissions, on a push or pull request that touches the
+  crate, and on dispatch. It is not a required check. `scripts/et-interop.sh`
+  installs the PPA's noble .deb, pinned by SHA-256, with telemetry off, and
+  refuses to run outside CI. `tests/interop.rs` checks all 256 byte values
+  both ways, recovery without loss after a FIN cut and after a silent drop
+  that only the keep-alive notices (etserver's catchup and the client's
+  backup), and the refusal of a wrong passkey. `tests/hijack.rs` records the
+  T9 takeover: a legacy ConnectRequest takes the connection with the client
+  id alone, the attacker gets only ciphertext, and the client takes the
+  connection back with nothing lost. `tests/support/etserver.rs` starts
+  etterminal with `bootstrap::COMMAND` and relays the link so that a test can
+  cut or silence it. These tests are `#[ignore]`d, so `just test` skips them.
+- After the tests, the script audits the logs (T1, T2, T10): etterminal's
+  `-l` directory is mode 700 and its logs are not readable by others,
+  etserver's log modes are printed, and no passkey appears in either log.
+  Each session's client id is the control: it must be in etserver's log, and
+  an id that no session used must not be. Every bootstrap records its id and
+  passkey in a file of its own, since the tests run in parallel. The script's
+  negative controls break one property each (a changed input byte, a sequence
+  claimed one too high, a "wrong" passkey that is the right one, the capture
+  opened with another key) and require the guarding test to fail.
