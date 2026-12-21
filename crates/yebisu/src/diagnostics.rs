@@ -105,6 +105,7 @@ const CODES: &[&str] = &[
     "et_ssh_no_usable_address",
     "et_ssh_outside_tailnet",
     "et_ssh_pinned",
+    "et_ssh_revoked",
     "et_ssh_start_failed",
     "et_ssh_unavailable",
     "et_ssh_unresolved",

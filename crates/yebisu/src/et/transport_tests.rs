@@ -59,10 +59,12 @@ fn setting(destination: &str, limit: Limit) -> HostEt {
 }
 
 /// `target` saved with `destination` under the default limit, as the
-/// settings file reads a host saved without one.
+/// settings file reads a host saved without one. Its epoch is taken first,
+/// as the device's dial takes it before it reads the setting.
 fn host<'a>(target: &'a str, destination: Option<&str>) -> Host<'a> {
     Host {
         target,
+        epoch: registry::epoch(target),
         et: destination.map(|text| setting(text, Limit::default())),
         jumps: false,
         history_qa: false,

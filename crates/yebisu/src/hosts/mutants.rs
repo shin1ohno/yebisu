@@ -143,6 +143,12 @@ pub(crate) enum Mutant {
     /// Optional destination: a host with a destination of its own resolves
     /// the address SSH connects to instead (`HostEt::name_for`).
     EtHostAddressFirst,
+    /// Review N2: a dial registers its session without asking whether
+    /// anything revoked it while the dial ran (a change of the host's ET
+    /// setting, its removal, other credential or trust revisions), as
+    /// before, so the session outlives the change (`et/registry.rs`,
+    /// `register`).
+    EtRegistersRevoked,
 }
 
 #[cfg(all(test, not(target_os = "ios")))]

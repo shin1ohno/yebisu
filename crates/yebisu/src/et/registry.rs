@@ -6,6 +6,11 @@
 //!
 //! Entries hold the session's control weakly: the core's stream owns the
 //! session, so an entry dies with the connection it described.
+//!
+//! A revocation reaches the sessions registered before it ([`revoke_host`])
+//! and, through each host's [`Epoch`], the one a dial is starting: the dial
+//! takes the epoch before it reads the host's ET setting, and [`register`]
+//! refuses its session when a revocation came since (review N2).
 use super::{
     pinning,
     seam::{Link, Watch},
@@ -15,7 +20,7 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, Mutex, PoisonError, Weak,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -97,9 +102,54 @@ impl Carried {
     }
 }
 
-static ENTRIES: Mutex<BTreeMap<u64, Entry>> = Mutex::new(BTreeMap::new());
+/// How many times a host's ET sessions were revoked ([`revoke_host`]): its
+/// ET setting changed, or it was removed. A dial takes the epoch before it
+/// reads the host's setting, and [`register`] compares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Epoch(u64);
+
+/// Something revoked a session while its dial ran: it was not registered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Revoked;
+
+/// The live sessions by their link's generation, and each host's epoch,
+/// under one lock: a revocation counts and sweeps in one step, and a
+/// registration compares and inserts in one. A session is therefore either
+/// registered before a revocation, which kills it, or compared after it and
+/// refused.
+struct Sessions {
+    entries: BTreeMap<u64, Entry>,
+    revocations: BTreeMap<String, u64>,
+}
+
+impl Sessions {
+    fn epoch(&self, host: &str) -> Epoch {
+        Epoch(self.revocations.get(host).copied().unwrap_or_default())
+    }
+
+    fn insert(&mut self, generation: u64, link: &Arc<dyn Link>, guard: Arc<Guard>) {
+        self.entries
+            .retain(|_, entry| entry.link.strong_count() > 0);
+        self.entries.insert(
+            generation,
+            Entry {
+                link: Arc::downgrade(link),
+                guard,
+            },
+        );
+    }
+}
+
+static SESSIONS: Mutex<Sessions> = Mutex::new(Sessions {
+    entries: BTreeMap::new(),
+    revocations: BTreeMap::new(),
+});
 /// Hosts whose ET link was lost: their next dial is SSH.
 static LOST: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn sessions() -> MutexGuard<'static, Sessions> {
+    SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 thread_local! {
     /// The generation of the link whose dial runs on this thread.
@@ -119,42 +169,61 @@ pub(crate) fn dialing<T>(generation: u64, dial: impl FnOnce() -> T) -> T {
     dial()
 }
 
+/// `host`'s epoch now. A dial takes it before it reads the host's ET
+/// setting and hands it to [`register`].
+pub(crate) fn epoch(host: &str) -> Epoch {
+    sessions().epoch(host)
+}
+
 /// Registers a session the dial on this thread started; the generation it
 /// was registered under. A dial outside a link's (none runs today)
 /// registers nothing: its session is never parked.
-pub(crate) fn register(link: &Arc<dyn Link>, guard: Arc<Guard>) -> Option<u64> {
-    let generation = DIALING.with(Cell::get)?;
-    insert(generation, link, guard);
-    Some(generation)
+///
+/// A session that something revoked while its dial ran is refused instead,
+/// and its guard revoked, so it never reconnects (review N2): its host's
+/// epoch is no longer `epoch` (its ET setting changed or it was removed
+/// after the dial read the setting), or its credential or trust revisions
+/// changed ([`Guard::valid`]). Its dial ends it and takes SSH
+/// (`transport.rs`).
+pub(crate) fn register(
+    link: &Arc<dyn Link>,
+    guard: Arc<Guard>,
+    epoch: Epoch,
+) -> Result<Option<u64>, Revoked> {
+    let generation = DIALING.with(Cell::get);
+    let unchecked = mutated(Mutant::EtRegistersRevoked);
+    // Asks the host settings' owner, so outside the lock.
+    if unchecked || guard.valid() {
+        let mut sessions = sessions();
+        if unchecked || sessions.epoch(guard.host()) == epoch {
+            if let Some(generation) = generation {
+                sessions.insert(generation, link, guard);
+            }
+            return Ok(generation);
+        }
+    }
+    guard.revoke();
+    Err(Revoked)
 }
 
 /// Drops the entry of the link `generation`: its core let the stream go.
 pub(crate) fn forget(generation: u64) {
-    ENTRIES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&generation);
+    sessions().entries.remove(&generation);
 }
 
-/// Registers `link` as the ET session of the link `generation`.
+/// Host tests: registers `link` as the ET session of the link `generation`,
+/// as a dial's registration that nothing revoked does.
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn insert(generation: u64, link: &Arc<dyn Link>, guard: Arc<Guard>) {
-    let mut entries = ENTRIES.lock().unwrap_or_else(PoisonError::into_inner);
-    entries.retain(|_, entry| entry.link.strong_count() > 0);
-    entries.insert(
-        generation,
-        Entry {
-            link: Arc::downgrade(link),
-            guard,
-        },
-    );
+    sessions().insert(generation, link, guard);
 }
 
 /// The live ET session of the link `generation`, if it runs on one.
 pub(crate) fn carried(generation: u64) -> Option<Carried> {
-    let mut entries = ENTRIES.lock().unwrap_or_else(PoisonError::into_inner);
-    let entry = entries.get(&generation)?;
+    let mut sessions = sessions();
+    let entry = sessions.entries.get(&generation)?;
     let Some(link) = entry.link.upgrade() else {
-        entries.remove(&generation);
+        sessions.entries.remove(&generation);
         return None;
     };
     Some(Carried {
@@ -167,10 +236,7 @@ pub(crate) fn carried(generation: u64) -> Option<Carried> {
 /// or ended: it is killed without waiting, and its host's next dial is SSH.
 /// Whether the link ran on ET.
 pub(crate) fn abandon(generation: u64) -> bool {
-    let entry = ENTRIES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&generation);
+    let entry = sessions().entries.remove(&generation);
     let Some(entry) = entry else {
         return false;
     };
@@ -193,10 +259,13 @@ pub(crate) fn mark_lost(host: &str) {
 }
 
 /// Revokes and kills every ET session of `host`: its ET setting changed or
-/// it was removed (E2a, revocation).
+/// it was removed (E2a, revocation). Its epoch moves on, so a session a dial
+/// is starting is refused at its registration (review N2).
 pub(crate) fn revoke_host(host: &str) {
     let revoked = {
-        let mut entries = ENTRIES.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sessions = sessions();
+        *sessions.revocations.entry(host.to_owned()).or_default() += 1;
+        let entries = &mut sessions.entries;
         let generations = entries
             .iter()
             .filter(|(_, entry)| entry.guard.host() == host)

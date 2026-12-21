@@ -234,8 +234,9 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   to no limit ("Destination limit").
 - **Fallback to SSH.** SSH is the default and ET a per-host opt-in. A failed
   start-up, a failed handshake, a reset, a response without a challenge, a
-  destination outside what the host's limit allows, or repeated cuts all
-  fall back to SSH with host-key pinning.
+  destination outside what the host's limit allows, repeated cuts, or a
+  revocation while the dial runs ("A change while a dial runs") all fall
+  back to SSH with host-key pinning.
 
 | # | Threat | Mitigation | Verified by |
 |---|---|---|---|
@@ -429,7 +430,35 @@ expect.
   destination. Any change of either, the limit alone included, ends the
   host's running ET sessions with KILL_SESSION, as a change of the ET option
   does (`et/settings.rs`, `change`). Typing a destination into an empty
-  field, or clearing one under no limit, is such a change.
+  field, or clearing one under no limit, is such a change. Removing the
+  host ends them the same way (`settings::forget`).
+- **A change while a dial runs.** A dial reads the setting once and then
+  spends seconds in the SSH bootstrap before its session registers
+  (`et/transport.rs`, `dial`), and a revocation finds only registered
+  sessions. The order is therefore fixed (review N2, `et/registry.rs`):
+  1. Before the dial reads the host's setting, it takes the host's epoch,
+     the count of the host's revocations so far (`registry::epoch`, called
+     in `core/transport.rs`).
+  2. A change of the setting, or the host's removal, writes the file and
+     then revokes. Under one lock, the revocation moves the host's epoch on
+     and removes every session registered so far. It then kills those
+     sessions (`registry::revoke_host`).
+  3. The new session registers only while its credential and trust
+     revisions are still those it was made under, and only while the
+     host's epoch is still the one its dial took. The epoch is compared
+     under the same lock (`registry::register`). Otherwise the session is
+     killed with KILL_SESSION, its watch refuses every reconnection, and it
+     is never registered. The dial takes SSH and records `et_ssh_revoked`.
+     The dial after it reads the setting again.
+
+  Each session is therefore either registered before the revocation,
+  which kills it, or compared after it and ended. A dial that took its
+  epoch after the revocation read the setting after the write, so it dials
+  what was saved. A dial that took its epoch between the write and the
+  revocation is ended as well, although it read the new setting. It then
+  dials SSH, which every setting allows. Sessions registered before a
+  change of the revisions end as before, at their next check or
+  reconnection.
 - **Older builds.** A build from before the limit refuses, as a whole, a
   settings file that has a `"limit"` key. It then dials every saved host
   over SSH rather than over ET outside the tailnet. A build that has the
