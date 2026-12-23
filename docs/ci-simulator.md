@@ -6,7 +6,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 
 ## Xcode and iOS SDK
 
-Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check`,
+Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check`, `check-mac-tests`,
 `p12-mutations`, `layout-smoke`, `layout-mutations`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
@@ -25,8 +25,14 @@ new entries.
 - **Pull requests.** No Simulator job runs on a pull request:
   `simulator-smoke`, `edit-menu` and `layout-smoke` are skipped on every PR
   (owner decision 2026-11-26: PRs merge on local tests, and main's CI catches
-  the rest). The `changes` job selects `check` from the whole PR diff, and
-  `commit-subjects` runs on every PR. The two source mutation jobs select
+  the rest). The `changes` job selects `check` and `check-linux` from the whole
+  PR diff, and `commit-subjects` runs on every PR. `check-linux`
+  (`ubuntu-24.04`) runs `just check` and `just test`. `check` (`xcode-27`) runs
+  what needs Xcode or macOS: `just lint-ios`, `just test-mac-only` (the Python
+  test modules with a test that skips outside macOS) and the QA identifiers. A
+  pull request does not run the other unit tests on macOS (owner decision
+  2026-12-24): a failure that only macOS shows appears in main's
+  `check-mac-tests`. The two source mutation jobs select
   their cases as described under **Source mutations** below. The
   `smoke` and `menu` patterns still name the files each Simulator job drives:
   when the diff touches one, the `changes` log says
@@ -35,8 +41,8 @@ new entries.
 - **Pushes to main.** Each macOS job runs unless the GitHub API identifies a
   merged PR with the exact same Git tree and a completed job whose every step
   passed in the latest attempt. Since PRs run no Simulator job, only `check`
-  can be reused this way; main runs `simulator-smoke` and `layout-smoke`
-  itself. `edit-menu` runs on a push only when the push touches one of its own
+  can be reused this way; main runs `simulator-smoke`, `layout-smoke`,
+  `check-linux` and `check-mac-tests` (`just test` on `xcode-27`) itself. `edit-menu` runs on a push only when the push touches one of its own
   files (owner decision 2026-11-27): the XCTest files with the tests its checks
   select (`EditMenuQA`, `EditMenuTargetsQA`, `SmokeQA+Handoff`, `+Settings`,
   `+Input`), its driver `ci-sh1-152.py`, its checks and oracles (`sh1-15x`,

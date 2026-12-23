@@ -19,6 +19,9 @@ from test_ci_sh1_152 import (NO_CASES, WORKFLOW, assert_real_selectors_pass, dec
 
 MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
 MUTATION_JOBS = ("p12-mutations", "layout-mutations")
+# The unit tests: on Linux for every selected event, on macOS only after the merge. A pull request's evidence
+# replaces neither, so MACOS_JOBS names neither.
+TEST_JOBS = ("check-linux", "check-mac-tests")
 REPOSITORY = "shin1ohno/yebisu"
 MAIN = "1" * 40
 HEAD = "2" * 40
@@ -80,7 +83,7 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", WORKFLOW)
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("schedule", ["docs/ci-simulator.md"], tmp, skipped_jobs=" ".join(MACOS_JOBS))
-        self.assertEqual(selected, dict.fromkeys(MACOS_JOBS, True))
+        self.assertEqual(selected, dict.fromkeys(MACOS_JOBS + TEST_JOBS, True))
 
     def test_main_push_omits_only_the_jobs_named_by_evidence(self):
         # The push touches one of edit-menu's own files, so only the evidence decides here; a push outside
@@ -89,7 +92,8 @@ class WorkflowSelectionTests(unittest.TestCase):
             with self.subTest(skipped_jobs=skipped_jobs), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
                 # A main push runs no mutation job (owner decision 2026-12-04), whatever the evidence says.
-                expected = {name: name not in skipped_jobs.split() and name not in MUTATION_JOBS for name in MACOS_JOBS}
+                expected = {name: name not in skipped_jobs.split() and name not in MUTATION_JOBS
+                            for name in MACOS_JOBS + TEST_JOBS}
                 self.assertEqual(selected, expected)
         self.assertIn("        continue-on-error: true\n        env:\n          GH_TOKEN:", WORKFLOW)
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
@@ -101,7 +105,6 @@ class WorkflowSelectionTests(unittest.TestCase):
                      "- name: Upload mutation evidence", "p12-mutation-evidence"):
             self.assertNotIn(text, check)
             self.assertEqual(p12.count(text), 1, text)
-        self.assertIn("    timeout-minutes: 90\n", check)
         self.assertIn("    needs: changes\n    if: needs.changes.outputs.p12-mutations == 'true'\n"
                       "    runs-on: xcode-27\n", p12)
         self.assertIn("    timeout-minutes: 150\n", p12)
@@ -115,6 +118,40 @@ class WorkflowSelectionTests(unittest.TestCase):
         steps = [line.strip() for line in p12.splitlines() if line.startswith("      - ")]
         self.assertEqual(steps[-3:], ["- name: Fetch", "- name: Native menu source mutations",
                                       "- name: Upload mutation evidence"])
+
+    def test_the_unit_tests_run_on_linux_and_on_macos_after_the_merge(self):
+        """Owner decision 2026-12-24: a pull request takes no macOS runner for the unit tests."""
+        def body(name, following):
+            return WORKFLOW.split(f"\n  {name}:\n", 1)[1].split(f"\n  {following}:\n", 1)[0]
+
+        def commands(job):
+            return re.findall(r"^        run: (just (?!guarded).*|python3 scripts/ios/.*)$", job, re.M)
+
+        linux, check = body("check-linux", "check"), body("check", "check-mac-tests")
+        mac_tests = body("check-mac-tests", "p12-mutations")
+        self.assertEqual(commands(linux), ["just check", "just test"])
+        self.assertEqual(commands(check), ["just lint-ios", "just test-mac-only", "python3 scripts/ios/qa-ax-ids-check.py"])
+        self.assertEqual(commands(mac_tests), ["just test"])
+        self.assertIn("    if: needs.changes.outputs.check-linux == 'true'\n    runs-on: ubuntu-24.04\n", linux)
+        self.assertIn("    if: github.event_name != 'pull_request' && needs.changes.outputs.check-mac-tests == 'true'\n"
+                      "    runs-on: xcode-27\n", mac_tests)
+        for job in (linux, check, mac_tests):
+            self.assertNotIn("continue-on-error", job)
+        for name in TEST_JOBS:
+            self.assertIn(f"      {name}: ${{{{ steps.filter.outputs.{name} }}}}\n", WORKFLOW)
+
+    def test_check_linux_is_selected_with_check_on_a_pull_request(self):
+        for path, expected in (("crates/yebisu/src/find/search.rs", True), ("clippy.toml", True),
+                               ("scripts/tests/test_guarded.py", True), ("docs/ci-simulator.md", False)):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                selected = decisions("pull_request", [path], tmp)
+                self.assertEqual((selected["check"], selected["check-linux"], selected["check-mac-tests"]),
+                                 (expected, expected, False))
+
+    def test_a_reused_check_replaces_no_unit_test_job(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            selected = decisions("push", ["crates/yebisu/src/find/search.rs"], tmp, skipped_jobs="check")
+        self.assertEqual((selected["check"], selected["check-linux"], selected["check-mac-tests"]), (False, True, True))
 
     def test_layout_mutations_run_in_their_own_job_not_in_check(self):
         check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
@@ -178,7 +215,8 @@ class WorkflowSelectionTests(unittest.TestCase):
     def test_missing_pr_diff_runs_check_and_every_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("pull_request", ["docs/ci-simulator.md"], tmp, invalid_diff=True)
-        self.assertEqual(selected, {"check": True, "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
+        self.assertEqual(selected, {"check": True, "check-linux": True, "check-mac-tests": False,
+                                    "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
                                     "p12-mutations": True, "layout-mutations": True})
 
     def test_test_only_paths_are_in_the_applicable_simulator_areas(self):
@@ -512,18 +550,18 @@ class DispatchScopeTests(unittest.TestCase):
         for scope in ("", "all"):
             with self.subTest(scope=scope), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions_with_scope("workflow_dispatch", tmp, scope)
-                self.assertEqual(selected, dict.fromkeys(MACOS_JOBS, True))
+                self.assertEqual(selected, dict.fromkeys(MACOS_JOBS + TEST_JOBS, True))
 
     def test_scope_mutations_runs_only_the_two_mutation_jobs_in_full(self):
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("workflow_dispatch", ["docs/ci-simulator.md"], tmp, scope="mutations")
-        self.assertEqual({job: outputs[job] == "true" for job in MACOS_JOBS},
-                         {job: job in MUTATION_JOBS for job in MACOS_JOBS})
+        self.assertEqual({job: outputs[job] == "true" for job in MACOS_JOBS + TEST_JOBS},
+                         {job: job in MUTATION_JOBS for job in MACOS_JOBS + TEST_JOBS})
         self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1,2,3,4]", ""))
 
     def test_the_nightly_run_ignores_the_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(MACOS_JOBS, True))
+            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(MACOS_JOBS + TEST_JOBS, True))
 
 
 def decisions_with_scope(event, tmp, scope):

@@ -25,6 +25,10 @@ test:
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
 
+# The Python tests that skip outside macOS; `just test` runs them too.
+test-mac-only:
+    python3 -I -B scripts/run-python-tests.py --macos-only scripts/tests scripts/ios
+
 bump-fork REV:
     python3 scripts/bump-fork.py {{REV}}
 
