@@ -31,8 +31,10 @@ new entries.
   what needs Xcode or macOS: `just lint-ios`, `just test-mac-only` (the Python
   test modules with a test that skips outside macOS) and the QA identifiers.
   `check` (`ubuntu-latest`) is green only when each of the two succeeded or was
-  not selected, so it is the one name that a merge waits for. A pull request does not run the other unit tests on macOS (owner decision
-  2026-12-24): a failure that only macOS shows appears in main's
+  not selected, so it is the one name that a merge waits for. GitHub creates it
+  only after both ended: a gate with a time limit also names the two when the
+  diff selects them. A pull request does not run the other unit tests on macOS
+  (owner decision 2026-12-24): a failure that only macOS shows appears in main's
   `check-mac-tests`. The two source mutation jobs select
   their cases as described under **Source mutations** below. The
   `smoke` and `menu` patterns still name the files each Simulator job drives:

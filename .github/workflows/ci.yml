@@ -950,7 +950,7 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.p12-shards) }}
     # Split out of check: with #307's mutants the check job hit its 90-minute
     # timeout (run 46579624184: Test 21 min, then P12 mutations still running
-    # after 61 min). Same runner and setup as check; its own cache key (github.job).
+    # after 61 min). Same runner and setup as check-ios; its own cache key (github.job).
     # 120 minutes: the cancelled run had not finished in 61 min, plus a cold build.
     # 150 minutes: main takes 106-114 min; PR #317 (run 46994821307) was cancelled
     # at 120 after 112.7 min for the shared cases plus 4 min of new ones.
@@ -1131,7 +1131,7 @@ jobs:
   # 2026-12-04). The changes job selects the cases: the ones a pull request's
   # diff touches, every case on a pull request without a usable diff or one that
   # changes layout-mutations.py, none on a main push, every case in the nightly
-  # run and a manual dispatch. Same runner and setup as check; its own cache key.
+  # run and a manual dispatch. Same runner and setup as check-ios; its own cache key.
   layout-mutations:
     needs: changes
     if: needs.changes.outputs.layout-mutations == 'true'
