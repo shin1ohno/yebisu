@@ -31,7 +31,9 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      check: ${{ steps.filter.outputs.check }}
+      check-ios: ${{ steps.filter.outputs.check-ios }}
+      check-linux: ${{ steps.filter.outputs.check-linux }}
+      check-mac-tests: ${{ steps.filter.outputs.check-mac-tests }}
       p12-mutations: ${{ steps.filter.outputs.p12-mutations }}
       p12-cases: ${{ steps.filter.outputs.p12-cases }}
       p12-shards: ${{ steps.filter.outputs.p12-shards }}
@@ -58,7 +60,7 @@ jobs:
           import re
           import subprocess
 
-          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+          MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -210,9 +212,9 @@ jobs:
           # the disk guard, and the bundling scripts. An edit to this workflow
           # selects every macOS job that can run on a PR.
           build='^(\.github/workflows/ci\.yml$|crates/|\.cargo/|assets/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|justfile$|scripts/guarded\.py$|scripts/ios/(bundle\.sh|Info\.plist|lib\.sh)$)'
-          # check also runs clippy (clippy.toml), the repository checks, every
-          # unit test under scripts/, the provenance register, and reads
-          # testflight.yml in a test.
+          # check and check-linux also run clippy (clippy.toml), the repository
+          # checks, every unit test under scripts/, the provenance register, and
+          # read testflight.yml in a test.
           check="$build|"'^(clippy\.toml$|scripts/|PROVENANCE\.tsv$|NOTICE$|\.github/workflows/testflight\.yml$)'
           # The Simulator patterns below (smoke, menu) name the files each job
           # drives. A PR runs neither job; its log says which area the diff
@@ -469,7 +471,15 @@ jobs:
           else
             echo 'p12-shards=[1]' >> "$GITHUB_OUTPUT"
           fi
-          decide check "$check"
+          decide check-ios "$check"
+          # The unit tests run on Linux on a pull request and on macOS after the
+          # merge (owner decision 2026-12-24).
+          decide check-linux "$check"
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            emit check-mac-tests false
+          else
+            decide check-mac-tests ''
+          fi
           simulator simulator-smoke "$smoke"
           if [[ "$EVENT_NAME" == push && "$push_diff" == true ]] && ! grep -Eq "$menu_own" "$changed"; then
             emit edit-menu false
@@ -721,14 +731,41 @@ jobs:
             target/sim-resends.jsonl
             target/disk.log
             !target/ios-smoke/build/
-  check:
+  # The repository checks and the unit tests, without a macOS runner: the account
+  # has five, and these took 7-9 of a pull request's 10-13 minutes there. No cargo
+  # cache: a cold build takes 99 s, and another entry would evict macOS ones.
+  check-linux:
     needs: changes
-    if: needs.changes.outputs.check == 'true'
+    if: needs.changes.outputs.check-linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # The list of herdr-gpui's scripts/install-linux-deps.sh, and just.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential fonts-dejavu-core just libasound2-dev libfontconfig1-dev \
+            libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Check
+        run: just check
+      - name: Test
+        run: just test
+  # What needs Xcode or macOS: clippy for iOS, and the Python tests that skip elsewhere.
+  check-ios:
+    needs: changes
+    if: needs.changes.outputs.check-ios == 'true'
     runs-on: xcode-27
-    # 32-33 min with 32 layout mutations (PR 73); run 44276079121 reached 40 min at
-    # 33 of 35 (layout-mutations alone took 22 min), so 40 left no room. The layout
-    # mutations now run in their own job (layout-mutations, 2026-12-04).
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -796,18 +833,108 @@ jobs:
         run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
-      - name: Check
-        run: just check
       - name: Lint iOS
         run: just lint-ios
-      - name: Test
-        run: just test
+      - name: Python tests that need macOS
+        run: just test-mac-only
       # Every QA identifier a Swift UI test presses is a constant the app marks
       # (UI test redesign S6 replaced the SmokeQA label check: no test reads text
       # off the screen to find a control), so a renamed or unmarked control fails
       # here, not on a Simulator.
       - name: QA identifiers
         run: python3 scripts/ios/qa-ax-ids-check.py
+  # What a merge waits for: both parts succeeded, or `changes` left them out. It
+  # always runs, because a skipped check looks like a passed one.
+  check:
+    needs: [changes, check-linux, check-ios]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Both parts succeeded or were left out
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '. as $needs | .changes.result == "success" and all("check-linux", "check-ios";
+            {"true": "success", "false": "skipped"}[$needs.changes.outputs[.] // ""] == $needs[.].result)' <<< "$NEEDS"
+  # The unit tests on macOS, after the merge. A job of its own: a main push may reuse
+  # a pull request's check-ios (`Find complete PR jobs`), which has not run them.
+  check-mac-tests:
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.check-mac-tests == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # Cargo cache: the same three steps as edit-menu (see the comment there).
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Cargo cache (restore only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install just
+        run: brew install just
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Test
+        run: just test
   p12-mutations:
     needs: changes
     if: needs.changes.outputs.p12-mutations == 'true'
@@ -823,7 +950,7 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.p12-shards) }}
     # Split out of check: with #307's mutants the check job hit its 90-minute
     # timeout (run 46579624184: Test 21 min, then P12 mutations still running
-    # after 61 min). Same runner and setup as check; its own cache key (github.job).
+    # after 61 min). Same runner and setup as check-ios; its own cache key (github.job).
     # 120 minutes: the cancelled run had not finished in 61 min, plus a cold build.
     # 150 minutes: main takes 106-114 min; PR #317 (run 46994821307) was cancelled
     # at 120 after 112.7 min for the shared cases plus 4 min of new ones.
@@ -1004,7 +1131,7 @@ jobs:
   # 2026-12-04). The changes job selects the cases: the ones a pull request's
   # diff touches, every case on a pull request without a usable diff or one that
   # changes layout-mutations.py, none on a main push, every case in the nightly
-  # run and a manual dispatch. Same runner and setup as check; its own cache key.
+  # run and a manual dispatch. Same runner and setup as check-ios; its own cache key.
   layout-mutations:
     needs: changes
     if: needs.changes.outputs.layout-mutations == 'true'

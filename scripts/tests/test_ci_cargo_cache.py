@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
 TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 
-RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check', 'p12-mutations', 'layout-smoke', 'layout-mutations']
+RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check-ios', 'check-mac-tests', 'p12-mutations', 'layout-smoke',
+             'layout-mutations']
+# Compiles without a cache: a cold Linux build takes 99 s, and its entry would evict macOS ones from the 10 GB.
+UNCACHED_JOB = 'check-linux'
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -63,8 +66,10 @@ def problems(workflow, testflight):
     found = []
     every = jobs(workflow)
     compiling = sorted(name for name, job in every.items() if TOOLCHAIN in job)
-    if compiling != sorted(RUST_JOBS):
-        found.append(f'jobs that install Rust are {compiling}, expected {sorted(RUST_JOBS)}')
+    if compiling != sorted([*RUST_JOBS, UNCACHED_JOB]):
+        found.append(f'jobs that install Rust are {compiling}, expected {sorted([*RUST_JOBS, UNCACHED_JOB])}')
+    if 'actions/cache' in every.get(UNCACHED_JOB, ''):
+        found.append(f'{UNCACHED_JOB}: uses a cache')
     cache_steps = {}
     for name in RUST_JOBS:
         job = every.get(name, '')
@@ -134,7 +139,7 @@ class CargoCacheTests(unittest.TestCase):
         self.assertNotIn(',', expanded)
 
     def test_the_key_step_writes_an_xcode_digest_even_without_xcodebuild(self):
-        key_step = next(s['text'] for s in steps(jobs(CI)['check']) if 'id: cargo-cache-key' in s['text'])
+        key_step = next(s['text'] for s in steps(jobs(CI)['check-ios']) if 'id: cargo-cache-key' in s['text'])
         command = re.search(r'^        run: (.*)$', key_step, re.M).group(1)
         with tempfile.TemporaryDirectory() as directory:
             stub = Path(directory) / 'xcodebuild'
@@ -194,9 +199,9 @@ class NegativeControls(unittest.TestCase):
                                       "      - name: Cargo cache\n", 1), 'the saving cache step also runs on pull requests')
 
     def test_a_job_without_the_restore_only_step_is_caught(self):
-        job = jobs(CI)['check']
+        job = jobs(CI)['check-ios']
         restore = re.search(r"      - name: Cargo cache \(restore only\)\n.*?(?=      - name: Install just\n)", job, re.S).group(0)
-        self.assert_caught(CI.replace(job, job.replace(restore, '')), 'check: expected guarded toolchain')
+        self.assert_caught(CI.replace(job, job.replace(restore, '')), 'check-ios: expected guarded toolchain')
 
     def test_a_restore_with_other_inputs_is_caught(self):
         job = jobs(CI)['p12-mutations']
@@ -208,6 +213,11 @@ class NegativeControls(unittest.TestCase):
         self.assert_caught(CI.replace("      - name: Cargo cache (restore only)\n        if: github.event_name == 'pull_request'\n",
                                       "      - name: Cargo cache (restore only)\n", 1),
                            'the restore-only cache step does not run on pull requests')
+
+    def test_a_cache_in_the_linux_job_is_caught(self):
+        job = jobs(CI)['check-linux']
+        cached = job.replace('      - name: Fetch\n', '      - uses: actions/cache@' + 'a' * 40 + ' # v6.1.0\n      - name: Fetch\n')
+        self.assert_caught(CI.replace(job, cached), 'check-linux: uses a cache')
 
     def test_a_cache_in_testflight_is_caught(self):
         self.assertEqual(problems(CI, TESTFLIGHT), [])

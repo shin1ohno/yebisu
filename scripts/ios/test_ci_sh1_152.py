@@ -495,7 +495,8 @@ class PathFilterTests(unittest.TestCase):
     def test_unrelated_jobs_keep_their_own_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["crates/yebisu/src/find/search.rs"], tmp)
-        self.assertEqual(selected, {"check": True, "p12-mutations": False, "simulator-smoke": False, "edit-menu": False,
+        self.assertEqual(selected, {"check-ios": True, "check-linux": True, "check-mac-tests": False,
+                                    "p12-mutations": False, "simulator-smoke": False, "edit-menu": False,
                                     "layout-smoke": False, "layout-mutations": False})
         self.assertEqual(areas, {"simulator-smoke"})
 
@@ -517,13 +518,14 @@ class PullRequestSimulatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("pull_request", list(self.PATHS), tmp)
         self.assertEqual({job: selected[job] for job in SIMULATOR_JOBS}, dict.fromkeys(SIMULATOR_JOBS, False))
-        self.assertTrue(selected["check"])
+        self.assertTrue(selected["check-ios"])
         self.assertTrue(selected["layout-mutations"])
 
     def test_an_unavailable_diff_runs_check_but_no_simulator_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected, areas = pr_areas(["docs/ci-simulator.md"], tmp, invalid_diff=True)
-        self.assertEqual(selected, {"check": True, "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
+        self.assertEqual(selected, {"check-ios": True, "check-linux": True, "check-mac-tests": False,
+                                    "p12-mutations": True, "simulator-smoke": False, "edit-menu": False,
                                     "layout-smoke": False, "layout-mutations": True})
         self.assertEqual(areas, set())
 
@@ -533,7 +535,8 @@ class PullRequestSimulatorTests(unittest.TestCase):
         for event in ("push", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 selected, log = run_filter(event, ["docs/ci-simulator.md"], tmp)
-            self.assertEqual(selected, {"check": True, "p12-mutations": event != "push", "simulator-smoke": True,
+            self.assertEqual(selected, {"check-ios": True, "check-linux": True, "check-mac-tests": True,
+                                        "p12-mutations": event != "push", "simulator-smoke": True,
                                         "edit-menu": event != "push",
                                         "layout-smoke": True, "layout-mutations": event != "push"})
             self.assertNotIn("area", log)

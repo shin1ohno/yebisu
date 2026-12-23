@@ -1,4 +1,5 @@
 """Exercise scripts/run-python-tests.py on throwaway test directories."""
+import importlib.util
 from pathlib import Path
 import re
 import subprocess
@@ -30,8 +31,24 @@ def write(directory, name, body):
     path.write_text(textwrap.dedent(body))
 
 
+GATED = """
+    import sys, unittest
+    @unittest.skipUnless(sys.platform == MACOS, "needs macOS")
+    class T(unittest.TestCase):
+        def test_gated(self): pass
+""".replace("MACOS,", '"darwin",')  # else the runner takes this module for one that needs macOS
+# Runs the runner as if on macOS, whatever this host is; the modules it starts see the real platform.
+AS_MACOS = "import runpy, sys; sys.platform = 'darwin'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+
+
 def run(*dirs, jobs="4"):
     return subprocess.run([sys.executable, "-I", "-B", str(RUNNER), "--jobs", jobs, *map(str, dirs)],
+                          capture_output=True, text=True, timeout=120)
+
+
+def run_macos_only(*dirs, as_macos=True):
+    prefix = ["-c", AS_MACOS] if as_macos else []
+    return subprocess.run([sys.executable, "-I", "-B", *prefix, str(RUNNER), "--macos-only", *map(str, dirs)],
                           capture_output=True, text=True, timeout=120)
 
 
@@ -93,6 +110,60 @@ class RunnerTests(unittest.TestCase):
             result = run(a, jobs="0")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--jobs must be at least 1", result.stderr)
+
+    def test_macos_only_runs_the_gated_modules_and_fails_with_them(self):
+        with tempfile.TemporaryDirectory() as a:
+            write(a, "test_plain.py", FAILING)
+            write(a, "test_gated.py", GATED)
+            passed = run_macos_only(a)
+            write(a, "test_gated.py", GATED + FAILING)
+            failed = run_macos_only(a)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertRegex(passed.stdout, r"(?m)^ok   .*/test_gated\.py: 1 tests(, 1 skipped,)? in ")
+        self.assertNotIn("test_plain.py", passed.stdout)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("FAILED: 1 of 1 modules", failed.stderr)
+
+    def test_macos_only_refuses_to_run_nothing(self):
+        with tempfile.TemporaryDirectory() as a:
+            write(a, "test_plain.py", PASSING)
+            nothing = run_macos_only(a)
+        self.assertNotEqual(nothing.returncode, 0)
+        self.assertIn("no test module to run", nothing.stderr)
+
+    @unittest.skipIf(sys.platform == "darwin", "the refusal is for other platforms")
+    def test_macos_only_is_refused_elsewhere(self):
+        with tempfile.TemporaryDirectory() as a:
+            write(a, "test_gated.py", GATED)
+            refused = run_macos_only(a, as_macos=False)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--macos-only needs macOS", refused.stderr)
+
+    @unittest.skipIf(sys.platform == "darwin", "the rule is for other platforms")
+    def test_a_skip_that_macos_only_would_miss_fails(self):
+        with tempfile.TemporaryDirectory() as a:
+            write(a, "test_gated.py", GATED)
+            picked = run(a)
+            write(a, "test_other.py", GATED.replace("skipUnless(sys.platform ==", "skipIf(sys.platform !="))
+            missed = run(a)
+        self.assertEqual(picked.returncode, 0, picked.stderr)
+        self.assertRegex(picked.stdout, r"(?m)^ok   .*/test_gated\.py: 1 tests, 1 skipped, in ")
+        self.assertEqual(missed.returncode, 1)
+        self.assertIn("FAILED: 1 of 2 modules", missed.stderr)
+        self.assertRegex(missed.stderr, r"(?m)^==== .*/test_other\.py ")
+        self.assertIn("--macos-only does not pick this module", missed.stderr)
+
+    def test_macos_only_finds_every_macos_gate_of_this_repository(self):
+        spec = importlib.util.spec_from_file_location("run_python_tests", RUNNER)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        gated = []
+        for path in sorted((REPO / "scripts").glob("*/test_*.py")):
+            decorators = [line for line in re.findall(r"^ *@unittest\.skip.*darwin.*$", path.read_text(encoding="utf-8"), re.M)
+                          if "skipIf" not in line]
+            self.assertEqual(bool(decorators), runner.needs_macos(path), path.name)
+            gated += [path.name] if decorators else []
+        self.assertIn("test_mac.py", gated)
 
     def test_just_test_runs_both_directories_through_the_runner(self):
         recipe = re.search(r"(?m)^test:\n((?:    [^\n]*\n)+)", (REPO / "justfile").read_text()).group(1)

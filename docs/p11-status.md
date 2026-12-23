@@ -48,7 +48,7 @@ a separate ticket (SH1-309), not part of this PR.
 `Failure::Missing` by matching the typed variants on iOS
 (`Error::Ssh(InProcess(DeviceKey(Credentials::DeviceKey(device_key::Error::Locked | Missing))))`),
 not by comparing display text. A renamed or removed variant is a compile error in the iOS
-build (`just lint-ios`, part of the hosted `check` job). The device-key module exists only for
+build (`just lint-ios`, part of the hosted `check-ios` job). The device-key module exists only for
 iOS (and the SDK's own tests), so no host test can reach this mapping: it is verified by the
 iOS build, not by a unit test. An earlier commit (`7c37369`) and an earlier version of this PR
 claimed a host test pinned the SDK strings; that test compared yebisu's constants with identical

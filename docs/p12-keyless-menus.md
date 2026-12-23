@@ -46,8 +46,9 @@ by splitting shared UI conditions from remote transport conditions.
 
 ## Verification and remaining gates
 
-Hosted CI checks the exact PR head rather than a merge commit. `check` runs
-check/lint-ios/test and real source mutations. `simulator-smoke` runs P0 smoke
+Hosted CI checks the exact PR head rather than a merge commit. `check` covers
+`check-linux` (`just check`, `just test`) and `check-ios` (`just lint-ios`);
+`p12-mutations` runs the real source mutations. `simulator-smoke` runs P0 smoke
 and installed P12 native menu selection with peer receipts and screenshots.
 Native evidence records the compiler/bundle/installed binary UUID and hash.
 The Simulator fixture freezes menu installation only to test pre-render scope

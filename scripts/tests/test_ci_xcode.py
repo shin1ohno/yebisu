@@ -20,7 +20,8 @@ GATE = "Require Xcode 27.2 and iOS SDK 27.2"
 MACOS_JOBS = (
     (CI, "edit-menu"),
     (CI, "simulator-smoke"),
-    (CI, "check"),
+    (CI, "check-ios"),
+    (CI, "check-mac-tests"),
     (CI, "p12-mutations"),
     (CI, "layout-smoke"),
     (CI, "layout-mutations"),
@@ -50,8 +51,8 @@ def gate_script(body):
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
         labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT, re.M)
-        self.assertEqual(len(labels), 10, "positive control: three ubuntu and seven macOS jobs")
-        self.assertEqual(sorted(set(labels)), ["ubuntu-latest", "xcode-27"])
+        self.assertEqual(len(labels), 13, "positive control: five ubuntu and eight macOS jobs")
+        self.assertEqual(sorted(set(labels)), ["ubuntu-24.04", "ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
         self.assertNotIn("macos-", CI + TESTFLIGHT)
 
@@ -69,7 +70,7 @@ class XcodeSelectionTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", step)
 
     def run_gate(self, sdk):
-        script = gate_script(job(CI, "check"))
+        script = gate_script(job(CI, "check-ios"))
         with tempfile.TemporaryDirectory() as tmp:
             for tool, output in (("xcodebuild", "Xcode 27.2\nBuild version 27B52"), ("xcrun", sdk)):
                 path = Path(tmp) / tool
