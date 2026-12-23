@@ -17,7 +17,7 @@ from test_ci_sh1_152 import (NO_CASES, WORKFLOW, assert_real_selectors_pass, dec
                              pr_areas, run_filter_step)
 
 
-MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
 MUTATION_JOBS = ("p12-mutations", "layout-mutations")
 # The unit tests: on Linux for every selected event, on macOS only after the merge. A pull request's evidence
 # replaces neither, so MACOS_JOBS names neither.
@@ -88,7 +88,7 @@ class WorkflowSelectionTests(unittest.TestCase):
     def test_main_push_omits_only_the_jobs_named_by_evidence(self):
         # The push touches one of edit-menu's own files, so only the evidence decides here; a push outside
         # them skips edit-menu by its own rule (test_ci_sh1_152.PathFilterTests).
-        for skipped_jobs in ("", "simulator-smoke", "check edit-menu", "p12-mutations"):
+        for skipped_jobs in ("", "simulator-smoke", "check-ios edit-menu", "p12-mutations"):
             with self.subTest(skipped_jobs=skipped_jobs), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
                 # A main push runs no mutation job (owner decision 2026-12-04), whatever the evidence says.
@@ -99,7 +99,7 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
 
     def test_p12_mutations_run_in_their_own_job_not_in_check(self):
-        check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
+        check = WORKFLOW.split("\n  check-ios:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
         p12 = WORKFLOW.split("\n  p12-mutations:\n", 1)[1].split("\n  layout-smoke:\n", 1)[0]
         for text in ("- name: Native menu source mutations", "scripts/ios/p12-mutations.py",
                      "- name: Upload mutation evidence", "p12-mutation-evidence"):
@@ -127,34 +127,68 @@ class WorkflowSelectionTests(unittest.TestCase):
         def commands(job):
             return re.findall(r"^        run: (just (?!guarded).*|python3 scripts/ios/.*)$", job, re.M)
 
-        linux, check = body("check-linux", "check"), body("check", "check-mac-tests")
+        linux, check = body("check-linux", "check-ios"), body("check-ios", "check")
         mac_tests = body("check-mac-tests", "p12-mutations")
         self.assertEqual(commands(linux), ["just check", "just test"])
         self.assertEqual(commands(check), ["just lint-ios", "just test-mac-only", "python3 scripts/ios/qa-ax-ids-check.py"])
         self.assertEqual(commands(mac_tests), ["just test"])
-        self.assertIn("    if: needs.changes.outputs.check-linux == 'true'\n    runs-on: ubuntu-24.04\n", linux)
-        self.assertIn("    if: github.event_name != 'pull_request' && needs.changes.outputs.check-mac-tests == 'true'\n"
-                      "    runs-on: xcode-27\n", mac_tests)
+        # Without `needs: changes` the condition is always false, and a skipped job looks like a passed one.
+        for name, text, condition, runner in (
+                ("check-linux", linux, "", "ubuntu-24.04"), ("check-ios", check, "", "xcode-27"),
+                ("check-mac-tests", mac_tests, "github.event_name != 'pull_request' && ", "xcode-27")):
+            self.assertTrue(text.startswith(
+                f"    needs: changes\n    if: {condition}needs.changes.outputs.{name} == 'true'\n    runs-on: {runner}\n"), name)
+        caches = ["if: github.event_name != 'pull_request'", "if: github.event_name == 'pull_request'"]
+        for text, conditions in ((linux, []), (check, caches), (mac_tests, caches)):
+            self.assertEqual([line.strip() for line in text.splitlines() if re.match(r"      (- |  )if:", line)], conditions)
+            self.assertEqual(text.count("          ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"), 1)
         for job in (linux, check, mac_tests):
             self.assertNotIn("continue-on-error", job)
-        for name in TEST_JOBS:
+        for name in ("check-ios", *TEST_JOBS):
             self.assertIn(f"      {name}: ${{{{ steps.filter.outputs.{name} }}}}\n", WORKFLOW)
 
-    def test_check_linux_is_selected_with_check_on_a_pull_request(self):
+    def test_check_passes_only_when_both_parts_passed_or_were_left_out(self):
+        verdict = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  # The unit tests on macOS", 1)[0]
+        head, script = verdict.split("        run: |\n", 1)
+        self.assertEqual(head, "    needs: [changes, check-linux, check-ios]\n    if: always()\n    runs-on: ubuntu-latest\n"
+                               "    timeout-minutes: 5\n    permissions: {}\n    steps:\n"
+                               "      - name: Both parts succeeded or were left out\n        env:\n"
+                               "          NEEDS: ${{ toJSON(needs) }}\n")
+
+        def passes(linux=("true", "success"), ios=("true", "success"), changes="success"):
+            outputs = {name: value for name, value in (("check-linux", linux[0]), ("check-ios", ios[0])) if value is not None}
+            needs = {"changes": {"result": changes, "outputs": outputs}, "check-linux": {"result": linux[1], "outputs": {}},
+                     "check-ios": {"result": ios[1], "outputs": {}}}
+            return subprocess.run(["bash", "-e", "-c", textwrap.dedent(script)], env={**os.environ, "NEEDS": json.dumps(needs)},
+                                  capture_output=True).returncode == 0
+
+        self.assertTrue(passes())
+        self.assertTrue(passes(linux=("false", "skipped"), ios=("false", "skipped")))
+        self.assertTrue(passes(ios=("false", "skipped")))  # A main push that reuses a pull request's check-ios.
+        # Selected but not run, left out but run, and an output that `changes` never wrote.
+        for part in ("linux", "ios"):
+            for state in (("true", "failure"), ("true", "cancelled"), ("true", "skipped"), ("false", "failure"),
+                          ("false", "success"), ("", "skipped"), (None, "skipped"), (None, "success")):
+                with self.subTest(part=part, state=state):
+                    self.assertFalse(passes(**{part: state}))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(passes(linux=("false", "skipped"), ios=("false", "skipped"), changes=result), result)
+
+    def test_check_linux_is_selected_with_check_ios_on_a_pull_request(self):
         for path, expected in (("crates/yebisu/src/find/search.rs", True), ("clippy.toml", True),
                                ("scripts/tests/test_guarded.py", True), ("docs/ci-simulator.md", False)):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("pull_request", [path], tmp)
-                self.assertEqual((selected["check"], selected["check-linux"], selected["check-mac-tests"]),
+                self.assertEqual((selected["check-ios"], selected["check-linux"], selected["check-mac-tests"]),
                                  (expected, expected, False))
 
     def test_a_reused_check_replaces_no_unit_test_job(self):
         with tempfile.TemporaryDirectory() as tmp:
-            selected = decisions("push", ["crates/yebisu/src/find/search.rs"], tmp, skipped_jobs="check")
-        self.assertEqual((selected["check"], selected["check-linux"], selected["check-mac-tests"]), (False, True, True))
+            selected = decisions("push", ["crates/yebisu/src/find/search.rs"], tmp, skipped_jobs="check-ios")
+        self.assertEqual((selected["check-ios"], selected["check-linux"], selected["check-mac-tests"]), (False, True, True))
 
     def test_layout_mutations_run_in_their_own_job_not_in_check(self):
-        check = WORKFLOW.split("\n  check:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
+        check = WORKFLOW.split("\n  check-ios:\n", 1)[1].split("\n  p12-mutations:\n", 1)[0]
         layout = WORKFLOW.split("\n  layout-mutations:\n", 1)[1].split("\n  p12-mutations-verdict:\n", 1)[0]
         for text in ("- name: Layout geometry source mutations", "scripts/ios/layout-mutations.py",
                      "- name: Upload layout mutation evidence", "layout-mutation-evidence"):
@@ -215,7 +249,7 @@ class WorkflowSelectionTests(unittest.TestCase):
     def test_missing_pr_diff_runs_check_and_every_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
             selected = decisions("pull_request", ["docs/ci-simulator.md"], tmp, invalid_diff=True)
-        self.assertEqual(selected, {"check": True, "check-linux": True, "check-mac-tests": False,
+        self.assertEqual(selected, {"check-ios": True, "check-linux": True, "check-mac-tests": False,
                                     "simulator-smoke": False, "edit-menu": False, "layout-smoke": False,
                                     "p12-mutations": True, "layout-mutations": True})
 
@@ -661,11 +695,11 @@ class EvidenceTests(unittest.TestCase):
         del self.jobs[0]["steps"][1]
         self.jobs.pop(1)
         self.responses[JOB_LIST]["total_count"] -= 1
-        self.assertEqual(self.run_step(), ["check", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations"])
+        self.assertEqual(self.run_step(), ["check-ios", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_checkout_tree_mismatch_runs_edit_menu_again(self):
         self.responses[f"git/commits/{MERGE}"]["tree"]["sha"] = OTHER_TREE
-        self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
+        self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_missing_or_ambiguous_checkout_proof_runs_edit_menu_again(self):
         steps = self.jobs[2]["steps"]
@@ -678,7 +712,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(checkout_steps=checkout_steps), patch.dict(
                 self.jobs[2], {"steps": [steps[0], *checkout_steps, steps[-1]]}
             ):
-                self.assertEqual(self.run_step(), ["check", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
+                self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
 
     def test_gh_denial_puts_the_status_and_message_in_the_log_and_summary(self):
         token = "example-workflow-token"

@@ -727,7 +727,7 @@ running commands on the jump.
 
 Fork tests run in fork CI (`herdr-ssh.yml`, private OpenSSH on ubuntu-24.04,
 and `sheprd-client-ssh.yml`). yebisu tests run in CI `check-linux` (`just check`,
-`just test`), `check` (`just lint-ios`), main's `check-mac-tests` (`just test`) and `simulator-smoke`. The full row text of
+`just test`), `check-ios` (`just lint-ios`), main's `check-mac-tests` (`just test`) and `simulator-smoke`. The full row text of
 FT-1 to FT-24 and YT-1 to YT-11 is in plan-3 §5.4. Ids marked "new" were added
 for the second review's changes.
 

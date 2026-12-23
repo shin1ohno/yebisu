@@ -119,7 +119,7 @@ class RunnerTests(unittest.TestCase):
             write(a, "test_gated.py", GATED + FAILING)
             failed = run_macos_only(a)
         self.assertEqual(passed.returncode, 0, passed.stderr)
-        self.assertRegex(passed.stdout, r"(?m)^ok   .*/test_gated\.py: 1 tests in ")
+        self.assertRegex(passed.stdout, r"(?m)^ok   .*/test_gated\.py: 1 tests(, 1 skipped,)? in ")
         self.assertNotIn("test_plain.py", passed.stdout)
         self.assertEqual(failed.returncode, 1)
         self.assertIn("FAILED: 1 of 1 modules", failed.stderr)
@@ -138,6 +138,20 @@ class RunnerTests(unittest.TestCase):
             refused = run_macos_only(a, as_macos=False)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("--macos-only needs macOS", refused.stderr)
+
+    @unittest.skipIf(sys.platform == "darwin", "the rule is for other platforms")
+    def test_a_skip_that_macos_only_would_miss_fails(self):
+        with tempfile.TemporaryDirectory() as a:
+            write(a, "test_gated.py", GATED)
+            picked = run(a)
+            write(a, "test_other.py", GATED.replace("skipUnless(sys.platform ==", "skipIf(sys.platform !="))
+            missed = run(a)
+        self.assertEqual(picked.returncode, 0, picked.stderr)
+        self.assertRegex(picked.stdout, r"(?m)^ok   .*/test_gated\.py: 1 tests, 1 skipped, in ")
+        self.assertEqual(missed.returncode, 1)
+        self.assertIn("FAILED: 1 of 2 modules", missed.stderr)
+        self.assertRegex(missed.stderr, r"(?m)^==== .*/test_other\.py ")
+        self.assertIn("--macos-only does not pick this module", missed.stderr)
 
     def test_macos_only_finds_every_macos_gate_of_this_repository(self):
         spec = importlib.util.spec_from_file_location("run_python_tests", RUNNER)

@@ -31,7 +31,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      check: ${{ steps.filter.outputs.check }}
+      check-ios: ${{ steps.filter.outputs.check-ios }}
       check-linux: ${{ steps.filter.outputs.check-linux }}
       check-mac-tests: ${{ steps.filter.outputs.check-mac-tests }}
       p12-mutations: ${{ steps.filter.outputs.p12-mutations }}
@@ -60,7 +60,7 @@ jobs:
           import re
           import subprocess
 
-          MACOS_JOBS = ("check", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+          MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -471,7 +471,7 @@ jobs:
           else
             echo 'p12-shards=[1]' >> "$GITHUB_OUTPUT"
           fi
-          decide check "$check"
+          decide check-ios "$check"
           # The unit tests run on Linux on a pull request and on macOS after the
           # merge (owner decision 2026-12-24).
           decide check-linux "$check"
@@ -761,9 +761,9 @@ jobs:
       - name: Test
         run: just test
   # What needs Xcode or macOS: clippy for iOS, and the Python tests that skip elsewhere.
-  check:
+  check-ios:
     needs: changes
-    if: needs.changes.outputs.check == 'true'
+    if: needs.changes.outputs.check-ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -843,8 +843,24 @@ jobs:
       # here, not on a Simulator.
       - name: QA identifiers
         run: python3 scripts/ios/qa-ax-ids-check.py
-  # The unit tests on macOS, after the merge. A job of its own: a main push may
-  # reuse a pull request's check (`Find complete PR jobs`), which has not run them.
+  # What a merge waits for: both parts succeeded, or `changes` left them out. It
+  # always runs, because a skipped check looks like a passed one.
+  check:
+    needs: [changes, check-linux, check-ios]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Both parts succeeded or were left out
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '. as $needs | .changes.result == "success" and all("check-linux", "check-ios";
+            {"true": "success", "false": "skipped"}[$needs.changes.outputs[.] // ""] == $needs[.].result)' <<< "$NEEDS"
+  # The unit tests on macOS, after the merge. A job of its own: a main push may reuse
+  # a pull request's check-ios (`Find complete PR jobs`), which has not run them.
   check-mac-tests:
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.check-mac-tests == 'true'

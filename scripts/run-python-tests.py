@@ -9,7 +9,9 @@ that per-file runs would miss fails the run instead of disappearing.
 
 Usage: python3 -I -B scripts/run-python-tests.py [--jobs N] [--macos-only] DIR [DIR ...]
 Exit 0 only when every module passed and the counts match. --macos-only runs, on
-macOS, the modules with a test that skips elsewhere, and checks no count.
+macOS, the modules with a test that skips elsewhere, and checks no count. CI runs
+the rest on Linux only, so elsewhere than on macOS a module fails when it skips a
+test and --macos-only would not pick it.
 """
 
 import argparse
@@ -24,6 +26,7 @@ import time
 
 PATTERN = "test_*.py"
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.M)
 MACOS_GATE = re.compile(r"""skipUnless\(sys\.platform == (["'])darwin\1""")
 COUNT = (
     "import sys, unittest\n"
@@ -64,6 +67,8 @@ def run_module(directory, path):
     return {
         "name": f"{directory}/{path.name}", "result": result, "seconds": seconds,
         "tests": int(ran[-1]) if len(ran) == 1 else None,
+        "skipped": sum(int(n) for n in SKIPPED.findall(result.stderr)),
+        "unseen": sys.platform != "darwin" and SKIPPED.search(result.stderr) is not None and not needs_macos(path),
     }
 
 
@@ -96,14 +101,18 @@ def main(argv=None):
         results = [future.result() for future in runs]
         discovered = sum(future.result() for future in expected)
 
-    failed = [r for r in results if r["result"].returncode != 0 or r["tests"] is None]
+    failed = [r for r in results if r["result"].returncode != 0 or r["tests"] is None or r["unseen"]]
     for r in sorted(results, key=lambda r: r["name"]):
         mark = "FAIL" if r in failed else "ok  "
         tests = "?" if r["tests"] is None else r["tests"]
-        print(f"{mark} {r['name']}: {tests} tests in {r['seconds']:.1f} s")
+        skipped = f", {r['skipped']} skipped," if r["skipped"] else ""
+        print(f"{mark} {r['name']}: {tests} tests{skipped} in {r['seconds']:.1f} s")
     for r in failed:
         print(f"\n==== {r['name']} (exit {r['result'].returncode})", file=sys.stderr)
         print(r["result"].stdout + r["result"].stderr, end="", file=sys.stderr)
+        if r["unseen"]:
+            print("A test skipped here, and --macos-only does not pick this module, so no pull request runs it. "
+                  'Gate it with skipUnless(sys.platform == "darwin", ...) or install what it needs.', file=sys.stderr)
     ran = sum(r["tests"] or 0 for r in results)
     elapsed = time.monotonic() - start
     print(f"\nRan {ran} tests in {len(results)} modules in {elapsed:.1f} s ({args.jobs} jobs); "

@@ -6,7 +6,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 
 ## Xcode and iOS SDK
 
-Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check`, `check-mac-tests`,
+Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check-ios`, `check-mac-tests`,
 `p12-mutations`, `layout-smoke`, `layout-mutations`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
@@ -25,12 +25,13 @@ new entries.
 - **Pull requests.** No Simulator job runs on a pull request:
   `simulator-smoke`, `edit-menu` and `layout-smoke` are skipped on every PR
   (owner decision 2026-11-26: PRs merge on local tests, and main's CI catches
-  the rest). The `changes` job selects `check` and `check-linux` from the whole
+  the rest). The `changes` job selects `check-ios` and `check-linux` from the whole
   PR diff, and `commit-subjects` runs on every PR. `check-linux`
-  (`ubuntu-24.04`) runs `just check` and `just test`. `check` (`xcode-27`) runs
+  (`ubuntu-24.04`) runs `just check` and `just test`. `check-ios` (`xcode-27`) runs
   what needs Xcode or macOS: `just lint-ios`, `just test-mac-only` (the Python
-  test modules with a test that skips outside macOS) and the QA identifiers. A
-  pull request does not run the other unit tests on macOS (owner decision
+  test modules with a test that skips outside macOS) and the QA identifiers.
+  `check` (`ubuntu-latest`) is green only when each of the two succeeded or was
+  not selected, so it is the one name that a merge waits for. A pull request does not run the other unit tests on macOS (owner decision
   2026-12-24): a failure that only macOS shows appears in main's
   `check-mac-tests`. The two source mutation jobs select
   their cases as described under **Source mutations** below. The
@@ -40,7 +41,7 @@ new entries.
   so the local gate runs that Simulator check before the merge.
 - **Pushes to main.** Each macOS job runs unless the GitHub API identifies a
   merged PR with the exact same Git tree and a completed job whose every step
-  passed in the latest attempt. Since PRs run no Simulator job, only `check`
+  passed in the latest attempt. Since PRs run no Simulator job, only `check-ios`
   can be reused this way; main runs `simulator-smoke`, `layout-smoke`,
   `check-linux` and `check-mac-tests` (`just test` on `xcode-27`) itself. `edit-menu` runs on a push only when the push touches one of its own
   files (owner decision 2026-11-27): the XCTest files with the tests its checks
@@ -53,10 +54,10 @@ new entries.
   `the push touches none of edit-menu's own files; the nightly run runs it`.
   A push whose diff is unavailable runs it. `edit-menu` also verifies the
   tree of the synthetic merge commit its runner checked out. Missing or ambiguous evidence
-  leaves a job scheduled. `check` no longer runs layout mutations, so a PR
-  `check` whose steps all passed can replace main's `check`.
+  leaves a job scheduled. `check-ios` runs no layout mutation, so a PR
+  `check-ios` whose steps all passed can replace main's `check-ios`.
 - **Source mutations** (`p12-mutations` and `layout-mutations`, owner decision
-  2026-12-04). Each runs in its own job, outside `check`. A pull request runs
+  2026-12-04). Each runs in its own job, outside `check-ios`. A pull request runs
   only the cases whose source file, `X_tests.rs` or `X_tests/` test file
   beside it, (P12) `EXTRA_EDITS` file, a file that defines the case's named
   test, or a test helper file that test uses is in its diff (`--select` of
@@ -208,7 +209,7 @@ rendering and lifecycle behavior, not physical IME or hardware keyboard behavior
 | Job | Runs | Limit | Selected by |
 |---|---|---|---|
 | `layout-smoke` (`xcode-27`) | `scripts/ios/ci-layout-smoke.py`: one disposable Simulator, then `p2-check.py` (P2 keys and restart), `p3-check.py` (P3 terminal, density, colours) and `p10-check.py` (P10 settings lifecycle) in that order | 60 minutes | main pushes, nightly runs and manual dispatches on main; never a pull request |
-| `check`, step `QA identifiers` | `scripts/ios/qa-ax-ids-check.py`: every QA identifier a Swift UI test presses is a constant of `crates/yebisu/src/qa_ax_ids.rs` that the app marks (UI test redesign S6 replaced the SmokeQA label check, which tied every text SmokeQA tapped or OCR-matched to the app source that painted it) | within the 60-minute `check` job | every `check` run |
+| `check-ios`, step `QA identifiers` | `scripts/ios/qa-ax-ids-check.py`: every QA identifier a Swift UI test presses is a constant of `crates/yebisu/src/qa_ax_ids.rs` that the app marks (UI test redesign S6 replaced the SmokeQA label check, which tied every text SmokeQA tapped or OCR-matched to the app source that painted it) | within the 60-minute `check-ios` job | every `check-ios` run |
 
 These checks were Mac-mini-only. Plan section 8.1 counted twelve; after SH1-303 (PR 52) removed
 the finished-phase checks P4 to P8, R3, R5, CJK and SH1-155, three remain that are neither in
@@ -582,7 +583,7 @@ No UI test reads text off the screen to find, press or confirm a control. The OC
   label)` (Simulator build with `YEBISU_QA_AX` only); `id` is a constant of
   `crates/yebisu/src/qa_ax_ids.rs` and `label` is the constant the control draws, so the two
   cannot drift apart. The Swift side names it in `QAIds.swift`; `qa-ax-ids-check.py` (the
-  `QA identifiers` step of `check`) fails on an identifier that is not a constant or that
+  `QA identifiers` step of `check-ios`) fails on an identifier that is not a constant or that
   nothing marks. Every test that uses the layer sets `YEBISU_QA_AX` in its launch environment
   (P0, launched by `smoke-check.py`, gets it as `SIMCTL_CHILD_YEBISU_QA_AX`).
 - Press with a real touch and confirm by `qa.state`. `QAAx.press` taps the element's own
