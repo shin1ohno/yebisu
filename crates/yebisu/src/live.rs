@@ -8,6 +8,8 @@ use std::{
     sync::{Arc, OnceLock, atomic::AtomicU64},
 };
 
+pub(crate) mod cursor_hold;
+
 #[derive(Clone, Default)]
 pub(crate) struct Live {
     pub notifications: crate::notifications::Inbox,
@@ -26,6 +28,8 @@ pub(crate) struct Live {
     pub surface_images: Arc<sheprd_client::SurfaceImages>,
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
+    /// `surface` while it is drawn with a cursor just hidden.
+    held_surface: Option<cursor_hold::HeldSurface>,
     pub keyboard_report_all: bool,
     pub status: String,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.
@@ -242,7 +246,7 @@ impl Live {
             if coherent(&snapshot, &future) {
                 self.snapshot = Some(snapshot);
                 self.pending_snapshot = None;
-                self.surface = Some(future);
+                self.show_surface(future, std::time::Instant::now());
                 if let Some(images) = self.pending_surface_images.take() {
                     self.surface_images = images;
                 }
@@ -313,7 +317,7 @@ impl Live {
             if let Some(images) = self.pending_surface_images.take() {
                 self.surface_images = images;
             }
-            self.surface = Some(surface);
+            self.show_surface(surface, std::time::Instant::now());
         }
     }
 }
@@ -382,5 +386,7 @@ fn input_panes(
         })
 }
 
+#[cfg(test)]
+mod cursor_hold_tests;
 #[cfg(test)]
 mod tests;

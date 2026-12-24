@@ -5,7 +5,7 @@ use super::{
 use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
 use crate::{
     layout::{PaneMode, herdr2_pane_mode},
-    live::Live,
+    live::{Live, cursor_hold::CursorHold},
     shell::single_pane::ColumnMetrics,
 };
 use sheprd_backend::{FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
@@ -13,7 +13,7 @@ use sheprd_client::protocol::{
     CellData, ClientShellPane, ClientShellSnapshot, PaneSurfaceFrame, PaneSurfacePane,
     PaneSurfaceScrollMetrics, SurfaceRect,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -30,11 +30,26 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// The program's cursor while it is hidden for a moment.
+    pub cursor: CursorHold,
 }
 impl Screen {
     pub fn apply(&mut self, update: SurfaceUpdate) {
+        self.apply_at(update, Instant::now());
+    }
+
+    pub(super) fn apply_at(&mut self, update: SurfaceUpdate, now: Instant) {
         match update {
-            SurfaceUpdate::Frame(frame) => self.frame = Some(frame),
+            SurfaceUpdate::Frame(mut frame) => {
+                // A frame of another size has no place for the old cursor.
+                let drawn = self
+                    .frame
+                    .take()
+                    .filter(|old| (old.width, old.height) == (frame.width, frame.height))
+                    .and_then(|old| old.cursor);
+                frame.cursor = self.cursor.next(drawn, frame.cursor.take(), now);
+                self.frame = Some(frame);
+            }
             SurfaceUpdate::Rows { cursor, rows } => {
                 let Some(frame) = &mut self.frame else {
                     return;
@@ -49,7 +64,7 @@ impl Screen {
                         slots.clone_from_slice(&row.cells[..count]);
                     }
                 }
-                frame.cursor = cursor;
+                frame.cursor = self.cursor.next(frame.cursor.take(), cursor, now);
             }
             SurfaceUpdate::KeyReporting(keys) => self.keys = keys,
             SurfaceUpdate::MouseReporting(on) => self.mouse_reporting = on,
@@ -107,6 +122,18 @@ impl Screen {
             title: self.title.take(),
             ..Self::default()
         };
+    }
+
+    /// Hides a cursor the program has kept hidden for long enough; true when
+    /// that changed the frame.
+    pub fn hide_held_cursor(&mut self, now: Instant) -> bool {
+        let Some(frame) = &mut self.frame else {
+            return false;
+        };
+        let hidden = self.cursor.expired(now);
+        let changed = hidden.is_some();
+        frame.cursor = hidden.or(frame.cursor.take());
+        changed
     }
 }
 

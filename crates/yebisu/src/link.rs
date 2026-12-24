@@ -173,6 +173,7 @@ impl Link {
                 live.dirty = true;
             }
         }
+        live.dirty |= live.hide_held_cursor(std::time::Instant::now());
         if !live.dirty {
             return None;
         }
