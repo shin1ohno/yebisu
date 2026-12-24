@@ -1,0 +1,16 @@
+[package]
+name = "yebisu-parity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Pure logic of yebisu's inbox, swipes, pane map, compose, key bar and demo (no GPUI, no iOS, no clock)"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-width.workspace = true

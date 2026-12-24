@@ -7391,6 +7391,7 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-parity",
 ]
 
 [[package]]
@@ -7422,6 +7423,15 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "url",
+]
+
+[[package]]
+name = "yebisu-parity"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-width",
 ]
 
 [[package]]

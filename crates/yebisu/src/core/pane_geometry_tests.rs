@@ -1,6 +1,6 @@
-use super::{Direction, across, drag, layout, neighbour, step};
 use crate::core::pane_tree::{Axis, Extent, Node};
 use crate::shell::herdr2_frame::panes::{PaneRect, pane_rects};
+use yebisu_parity::pane_tree::{Direction, across, drag, layout, neighbour, step};
 
 fn rect(x: u16, y: u16, cols: u16, rows: u16) -> PaneRect {
     PaneRect { x, y, cols, rows }

@@ -6,12 +6,12 @@
 //! child gets the same span, one line cell between neighbours, and the cells
 //! left over stay blank after the last child.
 use super::{Axis, Extent, Node, Path};
-use crate::shell::herdr2_frame::panes::PaneRect;
+use crate::rect::PaneRect;
 use std::ops::Range;
 
 /// A direction on the screen, for focus and resize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Direction {
+pub enum Direction {
     Left,
     Right,
     Up,
@@ -33,29 +33,29 @@ impl Direction {
 
 /// The line between children `index` and `index + 1` of the split at `path`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Divider {
-    pub(crate) path: Path,
-    pub(crate) index: usize,
+pub struct Divider {
+    pub path: Path,
+    pub index: usize,
     /// The split's axis: a `Row` divider is a vertical line at column `at`.
-    pub(crate) axis: Axis,
-    pub(crate) at: u16,
+    pub axis: Axis,
+    pub at: u16,
     /// Where the line starts and how long it is, across the split.
-    pub(crate) from: u16,
-    pub(crate) len: u16,
+    pub from: u16,
+    pub len: u16,
     /// The leaves (in pane order) on each side of the line.
-    pub(crate) before: Range<usize>,
-    pub(crate) after: Range<usize>,
+    pub before: Range<usize>,
+    pub after: Range<usize>,
 }
 
 /// One layout of a tree in a `cols` x `rows` frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
+pub struct Layout {
     /// One rect per leaf, in pane order.
-    pub(crate) rects: Vec<PaneRect>,
-    pub(crate) dividers: Vec<Divider>,
+    pub rects: Vec<PaneRect>,
+    pub dividers: Vec<Divider>,
     /// False when some pane would get no cell at all: the frame then shows
     /// one pane (`rects` are then all the whole frame).
-    pub(crate) fits: bool,
+    pub fits: bool,
 }
 
 fn whole(cols: u16, rows: u16) -> PaneRect {
@@ -139,7 +139,7 @@ fn spans(children: &[super::Child], span: u16, cell: Option<f32>) -> Option<Vec<
 
 /// Lays `root` out in a `cols` x `rows` frame. `cell` is a cell's width and
 /// height in points, used only for children sized in points.
-pub(crate) fn layout(root: &Node, cols: u16, rows: u16, cell: Option<(f32, f32)>) -> Layout {
+pub fn layout(root: &Node, cols: u16, rows: u16, cell: Option<(f32, f32)>) -> Layout {
     let frame = whole(cols, rows);
     let count = root.terminals().len();
     let mut rects = Vec::with_capacity(count);
@@ -217,7 +217,7 @@ pub(crate) fn layout(root: &Node, cols: u16, rows: u16, cell: Option<(f32, f32)>
 
 /// How many panes a line across the tree meets at most: side by side
 /// (`.0`) and stacked (`.1`). A flat row of N is `(N, 1)`.
-pub(crate) fn across(root: &Node) -> (usize, usize) {
+pub fn across(root: &Node) -> (usize, usize) {
     // Post-order over an explicit stack: children's results first.
     let mut results: Vec<(usize, usize)> = Vec::new();
     let mut pending = vec![(root, false)];
@@ -256,7 +256,7 @@ fn overlap(a: (u16, u16), b: (u16, u16)) -> u32 {
 /// The pane `direction` of pane `focused`: the nearest one past its edge,
 /// preferring panes beside it over panes only diagonal to it, then the
 /// shortest distance, then pane order. `None` at the edge of the tab.
-pub(crate) fn neighbour(rects: &[PaneRect], focused: usize, direction: Direction) -> Option<usize> {
+pub fn neighbour(rects: &[PaneRect], focused: usize, direction: Direction) -> Option<usize> {
     let from = rects.get(focused)?;
     rects
         .iter()
@@ -289,7 +289,7 @@ pub(crate) fn neighbour(rects: &[PaneRect], focused: usize, direction: Direction
 
 /// The weights that put divider `divider`'s line at `at`, keeping at least
 /// `least` cells on both sides of it. Every other child keeps its span.
-pub(crate) fn drag(
+pub fn drag(
     root: &Node,
     layout: &Layout,
     divider: &Divider,
@@ -363,7 +363,7 @@ fn child_spans(
 /// window's edge shrinks), each time in the innermost split along that
 /// axis. The split's path and its new weights, or `None` when the pane has
 /// no line along that axis or the line cannot move.
-pub(crate) fn step(
+pub fn step(
     root: &Node,
     layout: &Layout,
     focused: usize,
@@ -394,7 +394,3 @@ pub(crate) fn step(
     let weights = drag(root, layout, divider, at, least)?;
     Some((divider.path.clone(), weights))
 }
-
-#[cfg(test)]
-#[path = "geometry_tests.rs"]
-mod tests;

@@ -32,14 +32,7 @@ pub(crate) const FOCUSED_EDGE: u32 = 0x0200_0000 | color::ACCENT;
 /// The other edges (nord3), as a wire cell colour.
 pub(crate) const EDGE: u32 = 0x0200_0000 | color::SLATE;
 
-/// One pane's cells inside the composed frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PaneRect {
-    pub(crate) x: u16,
-    pub(crate) y: u16,
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-}
+pub(crate) use yebisu_parity::rect::PaneRect;
 
 /// The panes of a `cols` x `rows` frame. `count` panes share the span with
 /// one line cell between neighbours; every pane gets the same size, which is
