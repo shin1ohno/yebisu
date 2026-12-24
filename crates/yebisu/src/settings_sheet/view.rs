@@ -99,7 +99,7 @@ impl Smoke {
             .flex_col()
             .gap(px(metric::SEGMENT_INSET))
             .px(px(metric::INLINE_GAP))
-            .py(px(SECTION_SIDE_PADDING))
+            .py(px(metric::INLINE_GAP))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.settings_categories.handle());
@@ -107,11 +107,9 @@ impl Smoke {
             pages = pages.child(
                 group_heading(group)
                     .px(px(SECTION_SIDE_PADDING))
-                    .pt(px(if group == "APPEARANCE" {
-                        metric::INLINE_GAP
-                    } else {
-                        SECTION_SIDE_PADDING
-                    }))
+                    // Ten sections fit a sheet of the full height without a
+                    // scroll (scroll_indicator_tests.rs).
+                    .pt(px(metric::INLINE_GAP))
                     .pb_1(),
             );
             for &member in members {
