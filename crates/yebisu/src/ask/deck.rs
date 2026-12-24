@@ -274,6 +274,7 @@ impl Deck {
     }
 
     /// Answers that can still be undone.
+    #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
     pub(crate) fn held(&self) -> usize {
         self.held.len()
     }

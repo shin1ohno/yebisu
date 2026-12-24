@@ -84,6 +84,7 @@ pub(crate) enum Ignored {
     TwoSteps,
 }
 
+#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 impl Ignored {
     pub(crate) fn word(self) -> &'static str {
         match self {
