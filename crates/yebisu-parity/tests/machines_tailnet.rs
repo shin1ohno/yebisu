@@ -179,3 +179,28 @@ fn peers_remember_the_computer_that_listed_them() -> Result<()> {
     assert_eq!(report.candidates[0].address.user(), None);
     Ok(())
 }
+
+#[test]
+fn a_tailnet_without_magic_dns_is_listed_by_address() -> Result<()> {
+    // Peers still have a DNSName then, but nothing answers for it.
+    let peers = json!({
+        "a": {"HostName": "Rack", "DNSName": "rack.tail1.ts.net.", "OS": "linux",
+            "Online": true, "TailscaleIPs": ["100.100.7.8", "fd7a:115c:a1e0::1"]},
+        "b": {"DNSName": "bare.tail1.ts.net.", "OS": "linux", "Online": true}
+    });
+    let off = read(&json!({"CurrentTailnet": {"MagicDNSEnabled": false}, "Peer": peers.clone()}))?;
+    assert_eq!(
+        rows(&off),
+        [row("bare", "bare.tail1.ts.net"), row("rack", "100.100.7.8")]
+    );
+    // A machine saved under any of its names is still found.
+    assert_eq!(
+        off.candidates[1].also,
+        ["fd7a:115c:a1e0::1", "rack.tail1.ts.net"]
+    );
+    for tailnet in [json!({"MagicDNSEnabled": true}), json!({}), json!(null)] {
+        let on = read(&json!({"CurrentTailnet": tailnet, "Peer": peers.clone()}))?;
+        assert_eq!(rows(&on)[1], row("rack", "rack.tail1.ts.net"));
+    }
+    Ok(())
+}

@@ -123,7 +123,7 @@ impl Rules {
         steps: &mut Steps,
     ) -> Result<()> {
         let mut current = outer;
-        for line in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
+        for line in syntax::lines(text) {
             let Some((keyword, words)) = syntax::line(line) else {
                 continue;
             };
