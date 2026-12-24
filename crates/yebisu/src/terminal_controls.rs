@@ -81,7 +81,10 @@ impl Smoke {
     /// does; with a hardware keyboard no software keyboard appears. Recorded
     /// so host tests and the Simulator checks see the request.
     pub(crate) fn request_terminal_keyboard(&self, window: &Window, reason: &'static str) {
-        window.request_virtual_keyboard();
+        let request = Window::request_virtual_keyboard;
+        #[cfg(test)]
+        let request = keyboard_requests::observe(request);
+        request(window);
         self.observation
             .record(serde_json::json!({"kind": "keyboard-request", "reason": reason}));
     }
@@ -892,6 +895,10 @@ impl Smoke {
 #[cfg(test)]
 #[path = "terminal_controls_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keyboard_requests_tests.rs"]
+pub(crate) mod keyboard_requests;
 
 fn command_name(command: sheprd_commands::Command) -> String {
     sheprd_commands::COMMANDS

@@ -147,7 +147,7 @@ impl Smoke {
             .id("sidebar-long-press")
             .w(px(MENU_WIDTH))
             .py_1()
-            .rounded(px(radius::EDIT_BAR))
+            .rounded(radius::of(radius::EDIT_BAR))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .occlude()

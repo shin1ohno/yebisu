@@ -7,6 +7,7 @@ pub(crate) mod choices;
 pub(crate) mod device_key;
 pub(crate) mod fonts;
 pub(crate) mod general;
+pub(crate) mod gestures;
 pub(crate) mod keyboard;
 // SH1-157 L1 (docs/layout-contracts.md, plan v2 7.4).
 pub(crate) mod sections;

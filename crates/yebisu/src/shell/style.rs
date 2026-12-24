@@ -177,8 +177,26 @@ pub(crate) mod shadow {
     };
 }
 
-/// Corner radii.
+/// Corner radii as designed. Views draw them through [`radius::of`].
 pub(crate) mod radius {
+    use gpui::{Pixels, px};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Settings › Display › Corners: 1 as designed, 0 square. The root sets
+        /// it before each frame, as `text_size` does its scale.
+        static FACTOR: Cell<f32> = const { Cell::new(1.0) };
+    }
+
+    pub(crate) fn set_factor(factor: f32) {
+        FACTOR.set(factor);
+    }
+
+    /// The radius this frame draws for one designed as `points`.
+    pub(crate) fn of(points: f32) -> Pixels {
+        px(points * FACTOR.get())
+    }
+
     /// Sheets (Settings.dc.html:24; AddHost.dc.html:29).
     pub(crate) const SHEET: f32 = 18.;
     /// The ... menu and the Shortcuts popover (Herdr2.dc.html:123;

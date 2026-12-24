@@ -87,7 +87,7 @@ impl Smoke {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .rounded(px(RADIUS))
+                    .rounded(crate::shell::style::radius::of(RADIUS))
                     .bg(rgb(color::RAISED))
                     .border_1()
                     .border_color(rgb(color::SEPARATOR))

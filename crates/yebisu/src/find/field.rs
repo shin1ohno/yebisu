@@ -465,3 +465,7 @@ impl EntityInputHandler for Field {
         self.changed(window, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "field_legibility_tests.rs"]
+mod tests;

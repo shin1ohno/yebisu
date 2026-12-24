@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "cell_width.rs"]
+mod cell_width;
 #[path = "reclaim.rs"]
 mod reclaim;
 

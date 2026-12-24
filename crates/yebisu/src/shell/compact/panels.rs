@@ -3,7 +3,7 @@ use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::snapshot,
-    layout::{RULE, SIDEBAR_HEADER_HEIGHT, SIDEBAR_WIDTH},
+    layout::{RULE, SIDEBAR_HEADER_HEIGHT, SIDEBAR_WIDTH, SidebarSide},
     shell::{
         sidebar::icons::Icon,
         style::{color, metric, radius, shadow, text, tint, weight},
@@ -23,6 +23,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list = self.render_sidebar_list(cx);
+        let side = self.look.sidebar_side;
         let selection = self.board.selection;
         let navigation = self
             .terminal
@@ -44,12 +45,18 @@ impl Smoke {
                     .flex_col()
                     .h_full()
                     .w(px(width.min(SIDEBAR_WIDTH)))
-                    .border_r_1()
+                    .map(|panel| match side {
+                        SidebarSide::Left => panel.border_r_1(),
+                        SidebarSide::Right => panel.ml_auto().border_l_1(),
+                    })
                     .border_color(rgb(color::RAISED))
                     .bg(rgb(color::SURFACE))
                     .shadow(vec![
                         BoxShadow::new(
-                            px(SIDEBAR_SHADOW_OFFSET),
+                            px(match side {
+                                SidebarSide::Left => SIDEBAR_SHADOW_OFFSET,
+                                SidebarSide::Right => -SIDEBAR_SHADOW_OFFSET,
+                            }),
                             px(0.0),
                             rgba(SIDEBAR_SHADOW_COLOR).into(),
                         )
@@ -184,7 +191,7 @@ impl Smoke {
                     .right_2()
                     .top_0()
                     .max_h_full()
-                    .rounded(px(radius::POPOVER))
+                    .rounded(radius::of(radius::POPOVER))
                     .shadow(vec![shadow::POPOVER.box_shadow()])
                     .bg(rgb(color::RAISED))
                     .occlude()

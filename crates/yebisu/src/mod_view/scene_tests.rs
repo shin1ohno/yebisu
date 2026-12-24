@@ -70,7 +70,7 @@ fn r1_a_name_outside_the_reflection_tables_is_refused_by_the_renderer() -> Resul
     theirs.callbacks.insert("on_hover".into());
     let bytes = session.encode_with(publish, &theirs)?;
     let result = session.adopt_bytes(&bytes);
-    assert!(matches!(result, Err(Error::Renderer(_))), "{result:?}");
+    assert_eq!(result, Err(Error::UnsupportedOp("on_hover".into())));
     Ok(())
 }
 
@@ -96,31 +96,97 @@ fn r2_a_style_argument_of_the_wrong_kind_refuses_the_scene() {
         adopt(vec![with(Component::Div, None, &[], vec![text])]),
         Err(Error::StyleArgument("w".into()))
     );
-    let color = Op::ParamStyle {
+}
+
+fn background(value: Argument) -> Result<Scene> {
+    let bg = Op::ParamStyle {
         name: "bg".into(),
-        args: vec![Argument::Number(f64::from(0x0100_0000_u32))],
+        args: vec![value],
     };
-    assert_eq!(
-        adopt(vec![with(Component::Div, None, &[], vec![color])]),
-        Err(Error::StyleArgument("bg".into()))
-    );
+    adopt(vec![
+        with(Component::Div, None, &[1], vec![bg]),
+        with(Component::Text, Some("sleep 600"), &[], vec![]),
+    ])
 }
 
 #[test]
-fn r2_a_refused_publication_clears_the_drawn_scene() {
+fn issue_1840_a_translucent_colour_is_drawn_and_an_unreadable_one_hides_nothing() -> Result<()> {
+    let text = |value: &str| Argument::Text(value.into());
+    let number = |value: u32| Argument::Number(f64::from(value));
+    for (value, expected) in [
+        (text("#ffffff80"), Some(0xFFFF_FF80)),
+        (text("#00000000"), Some(0)),
+        (text("#22AA33"), Some(0x22AA_33FF)),
+        (text("#2a3"), Some(0x22AA_33FF)),
+        (number(0xFFFF_FF80), Some(0xFFFF_FF80)),
+        (number(0x22_AA33), Some(0x22AA_33FF)),
+        // The report's own value: alpha appended to a colour that had one.
+        (text("#ffffff8000"), None),
+        (text("#+fffff"), None),
+        (text("#ééé"), None),
+        (text("red"), None),
+        (text(""), None),
+        (number(0xFFFF_FFFF), Some(0xFFFF_FFFF)),
+        (Argument::Number(4_294_967_296.), None),
+        (Argument::Number(-1.), None),
+        (Argument::Number(0.5), None),
+        (Argument::Bool(true), None),
+    ] {
+        let mut state = ModViewState::default();
+        state.install(background(value.clone()));
+        assert_eq!(state.error, None, "{value:?}");
+        let scene = state.scene.unwrap_or_else(|| panic!("{value:?}: no scene"));
+        assert_eq!(scene.nodes[0].style.background, expected, "{value:?}");
+        assert_eq!(scene.nodes[1].text.as_deref(), Some("sleep 600"));
+    }
+    Ok(())
+}
+
+#[test]
+fn issue_88_reloads_free_every_old_generation() {
+    let first = Fixture::Nested
+        .adopt()
+        .unwrap_or_else(|e| panic!("nested: {e}"));
+    let mut state = ModViewState::default();
+    let mut installed = Vec::new();
+    for generation in 1..=100 {
+        let mut scene = first.clone();
+        scene.generation = generation;
+        state.install(Ok(scene));
+        let drawn = state.scene.as_ref().unwrap_or_else(|| panic!("no scene"));
+        installed.push(Arc::downgrade(drawn));
+    }
+    assert!(state.hit(Hit::Tap(2)));
+    let alive: Vec<u64> = installed
+        .iter()
+        .filter_map(|scene| scene.upgrade())
+        .map(|scene| scene.generation)
+        .collect();
+    assert_eq!(alive, [100]);
+    let nodes = state.scene.as_ref().map(|scene| scene.nodes.len());
+    assert_eq!(nodes, Some(first.nodes.len()));
+    let events = state.events.drain();
+    let sent: Vec<_> = events.iter().map(|e| (e.generation, e.target)).collect();
+    assert_eq!(sent, [(100, 2)]);
+}
+
+#[test]
+fn r2_a_refused_publication_keeps_the_last_scene_without_input() {
     let mut state = ModViewState::default();
     state.install(Fixture::Counter.adopt());
     state.focused = Some(3);
     assert!(state.scene.is_some());
     let refused = adopt(vec![with(Component::Progress, None, &[], vec![])]);
+    let drawn = state.scene.clone();
     state.install(refused);
-    assert!(state.scene.is_none());
+    assert_eq!(state.scene, drawn);
     assert_eq!(state.focused, None);
     assert_eq!(
         state.error,
         Some(Error::UnsupportedComponent(Component::Progress))
     );
-    assert!(!state.hit(Hit::Tap(0)));
+    assert!(!state.hit(Hit::Tap(3)));
+    assert_eq!(state.events.len(), 0);
 }
 
 #[test]

@@ -467,7 +467,7 @@ impl Smoke {
             .max_h_full()
             .p(px(style::metric::SIDE))
             .gap(px(style::metric::ROW_GAP))
-            .rounded(px(style::radius::SHEET))
+            .rounded(style::radius::of(style::radius::SHEET))
             .bg(rgb(style::color::SURFACE))
             .text_color(rgb(style::color::TEXT))
             .shadow(vec![style::shadow::SHEET.box_shadow()])
@@ -547,7 +547,7 @@ fn choice_button(
         .flex()
         .items_center()
         .px(px(style::metric::SIDE))
-        .rounded(px(style::radius::CONTROL))
+        .rounded(style::radius::of(style::radius::CONTROL))
         .when(selected, |row| {
             row.bg(rgb(style::color::RAISED))
                 .text_color(rgb(style::color::ACCENT))

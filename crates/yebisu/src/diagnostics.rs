@@ -215,6 +215,7 @@ fn allowed(value: &str) -> Option<&'static str> {
         .iter()
         .chain(UIKIT_CODES)
         .chain(crate::text_gate::CODES)
+        .chain(crate::mod_view::CODES)
         .copied()
         .find(|code| *code == value)
 }
@@ -413,7 +414,7 @@ fn process_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

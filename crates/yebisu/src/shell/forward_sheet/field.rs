@@ -216,7 +216,7 @@ impl Render for PortField {
             .w(px(WIDTH))
             .h(px(HEIGHT))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border))
             .bg(rgb(color::BACKGROUND))

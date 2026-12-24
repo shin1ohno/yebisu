@@ -30,7 +30,7 @@ fn settings_sections_follow_canvas_order() {
             "Theme",
             "Sidebar",
             "Input",
-            "Shortcuts",
+            "Shortcuts and gestures",
             "Connection",
             "Notifications",
             "Hosts and keys",

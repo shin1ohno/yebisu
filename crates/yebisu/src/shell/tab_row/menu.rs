@@ -178,7 +178,7 @@ impl Smoke {
             .role(Role::Menu)
             .w(px(MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])

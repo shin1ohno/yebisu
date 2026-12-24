@@ -235,3 +235,26 @@ fn a_narrow_windows_rail_opens_the_inbox_over_the_terminal(cx: &mut TestAppConte
     );
     assert!(cx.debug_bounds("inbox-drawer").is_none());
 }
+
+/// Settings › Sidebar › Side: the list opens beside the rail there too.
+#[gpui::test]
+fn issue_1731_a_right_rail_opens_the_inbox_beside_it(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = peer::terminal_at(cx, "A", 420.);
+    view.update(cx, |this, cx| {
+        this.look.sidebar_side = crate::layout::SidebarSide::Right;
+        cx.notify();
+    });
+    tick(&view, cx);
+    let rail = px(420. - crate::layout::RAIL_WIDTH);
+    let button = cx.debug_bounds("rail-inbox").unwrap_or_default();
+    assert!(button.left() >= rail, "{button:?} is not in a right rail");
+    tap(cx, "rail-inbox");
+    let drawer = cx.debug_bounds("inbox-drawer").unwrap_or_default();
+    assert_eq!(drawer.right(), rail - px(crate::layout::RULE));
+    assert_eq!(drawer.size.width, px(crate::layout::SIDEBAR_WIDTH));
+    let beside = gpui::point(drawer.left() - px(10.), drawer.center().y);
+    touch(cx, TouchPhase::Started, beside);
+    touch(cx, TouchPhase::Ended, beside);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inbox-drawer").is_none());
+}

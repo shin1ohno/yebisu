@@ -9,7 +9,7 @@
 use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
-    layout::{self, ControlsReach, Insets, Layout, RULE, Rect, Size},
+    layout::{self, ControlsReach, Insets, Layout, RULE, Rect, SidebarSide, Size},
 };
 use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 
@@ -60,12 +60,18 @@ pub(crate) fn frame_input(window: Size, insets: Insets, find_bar_open: bool) -> 
 /// The frame's rects. With the sidebar column empty (hidden by the user, or
 /// collapsed with no rail yet) the terminal column takes its width too.
 pub(crate) fn frame_geometry(layout: &Layout, sidebar_drawn: bool) -> FrameGeometry {
-    let shift = if sidebar_drawn {
-        0.0
+    let (before, after) = if sidebar_drawn {
+        (0.0, 0.0)
     } else {
-        (layout.tab_row.x - layout.sidebar.x).max(0.0)
+        (
+            (layout.tab_row.x - layout.sidebar.x).max(0.0),
+            (layout.sidebar.right() - layout.tab_row.right()).max(0.0),
+        )
     };
-    let widen = |rect: Rect| Rect::new(rect.x - shift, rect.y, rect.width + shift, rect.height);
+    let widen = |rect: Rect| {
+        let width = rect.width + before + after;
+        Rect::new(rect.x - before, rect.y, width, rect.height)
+    };
     FrameGeometry {
         sidebar: sidebar_drawn.then_some(layout.sidebar),
         tab_row: widen(layout.tab_row),
@@ -259,7 +265,10 @@ impl Smoke {
         // (#208), when that gives it more room.
         let switcher =
             !self.terminal.core_mode && (self.actions.board_hidden || in_band.sidebar_collapsed);
-        let content = |layout: &Layout| layout.tab_row.width - layout.controls.tab_row_trailing;
+        let content = |layout: &Layout| {
+            let leading = layout.right_sidebar.tab_row_leading;
+            layout.tab_row.width - layout.controls.tab_row_trailing - leading
+        };
         if content(&in_band) >= super::tab_row::tab_row_min_content(switcher) {
             return in_band;
         }
@@ -303,6 +312,7 @@ impl Smoke {
         let input = layout::Input {
             // Command-B and the rail's button collapse to 72 at any width (L4).
             sidebar_rail: self.sidebar_user_mode() == SidebarMode::Rail,
+            sidebar_side: self.look.sidebar_side,
             // L9: the requested mod regions, size 0 once the line has been
             // down for 30 s.
             regions: self.requested_mod_regions(self.fit_now()),
@@ -351,11 +361,15 @@ impl Smoke {
         }
         let sidebar = self.render_sidebar_column(&layout, cx);
         let geometry = frame_geometry(&layout, sidebar.is_some());
-        let tab_row_leading = layout.controls.tab_row_leading(
-            self.platform_traffic_lights_over_content(),
-            layout.sidebar.x,
-            geometry.tab_row.x,
-        );
+        let sidebar_side = self.look.sidebar_side;
+        let tab_row_leading = match sidebar_side {
+            SidebarSide::Left => layout.controls.tab_row_leading(
+                self.platform_traffic_lights_over_content(),
+                layout.sidebar.x,
+                geometry.tab_row.x,
+            ),
+            SidebarSide::Right => layout.right_sidebar.tab_row_leading,
+        };
         let mut body = Some(body);
         // The bar fits the terminal column it floats over (L5 N-3).
         self.set_edit_bar_width(Some(geometry.tab_row.width));
@@ -406,13 +420,15 @@ impl Smoke {
             .children(self.render_overflow_menu(cx));
         let columns = div()
             .flex()
-            .flex_row()
+            .when(sidebar_side == SidebarSide::Right, |row| {
+                row.flex_row_reverse()
+            })
             .flex_1()
             .min_h_0()
             .pt(px(layout.tab_row.y))
-            .pl(px(layout.sidebar.x))
+            .pl(px(layout.sidebar.x.min(layout.tab_row.x)))
             .pr(px((f32::from(window.viewport_size().width)
-                - layout.tab_row.right())
+                - layout.tab_row.right().max(layout.sidebar.right()))
             .max(0.0)))
             .when_some(sidebar, |view, sidebar| {
                 view.child(sidebar).child(
@@ -429,7 +445,7 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
-        let inbox = self.render_inbox_drawer(&layout, cx);
+        let inbox = self.render_inbox_drawer(&layout, window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -499,7 +515,12 @@ impl Smoke {
                 .flex()
                 .flex_col()
                 .bg(rgb(color::SURFACE))
-                .child(self.render_sidebar_header(layout.controls.header_leading, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .pr(px(layout.right_sidebar.header_trailing))
+                        .child(self.render_sidebar_header(layout.controls.header_leading, cx)),
+                )
                 .child(self.render_sidebar_switch(cx))
                 .child(
                     div()
@@ -576,3 +597,7 @@ mod fill_screen_tests;
 #[cfg(test)]
 #[path = "frame_reconnecting_tests.rs"]
 mod reconnecting_tests;
+
+#[cfg(test)]
+#[path = "frame_right_sidebar_tests.rs"]
+mod right_sidebar_tests;

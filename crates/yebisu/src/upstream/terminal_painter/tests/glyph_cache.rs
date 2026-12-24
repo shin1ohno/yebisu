@@ -214,6 +214,7 @@ fn invalid_and_oversize_cells_are_refused_by_real_painter(cx: &mut TestAppContex
                         painter.paint_text(
                             &frame,
                             &whole(&frame),
+                            &Inks::new(&frame, &[], &[], &Theme::default()),
                             bounds.origin,
                             8.,
                             &font("Menlo"),

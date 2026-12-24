@@ -11,7 +11,7 @@ use super::{
         order_hosts, record_live, snapshot_content,
     },
 };
-use crate::shell::text_size::{TextPoints as _, drawn};
+use crate::shell::text_size::{TextPoints as _, drawn, line as line_height};
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
@@ -269,7 +269,7 @@ impl Badge {
     fn draw(self, name: &'static str) -> gpui::Div {
         div()
             .flex_none()
-            .rounded(px(radius::BADGE))
+            .rounded(radius::of(radius::BADGE))
             .text_points(text::SMALL)
             .font_weight(weight::BOLD)
             .text_color(rgb(self.ink))
@@ -850,7 +850,7 @@ impl Smoke {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .line_height(px(text::AGENT_LINE))
+                    .line_height(line_height(text::AGENT_LINE))
                     .child(
                         div()
                             .flex()
@@ -890,7 +890,7 @@ impl Smoke {
                     )
                     .child(
                         second_line(mark.detail(line.place(&host_name)))
-                            .line_height(px(text::AGENT_LINE)),
+                            .line_height(line_height(text::AGENT_LINE)),
                     ),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long

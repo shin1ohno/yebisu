@@ -318,7 +318,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(SWITCHER_GAP))
                     .px(px(HEADER_SPACING))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(dot(status))
                     .child(
                         div()
@@ -354,7 +354,7 @@ impl Smoke {
                     .items_center()
                     .justify_center()
                     .size(px(metric::TOUCH))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(TabIcon::More.muted())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shell.single_pane.compact.panel = None;

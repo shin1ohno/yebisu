@@ -19,6 +19,7 @@ use gpui::{
 pub(crate) mod bar;
 #[cfg(not(test))]
 mod hardware;
+mod hold;
 pub(crate) mod keys;
 pub(crate) mod sync;
 #[cfg(not(test))]
@@ -159,7 +160,7 @@ fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context
         .items_center()
         .gap(px(2.0))
         .p(px(4.0))
-        .rounded(px(GROUP_RADIUS))
+        .rounded(crate::shell::style::radius::of(GROUP_RADIUS))
         .bg(rgb(color::RAISED))
         .children(keys.map(|key| button(app, key, cx)))
 }
@@ -176,7 +177,7 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
         .flex_none()
         .w(px(width(key)))
         .h(px(KEY_HEIGHT))
-        .rounded(px(KEY_RADIUS))
+        .rounded(crate::shell::style::radius::of(KEY_RADIUS))
         .items_center()
         .justify_center()
         .text_points(KEY_TEXT)
@@ -240,6 +241,9 @@ fn bind_button(button: Div, key: &'static Key, cx: &mut Context<Smoke>) -> State
             cx.stop_propagation();
             app.press_key_band(action, window, cx);
         }))
+        .when(hold::repeats(action), |key| {
+            key.child(hold::layer(action, cx))
+        })
 }
 
 fn hide_above_sheet(target: Stateful<Div>) -> impl IntoElement {
@@ -570,6 +574,10 @@ impl Smoke {
 
 #[cfg(test)]
 mod bar_tests;
+#[cfg(test)]
+mod hide_tap_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]

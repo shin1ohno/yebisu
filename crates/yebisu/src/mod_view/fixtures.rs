@@ -1,10 +1,14 @@
 //! Fixture publications for the spike. Each one is encoded and adopted by the
 //! real `CopyReceiver`, so only what the renderer's receiving rules accept is
 //! ever drawn. `YEBISU_MOD_FIXTURE` picks one in a running app (QA).
-use super::{Error, Result, Scene, tables};
+use super::{Error, Result, Scene, scene::Source, tables};
 use yebisu_mod_renderer::{ClientHandshake, CopyReceiver, SharedScopes};
 use yebisu_mod_wire as wire;
 use yebisu_mod_wire::{Argument, Component, Counter, Op};
+
+/// The rows of [`Fixture::List`] and the height of each.
+const LIST_ROWS: usize = 30;
+const LIST_ROW: f64 = 24.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fixture {
@@ -16,14 +20,17 @@ pub(crate) enum Fixture {
     Form,
     /// A button inside a tappable padded box inside a padded box.
     Nested,
+    /// A list of 30 rows.
+    List,
 }
 
 impl Fixture {
-    pub(crate) const ALL: [Fixture; 4] = [
+    pub(crate) const ALL: [Fixture; 5] = [
         Fixture::Counter,
         Fixture::Status,
         Fixture::Form,
         Fixture::Nested,
+        Fixture::List,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -32,6 +39,7 @@ impl Fixture {
             Fixture::Status => "status",
             Fixture::Form => "form",
             Fixture::Nested => "nested",
+            Fixture::List => "list",
         }
     }
 
@@ -120,12 +128,34 @@ impl Fixture {
                 ),
                 button("Deep", 64., 32., 21),
             ],
+            Fixture::List => {
+                let rows: Vec<usize> = (2..2 + LIST_ROWS).collect();
+                let mut nodes = vec![
+                    with(Component::VFlex, None, &[1], vec![style("size_full")?]),
+                    with(Component::List, None, &rows, vec![]),
+                ];
+                nodes.extend((1..=LIST_ROWS).map(|row| {
+                    let label = format!("Row {row}");
+                    with(Component::Text, Some(&label), &[], vec![dim("h", LIST_ROW)])
+                }));
+                nodes
+            }
         })
     }
 
     /// The fixture as publication `pub_rev` of view generation 1.
     pub(crate) fn publish(self, pub_rev: u64) -> Result<wire::Publish> {
-        publication(pub_rev, 1, self.nodes()?)
+        let publish = publication(pub_rev, 1, self.nodes()?)?;
+        match self {
+            Fixture::List => with_list(
+                publish,
+                1,
+                wire::ListKind::Uniform,
+                LIST_ROWS,
+                wire::ListSizes::Estimate(LIST_ROW),
+            ),
+            _ => Ok(publish),
+        }
     }
 
     /// Encodes, adopts and converts the fixture in a fresh session.
@@ -216,8 +246,11 @@ impl Session {
             host: &mut self.host,
             app: &mut self.app,
         };
-        let adopted = self.receiver.adopt_bytes(bytes, &mut scopes)?;
-        Scene::from_publish(adopted)
+        let source = Source::of(self.receiver.context());
+        match self.receiver.adopt_bytes(bytes, &mut scopes) {
+            Ok(adopted) => Scene::from_publish(source, adopted),
+            Err(error) => Err(named(error, bytes, &self.tables)),
+        }
     }
 
     pub(crate) fn adopt(&mut self, publish: wire::Publish) -> Result<Scene> {
@@ -226,7 +259,73 @@ impl Session {
     }
 }
 
-/// A publication whose single view (entity 1) has `nodes`, root 0.
+/// The receiver refuses an operation outside its tables without its name.
+/// The bytes passed its size limit by then, so they are read again for it.
+fn named(
+    error: yebisu_mod_renderer::Error,
+    bytes: &[u8],
+    tables: &wire::ValidationTables,
+) -> Error {
+    if matches!(
+        error,
+        yebisu_mod_renderer::Error::Wire(wire::Error::Unknown(_))
+    ) && let Ok(envelope) = serde_json::from_slice::<wire::Envelope<wire::Publish>>(bytes)
+        && let Some(name) = tables::unlisted_op(&envelope.body, tables)
+    {
+        return Error::UnsupportedOp(name.into());
+    }
+    error.into()
+}
+
+/// Makes node `index` of the one view the list named `list`: its manifest and its
+/// scroll entity.
+pub(crate) fn with_list(
+    mut publish: wire::Publish,
+    index: usize,
+    kind: wire::ListKind,
+    item_count: usize,
+    sizes_or_estimate: wire::ListSizes,
+) -> Result<wire::Publish> {
+    let scroll = wire::EntityRef {
+        id: Counter(2),
+        incarnation: id(3)?,
+        kind: wire::EntityKind::VirtualScroll,
+    };
+    publish.entities_full.push(wire::EntityCreate {
+        r#ref: scroll.clone(),
+        rev: Counter(1),
+        config: wire::EntityConfig::VirtualScroll {},
+        state: wire::EntityState::VirtualScroll {
+            offset: wire::Point { x: 0., y: 0. },
+            anchor_key: String::new(),
+            anchor_index: 0,
+            content_rev: Counter(1),
+            request: None,
+        },
+        subscriptions: wire::Subscriptions {
+            rev: Counter(1),
+            events: Vec::new(),
+        },
+    });
+    for view in &mut publish.views_full {
+        if let Some(node) = view.nodes.get_mut(index) {
+            node.entity = Some(scroll.clone());
+            node.list_id = Some("list".into());
+        }
+        publish.list_manifests.push(wire::ListManifest {
+            list_id: "list".into(),
+            content_rev: Counter(1),
+            kind,
+            item_count,
+            sizes_or_estimate: sizes_or_estimate.clone(),
+            handler_generation: view.generation,
+        });
+    }
+    Ok(publish)
+}
+
+/// A publication whose single view (entity 1) has `nodes`, root 0. Encoding
+/// it validates it.
 pub(crate) fn publication(
     pub_rev: u64,
     generation: u64,
@@ -237,7 +336,7 @@ pub(crate) fn publication(
         incarnation: id(3)?,
         kind: wire::EntityKind::View,
     };
-    let publish = wire::Publish {
+    Ok(wire::Publish {
         pub_rev: Counter(pub_rev),
         wm: wire::OpWatermark {
             processed_op_seq: Counter(0),
@@ -270,9 +369,7 @@ pub(crate) fn publication(
         overlays_full: Vec::new(),
         list_manifests: Vec::new(),
         asset_manifests: Vec::new(),
-    };
-    publish.validate_shape()?;
-    Ok(publish)
+    })
 }
 
 fn id(n: u8) -> Result<wire::Id128> {

@@ -3,11 +3,11 @@
 //! terminal instead, beside the rail.
 use crate::{
     app::Smoke,
-    layout::{Layout, RULE, SIDEBAR_WIDTH},
+    layout::{Layout, RULE, SIDEBAR_WIDTH, SidebarSide},
     settings::sidebar_view::SidebarView,
     shell::style::{color, shadow, tint},
 };
-use gpui::{AnyElement, Context, MouseButton, Role, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, MouseButton, Role, Window, div, prelude::*, px, rgb};
 
 impl Smoke {
     /// The rail's Inbox button.
@@ -25,6 +25,7 @@ impl Smoke {
     pub(in crate::shell) fn render_inbox_drawer(
         &mut self,
         layout: &Layout,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // The sidebar is back, or a sheet took the screen.
@@ -36,14 +37,22 @@ impl Smoke {
         let selection = self.board.selection;
         let request = |this: &Self| this.terminal.navigating.as_ref().map(|n| n.request.clone());
         let navigation = request(self);
-        let left = layout.sidebar.x + layout.sidebar.width + RULE;
+        // The list opens beside the rail, on whichever side that is.
+        let side = self.look.sidebar_side;
+        let (left, right) = match side {
+            SidebarSide::Left => (px(layout.sidebar.right() + RULE), px(0.)),
+            SidebarSide::Right => (
+                px(0.),
+                window.viewport_size().width - px(layout.sidebar.x - RULE),
+            ),
+        };
         Some(
             div()
                 .absolute()
                 .top(px(layout.tab_row.y))
                 .bottom_0()
-                .left(px(left))
-                .right_0()
+                .left(left)
+                .right(right)
                 .child(
                     div()
                         .id("inbox-drawer-backdrop")
@@ -75,7 +84,10 @@ impl Smoke {
                         .h_full()
                         .w(px(SIDEBAR_WIDTH))
                         .max_w_full()
-                        .border_r_1()
+                        .map(|panel| match side {
+                            SidebarSide::Left => panel.border_r_1(),
+                            SidebarSide::Right => panel.ml_auto().border_l_1(),
+                        })
                         .border_color(rgb(color::RAISED))
                         .bg(rgb(color::SURFACE))
                         .shadow(vec![shadow::POPOVER.box_shadow()])

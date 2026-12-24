@@ -1,5 +1,13 @@
 //! An adopted publication's root view as the closed set of boxes this
 //! prototype draws. GPUI-free, so it is built on a background task.
+mod list;
+mod source;
+mod style;
+
+pub(crate) use list::List;
+pub(crate) use source::Source;
+pub(crate) use style::Style;
+
 use super::{
     Error, Result,
     tables::{ON_CLICK, ON_KEY_DOWN},
@@ -16,21 +24,8 @@ pub(crate) enum Kind {
     Column,
     Text,
     Button,
-}
-
-/// The style subset, in points and 0xRRGGBB.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Style {
-    pub(crate) width: Option<f32>,
-    pub(crate) height: Option<f32>,
-    pub(crate) padding: f32,
-    pub(crate) gap: f32,
-    pub(crate) grow: bool,
-    pub(crate) fill: bool,
-    pub(crate) full_width: bool,
-    pub(crate) center: bool,
-    pub(crate) background: Option<u32>,
-    pub(crate) color: Option<u32>,
+    /// `List` and `VirtualList`: a scrolling column ([`SceneNode::list`]).
+    List,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +33,8 @@ pub(crate) struct SceneNode {
     pub(crate) kind: Kind,
     pub(crate) text: Option<String>,
     pub(crate) style: Style,
+    /// What the manifest says of the rows; `Some` exactly for [`Kind::List`].
+    pub(crate) list: Option<List>,
     /// Callback IDs; the event's target is the node index (`Action.target`).
     pub(crate) click: Option<u64>,
     pub(crate) key: Option<u64>,
@@ -48,6 +45,7 @@ pub(crate) struct SceneNode {
 /// names the same node the runner published.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene {
+    pub(crate) source: Source,
     pub(crate) generation: u64,
     pub(crate) pub_rev: u64,
     pub(crate) root: usize,
@@ -58,10 +56,15 @@ impl Scene {
     /// The first view of `publish` (its root view: the prototype draws no
     /// ChildView). `publish` must already be adopted by `CopyReceiver`, which
     /// checked indices, cycles and limits.
-    pub(crate) fn from_publish(publish: &wire::Publish) -> Result<Self> {
+    pub(crate) fn from_publish(source: Source, publish: &wire::Publish) -> Result<Self> {
         let view = publish.views_full.first().ok_or(Error::NoView)?;
-        let nodes = view.nodes.iter().map(node).collect::<Result<Vec<_>>>()?;
+        let nodes = view
+            .nodes
+            .iter()
+            .map(|wire| node(wire, view.generation, &publish.list_manifests))
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
+            source,
             generation: view.generation.0,
             pub_rev: publish.pub_rev.0,
             root: view.root,
@@ -72,6 +75,13 @@ impl Scene {
     pub(crate) fn node(&self, index: usize) -> Option<&SceneNode> {
         self.nodes.get(index)
     }
+
+    /// Whether the same runner published `other` after this scene. A runner
+    /// never reuses a generation, so an older one is an older publication.
+    pub(crate) fn precedes(&self, other: &Self) -> bool {
+        self.source == other.source
+            && (self.generation, self.pub_rev) < (other.generation, other.pub_rev)
+    }
 }
 
 fn kind(component: wire::Component) -> Result<Kind> {
@@ -81,15 +91,27 @@ fn kind(component: wire::Component) -> Result<Kind> {
         wire::Component::VFlex => Kind::Column,
         wire::Component::Text => Kind::Text,
         wire::Component::Button => Kind::Button,
+        wire::Component::List | wire::Component::VirtualList => Kind::List,
         other => return Err(Error::UnsupportedComponent(other)),
     })
 }
 
-fn node(wire: &wire::Node) -> Result<SceneNode> {
+fn node(
+    wire: &wire::Node,
+    generation: wire::Counter,
+    manifests: &[wire::ListManifest],
+) -> Result<SceneNode> {
+    let kind = kind(wire.component)?;
+    let list = if kind == Kind::List {
+        Some(List::of(wire, generation, manifests)?)
+    } else {
+        None
+    };
     let mut out = SceneNode {
-        kind: kind(wire.component)?,
+        kind,
         text: wire.text.clone(),
         style: Style::default(),
+        list,
         click: None,
         key: None,
         children: wire.children.clone(),
@@ -101,52 +123,20 @@ fn node(wire: &wire::Node) -> Result<SceneNode> {
 }
 
 fn apply(node: &mut SceneNode, op: &wire::Op) -> Result<()> {
-    let style = &mut node.style;
     match op {
-        wire::Op::NullaryStyle { name, .. } => match name.as_str() {
-            "flex_1" => style.grow = true,
-            "size_full" => style.fill = true,
-            "items_center" => style.center = true,
-            "w_full" => style.full_width = true,
-            other => return Err(Error::UnsupportedOp(other.into())),
-        },
-        wire::Op::ParamStyle { name, args } => match name.as_str() {
-            "w" => style.width = Some(dimension(name, args)?),
-            "h" => style.height = Some(dimension(name, args)?),
-            "p" => style.padding = dimension(name, args)?,
-            "gap" => style.gap = dimension(name, args)?,
-            "bg" => style.background = Some(color(name, args)?),
-            "text_color" => style.color = Some(color(name, args)?),
-            other => return Err(Error::UnsupportedOp(other.into())),
-        },
-        wire::Op::Callback { name, id } => match name.as_str() {
-            ON_CLICK => node.click = Some(id.0),
-            ON_KEY_DOWN => node.key = Some(id.0),
-            other => return Err(Error::UnsupportedOp(other.into())),
-        },
+        wire::Op::NullaryStyle { name, .. } => node.style.nullary(name),
+        wire::Op::ParamStyle { name, args } => node.style.param(name, args),
+        wire::Op::Callback { name, id } => {
+            match name.as_str() {
+                ON_CLICK => node.click = Some(id.0),
+                ON_KEY_DOWN => node.key = Some(id.0),
+                other => return Err(Error::UnsupportedOp(other.into())),
+            }
+            Ok(())
+        }
         wire::Op::Method { name, .. }
         | wire::Op::ActionCallback { name, .. }
-        | wire::Op::Slot { name, .. } => return Err(Error::UnsupportedOp(name.clone())),
-        wire::Op::StateStyle { name, .. } => {
-            return Err(Error::UnsupportedOp(format!("{name:?}")));
-        }
-    }
-    Ok(())
-}
-
-fn dimension(name: &str, args: &[wire::Argument]) -> Result<f32> {
-    match args {
-        // The wire checked it is finite and positive.
-        [wire::Argument::Dimension(v)] => Ok(*v as f32),
-        _ => Err(Error::StyleArgument(name.into())),
-    }
-}
-
-fn color(name: &str, args: &[wire::Argument]) -> Result<u32> {
-    match args {
-        [wire::Argument::Number(v)] if (0.0..=f64::from(0xFF_FFFF_u32)).contains(v) => {
-            Ok(*v as u32)
-        }
-        _ => Err(Error::StyleArgument(name.into())),
+        | wire::Op::Slot { name, .. } => Err(Error::UnsupportedOp(name.clone())),
+        wire::Op::StateStyle { name, .. } => Err(Error::UnsupportedOp(format!("{name:?}"))),
     }
 }

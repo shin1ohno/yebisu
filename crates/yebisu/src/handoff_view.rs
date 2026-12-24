@@ -311,7 +311,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
             if tap {
                 self.focus_pane_at(event.position, window, cx);
             }
@@ -376,7 +376,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
             if self.focus_pane_of(cell, cx) {
                 return;
             }

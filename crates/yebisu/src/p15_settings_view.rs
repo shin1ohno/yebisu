@@ -2,9 +2,11 @@
 pub(crate) mod editor;
 mod editor_view;
 pub(crate) mod field;
+pub(crate) mod imported;
 pub(crate) mod publication;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) mod qa;
+pub(crate) mod theme_row;
 mod worker;
 use crate::{
     app::Smoke,
@@ -12,8 +14,9 @@ use crate::{
     settings_pages::Page,
     theme_picker::{Palette, SUPPORTED},
 };
-use gpui::{AnyElement, Context, div, prelude::*, rgb};
+use gpui::{AnyElement, Context, div, prelude::*};
 use std::time::Instant;
+use theme_row::theme_row;
 
 impl Smoke {
     /// A snapshot is projected only through the live entry and authority fence.
@@ -75,33 +78,15 @@ impl Smoke {
         let host_line = host_line(&target);
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
-            content = content.children(SUPPORTED.iter().copied().map(|palette| {
-                div()
-                    .id(palette.key())
-                    .debug_selector(move || palette.key().to_owned())
-                    .role(gpui::Role::Button)
-                    .aria_label(palette.label())
-                    .min_h(gpui::px(44.))
-                    .p_2()
-                    .bg(rgb(if palette == self.local_theme {
-                        0x3b4252
-                    } else {
-                        0x101419
-                    }))
-                    .child(format!(
-                        "{}{}",
-                        palette.label(),
-                        if palette == self.local_theme {
-                            " · selected"
-                        } else {
-                            ""
-                        }
-                    ))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
-                    )
-                    .children(theme_mark(palette))
-            }));
+            content = content
+                .children(SUPPORTED.iter().copied().map(|palette| {
+                    theme_row(palette.key(), palette.label(), palette == self.local_theme)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
+                        )
+                        .children(theme_mark(palette))
+                }))
+                .child(self.render_imported_theme(cx));
         } else {
             content = content.child("Local settings unavailable");
         }
@@ -209,6 +194,7 @@ fn theme_mark(palette: Palette) -> Option<AnyElement> {
         Palette::HighContrast => {
             crate::qa_ax::mark(ids::SETTINGS_THEME_HIGH_CONTRAST, palette.label())
         }
+        Palette::Imported => None,
     }
 }
 

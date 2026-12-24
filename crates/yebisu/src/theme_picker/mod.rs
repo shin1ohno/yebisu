@@ -1,5 +1,10 @@
 //! Local-only theme selection. No host input, Follow mode, filesystem or UI writer.
-//! The catalog deliberately contains only palettes implemented by the consumer.
+//! The catalog deliberately contains only palettes implemented by the consumer;
+//! `custom` reads the one imported theme beside them.
+pub(crate) mod custom;
+#[cfg(test)]
+#[path = "legibility_tests.rs"]
+pub(crate) mod legibility;
 #[cfg(test)]
 mod tests;
 
@@ -8,8 +13,11 @@ pub(crate) enum Palette {
     #[default]
     OwnerDefault,
     HighContrast,
+    /// The theme in `custom`, kept in its own file.
+    Imported,
 }
 
+/// The built-in themes.
 pub(crate) const SUPPORTED: &[Palette] = &[Palette::OwnerDefault, Palette::HighContrast];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,12 +30,14 @@ impl Palette {
         match self {
             Self::OwnerDefault => "owner-default",
             Self::HighContrast => "high-contrast",
+            Self::Imported => "imported",
         }
     }
     pub fn from_key(key: &str) -> Result<Self, Error> {
         match key {
             "owner-default" => Ok(Self::OwnerDefault),
             "high-contrast" => Ok(Self::HighContrast),
+            "imported" => Ok(Self::Imported),
             _ => Err(Error::UnsupportedPalette),
         }
     }
@@ -36,18 +46,20 @@ impl Palette {
         match self {
             Self::OwnerDefault => "Owner default",
             Self::HighContrast => "High contrast",
+            Self::Imported => "Imported theme",
         }
     }
 
     /// Optional role override; ANSI palette and owner default are unchanged.
     pub fn colors(self) -> Option<Colors> {
         match self {
-            Self::OwnerDefault => None,
+            Self::OwnerDefault | Self::Imported => None,
             Self::HighContrast => Some(Colors {
                 background: 0x000000,
                 foreground: 0xffffff,
                 muted: 0xa0a0a0,
                 primary: 0x00ffff,
+                terminal_selection: None,
             }),
         }
     }
@@ -59,6 +71,8 @@ pub(crate) struct Colors {
     pub foreground: u32,
     pub muted: u32,
     pub primary: u32,
+    /// Selected terminal text; without it `primary` marks it.
+    pub terminal_selection: Option<u32>,
 }
 
 /// Absence preserves Theme::default. Unsupported persisted data is not reset.

@@ -1,5 +1,11 @@
 //! UIKit/GPUI adapter. Settings flush precedes reconnect's suspension early return.
-use crate::{app::Smoke, settings::Values};
+use crate::{
+    app::Smoke,
+    settings::{
+        Values,
+        font::{Key, TerminalFont},
+    },
+};
 
 impl Smoke {
     #[cfg(target_os = "ios")]
@@ -109,6 +115,7 @@ impl Smoke {
             agent_groups: self.shell.sidebar.agent_groups,
             hosts_folded: self.shell.sidebar.hosts_folded,
             text_scale: self.text_scale.chosen,
+            look: self.look.clone(),
         }
     }
     /// The Input options and Return read by the key encoder, the toolbar
@@ -181,6 +188,7 @@ impl Smoke {
             self.shell.sidebar.agent_groups = host.draft.agent_groups;
             self.shell.sidebar.hosts_folded = host.draft.hosts_folded;
             self.text_scale.chosen = host.draft.text_scale;
+            self.look = host.draft.look.clone();
             self.adopt_input_settings(&values);
             cx.notify();
         }
@@ -307,10 +315,20 @@ impl Smoke {
         family: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.change_settings_font(Key::Family, |font| font.family = family, cx);
+    }
+
+    /// An explicit choice of one value of the terminal font.
+    pub(crate) fn change_settings_font(
+        &mut self,
+        key: Key,
+        change: impl FnOnce(&mut TerminalFont),
+        cx: &mut gpui::Context<Self>,
+    ) {
         let mut values = self.settings_values();
-        values.font.family = family;
+        change(&mut values.font);
         if let Some(host) = &mut self.settings {
-            host.edit_font_family(values.clone());
+            host.edit_font(values.clone(), key);
         }
         self.apply_settings(values, cx);
     }
@@ -343,6 +361,7 @@ impl Smoke {
         self.shell.sidebar.agent_groups = values.agent_groups;
         self.shell.sidebar.hosts_folded = values.hosts_folded;
         self.text_scale.chosen = values.text_scale;
+        self.look = values.look.clone();
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {
             host.edit(values);

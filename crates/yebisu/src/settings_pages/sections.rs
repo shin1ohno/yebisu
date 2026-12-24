@@ -68,7 +68,7 @@ impl Section {
             Self::Theme => "Theme",
             Self::Sidebar => "Sidebar",
             Self::Input => "Input",
-            Self::Shortcuts => "Shortcuts",
+            Self::Shortcuts => "Shortcuts and gestures",
             Self::Connection => "Connection",
             Self::Notifications => "Notifications",
             Self::HostsAndKeys => "Hosts and keys",

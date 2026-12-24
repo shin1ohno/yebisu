@@ -1,11 +1,11 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{input::Input, observation::Observation};
+#[cfg(target_os = "ios")]
+use gpui::App;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
     rgb,
 };
-#[cfg(target_os = "ios")]
-use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
 
 const TITLE: &str = "yebisu · GPUI 0.3.12 · P0";
@@ -61,9 +61,13 @@ pub(crate) struct Smoke {
     pub(crate) settings_page: crate::settings_pages::Page,
     pub(crate) settings_fonts: Vec<String>,
     pub(crate) settings_fonts_loading: bool,
+    pub(crate) settings_family: crate::settings_sheet::FamilyPicker,
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
+    pub(crate) look: crate::settings::look::Look,
+    pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
+    pub(crate) window_title: crate::window_title::WindowTitle,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
     pub(crate) terminal_focus: FocusHandle,
@@ -241,10 +245,14 @@ impl Smoke {
             settings_page: crate::settings_pages::Page::Fonts,
             settings_fonts: Vec::new(),
             settings_fonts_loading: false,
+            settings_family: Default::default(),
             key_ticket: None,
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
             text_scale: Default::default(),
+            look: Default::default(),
+            theme_import: Default::default(),
+            window_title: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             input: Input::default(),
@@ -316,6 +324,8 @@ impl Render for Smoke {
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
+        self.look.apply_to_frame();
+        self.sync_window_title(window);
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
         #[cfg(target_os = "ios")]
@@ -613,7 +623,7 @@ pub(crate) fn run() {
 /// process stays in `run`.
 #[cfg(target_os = "ios")]
 fn open_main_window(cx: &mut App) {
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    match cx.open_window(crate::window_title::window_options(), |window, cx| {
         let entity = cx.new(Smoke::new);
         let notification_owner = entity.downgrade();
         cx.on_system_notification_response(move |response, cx| {

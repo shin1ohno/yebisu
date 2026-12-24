@@ -190,7 +190,7 @@ impl Smoke {
             .debug_selector(|| "sidebar-agent-menu".to_owned())
             .w(px(AGENT_MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])

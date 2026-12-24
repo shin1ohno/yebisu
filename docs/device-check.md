@@ -1215,3 +1215,20 @@ swipe feels, nor a real daemon's answer to Esc.
 | IN3 | The same for a Herdr 2 agent in another tab, and in another space of the host | The agent stops; the row says Esc sent; the terminal on the computer keeps its size |
 | IN4 | Let an agent finish while another one is open, then open it | A blue dot, also on the rail's Inbox button; it goes when the agent is on screen |
 | IN5 | At Slide Over and at a Split View third, open the Inbox | The drawer, or the list beside the rail, opens and closes |
+
+## Terminal font (owner, physical iPad; pending)
+
+Settings › Display, with a connected terminal that shows
+`printf 'il1 0O ag \033[1mBOLD ag\033[0m 日本語 ┌──┐\n'`.
+
+1. Text weight Bold, then Regular; Bold weight Regular, then Bold. Check that each changes
+   only its own text and stays after the app is closed and opened.
+2. Character shapes: turn on `0`, `g` and `1`. Check the terminal draws them in regular and
+   bold text.
+3. Letter spacing 80%, 100% and 130%. Check that the column count changes, box lines join,
+   Japanese text does not overlap, a tap selects the character under it, and the Japanese
+   candidate window opens at the caret.
+4. Family (a build with `SHOWN = true` in `settings_sheet/view/family.rs`): open the list.
+   Check that it opens without a visible pause and lists only fixed-pitch fonts, then choose
+   Menlo and Courier New and repeat the check of step 3 at 100%. If both hold, the switch
+   can stay on.
