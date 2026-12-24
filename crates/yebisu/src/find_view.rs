@@ -4,6 +4,7 @@ use crate::{
     find::{
         Search, State, adapter,
         closing_press::ClosingPress,
+        core_find::{self, CoreFind},
         field::{Event, Field},
     },
     live::Live,
@@ -25,7 +26,10 @@ pub(crate) struct FindBar {
     /// the window's native Edit policy.
     focus: FocusHandle,
     pub search: Search,
-    inbox: Arc<Mutex<Live>>,
+    pub inbox: Arc<Mutex<Live>>,
+    /// The search of a Herdr 2 terminal; `None` over Herdr 1, whose daemon
+    /// searches.
+    pub core: Option<CoreFind>,
     _changed: Subscription,
 }
 
@@ -53,11 +57,10 @@ pub(crate) struct OpenRetry {
 }
 pub(crate) fn available(terminal: &crate::terminal_view::TerminalView) -> bool {
     terminal.open
-        && !terminal.core_mode
-        && terminal.core.is_none()
+        && terminal.core_mode == terminal.core.is_some()
         && !terminal.reconnect.suspended
         && terminal.navigating.is_none()
-        && adapter::capable(&terminal.live)
+        && (terminal.core_mode || adapter::capable(&terminal.live))
         && adapter::scope(
             &terminal.live,
             &terminal.reconnect.target,
@@ -65,14 +68,14 @@ pub(crate) fn available(terminal: &crate::terminal_view::TerminalView) -> bool {
         )
         .is_some()
 }
-fn pane<'a>(live: &'a Live, id: &str) -> Option<&'a PaneSurfacePane> {
+pub(crate) fn pane<'a>(live: &'a Live, id: &str) -> Option<&'a PaneSurfacePane> {
     live.surface
         .as_ref()?
         .panes
         .iter()
         .find(|p| p.pane_id == id)
 }
-fn viewport_top(pane: &PaneSurfacePane) -> u32 {
+pub(crate) fn viewport_top(pane: &PaneSurfacePane) -> u32 {
     pane.scroll.map_or(0, |s| {
         u32::try_from(
             s.max_offset_from_bottom
@@ -108,7 +111,8 @@ impl Smoke {
             cx.notify();
             return;
         };
-        if !adapter::capable(&live) {
+        let core = self.terminal.core_mode.then(CoreFind::default);
+        if core.is_none() && !adapter::capable(&live) {
             return;
         }
         let Some(scope) = adapter::scope(
@@ -167,11 +171,16 @@ impl Smoke {
         let focus = field.read(cx).focus.clone();
         focus.focus(window, cx);
         window.request_virtual_keyboard();
+        let mut search = Search::new(scope, true);
+        if core.is_some() {
+            search.patience = core_find::PATIENCE;
+        }
         self.find = Some(FindBar {
             field,
             focus,
-            search: Search::new(scope, true),
+            search,
             inbox,
+            core,
             _changed: changed,
         });
         window.notify_text_input_changed(&self.terminal_focus);
@@ -237,6 +246,9 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
+        if self.find.as_ref().is_some_and(|bar| bar.core.is_some()) {
+            return self.poll_core_find(cx);
+        }
         let Some(bar) = self.find.as_mut() else {
             return;
         };
@@ -463,15 +475,20 @@ impl Smoke {
         let Some(pane) = pane(&self.terminal.live, &result.pane_id) else {
             return out;
         };
-        if pane.content_revision != result.content_revision {
-            return out;
-        }
+        let (matches, current) = match (&bar.core, &self.terminal.live.surface) {
+            (Some(core), Some(surface)) => core_find::drawn(surface, pane, &bar.search, core),
+            _ if pane.content_revision != result.content_revision => return out,
+            _ => (
+                result.matches.clone(),
+                result.current.and_then(|index| usize::try_from(index).ok()),
+            ),
+        };
         if pane.inner_rect.width == 0 || pane.inner_rect.height == 0 {
             return out;
         }
         let top = viewport_top(pane);
         let bottom = top.saturating_add(u32::from(pane.inner_rect.height));
-        for (index, range) in result.matches.iter().enumerate() {
+        for (index, range) in matches.iter().enumerate() {
             for row in range.start.row.max(top)..=range.end.row.min(bottom.saturating_sub(1)) {
                 let start = if row == range.start.row {
                     range.start.col
@@ -495,7 +512,7 @@ impl Smoke {
                         row: pane.inner_rect.y.saturating_add(y),
                         columns: pane.inner_rect.x.saturating_add(start)
                             ..pane.inner_rect.x.saturating_add(end),
-                        tint: if result.current == u32::try_from(index).ok() {
+                        tint: if current == Some(index) {
                             crate::terminal_painter::Tint::CurrentMatch
                         } else {
                             crate::terminal_painter::Tint::Match

@@ -81,7 +81,7 @@ pub(super) fn evaluate(
     if local(command) {
         return Ok(());
     }
-    if terminal.core_mode && matches!(command, Command::Find | Command::Workspace) {
+    if terminal.core_mode && command == Command::Workspace {
         return Err(R::Unsupported);
     }
     if !terminal.core_mode && command == Command::ResizeMode {

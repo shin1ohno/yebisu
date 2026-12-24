@@ -27,6 +27,10 @@ sheprd-backend.workspace = true
 sheprd-terminal.workspace = true
 sheprd-commands.workspace = true
 sheprd-i18n.workspace = true
+# The fork emulator, already built through sheprd-core-client: Find reads a
+# Herdr 2 terminal's history with it (#89), and the pin test in
+# core/screen_tests/wrap.rs the Herdr 2 fixture (#141).
+sheprd-terminal.workspace = true
 serde_json.workspace = true
 unicode-width.workspace = true
 tracing.workspace = true

@@ -31,6 +31,7 @@ mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
 pub(crate) mod escape;
+pub(crate) mod find;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -204,6 +205,8 @@ pub(crate) enum Command {
     /// Close Space (#231): space `id` leaves the `default` core's document
     /// and its terminals end.
     CloseDocSpace(String),
+    /// Searches a pane's history and screen, for the open find bar.
+    Find(find::Ask),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;

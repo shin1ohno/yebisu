@@ -1,7 +1,7 @@
 use super::{
     Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
-    herdr_doc,
+    find, herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
     keep::{self, Keep},
     screen, sort_sessions,
@@ -226,6 +226,7 @@ pub(super) fn run(
     let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
+    let mut finder = find::Finder::default();
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
     while !stop.load(Ordering::Acquire) {
@@ -381,6 +382,7 @@ pub(super) fn run(
                 Command::SendEscape { address, reply } => {
                     active.escape(&backend, active_layout(&workspace), address, reply);
                 }
+                Command::Find(ask) => finder.ask(&backend, ask),
                 #[cfg(test)]
                 Command::PauseInput(gate) => gate.wait()?,
                 #[cfg(test)]

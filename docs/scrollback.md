@@ -261,3 +261,13 @@ boundary at 1,073,741,824, the four-pane fill measurement and the stabilization 
 Revert the yebisu policy commit (or ship the prior build): the next attach asks for no
 history and keeps 10,000 rows. The server keeps its history. Do not lower the fork pin
 while the code still calls `with_attach_history`.
+
+## Find on Herdr 2 (issue 89)
+
+A core has no search. The find bar's first search attaches a second, observing
+view of the terminal (`core/find.rs`): it types nothing, leaves the size alone,
+asks for the same 10,000 rows as a normal attach and ends with the bar. Rows
+older than that are not searched, even while the drawn view still holds them.
+The drawn view scrolls to a match with the wheel, so a terminal whose program
+reads the mouse shows the count but does not move. Letter case counts only when
+the query has a capital letter.

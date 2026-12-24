@@ -247,7 +247,8 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Tab | CloseTab
+        Find | Tab
+            | CloseTab
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
