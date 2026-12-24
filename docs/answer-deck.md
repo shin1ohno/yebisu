@@ -185,17 +185,24 @@ Claude Code:
 | `stop` | permission, question; not a subagent | deny with a fixed message: the owner said no, stop and wait for them |
 | `decline` | a subagent's permission or question | deny with a fixed message: it goes on |
 | `tell` (text required) | all | deny with the text as the owner's words: it goes on |
-| `plan-each` | plan | allow, the drawn plan, `setMode default` |
+| `plan-each` | plan | allow, the drawn plan, `setMode default`, which only ever asks more |
 | `plan-edits` (`danger`) | plan | allow, the drawn plan, `setMode acceptEdits` |
 | `answer` | question | allow with the answers |
 | `release` | all | nothing: the question goes back to the terminal |
 
 - The helper never sends `interrupt`. After the terminal had answered one call,
   a late deny with `interrupt` cancelled the next, unanswered question in every
-  recorded version from 2.1.41 to 2.1.358. A late allow or plain deny never
-  touched another request, in 14 versions from 2.0.45 on. So the terminal's own
-  No stops the agent at once, and the deck's asks it to stop; the card says
-  "asks the agent to stop".
+  recorded version from 2.1.41 to 2.1.358. So the terminal's own No stops the
+  agent at once, and the deck's asks it to stop; the card says "asks the agent
+  to stop".
+- `updatedPermissions` (`always`, `plan-edits`) is offered only from 2.1.286 on.
+  In six recorded versions from 2.1.41 to 2.1.241 a late allow with a rule or a
+  mode ran the next question unasked, and the ones after it. Below 2.1.286 a
+  plan's Yes that changes the mode is in `terminal_only`. A version is accepted
+  from the recordings, never by guess: a newer one is recorded again before the
+  limit moves.
+- A late plain allow or plain deny, an allow with `updatedInput` and a late
+  question answer never touched another request in any recorded version.
 - No choice that lets the call run takes text: the agent would never see it. An
   answer with text for such a choice is refused.
 - `always` is offered only when the dialog was read from the screen, its label
