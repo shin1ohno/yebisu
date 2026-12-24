@@ -1,4 +1,11 @@
 //! Pick the SSH destination before choosing the daemon on that host.
+#[path = "new_space_check.rs"]
+mod check;
+
+use self::check::Checked;
+pub(super) use self::check::KnownKinds;
+#[cfg(test)]
+pub(super) use self::check::TestCheck;
 use super::new_space_choices;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -57,10 +64,42 @@ impl Chooser {
         }
     }
 
-    fn selection(&self) -> Option<(&str, HerdrKind)> {
-        if self.checking {
-            return None;
+    /// The check of host `index` answered. It only adds to what is shown: a
+    /// kind the user picked while it ran stays picked.
+    fn finish_check(&mut self, index: usize, result: Checked) {
+        if self.selected_host != Some(index) {
+            return;
         }
+        self.checking = false;
+        let kinds = match result {
+            Ok(kinds) => kinds,
+            Err(reason) => {
+                self.error = Some(format!(
+                    "Unable to check Herdr versions: {}. Tap the host to try again.",
+                    reason.trim_end_matches('.')
+                ));
+                return;
+            }
+        };
+        let Some(host) = self.hosts.get_mut(index) else {
+            return;
+        };
+        host.kinds.extend(kinds);
+        host.kinds = new_space_choices(&host.kinds);
+        if self.choice.is_none() {
+            self.select_host(index);
+        }
+    }
+
+    /// The picked host was checked and has no Herdr.
+    fn no_herdr(&self) -> bool {
+        self.selected_host.is_some()
+            && !self.checking
+            && self.choice.is_none()
+            && self.error.is_none()
+    }
+
+    fn selection(&self) -> Option<(&str, HerdrKind)> {
         let (index, kind) = self.choice?;
         Some((self.hosts.get(index)?.name.destination(), kind))
     }
@@ -122,7 +161,7 @@ impl Smoke {
             .keys()
             .cloned()
             .map(|host| (host, HerdrKind::Herdr2));
-        let hosts = host_choices(
+        let mut hosts = host_choices(
             &self.setup,
             entries
                 .into_iter()
@@ -130,6 +169,11 @@ impl Smoke {
                 .map(|entry| (entry.host, entry.kind))
                 .chain(remembered),
         );
+        for host in &mut hosts {
+            let known = self.shell.herdr2.known_kinds.of(host.name.destination());
+            host.kinds.extend_from_slice(known);
+            host.kinds = new_space_choices(&host.kinds);
+        }
         self.input_transition(|this| {
             if let Some(core) = &this.terminal.core {
                 core.invalidate_input();
@@ -155,7 +199,6 @@ impl Smoke {
 
     fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.herdr2.new_space = None;
-        #[cfg(all(target_os = "ios", not(test)))]
         self.shell.herdr2.host_probe.take();
         self.return_keys_to_terminal(window, cx);
     }
@@ -206,58 +249,38 @@ impl Smoke {
         cx.notify();
     }
 
-    fn select_new_space_host(&mut self, index: usize, _cx: &mut Context<Self>) {
-        let Some(chooser) = self.shell.herdr2.new_space.as_mut() else {
+    fn select_new_space_host(&mut self, index: usize, cx: &mut Context<Self>) {
+        let state = &mut self.shell.herdr2;
+        // The check of the host picked before is dropped.
+        state.host_probe.take();
+        let Some(chooser) = state.new_space.as_mut() else {
             return;
         };
         chooser.select_host(index);
-        #[cfg(all(target_os = "ios", not(test)))]
-        {
-            let Some(host) = chooser.hosts.get(index) else {
-                return;
-            };
-            if cfg!(target_abi = "sim") && std::env::var_os("YEBISU_CORE_QA").is_some() {
-                return;
-            }
-            let destination = host.name.destination().to_owned();
+        chooser.checking = false;
+        let Some(host) = chooser.hosts.get(index) else {
+            return;
+        };
+        let destination = host.name.destination().to_owned();
+        let Some(worker) = check::start(state, &destination, cx) else {
+            return;
+        };
+        if let Some(chooser) = state.new_space.as_mut() {
             chooser.checking = true;
-            let worker = _cx.background_executor().spawn(async move {
-                use sheprd_client::ssh::{HostProbe, probe_host};
-                let primary = probe_host(&destination, super::HERDR2_SESSION).ok();
-                let mut kinds = Vec::new();
-                if matches!(primary, Some(HostProbe::Running | HostProbe::Stopped)) {
-                    kinds.push(HerdrKind::Herdr1);
-                }
-                if matches!(
-                    primary,
-                    Some(HostProbe::CoreAvailable | HostProbe::OutdatedCoreAvailable)
-                ) || crate::core::discover_host(&destination, || false)
-                    .is_ok_and(|host| host.installed)
-                {
-                    kinds.push(HerdrKind::Herdr2);
-                }
-                kinds
-            });
-            self.shell.herdr2.host_probe = Some(_cx.spawn(async move |weak, cx| {
-                let kinds = worker.await;
-                let _ = weak.update(cx, |this, cx| {
-                    let Some(chooser) = this.shell.herdr2.new_space.as_mut() else {
-                        return;
-                    };
-                    if chooser.selected_host != Some(index) {
-                        return;
-                    }
-                    let Some(host) = chooser.hosts.get_mut(index) else {
-                        return;
-                    };
-                    host.kinds.extend(kinds);
-                    host.kinds = new_space_choices(&host.kinds);
-                    chooser.checking = false;
-                    chooser.select_host(index);
-                    cx.notify();
-                });
-            }));
         }
+        state.host_probe = Some(cx.spawn(async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update(cx, |this, cx| {
+                let state = &mut this.shell.herdr2;
+                if let Ok(kinds) = &result {
+                    state.known_kinds.record(&destination, kinds);
+                }
+                if let Some(chooser) = state.new_space.as_mut() {
+                    chooser.finish_check(index, result);
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn new_herdr1_space(&mut self, host: &str, cx: &mut Context<Self>) {
@@ -396,7 +419,7 @@ impl Smoke {
         let picked = chooser.choice;
         let selected_host = chooser.selected_host;
         let checking = chooser.checking;
-        let no_kind = selected_host.is_some() && !checking && picked.is_none();
+        let no_kind = chooser.no_herdr();
         let hosts = chooser.hosts.iter().enumerate().map(|(index, host)| {
             choice_button(
                 ("new-space-host", index),
@@ -464,13 +487,29 @@ impl Smoke {
                     .child("New space"),
             )
             .child(host_list)
-            .when(checking, |panel| panel.child("Checking Herdr versions…"))
-            .when(no_kind, |panel| {
-                panel.child("No Herdr connection available for this host")
+            .child(div().flex().children(kinds))
+            // One line that stays, so an answer does not move the buttons.
+            .when(selected_host.is_some(), |panel| {
+                let (name, status) = if checking {
+                    ("new-space-checking", "Checking Herdr versions…")
+                } else if no_kind {
+                    (
+                        "new-space-no-herdr",
+                        "No Herdr connection available for this host",
+                    )
+                } else {
+                    ("new-space-checked", "\u{a0}")
+                };
+                panel.child(
+                    div()
+                        .debug_selector(|| name.into())
+                        .text_color(rgb(style::color::MUTED))
+                        .child(status),
+                )
             })
-            .when(!checking, |panel| panel.child(div().flex().children(kinds)))
             .children(chooser.error.as_ref().map(|reason| {
                 div()
+                    .debug_selector(|| "new-space-error".into())
                     .text_color(rgb(style::color::RED))
                     .child(reason.clone())
             }))
@@ -541,6 +580,9 @@ fn choice_button(
         .child(label)
 }
 
+#[cfg(test)]
+#[path = "new_space_check_tests.rs"]
+mod check_tests;
 #[cfg(test)]
 #[path = "new_space_tests.rs"]
 mod tests;
