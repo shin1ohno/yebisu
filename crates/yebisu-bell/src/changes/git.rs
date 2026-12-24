@@ -13,9 +13,10 @@
 //! Only questions that run nothing are asked of the real Git directory:
 //! `rev-parse` and `config --list`. The switches below are given there too.
 
-use super::Error;
+use super::{Error, plain};
 use std::{
     ffi::{OsStr, OsString},
+    io::Read as _,
     os::unix::fs::{DirBuilderExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     process::Stdio,
@@ -97,6 +98,9 @@ impl Git {
             .current_dir(&self.folder)
             .env_clear()
             .envs([
+                // Goes before `protocol.NAME.allow`, which goes before the
+                // `protocol.allow` above and may be the repository's.
+                ("GIT_ALLOW_PROTOCOL", "none"),
                 ("GIT_ATTR_NOSYSTEM", "1"),
                 ("GIT_CONFIG_NOSYSTEM", "1"),
                 ("GIT_NO_LAZY_FETCH", "1"),
@@ -156,7 +160,7 @@ pub(super) struct Repository {
     /// The owner's own list of ignored files.
     global_exclude: Option<PathBuf>,
     settings: Vec<(String, String)>,
-    /// The owner chose not to see new files here.
+    /// The owner chose not to see new files.
     hide_untracked: bool,
 }
 
@@ -187,7 +191,9 @@ impl Repository {
             "info/exclude",
             "--show-object-format",
         ];
-        let commit = ["rev-parse", "--quiet", "--verify", "HEAD^{commit}"];
+        // Without `^{commit}`, which would read the object, and fetch it when
+        // it is missing. The bench finds out whether it is there.
+        let commit = ["rev-parse", "--quiet", "--verify", "HEAD"];
         let settings = ["config", "--list", "--null", "--show-scope"];
         let (places, commit, settings) = tokio::join!(
             git.run(places, MAX_FACTS),
@@ -244,7 +250,8 @@ impl Repository {
                 && value.bytes().all(|byte| byte.is_ascii_alphanumeric());
             if plain && STORAGE.contains(&name) {
                 self.settings.push((name.to_owned(), value.to_owned()));
-            } else if name == "status.showuntrackedfiles" {
+            } else if name == "status.showuntrackedfiles" && scope == "global" {
+                // An agent could write it into the repository.
                 self.hide_untracked = matches!(value, "no" | "false");
             } else if name == "core.excludesfile" && scope == "global" {
                 self.global_exclude = Some(match (value.strip_prefix("~/"), home) {
@@ -268,13 +275,10 @@ impl Repository {
             "[core]\n\trepositoryformatversion = 0\n"
         };
         tokio::fs::write(at("config"), config).await?;
-        // A copy: refreshing an index writes it.
-        match tokio::fs::metadata(&self.index).await {
-            Ok(index) if index.len() > MAX_INDEX => return Err(Error::TooLarge),
-            Ok(_) => drop(tokio::fs::copy(&self.index, at("index")).await?),
-            // Nothing was ever added.
-            Err(_) => {}
-        }
+        let (index, copy) = (self.index.clone(), at("index"));
+        tokio::task::spawn_blocking(move || copy_index(&index, &copy))
+            .await
+            .map_err(|_| Error::Interrupted)??;
         self.link_shared_index(&directory.0).await?;
         let mut variables = vec![
             ("GIT_CONFIG_GLOBAL", OsString::from("/dev/null")),
@@ -302,13 +306,36 @@ impl Repository {
         let mut linked = 0;
         while let Ok(Some(entry)) = entries.next_entry().await {
             let name = entry.file_name();
-            if name.to_string_lossy().starts_with("sharedindex.") && linked < 8 {
+            let shared = name.to_string_lossy().starts_with("sharedindex.");
+            // Reading a pipe would only end with the time limit.
+            let plain = entry.file_type().await.is_ok_and(|kind| kind.is_file());
+            if shared && plain && linked < 8 {
                 linked += 1;
                 tokio::fs::symlink(entry.path(), bench.join(name)).await?;
             }
         }
         Ok(())
     }
+}
+
+/// Copies the index, because refreshing one writes it. The copy keeps its time:
+/// Git reads a file again when the file is not older than the index, since such
+/// a change may leave size and time as they were.
+fn copy_index(index: &Path, copy: &Path) -> Result<(), Error> {
+    let mut index = match plain::open(index) {
+        Ok(index) => index,
+        // Nothing was ever added.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(Error::Failed("reading the index")),
+    };
+    let about = index.metadata()?;
+    if about.len() > MAX_INDEX {
+        return Err(Error::TooLarge);
+    }
+    let mut copy = std::fs::File::create_new(copy)?;
+    std::io::copy(&mut (&mut index).take(MAX_INDEX), &mut copy)?;
+    copy.set_modified(about.modified()?)?;
+    Ok(())
 }
 
 /// The nearest directory above `folder` that has a `.git`.

@@ -9,6 +9,7 @@
 mod error;
 mod git;
 mod patch;
+mod plain;
 mod shape;
 mod untracked;
 
@@ -21,6 +22,9 @@ use tokio::sync::Semaphore;
 
 /// For everything one call does.
 const TIME: Duration = Duration::from_secs(5);
+/// For the list of new files, for which Git may have to walk through all there
+/// is. The rest of the answer does not wait longer for it.
+const LIST_TIME: Duration = Duration::from_millis(2_500);
 /// Comparisons at once; a large repository keeps a disk busy.
 static ROOM: Semaphore = Semaphore::const_new(2);
 
@@ -49,7 +53,8 @@ pub async fn of(folder: &Path) -> Result<Changes, Error> {
 async fn compare(folder: &Path) -> Result<Changes, Error> {
     let repository = git::Repository::open(folder).await?;
     let bench = repository.bench().await?;
-    let (tracked, untracked) = tokio::join!(bench.diff(), bench.untracked());
+    let list = tokio::time::timeout(LIST_TIME, bench.untracked());
+    let (tracked, untracked) = tokio::join!(bench.diff(), list);
     let tracked = tracked?;
     let base = repository.base.clone();
     let root = repository.root.clone();
@@ -62,12 +67,11 @@ async fn compare(folder: &Path) -> Result<Changes, Error> {
             shape.file(file);
         }
         // Missing new files are worth a hint, not an error.
-        match untracked {
-            Ok(list) => {
-                shape.truncated |= list.cut;
-                untracked::add(&mut shape, &root, &list.bytes);
-            }
-            Err(_) => shape.truncated = true,
+        if let Ok(Ok(list)) = untracked {
+            shape.truncated |= list.cut;
+            untracked::add(&mut shape, &root, &list.bytes);
+        } else {
+            shape.truncated = true;
         }
         shape.finish()
     })

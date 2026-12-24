@@ -1,5 +1,5 @@
-//! Findings of the review of the working-tree comparison. An ignored test
-//! shows a defect and fails until it is repaired.
+//! What a review of the working-tree comparison found. Each of these once
+//! failed.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
@@ -49,11 +49,10 @@ async fn paths(folder: &Path) -> Vec<String> {
 }
 
 /// Git looks into a file whose times agree with the index only when the index
-/// is not younger than the file. The bench copies the index and gives the copy
-/// the present time, so a change of equal length made in the second of the last
-/// `git add` or `commit` is never seen: the owner is shown a diff without it.
+/// is not younger than the file. A copy of the index with the present time would
+/// hide a change of equal length made in the second of the last `git add` or
+/// `commit`, and the owner would be shown a diff without it.
 #[tokio::test]
-#[ignore = "finding: a change made in the second of the last commit is missing"]
 async fn a_change_right_after_a_commit_is_shown() {
     let folder = Folder::new();
     let root = folder.join("work");
@@ -70,12 +69,11 @@ async fn a_change_right_after_a_commit_is_shown() {
     assert_eq!(paths(&root).await, ["a"]);
 }
 
-/// `.git/index` may be anything, also a pipe nobody writes to. Copying it waits
-/// in a thread that no time limit ends. Tokio has 512 of them for the whole
+/// `.git/index` may be anything, also a pipe nobody writes to. Opening it would
+/// wait in a thread that no time limit ends. Tokio has 512 of them for the whole
 /// program: the host record and every file of the state directory need one too,
 /// and a program that waits for them at its end never ends.
 #[test]
-#[ignore = "finding: a pipe as .git/index holds one thread for good at each call"]
 fn a_pipe_as_index_holds_no_thread() {
     let folder = Folder::new();
     let root = folder.join("work");
@@ -98,10 +96,9 @@ fn a_pipe_as_index_holds_no_thread() {
     assert!(after.is_ok(), "both threads are still held after the calls");
 }
 
-/// Missing new files are meant to be a hint only. While listing them takes its
-/// time, or never ends, the finished comparison of the others is lost with it.
+/// Missing new files are a hint only. While listing them takes its time, or
+/// never ends, the finished comparison of the others must not be lost with it.
 #[tokio::test]
-#[ignore = "finding: a slow list of new files loses the finished comparison"]
 async fn a_slow_list_of_new_files_does_not_lose_the_others() {
     let folder = Folder::new();
     let root = folder.join("work");
@@ -118,10 +115,9 @@ async fn a_slow_list_of_new_files_does_not_lose_the_others() {
     assert_eq!(changes.files[0].path, "a");
 }
 
-/// The setting is taken from the repository too, where an agent can write it.
-/// New files are then missing without any mark.
+/// An agent can write the setting into the repository. New files must not be
+/// missing without any mark.
 #[tokio::test]
-#[ignore = "finding: the repository's own setting hides new files without a mark"]
 async fn a_repository_cannot_hide_new_files_unmarked() {
     let folder = Folder::new();
     let root = folder.join("work");
@@ -135,14 +131,11 @@ async fn a_repository_cannot_hide_new_files_unmarked() {
     );
 }
 
-/// `rev-parse HEAD^{commit}` runs with the repository's configuration in place
-/// and reads an object. If that is missing, git fetches it, and only
-/// GIT_NO_LAZY_FETCH stands against it: `protocol.ext.allow` of the repository
-/// goes before `protocol.allow` of the command line. Git before 2.45 without
-/// the security update (Apple's 2.39.3, for example) does not know that
-/// variable. A `git` that forgets it stands for one here.
+/// What runs with the repository's configuration in place must read no object:
+/// git would fetch a missing one with a program that the repository names. Git
+/// before 2.45 without the security update (Apple's 2.39.3, for example) does
+/// not know GIT_NO_LAZY_FETCH. A `git` that forgets it stands for one here.
 #[test]
-#[ignore = "finding: only GIT_NO_LAZY_FETCH keeps an older git from running a fetch helper"]
 fn an_older_git_runs_nothing_either() {
     const INSIDE: &str = "YEBISU_BELL_REVIEW_REPOSITORY";
     if let Some(root) = std::env::var_os(INSIDE) {
@@ -178,7 +171,7 @@ fn an_older_git_runs_nothing_either() {
     // PATH belongs to the process, so the comparison runs in another one.
     let name = "an_older_git_runs_nothing_either";
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--include-ignored"])
+        .args(["--exact", name])
         .env(INSIDE, &root)
         .env("PATH", folder.join("bin"))
         .stdout(Stdio::null())

@@ -1,12 +1,13 @@
 //! New files, which Git lists but does not compare. They are read here, and
-//! only plain files are: a link could point anywhere, and opening a pipe waits.
+//! only plain files are: a link could point anywhere.
 
 use super::{
     MAX_FILE_LINES,
     patch::{Line, Mark, Status, content},
+    plain,
     shape::Shape,
 };
-use std::{ffi::OsStr, fs::File, io::Read as _, os::unix::ffi::OsStrExt as _, path::Path};
+use std::{ffi::OsStr, io::Read as _, os::unix::ffi::OsStrExt as _, path::Path};
 
 use yebisu_bell_core::text;
 
@@ -77,13 +78,7 @@ fn read(path: &Path) -> Content {
         return Content::Remark("大きいファイル".to_owned());
     }
     let mut bytes = Vec::new();
-    let read = File::open(path).and_then(|file| {
-        // The file may have been replaced since it was looked at.
-        if !file.metadata()?.is_file() {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        file.take(MAX_FILE).read_to_end(&mut bytes)
-    });
+    let read = plain::open(path).and_then(|file| file.take(MAX_FILE).read_to_end(&mut bytes));
     match read {
         Err(_) => unreadable(),
         // The same test as Git's own.

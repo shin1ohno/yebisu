@@ -414,6 +414,35 @@ async fn a_conflict_and_sha256_and_a_split_index_are_understood() {
     assert_eq!(paths(&changes), ["a", "c"]);
 }
 
+/// Whatever the repository puts in the place of a file that is read.
+#[tokio::test]
+async fn pipes_in_the_place_of_files_do_not_stop_a_comparison() {
+    let folder = Folder::new();
+    let root = folder.join("work");
+    repository(&root, &[("a", "1\n")]);
+    write(&root, "a", "2\n");
+    write(&root, "new", "3\n");
+    let index = root.join(".git/index");
+    let pipe = |path: &Path| {
+        let made = Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+    };
+    // Nothing refers to it, and it is only skipped.
+    pipe(&root.join(".git/sharedindex.0000000000000000000000000000000000000000"));
+    let changes = changes::of(&root).await.unwrap();
+    assert_eq!(paths(&changes), ["a", "new"]);
+
+    std::fs::remove_file(&index).unwrap();
+    for target in ["/dev/zero", "/"] {
+        std::os::unix::fs::symlink(target, &index).unwrap();
+        let started = Instant::now();
+        let result = changes::of(&root).await;
+        assert!(matches!(result, Err(Error::Failed(_))), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        std::fs::remove_file(&index).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_large_change_is_cut_and_says_so() {
     let folder = Folder::new();
