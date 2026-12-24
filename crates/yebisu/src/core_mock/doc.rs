@@ -67,9 +67,6 @@ pub(super) struct State {
     /// Each size a terminal was attached at or resized to, in order.
     #[cfg(test)]
     sizes: Vec<(String, u16, u16)>,
-    /// Each `terminal.run`: the new address and the `keep` it asked for.
-    #[cfg(test)]
-    runs: Vec<(String, bool)>,
     /// How `terminal.get` answers for an address, in place of the default.
     get_answers: BTreeMap<String, Get>,
     /// Every `terminal.get` received: its address.
@@ -422,16 +419,6 @@ impl Store {
         newest
             .find(|(known, ..)| known == address)
             .map(|(_, cols, rows)| (*cols, *rows))
-    }
-
-    pub(crate) fn record_run(&self, address: &str, params: &Value) {
-        let keep = params["keep"] == json!(true);
-        self.lock().runs.push((address.to_owned(), keep));
-    }
-
-    /// Every `terminal.run` received: the new address and its `keep`.
-    pub(crate) fn runs(&self) -> Vec<(String, bool)> {
-        self.lock().runs.clone()
     }
 
     pub(crate) fn methods(&self) -> Vec<String> {

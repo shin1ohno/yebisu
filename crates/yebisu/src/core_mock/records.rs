@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Records {
     fields: BTreeMap<String, Map<String, Value>>,
-    runs: Vec<Value>,
+    runs: Vec<(String, Value)>,
     missing: BTreeSet<String>,
 }
 
@@ -41,12 +41,23 @@ impl Store {
 
     /// The params of every `terminal.run` that started a terminal, in order.
     pub(crate) fn runs(&self) -> Vec<Value> {
-        self.lock().records.runs.clone()
+        let state = self.lock();
+        let runs = state.records.runs.iter();
+        runs.map(|(_, params)| params.clone()).collect()
+    }
+
+    /// The address and `keep` of each of those runs, in the same order.
+    pub(crate) fn run_keeps(&self) -> Vec<(String, bool)> {
+        let state = self.lock();
+        let runs = state.records.runs.iter();
+        runs.map(|(address, params)| (address.clone(), params["keep"] == true))
+            .collect()
     }
 
     /// Keeps a `terminal.run`; its terminal is listed in the asked folder.
     pub(super) fn record_run(&self, address: &str, params: &Value) {
-        self.lock().records.runs.push(params.clone());
+        let run = (address.to_owned(), params.clone());
+        self.lock().records.runs.push(run);
         if params["cwd"].is_string() {
             self.describe(address, serde_json::json!({"cwd": params["cwd"]}));
         }

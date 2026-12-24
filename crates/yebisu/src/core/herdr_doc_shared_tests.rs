@@ -209,7 +209,7 @@ fn issue_2146_every_terminal_started_here_survives_a_restart() {
     wait_until("three terminals without a document", || {
         plain.doc().runs().len() == 3
     });
-    for (address, keep) in [worker.host.doc().runs(), plain.doc().runs()].concat() {
+    for (address, keep) in [worker.host.doc().run_keeps(), plain.doc().run_keeps()].concat() {
         assert!(keep, "{address} is lost when the computer restarts");
     }
 }
