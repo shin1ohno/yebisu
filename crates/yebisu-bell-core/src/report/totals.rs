@@ -75,7 +75,7 @@ pub struct Tally {
     pub never: u32,
     pub uncertain: u32,
     pub not_needed: u32,
-    /// Of `never`: those a later receipt could still change.
+    /// Those whose class a later receipt could still change.
     pub unsettled: u32,
     /// Arrived of all rows but `not_needed`.
     pub share: Share,
@@ -329,7 +329,9 @@ fn best(case: &Case) -> Option<(QuestionId, Class, bool)> {
         Class::NotNeeded => 5,
     };
     let row = case.rows.iter().min_by_key(|row| rank(row.class))?;
-    let settled = row.class != Class::Never || case.rows.iter().all(|row| row.settled);
+    // Nothing is better than one notice in time.
+    let final_best = |row: &Row| row.class == Class::Arrived && row.settled;
+    let settled = case.rows.iter().any(final_best) || case.rows.iter().all(|row| row.settled);
     Some((row.question, row.class, settled))
 }
 

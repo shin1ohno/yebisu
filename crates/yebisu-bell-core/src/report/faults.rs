@@ -15,10 +15,11 @@ use crate::{
     record::{Event, Line},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-/// Faults listed one by one. A file with more is damaged beyond reading.
-const MAX_FAULTS: usize = 500;
+/// Places of one kind of damage listed for each record. The last one of them
+/// also has the amounts of all that follow.
+const MAX_PLACES: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +38,7 @@ pub enum What {
     Repeated,
     /// The numbering goes back.
     Disorder,
-    /// `amount` lines beyond the size limit were not read.
+    /// The oldest `amount` lines were beyond the size limit and not used.
     TooMany,
     /// The host's clock was moved by up to `amount` ms, or the host slept.
     ClockMoved,
@@ -50,7 +51,7 @@ pub enum What {
     NoHub,
     /// More than one hub record was given; only the first says who was paired.
     SecondHub,
-    /// `amount` questions were pushed or answered, but no line says they were asked.
+    /// `amount` questions are on record, but no line says when they were asked.
     NoWait,
     /// `amount` devices have no pairing line; they count from the first damage on.
     NoPairing,
@@ -183,7 +184,7 @@ pub(super) fn missing_hosts(index: &Index<'_>, options: &Options) -> BTreeSet<Ho
 pub(super) fn faults(index: &Index<'_>, judged: &Judged, missing: &BTreeSet<HostId>) -> Vec<Fault> {
     let mut faults = Vec::new();
     let mut add = |what, record: &str, after_seq, amount| {
-        if amount > 0 && faults.len() < MAX_FAULTS {
+        if amount > 0 {
             faults.push(Fault {
                 what,
                 record: record.to_owned(),
@@ -220,21 +221,37 @@ pub(super) fn faults(index: &Index<'_>, judged: &Judged, missing: &BTreeSet<Host
         if let Some((after_seq, moved)) = clock_moved(&record.lines) {
             add(What::ClockMoved, &record.name, Some(after_seq), moved);
         }
-        for hurt in &record.hurts {
-            let what = match hurt.damage {
-                Damage::Unreadable => What::Unreadable,
-                Damage::Torn => What::Torn,
-                Damage::Unwritten => What::Unwritten,
-                Damage::Missing => What::Missing,
-                Damage::BeginsLate => What::BeginsLate,
-                Damage::Repeated => What::Repeated,
-                Damage::Disorder => What::Disorder,
-                Damage::TooMany => What::TooMany,
-            };
-            add(what, &record.name, hurt.after_seq, hurt.amount);
+        for (what, after_seq, amount) in damage(record) {
+            add(what, &record.name, after_seq, amount);
         }
     }
     faults
+}
+
+/// The damaged places of one record, in their order.
+fn damage(record: &Record) -> Vec<(What, Option<u64>, u64)> {
+    let mut places: Vec<(What, Option<u64>, u64)> = Vec::new();
+    let mut listed: HashMap<What, (usize, usize)> = HashMap::new();
+    for hurt in &record.hurts {
+        let what = match hurt.damage {
+            Damage::Unreadable => What::Unreadable,
+            Damage::Torn => What::Torn,
+            Damage::Unwritten => What::Unwritten,
+            Damage::Missing => What::Missing,
+            Damage::BeginsLate => What::BeginsLate,
+            Damage::Repeated => What::Repeated,
+            Damage::Disorder => What::Disorder,
+            Damage::TooMany => What::TooMany,
+        };
+        let (count, last) = listed.entry(what).or_default();
+        if *count < MAX_PLACES {
+            (*count, *last) = (*count + 1, places.len());
+            places.push((what, hurt.after_seq, hurt.amount));
+        } else if let Some((_, _, amount)) = places.get_mut(*last) {
+            *amount = amount.saturating_add(hurt.amount);
+        }
+    }
+    places
 }
 
 /// The largest step of the wall clock against the monotonic one within a run.

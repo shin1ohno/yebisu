@@ -263,34 +263,19 @@ fn what_apple_said_is_the_reason() {
 
 #[test]
 fn a_push_that_never_left_the_hub_says_why() {
-    let kept = |device, at| {
-        let sent = Event::PushSent {
-            push: push(1),
-            purpose: PushPurpose::Ask,
-            question: Some(question(1)),
-            device,
-            attempt: 0,
-        };
-        let result = Event::PushResult {
-            push: push(1),
-            device,
-            attempt: 0,
-            status: PushStatus::Gone,
-            reason: Some("no_token".to_owned()),
-            took_ms: 0,
-        };
+    let kept = |device| {
         let mut book = Book::hub();
-        book.pair(2, WATCH, "watch").wait(at, 1);
-        book.event(at + 10, sent).event(at + 10, result);
+        book.pair(2, WATCH, "watch").wait(10_000, 1);
+        book.kept(10_010, 1, 1, device, PushStatus::Gone, "no_token");
         book
     };
-    let row = kept(PHONE, 10_000).row(1);
+    let row = kept(PHONE).row(1);
     assert_eq!(judged(&row), (Class::Never, Some(Reason::NotSent)));
     // Apple never saw it, so it did not say anything.
     assert_eq!((row.pushes, row.sent, row.apple), (0, None, None));
     assert_eq!(row.push_reason.as_deref(), Some("no_token"));
     // A watch without a token of its own shows what its iPhone shows.
-    let report = kept(WATCH, 10_000).report();
+    let report = kept(WATCH).report();
     assert_eq!(report.rows.len(), 1);
     assert_eq!(report.totals.notices.mirroring, 1);
 }
@@ -445,6 +430,10 @@ fn a_restart_ends_the_questions_of_the_run_before() {
     assert_eq!(judged(&row), (Class::Never, Some(Reason::ProgramStopped)));
     let end = row.ended.unwrap();
     assert_eq!((end.by, end.after), (Ended::Program, Span::exact(2_000)));
+    // Every line names its run, so the `start` line itself may be lost.
+    book.lines.remove(3);
+    let end = book.row(1).ended.unwrap();
+    assert_eq!((end.by, end.after.ms), (Ended::Program, 2_010));
     // The notice was out before the crash, so the crash is no reason.
     let mut book = asked();
     book.received(11_000, 1, 1, PHONE).start(12_000, "0.1.1");

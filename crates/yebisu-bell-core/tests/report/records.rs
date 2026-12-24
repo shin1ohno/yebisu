@@ -75,9 +75,14 @@ fn a_damaged_line_counts_once() {
     lines[2] = "\u{0}\u{0}";
     lines[3] = "{\"seq\":4,\"event\":\"something_new\"}";
     lines.remove(4);
+    // Its receipt and its end remain, but not when it was asked.
     assert_eq!(
         faults(&read(&lines.join("\n"))),
-        [(What::Unreadable, Some(2), 2), (What::Missing, Some(2), 1)]
+        [
+            (What::NoWait, None, 1),
+            (What::Unreadable, Some(2), 2),
+            (What::Missing, Some(2), 1)
+        ]
     );
     // The first line is damaged, and nothing else.
     let mut lines: Vec<&str> = file.lines().collect();

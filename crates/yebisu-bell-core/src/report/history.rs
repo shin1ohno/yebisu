@@ -2,14 +2,15 @@
 //! with them how each wait ended.
 
 use super::{
-    clock::{At, HOST_CLOCK_MS, Span},
+    clock::{At, HOST_CLOCK_MS, Span, bounded},
     index::{Index, Question, Wait},
+    input::SOURCES_GAP,
     row::{End, Ended, Reason},
 };
 use crate::{
     desk::Closed,
     id::Epoch,
-    record::{EndedBy, Event, Handed},
+    record::{EndedBy, Event, Handed, Line},
 };
 use std::collections::HashSet;
 
@@ -18,7 +19,7 @@ struct Break {
     position: usize,
     mono: i64,
     epoch: Epoch,
-    /// The source that missed changes; `None` for a stop.
+    /// The source that missed changes; `None` for a stop, and when all did.
     source: Option<String>,
 }
 
@@ -26,7 +27,7 @@ struct Break {
 #[derive(Default)]
 struct Runs {
     breaks: Vec<Break>,
-    /// Lines at which a run was over: a `stop`, or the `start` of the next.
+    /// Lines at which a run was over: a `stop`, or the first line of the next.
     overs: Vec<usize>,
     trials: HashSet<Epoch>,
 }
@@ -34,8 +35,9 @@ struct Runs {
 pub(super) struct History<'i, 'a> {
     pub index: &'i Index<'a>,
     runs: Vec<Runs>,
-    /// The highest wall time up to each line of the hub's record.
-    hub_wall: Vec<i64>,
+    /// Wall times and places of the hub's lines, without those that were
+    /// written while its clock was wrong.
+    hub_times: Vec<(i64, usize)>,
 }
 
 impl<'i, 'a> History<'i, 'a> {
@@ -48,17 +50,19 @@ impl<'i, 'a> History<'i, 'a> {
                     trials: record.trials(),
                     ..Runs::default()
                 };
+                let mut epoch = None;
                 for (position, line) in record.lines.iter().enumerate() {
+                    if epoch.replace(line.epoch) != Some(line.epoch) {
+                        runs.overs.push(position);
+                    }
                     let source = match &line.event {
-                        Event::Start { .. } => {
-                            runs.overs.push(position);
-                            continue;
-                        }
                         Event::Stop {} => {
                             runs.overs.push(position);
                             None
                         }
-                        Event::Gap { source } => Some(source.clone()),
+                        Event::Gap { source } => {
+                            Some(source.clone()).filter(|source| source != SOURCES_GAP)
+                        }
                         _ => continue,
                     };
                     runs.breaks.push(Break {
@@ -71,31 +75,28 @@ impl<'i, 'a> History<'i, 'a> {
                 runs
             })
             .collect();
-        let hub_wall = index.hub.map_or_else(Vec::new, |hub| {
-            let mut highest = i64::MIN;
-            index.records[hub]
-                .lines
-                .iter()
-                .enumerate()
-                .map(|(position, line)| {
-                    highest = highest.max(At::new(hub, position, line).wall);
-                    highest
-                })
-                .collect()
-        });
+        let hub = index.hub.map(|hub| &index.records[hub]);
         Self {
             index,
             runs,
-            hub_wall,
+            hub_times: hub.map_or_else(Vec::new, |hub| rising(&hub.lines)),
         }
     }
 
-    /// How many lines the hub's record had when the wait began.
-    pub fn hub_position(&self, wait: &Wait<'_>) -> usize {
-        if self.index.hub == Some(wait.at.record) {
-            wait.at.position
-        } else {
-            self.hub_wall.partition_point(|wall| *wall < wait.at.wall)
+    /// How many lines the hub's record had when the wait began, at least and at
+    /// most. For another host only its clock says when that was, but the line
+    /// with which the hub first names the question is certainly later.
+    pub fn at_hub(&self, question: &Question<'_>, wait: &Wait<'_>) -> (usize, usize) {
+        let Some(hub) = self.index.hub.filter(|hub| *hub != wait.at.record) else {
+            return (wait.at.position, wait.at.position);
+        };
+        let wall = self.index.clocks.hub_wall(&wait.at);
+        let next = self.hub_times.partition_point(|(held, _)| *held < wall);
+        let all = self.index.records[hub].lines.len();
+        let position = self.hub_times.get(next).map_or(all, |(_, at)| *at);
+        match &question.at_hub {
+            Some(named) => (position.min(named.position), named.position),
+            None => (position, position),
         }
     }
 
@@ -160,7 +161,7 @@ impl<'i, 'a> History<'i, 'a> {
     }
 
     /// Whether the program itself withdrew the question: a gap of the same
-    /// source, or a stop, lies within a second of the end.
+    /// source or of all, or a stop, lies within a second of the end.
     fn gave_up(&self, wait: &Wait<'_>, at: &At) -> bool {
         const NEAR: usize = 16;
         let breaks = &self.runs[at.record].breaks;
@@ -208,6 +209,30 @@ impl<'i, 'a> History<'i, 'a> {
         }
         Reason::NotSent
     }
+}
+
+/// The longest series of lines whose wall times never go back. A clock that was
+/// wrong for a moment, a week ahead or in 1970, puts its lines outside.
+fn rising(lines: &[Line]) -> Vec<(i64, usize)> {
+    // `ends[n]` is the line with the earliest time that ends a series of n + 1.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(lines.len());
+    for (position, line) in lines.iter().enumerate() {
+        let length = ends.partition_point(|end| lines[*end].at_ms <= line.at_ms);
+        before.push(length.checked_sub(1).map(|last| ends[last]));
+        match ends.get_mut(length) {
+            Some(end) => *end = position,
+            None => ends.push(position),
+        }
+    }
+    let mut series = Vec::with_capacity(ends.len());
+    let mut next = ends.last().copied();
+    while let Some(position) = next {
+        series.push((bounded(lines[position].at_ms), position));
+        next = before[position];
+    }
+    series.reverse();
+    series
 }
 
 /// The first entry that fits: the asking host's own lines before copies of them.

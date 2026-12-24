@@ -28,7 +28,6 @@ fn unopened(book: &mut Book) {
 /// later. Its own lines still prove that the iPhone was paired when the
 /// satellite asked: it was pushed to and it answered with receipts.
 #[test]
-#[ignore = "finding: one line of the hub with a clock ahead removes all later rows of satellites"]
 fn one_wrong_time_of_the_hub_does_not_remove_every_row_of_a_satellite() {
     let mut there = Book::satellite();
     let mut hub = Book::bare(HUB);
@@ -52,7 +51,6 @@ fn one_wrong_time_of_the_hub_does_not_remove_every_row_of_a_satellite() {
 /// The satellite's clock is an hour slow and the iPhone was paired half an hour
 /// before it asked. The hub's pushes to the iPhone are on record.
 #[test]
-#[ignore = "finding: a slow satellite clock removes the row of a device that was pushed to"]
 fn a_device_that_was_pushed_to_has_a_row_whatever_the_satellites_clock_says() {
     let mut there = Book::satellite_with_clock(-3_600_000);
     there.wait(3 * HOUR, 1);
@@ -68,7 +66,6 @@ fn a_device_that_was_pushed_to_has_a_row_whatever_the_satellites_clock_says() {
 
 /// "A `never` has no delay, so read the times together with the share."
 #[test]
-#[ignore = "finding: a never/not_opened row counts as a measured, fast notice"]
 fn a_notice_without_content_is_not_a_fast_notice() {
     let mut book = Book::hub();
     book.pair(2, TABLET, "tablet")
@@ -92,7 +89,6 @@ fn a_notice_without_content_is_not_a_fast_notice() {
 
 /// "False while a receipt could still arrive and change the class."
 #[test]
-#[ignore = "finding: a not_needed row says settled although a receipt can make it late"]
 fn a_row_that_a_receipt_can_still_make_late_is_not_settled() {
     let mut book = Book::hub();
     book.wait(10_000, 1)
@@ -109,7 +105,6 @@ fn a_row_that_a_receipt_can_still_make_late_is_not_settled() {
 /// The last word of the device is older than the question. Only the satellite's
 /// slow clock makes it look newer.
 #[test]
-#[ignore = "finding: settled compares the satellite clock with the hub clock"]
 fn a_slow_clock_does_not_settle_a_missing_receipt() {
     let mut there = Book::satellite_with_clock(-3_600_000);
     there.wait(3 * HOUR, 1);
@@ -127,7 +122,6 @@ fn a_slow_clock_does_not_settle_a_missing_receipt() {
 /// When every source has gone, the origin writes one gap named `sources` and
 /// withdraws all questions (`Step::Source(None)` in origin/task.rs).
 #[test]
-#[ignore = "finding: the gap named sources that the origin writes is not known"]
 fn a_gap_of_all_sources_is_the_program_giving_up() {
     let mut book = Book::hub();
     book.wait(10_000, 1).gap(12_000, "sources").end(
@@ -147,7 +141,6 @@ fn a_gap_of_all_sources_is_the_program_giving_up() {
 /// A push the hub could not send, because the device has no token any more, is
 /// as broken as one Apple refuses: "the way was broken, not unneeded".
 #[test]
-#[ignore = "finding: no_token counts as not_needed when the terminal is quick"]
 fn a_device_without_a_token_is_not_excused_by_a_quick_owner() {
     let mut book = Book::hub();
     let kept = [
@@ -183,7 +176,6 @@ fn a_device_without_a_token_is_not_excused_by_a_quick_owner() {
 /// The hub knew that the satellite was cut off. That the owner sat at the
 /// terminal and was quick does not mean that a notice could have come.
 #[test]
-#[ignore = "finding: a link that is down counts as not_needed when the terminal is quick"]
 fn a_link_that_was_down_is_not_excused_by_a_quick_owner() {
     let mut there = Book::satellite();
     there.wait(10_000, 1).terminal(18_000, 1);
@@ -200,7 +192,6 @@ fn a_link_that_was_down_is_not_excused_by_a_quick_owner() {
 
 /// "Nothing is left out in silence."
 #[test]
-#[ignore = "finding: faults beyond 500 are dropped in silence"]
 fn the_list_of_faults_does_not_end_without_a_word() {
     let mut hub = Book::hub();
     for number in 1..=600_u64 {
@@ -228,7 +219,6 @@ fn the_list_of_faults_does_not_end_without_a_word() {
 
 /// A hole took the lines of the wait and of its pushes, but not the receipt.
 #[test]
-#[ignore = "finding: a question known only by its receipt is not counted as no_wait"]
 fn a_question_only_a_receipt_tells_of_is_counted() {
     let mut book = Book::hub();
     book.wait(10_000, 1)
@@ -245,7 +235,6 @@ fn a_question_only_a_receipt_tells_of_is_counted() {
 /// The device says that the person saw and pressed the question at 2 s. The row
 /// then must not say that no receipt came.
 #[test]
-#[ignore = "finding: a row with a press says that no receipt came"]
 fn a_device_that_showed_the_question_is_not_called_offline() {
     let mut book = Book::hub();
     let phone = (PHONE, TRUE);
@@ -261,7 +250,6 @@ fn a_device_that_showed_the_question_is_not_called_offline() {
 
 /// `since` chooses "by the time they were asked", and a row says when that was.
 #[test]
-#[ignore = "finding: since and until compare the time of the line, not asked_ms"]
 fn the_range_uses_the_time_that_the_row_shows() {
     let mut book = Book::hub();
     book.lead = 5_000;
@@ -280,7 +268,6 @@ fn the_range_uses_the_time_that_the_row_shows() {
 /// of a file without a line feed is parsed whole, and every number in it takes
 /// 16 times its size in memory; the same bytes with a line feed are refused.
 #[test]
-#[ignore = "finding: the end of a file is parsed before its size is checked"]
 fn the_end_of_a_file_is_measured_before_it_is_parsed() {
     let mut file = b"{\"seq\":1,\"x\":[0".to_vec();
     file.extend(b",0".repeat(4 << 20));
@@ -298,7 +285,6 @@ fn the_end_of_a_file_is_measured_before_it_is_parsed() {
 /// "Give the whole record even for one week." Once a record is too long, the
 /// newest lines are the ones that are not read, and with them the week.
 #[test]
-#[ignore = "finding: beyond MAX_LINES the newest lines are dropped"]
 fn a_record_that_is_too_long_still_reports_the_last_week() {
     let mut book = Book::hub();
     for at in 0..u64::try_from(MAX_LINES).unwrap() {

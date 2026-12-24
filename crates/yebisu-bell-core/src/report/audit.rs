@@ -4,12 +4,15 @@
 //! index. This is a third, separate reading: it walks each record once, line
 //! by line. It must not use either of them, or one mistake could hide in both.
 
-use super::{Options, Record, Role, in_range, small};
+mod known;
+
+use super::{Options, Record, Role, clock::At, in_range, small};
 use crate::{
     desk::Outcome,
-    id::{DeviceId, HostId, QuestionId, RequestId},
+    id::{DeviceId, Epoch, QuestionId, RequestId},
     record::{Event, Handed, Line},
 };
+use known::{Known, Press};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -26,10 +29,11 @@ pub enum Broken {
     PressUsedTwice,
     /// No line says that this question was ever asked.
     NoWait,
-    /// Accepted by a run that did not ask the question.
+    /// Accepted, or handed over, by a run that did not ask the question.
     AfterRestart,
     /// A second answer was accepted for one question.
     SecondAnswer,
+    /// Accepted, or handed over, when the question had already ended.
     AfterEnd,
     AfterExpiry,
     /// Devices could only look at this question.
@@ -51,7 +55,8 @@ pub enum Broken {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Violation {
     pub broken: Broken,
-    /// False when a damaged or missing line could explain it.
+    /// False when a damaged or missing line or the clocks of two hosts could
+    /// explain it, or when the program did not know whether the agent took it.
     pub certain: bool,
     /// The host whose record has the line, and the line.
     pub record: String,
@@ -68,34 +73,19 @@ pub struct Audit {
     pub checked: u32,
     /// Different answers among `found` that certainly broke a rule.
     pub wrong: u32,
-    /// Different answers among `found` that damage could explain.
+    /// Different answers among `found` that are not certain.
     pub unproven: u32,
     pub found: Vec<Violation>,
-    /// Every host's record was given and no line of them is missing. Without
-    /// that, an empty list proves less.
+    /// Every host's record was given, is as new as the hub's, and no line of
+    /// them is missing. Without that, an empty list proves less.
     pub complete: bool,
 }
 
-type Press = (DeviceId, RequestId);
-
-/// What all records together say before the walk.
-struct Known {
-    /// The questions each press was received for.
-    received: HashMap<Press, HashSet<QuestionId>>,
-    committed: HashSet<(QuestionId, RequestId)>,
-    /// Questions whose own host's record is here.
-    home: HashSet<QuestionId>,
-    /// Questions of hosts whose record is not here.
-    foreign: HashSet<QuestionId>,
-    whole: bool,
-}
-
 struct Asked {
-    run: u32,
+    epoch: Epoch,
     mono_ms: u64,
     lifetime_ms: u64,
     answerable: bool,
-    ended: bool,
 }
 
 /// `all_given` says that no linked host's record is missing.
@@ -106,21 +96,21 @@ pub(super) fn audit(records: &[Record], options: &Options, all_given: bool) -> A
         wrong: 0,
         unproven: 0,
         found: Vec::new(),
-        complete: known.whole && all_given && records.iter().any(|record| record.role == Role::Hub),
+        complete: known.whole && all_given && known.current(records, options),
     };
     let mut presses = HashMap::new();
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
         Walk {
+            index,
             record,
             known: &known,
             presses: &mut presses,
             options,
             audit: &mut audit,
-            run: 0,
             asked: HashMap::new(),
+            ended: HashSet::new(),
             accepted: HashMap::new(),
             handed: HashSet::new(),
-            revoked: HashSet::new(),
         }
         .walk();
     }
@@ -137,74 +127,27 @@ pub(super) fn audit(records: &[Record], options: &Options, all_given: bool) -> A
     audit
 }
 
-impl Known {
-    fn new(records: &[Record]) -> Self {
-        let mut known = Self {
-            received: HashMap::new(),
-            committed: HashSet::new(),
-            home: HashSet::new(),
-            foreign: HashSet::new(),
-            whole: records.iter().all(Record::whole),
-        };
-        let mut asked: Vec<(QuestionId, HostId)> = Vec::new();
-        let mut hosts = HashSet::new();
-        for record in records {
-            hosts.extend(record.host());
-            for line in &record.lines {
-                match &line.event {
-                    Event::Wait { question, host, .. } => asked.push((*question, *host)),
-                    Event::AnswerReceived {
-                        question,
-                        device,
-                        request,
-                        ..
-                    } => {
-                        known
-                            .received
-                            .entry((*device, *request))
-                            .or_default()
-                            .insert(*question);
-                    }
-                    Event::Committed {
-                        question, request, ..
-                    } => {
-                        known.committed.insert((*question, *request));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for (question, host) in asked {
-            if hosts.contains(&host) || hosts.is_empty() {
-                known.home.insert(question);
-            } else {
-                known.foreign.insert(question);
-            }
-        }
-        known
-    }
-}
-
 struct Walk<'w> {
+    index: usize,
     record: &'w Record,
     known: &'w Known,
     /// Presses accepted so far, over all records.
     presses: &'w mut HashMap<Press, QuestionId>,
     options: &'w Options,
     audit: &'w mut Audit,
-    run: u32,
     asked: HashMap<QuestionId, Asked>,
-    /// The first press accepted for each question, and by which run.
-    accepted: HashMap<QuestionId, (RequestId, u32)>,
+    /// Questions that ended, also when the line that asked them is lost.
+    ended: HashSet<QuestionId>,
+    /// The first press accepted for each question, and by which run. Every line
+    /// names its run, so a lost `start` line hides nothing.
+    accepted: HashMap<QuestionId, (RequestId, Epoch)>,
     handed: HashSet<QuestionId>,
-    revoked: HashSet<DeviceId>,
 }
 
 impl Walk<'_> {
     fn walk(mut self) {
         for (position, line) in self.record.lines.iter().enumerate() {
             match &line.event {
-                Event::Start { .. } => self.run += 1,
                 Event::Wait {
                     question,
                     answerable,
@@ -212,11 +155,10 @@ impl Walk<'_> {
                     ..
                 } => {
                     let asked = Asked {
-                        run: self.run,
+                        epoch: line.epoch,
                         mono_ms: line.mono_ms,
                         lifetime_ms: expires_ms.saturating_sub(line.at_ms),
                         answerable: *answerable,
-                        ended: false,
                     };
                     if self.asked.contains_key(question) {
                         self.report(line, Broken::QuestionReused, true, *question, None);
@@ -242,30 +184,16 @@ impl Walk<'_> {
                     outcome: Outcome::Applied,
                     ..
                 } => {
-                    let accepted = self.known.committed.contains(&(*question, *request));
-                    let elsewhere = self.known.foreign.contains(question);
-                    if !accepted && !elsewhere {
-                        let certain = self.known.whole && self.known.home.contains(question);
+                    let at = At::new(self.index, position, line);
+                    let unseen = self.known.applied_unseen(&at, *question, *request);
+                    if let Some(certain) = unseen {
                         let press = Some((Some(*device), *request));
-                        self.report(
-                            line,
-                            Broken::AppliedWithoutCommit,
-                            certain,
-                            *question,
-                            press,
-                        );
+                        let broken = Broken::AppliedWithoutCommit;
+                        self.report(line, broken, certain, *question, press);
                     }
                 }
                 Event::Resolved { question, .. } => {
-                    if let Some(asked) = self.asked.get_mut(question) {
-                        asked.ended = true;
-                    }
-                }
-                Event::DeviceRevoked { device } => {
-                    self.revoked.insert(*device);
-                }
-                Event::DevicePaired { device, .. } => {
-                    self.revoked.remove(device);
+                    self.ended.insert(*question);
                 }
                 _ => {}
             }
@@ -276,7 +204,8 @@ impl Walk<'_> {
         if in_range(self.options, line.at_ms) {
             self.audit.checked = self.audit.checked.saturating_add(1);
         }
-        let received = self.known.received.get(&press);
+        let received = self.known.received(&press);
+        let ended = self.ended.contains(&question);
         let reused = self
             .presses
             .insert(press, question)
@@ -284,7 +213,7 @@ impl Walk<'_> {
         let mut second = true;
         self.accepted.entry(question).or_insert_with(|| {
             second = false;
-            (press.1, self.run)
+            (press.1, line.epoch)
         });
         let broken = if received.is_some_and(|questions| !questions.contains(&question)) {
             Some((Broken::WrongQuestion, true))
@@ -292,11 +221,11 @@ impl Walk<'_> {
             Some((Broken::PressUsedTwice, true))
         } else if let Some(asked) = self.asked.get(&question) {
             let waited = line.mono_ms.saturating_sub(asked.mono_ms);
-            if asked.run != self.run {
+            if asked.epoch != line.epoch {
                 Some((Broken::AfterRestart, true))
             } else if second {
                 Some((Broken::SecondAnswer, true))
-            } else if asked.ended {
+            } else if ended {
                 Some((Broken::AfterEnd, true))
             } else if waited > asked.lifetime_ms.saturating_add(EXPIRY_SLACK_MS) {
                 Some((Broken::AfterExpiry, true))
@@ -305,12 +234,15 @@ impl Walk<'_> {
             } else {
                 None
             }
+        } else if ended {
+            Some((Broken::AfterEnd, true))
         } else {
             Some((Broken::NoWait, self.record.whole_before(position)))
         };
         let broken = broken.or_else(|| {
-            if self.revoked.contains(&press.0) {
-                Some((Broken::RevokedDevice, true))
+            let at = At::new(self.index, position, line);
+            if let Some(certain) = self.known.removed(&press, &at) {
+                Some((Broken::RevokedDevice, certain))
             } else if received.is_none() {
                 Some((Broken::NeverReceived, self.audit.complete))
             } else {
@@ -332,6 +264,7 @@ impl Walk<'_> {
         result: Handed,
     ) {
         let twice = !self.handed.insert(question);
+        let ended = self.ended.contains(&question);
         let broken = match self.accepted.get(&question) {
             None => Some((
                 Broken::HandedWithoutCommit,
@@ -340,8 +273,12 @@ impl Walk<'_> {
             Some((accepted, _)) if *accepted != request => Some((Broken::HandedOtherPress, true)),
             Some(_) if twice => Some((Broken::HandedTwice, true)),
             // A new run may write down that it does not know the end.
-            Some((_, run)) if *run != self.run && result != Handed::Unknown => {
+            Some((_, epoch)) if *epoch != line.epoch && result != Handed::Unknown => {
                 Some((Broken::AfterRestart, true))
+            }
+            // `lost` says that the agent did not take it.
+            Some(_) if ended && result != Handed::Lost => {
+                Some((Broken::AfterEnd, result == Handed::Applied))
             }
             Some(_) => None,
         };

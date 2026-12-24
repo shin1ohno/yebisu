@@ -2,7 +2,8 @@
 
 use super::book::*;
 use yebisu_bell_core::{
-    record::{Event, PushPurpose},
+    desk::{Closed, Outcome},
+    record::{Event, Handed, PushPurpose},
     report::{Class, Options, Reason, Report, TEST_SOURCE, What, compare},
 };
 
@@ -169,6 +170,32 @@ fn a_question_nobody_wrote_down_is_reported() {
     assert!(report.rows.is_empty());
     let fault = &report.faults[0];
     assert_eq!((fault.what, fault.amount), (What::NoWait, 1));
+    // Any line that only a real question can have is enough.
+    let named = |write: fn(&mut Book)| {
+        let mut book = Book::hub();
+        write(&mut book);
+        let faults = book.report().faults;
+        faults.iter().any(|fault| fault.what == What::NoWait)
+    };
+    assert!(named(|book| {
+        book.received(10_000, 1, 1, PHONE);
+    }));
+    assert!(named(|book| {
+        book.terminal(10_000, 1);
+    }));
+    assert!(named(|book| {
+        book.hand(10_000, 1, 5, Handed::Lost);
+    }));
+    assert!(named(|book| {
+        let question = question(1);
+        book.event(10_000, Event::Resumed { question });
+    }));
+    // A device can name any question in an answer that is refused.
+    assert!(!named(|book| {
+        let unknown = Outcome::Closed(Closed::UnknownQuestion);
+        book.answer(10_000, 9_900, 1, 5, PHONE, "phone")
+            .decide(10_010, 1, 5, PHONE, unknown);
+    }));
 }
 
 #[test]

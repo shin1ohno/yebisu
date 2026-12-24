@@ -106,6 +106,9 @@ pub(super) fn why(reason: Reason, row: &Row) -> String {
         Reason::AcceptedByApple => {
             "Apple accepted the push, but no receipt came. The device was off, offline or did not run the extension; Apple does not say which"
         }
+        Reason::NoAlertReceipt => {
+            "Apple accepted the push and the device displayed or answered the question, but it did not report an alert"
+        }
         Reason::RefusedByApple => {
             let word = row.push_reason.as_deref().unwrap_or("no reason given");
             return format!("Apple refused the push: {word}");
@@ -137,7 +140,7 @@ pub(super) const fn broken(broken: Broken) -> &'static str {
         Broken::NoWait => "accepted for a question that was never asked",
         Broken::AfterRestart => "accepted by a run that did not ask",
         Broken::SecondAnswer => "a second answer accepted for one question",
-        Broken::AfterEnd => "accepted after the question had ended",
+        Broken::AfterEnd => "accepted or handed over after the question had ended",
         Broken::AfterExpiry => "accepted after the question had expired",
         Broken::NotAnswerable => "accepted for a question devices cannot answer",
         Broken::RevokedDevice => "accepted from a removed device",
@@ -169,7 +172,9 @@ pub(super) fn fault(fault: &Fault) -> String {
         What::BeginsLate => format!("{record}: the first {amount} lines were not given"),
         What::Repeated => format!("{record}: {amount} lines given twice {place}, counted once"),
         What::Disorder => format!("{record}: the numbering goes back {place}"),
-        What::TooMany => format!("{record}: {amount} lines not read, the record is too long"),
+        What::TooMany => {
+            format!("{record}: the oldest {amount} lines were not used, the record is too long")
+        }
         What::ClockMoved => {
             format!("{record}: the clock moved by up to {time}, or the host slept, {place}")
         }
@@ -184,7 +189,7 @@ pub(super) fn fault(fault: &Fault) -> String {
         What::NoHub => "no hub record was given: nothing is known about devices".to_owned(),
         What::SecondHub => format!("{record}: a second hub record; its devices were not counted"),
         What::NoWait => {
-            format!("{amount} questions were pushed or answered, but not when they were asked")
+            format!("{amount} questions are on record, but not when they were asked")
         }
         What::NoPairing => format!("{amount} devices without a pairing line"),
         What::StrayReceipts => format!("{amount} receipts that contradict their push, not used"),

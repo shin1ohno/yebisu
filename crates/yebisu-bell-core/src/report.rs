@@ -3,14 +3,14 @@
 //! Pure functions over [`Record`]s. The rules, with examples, and the shape of
 //! the JSON are in docs/bell-report.md; change both together.
 //!
-//! - `input`: raw lines, checked, cleaned, damage kept;
+//! - `input`, `line`: raw lines, checked, cleaned, damage kept;
 //! - `clock`: lengths of time with bounds, across hosts and devices;
 //! - `index`, `device`: lines joined by question, push and device;
 //! - `history`: runs and gaps of the programs, and how each wait ended;
 //! - `judge`: the rows; `classify`: their classes;
 //! - `totals`: counts, shares and percentiles; `faults`: what weakens them;
 //! - `audit`: answers that reached a wrong or closed question, found by a
-//!   second reading of the lines that shares no code with the rows;
+//!   second reading of the lines that shares only `clock` with the rows;
 //! - `print`, `words`: the table for a terminal.
 
 mod audit;
@@ -22,6 +22,7 @@ mod history;
 mod index;
 mod input;
 mod judge;
+mod line;
 mod print;
 mod row;
 mod totals;
@@ -30,7 +31,9 @@ mod words;
 pub use audit::{Audit, Broken, Violation};
 pub use clock::{HOST_CLOCK_MS, Span};
 pub use faults::{Coverage, Fault, What};
-pub use input::{MAX_LINE, MAX_LINES, Record, Role, TEST_SOURCE, TRIAL_BUILD};
+pub use input::{
+    MAX_LINE, MAX_LINES, RECORD_GAP, Record, Role, SOURCES_GAP, TEST_SOURCE, TRIAL_BUILD,
+};
 pub use print::text;
 pub use row::{Class, End, Ended, Reason, Row};
 pub use totals::{Answers, Ends, Group, Notices, Refused, Share, Surface, Tally, Times, Totals};

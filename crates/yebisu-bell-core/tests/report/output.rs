@@ -135,7 +135,7 @@ fn a_wrong_answer_stands_at_the_top() {
     let printed = text(&book.report());
     let at = |word: &str| printed.find(word).unwrap_or_else(|| panic!("no {word}"));
     assert!(printed.contains("  1 of 2 accepted answers"));
-    assert!(at("accepted after the question had ended") < at("\nNotices"));
+    assert!(at("accepted or handed over after the question had ended") < at("\nNotices"));
     // The complete question, to find it in the record.
     assert!(printed.contains(&question(2).to_string()));
 }
@@ -241,6 +241,7 @@ fn every_word_of_the_json_is_documented() {
         ]),
         serde_json::to_value([
             Reason::AcceptedByApple,
+            Reason::NoAlertReceipt,
             Reason::RefusedByApple,
             Reason::AppleUnreachable,
             Reason::NoResult,

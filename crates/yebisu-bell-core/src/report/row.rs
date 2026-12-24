@@ -31,6 +31,9 @@ pub enum Reason {
     /// Apple took the push and no receipt came. Whether the device was off,
     /// offline or broken cannot be known from here.
     AcceptedByApple,
+    /// The same, but the device displayed or answered the question, so it was
+    /// there. Only the alert is missing.
+    NoAlertReceipt,
     RefusedByApple,
     AppleUnreachable,
     /// The push was sent, but no line says what Apple answered.
@@ -100,12 +103,13 @@ pub struct Row {
     pub apple: Option<PushStatus>,
     /// Apple's reason word, or why the hub sent nothing, such as `no_token`.
     pub push_reason: Option<String>,
-    /// When the device was alerted first, corrected to the host's clock.
+    /// When the device was first alerted with a question it could open,
+    /// corrected to the host's clock.
     pub notice: Option<Span>,
-    /// The device's clock contradicts the order of the lines, so `notice` comes
-    /// from the lines alone.
+    /// The device's clock contradicts the order of the lines, so the time of the
+    /// alert comes from the lines alone.
     pub clock_conflict: bool,
-    /// When the hub learned of it.
+    /// When the hub learned of the alert, also of one without a question.
     pub reported: Option<Span>,
     pub shown: Option<Span>,
 

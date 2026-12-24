@@ -65,14 +65,62 @@ impl Slow<'_> {
         pushes
     }
 
-    fn results(&self, of: PushId) -> Vec<(usize, PushStatus)> {
+    /// What Apple said about a push, or with `kept` what the hub noted about
+    /// one that it did not send.
+    fn results(&self, of: PushId, kept: bool) -> Vec<(usize, PushStatus)> {
         let lines = self.0.iter().enumerate();
         lines
             .filter_map(|(at, line)| match line.event {
-                Event::PushResult { push, status, .. } if push == of => Some((at, status)),
+                Event::PushResult {
+                    push,
+                    status,
+                    attempt,
+                    ..
+                } if push == of && (attempt == 0) == kept => Some((at, status)),
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether a push went to Apple at least once.
+    fn left(&self, of: PushId) -> bool {
+        let results = self.results(of, false);
+        let tried = self.0.iter().any(|line| {
+            matches!(line.event, Event::PushSent { push, attempt, .. }
+                if push == of && attempt > 0)
+        });
+        let skipped = |(_, status): &(usize, PushStatus)| *status == PushStatus::Skipped;
+        tried && (results.is_empty() || !results.iter().all(skipped))
+    }
+
+    /// The hub could send none of these, for another reason than the end.
+    fn barred(&self, asks: &[(usize, PushId)]) -> bool {
+        let kept = asks.iter().flat_map(|(_, push)| self.results(*push, true));
+        !asks.iter().any(|(_, push)| self.left(*push))
+            && kept
+                .last()
+                .is_some_and(|(_, status)| status != PushStatus::Skipped)
+    }
+
+    /// Whether the question was on the screen of the device.
+    fn used(&self, asked: QuestionId, on: DeviceId) -> bool {
+        self.0.iter().any(|line| match line.event {
+            Event::Receipt {
+                question,
+                device,
+                seen: Seen::Shown | Seen::Pressed,
+                push,
+                ..
+            } => {
+                let gone = self.pushes(asked, on, PushPurpose::Gone);
+                (question, device) == (Some(asked), on)
+                    && gone.iter().all(|(_, held)| *held != push)
+            }
+            Event::AnswerReceived {
+                question, device, ..
+            } => (question, device) == (asked, on),
+            _ => false,
+        })
     }
 
     /// Alerts for one push on the host's clock, and whether the device could open it.
@@ -145,7 +193,7 @@ impl Slow<'_> {
                 && self.0[at].mono_ms.abs_diff(self.0[end].mono_ms) <= 1_000;
             near && match &self.0[at].event {
                 Event::Stop {} => true,
-                Event::Gap { source } => source == of,
+                Event::Gap { source } => source == of || source == "sources",
                 _ => false,
             }
         })
@@ -176,11 +224,12 @@ impl Slow<'_> {
         }
         let results: Vec<(usize, PushStatus)> = asks
             .iter()
-            .flat_map(|(_, push)| self.results(*push))
+            .flat_map(|(_, push)| self.results(*push, false))
             .filter(|(_, status)| *status != PushStatus::Skipped)
             .collect();
         let end = self.end(wait, of);
         if let Some((end, true)) = end
+            && !self.barred(&asks)
             && self.after(wait, end) <= LIMIT
         {
             if results.iter().all(|(at, _)| *at > end) {
@@ -193,6 +242,8 @@ impl Slow<'_> {
         let said = |wanted: &[PushStatus]| results.iter().any(|(_, was)| wanted.contains(was));
         let reason = if told {
             Reason::OnlyGone
+        } else if said(&[PushStatus::Accepted]) && self.used(of, on) {
+            Reason::NoAlertReceipt
         } else if said(&[PushStatus::Accepted]) {
             Reason::AcceptedByApple
         } else if let Some((_, last)) = results.last() {
@@ -201,14 +252,58 @@ impl Slow<'_> {
             } else {
                 Reason::RefusedByApple
             }
+        } else if self.barred(&asks) {
+            Reason::NotSent
         } else if end.is_some_and(|(at, real)| !real && self.after(wait, at) <= LIMIT) {
             Reason::ProgramStopped
-        } else if asks.iter().any(|(_, push)| self.results(*push).is_empty()) {
+        } else if asks.iter().any(|(_, push)| self.left(*push)) {
             Reason::NoResult
         } else {
             Reason::NotSent
         };
         (Class::Never, Some(reason))
+    }
+
+    /// How long after the wait the device first alerted with a question it
+    /// could open.
+    pub fn notice(&self, wait: usize, of: QuestionId, on: DeviceId) -> Option<u64> {
+        let asks = self.pushes(of, on, PushPurpose::Ask);
+        let alerts = asks.iter().flat_map(|(_, push)| self.alerts(*push));
+        let opened = alerts.filter(|(_, opened)| *opened);
+        opened.map(|(at, _)| at - self.0[wait].at_ms).min()
+    }
+
+    /// Whether every receipt that could change the class would be here by now.
+    pub fn settled(&self, wait: usize, of: QuestionId, on: DeviceId) -> bool {
+        let removed = self.find(
+            wait,
+            |event| matches!(event, Event::DeviceRevoked { device } if *device == on),
+        );
+        if removed.is_some() || self.class(wait, of, on).0 == Class::Twice {
+            return true;
+        }
+        let asks = self.pushes(of, on, PushPurpose::Ask);
+        asks.iter().all(|(sent, push)| {
+            let refused = [PushStatus::Gone, PushStatus::Limited, PushStatus::Rejected];
+            let results = self.results(*push, false);
+            let said_no =
+                !results.is_empty() && results.iter().all(|(_, was)| refused.contains(was));
+            !self.left(*push)
+                || said_no
+                || !self.alerts(*push).is_empty()
+                || self.0[*sent..].iter().any(|line| match line.event {
+                    Event::Receipt {
+                        device,
+                        device_ms,
+                        offset_ms,
+                        ..
+                    } if device == on => {
+                        let at = device_ms.checked_add_signed(offset_ms).unwrap();
+                        at > self.0[*sent].at_ms + LIMIT
+                    }
+                    _ => false,
+                })
+        })
     }
 
     /// The `seq` of every line that says an answer went wrong.
@@ -280,9 +375,7 @@ impl Slow<'_> {
                 _ => None,
             })
             .collect();
-        let restarted = self.0[wait..at]
-            .iter()
-            .any(|line| matches!(line.event, Event::Start { .. }));
+        let restarted = self.0[wait].epoch != self.0[at].epoch;
         let lived = expires_ms.saturating_sub(self.0[wait].at_ms) + 1_000;
         let removed = self.0[..at].iter().rev().find_map(|line| match line.event {
             Event::DeviceRevoked { device } if device == by.0 => Some(true),
@@ -316,11 +409,14 @@ impl Slow<'_> {
         let Some((accepted, press)) = commit else {
             return true;
         };
-        let restarted = self.0[accepted..at]
-            .iter()
-            .any(|line| matches!(line.event, Event::Start { .. }));
+        let restarted = self.0[accepted].epoch != self.0[at].epoch;
+        let ended = self.earlier(
+            at,
+            |event| matches!(event, Event::Resolved { question, .. } if *question == of),
+        );
         press != by
             || (restarted && how != Handed::Unknown)
+            || (ended && how != Handed::Lost)
             || self.earlier(
                 at,
                 |event| matches!(event, Event::HandedOver { question, .. } if *question == of),

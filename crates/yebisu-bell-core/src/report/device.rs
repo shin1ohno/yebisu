@@ -23,21 +23,32 @@ pub(super) struct Device {
     pub assumed: bool,
     /// At least one question was pushed to it.
     pub pushed: bool,
-    /// The latest moment on the hub's clock it sent a receipt about.
-    pub heard_ms: i64,
+    /// For each line with a receipt, in their order: the latest moment on the
+    /// hub's clock that this receipt or a later one is about.
+    pub heard: Vec<(usize, i64)>,
     /// Offsets it reported, in the order of the lines, for presses that have no
     /// receipt of their own.
     pub offsets: Vec<(At, Claim)>,
 }
 
 impl Device {
-    /// The pairing that held when the hub's record had `lines` lines: `None`
-    /// if there was none, else the line that ended it later.
-    pub fn pairing(&self, lines: usize) -> Option<Option<usize>> {
+    /// The pairing that held while the hub's record grew from the first to the
+    /// second number of lines, or during a part of that: `None` if there was
+    /// none, else the line that ended it later.
+    pub fn pairing(&self, (first, last): (usize, usize)) -> Option<Option<usize>> {
         self.paired
             .iter()
-            .find(|(from, to)| *from <= lines && to.is_none_or(|to| lines <= to))
+            .rfind(|(from, to)| *from <= last && to.is_none_or(|to| first <= to))
             .map(|(_, to)| *to)
+    }
+
+    /// Whether the device has reported something that happened after `ms`, in a
+    /// line of the hub behind `position`. It keeps what the hub has not
+    /// acknowledged and sends all of it together, so what is missing then was
+    /// not there.
+    pub fn heard_after(&self, position: usize, ms: i64) -> bool {
+        let next = self.heard.partition_point(|(held, _)| *held <= position);
+        self.heard.get(next).is_some_and(|(_, latest)| *latest > ms)
     }
 
     /// A watch shows the notices of its iPhone. Unless the hub pushes to it
@@ -90,7 +101,7 @@ pub(super) fn devices(
             paired: Vec::new(),
             assumed: false,
             pushed: false,
-            heard_ms: i64::MIN,
+            heard: Vec::new(),
             offsets: Vec::new(),
         });
         if !known && !matches!(line.event, Event::DevicePaired { .. }) {
@@ -122,10 +133,17 @@ pub(super) fn devices(
                 ..
             } => {
                 let claim = Claim::new(*device_ms, *offset_ms, *error_ms);
-                held.heard_ms = held.heard_ms.max(claim.host_ms().min(at.wall));
+                held.heard.push((position, claim.host_ms().min(at.wall)));
                 held.offsets.push((at, claim));
             }
             _ => {}
+        }
+    }
+    for device in devices.values_mut() {
+        let mut latest = i64::MIN;
+        for (_, heard) in device.heard.iter_mut().rev() {
+            latest = latest.max(*heard);
+            *heard = latest;
         }
     }
     devices

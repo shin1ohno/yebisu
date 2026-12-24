@@ -27,7 +27,6 @@ fn linked() -> Book {
 /// The answer was accepted in time, but somebody at the terminal was faster and
 /// the program handed it over all the same: it reached a closed question.
 #[test]
-#[ignore = "finding: a hand-over after the question ended is not listed"]
 fn an_answer_handed_over_after_the_question_ended_is_listed() {
     let mut book = Book::hub();
     book.wait(10_000, 1)
@@ -42,7 +41,6 @@ fn an_answer_handed_over_after_the_question_ended_is_listed() {
 
 /// Only the hub's record has the revocation; the answer is in the satellite's.
 #[test]
-#[ignore = "finding: answers of a removed device on a satellite are not listed"]
 fn a_removed_device_is_removed_for_satellites_too() {
     let mut hub = linked();
     hub.revoke(15_000, PHONE)
@@ -61,7 +59,6 @@ fn a_removed_device_is_removed_for_satellites_too() {
 /// The satellite's record was copied on an earlier day. The hub passed on an
 /// answer for a question that copy does not have, so nobody checked it.
 #[test]
-#[ignore = "finding: complete is true with an old copy of a satellite record"]
 fn an_old_copy_of_a_satellites_record_does_not_prove_anything() {
     let mut hub = linked();
     hub.ask(10_100, 1, 1, PHONE)
@@ -85,7 +82,6 @@ fn an_old_copy_of_a_satellites_record_does_not_prove_anything() {
 /// Every line names its run. A lost `start` line must not hide that the run
 /// that accepted the answer never asked the question.
 #[test]
-#[ignore = "finding: the epoch of the lines is not compared"]
 fn an_answer_in_the_next_run_is_listed_without_its_start_line() {
     let mut book = Book::hub();
     book.wait(10_000, 1)
@@ -123,7 +119,6 @@ fn damaged_last_line() -> Report {
 }
 
 #[test]
-#[ignore = "finding: a damaged complete line counts as torn, the record as whole"]
 fn a_complete_line_that_is_damaged_was_not_cut_off_by_a_crash() {
     let report = damaged_last_line();
     assert_eq!(report.totals.answers.unfinished, 1, "the line is gone");

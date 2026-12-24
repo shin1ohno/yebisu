@@ -3,30 +3,34 @@
 //! so nothing behind this file handles raw input. What is missing or damaged
 //! is kept as [`Damage`]; it is never skipped in silence.
 
+use super::line::{clean, plausible, printable};
 use crate::{
-    id::{Epoch, HostId, QuestionId},
+    id::{Epoch, HostId},
     record::{Event, Line},
-    text,
 };
 use std::collections::HashSet;
 
 /// The longest line read. The program never writes a longer one.
 pub const MAX_LINE: usize = 16 * 1024;
-/// Lines read from one record: a busy host writes a few thousand a week.
+/// Lines kept of one record, the newest ones: many weeks of a busy host.
 pub const MAX_LINES: usize = 500_000;
-/// Times beyond this cannot be dates in JavaScript, so the line is damaged.
-const MAX_TIME: u64 = 8_640_000_000_000_000;
+/// Lines dropped at once when a record is longer, so that it stays fast.
+const DROPPED: usize = MAX_LINES / 8;
+/// Pairings kept of the dropped lines; without them nobody knows which device
+/// was a phone.
+const MAX_PAIRINGS: usize = 1_000;
 /// Different kinds of damage kept one by one; the amounts of all are kept.
 const MAX_DAMAGE: usize = 1_000;
-const MAX_NAME: usize = 64;
-const MAX_WORD: usize = 32;
 /// A numbering may start over with a new file, but not in the past.
 const BACK_MS: u64 = 3_600_000;
-/// The source of a `gap` that is about the record itself.
-const OWN_GAP: &str = "record";
 
 /// The `source` of a question the owner made with `yebisu-bell ask-test`.
 pub const TEST_SOURCE: &str = "ask_test";
+/// The `source` of a `gap` that is about the record: lines could not be written.
+pub const RECORD_GAP: &str = "record";
+/// The `source` of a `gap` that is about every source: all of them are gone, and
+/// the program withdrew every question.
+pub const SOURCES_GAP: &str = "sources";
 /// The build part of a version, as in `0.1.1+trial`, of a run under the test runner.
 pub const TRIAL_BUILD: &str = "trial";
 
@@ -55,7 +59,7 @@ pub(super) enum Damage {
     Repeated,
     /// The numbering goes back without starting over.
     Disorder,
-    /// Beyond [`MAX_LINES`]; not read.
+    /// The oldest lines beyond [`MAX_LINES`]; dropped.
     TooMany,
 }
 
@@ -88,6 +92,8 @@ pub struct Record {
     pub(super) restarts_of_count: u32,
     /// Unreadable lines since the last good one: they explain a jump.
     unread: u64,
+    /// Of these, lines that just end too early, as a crash leaves them.
+    cut_off: u64,
     /// Where the current numbering starts in `lines`.
     numbering: usize,
 }
@@ -102,6 +108,7 @@ impl Record {
             hurts: Vec::new(),
             restarts_of_count: 0,
             unread: 0,
+            cut_off: 0,
             numbering: 0,
         }
     }
@@ -117,15 +124,27 @@ impl Record {
 
     /// Reads the bytes of one record file. Call it once per file, oldest first.
     pub fn read(&mut self, file: &[u8]) {
-        let mut lines = file.split(|byte| *byte == b'\n');
-        // After the last line feed there is nothing, or a line that a crash
-        // cut off or that is being written now.
-        let tail = lines.next_back().unwrap_or_default();
-        lines.for_each(|line| self.read_line(line));
-        match serde_json::from_slice(tail) {
-            Ok(line) if tail.len() <= MAX_LINE => self.push(line),
-            _ if tail.trim_ascii().is_empty() => {}
-            _ => self.torn(),
+        let mut lines = file.split(|byte| *byte == b'\n').peekable();
+        while let Some(line) = lines.next() {
+            if lines.peek().is_some() {
+                self.read_line(line);
+            } else {
+                self.read_end(line);
+            }
+        }
+    }
+
+    /// After the last line feed there is nothing, or a line that a crash cut
+    /// off or that is being written now.
+    fn read_end(&mut self, end: &[u8]) {
+        let end = end.trim_ascii();
+        if end.is_empty() {
+            return;
+        }
+        match parse(end) {
+            Ok(line) => self.push(line),
+            Err(Unread::CutOff) => self.torn(),
+            Err(Unread::Damaged) => self.unreadable(),
         }
     }
 
@@ -135,12 +154,14 @@ impl Record {
         if line.is_empty() {
             return;
         }
-        if line.len() > MAX_LINE {
-            return self.unreadable();
-        }
-        match serde_json::from_slice(line) {
+        match parse(line) {
             Ok(line) => self.push(line),
-            Err(_) => self.unreadable(),
+            Err(why) => {
+                self.unreadable();
+                self.cut_off = self
+                    .cut_off
+                    .saturating_add(u64::from(why == Unread::CutOff));
+            }
         }
     }
 
@@ -160,7 +181,7 @@ impl Record {
             return self.unreadable();
         }
         if self.lines.len() >= MAX_LINES {
-            return self.hurt(Damage::TooMany, 1);
+            self.drop_oldest();
         }
         let last = self.lines.last().map(|last| (last.seq, last.at_ms));
         match last {
@@ -173,8 +194,9 @@ impl Record {
             Some((last, _)) if line.seq > last => {
                 let gone = line.seq - last - 1;
                 // An unreadable line holds a number too: it is not also missing.
-                // One whose number was given again was torn.
-                self.were_torn(self.unread.saturating_sub(gone));
+                // One whose number was given again was torn, if it looks so. Any
+                // other was written and synced, and what it said has happened.
+                self.were_torn(self.unread.saturating_sub(gone).min(self.cut_off));
                 let missing = gone.saturating_sub(self.unread);
                 if missing > 0 {
                     self.hurt(Damage::Missing, missing);
@@ -192,10 +214,11 @@ impl Record {
                 self.numbering = self.lines.len();
             }
         }
-        self.unread = 0;
+        (self.unread, self.cut_off) = (0, 0);
         let line = printable(line);
         // After a torn line the program writes this too; that is known already.
-        if matches!(&line.event, Event::Gap { source } if source == OWN_GAP) && !self.torn_here() {
+        if matches!(&line.event, Event::Gap { source } if source == RECORD_GAP) && !self.torn_here()
+        {
             self.hurt(Damage::Unwritten, 1);
         }
         self.lines.push(line);
@@ -223,6 +246,44 @@ impl Record {
             hurt.amount > 0
         });
         self.hurt(Damage::Torn, amount);
+    }
+
+    /// Makes room for newer lines. Who judges a long record asks for its last
+    /// weeks, so the oldest lines go, except for pairings.
+    fn drop_oldest(&mut self) {
+        let pairing = |line: &Line| {
+            matches!(
+                line.event,
+                Event::DevicePaired { .. } | Event::DeviceRevoked { .. }
+            )
+        };
+        let mut kept: Vec<Line> = self.lines[..DROPPED]
+            .iter()
+            .filter(|line| pairing(line))
+            .cloned()
+            .collect();
+        kept.drain(..kept.len().saturating_sub(MAX_PAIRINGS));
+        let (kept_lines, dropped) = (kept.len(), DROPPED - kept.len());
+        self.lines.splice(..DROPPED, kept);
+        // What lay among the dropped lines now lies before all that are left.
+        let moved = |position: usize| position.checked_sub(DROPPED).map(|at| at + kept_lines);
+        self.numbering = moved(self.numbering).unwrap_or(0);
+        for hurt in &mut self.hurts {
+            hurt.position = moved(hurt.position).unwrap_or(0);
+        }
+        let amount = u64::try_from(dropped).unwrap_or(u64::MAX);
+        let earlier = self.hurts.first_mut();
+        if let Some(earlier) = earlier.filter(|hurt| hurt.damage == Damage::TooMany) {
+            earlier.amount = earlier.amount.saturating_add(amount);
+        } else {
+            let hurt = Hurt {
+                damage: Damage::TooMany,
+                after_seq: None,
+                amount,
+                position: 0,
+            };
+            self.hurts.insert(0, hurt);
+        }
     }
 
     /// Whether the current numbering has exactly this line already.
@@ -306,80 +367,25 @@ impl Record {
     }
 }
 
-/// Whether a question was made to try the way, not by an agent.
-pub(super) fn is_test(agent: &str, source: &str) -> bool {
-    source == TEST_SOURCE || word(agent) == TEST_SOURCE
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unread {
+    /// It ends too early and is right up to there.
+    CutOff,
+    Damaged,
 }
 
-pub(super) fn question_of(event: &Event) -> Option<QuestionId> {
-    match event {
-        Event::Wait { question, .. }
-        | Event::AnswerReceived { question, .. }
-        | Event::AnswerDecided { question, .. }
-        | Event::Committed { question, .. }
-        | Event::HandedOver { question, .. }
-        | Event::Resolved { question, .. }
-        | Event::Resumed { question } => Some(*question),
-        Event::PushSent { question, .. } | Event::Receipt { question, .. } => *question,
-        _ => None,
+/// Parses one line, after its size was checked.
+fn parse(line: &[u8]) -> Result<Line, Unread> {
+    if line.len() > MAX_LINE {
+        return Err(Unread::Damaged);
     }
-}
-
-fn plausible(line: &Line) -> bool {
-    let own = line.at_ms <= MAX_TIME && line.mono_ms <= MAX_TIME && line.seq <= MAX_TIME;
-    own && match &line.event {
-        Event::Wait {
-            seen_ms,
-            expires_ms,
-            ..
-        } => *seen_ms <= MAX_TIME && *expires_ms <= MAX_TIME,
-        _ => true,
-    }
-}
-
-/// Agents, daemons and devices choose these texts, so they are cut and cleaned
-/// before anything prints them.
-fn printable(mut line: Line) -> Line {
-    match &mut line.event {
-        Event::Start { version, .. } => *version = clean(version),
-        Event::Gap { source } => *source = word(source),
-        Event::Wait {
-            agent,
-            source,
-            kind,
-            ..
-        } => {
-            *agent = clean(agent);
-            *source = word(source);
-            *kind = word(kind);
+    serde_json::from_slice(line).map_err(|error| {
+        // A damaged quotation mark also makes the parser run to the end, but
+        // then the brace that closes every line is still there.
+        if error.is_eof() && line.last() != Some(&b'}') {
+            Unread::CutOff
+        } else {
+            Unread::Damaged
         }
-        Event::PushResult {
-            reason: Some(reason),
-            ..
-        } => *reason = clean(reason),
-        Event::AnswerReceived { surface, .. } | Event::Receipt { surface, .. } => {
-            *surface = word(surface);
-        }
-        Event::DevicePaired { kind, .. } => *kind = word(kind),
-        _ => {}
-    }
-    line
-}
-
-pub(super) fn clean(value: &str) -> String {
-    text::cut(&text::clean_line(value), MAX_NAME).0
-}
-
-/// A machine word such as `claude_hook`; anything else becomes `other`.
-pub(super) fn word(value: &str) -> String {
-    let plain = !value.is_empty()
-        && value.len() <= MAX_WORD
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-    if plain {
-        value.to_ascii_lowercase().replace('-', "_")
-    } else {
-        "other".to_owned()
-    }
+    })
 }

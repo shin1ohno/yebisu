@@ -10,6 +10,8 @@ mod book;
 mod devices;
 #[path = "report/hostile.rs"]
 mod hostile;
+#[path = "report/hosts.rs"]
+mod hosts;
 #[path = "report/notices.rs"]
 mod notices;
 #[path = "report/output.rs"]
@@ -18,6 +20,8 @@ mod output;
 mod random;
 #[path = "report/records.rs"]
 mod records;
+#[path = "report/settled.rs"]
+mod settled;
 #[path = "report/slow.rs"]
 mod slow;
 #[path = "report/totals.rs"]

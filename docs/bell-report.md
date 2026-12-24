@@ -31,7 +31,16 @@ print!("{}", text(&report));   // or report.to_json()?
 
 `since_ms` and `until_ms` choose questions by the time they were asked, and
 answers in the audit by the time they were accepted. Lines outside the range
-still count as evidence, so give the whole record even for one week.
+still count as evidence, so give the whole record even for one week. Of a record
+longer than 500,000 lines the oldest go, except for pairings, and the fault
+`too_many` says how many.
+
+Records are copied at different moments, so set `until_ms` to a minute before the
+first copy was made. Then every line that the range needs is in every copy.
+Without it, a question asked after the hub's copy looks as if the hub had never
+sent it, and a satellite's copy that is older than the hub's lacks the end of
+answers that the hub passed on. The audit notices the second and says that it is
+not complete.
 
 ## What counts as a question
 
@@ -55,6 +64,13 @@ before it, it cannot be a time on the same clock, and the line's time is used.
 Every device that was paired and not revoked when the question was asked.
 
 - A device paired later gets no row for the question, even if it showed it.
+- For a question of a satellite, "when it was asked" lies somewhere in the hub's
+  record: not after the first line of the hub that names the question, and not
+  before the line that the satellite's clock points to. Every device that was
+  paired at any time in between gets a row. So a device the hub pushed the
+  question to at once has one, however wrong the satellite's clock is. Lines the
+  hub wrote while its own clock was wrong, a week ahead or in 1970, are not used
+  to find the place: only the longest series of lines whose times never go back.
 - A device that is in use without a pairing line counts from the first damaged
   place of the record on, or from its start. That gives too many rows rather
   than too few, and the fault `no_pairing`.
@@ -90,7 +106,12 @@ both cannot be told apart from one that alerted once.
 ### When no notice was needed
 
 1. `ended_before_sent`: the question ended by itself within the limit, and at
-   that moment Apple had not yet answered about any push for it.
+   that moment Apple had not yet answered about any push for it. This is no
+   excuse when no push could have come: when the hub noted that it could not send
+   one to this device (`attempt` 0, for another reason than that the question had
+   ended), or when the hub was not running or not linked to that host. A quick
+   owner at the terminal does not mend the way, and one dead token would
+   otherwise hide in the questions that were answered fast.
 2. `ended_on_the_way`: it ended by itself within the limit, Apple had accepted a
    push, and the device reported only the later note that the question was gone.
    Apple keeps one notice per question and replaced the first with the second.
@@ -98,7 +119,9 @@ both cannot be told apart from one that alerted once.
 
 "By itself" means answered (at the terminal or on another device), expired, or
 the agent is gone. It does not include a program that stopped, restarted, or
-missed changes: then the agent may still have waited, and nobody was told.
+missed changes: then the agent may still have waited, and nobody was told. A
+withdrawn question counts as the program's doing when the program stopped, or
+noted a `gap` of the same source or of all of them (`sources`), within a second.
 
 | Example | Class |
 |---|---|
@@ -107,6 +130,8 @@ missed changes: then the agent may still have waited, and nobody was told.
 | The same, and the phone comes back online after a minute and reports only the note | `not_needed` |
 | Asked at 0 s, the hub sends nothing, answered at the terminal at 25 s | `never`: the notice was due at 10 s |
 | Asked at 0 s, Apple refuses at 0.3 s, answered at 2 s | `never`: the way was broken |
+| Asked at 0 s, the hub notes `token_gone`, answered at 2 s | `never`: the way was broken |
+| Asked on a satellite whose link is down, answered there at 2 s | `never`: the hub could not hear of it |
 | Answered at 0.2 s, and the notice arrives all the same at 1 s | `arrived` |
 
 ### Why a notice never came
@@ -114,6 +139,7 @@ missed changes: then the agent may still have waited, and nobody was told.
 | `reason` | Meaning |
 |---|---|
 | `accepted_by_apple` | Apple accepted the push and no receipt came. The device may have been off, offline, or unable to run the extension. Apple does not say which, so the report does not guess |
+| `no_alert_receipt` | the same, but the device displayed the question or the owner answered it there. It was in use; only the alert is missing |
 | `refused_by_apple` | the token is dead, or Apple limited or rejected the push; `push_reason` has Apple's word |
 | `apple_unreachable` | Apple did not answer the hub |
 | `no_result` | the push was sent, but no line has the result |
@@ -123,10 +149,15 @@ missed changes: then the agent may still have waited, and nobody was told.
 | `not_opened` | the device alerted but could not open the question, so the owner saw a notice without content |
 | `only_gone` | only the note that it had ended arrived, and that was after the limit |
 
-`settled` is false while a missing receipt could still arrive. A device keeps
-its receipts until the hub has them and sends them together. So once it has
-reported anything that happened later, a receipt that is still missing will not
-come. Until then the row says `never`, and a later report may say something else.
+`settled` is false while a receipt could still arrive and change the class. That
+is so as long as a push that may have reached the device has no receipt: a
+`never` or a `not_needed` can become `arrived` or `late`, and an `arrived` with a
+second push on its way can become `twice`. A device keeps its receipts until the
+hub has them and sends them together. So once it has reported something that
+happened more than 10 seconds after the push was sent, in a line behind the push
+in the hub's record, a receipt that is still missing will not come. Pushes that
+Apple refused or the hub never sent keep nothing open, and neither does a removed
+device.
 
 ## Time
 
@@ -169,16 +200,20 @@ makes delays look longer.
 ## Restarts, gaps and damage
 
 - A question of a run that is over ended with that run (`program`), at its `stop`
-  or at the next `start`. Receipts for it still count.
+  or at the first line of the next run. Receipts for it still count.
 - `gap` lines and withdrawn questions within a second of each other belong
-  together: the program gave the question up.
+  together: the program gave the question up. The `source` of a gap is that of
+  its questions, `sources` for all of them at once, or `record` when the program
+  could not write some lines.
 - `seq` has no holes. A hole is `missing`, a line that does not parse is
   `unreadable`, both with the last good number before them, and the record is no
   longer `whole`. The rows use what is left. A receipt in a hole therefore shows
   as `never`.
 - A line cut off by a crash whose number was used again is `torn`. Lines are
   synced before their effect, so what it described never happened, and the record
-  stays whole.
+  stays whole. Only a line that is right up to a too early end counts as cut off.
+  One with a damaged byte in it was written and acted on: it is `unreadable`, and
+  the record is not whole, whatever became of its number.
 - A file given twice is counted once (`repeated`).
 - `stopped_ms` is how long the program did not run between the first and the
   last line. Questions asked meanwhile are not in any record. A crash writes no
@@ -188,20 +223,20 @@ makes delays look longer.
 
 This list must be empty. It comes from a separate reading of the lines. It
 shares neither the joins behind the rows nor the part of the program that
-decides, so a mistake there cannot hide here. Each line is listed once, under
-the first rule it breaks:
+decides, so a mistake there cannot hide here; only the arithmetic of clocks is
+the same. Each line is listed once, under the first rule it breaks:
 
 | `broken` | The line says |
 |---|---|
 | `wrong_question` | accepted for another question than the one the device answered |
 | `press_used_twice` | one press accepted for two questions |
-| `no_wait` | accepted for a question that was never asked |
-| `after_restart` | accepted, or handed over, by a later run |
+| `no_wait` | accepted for a question that was never asked and never ended |
+| `after_restart` | accepted, or handed over, by a later run. Every line names its run, so this needs no `start` line |
 | `second_answer` | a second press accepted for one question |
-| `after_end` | accepted after the question was resolved |
+| `after_end` | accepted after the question was resolved, or handed over after it although the agent did not drop it (`lost`) |
 | `after_expiry` | accepted more than a second after its lifetime |
 | `not_answerable` | accepted for a question devices could only look at |
-| `revoked_device` | accepted from a removed device |
+| `revoked_device` | accepted from a removed device. Only the hub's record has removals, so for a satellite's answers the order of the hub's lines decides, or else both clocks |
 | `never_received` | accepted, but no line says that a device sent it |
 | `handed_without_commit` | handed to the agent without having been accepted |
 | `handed_other_press` | another press handed over than the accepted one |
@@ -209,10 +244,18 @@ the first rule it breaks:
 | `applied_without_commit` | the device was told `applied`, but nothing was accepted |
 | `question_reused` | the same identifier asked twice |
 
-`certain` is false when a damaged place before the line could explain it.
-`complete` is false when a record is damaged or a linked host's record was not
-given. Then an empty list is not proof, and the text says so. Tests and trials
-are audited as well: a wrong answer there is just as wrong.
+`certain` is false when something else could explain the line: a damaged place
+before it, the clocks of two hosts, a satellite's record that ends too early, or
+a hand-over of which the program itself does not know the end (`unknown`). Such
+answers are counted in `unproven`, not in `wrong`.
+
+`complete` is true only when the list proves something: no record is damaged,
+every linked host's record was given, and none of them is older than the hub's.
+A record is too old when the hub pushed a question that no record asked, or
+passed on an answer of which the host's record says nothing, unless it was
+refused or that record goes on for two minutes after it. When `complete` is
+false, an empty list is not proof, and the text says so. Tests and trials are
+audited as well: a wrong answer there is just as wrong.
 
 Answers that came too late and were refused are the rule working. They are
 counted in `refused`.
@@ -247,6 +290,10 @@ counted in `refused`.
   extension ran, not that a Focus, a silent phone or a pocket let it through.
 - **Whether the iPad app was closed.** The records do not have it.
 - **Agents the program did not notice,** and questions asked while it did not run.
+- **A device that has no push token,** as long as the hub writes nothing about
+  it. Questions that ended fast then count as `not_needed` on that device, and
+  only the slow ones as `never`. With a line of `attempt` 0 all of them are
+  `never`.
 - **An alert Apple delivered twice for one attempt number** (see above).
 
 ## JSON
@@ -282,8 +329,9 @@ A row:
 | `sent`, `pushes` | span to the first push; number of pushes that asked |
 | `apple`, `push_reason` | `accepted` if Apple took any, else its last answer: `gone`, `limited`, `rejected`, `unreachable` |
 | `received` | how often the device alerted for them |
-| `notice`, `clock_conflict` | span to the first alert that could be opened |
-| `reported` | span to the arrival of that receipt |
+| `notice` | span to the first alert that could be opened; `null` for one that could not |
+| `clock_conflict` | true: the time of the alert contradicts the lines, which were used instead |
+| `reported` | span to the arrival of the receipt, also for an alert that could not be opened |
 | `shown` | span to the app displaying it |
 | `pressed`, `answer_received`, `decided` | spans of this device's answer: the accepted one, else the last |
 | `outcome`, `surface` | `{"result","detail"}`: `result` and `detail` as in the contract; where the person pressed |
@@ -296,7 +344,7 @@ A row:
 | Field | Meaning |
 |---|---|
 | `notices` | tallies `by_question` and `all`; lists `by_kind` and `by_device` of `kind`, `device`, `tally`; `mirroring` watches |
-| a tally | `questions`, `rows`, one count for each class, `unsettled`, `share` |
+| a tally | `questions`, `rows`, one count for each class, `unsettled` (a later receipt could change the class), `share` |
 | a share | `count`, `of`, `percent` or `null`, `low_percent`, `high_percent` |
 | `wait_to_first_notice` | one value for each question that needed a notice |
 | `wait_to_notice` | one value for each row that needed a notice |
@@ -315,18 +363,21 @@ An entry of `records` has `name`, `hub`, `host`, `lines`, `first_ms`, `last_ms`,
 numbering started over; lines lost right before that cannot be noticed) and
 `whole`.
 
-An entry of `faults` has `what`, `record`, `after_seq` and `amount`:
+An entry of `faults` has `what`, `record`, `after_seq` and `amount`. For each
+record and each kind of damage the first 100 places are listed; the last of them
+also has the amounts of all that follow.
 
 | `what` | `amount` |
 |---|---|
-| `unreadable`, `missing`, `torn`, `repeated`, `too_many` | lines |
+| `unreadable`, `missing`, `torn`, `repeated` | lines |
+| `too_many` | the oldest lines, not used because the record is too long |
 | `begins_late` | lines before the first one given |
 | `unwritten` | times the program noted that it could not write its record |
 | `disorder` | places where the numbering goes back |
 | `clock_moved` | the largest step of the host's clock in ms; a host that slept looks the same |
 | `host_clock` | ms by which a satellite's clock is off at least |
 | `no_record`, `no_hub`, `second_hub` | 1 |
-| `no_wait` | questions that were pushed or answered, but not when they were asked |
+| `no_wait` | questions that are on record, but not when they were asked. A refused answer to an unknown question is not counted: a device can name any |
 | `no_pairing` | devices |
 | `stray_receipts` | receipts that contradict the push they name; not used |
 | `device_clock` | receipts with an impossible time |

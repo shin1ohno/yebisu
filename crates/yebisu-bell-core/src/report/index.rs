@@ -4,7 +4,8 @@
 use super::{
     clock::{At, Claim, Clocks},
     device::{Device, devices},
-    input::{Record, Role, question_of},
+    input::{Record, Role},
+    line::question_of,
 };
 use crate::{
     desk::{Closed, Outcome},
@@ -37,7 +38,7 @@ pub(super) struct Push<'a> {
     pub sent: Vec<At>,
     pub results: Vec<(At, PushStatus, Option<&'a str>)>,
     /// Why no attempt was made, such as `no_token`.
-    pub kept: Option<&'a str>,
+    pub kept: Option<(PushStatus, Option<&'a str>)>,
 }
 
 /// The attempt number of a push that never left the hub. The first one that
@@ -199,7 +200,7 @@ impl<'a> Index<'a> {
             } => {
                 if let Some(push) = self.pushes.get_mut(push) {
                     if *attempt == NOT_SENT {
-                        push.kept = reason.as_deref();
+                        push.kept = Some((*status, reason.as_deref()));
                     } else {
                         push.results.push((at, *status, reason.as_deref()));
                     }
@@ -323,11 +324,18 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// Questions that were pushed or answered although no line says when
-    /// their wait began. They cannot be rows, so they are counted.
+    /// Questions that were certainly asked although no line says when their
+    /// wait began. They cannot be rows, so they are counted. A refused answer
+    /// proves nothing: a device can name any question.
     pub fn without_wait(&self) -> u64 {
         let asked = self.questions.values().filter(|question| {
-            question.wait.is_none() && !(question.asks.is_empty() && question.committed.is_empty())
+            let named = !question.asks.is_empty()
+                || !question.notes.is_empty()
+                || !question.committed.is_empty()
+                || !question.handed.is_empty()
+                || !question.resolved.is_empty()
+                || !question.resumed.is_empty();
+            question.wait.is_none() && named
         });
         u64::try_from(asked.count()).unwrap_or(u64::MAX)
     }

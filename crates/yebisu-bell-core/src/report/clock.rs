@@ -233,6 +233,11 @@ impl Clocks {
         }
     }
 
+    /// The moment of a line on the hub's wall clock, as well as it is known.
+    pub fn hub_wall(&self, at: &At) -> i64 {
+        at.wall + self.skew(at).ms
+    }
+
     /// The time from one line to another. Within one run it is the longer of
     /// the two clocks: the wall clock can be set back, and the monotonic one
     /// can stand still while the host sleeps.

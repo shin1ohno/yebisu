@@ -9,7 +9,7 @@ use super::{
     history::{History, home},
     in_range,
     index::{Index, Note, Question, Wait},
-    input::is_test,
+    line::is_test,
     row::{End, Row},
     small,
 };
@@ -61,7 +61,8 @@ pub(super) fn judge(index: &Index<'_>, options: &Options) -> Judged {
         if left_out {
             judged.excluded_questions.insert(id);
         }
-        if !in_range(options, u64::try_from(wait.at.wall).unwrap_or(0)) {
+        let asked_ms = u64::try_from(wait.at.wall - wait.lead_ms).unwrap_or(0);
+        if !in_range(options, asked_ms) {
             continue;
         }
         if !left_out {
@@ -86,13 +87,13 @@ impl Judge<'_, '_> {
             question,
             wait,
             end: self.history.end(question, wait),
-            position: self.history.hub_position(wait),
+            at_hub: self.history.at_hub(question, wait),
         };
         let devices = self.history.index.devices.iter();
         let rows = devices
             .filter(|(_, known)| known.has_notices())
             .filter_map(|(device, known)| {
-                let revoked = known.pairing(scene.position)?;
+                let revoked = known.pairing(scene.at_hub)?;
                 Some(self.row(&scene, *device, known, revoked))
             })
             .collect();
@@ -186,10 +187,8 @@ impl Judge<'_, '_> {
         let Scene { question, wait, .. } = *scene;
         let pushed = pushed(&self.history, scene, device);
         let alerts = alerts(&self.history, scene, device);
-        let first = alerts
-            .iter()
-            .find(|alert| alert.opened)
-            .or_else(|| alerts.first());
+        let opened = alerts.iter().find(|alert| alert.opened);
+        let first = opened.or_else(|| alerts.first());
         let (class, reason) = class(&self.history, scene, device, revoked, &pushed, &alerts);
         let shown = noted(question, device, Seen::Shown)
             .and_then(|note| self.placed(wait, &note.claim, &note.at));
@@ -209,7 +208,7 @@ impl Judge<'_, '_> {
             received: small(alerts.len()),
             apple: pushed.apple,
             push_reason: pushed.reason.clone(),
-            notice: first.map(|alert| alert.span),
+            notice: opened.map(|alert| alert.span),
             clock_conflict: first.is_some_and(|alert| alert.conflict),
             reported: first.map(|alert| alert.reported),
             shown,
@@ -224,7 +223,8 @@ impl Judge<'_, '_> {
             ended: scene.end.map(|(end, _)| end),
             class,
             reason,
-            settled: revoked.is_some() || settled(scene, reason, known),
+            // A removed device reports nothing any more.
+            settled: revoked.is_some() || settled(&pushed, class, known),
         };
         self.answer(scene, device, &mut row);
         row

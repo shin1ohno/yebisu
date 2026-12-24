@@ -87,6 +87,7 @@ fn plan_question(plan: &mut Plan, dice: &mut Dice, number: u16, at: u64) {
             plan_push(plan, dice, (number, pushed, device, purpose), at + 3_000);
         }
     }
+    plan_look(plan, dice, number, at);
     plan_end(plan, dice, number, at);
     for turn in 0..dice.pick(&[0, 0, 1, 1, 2]) {
         plan_answer(plan, dice, number, number * 4 + turn, at);
@@ -100,6 +101,17 @@ fn plan_push(
     from: u64,
 ) {
     let sent = from + dice.below(2_000);
+    if purpose == PushPurpose::Ask && dice.percent(8) {
+        let (status, reason) = dice.pick(&[
+            (PushStatus::Gone, "no_token"),
+            (PushStatus::Limited, "queue_full"),
+            (PushStatus::Skipped, "closed"),
+        ]);
+        plan.at(sent, move |book, at| {
+            book.kept(at, pushed, number, device, status, reason);
+        });
+        return;
+    }
     plan.at(sent, move |book, at| {
         book.sent(at, purpose, pushed, number, device);
     });
@@ -130,6 +142,20 @@ fn plan_push(
     }
 }
 
+/// Now and then the app shows a question, whatever became of its notice.
+fn plan_look(plan: &mut Plan, dice: &mut Dice, number: u16, at: u64) {
+    for (index, device) in (0..).zip([PHONE, TABLET, WATCH]) {
+        if dice.percent(12) {
+            let pushed = number * 20 + index * 3 + dice.pick(&[0, 10]);
+            let was = at + 5_000 + dice.below(30_000);
+            let seen = dice.pick(&[Seen::Shown, Seen::Pressed, Seen::Cleared]);
+            plan.at(was + 50, move |book, at| {
+                book.receipt(at, was, seen, pushed, number, (device, TRUE));
+            });
+        }
+    }
+}
+
 fn plan_end(plan: &mut Plan, dice: &mut Dice, number: u16, at: u64) {
     let end = at + 1 + dice.pick(&[50, 1_000, 4_000, 9_998, 9_999, 10_000, 30_000, 600_000]);
     match dice.below(10) {
@@ -140,7 +166,7 @@ fn plan_end(plan: &mut Plan, dice: &mut Dice, number: u16, at: u64) {
             book.end(at, number, EndedBy::AgentGone, Closed::Withdrawn);
         }),
         6 => {
-            let source = dice.pick(&["claude_hook", "codex"]);
+            let source = dice.pick(&["claude_hook", "codex", "sources"]);
             plan.at(end, move |book, at| {
                 book.gap(at, source)
                     .end(at + 1, number, EndedBy::AgentGone, Closed::Withdrawn);
@@ -238,14 +264,27 @@ fn random_weeks_agree_with_the_slow_checker() {
         for (at, asked) in slow.waits() {
             for device in slow.paired(at) {
                 let (class, reason) = slow.class(at, asked, device);
-                expected.push((asked, device, class, reason));
+                let notice = slow.notice(at, asked, device);
+                let settled = slow.settled(at, asked, device);
+                expected.push((asked, device, class, reason, notice, settled));
                 *seen.entry((class, reason)).or_insert(0) += 1;
             }
         }
         let rows: Vec<_> = report
             .rows
             .iter()
-            .map(|row| (row.question, row.device, row.class, row.reason))
+            .map(|row| {
+                let notice = row.notice.map(|span| u64::try_from(span.ms).unwrap());
+                let rule = (row.class, row.reason);
+                (
+                    row.question,
+                    row.device,
+                    rule.0,
+                    rule.1,
+                    notice,
+                    row.settled,
+                )
+            })
             .collect();
         assert_eq!(rows.len(), expected.len(), "seed {seed}");
         for (row, expected) in rows.iter().zip(&expected) {
@@ -258,7 +297,7 @@ fn random_weeks_agree_with_the_slow_checker() {
         let count = |wanted| {
             expected
                 .iter()
-                .filter(|(_, _, class, _)| *class == wanted)
+                .filter(|(_, _, class, ..)| *class == wanted)
                 .count()
         };
         assert_eq!(tally.arrived as usize, count(Class::Arrived), "seed {seed}");
@@ -268,10 +307,12 @@ fn random_weeks_agree_with_the_slow_checker() {
             "seed {seed}"
         );
         assert_eq!(tally.rows as usize, expected.len(), "seed {seed}");
+        let open = expected.iter().filter(|(.., settled)| !settled).count();
+        assert_eq!(tally.unsettled as usize, open, "seed {seed}");
     }
     // The weeks must reach every rule that needs no damage and no second host.
     println!("{seen:?}");
-    assert_eq!(seen.len(), 14, "{seen:?}");
+    assert_eq!(seen.len(), 15, "{seen:?}");
 }
 
 #[test]

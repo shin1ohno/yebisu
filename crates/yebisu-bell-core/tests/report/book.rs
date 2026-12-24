@@ -208,6 +208,34 @@ impl Book {
         self.event(at, result)
     }
 
+    /// An asking push that never leaves the hub, with the word for it.
+    pub fn kept(
+        &mut self,
+        at: u64,
+        pushed: u16,
+        number: u16,
+        device: DeviceId,
+        status: PushStatus,
+        reason: &str,
+    ) -> &mut Self {
+        let sent = Event::PushSent {
+            push: push(pushed),
+            purpose: PushPurpose::Ask,
+            question: Some(question(number)),
+            device,
+            attempt: 0,
+        };
+        let result = Event::PushResult {
+            push: push(pushed),
+            device,
+            attempt: 0,
+            status,
+            reason: Some(reason.to_owned()),
+            took_ms: 0,
+        };
+        self.event(at, sent).event(at, result)
+    }
+
     /// An asking push that Apple accepts 100 ms later.
     pub fn ask(&mut self, at: u64, pushed: u16, number: u16, device: DeviceId) -> &mut Self {
         self.sent(at, PushPurpose::Ask, pushed, number, device)
