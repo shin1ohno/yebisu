@@ -36,6 +36,30 @@ fn large_image_is_bounded() -> crate::Result<()> {
     }
     Ok(())
 }
+/// herdr-app #1982: a client showed progressive JPEGs as a blank area. The
+/// fixture is a 16x16 red square written by ImageMagick (`-interlace JPEG`).
+#[test]
+fn issue_1982_a_progressive_jpeg_is_pasted_with_its_pixels() -> crate::Result<()> {
+    let jpeg = include_bytes!("../fixtures/progressive-red-16.jpg");
+    let sof2 = jpeg.windows(2).any(|marker| marker == [0xff, 0xc2]);
+    assert!(sof2, "the fixture is progressive");
+    let Prepared::Image(png) = prepare(Payload::Image(jpeg.to_vec()))? else {
+        panic!("an image stays an image");
+    };
+    let sent = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+        .map_err(|e| crate::Error::Ssh(e.to_string()))?
+        .into_rgba8();
+    assert_eq!(sent.dimensions(), (16, 16));
+    for (x, y) in [(8, 8), (0, 0), (15, 15)] {
+        let [red, green, blue, alpha] = sent.get_pixel(x, y).0;
+        assert!(
+            red > 240 && green < 15 && blue < 15 && alpha == 255,
+            "({x}, {y}): {:?}",
+            sent.get_pixel(x, y)
+        );
+    }
+    Ok(())
+}
 #[test]
 fn host_switch_cancels_late_paste_and_following_input() {
     let d = Destination {
