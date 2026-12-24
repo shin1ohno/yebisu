@@ -84,6 +84,25 @@ fn a_failure_at_a_jump_names_the_jump_not_a_display_name() {
     );
 }
 
+/// The same two failures through the Herdr 2 dial, which has them typed.
+#[test]
+fn issue_1350_a_herdr2_dial_names_the_hop_that_timed_out() {
+    let hops = saved_chain(&setup(), T);
+    let jump = herdr_ssh::Error::Jump {
+        leg: 1,
+        failure: JumpFailure::Session(Failure::Timeout),
+    };
+    assert_eq!(
+        route_text(tunnel_error(jump, &hops, T)),
+        "sh1@pro-dev2.home.local did not answer in time from sh1@pro-dev.home.local."
+    );
+    let target = tunnel_error(Failure::Timeout.into(), &hops, T).to_string();
+    assert!(
+        target.ends_with("did not answer in time (through sh1@pro-dev2.home.local)"),
+        "{target}"
+    );
+}
+
 #[test]
 fn a_shared_key_and_an_unknown_route_have_their_own_texts() {
     let hops = saved_chain(&setup(), T);
