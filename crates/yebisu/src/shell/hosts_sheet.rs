@@ -31,6 +31,7 @@ mod options_et;
 mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
+mod setup_command;
 mod suggest;
 mod view;
 pub(crate) use view::button as sheet_button;

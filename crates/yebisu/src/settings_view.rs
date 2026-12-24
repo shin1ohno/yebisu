@@ -246,11 +246,20 @@ impl Smoke {
         (self.key_qa_required() && self.key_provider_preflight("view")).then_some(KEY_QA_LABEL)
     }
     pub(crate) fn copy_device_key(&self, cx: &mut gpui::Context<Self>) -> bool {
+        self.copy_device_key_as(str::to_owned, cx)
+    }
+
+    /// Copies what `text` makes of the public key's line.
+    pub(crate) fn copy_device_key_as(
+        &self,
+        text: impl FnOnce(&str) -> String,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         if !self.key_provider_preflight("copy") {
             return false;
         }
         if let Some(line) = self.settings.as_ref().and_then(|h| h.keys.line()) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(line.to_owned()));
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text(line)));
             return true;
         }
         false

@@ -359,7 +359,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn hosts_key_line(&self) -> Option<&str> {
+    pub(super) fn hosts_key_line(&self) -> Option<&str> {
         if self.hosts_open_signing_in() {
             return None;
         }
@@ -438,11 +438,7 @@ impl Smoke {
                                 KEY_COPY_LABEL,
                             )),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(color::MUTED))
-                            .child("Add it to ~/.ssh/authorized_keys on the host."),
-                    ),
+                    .children(self.setup_command(copy_enabled, cx)),
             )
             .when(key_needs_attention, |block| {
                 block.child(
