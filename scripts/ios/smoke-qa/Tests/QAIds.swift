@@ -96,6 +96,8 @@ enum QAIds {
     static let menuNewTab = "qa.menu.new-tab"
     // #229: the in-app key band's ctrl (a floating keyboard's keys; SmokeQA+KeyboardBar.swift).
     static let keyBandCtrl = "qa.keyband.ctrl"
+    // Issue 1168: Enter on the status bar while the software keyboard is down.
+    static let statusKeyEnter = "qa.status.key-enter"
     static let bandMark = "qa.band.mark"
     static let bandDelete = "qa.band.delete"
     static let bandCommit = "qa.band.commit"

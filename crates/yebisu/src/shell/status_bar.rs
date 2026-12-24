@@ -125,6 +125,13 @@ pub(crate) fn status_bar_details(
     mods: Option<&str>,
     m5_width: f32,
 ) -> Vec<StatusItem> {
+    let stay = always_shown_width(model, mods);
+    fit::status_bar_overflow_with(bar_width - stay, m5_width)
+}
+
+/// The width of the items that never leave the bar, with the connection
+/// line at its shortest.
+fn always_shown_width(model: &StatusBarModel, mods: Option<&str>) -> f32 {
     let chips = [
         Some(SHORTCUTS),
         model.show_reconnect.then_some(RECONNECT),
@@ -133,7 +140,7 @@ pub(crate) fn status_bar_details(
             .then_some(model.sidebar_label.as_str()),
         mods,
     ];
-    let stay = chips
+    chips
         .into_iter()
         .flatten()
         .map(|label| STATUS_GAP + chip_width(label))
@@ -141,8 +148,13 @@ pub(crate) fn status_bar_details(
         + BAR_PADDING
         + DOT_WIDTH
         + STATUS_GAP
-        + MIN_LINE_WIDTH;
-    fit::status_bar_overflow_with(bar_width - stay, m5_width)
+        + MIN_LINE_WIDTH
+}
+
+/// The room for the quick keys in a compact window's status line of `width`,
+/// which has only the dot and the connection beside them.
+pub(super) fn compact_quick_room(width: f32) -> f32 {
+    width - BAR_PADDING - DOT_WIDTH - 2.0 * STATUS_GAP - MIN_LINE_WIDTH
 }
 
 /// The visible text of the bar's left side.
@@ -224,8 +236,22 @@ impl Smoke {
         if self.actions.herdr_prefix && chip_width(&model.sidebar_label) > available_for_sidebar {
             model.sidebar_label = SHOW_SIDEBAR.into();
         }
+        // Issue 1168: the keys for a finger while the keyboard is down. They
+        // are more use then than the optional items, which give way.
+        let room =
+            layout.status_bar.width - always_shown_width(&model, mods.as_deref()) - STATUS_GAP;
+        let mut quick_keys = self.quick_keys_now(room, &[], window);
+        if quick_keys.is_empty() {
+            // The narrowest bar: Enter before half of the connection's name.
+            quick_keys = self.quick_keys_now(room + MIN_LINE_WIDTH / 2.0, &[], window);
+        }
+        let quick_width = if quick_keys.is_empty() {
+            0.0
+        } else {
+            yebisu_parity::key_rows::quick_width(&quick_keys) + STATUS_GAP
+        };
         let details = status_bar_details(
-            layout.status_bar.width,
+            layout.status_bar.width - quick_width,
             &model,
             mods.as_deref(),
             layout.m5.width,
@@ -362,6 +388,9 @@ impl Smoke {
                     ))
                 })
                 .child(div().flex_1())
+                // Left of the other items, which stay where they are when
+                // the keys come and go.
+                .children(self.render_quick_keys(&quick_keys, cx))
                 // L9: Mods sits beside Shortcuts (ModsMax.dc.html) and opens
                 // the withdrawn regions' list in overlay O.
                 .children(self.render_mods_status(&layout.withdrawn, cx))

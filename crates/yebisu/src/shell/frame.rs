@@ -24,6 +24,8 @@ pub(crate) struct FrameState {
     pub(crate) key_rows: std::sync::Arc<yebisu_parity::key_rows::KeyRows>,
     /// The keyboard bar's last buttons and its press reader (#229).
     pub(crate) key_bar: key_band::sync::BarSync,
+    /// A finger on the status bar's arrow key (issue 2082).
+    pub(crate) quick: key_band::quick::QuickState,
     /// L0 collapsed the sidebar in the last frame. `board_in_band` reads it
     /// before the body is built, so the board moves in the same frame as the
     /// body; only a resize across the collapse width takes one more frame.

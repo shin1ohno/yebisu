@@ -126,6 +126,9 @@ pub(crate) const RESIZE_DONE: &str = "qa.resize.done";
 /// The in-app key band's ctrl key (shell/key_band, #229): the band has no
 /// accessibility elements of its own.
 pub(crate) const KEY_BAND_CTRL: &str = "qa.keyband.ctrl";
+/// Enter at the end of the status bar while the keyboard is down
+/// (shell/key_band/quick.rs, issue 1168).
+pub(crate) const STATUS_KEY_ENTER: &str = "qa.status.key-enter";
 /// The QA band's input controls (terminal_controls.rs, `YEBISU_INPUT_QA`).
 #[cfg_attr(
     not(all(target_os = "ios", target_abi = "sim")),

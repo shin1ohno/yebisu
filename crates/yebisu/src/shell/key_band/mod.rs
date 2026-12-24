@@ -21,6 +21,7 @@ mod custom;
 #[cfg(not(test))]
 mod hardware;
 pub(crate) mod keys;
+pub(crate) mod quick;
 pub(crate) mod sync;
 #[cfg(not(test))]
 pub(super) use hardware::hardware_keyboard_attached;
@@ -464,9 +465,22 @@ impl Smoke {
         });
     }
 
+    /// A press of a key over the keyboard, which is the focused terminal's.
     pub(crate) fn press_key_band(
         &mut self,
         action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self.terminal_focus.is_focused(window);
+        self.press_key(action, focused, window, cx);
+    }
+
+    /// Does what `action` does if the press `reaches` the terminal.
+    fn press_key(
+        &mut self,
+        action: Action,
+        reaches: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -493,7 +507,7 @@ impl Smoke {
         {
             return;
         }
-        if !self.terminal_focus.is_focused(window) || self.shell.fit.too_small.is_some() {
+        if !reaches || self.shell.fit.too_small.is_some() {
             return;
         }
         self.input_transition(|app| {
@@ -561,5 +575,7 @@ pub(crate) mod bar_tests;
 mod custom_tests;
 #[cfg(test)]
 mod pager_room_tests;
+#[cfg(test)]
+mod quick_tests;
 #[cfg(test)]
 pub(crate) mod tests;
