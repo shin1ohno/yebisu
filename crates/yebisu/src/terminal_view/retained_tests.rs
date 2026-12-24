@@ -12,7 +12,7 @@ use crate::{
     mock_peer,
     terminal::cell_colors,
     theme::Theme,
-    theme_picker::Palette,
+    theme_picker::{Palette, custom::CustomTheme},
 };
 use gpui::{
     AppContext, AppLifecyclePhase, Bounds, Entity, TestAppContext, point, px, rgb, rgba, size,
@@ -200,6 +200,7 @@ fn kept_fills(
     cx.simulate_resize(size(px(1376.), px(1032.)));
     view.update(cx, |this, cx| {
         this.local_theme = theme;
+        this.look.imported = Some(paper());
         this.select_host(HOST);
         this.terminal.open = true;
         this.terminal.live = live;
@@ -237,6 +238,12 @@ fn kept_fills(
     })
 }
 
+/// An imported theme, there whichever theme is chosen.
+fn paper() -> Arc<CustomTheme> {
+    let theme = CustomTheme::parse(br##"{"background": "#fafafa", "foreground": "#101010"}"##);
+    Arc::new(theme.unwrap_or_else(|e| panic!("{e}")))
+}
+
 fn reversed() -> CellData {
     CellData {
         symbol: "x".into(),
@@ -262,4 +269,11 @@ fn issue_1920_a_kept_frame_fades_to_the_themes_background(cx: &mut TestAppContex
         assert_eq!(cell, Some(rgb(foreground).into()), "{theme:?} cell");
         assert_eq!(veil, rgba(background << 8 | 0x99).into(), "{theme:?} veil");
     }
+}
+
+#[gpui::test]
+fn issue_1100_the_terminal_is_painted_in_the_imported_theme(cx: &mut TestAppContext) {
+    let (cell, veil) = kept_fills(cx, Palette::Imported);
+    assert_eq!(cell, Some(rgb(0x101010).into()));
+    assert_eq!(veil, rgba(0xfafafa99).into());
 }

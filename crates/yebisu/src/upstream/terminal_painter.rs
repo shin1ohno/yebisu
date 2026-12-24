@@ -62,7 +62,7 @@ impl Tint {
     fn color(self, theme: &Theme) -> Rgba {
         match self {
             Self::Selection => crate::shell::style::Tint {
-                rgb: theme.primary(),
+                rgb: theme.terminal_selection(),
                 ..crate::shell::style::tint::SELECTION
             }
             .into(),

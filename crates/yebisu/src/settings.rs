@@ -6,6 +6,7 @@ pub(crate) mod look;
 pub(crate) mod sidebar_density;
 mod store;
 mod text_scale;
+mod theme_file;
 mod worker;
 
 use crate::Result;

@@ -44,7 +44,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         drag_select: optional_boolean("drag_select", true)?,
         copy_on_select: optional_boolean("copy_on_select", false)?,
         text_scale: super::text_scale::load(&value),
-        look: super::look::load(&value),
+        look: super::look::load(root, &value),
         ..Values::default()
     };
     super::input_options::load(&value, &mut values);
@@ -54,6 +54,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
 pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
     values.font.validate()?;
     fs::create_dir_all(root)?;
+    super::theme_file::save(root, values.look.imported.as_deref())?;
     let pending = root.join("yebisu-settings.pending");
     let result = (|| -> Result<()> {
         let mut document = match fs::File::open(root.join("yebisu-settings.json")) {

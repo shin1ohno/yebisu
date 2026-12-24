@@ -2,6 +2,7 @@
 pub(crate) mod editor;
 mod editor_view;
 pub(crate) mod field;
+pub(crate) mod imported;
 pub(crate) mod publication;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) mod qa;
@@ -77,13 +78,15 @@ impl Smoke {
         let host_line = host_line(&target);
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
-            content = content.children(SUPPORTED.iter().copied().map(|palette| {
-                theme_row(palette.key(), palette.label(), palette == self.local_theme)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
-                    )
-                    .children(theme_mark(palette))
-            }));
+            content = content
+                .children(SUPPORTED.iter().copied().map(|palette| {
+                    theme_row(palette.key(), palette.label(), palette == self.local_theme)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
+                        )
+                        .children(theme_mark(palette))
+                }))
+                .child(self.render_imported_theme(cx));
         } else {
             content = content.child("Local settings unavailable");
         }
@@ -191,6 +194,7 @@ fn theme_mark(palette: Palette) -> Option<AnyElement> {
         Palette::HighContrast => {
             crate::qa_ax::mark(ids::SETTINGS_THEME_HIGH_CONTRAST, palette.label())
         }
+        Palette::Imported => None,
     }
 }
 

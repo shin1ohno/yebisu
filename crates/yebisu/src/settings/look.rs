@@ -8,14 +8,19 @@
 use crate::{
     layout::SidebarSide,
     shell::{style, text_size},
+    theme_picker::custom::CustomTheme,
 };
 use serde_json::{Map, Value};
+use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Look {
     pub(crate) sidebar_side: SidebarSide,
     pub(crate) interface_text: InterfaceText,
     pub(crate) corners: Corners,
+    /// The imported theme, in its own file (`theme_file`); `Values::theme` says
+    /// whether it is the one shown.
+    pub(crate) imported: Option<Arc<CustomTheme>>,
 }
 
 /// The points body text has (`style::text::BASE` by default); every other
@@ -144,8 +149,11 @@ const FIELDS: [Field; 3] = [
     },
 ];
 
-pub(super) fn load(document: &Value) -> Look {
-    let mut look = Look::default();
+pub(super) fn load(root: &Path, document: &Value) -> Look {
+    let mut look = Look {
+        imported: super::theme_file::load(root),
+        ..Look::default()
+    };
     for field in &FIELDS {
         if let Some(value) = document.get(field.name) {
             (field.decode)(&mut look, value);
@@ -184,6 +192,10 @@ impl Edits {
     }
 
     pub(super) fn merge(&self, draft: &mut Look, stored: &Look) {
+        // Only an import sets one, so one already here is newer than the file.
+        if draft.imported.is_none() {
+            draft.imported.clone_from(&stored.imported);
+        }
         for (edited, field) in self.0.iter().zip(&FIELDS) {
             if !edited {
                 (field.copy)(draft, stored);

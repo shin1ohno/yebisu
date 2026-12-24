@@ -15,6 +15,8 @@ mod ink;
 mod link_underline;
 mod placed_images;
 mod prompt_geometry;
+#[path = "../../theme_picker/selection_color_tests.rs"]
+mod selection_color;
 
 fn cell(symbol: &str) -> CellData {
     CellData {
