@@ -111,7 +111,6 @@ impl Smoke {
             AppCommand::CloseSettings => self.settings_escape(window, cx),
             AppCommand::Copy { one_line: true } => self.copy_selection_as_one_line(cx),
             AppCommand::Copy { one_line: false } => self.copy_selection(cx),
-            AppCommand::DismissRename => self.dismiss_ended_rename(),
             AppCommand::OpenSettings => self.begin_settings_modal(window, cx),
             AppCommand::Palette => {
                 if let Err(error) =
@@ -142,6 +141,7 @@ impl Smoke {
                 self.host_field_event(id, event, window);
             }
             (field::PORT, event) => self.port_field_event(event, window, cx),
+            (field::RENAME, event) => self.rename_field_event(event, window, cx),
             (field::SMOKE, FieldEvent::Changed) => self.record_field(id),
             _ => {}
         }

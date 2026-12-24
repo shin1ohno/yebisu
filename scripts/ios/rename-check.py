@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Issue #143: drive rename in place on the Simulator and judge each step.
 
-Builds the Simulator app with `test-support` (herdr-uikit's `native_inline_field_state`, the
-`rename-state` records of shell/rename/qa.rs), installs it on HERDR_IOS_SIMULATOR, runs
+Builds the Simulator app with `test-support` (the `rename-state` records of
+shell/rename/qa.rs), installs it on HERDR_IOS_SIMULATOR, runs
 SmokeQA/testRenameInPlace, stops the app and copies Documents/p0-smoke.jsonl (the app's records)
 and Documents/p4-peer.jsonl (what the wire peer received). The test prints `RENAME_STEP <name>
 <unix time>` before each step and types a marker letter into the terminal after each close, so the
@@ -129,12 +129,13 @@ def inputs(events):
     return [e for e in events if e[0] != 'rpc']
 
 
+def field_of(record):
+    return record.get('field') or {}
+
+
 def up(record):
-    """The field owns first responder and neither GPUI view does."""
-    sdk = record.get('sdk') or {}
-    return (record.get('open') is True and sdk.get('field_first_responder') is True
-            and sdk.get('gpui_text_first_responder') is False
-            and sdk.get('gpui_drawing_first_responder') is False)
+    """The field is drawn over its name and has the cursor."""
+    return record.get('open') is True and record.get('phase') == 'Open' and field_of(record).get('cursor') is True
 
 
 def cancelled_touches(records, times, name):
@@ -185,33 +186,32 @@ def verdicts(windows, steps, cancelled=None):
           f'opened={opened("R3")} renames={renames(r3)} inputs={inputs(r3)}')
     r4 = steps.get('R4', [])
     leaked = [e for e in inputs(r4) if PASTED in str(e[1]) or MENU_PASTED in str(e[1]) or e[1] in ('q', 'b')]
-    menu_pasted = any(MENU_PASTED in str((r.get('sdk') or {}).get('text') or '') for r in windows.get('R4', []))
+    menu_pasted = any(MENU_PASTED in str(field_of(r).get('text') or '') for r in windows.get('R4', []))
     check('R4', opened('R4') and menu_pasted and not renames(r4) and not inputs(r4),
           f'opened={opened("R4")} menu_paste_in_field={menu_pasted} renames={renames(r4)} '
           f'inputs={inputs(r4)} leaked={leaked}')
     r5 = steps.get('R5', [])
-    languages = sorted({(r.get('sdk') or {}).get('primary_language') for r in windows.get('R5', [])} - {None})
-    marked = any((r.get('sdk') or {}).get('marked') for r in windows.get('R5', []))
-    # Without a composition the first Return commits and closes, so the second reaches the
-    # terminal after the restore: that one Return is expected, nothing else.
+    marked = any(field_of(r).get('marked') for r in windows.get('R5', []))
+    # Without a composition the first Return commits and closes, so the second is the
+    # terminal's: that one Return is expected, nothing else.
     extra = inputs(r5)
     expected_extra = [] if marked else [('key', 'Enter')]
     check('R5', opened('R5') and len(renames(r5, 'workspace.rename')) == 1 and extra in ([], expected_extra),
-          f'opened={opened("R5")} renames={renames(r5)} languages={languages} marked_seen={marked} '
+          f'opened={opened("R5")} renames={renames(r5)} marked_seen={marked} '
           f'(composition is recorded, not required: Simulator)')
     return result
 
 
 def expected_frame(slot):
-    """The field's rectangle over the anchor's slot (herdr-uikit's default style: 4 pt and 2 pt
-    past the label, at least 120 pt wide)."""
+    """The field's rectangle over the anchor's slot (shell/rename/field.rs: 4 pt and 2 pt past
+    the label, at least 120 pt wide)."""
     x, y, w, h = slot
     return [x - 4, y - 2, max(w + 8, 120), h + 4]
 
 
 def aligned(record):
-    """The SDK's field frame is within 1 pt of the rectangle over yebisu's slot."""
-    slot, frame = record.get('slot'), (record.get('sdk') or {}).get('frame')
+    """The field's frame is within 1 pt of the rectangle over its name's slot."""
+    slot, frame = record.get('slot'), field_of(record).get('frame')
     if not (isinstance(slot, list) and isinstance(frame, list) and len(slot) == len(frame) == 4):
         return False
     return all(abs(a - b) <= 1 for a, b in zip(frame, expected_frame(slot)))
@@ -236,7 +236,7 @@ def more_verdicts(windows, steps, inserted):
                     and not inputs(s7_peer),
                     f'opened={bool(shown)} inserted={inserted[:1]} slot {before[:1]} -> {after[-1:]} '
                     f'aligned={lined} last={ {n: (r or {}).get("slot") for n, r in last.items()} } '
-                    f'frames={ {n: ((r or {}).get("sdk") or {}).get("frame") for n, r in last.items()} } '
+                    f'frames={ {n: field_of(r or {}).get("frame") for n, r in last.items()} } '
                     f'renames={renames(s7_peer)} inputs={inputs(s7_peer)}')
     s8 = windows.get('S8', [])
     s8_peer = steps.get('S8', [])

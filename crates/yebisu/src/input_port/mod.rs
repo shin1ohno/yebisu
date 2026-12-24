@@ -98,6 +98,9 @@ impl Smoke {
             let text = self.field_opens_with(id).to_owned();
             if !text.is_empty() {
                 self.input_port.core.set_text(id, &text);
+                if Self::field_opens_selected(id) && self.field_has_cursor(id) {
+                    self.input_port.core.select(0..usize::MAX);
+                }
             }
         }
         self.carry_out(effects, window, cx);
@@ -153,6 +156,14 @@ impl Smoke {
                 .world()
                 .field(id)
                 .is_some_and(|field| field.enabled)
+    }
+
+    /// Whether a composition is open in `id`.
+    pub(crate) fn field_is_composing(&self, id: FieldId) -> bool {
+        self.input_port
+            .core
+            .field(id)
+            .is_some_and(|field| field.marked().is_some())
     }
 
     /// Puts `text` in an open field for the person, as a picked chip or a

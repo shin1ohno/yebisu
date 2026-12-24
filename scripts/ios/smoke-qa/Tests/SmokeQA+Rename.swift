@@ -1,14 +1,11 @@
 import XCTest
 
 // Issue #143: rename in place, driven for scripts/ios/rename-check.py, which judges every step
-// after the run from the app's `rename-state` records (shell/rename/qa.rs, herdr-uikit's
-// `native_inline_field_state`) and the wire peer's log. The current space's row and the current
-// tab's label are pressed by QA identifier; once the native field is up, element queries may not
-// answer (herdr-uikit scripts/native-search-qa/Tests/NativeSearch.swift:5-7), so inside the field
-// this test acts on a fixed schedule. `RENAME_STEP <name> <unix time>` lines split the records by
+// after the run from the app's `rename-state` records (shell/rename/qa.rs) and the wire peer's
+// log. The current space's row and the current tab's label are pressed by QA identifier; inside
+// the field this test acts on a fixed schedule. `RENAME_STEP <name> <unix time>` lines split the records by
 // step; a marker letter typed into the terminal after each close splits the peer log. Escape is
-// not typed: XCUITest's Escape never reached a presented field (herdr-uikit
-// docs/native-inline-field.md); the device checks D2, D3 cover it.
+// not typed; the device checks D2, D3 cover it.
 extension SmokeQA {
     static let renameEnvironment = [
         "YEBISU_TERMINAL_QA": "1",

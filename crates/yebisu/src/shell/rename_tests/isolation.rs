@@ -1,11 +1,10 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A rename waiting for its result shares nothing with navigation (issue
 //! AC12): `live.pending_request` stays as it is, a move and a palette
 //! command still run, and the terminal's input is left as it is. (The sheprd client queues a request behind one the
 //! host never answers, so the moves here run on the answering peer while
 //! the rename's answer is not yet read.)
 use super::*;
-use crate::shell::search::tests::mark_text;
+use crate::input_port::tests::support;
 use crate::{board::Target, mock_peer};
 
 fn silent(cx: &mut gpui::TestAppContext) -> (Entity<Smoke>, Receipts, &mut VisualTestContext) {
@@ -29,9 +28,8 @@ fn silent(cx: &mut gpui::TestAppContext) -> (Entity<Smoke>, Receipts, &mut Visua
 #[gpui::test]
 fn pending_request_untouched(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = silent(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     view.read_with(cx, |this, _| {
         assert!(this.shell.rename.pending.is_some(), "fixture: waiting");
@@ -51,10 +49,9 @@ fn pending_request_untouched(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn navigation_runs_while_rename_pending(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     methods(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    push(&fake, cx, FieldEvent::Committed("ship".into()));
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     let moved = view.update(cx, |this, _| {
         assert!(
             this.shell
@@ -85,10 +82,9 @@ fn navigation_runs_while_rename_pending(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn palette_runs_while_pending(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     methods(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    push(&fake, cx, FieldEvent::Committed("ship".into()));
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     let ran = view.update(cx, |this, _| {
         assert!(
             this.shell
@@ -112,14 +108,14 @@ fn palette_runs_while_pending(cx: &mut gpui::TestAppContext) {
 /// host's answer and nothing of the rename reaches the pane.
 #[gpui::test]
 fn terminal_input_untouched(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    sent(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
-    assert_eq!(phase(&view, cx), None, "fixture: the field closed");
-    mark_text(&view, cx, "にほ");
-    let before = view.read_with(cx, |this, _| {
+    let mut desk = support::terminal(cx);
+    let view = desk.view.clone();
+    opened(&view, desk.cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, desk.cx, "ship");
+    assert_eq!(phase(&view, desk.cx), None, "fixture: the field closed");
+    desk.mark("にほ");
+    let composing = |this: &Smoke| this.input_port.core.composition().text().to_owned();
+    view.read_with(desk.cx, |this, _| {
         assert!(
             this.shell
                 .rename
@@ -128,31 +124,15 @@ fn terminal_input_untouched(cx: &mut gpui::TestAppContext) {
                 .is_some_and(|p| p.sending()),
             "fixture: the answer is read after the composition starts"
         );
-        assert_eq!(this.terminal.input.composition.text, "にほ", "fixture");
-        (
-            this.terminal.input.retirement_revision(),
-            this.terminal.navigating.is_none(),
-        )
+        assert_eq!(composing(this), "にほ", "fixture");
     });
-    assert!(
-        sent(&view, &receipts, cx).is_empty(),
-        "the rename reached the pane"
-    );
-    wait(&view, cx, "the host did not answer the rename", |this| {
+    desk.until("answer to the rename", |this| {
         this.shell.rename.pending.is_none()
     });
-    view.read_with(cx, |this, _| {
-        assert_eq!(
-            this.terminal.input.composition.text, "にほ",
-            "the rename's answer dropped the terminal's composition"
-        );
-        assert_eq!(
-            (
-                this.terminal.input.retirement_revision(),
-                this.terminal.navigating.is_none(),
-            ),
-            before,
-            "the rename's answer changed the terminal's input or navigation"
-        );
+    view.read_with(desk.cx, |this, _| {
+        assert_eq!(composing(this), "にほ", "the answer dropped it");
+        assert!(this.terminal.navigating.is_none());
     });
+    desk.insert("日本");
+    assert_eq!(desk.received(), ["w1:p1:日本"]);
 }

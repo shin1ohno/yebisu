@@ -128,7 +128,6 @@ fn palette_lists_three_renames(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn palette_rename_opens_the_field(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -142,7 +141,7 @@ fn palette_rename_opens_the_field(cx: &mut gpui::TestAppContext) {
         })
     });
     draw(&view, cx);
-    assert_eq!(fake.presents(), 1, "Rename Tab did not present the field");
+    assert_eq!(phase(&view, cx), Some(Phase::Open), "Rename Tab");
     view.read_with(cx, |this, _| {
         let session = this
             .shell
@@ -180,7 +179,6 @@ fn rename_space_only_in_space_menu(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn double_tap_tab_moves_once_then_opens(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     methods(&view, &receipts, cx);
     double_click(cx, "shell-tab-body-0");
     draw(&view, cx);
@@ -189,7 +187,7 @@ fn double_tap_tab_moves_once_then_opens(cx: &mut gpui::TestAppContext) {
         .filter(|m| m == "tab.focus")
         .collect();
     assert!(moves.len() <= 1, "the second tap moved again: {moves:?}");
-    assert_eq!(fake.presents(), 1, "the second tap did not open the field");
+    assert_eq!(phase(&view, cx), Some(Phase::Open), "after the second tap");
     view.read_with(cx, |this, _| {
         assert_eq!(
             this.shell.rename.session.as_ref().map(|s| s.anchor),
@@ -201,7 +199,6 @@ fn double_tap_tab_moves_once_then_opens(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn double_tap_space_moves_once(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     methods(&view, &receipts, cx);
     double_click(cx, "sidebar-space-name-A-w2");
     draw(&view, cx);
@@ -210,7 +207,7 @@ fn double_tap_space_moves_once(cx: &mut gpui::TestAppContext) {
         .filter(|m| m == "workspace.focus")
         .collect();
     assert_eq!(moves.len(), 1, "the space row moved {} times", moves.len());
-    assert_eq!(fake.presents(), 1, "the second tap did not open the field");
+    assert_eq!(phase(&view, cx), Some(Phase::Open), "after the second tap");
     view.read_with(cx, |this, _| {
         assert_eq!(
             this.shell

@@ -31,7 +31,7 @@ impl Smoke {
     /// did it may have put the keyboard away.
     pub(super) fn settle_keyboard(&mut self, window: &Window) {
         // UIKit gives the view back itself after a field of its own.
-        if !window.is_window_active() || self.search_open() || self.rename_open() {
+        if !window.is_window_active() || self.search_open() {
             return;
         }
         let world = self.input_port.core.world();
