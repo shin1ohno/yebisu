@@ -44,6 +44,10 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find nearby SSH hosts with Bonjour and connect to your Herdr hosts.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Turn what you say into text when you dictate to an agent.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn what you say into text when you dictate to an agent.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -29,6 +29,7 @@ pub(crate) struct TerminalView {
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
+    pub(crate) margin: crate::input_geometry::TerminalMargin,
     pub size: Option<ConnectOptions>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
@@ -343,7 +344,7 @@ impl Smoke {
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
-                    terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
+                    terminal.geometry = crate::input_geometry::InputGeometry::with_margin(bounds, cell_width, line_height, terminal.margin);
                     terminal.canvas_bounds = Some(bounds);
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);

@@ -84,6 +84,13 @@ pub(crate) struct Observed {
 }
 
 impl SidebarState {
+    /// Closes a row's open menu or its Close Space question.
+    pub(crate) fn dismiss_menus(&mut self) {
+        self.long_press = None;
+        self.agent_menu = None;
+        self.close_confirm = None;
+    }
+
     pub(super) fn host_collapsed(&self, host: &str) -> bool {
         self.collapsed_hosts.contains(host)
     }

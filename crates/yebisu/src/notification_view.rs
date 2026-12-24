@@ -561,6 +561,7 @@ impl Smoke {
             self.select_host_kind(&target.host, target.herdr);
             self.terminal.input.detach();
             self.terminal.navigating = Some(navigation);
+            self.show_only_terminal();
             Ok(())
         })();
         if let Err(error) = result {

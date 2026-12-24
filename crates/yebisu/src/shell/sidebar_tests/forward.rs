@@ -213,3 +213,20 @@ fn rail_has_no_forward_rows(cx: &mut TestAppContext) {
         "the rail draws no forward rows"
     );
 }
+
+#[gpui::test]
+fn issue_753_a_forwards_menu_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    use crate::shell::sidebar::long_press::PressedRow;
+    let (view, cx) = frame(cx);
+    view.update(cx, |this, cx| {
+        let host = HOST.into();
+        let row = PressedRow::Forward {
+            host,
+            remote: REMOTE,
+        };
+        this.sidebar_long_press(row, gpui::point(px(500.), px(300.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    crate::shell::menu_hover::tests::follows(cx, "sidebar-forward-open", "sidebar-forward-stop");
+}

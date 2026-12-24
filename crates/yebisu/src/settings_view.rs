@@ -94,6 +94,7 @@ impl Smoke {
             theme: self.local_theme,
             font: self.terminal.font.clone(),
             compact: self.terminal.compact,
+            margin: self.terminal.margin,
             terminal_priority: self.actions.terminal_priority,
             board_hidden: self.actions.board_hidden,
             drag_select: self.handoff.drag_select,
@@ -168,6 +169,7 @@ impl Smoke {
             self.local_theme = host.draft.theme;
             self.terminal.font = host.draft.font.clone();
             self.terminal.compact = host.draft.compact;
+            self.terminal.margin = host.draft.margin;
             self.notifications.policy = host.draft.notifications.clone();
             self.actions.terminal_priority = host.draft.terminal_priority;
             self.actions.board_hidden = host.draft.board_hidden;
@@ -328,6 +330,7 @@ impl Smoke {
         self.local_theme = values.theme;
         self.terminal.font = values.font.clone();
         self.terminal.compact = values.compact;
+        self.terminal.margin = values.margin;
         self.actions.terminal_priority = values.terminal_priority;
         self.actions.board_hidden = values.board_hidden;
         self.handoff.drag_select = values.drag_select;

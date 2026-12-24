@@ -143,7 +143,13 @@ impl TerminalView {
         let geometry = self.geometry;
         self.canvas_bounds
             .filter(|bounds| {
-                InputGeometry::from_canvas(*bounds, geometry.cell_width, geometry.cell_height).grid
+                InputGeometry::with_margin(
+                    *bounds,
+                    geometry.cell_width,
+                    geometry.cell_height,
+                    geometry.margin,
+                )
+                .grid
                     == geometry.grid
             })
             .unwrap_or(geometry.grid)

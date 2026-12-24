@@ -5,6 +5,7 @@ use super::{
     herdr2_frame::panes,
     style::{color, metric, radius, shadow, text},
 };
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{actions, app::Smoke};
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
@@ -503,6 +504,7 @@ fn pane_row(
             5 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_6, "Pane 6"),
             _ => None,
         })
+        .menu_hover(enabled)
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
@@ -587,6 +589,7 @@ fn overflow_row(
                 .child(reason)
         }))
         .children(qa_mark)
+        .menu_hover(entry.enabled)
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;

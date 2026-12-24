@@ -606,3 +606,110 @@ fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// Taps a system notification for the agent in `w2:p2` of host A, and gives
+/// what was asked of the host. The reader may hold the connection for a
+/// moment; the tap is kept then.
+fn tap_agents_notification(
+    view: &gpui::Entity<Smoke>,
+    receipts: &crate::shell::search::tests::Receipts,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<String> {
+    view.update(cx, |this, _| {
+        let boot = crate::board::snapshot(&this.terminal.live).map(|s| s.boot_id.clone());
+        this.notifications.policy.route = Route::System;
+        this.notifications.posted.push_back(Posted {
+            tag: "agent".into(),
+            target: TargetContext {
+                host: "A".into(),
+                generation: this.terminal.link.generation,
+                boot: boot.unwrap_or_default(),
+                pane: Some("w2:p2".into()),
+                ..target()
+            },
+            received: Instant::now(),
+        });
+    });
+    for _ in 0..50 {
+        view.update(cx, |this, cx| this.open_notification("agent", false, cx));
+        cx.run_until_parked();
+        let asked = crate::shell::search::tests::requests(receipts);
+        if !asked.is_empty() {
+            return asked;
+        }
+    }
+    let status = view.read_with(cx, |this, _| this.notifications.status.clone());
+    panic!("the tap was not taken: {status}");
+}
+
+fn click(cx: &mut gpui::VisualTestContext, button: &'static str) {
+    let at = cx.debug_bounds(button).map(|bounds| bounds.center());
+    let at = at.unwrap_or_else(|| panic!("{button} is not painted"));
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// #1137: a tapped notification selects its agent, and in a narrow window
+/// nothing stays drawn over that agent's terminal.
+#[gpui::test]
+fn issue_1137_a_tapped_notification_shows_the_agent_not_the_drawer(cx: &mut TestAppContext) {
+    use crate::shell::search::tests as peer;
+    for (button, panel) in [
+        ("shell-compact-menu", "shell-compact-sidebar"),
+        ("shell-compact-tab-switcher", "shell-compact-tabs"),
+    ] {
+        let (view, receipts, cx) = peer::terminal_at(cx, "A", 320.);
+        peer::requests(&receipts);
+        click(cx, button);
+        assert!(cx.debug_bounds(panel).is_some());
+        view.update(cx, |this, _| this.shell.frame.overflow_open = true);
+        let asked = tap_agents_notification(&view, &receipts, cx);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(asked[0].contains("w2:p2"), "{asked:?}");
+        assert!(cx.debug_bounds(panel).is_none(), "{panel} lies over it");
+        view.read_with(cx, |this, _| {
+            assert!(this.terminal.open && !this.shell.frame.overflow_open);
+        });
+    }
+}
+
+/// #1137: the drawer stays while a name is typed in it; the name is kept.
+#[gpui::test]
+fn issue_1137_a_tapped_notification_keeps_a_name_being_typed(cx: &mut TestAppContext) {
+    use crate::shell::{
+        rename::{RenameAnchor, tests as rename},
+        search::tests as peer,
+    };
+    let (view, receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    peer::requests(&receipts);
+    let field = rename::install_fake(&view, cx);
+    click(cx, "shell-compact-menu");
+    let space = rename::space("w1");
+    rename::opened(&view, &field, cx, space, RenameAnchor::SpaceRow);
+    rename::draw(&view, cx);
+    tap_agents_notification(&view, &receipts, cx);
+    rename::draw(&view, cx);
+    let status = rename::status(&view, cx);
+    assert_eq!(field.dismissed(), 0, "the typed name is gone: {status}");
+}
+
+/// #1137: a row's menu that was open in the drawer is closed, not hidden.
+#[gpui::test]
+fn issue_1137_a_row_menu_does_not_come_back_with_the_drawer(cx: &mut TestAppContext) {
+    use crate::shell::{search::tests as peer, sidebar::long_press::PressedRow};
+    const EDIT: &str = "sidebar-long-press-host.edit";
+    let (view, receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    peer::requests(&receipts);
+    click(cx, "shell-compact-menu");
+    view.update(cx, |this, cx| {
+        let at = gpui::point(px(60.), px(300.));
+        this.sidebar_long_press(PressedRow::Host("A".into()), at);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(EDIT).is_some());
+    tap_agents_notification(&view, &receipts, cx);
+    click(cx, "shell-compact-menu");
+    assert!(cx.debug_bounds("shell-compact-sidebar").is_some());
+    assert!(cx.debug_bounds(EDIT).is_none(), "the old menu is back");
+}

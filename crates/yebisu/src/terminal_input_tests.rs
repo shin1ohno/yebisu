@@ -307,6 +307,7 @@ fn mid_clause_rotation_keyboard_resize_share_paint_hit_and_candidate_geometry(
                 input.mark("kanakana", Some(2..4));
                 for (width, height) in [(120., 300.), (260., 140.), (120., 100.)] {
                     let geometry = InputGeometry {
+                        margin: Default::default(),
                         grid: Bounds::new(point(px(20.), px(80.)), size(px(width), px(height))),
                         cell_width,
                         cell_height: 20.,
@@ -540,6 +541,7 @@ fn popup_paint_and_candidate_use_the_same_center_and_cursor() {
         pixel_height: 0,
     }));
     let geometry = InputGeometry {
+        margin: Default::default(),
         grid: Bounds::new(point(px(20.), px(80.)), size(px(800.), px(480.))),
         cell_width: 10.,
         cell_height: 20.,

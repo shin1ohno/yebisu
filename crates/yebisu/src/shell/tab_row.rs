@@ -11,6 +11,7 @@ use super::{
     sidebar_status::from_agent_status,
     style::{color, metric, radius, shadow, tint, weight},
 };
+use crate::shell::menu_hover::MenuHover as _;
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
@@ -658,6 +659,7 @@ impl Smoke {
                             .items_center()
                             .gap(px(metric::INLINE_GAP))
                             .px(px(metric::SIDE))
+                            .menu_hover(true)
                             .child(status_dot(
                                 from_agent_status(workspace.agent_status).dot_color(),
                             ))
