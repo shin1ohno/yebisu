@@ -192,8 +192,11 @@ impl Smoke {
         }
     }
 
+    /// Hosts that could not be read are not "no hosts": a restore, and the
+    /// record written after it, would lose everything that was open.
     fn launch_inputs_ready(&self) -> bool {
         self.setup.loaded
+            && !self.setup.load_failed
             && !self.setup.busy
             && self
                 .settings
