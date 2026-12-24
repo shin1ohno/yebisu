@@ -369,8 +369,12 @@ impl Smoke {
             SidebarSide::Right => layout.right_sidebar.tab_row_leading,
         };
         let mut body = Some(body);
+        // The tab row and the status bar span the mod dock too; everything
+        // between them stops at its edge, so the terminal measures, draws and
+        // hit-tests only what the dock leaves (issue 1809).
+        let beside_dock = geometry.find_bar.width;
         // The bar fits the terminal column it floats over (L5 N-3).
-        self.set_edit_bar_width(Some(geometry.tab_row.width));
+        self.set_edit_bar_width(Some(beside_dock));
         let mut column = div()
             .relative()
             .flex()
@@ -389,7 +393,10 @@ impl Smoke {
                         cx,
                     ))
                     .child(rule()),
-                ColumnSlot::FindBar => column.children(self.render_find_bar(cx)),
+                ColumnSlot::FindBar => column.children(
+                    self.render_find_bar(cx)
+                        .map(|bar| div().flex_none().w(px(beside_dock)).child(bar)),
+                ),
                 // The edit bar is absolute (edit_bar.rs): placed inside the
                 // relative terminal slot it floats over the terminal's top
                 // edge, never over the tab row above it (review SF-1).
@@ -400,14 +407,17 @@ impl Smoke {
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .w_full()
+                        .w(px(beside_dock))
                         .children(body.take())
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
                         .children(self.render_url_card(window, cx)),
                 ),
                 ColumnSlot::EditBar => column,
-                ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
+                ColumnSlot::QaStrip => column.children(
+                    self.render_qa_strip(cx)
+                        .map(|strip| div().flex_none().w(px(beside_dock)).child(strip)),
+                ),
                 ColumnSlot::StatusBar => column
                     .child(rule())
                     .children(self.render_status_bar(window, cx)),

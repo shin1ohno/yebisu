@@ -88,7 +88,8 @@ fn issue_2121_a_press_in_a_mod_never_reaches_the_terminal_under_it(cx: &mut Test
         .unwrap_or_else(|| panic!("no label"))
         .center();
     let grid = view.read_with(cx, |this, _| this.terminal.geometry.grid);
-    assert!(grid.contains(&label), "{label:?} is not over {grid:?}");
+    // The terminal ends where the region starts (issue 1809).
+    assert!(!grid.contains(&label), "{label:?} is over {grid:?}");
     let beside = point(grid.origin.x + px(40.), label.y);
     // A press starts a selection on the terminal, and none in the region.
     for (at, selects) in [(label, false), (beside, true)] {

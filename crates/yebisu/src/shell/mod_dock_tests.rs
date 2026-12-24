@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 #[path = "mod_dock_tests/input.rs"]
 mod input;
+#[path = "mod_dock_tests/look.rs"]
+mod look;
 #[path = "mod_dock_tests/refusal.rs"]
 mod refusal;
 #[path = "mod_dock_tests/text.rs"]

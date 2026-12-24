@@ -95,8 +95,7 @@ impl Smoke {
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                // The terminal still lies under the region: a press, a
-                // touch or a scroll here is the mod's alone.
+                // A press, a touch or a scroll here is the mod's alone.
                 .child(
                     canvas(
                         move |bounds, window, _| {
