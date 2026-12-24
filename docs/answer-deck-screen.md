@@ -49,7 +49,7 @@ Common order: marked lines, question in the agent's words, evidence, agent's las
 | Several questions or multi-select | all questions in full, active one highlighted | active question's options; suggestions pre-ticked while the draft is untouched; button spells out "Send: SQLite; unit, e2e"; separate Cancel button |
 | Notice (trust, sign-in, no hook) | status line, host, terminal | Open terminal, Dismiss |
 | Unreadable or undelivered | what is known, what was chosen | Open terminal, Dismiss |
-- Claude's No without text stops the agent until someone writes (contract). Its second line says "Agent stops and waits". With a draft: "No, with the reason above".
+- Claude's No without text asks the agent to stop and wait (contract). Its second line says "Asks the agent to stop". With a draft: "No, with the reason above".
 - Repeats: "Asked 5 times tonight" from `asked_tonight`. Settling once means the agent's own "don't ask again" choice, always two steps.
 
 ## 4. Order and grouping (CHANGE: now oldest first)

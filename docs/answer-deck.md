@@ -182,7 +182,7 @@ Claude Code:
 |---|---|---|
 | `allow` | permission | allow |
 | `always` | permission, see below | allow with exactly the updates in `grants` |
-| `stop` | permission, question; not a subagent | deny with interrupt: the agent stops and waits |
+| `stop` | permission, question; not a subagent | deny with a fixed message: the owner said no, stop and wait for them |
 | `decline` | a subagent's permission or question | deny with a fixed message: it goes on |
 | `tell` (text required) | all | deny with the text as the owner's words: it goes on |
 | `plan-each` | plan | allow, the drawn plan, `setMode default` |
@@ -190,6 +190,12 @@ Claude Code:
 | `answer` | question | allow with the answers |
 | `release` | all | nothing: the question goes back to the terminal |
 
+- The helper never sends `interrupt`. After the terminal had answered one call,
+  a late deny with `interrupt` cancelled the next, unanswered question in every
+  recorded version from 2.1.41 to 2.1.358. A late allow or plain deny never
+  touched another request, in 14 versions from 2.0.45 on. So the terminal's own
+  No stops the agent at once, and the deck's asks it to stop; the card says
+  "asks the agent to stop".
 - No choice that lets the call run takes text: the agent would never see it. An
   answer with text for such a choice is refused.
 - `always` is offered only when the dialog was read from the screen, its label
