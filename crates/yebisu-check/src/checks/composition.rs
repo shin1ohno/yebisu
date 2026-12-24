@@ -6,6 +6,8 @@ use crate::event::{Event, Field, KeyPhase, Origin, Outcome, Received, Rect, Stam
 /// A clause that stood this long was looked at, so UIKit had to be told where
 /// it is; the hand may pass over others faster than UIKit asks.
 const STOOD_MS: u64 = 500;
+/// A candidate window that jumps back within this time was not seen elsewhere.
+const CORRECTED_MS: u64 = 400;
 /// A press that both cancels a composition and reaches the terminal does so in
 /// one go; the next press of a hand comes later than this.
 const SAME_PRESS_MS: u64 = 60;
@@ -198,6 +200,12 @@ pub(super) fn candidate_on_clause(
                 area,
             } => {
                 if let Some(wrong) = misplaced(*range, offered, painted.as_ref(), area, slack) {
+                    if corrected(&seen.events[index + 1..], *range, event.ms, slack) {
+                        continue;
+                    }
+                    if seen.now < event.ms + CORRECTED_MS {
+                        return Verdict::Pending;
+                    }
                     return Verdict::fail(wrong, [event.seq]);
                 }
                 let Some(painted) = painted else { continue };
@@ -235,6 +243,19 @@ pub(super) fn candidate_on_clause(
     } else {
         Verdict::Pass
     }
+}
+
+/// Whether UIKit soon asked for the same range again and got the right place,
+/// as it does when the window turns between two drawings.
+fn corrected(later: &[Stamped], wanted: (usize, usize), since: u64, slack: f32) -> bool {
+    later
+        .iter()
+        .take_while(|event| event.ms <= since + CORRECTED_MS)
+        .any(|event| {
+            matches!(&event.event, Event::Candidate { range, offered, painted: Some(painted), area }
+                if *range == wanted
+                    && misplaced(*range, offered, Some(painted), area, slack).is_none())
+        })
 }
 
 /// Why an offered place is wrong, whatever range it is for. A caret has no

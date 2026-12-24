@@ -79,37 +79,69 @@ pub fn tables() -> Vec<Table> {
                 (
                     "only the first character of the clause",
                     Fail,
-                    start().mark(TEXT, MIDDLE).asks_and_gets(3, 7, drawn(3, 4)),
+                    start()
+                        .mark(TEXT, MIDDLE)
+                        .asks_and_gets(3, 7, drawn(3, 4))
+                        .wait(500),
                 ),
                 (
                     "at the cursor instead",
                     Fail,
-                    start().mark(TEXT, MIDDLE).asks_and_gets(3, 7, cursor()),
+                    start()
+                        .mark(TEXT, MIDDLE)
+                        .asks_and_gets(3, 7, cursor())
+                        .wait(500),
                 ),
                 (
                     "at the end of the text instead",
                     Fail,
                     start()
                         .mark(TEXT, MIDDLE)
-                        .asks_and_gets(3, 7, drawn(11, 11)),
+                        .asks_and_gets(3, 7, drawn(11, 11))
+                        .wait(500),
                 ),
                 (
                     "right once, wrong the next time",
                     Fail,
+                    converted().asks_and_gets(3, 7, cursor()).wait(500),
+                ),
+                (
+                    "wrong, and right only half a second later",
+                    Fail,
+                    converted()
+                        .asks_and_gets(3, 7, cursor())
+                        .wait(500)
+                        .asks(3, 7),
+                ),
+                (
+                    "wrong for one drawing",
+                    Pass,
+                    converted()
+                        .asks_and_gets(3, 7, cursor())
+                        .wait(30)
+                        .asks(3, 7)
+                        .confirm(TEXT),
+                ),
+                (
+                    "wrong just now",
+                    Pending,
                     converted().asks_and_gets(3, 7, cursor()),
                 ),
                 (
                     "outside the drawing area",
                     Fail,
-                    start().mark(TEXT, MIDDLE).add(Event::Candidate {
-                        range: MIDDLE,
-                        offered: Rect {
-                            x: AREA.right() + 40.0,
-                            ..drawn(3, 7)
-                        },
-                        painted: None,
-                        area: AREA,
-                    }),
+                    start()
+                        .mark(TEXT, MIDDLE)
+                        .add(Event::Candidate {
+                            range: MIDDLE,
+                            offered: Rect {
+                                x: AREA.right() + 40.0,
+                                ..drawn(3, 7)
+                            },
+                            painted: None,
+                            area: AREA,
+                        })
+                        .wait(500),
                 ),
                 (
                     "UIKit asked about the first clause only",
@@ -171,7 +203,8 @@ pub fn tables() -> Vec<Table> {
                     Fail,
                     from_portrait()
                         .landscape()
-                        .asks_and_gets(3, 7, drawn(20, 24)),
+                        .asks_and_gets(3, 7, drawn(20, 24))
+                        .wait(500),
                 ),
                 (
                     "asked in landscape only",
@@ -206,7 +239,10 @@ pub fn tables() -> Vec<Table> {
                 (
                     "at the cursor in landscape",
                     Fail,
-                    from_portrait().landscape().asks_and_gets(3, 7, cursor()),
+                    from_portrait()
+                        .landscape()
+                        .asks_and_gets(3, 7, cursor())
+                        .wait(500),
                 ),
                 (
                     "turned to portrait only",
@@ -236,7 +272,10 @@ pub fn tables() -> Vec<Table> {
                 (
                     "past the edge",
                     Fail,
-                    start().mark(&"字".repeat(60), (48, 52)).asks(48, 52),
+                    start()
+                        .mark(&"字".repeat(60), (48, 52))
+                        .asks(48, 52)
+                        .wait(500),
                 ),
                 ("far from the edge", Pending, converted()),
             ],

@@ -279,7 +279,8 @@ pub enum Event {
     /// UIKit asked where a range of the marked text is; it places the candidate
     /// window there. `painted` is where the same range of the same text was
     /// last drawn, taken from the drawing and not computed again for the
-    /// answer; `None` while that text was not drawn yet.
+    /// answer; `None` while that text was not drawn yet, or not since the
+    /// terminal changed its size.
     Candidate {
         range: (usize, usize),
         offered: Rect,
