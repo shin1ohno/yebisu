@@ -109,6 +109,31 @@ pub fn tables() -> Vec<Table> {
                     ),
                 ),
                 (
+                    "a letter that ran a command, typed again",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .key_event("d", KeyPhase::Down, Outcome::Command("zoom".into()))
+                        .types("d"),
+                ),
+                (
+                    "a letter that went into a field, typed again",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .key_event("d", KeyPhase::Down, Outcome::Field)
+                        .types("d"),
+                ),
+                (
+                    "a letter that was swallowed, typed again",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .key_event("d", KeyPhase::Down, Outcome::Swallowed)
+                        .wait(1600)
+                        .types("d"),
+                ),
+                (
                     "two letters in the wrong order",
                     Fail,
                     start()

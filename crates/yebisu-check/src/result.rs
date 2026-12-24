@@ -16,10 +16,15 @@ pub enum Environment {
 }
 
 impl Environment {
-    /// Whether a claim settled here is evidence at all (docs/device-session.md,
-    /// rule 1).
+    /// Whether a claim about the iPad settled here is evidence at all
+    /// (docs/device-session.md, rule 1). The app on a Mac has another keyboard,
+    /// another input method and no touch, so it proves Mac items only.
     pub fn proves(self, _source: Source) -> bool {
-        matches!(self, Self::Device | Self::Mac)
+        self == Self::Device
+    }
+    /// The same for an item about the app on a Mac.
+    pub fn proves_mac(self) -> bool {
+        self == Self::Mac
     }
 }
 

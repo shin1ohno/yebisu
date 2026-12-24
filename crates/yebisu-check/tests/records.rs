@@ -4,7 +4,7 @@ use yebisu_check::{
     Error,
     catalog::{Catalog, Source},
     event::{Event, base, chord, parse_record},
-    result::{ClaimResult, Status, items},
+    result::{ClaimResult, Environment, Status, items},
 };
 
 #[test]
@@ -72,6 +72,27 @@ fn a_record_reads_back_and_refuses_a_gap() {
         Err(Error::Order { .. })
     ));
     assert!(matches!(parse_record("{\"ms\":1}"), Err(Error::Json(_))));
+}
+
+/// Rule 1: a Simulator, a host test or a browser proves nothing about a hand,
+/// and a Mac nothing about an iPad.
+#[test]
+fn only_the_device_proves_an_ipad_item() {
+    use Environment::*;
+    for environment in [Device, Mac, Simulator, HostTest, Browser] {
+        for source in [Source::Hand, Source::Eye, Source::Auto] {
+            assert_eq!(
+                environment.proves(source),
+                environment == Device,
+                "{environment:?}"
+            );
+        }
+        assert_eq!(
+            environment.proves_mac(),
+            environment == Mac,
+            "{environment:?}"
+        );
+    }
 }
 
 fn result(gesture: &str, attempt: u32, item: &str, status: Status) -> ClaimResult {

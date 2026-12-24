@@ -175,6 +175,9 @@ pub(super) fn candidate_on_clause(
             stood.push(Stood::new(range, event.ms));
         }
         match &event.event {
+            Event::Mark {
+                accepted: false, ..
+            } => close(&mut stood),
             Event::Mark { text, selected, .. } => {
                 let same = stood
                     .last()

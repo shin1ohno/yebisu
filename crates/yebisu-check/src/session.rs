@@ -299,6 +299,14 @@ impl Session {
         }
     }
 
+    /// Events of this attempt were lost, so it can neither pass nor fail: only
+    /// a repetition can.
+    pub fn has_hole(&self) -> bool {
+        self.record[self.start..]
+            .iter()
+            .any(|event| matches!(event.event, Event::Lost { .. }))
+    }
+
     /// Closes a settled gesture once nothing happened for its quiet time.
     pub fn tick(&mut self, ms: u64) -> bool {
         self.ms = self.ms.max(ms);

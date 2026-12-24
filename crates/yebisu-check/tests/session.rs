@@ -432,7 +432,9 @@ fn lost_events_leave_a_gesture_open_and_its_state_unknown() {
     let mut session = Session::new(catalog, 0);
     session.push(window(40), 1);
     let end = type_word(&mut session, "neko", 0);
+    assert!(!session.has_hole());
     session.push(Event::Lost { count: 3 }, end);
+    assert!(session.has_hole());
     assert_eq!(session.standing(), Standing::Open);
     assert!(!session.tick(end + 9000));
     session.close(None);

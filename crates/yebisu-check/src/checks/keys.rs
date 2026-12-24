@@ -106,15 +106,15 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                 if !for_terminal(&name) {
                     continue;
                 }
-                match outcome {
-                    Outcome::Command(_) | Outcome::Field => continue,
-                    Outcome::Dropped(why) => {
-                        return Verdict::fail(
-                            format!("the press of {name} was refused: {why}"),
-                            [event.seq],
-                        );
-                    }
-                    Outcome::Terminal | Outcome::InputMethod | Outcome::Swallowed => {}
+                let elsewhere = match outcome {
+                    Outcome::Command(ran) => format!("ran {ran}"),
+                    Outcome::Field => "went into a field of yebisu".to_owned(),
+                    Outcome::Dropped(why) => format!("was refused: {why}"),
+                    // Swallowed is a loss, which shows when nothing arrives.
+                    Outcome::Terminal | Outcome::InputMethod | Outcome::Swallowed => String::new(),
+                };
+                if !elsewhere.is_empty() {
+                    return Verdict::fail(format!("the press of {name} {elsewhere}"), [event.seq]);
                 }
                 count += 1;
                 waiting.push_back(Press {
