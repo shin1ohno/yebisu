@@ -262,17 +262,20 @@ fn find_back(seed: u64) -> Setup {
     setup(fleet, goal, 120.0, truth)
 }
 
-/// Parts of a title a person may keep in mind: two words from its end or its
-/// middle, or a run of Japanese between two particles.
+/// Parts of a title a person may keep in mind, the likeliest first: two words
+/// that follow each other, or Japanese between two particles.
 fn hints(title: &str) -> Vec<String> {
     if talk::japanese(title) {
         let parts = title.split(['の', 'を', 'が', 'に', 'と', ' ']);
         let long = |part: &&str| part.chars().count() >= 2;
-        return parts.filter(long).map(str::to_owned).collect();
+        let mut parts: Vec<String> = parts.filter(long).map(str::to_owned).collect();
+        parts.sort_by_key(|part| std::cmp::Reverse(part.chars().count()));
+        return parts;
     }
     let words: Vec<&str> = title.split(' ').collect();
     let mut pairs: Vec<String> = words.windows(2).map(|pair| pair.join(" ")).collect();
-    pairs.reverse();
+    // The longer words are the ones that stay.
+    pairs.sort_by_key(|pair| std::cmp::Reverse(pair.chars().count()));
     pairs
 }
 
@@ -379,19 +382,22 @@ fn prompt_ja(seed: u64) -> Setup {
     setup(fleet, goal, 240.0, truth)
 }
 
-/// Gives a finished agent some last lines and names it.
-fn with_lines(seed: u64, lines: impl FnOnce(&mut Rng) -> Vec<String>) -> (Fleet, usize) {
+/// Gives a finished agent a command with its output as the last thing on its
+/// terminal, and names the agent.
+fn with_output(
+    seed: u64,
+    command: &str,
+    output: impl FnOnce(&mut Rng) -> Vec<String>,
+    msg: (&str, &str),
+) -> (Fleet, usize) {
     let mut fleet = Fleet::new(seed, &DAY);
     let fits = |fleet: &Fleet, at: usize| fleet.is_unique(at) && !fleet.is_first(at);
     let at = others(&mut fleet, fits)[0];
-    let lines = lines(&mut fleet.rng);
-    fleet.seats[at].last = lines;
-    let msg = if fleet.seats[at].ja() {
-        "反映しました。"
-    } else {
-        "It is live now."
-    };
-    fleet.seats[at].plan = vec![Step::Done { msg: msg.into() }];
+    let output = output(&mut fleet.rng);
+    let seat = &mut fleet.seats[at];
+    seat.last = talk::ran(seat.app, command, &output);
+    let msg = if seat.ja() { msg.1 } else { msg.0 };
+    seat.plan = vec![Step::Done { msg: msg.into() }];
     (fleet, at)
 }
 
@@ -403,17 +409,17 @@ fn id(rng: &mut Rng) -> String {
 fn copy_line(seed: u64) -> Setup {
     let mut line = String::new();
     let mut marker = String::new();
-    let (fleet, at) = with_lines(seed, |rng| {
+    let output = |rng: &mut Rng| {
         marker = format!("req_{}", id(rng));
         line = format!("error at checkout: timeout after 30 s ({marker})");
         vec![
-            "● Bash(tail -n 3 logs/api.log)".into(),
-            format!("  ⎿  info listening on 8080 ({})", id(rng)),
-            format!("     {line}"),
-            format!("     info request done in 41 ms ({})", id(rng)),
-            String::new(),
+            format!("info listening on 8080 ({})", id(rng)),
+            line.clone(),
+            format!("info request done in 41 ms ({})", id(rng)),
         ]
-    });
+    };
+    let msg = ("One request timed out.", "1 件が時間切れでした。");
+    let (fleet, at) = with_output(seed, "tail -n 3 logs/api.log", output, msg);
     let goal = Goal::Copy {
         agent: fleet.seats[at].title.clone(),
         marker,
@@ -429,18 +435,18 @@ fn copy_line(seed: u64) -> Setup {
 fn open_link(seed: u64) -> Setup {
     let mut url = String::new();
     let mut marker = String::new();
-    let (fleet, at) = with_lines(seed, |rng| {
+    let output = |rng: &mut Rng| {
         let (old, new) = (1000 + rng.below(4000), 5000 + rng.below(4000));
         marker = format!("preview-{new}");
         url = format!("https://{marker}.example.dev/orders");
         vec![
-            "● Bash(deploy preview)".into(),
-            format!("  ⎿  Removed https://preview-{old}.example.dev/orders"),
-            format!("     Preview {url}"),
-            "     Logs https://logs.example.dev/deploy".into(),
-            String::new(),
+            format!("Removed https://preview-{old}.example.dev/orders"),
+            format!("Preview {url}"),
+            "Logs https://logs.example.dev/deploy".into(),
         ]
-    });
+    };
+    let msg = ("The preview is up.", "プレビューを出しました。");
+    let (fleet, at) = with_output(seed, "deploy preview", output, msg);
     let goal = Goal::Link {
         agent: fleet.seats[at].title.clone(),
         marker,

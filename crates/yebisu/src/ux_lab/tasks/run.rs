@@ -3,6 +3,7 @@
 use super::{
     super::{
         choose,
+        goal::Outcome,
         mind::{self, Person},
         screen::{Device, Screen},
         world::World,
@@ -172,6 +173,46 @@ fn quiet() {
     }
 }
 
+/// Everything the score needs from the moment the owner is given the task.
+pub(crate) struct Watch {
+    start: f64,
+    spaces: Vec<(String, BTreeMap<String, Vec<String>>)>,
+}
+
+impl Watch {
+    /// Starts the task: from here on time counts.
+    pub(crate) fn start(screen: &mut Screen, setup: &Setup) -> crate::Result<Self> {
+        let clipboard = ClipboardItem::new_image(&screenshot()?);
+        screen
+            .hands
+            .cx
+            .update(|cx| cx.write_to_clipboard(clipboard));
+        Ok(Self {
+            spaces: space_ids(&screen.world, setup),
+            start: screen.world.now(),
+        })
+    }
+
+    /// Ends it: what came of it by the world's own account.
+    pub(crate) fn end(self, screen: &mut Screen, setup: &Setup, outcome: &Outcome) -> Score {
+        let world = screen.world.clone();
+        let end = world.now();
+        screen.hands.wait(SETTLE);
+        let copied = screen.hands.cx.update(|cx| cx.read_from_clipboard());
+        let facts = Facts {
+            start: self.start,
+            end,
+            log: world.log(),
+            shown: world.shown(),
+            said: world.said(),
+            unsent: world.unsent(),
+            clipboard: copied.and_then(|item| item.text()).unwrap_or_default(),
+            in_new_spaces: new_spaces(&self.spaces, &space_ids(&world, setup)),
+        };
+        score(setup, &facts, outcome)
+    }
+}
+
 /// Runs one job in a freshly launched app.
 pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
@@ -179,35 +220,16 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     let setup = setup.ok_or_else(|| failed(format!("no task {}", job.task)))?;
     let device = job.device()?;
     let name = device.name.clone();
-    let mut person = Person::named(&job.person, job.seed);
+    let mut person = Person::named(&job.person, job.seed)?;
     let mut screen = Screen::boot(&setup.fleet, device)?;
     screen
         .hands
         .wait(Duration::from_secs_f64(setup.warm_up_seconds));
-    let clipboard = ClipboardItem::new_image(&screenshot()?);
-    screen
-        .hands
-        .cx
-        .update(|cx| cx.write_to_clipboard(clipboard));
-    let world = screen.world.clone();
-    let before = space_ids(&world, &setup);
     picture(&mut screen, job, "start")?;
-    let start = world.now();
+    let watch = Watch::start(&mut screen, &setup)?;
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, setup.limit_seconds);
-    let end = world.now();
-    screen.hands.wait(SETTLE);
+    let score = watch.end(&mut screen, &setup, &outcome);
     picture(&mut screen, job, "end")?;
-    let copied = screen.hands.cx.update(|cx| cx.read_from_clipboard());
-    let facts = Facts {
-        start,
-        end,
-        log: world.log(),
-        shown: world.shown(),
-        said: world.said(),
-        unsent: world.unsent(),
-        clipboard: copied.and_then(|item| item.text()).unwrap_or_default(),
-        in_new_spaces: new_spaces(&before, &space_ids(&world, &setup)),
-    };
     drop(screen);
     quiet();
     Ok(Record {
@@ -216,6 +238,6 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
         device: name,
         person: job.person.clone(),
         seed: job.seed,
-        score: score(&setup, &facts, &outcome),
+        score,
     })
 }

@@ -26,7 +26,7 @@ impl World {
     pub(crate) fn dial(&self, host: &str) -> crate::Result<CoreBackend> {
         if self.is_down(host) {
             std::thread::sleep(Duration::from_millis(400));
-            return Err(crate::Error::Ssh(format!("{host}: connection refused")));
+            return Err(crate::Error::Ssh(format!("{host}: network is unreachable")));
         }
         let (client, server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;

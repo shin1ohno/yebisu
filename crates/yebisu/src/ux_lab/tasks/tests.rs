@@ -300,6 +300,7 @@ fn an_answer_is_scored_by_its_own_question() {
     let want = Score {
         done: true,
         seconds: 34.0,
+        idle_seconds: 4.0,
         answer_seconds: vec![2.5],
         ..Score::default()
     };
@@ -553,4 +554,12 @@ fn a_question_during_an_outage_keeps_its_time() {
         panic!("{first:?}");
     };
     assert!(from < secs && secs < until && setup.truth.agents[0].0 == host.name);
+    // Nobody can answer before the host is back.
+    let log = vec![waits(secs, &setup.truth.agents[0])];
+    let ended = Facts {
+        end: until + 9.0,
+        ..facts(log)
+    };
+    let idle = score(&setup, &ended, &sure()).idle_seconds;
+    assert!((idle - (until - 6.0)).abs() < 0.001, "{idle}");
 }

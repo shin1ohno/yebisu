@@ -12,8 +12,8 @@ use std::time::Duration;
 pub(crate) struct Person;
 
 impl Person {
-    pub(crate) fn named(_: &str, _: u64) -> Self {
-        Self
+    pub(crate) fn named(_: &str, _: u64) -> crate::Result<Self> {
+        Ok(Self)
     }
 }
 

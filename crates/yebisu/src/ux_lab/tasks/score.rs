@@ -52,6 +52,9 @@ pub(crate) struct Score {
     /// too: `errors` tells it, not `done`.
     pub(crate) done: bool,
     pub(crate) seconds: f64,
+    /// The part of `seconds` in which no answer was possible yet: nobody had
+    /// asked, or the host was still away. No design can shorten it.
+    pub(crate) idle_seconds: f64,
     pub(crate) taps: usize,
     pub(crate) keys: usize,
     pub(crate) scrolls: usize,
@@ -264,6 +267,7 @@ pub(crate) fn score(setup: &Setup, facts: &Facts, outcome: &Outcome) -> Score {
     Score {
         done,
         seconds: round(facts.end - facts.start),
+        idle_seconds: round(idle(setup, facts)),
         taps: outcome.taps,
         keys: outcome.keys,
         scrolls: outcome.scrolls,
@@ -277,6 +281,38 @@ pub(crate) fn score(setup: &Setup, facts: &Facts, outcome: &Outcome) -> Score {
             .map(|step| (step.what, round(step.seconds)))
             .collect(),
     }
+}
+
+/// Seconds of the task before the first question could be answered.
+fn idle(setup: &Setup, facts: &Facts) -> f64 {
+    if !matches!(setup.goal, Goal::Answer { .. } | Goal::Recover { .. }) {
+        return 0.0;
+    }
+    let open = |entry: &&Entry| {
+        matches!(
+            entry.what,
+            Happened::Phase {
+                phase: Phase::Waiting
+            }
+        )
+    };
+    let reachable = |entry: &Entry| {
+        let host = setup
+            .fleet
+            .hosts
+            .iter()
+            .find(|host| host.name == entry.host);
+        let down = host.into_iter().flat_map(|host| &host.down);
+        down.filter(|(from, until)| (*from..*until).contains(&entry.at))
+            .fold(entry.at, |at, (_, until)| at.max(*until))
+    };
+    let first = facts
+        .log
+        .iter()
+        .filter(open)
+        .map(reachable)
+        .fold(f64::INFINITY, f64::min);
+    (first.min(facts.end) - facts.start).max(0.0)
 }
 
 /// Questions that had time to be seen and were neither noticed nor answered.
