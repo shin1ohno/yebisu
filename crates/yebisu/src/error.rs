@@ -32,6 +32,9 @@ pub enum Error {
     CoreDocSelectionUnavailable,
     #[error("Document space no longer available; use Reconnect to refresh")]
     CoreDocSelectionGone,
+    /// Another core answered than the one the dialed row was listed by.
+    #[error("Herdr 2 session changed; tap its refreshed row")]
+    CoreChanged,
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
     #[error("app log HOME is unavailable")]

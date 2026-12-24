@@ -402,6 +402,7 @@ impl TerminalView {
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());
         self.reconnect.core_session_on_return = None;
+        self.kept_row_dial = false;
         self.input.detach();
         self.live = crate::live::Live::default();
         self.size = None;

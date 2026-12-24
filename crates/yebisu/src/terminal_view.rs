@@ -60,6 +60,9 @@ pub(crate) struct TerminalView {
     /// The Herdr 2 spaces this view last listed while connected: the
     /// sidebar keeps them while there is no connected session.
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
+    /// The dial in flight is a tap on a row of `listed`, kept from a link
+    /// that ended (`herdr2_frame/changed_core.rs`).
+    pub(crate) kept_row_dial: bool,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
     /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
@@ -269,6 +272,7 @@ impl Smoke {
         }
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
+        self.poll_changed_core(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
         for hidden in self.board.hidden.values_mut() {

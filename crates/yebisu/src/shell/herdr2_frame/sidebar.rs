@@ -31,6 +31,17 @@ impl Listed {
     pub(crate) fn forget(&mut self, name: &str) {
         self.rows.retain(|row| row.name != name);
     }
+
+    /// Another core serves the space now: its row stays, without what the
+    /// core before it had.
+    pub(super) fn core_changed(&mut self, name: &str) {
+        for row in self.rows.iter_mut().filter(|row| row.name == name) {
+            row.core_id = None;
+            row.doc = None;
+            row.statuses.clear();
+            row.tabs.clear();
+        }
+    }
 }
 
 impl TerminalView {
@@ -361,6 +372,8 @@ impl Smoke {
             initial_doc_selection,
         };
         self.shell.sidebar.reveal_host(host);
-        self.connect_core_target(target, cx)
+        self.connect_core_target(target, cx)?;
+        self.terminal.kept_row_dial = true;
+        Ok(())
     }
 }

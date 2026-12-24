@@ -111,6 +111,45 @@ fn a_space_without_a_session_stays_listed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn issue_1528_a_kept_row_opens_the_space_of_a_host_set_up_again(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = connect(&view, cx);
+    probe.close.store(true, Ordering::Release);
+    wait(&view, cx, |this| !this.terminal.live.connected);
+    let peer = || {
+        crate::core_mock::recorded(false)
+            .unwrap_or_else(|e| panic!("new core: {e}"))
+            .0
+    };
+    view.update(cx, |this, cx| {
+        // Only the tap dials: no redial hides a dead row.
+        this.terminal.reconnect.automatic = false;
+        // The row was listed by another core than the one that answers now.
+        for row in &mut this.terminal.listed.rows {
+            assert_eq!(row.name, "default");
+            row.core_id = Some("dead01".into());
+        }
+        this.terminal.core_test_backend = Some(peer());
+        let generation = this.terminal.link.generation;
+        this.open_herdr2_row(HOST, "", generation, CoreRow::Space("default".into()), cx)
+            .unwrap_or_else(|e| panic!("the offline row did not open: {e}"));
+        // The one dial that follows meets the same new core.
+        this.terminal.core_test_backend = Some(peer());
+    });
+    wait(&view, cx, |this| {
+        this.terminal.live.connected && listed(this).len() == 1
+    });
+    view.update(cx, |this, _| {
+        assert!(this.terminal.core_test_backend.is_none());
+        assert_eq!(listed(this), ["default"]);
+        assert_eq!(rows(this).map(|(link, _)| link), Some(HostLink::Connected));
+        let status = this.terminal.live.status.clone();
+        assert!(!status.contains("session changed"), "{status}");
+        assert!(!this.terminal.kept_row_dial);
+    });
+}
+
+#[gpui::test]
 fn tapping_a_listed_space_while_offline_opens_it(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let probe = connect(&view, cx);

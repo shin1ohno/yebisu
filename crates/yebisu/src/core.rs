@@ -573,9 +573,7 @@ impl Session {
                         .is_some_and(|id| id != &backend.core().hello().core.id)
                     {
                         backend.core().disconnect();
-                        return Err(crate::Error::Ssh(
-                            "Herdr 2 session changed; tap its refreshed row".into(),
-                        ));
+                        return Err(crate::Error::CoreChanged);
                     }
                     let writes_ready =
                         Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
@@ -939,18 +937,22 @@ use poll::record_discovery_at;
 #[cfg(any(target_os = "ios", test))]
 use poll::{due_vacancies, record_discovery, retire_vacant};
 
-/// The session itself, then the other spaces its host last showed, in the
-/// sidebar's order.
+/// The end code of a dial that found another core than expected.
+pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
+
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
         crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
         _ if !dialed => "herdr2_dial_failed",
+        crate::Error::CoreChanged => CORE_CHANGED,
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }
 }
 
+/// The session itself, then the other spaces its host last showed, in the
+/// sidebar's order.
 fn merged_sessions(lists: &SessionLists, own: &str, rows: &[SessionInfo]) -> Vec<SessionInfo> {
     let Some(external) = &lists.discovery.rows else {
         return rows.to_vec();

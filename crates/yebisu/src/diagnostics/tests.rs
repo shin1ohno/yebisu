@@ -271,6 +271,7 @@ fn herdr2_link_codes_reach_the_log() {
         "herdr2_dial_failed",
         "herdr2_ended_lost",
         "herdr2_ended_error",
+        "herdr2_core_changed",
         "herdr2_incompatible",
         "herdr2_space_removed",
         "herdr2_doc_readable",
