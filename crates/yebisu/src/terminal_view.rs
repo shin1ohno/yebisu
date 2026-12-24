@@ -1,6 +1,7 @@
 mod core_size;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod loading;
 mod pane_names;
 pub(crate) mod retained;
 mod surface;
@@ -40,6 +41,8 @@ pub(crate) struct TerminalView {
     /// Background (`retained.rs`).
     pub(crate) retained: Option<retained::RetainedFrame>,
     pub input: crate::terminal_input::TerminalInput,
+    /// The pane this view waits for while it has no frame (`loading.rs`).
+    pub(crate) loading: Option<loading::Loading>,
     pub geometry: crate::input_geometry::InputGeometry,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub show_options: bool,
@@ -313,6 +316,7 @@ impl Smoke {
             self.flush_terminal();
             cx.notify();
         }
+        self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
         &self,
@@ -649,6 +653,7 @@ impl Smoke {
                     .child(self.edit_menu_canvas(cx))
                     .child(self.terminal_wheel_canvas(cx))
                     .children(self.jump_to_bottom_buttons(cx))
+                    .children(self.loading_notice(cx))
                     // Last, so no other child's hitbox lies over it.
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_INPUT,
@@ -674,3 +679,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "terminal_view_tests/design.rs"]
 mod design_tests;
+
+#[cfg(test)]
+#[path = "terminal_view_tests/loading.rs"]
+mod loading_tests;
