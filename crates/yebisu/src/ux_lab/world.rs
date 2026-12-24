@@ -464,3 +464,6 @@ impl World {
             .map(|(terminal, paint)| (viewer, terminal, paint))
     }
 }
+
+#[path = "world_tests.rs"]
+mod tests;

@@ -289,7 +289,7 @@ impl Mind<'_> {
         Ok(())
     }
 
-    /// The key at the end of the keyboard's own row, or the app's button.
+    /// The key at the keyboard's lower right corner, or the app's button.
     fn hide_keyboard(&mut self) -> Go {
         if let Some(button) = self.pic.first(Does::Keyboard) {
             self.tap(&button)?;
@@ -297,15 +297,14 @@ impl Mind<'_> {
         }
         let start = self.now();
         let (width, height) = (self.screen.device.width, self.screen.device.height);
-        let top = height - self.screen.hands.keyboard.height;
-        let key = Rect::new(width - 60.0, top + 2.0, 56.0, 44.0);
+        let key = Rect::new(width - 90.0, height - 66.0, 84.0, 60.0);
         let points_per_mm = self.screen.device.points_per_mm;
         let (seconds, landing) = self.person.tap(self.finger, key, points_per_mm);
         self.wait(seconds)?;
         self.finger = landing;
         self.out.keys += 1;
         if key.holds(landing) {
-            self.screen.hands.bar_key("hide");
+            self.screen.hands.hide_key();
         }
         self.note_since(start, "key", "hide the keyboard".into());
         self.wait(0.5)

@@ -188,6 +188,26 @@ pub(crate) fn work(
     lines
 }
 
+/// A command and its output, as `app` shows them.
+pub(crate) fn ran(app: &str, command: &str, output: &[String]) -> Vec<String> {
+    let (head, first, rest) = match app {
+        "codex" => (format!("• {} {command}", bold("Ran")), "  └ ", "    "),
+        "gemini" => (format!(" ✓  Shell {command}"), "    ", "    "),
+        _ => (
+            format!("\x1b[32m●\x1b[0m {}({command})", bold("Bash")),
+            "  ⎿  ",
+            "     ",
+        ),
+    };
+    let mut lines = vec![head];
+    for (index, line) in output.iter().enumerate() {
+        let lead = if index == 0 { first } else { rest };
+        lines.push(format!("{lead}{line}"));
+    }
+    lines.push(String::new());
+    lines
+}
+
 /// The prompt an agent was started with, as its terminal still shows it.
 pub(crate) fn opening(title: &str) -> Vec<String> {
     let ask = if japanese(title) {
