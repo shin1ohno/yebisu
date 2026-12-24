@@ -361,7 +361,9 @@ impl<M: Machine> Sim<M> {
                 });
             }
             Step::TapClose => {
-                app.open.pop();
+                if let Some(open) = app.open.pop() {
+                    self.ghost.closed(open.surface);
+                }
             }
             Step::Menu => app.menu = true,
             Step::MenuGone => app.menu = false,
@@ -452,6 +454,7 @@ impl<M: Machine> Sim<M> {
                     let open = &mut self.app.open;
                     if let Some(at) = open.iter().rposition(|open| open.surface == surface) {
                         open.remove(at);
+                        self.ghost.closed(surface);
                     }
                 }
                 Out::Replace { held_keys } => {
@@ -592,6 +595,7 @@ impl<M: Machine> Sim<M> {
                     out = asks;
                     first
                 }));
+        self.uikit.accented |= key == Key::Accent;
         // The press is down before the app hears of it.
         self.uikit.repeating = Some(key);
         self.uikit.down.push(Down {
@@ -737,7 +741,10 @@ impl<M: Machine> Sim<M> {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
-            Job::Marker => self.input.quiet(&self.app),
+            Job::Marker => {
+                self.uikit.accented = false;
+                self.input.quiet(&self.app)
+            }
             Job::Chord(key) => {
                 let app_marked = !self.input.marked(&self.app).is_empty();
                 let used = key == Key::Control && app_marked;
