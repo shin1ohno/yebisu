@@ -27,7 +27,7 @@ mod press;
 mod quick;
 mod view;
 
-pub use chord::{Chord, Mods, shifted};
+pub use chord::{Chord, Mods, latched, shifted};
 pub use codec::{decode, encode};
 pub use config::{Entry, KeyRows, Surface, Zone};
 pub use custom::{CustomAction, CustomKey, Draft, Hidden, Sends, Snippet};
