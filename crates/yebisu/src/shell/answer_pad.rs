@@ -176,8 +176,7 @@ impl Smoke {
     /// does not wait or its screen is not there yet.
     pub(super) fn pad_shows(&mut self, agent: &AgentIdentity) -> Option<Shown> {
         let live = &self.terminal.live;
-        let destination =
-            crate::terminal_input::destination(live, self.terminal.link.generation)?;
+        let destination = crate::terminal_input::destination(live, self.terminal.link.generation)?;
         let crate::terminal::InputTarget::Pane(pane) = &destination.target else {
             return None;
         };
@@ -248,7 +247,9 @@ impl Smoke {
                 return Err(CHANGED);
             }
             if !this.terminal.input.composition.text.is_empty() {
-                return Err(crate::Error::Answer("Finish the text in the terminal first"));
+                return Err(crate::Error::Answer(
+                    "Finish the text in the terminal first",
+                ));
             }
             this.actions.key_status = None;
             this.handoff.resume_typing();

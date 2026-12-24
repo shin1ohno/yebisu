@@ -315,7 +315,10 @@ fn keys_typed_during_the_change_reach_nobody_else() {
             break;
         }
     }
-    assert!(typed > 25 && in_view > 25, "{typed} keys, {in_view} in view");
+    assert!(
+        typed > 25 && in_view > 25,
+        "{typed} keys, {in_view} in view"
+    );
     assert_eq!(run.shown(), "studio/t3");
     assert_eq!(run.heard(), ["studio/t2: answer 1"]);
     assert!(run.says("dropped"));

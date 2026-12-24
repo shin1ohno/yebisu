@@ -4,14 +4,18 @@
 //! the digit its own line names. A numbered list in an agent's prose is not a
 //! question, so a block of choices counts only when one of them carries the
 //! program's own mark and little follows it on the screen.
-use crate::core::ask::{self, Choice};
+use crate::{
+    core::ask::{self, Choice},
+    terminal_links::SOFT_WRAP,
+};
 use sheprd_client::{
     protocol::{FrameData, PaneSurfaceFrame, SurfaceRect},
     text::safe_text,
 };
 
-/// The widest line read, in cells.
+/// The widest row read, in cells, and the longest wrapped line, in bytes.
 const COLUMNS: usize = 400;
+const LONGEST: usize = 1200;
 /// The lines above the choices that tell one question from the next.
 const NEAR: usize = 3;
 /// Lines with text a program may draw under its choices: hints, a border.
@@ -37,27 +41,50 @@ pub(super) fn question(surface: &PaneSurfaceFrame, pane: &str) -> Option<(Questi
     Some((of(rows(&surface.frame, pane.inner_rect)), scrolled))
 }
 
-/// The rows of `rect` as text; the second half of a wide cell is skipped.
+/// The lines in `rect` as text; the second half of a wide cell is skipped.
+/// A line the terminal wrapped is one line: half a choice says something
+/// else. Herdr 2 marks those rows; without marks a row filled to its edge
+/// counts, when text follows at the left edge.
 fn rows(frame: &FrameData, rect: SurfaceRect) -> Vec<String> {
     let width = usize::from(frame.width).max(1);
     let left = usize::from(rect.x).min(width);
     let right = (left + usize::from(rect.width)).min(width);
+    let marked = frame
+        .cells
+        .iter()
+        .any(|cell| cell.modifier & SOFT_WRAP != 0);
+    let mut lines: Vec<String> = Vec::new();
+    let mut wrapped = false;
     let drawn = frame.cells.chunks(width);
-    drawn
-        .skip(rect.y.into())
-        .take(rect.height.into())
-        .map(|row| {
-            let cells = row.get(left..right.min(row.len())).unwrap_or_default();
-            let shown = cells.iter().filter(|cell| !cell.skip);
-            let text: String = shown
-                .map(|cell| match cell.symbol.as_str() {
-                    "" => " ",
-                    symbol => symbol,
-                })
-                .collect();
-            safe_text(&text, COLUMNS).trim_end().to_owned()
-        })
-        .collect()
+    for row in drawn.skip(rect.y.into()).take(rect.height.into()) {
+        let cells = row.get(left..right.min(row.len())).unwrap_or_default();
+        let shown = cells.iter().filter(|cell| !cell.skip);
+        let text: String = shown
+            .map(|cell| match cell.symbol.as_str() {
+                "" => " ",
+                symbol => symbol,
+            })
+            .collect();
+        let text = safe_text(&text, COLUMNS);
+        let starts = |c: char| !c.is_whitespace() && !BORDERS.contains(c);
+        let goes_on = wrapped && (marked || (text.starts_with(starts) && line(&text).is_none()));
+        wrapped = match cells.last() {
+            Some(cell) if marked => cell.modifier & SOFT_WRAP != 0,
+            Some(cell) => cell.skip || cell.symbol.chars().any(starts),
+            None => false,
+        };
+        match lines
+            .last_mut()
+            .filter(|last| goes_on && last.len() < LONGEST)
+        {
+            Some(last) => last.push_str(&text),
+            None => lines.push(text),
+        }
+    }
+    for line in &mut lines {
+        line.truncate(line.trim_end().len());
+    }
+    lines
 }
 
 /// A line without a box's sides, and the column its text starts at.
@@ -84,7 +111,9 @@ fn line(row: &str) -> Option<Line<'_>> {
     let rest = rest.trim_start();
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     let (key, after) = rest.split_at_checked(digits).filter(|_| digits == 1)?;
-    let label = after.strip_prefix(". ").or_else(|| after.strip_prefix(") "))?;
+    let label = after
+        .strip_prefix(". ")
+        .or_else(|| after.strip_prefix(") "))?;
     let label = label.trim_start();
     let column = start + text.chars().count() - label.chars().count();
     (!label.is_empty()).then_some(Line {

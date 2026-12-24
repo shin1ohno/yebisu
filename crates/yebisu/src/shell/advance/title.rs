@@ -22,6 +22,8 @@ const LINE: f32 = text::AGENT_LINE;
 const LIST_WIDTH: f32 = 420.;
 const ROW: f32 = 68.;
 const COUNT_WIDTH: f32 = 96.;
+/// A narrower title gives its words' room to the agent's name.
+const WIDE: f32 = 480.;
 
 /// What the title says, for one frame.
 struct Words {
@@ -164,6 +166,21 @@ impl Smoke {
             Look::Arrived => Some("Shown now"),
             _ => None,
         };
+        let wide = width >= WIDE;
+        let word_ink = match words.look {
+            Look::Plain => status.label_color(),
+            _ => soft,
+        };
+        let state_word = |size: f32| {
+            word.map(|word| {
+                div()
+                    .flex_none()
+                    .text_points(size)
+                    .font_weight(status.label_weight())
+                    .text_color(rgb(word_ink))
+                    .child(word)
+            })
+        };
         let spoken = [words.name.as_str(), word.unwrap_or_default(), &words.detail].join(" ");
         let names = button("pane-title", format!("{spoken}. {count} waiting"))
             .flex_1()
@@ -202,26 +219,18 @@ impl Smoke {
                                     .text_color(rgb(ink))
                                     .child(words.name),
                             )
-                            .children(word.map(|word| {
-                                div()
-                                    .flex_none()
-                                    .text_points(text::SECONDARY)
-                                    .font_weight(status.label_weight())
-                                    .text_color(rgb(if words.look == Look::Plain {
-                                        status.label_color()
-                                    } else {
-                                        soft
-                                    }))
-                                    .child(word)
-                            })),
+                            .children(wide.then(|| state_word(text::SECONDARY)).flatten()),
                     )
                     .child(
                         div()
-                            .truncate()
+                            .flex()
+                            .min_w_0()
+                            .gap(px(metric::TIGHT_GAP))
                             .line_height(px(LINE))
                             .text_points(text::SECONDARY)
                             .text_color(rgb(soft))
-                            .child(words.detail),
+                            .children((!wide).then(|| state_word(text::SECONDARY)).flatten())
+                            .child(div().min_w_0().truncate().child(words.detail)),
                     ),
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -266,14 +275,15 @@ impl Smoke {
                     })),
             ),
             _ => bar
-                .when(count > 0 || width >= 480., |bar| {
+                .when(count > 0 || wide, |bar| {
                     let (words, fill, ink) = match count {
                         0 => ("None waiting".to_owned(), color::BACKGROUND, soft),
-                        _ => (format!("{count} waiting"), color::YELLOW, color::BACKGROUND),
+                        _ if wide => (format!("{count} waiting"), color::YELLOW, color::BACKGROUND),
+                        _ => (count.to_string(), color::YELLOW, color::BACKGROUND),
                     };
                     bar.child(
                         button("waiting-count", format!("{count} waiting, show them"))
-                            .min_w(px(COUNT_WIDTH))
+                            .when(wide, |button| button.min_w(px(COUNT_WIDTH)))
                             .px(px(metric::TIGHT_GAP))
                             .child(pill(words, fill, ink))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -286,7 +296,11 @@ impl Smoke {
                     bar.child(
                         button("pane-next", "Next waiting agent")
                             .pr(px(metric::INLINE_GAP))
-                            .child(pill("Next ›", color::ACCENT, color::BACKGROUND))
+                            .child(pill(
+                                if wide { "Next ›" } else { "Next" },
+                                color::ACCENT,
+                                color::BACKGROUND,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Some(id) = this.waiting_beside(true) {
                                     this.go_to(&id, window, cx);
@@ -309,7 +323,11 @@ impl Smoke {
         }
         self.shell.advance.draws_rows(Instant::now());
         let state = &self.shell.advance;
-        let rows: Vec<_> = state.everyone.iter().map(|to| self.waiting_row(to, cx)).collect();
+        let rows: Vec<_> = state
+            .everyone
+            .iter()
+            .map(|to| self.waiting_row(to, cx))
+            .collect();
         let empty = rows.is_empty().then(|| {
             div()
                 .p(px(metric::SIDE))

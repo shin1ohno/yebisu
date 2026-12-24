@@ -10,9 +10,7 @@ use crate::{
         text_size::TextPoints as _,
     },
 };
-use gpui::{
-    AnyElement, Context, Div, Hsla, Role, Stateful, Window, div, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, Context, Div, Hsla, Role, Stateful, Window, div, prelude::*, px, rgb};
 use std::time::Instant;
 
 const EDGE: f32 = metric::SMALL_INSET;
@@ -21,8 +19,13 @@ const GAP: f32 = metric::TIGHT_GAP;
 const MARK: f32 = 2.;
 /// Esc and the keyboard key beside the choices.
 const SIDE_KEY: f32 = 60.;
-/// The least room the terminal keeps above the pad: seven or eight lines.
-const TERMINAL: f32 = 150.;
+/// The least room the terminal keeps above choices with words: twelve lines.
+const TERMINAL: f32 = 220.;
+/// A line of a choice's words, and the most lines one gets.
+const WORDS: f32 = 18.;
+const LINES: f32 = 5.;
+/// Words on a narrower button would break in the middle.
+const LEAST_WORDS: f32 = 60.;
 /// A choice's digit, and it with the space around the words.
 const DIGIT: f32 = 12.;
 const AROUND: f32 = DIGIT + metric::ROW_GAP + 2. * metric::INSET;
@@ -35,13 +38,24 @@ fn width_of(label: &str) -> f32 {
         .sum()
 }
 
-/// Whether every label fits its button side by side, on two lines at most.
+/// The lines `label` takes in `width`. A word that moves to the next line
+/// leaves some of the first one free.
+fn lines_of(label: &str, width: f32) -> f32 {
+    let lines = width_of(label) / width.max(1.);
+    if lines <= 1. {
+        1.
+    } else {
+        (lines + 0.2).ceil().min(LINES)
+    }
+}
+
+/// Whether every label fits its button side by side.
 fn side_by_side(labels: &[&str], width: f32, height: f32) -> bool {
     let count = labels.len().max(1) as f32;
     let words = (width - GAP * (count - 1.)) / count - AROUND;
-    let lines = if height >= metric::TOUCH { 2. } else { 1. };
-    // A word that moves to the next line leaves some of the first one free.
-    labels.iter().all(|label| width_of(label) <= words * (lines - 0.2))
+    let most = (height / WORDS).floor().clamp(1., 2.);
+    let fits = |label: &&str| lines_of(label, words) <= most;
+    words >= LEAST_WORDS && labels.iter().all(fits)
 }
 
 struct Pad<'a> {
@@ -96,7 +110,7 @@ impl Pad<'_> {
     }
 
     /// One choice: its digit and its whole words.
-    fn choice(&self, index: usize, cx: &Context<Smoke>) -> Option<Stateful<Div>> {
+    fn choice(&self, index: usize, height: f32, cx: &Context<Smoke>) -> Option<Stateful<Div>> {
         let choice = self.shown.question.choices.get(index)?;
         let name = format!("pad-answer-{}", choice.key);
         let sent = self.sent == Some(name.as_str());
@@ -108,7 +122,7 @@ impl Pad<'_> {
             color::ACCENT
         };
         Some(
-            self.button(name, label, key, self.height, cx)
+            self.button(name, label, key, height, cx)
                 .justify_start()
                 .gap(px(metric::ROW_GAP))
                 .px(px(metric::INSET))
@@ -125,8 +139,8 @@ impl Pad<'_> {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .line_height(px(18.))
-                        .line_clamp(if self.height >= metric::TOUCH { 2 } else { 1 })
+                        .line_height(px(WORDS))
+                        .line_clamp((height / WORDS).max(1.) as usize)
                         .child(choice.label.clone()),
                 ),
         )
@@ -148,9 +162,8 @@ impl Pad<'_> {
 
     /// The keys of a question whose choices could not be read.
     fn keys(&self, cx: &Context<Smoke>) -> Vec<Stateful<Div>> {
-        let typed = ["1", "2", "3", "y", "n"].map(|key| {
-            self.plain(&format!("answer-{key}"), key, PadKey::Type(key.into()), cx)
-        });
+        let typed = ["1", "2", "3", "y", "n"]
+            .map(|key| self.plain(&format!("answer-{key}"), key, PadKey::Type(key.into()), cx));
         typed
             .into_iter()
             .chain([self.plain("answer-enter", "Enter", PadKey::Enter, cx)])
@@ -179,7 +192,7 @@ impl Smoke {
     /// Shows the software keyboard, or hides it: what a tap on the terminal
     /// and the keyboard's own key do.
     fn pad_keyboard(&self, height: f32, cx: &Context<Self>) -> Stateful<Div> {
-        let up = self.shell.fit.keyboard_placement != key_band::bar::Placement::Hidden;
+        let up = self.keyboard_up();
         div()
             .id("pad-keyboard")
             .debug_selector(|| "pad-keyboard".into())
@@ -226,84 +239,30 @@ impl Smoke {
             let height = self.shell.pad.height;
             return (keep && height > 0.).then(|| band(height).into_any_element());
         };
-        let now = Instant::now();
-        let most = (room - TERMINAL).max(metric::TOUCH + 2. * EDGE + MARK);
-        let inner = (width - 2. * EDGE).max(0.);
-        let choices = shown.question.choices.len();
-        let mut pad = Pad {
-            live: !self.shell.pad.guarded(now) && !self.shell.pad.sending(),
-            sent: None,
-            height: design.pad_button.max(1.),
-            shown: &shown,
+        let title = if design.has_title() {
+            crate::shell::advance::TITLE_HEIGHT
+        } else {
+            0.
         };
         let sent = self.shell.pad.sent.as_ref();
         let sent = sent.and_then(|sent| sent.name.clone());
-        pad.sent = sent.as_deref();
-        let frame = |lines: f32, height: f32| {
-            lines * height + (lines - 1.) * GAP + 2. * EDGE + MARK
+        let pad = Pad {
+            live: !self.shell.pad.guarded(Instant::now()) && !self.shell.pad.sending(),
+            sent: sent.as_deref(),
+            height: design.pad_button.max(1.),
+            shown: &shown,
         };
-        let (height, content) = if choices > 0 {
-            let labels = shown.question.choices.iter();
-            let labels: Vec<_> = labels.map(|choice| choice.label.as_str()).collect();
-            let beside = inner - 2. * (SIDE_KEY + GAP);
-            let stack = design.pad_stacked || !side_by_side(&labels, beside, pad.height);
-            let lines = (choices.max(2)) as f32;
-            if stack && frame(lines, pad.height) > most {
-                pad.height = pad.height.min(metric::TOUCH);
-            }
-            if stack && (frame(lines, pad.height) <= most || choices > 4) {
-                // The last ones leave the room only when a window is that
-                // short; the keyboard still has every digit.
-                let fit = ((most - 2. * EDGE - MARK + GAP) / (pad.height + GAP)).max(1.) as usize;
-                let list = div().flex_1().min_w_0().flex().flex_col().gap(px(GAP));
-                let list = list.children((0..choices.min(fit)).filter_map(|i| pad.choice(i, cx)));
-                let side = div().flex_none().w(px(SIDE_KEY)).flex().flex_col();
-                let side = side.gap(px(GAP)).child(pad.escape(cx));
-                let side = side.child(self.pad_keyboard(pad.height, cx));
-                let drawn = choices.min(fit).max(2) as f32;
-                let content = div().flex().size_full().gap(px(GAP)).child(list).child(side);
-                (frame(drawn, pad.height), content)
-            } else {
-                let list = (0..choices).filter_map(|index| pad.choice(index, cx));
-                let row = line(pad.height).children(list.map(|button| button.flex_1()));
-                let row = row
-                    .child(pad.escape(cx).flex_none().w(px(SIDE_KEY)))
-                    .child(self.pad_keyboard(pad.height, cx).flex_none().w(px(SIDE_KEY)));
-                (frame(1., pad.height), row)
-            }
+        let space = Space {
+            width: (width - 2. * EDGE).max(0.),
+            height: room - title - TERMINAL - 2. * EDGE - MARK,
+        };
+        let (height, content) = if shown.question.choices.is_empty() {
+            self.pad_of_keys(&pad, space, cx)
         } else {
-            let replies: Vec<_> = pad.replies(cx);
-            let keys: Vec<_> = pad.keys(cx);
-            let count = keys.len() as f32 + 1.;
-            let texts: f32 = design
-                .pad_replies
-                .iter()
-                .map(|reply| width_of(reply) + 2. * metric::INSET + GAP)
-                .sum();
-            let keyboard = self.pad_keyboard(pad.height, cx);
-            let wide = |button: Stateful<Div>| button.flex_1().into_any_element();
-            let mut keys: Vec<_> = keys.into_iter().map(wide).collect();
-            keys.push(wide(keyboard));
-            let most_lines = ((most - 2. * EDGE - MARK + GAP) / (pad.height + GAP)).max(1.);
-            if texts + count * (metric::TOUCH + GAP) <= inner {
-                let row = line(pad.height).children(replies);
-                let row = row.child(div().flex_1().flex().gap(px(GAP)).children(keys));
-                (frame(1., pad.height), row)
-            } else {
-                let narrow = count * (metric::TOUCH + GAP) - GAP > inner;
-                let rest = if narrow { keys.split_off(4) } else { Vec::new() };
-                let mut lines = vec![line(pad.height).children(replies)];
-                lines.push(line(pad.height).children(keys));
-                if !rest.is_empty() {
-                    lines.push(line(pad.height).children(rest));
-                }
-                lines.truncate(most_lines as usize);
-                let drawn = lines.len() as f32;
-                let column = div().flex().flex_col().size_full().gap(px(GAP));
-                (frame(drawn, pad.height), column.children(lines))
-            }
+            self.pad_of_choices(&pad, space, cx)
         };
         self.shell.pad.dimmed = !pad.live;
+        let height = height + 2. * EDGE + MARK;
         self.shell.pad.height = height;
         let agent = self.shell.advance.shown_name().unwrap_or_default();
         Some(
@@ -317,6 +276,106 @@ impl Smoke {
                 .into_any_element(),
         )
     }
+
+    /// The choices with their words side by side, below each other, or, in a
+    /// window too short for that, as digits: the words are on the terminal.
+    fn pad_of_choices(&self, pad: &Pad, space: Space, cx: &Context<Self>) -> (f32, Div) {
+        let choices = &pad.shown.question.choices;
+        let labels: Vec<_> = choices.iter().map(|c| c.label.as_str()).collect();
+        let keys = |line: Div| {
+            line.child(pad.escape(cx).flex_none().w(px(SIDE_KEY)))
+                .child(
+                    self.pad_keyboard(pad.height, cx)
+                        .flex_none()
+                        .w(px(SIDE_KEY)),
+                )
+        };
+        let beside = space.width - 2. * (SIDE_KEY + GAP);
+        if !design::current().pad_stacked && side_by_side(&labels, beside, pad.height) {
+            let list = (0..choices.len()).filter_map(|index| pad.choice(index, pad.height, cx));
+            let row = line(pad.height).children(list.map(Styled::flex_1));
+            return (pad.height, keys(row));
+        }
+        let words = space.width - SIDE_KEY - GAP - AROUND;
+        let heights: Vec<_> = labels
+            .iter()
+            .map(|label| {
+                pad.height
+                    .max(lines_of(label, words) * WORDS + metric::SMALL_INSET)
+            })
+            .collect();
+        let gaps = |count: usize| count.saturating_sub(1) as f32 * GAP;
+        let list = heights.iter().sum::<f32>() + gaps(heights.len());
+        let height = list.max(2. * pad.height + GAP);
+        if height <= space.height {
+            let list = heights.iter().enumerate();
+            let list = list.filter_map(|(index, height)| pad.choice(index, *height, cx));
+            let column = || div().flex().flex_col().gap(px(GAP));
+            let side = column().flex_none().w(px(SIDE_KEY)).child(pad.escape(cx));
+            let side = side.child(self.pad_keyboard(pad.height, cx));
+            let list = column().flex_1().min_w_0().children(list);
+            let both = div()
+                .flex()
+                .size_full()
+                .gap(px(GAP))
+                .child(list)
+                .child(side);
+            return (height, both);
+        }
+        let digits = choices.iter().map(|choice| {
+            let name = format!("pad-answer-{}", choice.key);
+            let label = format!("Answer {}: {}", choice.key, choice.label);
+            let key = PadKey::Type(choice.key.clone());
+            let button = pad.button(name, label, key, pad.height, cx).flex_1();
+            button.child(choice.key.clone())
+        });
+        (pad.height, keys(line(pad.height).children(digits)))
+    }
+
+    /// The saved replies, and the keys a question may take while no software
+    /// keyboard has them.
+    fn pad_of_keys(&self, pad: &Pad, space: Space, cx: &Context<Self>) -> (f32, Div) {
+        let up = self.keyboard_up();
+        let mut keys = if up {
+            vec![pad.escape(cx)]
+        } else {
+            pad.keys(cx)
+        };
+        keys.push(self.pad_keyboard(pad.height, cx));
+        let mut keys: Vec<_> = keys.into_iter().map(Styled::flex_1).collect();
+        let replies = pad.replies(cx);
+        let least = |count: usize| count as f32 * (metric::TOUCH + GAP);
+        let texts = design::current().pad_replies;
+        let texts = texts
+            .iter()
+            .map(|reply| width_of(reply) + 2. * metric::INSET + GAP);
+        if texts.sum::<f32>() + least(keys.len()) <= space.width {
+            let keys = div().flex_1().flex().gap(px(GAP)).children(keys);
+            return (pad.height, line(pad.height).children(replies).child(keys));
+        }
+        let mut lines = vec![line(pad.height).children(replies)];
+        if least(keys.len()) - GAP > space.width {
+            let rest = keys.split_off(keys.len() / 2);
+            lines.push(line(pad.height).children(keys));
+            keys = rest;
+        }
+        lines.push(line(pad.height).children(keys));
+        let count = lines.len() as f32;
+        let height = count * pad.height + (count - 1.) * GAP;
+        let column = div().flex().flex_col().size_full().gap(px(GAP));
+        (height, column.children(lines))
+    }
+
+    fn keyboard_up(&self) -> bool {
+        self.shell.fit.keyboard_placement != key_band::bar::Placement::Hidden
+    }
+}
+
+/// The room for the buttons.
+#[derive(Clone, Copy)]
+struct Space {
+    width: f32,
+    height: f32,
 }
 
 fn band(height: f32) -> Div {

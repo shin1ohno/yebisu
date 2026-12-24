@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod history;
 pub(crate) mod keys;
 mod title;
+pub(crate) use title::HEIGHT as TITLE_HEIGHT;
 
 /// Keys that follow an answer this closely belong to it, as Return after `y`.
 const TAIL: Duration = Duration::from_millis(400);
@@ -390,8 +391,14 @@ impl Smoke {
             .asked
             .take_if(|(id, at)| agent.as_ref() == Some(id) || lost(*at));
         state.coming = find(state.asked.as_ref().map(|(id, _)| id));
-        state.waiting = waiting.iter().map(|to| to.line.row.identity.clone()).collect();
-        state.left = state.left.take().filter(|(_, at)| now.saturating_duration_since(*at) < LISTED);
+        state.waiting = waiting
+            .iter()
+            .map(|to| to.line.row.identity.clone())
+            .collect();
+        state.left = state
+            .left
+            .take()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < LISTED);
         let left = state.left.as_ref().map(|(id, _)| id.clone());
         let waits = agent.as_ref().is_some_and(|id| state.waiting.contains(id));
         // Another screen on the way to the agent asked for says nothing.

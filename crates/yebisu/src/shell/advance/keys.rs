@@ -25,10 +25,7 @@ pub(crate) struct AgentKeys {
 pub(crate) const fn is_agent_command(command: Command) -> bool {
     matches!(
         command,
-        Command::NextAgent
-            | Command::PreviousAgent
-            | Command::Back
-            | Command::AgentNumber(1..=9)
+        Command::NextAgent | Command::PreviousAgent | Command::Back | Command::AgentNumber(1..=9)
     )
 }
 
