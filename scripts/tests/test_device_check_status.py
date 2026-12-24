@@ -62,9 +62,10 @@ PROOF = {"item": "a", "route": "machine_now", "evidence": [{"name": "t", "shows"
 
 
 class State(unittest.TestCase):
-    def now(self, record, gestures=(), result=None, more=None):
+    def now(self, record, gestures=(), result=None, more=None, on=("ipad",), about=("ipad",)):
         proofs = {"a": record, **(more or {})}
-        return status.state("a", proofs, {"a": list(gestures)} if gestures else {}, {"a": result} if result else {})[0]
+        results = {"a": {platform: result for platform in on}} if result else {}
+        return status.state("a", proofs, {"a": list(gestures)} if gestures else {}, results, about)[0]
 
     def test_a_machine_proof_needs_evidence_a_break_and_a_reviewer(self):
         self.assertEqual(self.now(PROOF), "proven")
@@ -82,6 +83,14 @@ class State(unittest.TestCase):
         self.assertEqual(self.now(PROOF, ["g"], {"status": "fail"}), "failed")
         self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"], {"status": "pass"}), "passed")
         self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"], {"status": "not_possible"}), "session")
+
+    def test_a_mac_says_nothing_about_an_ipad(self):
+        hand, passed = {"item": "a", "route": "hand"}, {"status": "pass"}
+        self.assertEqual(self.now(hand, ["g"], passed, on=["mac"]), "session")
+        self.assertEqual(self.now(hand, ["g"], passed, on=["mac"], about=["mac"]), "passed")
+        self.assertEqual(self.now(hand, ["g"], passed, on=["ipad"], about=["ipad", "mac"]), "session")
+        self.assertEqual(self.now(hand, ["g"], passed, on=["ipad", "mac"], about=["ipad", "mac"]), "passed")
+        self.assertEqual(self.now(hand, ["g"], {"status": "fail"}, on=["mac"], about=["ipad", "mac"]), "failed")
 
     def test_same_as_takes_the_state_of_its_target_and_never_runs_in_a_circle(self):
         same = {"item": "a", "route": "same_as", "same_as": "b"}

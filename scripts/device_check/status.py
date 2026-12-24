@@ -34,8 +34,9 @@ PROOFS = ROOT / "device-check" / "proofs"
 RESULTS = ROOT / "device-check" / "results"
 CATALOG = ROOT / "crates" / "yebisu-check" / "catalog" / "session.json"
 STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "open")
-# What only a real device can show. A result from anywhere else is ignored.
-DEVICE = {"device", "mac"}
+# What only a real device can show, and the platform it shows it for. A result
+# from anywhere else is ignored, and a Mac says nothing about an iPad.
+DEVICE = {"device": "ipad", "mac": "mac"}
 HANDS = {"hand", "eye", "device_auto", "real_host"}
 WAITING = {"hand": "session", "eye": "session", "device_auto": "automatic", "real_host": "host"}
 
@@ -117,14 +118,27 @@ def follow(item, proofs):
     return item
 
 
-def state(item, proofs, gestures, results):
-    """(state, gesture ids, result) of one item."""
+def seen_on(item, target, platforms, results):
+    """(standing, the result to show): `fail` on any platform the item is about,
+    `pass` only when each of them passed, else None."""
+    found = [(results.get(item) or results.get(target) or {}).get(platform) for platform in platforms]
+    for result in found:
+        if result and result["status"] == "fail":
+            return "failed", result
+    if found and all(result and result["status"] == "pass" for result in found):
+        return "passed", found[-1]
+    return None, next((result for result in found if result), None)
+
+
+def state(item, proofs, gestures, results, platforms=("ipad",)):
+    """(state, gesture ids, result) of one item. `results` is by item, then by
+    platform."""
     target = follow(item, proofs)
     record = proofs.get(target)
     ids = gestures.get(item) or gestures.get(target) or []
-    latest = results.get(item) or results.get(target)
-    if latest and latest["status"] in ("pass", "fail"):
-        return ("passed" if latest["status"] == "pass" else "failed"), ids, latest
+    standing, latest = seen_on(item, target, platforms, results)
+    if standing:
+        return standing, ids, latest
     if record is None:
         return ("session" if ids else "open"), ids, latest
     if proven(record):
@@ -147,14 +161,16 @@ def merge(catalog=CATALOG):
             raise StatusError(f"{name} is not in the inventory")
     results = {}
     for session in sessions():
+        platform = DEVICE[session["build"]["environment"]]
         for result in session["items"]:
-            results[result["item"]] = {**result, "date": session["finished"], "build": session["build"]}
+            results.setdefault(result["item"], {})[platform] = {
+                **result, "date": session["finished"], "build": session["build"]}
     merged = []
     for part in parts:
         steps = {step["step_id"]: step for step in part["steps"]}
         for item in part["items"]:
             name = item["id"]
-            now, ids, result = state(name, proofs, gestures, results)
+            now, ids, result = state(name, proofs, gestures, results, item["platforms"])
             record = proofs.get(name, {})
             source = proofs.get(follow(name, proofs), {})
             step = steps[item["step_id"]]
