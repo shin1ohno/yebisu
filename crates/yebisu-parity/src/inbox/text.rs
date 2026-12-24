@@ -9,14 +9,14 @@ const MAX_BYTES: usize = 4096;
 /// with hundreds of accents would paint over other rows.
 const MAX_CLUSTER: usize = 64;
 
-/// `text` on one line: control characters and runs of spaces become one
+/// `text` on one line: control characters and runs of any spaces become one
 /// space, invisible direction marks go, and a long text ends with "…".
 pub(super) fn one_line(text: &str) -> String {
     let head = &text[..text.floor_char_boundary(MAX_BYTES)];
     let mut line = String::new();
     let mut gap = false;
     for c in head.chars() {
-        if c == ' ' || c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+        if c.is_whitespace() || c.is_control() {
             gap = true;
         } else if !hidden(c) {
             if gap && !line.is_empty() {

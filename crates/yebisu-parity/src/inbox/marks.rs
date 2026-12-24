@@ -76,7 +76,8 @@ impl ReadMarks {
         Ok(Self { marks, rest })
     }
 
-    /// The bytes to write.
+    /// The bytes to write; when they do not fit, the largest host loses marks.
+    // So a host with thousands of long names does not cost the others theirs.
     pub fn encode(&self) -> Result<Vec<u8>> {
         // A mark of an unknown epoch is left out: after a restart nothing
         // could tell whether it still holds.
@@ -86,14 +87,44 @@ impl ReadMarks {
             .filter(|(mark, _)| !mark.epoch.is_empty())
             .map(|(mark, rest)| write(mark, rest))
             .collect();
+        let bytes = self.file(marks)?;
+        if bytes.len() <= MAX_MARKS_FILE {
+            return Ok(bytes);
+        }
+        let empty = self.file(Vec::new())?.len();
+        let room = MAX_MARKS_FILE.checked_sub(empty).ok_or_else(too_large)?;
+        self.file(self.fitting(room))
+    }
+
+    fn file(&self, marks: Vec<Value>) -> Result<Vec<u8>> {
         let mut file = self.rest.clone();
         file.insert("version".into(), VERSION.into());
         file.insert("marks".into(), Value::Array(marks));
-        let bytes = serde_json::to_vec(&file).map_err(|_| Error::Invalid(WHAT))?;
-        if bytes.len() > MAX_MARKS_FILE {
-            return Err(too_large());
+        serde_json::to_vec(&file).map_err(|_| Error::Invalid(WHAT))
+    }
+
+    /// The marks that fit in `room` bytes, those of the smallest host first.
+    fn fitting(&self, mut room: usize) -> Vec<Value> {
+        let mut hosts: BTreeMap<_, (usize, Vec<_>)> = BTreeMap::new();
+        for (mark, rest) in self.marks.values() {
+            if !mark.epoch.is_empty() {
+                let value = write(mark, rest);
+                // And its comma.
+                let size = value.to_string().len() + 1;
+                let host = hosts.entry((&mark.key.host, mark.key.herdr)).or_default();
+                host.0 += size;
+                host.1.push((size, value));
+            }
         }
-        Ok(bytes)
+        let mut hosts: Vec<_> = hosts.into_values().collect();
+        hosts.sort_by_key(|(total, _)| *total);
+        let marks = hosts.into_iter().flat_map(|(_, marks)| marks);
+        marks
+            .filter_map(|(size, value)| {
+                room = room.checked_sub(size)?;
+                Some(value)
+            })
+            .collect()
     }
 
     /// Every mark, by host, Herdr and pane.

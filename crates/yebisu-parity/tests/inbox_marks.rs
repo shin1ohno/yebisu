@@ -421,26 +421,6 @@ fn the_file_is_at_most_256_kib_both_ways() -> Result<()> {
     assert_eq!(file.encode()?, full.as_bytes());
     text.push(' ');
     assert_eq!(ReadMarks::decode(text.as_bytes()), too_large);
-
-    let mut inbox = Inbox::default();
-    let reports = (0..400)
-        .map(|at| {
-            let mut report = Report::new(
-                key(Herdr::Two, &format!("{at:03}{}", "p".repeat(900))),
-                Word::Idle,
-            );
-            report.turn = Some(1);
-            report
-        })
-        .collect();
-    observe(&mut inbox, "a", reports);
-    assert_eq!(
-        inbox.marks().encode(),
-        Err(Error::TooLarge {
-            what: "read marks",
-            limit: MAX_MARKS_FILE,
-        })
-    );
     Ok(())
 }
 
@@ -455,5 +435,148 @@ fn the_longest_names_come_back() -> Result<()> {
     report.turn = Some(6);
     observe(&mut next, &epoch, vec![report]);
     assert_eq!(group(&next), Some(Group::Done));
+    Ok(())
+}
+
+/// Has `count` agents of `host` with names of about `long` bytes read.
+fn read_many(inbox: &mut Inbox, (host, herdr): (&str, Herdr), count: usize, long: usize) {
+    let reports: Vec<_> = (0..count)
+        .map(|at| {
+            let pane = format!("{at:04}{}", "p".repeat(long));
+            let mut report = Report::new(key(herdr, &pane), Word::Done);
+            report.key.host = host.into();
+            report.seq = 1;
+            report.turn = Some(1);
+            report
+        })
+        .collect();
+    let all = reports.iter().map(|report| report.key.clone()).collect();
+    let batch = Batch {
+        host: host.into(),
+        ..list("a", reports)
+    };
+    inbox.observe(batch, &all);
+}
+
+#[test]
+fn one_host_with_huge_names_does_not_cost_the_others_their_marks() -> Result<()> {
+    let mut inbox = Inbox::default();
+    read_many(&mut inbox, ("a", Herdr::Two), 100, 10);
+    // The Herdr that fills the file is not the other one of its host.
+    read_many(&mut inbox, ("huge", Herdr::One), 1_000, 900);
+    read_many(&mut inbox, ("huge", Herdr::Two), 100, 10);
+    read_many(&mut inbox, ("z", Herdr::Two), 100, 10);
+    // Marks of an unknown epoch take no room.
+    let mut unknown = two(Word::Idle, Some(5), None);
+    unknown[0].key.host = "unknown".into();
+    let unknown = Batch {
+        host: "unknown".into(),
+        ..list("", unknown)
+    };
+    inbox.observe(unknown, &BTreeSet::new());
+    let bytes = inbox.marks().encode()?;
+    assert!(bytes.len() <= MAX_MARKS_FILE);
+    // It is as full as it can be: one more of these marks does not fit.
+    assert!(bytes.len() > MAX_MARKS_FILE - 1_100, "{}", bytes.len());
+    let kept = ReadMarks::decode(&bytes)?;
+    let of = |host: &str, herdr| {
+        let ours = |mark: &&ReadMark| mark.key.host == host && mark.key.herdr == herdr;
+        kept.iter().filter(ours).count()
+    };
+    assert_eq!((of("a", Herdr::Two), of("z", Herdr::Two)), (100, 100));
+    assert_eq!(of("huge", Herdr::Two), 100);
+    assert!(of("huge", Herdr::One) > 200, "{}", of("huge", Herdr::One));
+    // Nothing is lost while the app runs.
+    assert_eq!(inbox.marks().iter().count(), 1_301);
+    Ok(())
+}
+
+#[test]
+fn thousands_of_small_marks_fit_too() -> Result<()> {
+    let mut inbox = Inbox::default();
+    for host in ["a", "b", "c", "d"] {
+        read_many(&mut inbox, (host, Herdr::Two), 1_000, 30);
+    }
+    let bytes = inbox.marks().encode()?;
+    assert!(bytes.len() <= MAX_MARKS_FILE, "{}", bytes.len());
+    let kept = ReadMarks::decode(&bytes)?.iter().count();
+    assert!((2_000..4_000).contains(&kept), "{kept}");
+    Ok(())
+}
+
+#[test]
+fn a_file_at_the_limit_loses_nothing() -> Result<()> {
+    let start = concat!(
+        r#"{"marks":[{"epoch":"a","herdr":2,"host":"mac","pane":"t7","turn":5}],"#,
+        r#""pad":""#
+    );
+    let end = r#"","version":1}"#;
+    let pad = "x".repeat(MAX_MARKS_FILE - start.len() - end.len());
+    let full = format!("{start}{pad}{end}");
+    let file = ReadMarks::decode(full.as_bytes())?;
+    assert_eq!(file.encode()?, full.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn a_mark_above_the_turn_is_of_an_older_terminal() -> Result<()> {
+    let mut inbox = Inbox::default();
+    observe(&mut inbox, "a", two(Word::Idle, Some(9), None));
+    let mut next = restart(&inbox)?;
+    observe(&mut next, "a", two(Word::Idle, Some(5), None));
+    assert_eq!(group(&next), Some(Group::Idle));
+    observe(&mut next, "a", two(Word::Idle, Some(6), None));
+    assert_eq!(group(&next), Some(Group::Done));
+    Ok(())
+}
+
+#[test]
+fn marks_read_late_do_not_undo_a_look_and_keep_their_other_fields() -> Result<()> {
+    let text = r#"{"version":1,"marks":[
+        {"host":"mac","herdr":2,"pane":"t7","epoch":"a","unread":true,"note":1},
+        {"host":"mac","herdr":2,"pane":"t8","epoch":"a","turn":3,"note":2}]}"#;
+    let mut inbox = Inbox::default();
+    let mut other = Report::new(key(Herdr::Two, "t8"), Word::Idle);
+    other.turn = Some(4);
+    let mut both = two(Word::Idle, None, None);
+    both.push(other);
+    let on = both.iter().map(|report| report.key.clone()).collect();
+    inbox.observe(list("a", both), &on);
+    inbox.restore(ReadMarks::decode(text.as_bytes())?);
+    assert_eq!(inbox.unread(), 0);
+    assert_eq!(
+        json(&inbox)?["marks"],
+        serde_json::json!([
+            {"host": "mac", "herdr": 2, "pane": "t8", "epoch": "a", "turn": 4, "note": 2},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_says_no_more_than_the_label_goes() {
+    let mut inbox = Inbox::default();
+    observe(&mut inbox, "a", two(Word::Idle, Some(5), Some(4)));
+    observe(&mut inbox, "a", two(Word::Idle, None, None));
+    assert_eq!(marks(&inbox).len(), 1);
+    observe(&mut inbox, "a", two(Word::Idle, Some(5), Some(4)));
+    assert_eq!(group(&inbox), Some(Group::Done));
+    assert_eq!(marks(&inbox), []);
+}
+
+#[test]
+fn a_file_whose_other_fields_fill_it_is_refused() -> Result<()> {
+    // Each number is written longer than it was read.
+    let text = format!(
+        r#"{{"version":1,"marks":[],"n":[0{}]}}"#,
+        ",1e9".repeat(60_000)
+    );
+    assert_eq!(
+        ReadMarks::decode(text.as_bytes())?.encode(),
+        Err(Error::TooLarge {
+            what: "read marks",
+            limit: MAX_MARKS_FILE,
+        })
+    );
     Ok(())
 }

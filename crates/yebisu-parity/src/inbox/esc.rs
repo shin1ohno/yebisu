@@ -36,16 +36,27 @@ pub struct EscTurn {
 #[derive(Clone, Debug, Default)]
 pub struct EscGuard {
     pending: VecDeque<EscRequest>,
-    /// When each agent last got one, for the last 500 ms.
-    sent: BTreeMap<AgentKey, u64>,
+    /// Not sendable any more and not reported yet; at most as many as wait.
+    expired: VecDeque<EscRequest>,
+    /// The request each agent last got, for the last 500 ms.
+    sent: BTreeMap<AgentKey, Sent>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Sent {
+    at_ms: u64,
+    asked_ms: u64,
 }
 
 impl EscGuard {
     /// Queues one Esc. `AlreadySent`: one waits or just left. `Full`: 16 wait.
     pub fn ask(&mut self, key: &AgentKey, epoch: &str, now_ms: u64) -> Result<()> {
-        self.sent.retain(|_, at| within(*at, now_ms, REPEAT_MS - 1));
-        self.pending
-            .retain(|esc| within(esc.asked_ms, now_ms, MAX_AGE_MS));
+        self.sent
+            .retain(|_, sent| within(sent.at_ms, now_ms, REPEAT_MS - 1));
+        // One for a daemon that is gone would never leave.
+        self.expire(|esc| {
+            within(esc.asked_ms, now_ms, MAX_AGE_MS) && (esc.key != *key || esc.epoch == epoch)
+        });
         if self.sent.contains_key(key) || self.waits(key) {
             return Err(Error::AlreadySent);
         }
@@ -62,22 +73,31 @@ impl EscGuard {
 
     /// Hands over everything that waits. Give back what could not be sent.
     pub fn take(&mut self, now_ms: u64) -> EscTurn {
-        let (due, expired): (Vec<_>, Vec<_>) = self
-            .pending
-            .drain(..)
-            .partition(|esc| within(esc.asked_ms, now_ms, MAX_AGE_MS));
+        self.expire(|esc| within(esc.asked_ms, now_ms, MAX_AGE_MS));
+        let due = Vec::from(std::mem::take(&mut self.pending));
         for esc in &due {
-            self.sent.insert(esc.key.clone(), now_ms);
+            let sent = Sent {
+                at_ms: now_ms,
+                asked_ms: esc.asked_ms,
+            };
+            self.sent.insert(esc.key.clone(), sent);
         }
-        EscTurn { due, expired }
+        EscTurn {
+            due,
+            expired: std::mem::take(&mut self.expired).into(),
+        }
     }
 
     /// Takes back a request whose link was busy; its age goes on.
-    // `AlreadySent`: a newer one waits. `Full`: 16 wait.
+    // `AlreadySent`: a newer one waits or just left. `Full`: 16 wait.
     pub fn keep(&mut self, request: EscRequest) -> Result<()> {
-        // It did not leave, so it does not count as sent.
-        self.sent.remove(&request.key);
-        if self.waits(&request.key) {
+        let last = self.sent.get(&request.key);
+        let newer = last.is_some_and(|sent| sent.asked_ms != request.asked_ms);
+        if !newer {
+            // It did not leave, so it does not count as sent.
+            self.sent.remove(&request.key);
+        }
+        if newer || self.waits(&request.key) {
             return Err(Error::AlreadySent);
         }
         if self.pending.len() >= ESC_PENDING {
@@ -92,8 +112,18 @@ impl EscGuard {
 
     /// Drops what waits for a host that was deleted.
     pub fn forget(&mut self, host: &str, herdr: Herdr) {
-        self.pending
-            .retain(|esc| esc.key.host != host || esc.key.herdr != herdr);
+        let others = |esc: &EscRequest| esc.key.host != host || esc.key.herdr != herdr;
+        self.pending.retain(others);
+        self.expired.retain(others);
+    }
+
+    /// Moves what `keep` refuses to the ones to report.
+    fn expire(&mut self, keep: impl Fn(&EscRequest) -> bool) {
+        let (pending, expired) = self.pending.drain(..).partition::<VecDeque<_>, _>(keep);
+        self.pending = pending;
+        self.expired.extend(expired);
+        let extra = self.expired.len().saturating_sub(ESC_PENDING);
+        self.expired.drain(..extra);
     }
 
     fn waits(&self, key: &AgentKey) -> bool {

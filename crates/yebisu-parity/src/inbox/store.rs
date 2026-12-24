@@ -172,7 +172,7 @@ impl Inbox {
             .filter_map(|key| {
                 let (agent, host) = self.shown(key)?;
                 let pin = pin(key);
-                let row = self.row(agent, host, pin.is_some());
+                let row = self.draw(agent, host, pin.is_some());
                 let place = pin.unwrap_or(usize::MAX);
                 let order = (row.group, !row.pinned, place, Reverse(row.since_ms));
                 Some(((order, host_rank(key)), row))
@@ -192,6 +192,13 @@ impl Inbox {
             }
         }
         sections
+    }
+
+    /// One shown agent's row, for its menu and for rows in other lists.
+    // Before an action, compare its epoch with that of the row on screen.
+    pub fn row(&self, key: &AgentKey, pinned: bool) -> Option<Row> {
+        let (agent, host) = self.shown(key)?;
+        Some(self.draw(agent, host, pinned))
     }
 
     /// How many shown agents are unread.
@@ -296,7 +303,7 @@ impl Inbox {
         done(write_seen(key, write).into_iter().collect(), save)
     }
 
-    fn row(&self, agent: &Agent, host: &Host, pinned: bool) -> Row {
+    fn draw(&self, agent: &Agent, host: &Host, pinned: bool) -> Row {
         let report = &agent.report;
         let unread = self.is_unread(agent);
         let group = agent.group(unread);

@@ -42,8 +42,13 @@ pub(super) fn carry(
     looking: bool,
 ) -> Option<ReadMark> {
     match (report.key.herdr, report.turn) {
-        // A later change makes the mark old.
-        (Herdr::One, _) => mark.filter(|mark| mark.seq == report.seq),
+        // A later change makes the mark old. The daemon turns Done into Idle
+        // when a client shows it, without a new number: that is a look too.
+        (Herdr::One, _) => mark.filter(|mark| {
+            let acknowledged =
+                prev.is_some_and(|prev| prev.word == Word::Done) && report.word == Word::Idle;
+            mark.seq == report.seq && !(mark.unread && acknowledged)
+        }),
         (Herdr::Two, Some(turn)) => with_turn(prev, mark, report, turn, epoch),
         (Herdr::Two, None) => without_turn(prev, mark, report, epoch, looking),
     }
@@ -96,7 +101,8 @@ fn without_turn(
     let busy = |word| matches!(word, Word::Blocked | Word::Working);
     let unread = if busy(report.word) {
         false
-    } else if report.word.calm() && prev.is_some_and(|prev| busy(prev.word)) {
+    } else if prev.is_some_and(|prev| busy(prev.word)) {
+        // Also a failure: it is unread once the agent is calm again.
         !looking
     } else {
         match prev {

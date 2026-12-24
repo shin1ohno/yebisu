@@ -140,7 +140,7 @@ fn at_most_16_wait() {
     // The ones that are too old make room.
     assert_eq!(guard.ask(&key("more"), "a", 5_001), Ok(()));
     let turn = guard.take(5_001);
-    assert_eq!((turn.due.len(), turn.expired.len()), (1, 0));
+    assert_eq!((turn.due.len(), turn.expired.len()), (1, 16));
 }
 
 #[test]
@@ -175,6 +175,12 @@ fn a_deleted_host_gets_no_late_esc() {
     let left = guard.take(0).due;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].key, other);
+    // And no late report of one that is too old.
+    let mut guard = EscGuard::default();
+    assert_eq!(guard.ask(&key("t1"), "a", 0), Ok(()));
+    assert_eq!(guard.ask(&other, "a", 9_000), Ok(()));
+    guard.forget("mac", Herdr::Two);
+    assert_eq!(guard.take(9_000).expired, []);
 }
 
 #[test]
@@ -185,6 +191,67 @@ fn a_clock_that_jumps_back_sends_no_old_esc_and_blocks_no_new_one() {
     let turn = guard.take(10);
     assert_eq!((turn.due.len(), turn.expired.len()), (0, 2));
     assert_eq!(guard.ask(&key("t1"), "a", 10_000), Ok(()));
-    assert_eq!(guard.take(10_000).due.len(), 1);
+    let old = guard.take(10_000).due.remove(0);
     assert_eq!(guard.ask(&key("t1"), "a", 20), Ok(()));
+    assert_eq!(due(&mut guard, 20), ["t1"]);
+    assert_eq!(guard.keep(old), Err(Error::AlreadySent));
+}
+
+#[test]
+fn an_older_esc_given_back_does_not_follow_a_newer_one_that_left() {
+    let mut guard = EscGuard::default();
+    assert_eq!(guard.ask(&key("t1"), "a", 0), Ok(()));
+    // A short attach that fails after a second.
+    let slow = guard.take(0).due.remove(0);
+    assert_eq!(guard.ask(&key("t1"), "a", 1_000), Ok(()));
+    assert_eq!(due(&mut guard, 1_010), ["t1"]);
+    assert_eq!(guard.keep(slow), Err(Error::AlreadySent));
+    assert_eq!(due(&mut guard, 1_020), [""; 0]);
+    // The one that left still counts.
+    assert_eq!(guard.ask(&key("t1"), "a", 1_200), Err(Error::AlreadySent));
+}
+
+#[test]
+fn every_accepted_esc_is_sent_or_reported() {
+    let mut guard = EscGuard::default();
+    assert_eq!(guard.ask(&key("t1"), "a", 0), Ok(()));
+    assert_eq!(guard.ask(&key("t2"), "a", 0), Ok(()));
+    // The first thing after a long pause is another swipe.
+    assert_eq!(guard.ask(&key("t1"), "a", 60_000), Ok(()));
+    let turn = guard.take(60_000);
+    let panes = |list: &[EscRequest]| -> Vec<_> {
+        list.iter()
+            .map(|esc| (esc.key.pane.clone(), esc.asked_ms))
+            .collect()
+    };
+    assert_eq!(panes(&turn.due), [("t1".into(), 60_000)]);
+    assert_eq!(panes(&turn.expired), [("t1".into(), 0), ("t2".into(), 0)]);
+    assert_eq!(guard.take(60_000), Default::default());
+
+    // What nobody collects is bounded; the newest stay.
+    for at in 0..100 {
+        assert_eq!(guard.ask(&key("t3"), "a", 100_000 + at * 6_000), Ok(()));
+    }
+    let turn = guard.take(100_000 + 99 * 6_000);
+    assert_eq!((turn.due.len(), turn.expired.len()), (1, ESC_PENDING));
+    assert_eq!(turn.expired[15].asked_ms, 100_000 + 98 * 6_000);
+}
+
+#[test]
+fn an_esc_for_a_restarted_daemon_does_not_block_the_next_one() {
+    let mut guard = EscGuard::default();
+    assert_eq!(guard.ask(&key("t1"), "a", 0), Ok(()));
+    assert_eq!(guard.ask(&key("t2"), "a", 0), Ok(()));
+    assert_eq!(guard.ask(&key("t1"), "b", 100), Ok(()));
+    let turn = guard.take(100);
+    let epochs = |list: &[EscRequest]| -> Vec<_> {
+        list.iter()
+            .map(|esc| (esc.key.pane.clone(), esc.epoch.clone()))
+            .collect()
+    };
+    assert_eq!(
+        epochs(&turn.due),
+        [("t2".into(), "a".into()), ("t1".into(), "b".into())]
+    );
+    assert_eq!(epochs(&turn.expired), [("t1".into(), "a".into())]);
 }

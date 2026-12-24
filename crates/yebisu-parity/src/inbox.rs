@@ -168,7 +168,8 @@ pub struct Batch {
     /// When the list arrived.
     pub now_ms: u64,
     /// False while a part of the host is not listed yet.
-    // Then a missing agent is not gone, and a new one is not news.
+    // Then a missing agent is not gone. Until the first complete list, a new
+    // one is not news.
     pub complete: bool,
     /// The agents.
     pub reports: Vec<Report>,

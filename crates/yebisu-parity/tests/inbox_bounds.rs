@@ -49,6 +49,12 @@ fn text_is_one_line_without_controls() {
     );
     assert_eq!(title(" \n\u{0} "), "");
     assert_eq!(title(""), "");
+    // A name of only wide or fixed spaces draws nothing: it is no name.
+    assert_eq!(title("\u{3000}\u{a0}"), "");
+    assert_eq!(
+        title("\u{3000}請求書\u{3000}\u{3000}修正\u{a0}"),
+        "請求書 修正"
+    );
     assert_eq!(title("一行目\u{2028}二行目"), "一行目 二行目");
     // Overrides could make a row read as something else.
     assert_eq!(title("a\u{202e}gpj.exe\u{2066}\u{200b}b"), "agpj.exeb");
