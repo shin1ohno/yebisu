@@ -79,6 +79,13 @@ fn a_damaged_line_counts_once() {
         faults(&read(&lines.join("\n"))),
         [(What::Unreadable, Some(2), 2), (What::Missing, Some(2), 1)]
     );
+    // The first line is damaged, and nothing else.
+    let mut lines: Vec<&str> = file.lines().collect();
+    lines[0] = "{}";
+    assert_eq!(
+        faults(&read(&lines.join("\n"))),
+        [(What::Unreadable, None, 1)]
+    );
     // The last line is damaged.
     let cut = &file[..file.len() - 40];
     let report = read(cut);
@@ -262,6 +269,84 @@ fn a_satellite_with_a_wrong_clock_cannot_make_a_notice_look_early() {
 }
 
 #[test]
+fn the_fastest_lines_of_a_day_bound_the_clocks() {
+    // Question 1 crossed in 50 ms each way, question 2 took 5 s.
+    let mut there = Book::satellite_with_clock(1_200);
+    there
+        .wait(10_000, 1)
+        .answer(20_050, 19_900, 1, 5, PHONE, "phone")
+        .wait(60_000, 2)
+        .answer(75_000, 69_900, 2, 6, PHONE, "phone");
+    let mut hub = Book::hub();
+    hub.ask(10_050, 1, 1, PHONE)
+        .received(11_000, 1, 1, PHONE)
+        .answer(20_000, 19_900, 1, 5, PHONE, "phone")
+        .ask(65_000, 2, 2, PHONE)
+        .received(66_000, 2, 2, PHONE)
+        .answer(70_000, 69_900, 2, 6, PHONE, "phone");
+    let report = both(&hub, &there);
+    assert_eq!(faults(&report), [(What::HostClock, None, 1_150)]);
+    // The slow question profits from what the fast one showed.
+    let notice = row(&report, 2, PHONE).unwrap().notice.unwrap();
+    assert_eq!((notice.low_ms, notice.high_ms), (5_950, 6_050));
+}
+
+#[test]
+fn a_device_paired_after_a_satellite_asked_gets_no_row() {
+    let mut there = Book::satellite();
+    there.wait(10_000, 1).wait(20_000, 2);
+    let mut hub = Book::hub();
+    hub.pair(10_500, TABLET, "tablet");
+    let report = both(&hub, &there);
+    assert_eq!(row(&report, 1, TABLET), None);
+    assert!(row(&report, 2, TABLET).is_some());
+}
+
+#[test]
+fn a_question_that_a_hub_under_test_heard_of_is_a_trial() {
+    let mut there = Book::satellite();
+    there.wait(10_000, 1);
+    let mut hub = Book::hub();
+    hub.start(5_000, "0.1.1+trial").ask(10_100, 1, 1, PHONE);
+    let report = both(&hub, &there);
+    assert_eq!((report.questions, report.excluded.trial), (0, 1));
+}
+
+#[test]
+fn a_press_is_timed_by_the_hub_and_not_by_the_satellite() {
+    let (mut hub, mut there) = linked(800);
+    there
+        .answer(20_050, 20_000, 1, 5, PHONE, "watch")
+        .applied(20_060, 1, 5, PHONE);
+    // The hub's line about the answer is lost, the receipt of the press is not.
+    hub.receipt(30_000, 20_000, Seen::Pressed, 1, 1, (PHONE, TRUE));
+    let pressed = row(&both(&hub, &there), 1, PHONE).unwrap().pressed.unwrap();
+    assert!(
+        (pressed.low_ms..=pressed.high_ms).contains(&10_000),
+        "{pressed:?}"
+    );
+    // The push came 500 ms before the wait, so the clocks differ at least so much.
+    assert_eq!(pressed.ms, 9_200 + 500);
+}
+
+#[test]
+fn a_hubs_copy_of_a_wait_is_less_exact() {
+    let mut hub = Book::hub();
+    hub.wait_of(10_100, 1, SATELLITE)
+        .ask(10_300, 1, 1, PHONE)
+        .received(12_000, 1, 1, PHONE)
+        // The hub's own restart does not end the question.
+        .start(13_000, "0.1.1");
+    let row = hub.row(1);
+    let notice = row.notice.unwrap();
+    assert_eq!(
+        (notice.ms, notice.low_ms, notice.high_ms),
+        (1_900, 900, 2_900)
+    );
+    assert_eq!(row.ended, None);
+}
+
+#[test]
 fn a_missing_record_of_a_host_is_named() {
     let mut hub = Book::hub();
     hub.wait_of(10_100, 1, SATELLITE)
@@ -288,6 +373,9 @@ fn a_missing_record_of_a_host_is_named() {
     let row = super::book::row(&report, 1, PHONE).unwrap();
     assert_eq!(row.sent.unwrap().ms, 300);
     assert_eq!(report.questions, 1);
+    // In whatever order the records are given.
+    let turned = compare(&[there.as_satellite(), hub.as_hub()], &Options::default());
+    assert_eq!(turned.rows, report.rows);
 }
 
 #[test]
@@ -313,6 +401,20 @@ fn a_linked_host_is_missed_even_if_the_hub_names_no_question() {
     };
     assert!(!since(15_000));
     assert!(since(20_001));
+    // Nor one whose link ended with a run of the hub.
+    let mut hub = Book::hub();
+    hub.event(100, Event::LinkUp { host: SATELLITE })
+        .start(20_000, "0.1.1")
+        .stop(30_000);
+    let since = |ms: u64| {
+        let options = Options {
+            since_ms: Some(T0 + ms),
+            ..Options::default()
+        };
+        compare(&[hub.as_hub()], &options).audit.complete
+    };
+    assert!(!since(15_000));
+    assert!(since(25_000));
 }
 
 #[test]

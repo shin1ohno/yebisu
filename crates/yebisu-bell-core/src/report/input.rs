@@ -164,13 +164,12 @@ impl Record {
         }
         let last = self.lines.last().map(|last| (last.seq, last.at_ms));
         match last {
-            None if line.seq > 1 => {
-                self.hurt(
-                    Damage::BeginsLate,
-                    (line.seq - 1).saturating_sub(self.unread),
-                );
+            None => {
+                let missing = line.seq.saturating_sub(1).saturating_sub(self.unread);
+                if missing > 0 {
+                    self.hurt(Damage::BeginsLate, missing);
+                }
             }
-            None => {}
             Some((last, _)) if line.seq > last => {
                 let gone = line.seq - last - 1;
                 // An unreadable line holds a number too: it is not also missing.

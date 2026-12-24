@@ -412,6 +412,15 @@ fn a_program_that_gave_up_does_not_make_a_notice_unneeded() {
     let row = book.row(1);
     assert_eq!(row.ended.unwrap().by, Ended::AgentGone);
     assert_eq!(row.class, Class::NotNeeded);
+    // Nor has a gap that was over before the question was asked.
+    let mut book = Book::hub();
+    book.gap(9_990, "claude_hook").wait(10_000, 1).end(
+        10_060,
+        1,
+        EndedBy::AgentGone,
+        Closed::Withdrawn,
+    );
+    assert_eq!(book.row(1).ended.unwrap().by, Ended::AgentGone);
     // A stop withdraws first and says so afterwards.
     let mut book = Book::hub();
     book.wait(10_000, 1)
@@ -498,6 +507,14 @@ fn a_clock_that_is_set_back_does_not_shorten_a_delay() {
     assert_eq!((row.class, row.notice.unwrap().ms), (Class::Late, 11_000));
     let moved = &book.report().faults[0];
     assert_eq!((moved.what, moved.amount), (What::ClockMoved, 9_000));
+}
+
+#[test]
+fn a_clock_that_ntp_slows_a_little_did_not_move() {
+    let mut book = Book::hub();
+    book.wall_off = 3_000;
+    book.wait(10 * HOUR, 1).wait(10 * HOUR + 1, 2);
+    assert!(book.report().faults.is_empty());
 }
 
 #[test]

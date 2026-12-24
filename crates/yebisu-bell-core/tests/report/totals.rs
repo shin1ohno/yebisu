@@ -54,10 +54,10 @@ fn enough_questions_give_a_percentage() {
 
 #[test]
 fn a_single_miss_never_rounds_to_all() {
-    let mut delays = vec![Some(1_000); 1_100];
+    let mut delays = vec![Some(1_000); 2_500];
     delays[7] = None;
     let share = week(&delays).report().totals.notices.by_question.share;
-    assert_eq!((share.count, share.of), (1_099, 1_100));
+    assert_eq!((share.count, share.of), (2_499, 2_500));
     close(share.percent, 99.9);
 }
 
