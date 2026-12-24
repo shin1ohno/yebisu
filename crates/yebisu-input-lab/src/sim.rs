@@ -164,6 +164,10 @@ impl<M: Machine> Sim<M> {
         } else if self.uikit.responder {
             self.uikit.responder = false;
             self.uikit.wanted = false;
+            if !self.app.hardware && self.app.cursor().is_some() {
+                // The keyboard closes under the cursor, and nobody hid it.
+                faults.push(Fault::Dead);
+            }
             self.commit_on_resign(events, faults);
         }
     }
