@@ -243,7 +243,7 @@ fn issue_2033_a_drag_in_a_table_cell_selects_only_that_cell(cx: &mut TestAppCont
     // Down and to the left, over the first column, then to the end.
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    let over_first = point(first.center().x, second.bottom() - px(10.));
+    let over_first = first.origin + point(px(30.), px(30.));
     cx.simulate_mouse_move(over_first, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     let past = selected_quads(cx);

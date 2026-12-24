@@ -403,11 +403,11 @@ pub(crate) fn with_field(
             events: Vec::new(),
         },
     });
-    let nodes = publish
+    let mut nodes = publish
         .views_full
         .iter_mut()
         .flat_map(|view| &mut view.nodes);
-    if let Some(node) = nodes.skip(index).next() {
+    if let Some(node) = nodes.nth(index) {
         node.entity = Some(entity);
     }
     Ok(publish)

@@ -43,7 +43,6 @@ const LANGUAGES: &[Rules] = &[
             "typescript",
         ],
         keywords: &[
-            // keep-sorted start
             "abstract",
             "as",
             "async",
@@ -101,7 +100,6 @@ const LANGUAGES: &[Rules] = &[
             "while",
             "with",
             "yield",
-            // keep-sorted end
         ],
         comment: "//",
         blocks: true,
@@ -112,12 +110,10 @@ const LANGUAGES: &[Rules] = &[
     Rules {
         names: &["rs", "rust"],
         keywords: &[
-            // keep-sorted start
             "Self", "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
             "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match",
             "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super",
             "trait", "true", "type", "unsafe", "use", "where", "while",
-            // keep-sorted end
         ],
         comment: "//",
         blocks: true,
@@ -128,12 +124,10 @@ const LANGUAGES: &[Rules] = &[
     Rules {
         names: &["py", "python"],
         keywords: &[
-            // keep-sorted start
             "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
             "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
             "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise",
             "return", "try", "while", "with", "yield",
-            // keep-sorted end
         ],
         comment: "#",
         blocks: false,
@@ -144,7 +138,6 @@ const LANGUAGES: &[Rules] = &[
     Rules {
         names: &["go", "golang"],
         keywords: &[
-            // keep-sorted start
             "break",
             "case",
             "chan",
@@ -172,7 +165,6 @@ const LANGUAGES: &[Rules] = &[
             "true",
             "type",
             "var",
-            // keep-sorted end
         ],
         comment: "//",
         blocks: true,
@@ -183,10 +175,8 @@ const LANGUAGES: &[Rules] = &[
     Rules {
         names: &["bash", "sh", "shell", "zsh"],
         keywords: &[
-            // keep-sorted start
             "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if",
             "in", "local", "return", "then", "while",
-            // keep-sorted end
         ],
         comment: "#",
         blocks: false,
