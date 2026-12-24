@@ -256,9 +256,9 @@ const act = (step, char) => {
   const next = step === 'press:paste' && sides.new.state.paste ? 'paste-ready' : NEXT[step.split(':')[0]];
   if (next && !$('slow').checked) timer = setTimeout(() => act(next), 900);
 };
-const start = () => {
+const start = (mac) => {
   clearTimeout(timer);
-  const answer = call({new: {hardware: !$('soft').checked, flows: true}});
+  const answer = call({new: {hardware: !$('soft').checked, flows: true, mac: !!mac}});
   sides = Object.fromEntries(Object.entries(SIDES).filter(([, key]) => answer[key]).map(([name, key]) => [name, blank(answer[key].state)]));
   steps = [];
 };
@@ -377,7 +377,7 @@ const play = (preset) => {
   $('kana').checked = false;
   $('soft').checked = !!preset.soft;
   held = [];
-  start();
+  start(preset.mac);
   if (preset.exact) call({flows: false});
   $('story').textContent = preset.story;
   draw();
@@ -446,7 +446,7 @@ const drawFixes = () => {
       button.type = 'button';
       button.setAttribute('aria-label', `${fix.id} の順番を再生`);
       button.onclick = () => {
-        play({story: `${fix.id}：${fix.title}`, steps: fix.scenario, soft: fix.soft, exact: fix.exact});
+        play({story: `${fix.id}：${fix.title}`, steps: fix.scenario, soft: fix.soft, exact: fix.exact, mac: fix.mac});
         $('try').scrollIntoView();
       };
       what.append(' ', button);

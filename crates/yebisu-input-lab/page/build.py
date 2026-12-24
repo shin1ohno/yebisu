@@ -14,11 +14,11 @@ GROUPS = {'Held': '押しっぱなし', 'Keys': '制御キー', 'Accent': 'ア�
           'Host': 'ホストの都合', 'Connection': '切断・背面'}
 SURFACES = ['find', 'palette', 'search', 'hosts', 'forward', 'new-space', 'rename', 'settings']
 KINDS = {
-    'key-letter': '文字キーを押す', 'key-accent': 'アクセントのキー', 'key-return': 'Return', 'key-escape': 'Escape', 'key-delete': '削除キー',
+    'key-letter': '文字キーを押す', 'key-second-letter': '前のキーを離す前に次の文字', 'key-accent': 'アクセントのキー', 'key-return': 'Return', 'key-escape': 'Escape', 'key-delete': '削除キー',
     'key-arrow': '矢印キー', 'key-interrupt': 'Ctrl-C', 'key-control': 'Ctrl+文字', 'key-shortcut': 'アプリの ⌘ 操作', 'key-paste': '⌘V',
     'key-repeat': '押しっぱなしの繰り返し', 'key-up': 'キーを離す', 'soft-letter': '画面のキーボードの文字', 'soft-return': '画面の改行キー',
     'soft-delete': '画面の削除キー', 'band-control': '補助キー列の ctrl', 'band-escape': '補助キー列の esc', 'dictate': '音声入力',
-    'hide-keyboard': 'キーボードを隠す', 'switch-source': '入力言語の切替', 'compose-accept': '変換の確定', 'compose-accept-twice': '確定が二度届く',
+    'hide-keyboard': 'キーボードを隠す', 'switch-source': '入力言語の切替', 'compose-accept': '変換の確定', 'compose-accept-part': '変換の一部だけ確定', 'compose-accept-twice': '確定が二度届く',
     'compose-abandon': '変換の取り消し', 'late-callback': 'UIKit の遅い応答', 'text-changed-told': 'UIKit が変更を知る', 'responder-gained': '入力の受け手になる',
     'responder-lost': '入力の受け手を外れる', 'surface-open': '画面を開く', 'surface-close': '画面を閉じる', 'field-tap': '入力欄をタップ',
     'terminal-tap': '端末をタップ', 'menu-open': 'メニューを開く', 'menu-close': 'メニューを閉じる', 'paste-ready': '貼り付けの準備完了',
@@ -48,20 +48,26 @@ LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '�
 STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査'}
 
 
+NONE = '対象外(製品の不具合ではない)'
+
+
 def fix(record):
     """One row: done only when the fault was put back and a check caught it."""
     parts = [record, *record.get('more', [])]
     layer = record['layer']
-    done = layer == 'none' or all(part['status'].startswith('caught') for part in parts)
+    caught = [part for part in parts if part['status'].startswith('caught')]
+    done = layer == 'none' or len(caught) == len(parts)
     if layer == 'none':
-        now = '対象外(製品の不具合ではない)'
+        now = NONE
     elif done:
         now = '戻すと検査が気づく'
+    elif caught:
+        now = 'コアの分は戻すと検査が気づく。アプリの分は移植のあと'
     else:
         now = STATUS.get(next(part['status'] for part in parts if not part['status'].startswith('caught')), '検査を準備中')
     row = {'id': record['id'], 'sha': record['sha'], 'title': record['ja'], 'symptom': record['symptom'], 'done': done,
            'now': f'{LAYERS[layer]}：{now}' if layer != 'none' else now}
-    for name in ('scenario', 'soft', 'exact'):
+    for name in ('scenario', 'soft', 'exact', 'mac'):
         if record.get(name):
             row[name] = record[name]
     return row
@@ -83,7 +89,8 @@ def main(wasm, new, old, status):
     faults = sum(sum(one['faults'].values()) for one in new)
     old_searches = sum(1 for one in old if one['faults'])
     listed = [fix(record) for record in json.loads((HERE.parent / 'past-faults.json').read_text())]
-    caught = sum(row['done'] and 'scenario' in row for row in listed)
+    caught = sum(row['done'] and row['now'] != NONE for row in listed)
+    partly = sum('コアの分は' in row['now'] for row in listed)
     page = {
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
@@ -98,7 +105,7 @@ def main(wasm, new, old, status):
             'rows': grid(new),
             'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
         },
-        'fixes': {'lead': status['fixes_lead'].format(caught=caught), 'symptoms': SYMPTOMS, 'list': listed},
+        'fixes': {'lead': status['fixes_lead'].format(caught=caught, partly=partly), 'symptoms': SYMPTOMS, 'list': listed},
         'progress': status['progress'],
         'stamp': status['stamp'],
     }
