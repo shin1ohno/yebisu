@@ -783,7 +783,9 @@ impl Smoke {
         let status = line.row.status;
         let host_name = self.setup.host_name(&id.host);
         let spoken = accessibility_name(&line.row, &host_name);
+        let epoch = self.agent_epoch(&id);
         let press = AgentMenu {
+            epoch: epoch.clone(),
             id: id.clone(),
             tap: tap.clone(),
             at: Default::default(),
@@ -809,6 +811,7 @@ impl Smoke {
             id: id.clone(),
             boot: boot.clone(),
             generation,
+            epoch,
         };
         let row = div()
             .id(gpui::ElementId::Name(row_id.clone().into()))

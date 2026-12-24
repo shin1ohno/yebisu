@@ -263,6 +263,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let target = AgentTarget {
+            epoch: self.agent_epoch(&id),
             id,
             boot: boot.to_owned(),
             generation,

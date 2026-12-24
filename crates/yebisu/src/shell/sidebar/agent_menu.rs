@@ -27,6 +27,8 @@ pub(crate) struct AgentMenu {
     pub(crate) id: AgentIdentity,
     pub(crate) tap: SidebarTap,
     pub(crate) at: Point<Pixels>,
+    /// `AgentTarget::epoch` of the drawn row.
+    pub(crate) epoch: String,
 }
 
 /// One item of an agent menu.
@@ -231,6 +233,7 @@ impl Smoke {
             id: menu.id.clone(),
             boot: boot.clone(),
             generation: *generation,
+            epoch: menu.epoch.clone(),
         };
         let mut list = Self::agent_menu_list(cx);
         for item in items {

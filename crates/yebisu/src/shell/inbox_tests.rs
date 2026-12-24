@@ -36,6 +36,8 @@ mod store;
 mod swipe;
 #[path = "inbox_tests/tabs.rs"]
 mod tabs;
+#[path = "inbox_tests/trouble.rs"]
+mod trouble;
 
 /// One agent of a test's Herdr 1 daemon.
 pub(super) struct Agent<'a> {

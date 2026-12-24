@@ -19,6 +19,9 @@ pub(crate) struct AgentTarget {
     pub(crate) id: AgentIdentity,
     pub(crate) boot: String,
     pub(crate) generation: u64,
+    /// The daemon or core it was listed by (`Row::epoch`). Another core of
+    /// the same session can have another agent at the same address.
+    pub(crate) epoch: String,
 }
 
 impl Smoke {
@@ -40,13 +43,42 @@ impl Smoke {
         }
         match id.kind {
             HerdrKind::Herdr1 => {
-                snapshot.is_some_and(|s| s.panes.iter().any(|pane| pane.pane_id == id.pane))
+                target.epoch == target.boot
+                    && snapshot.is_some_and(|s| s.panes.iter().any(|pane| pane.pane_id == id.pane))
             }
             HerdrKind::Herdr2 => {
                 let (session, address) = split_pane_identity(&id.pane);
-                feed::sessions(terminal).iter().any(|(name, _, statuses)| {
-                    name == session && statuses.iter().any(|status| status.address == address)
-                })
+                feed::sessions(terminal)
+                    .iter()
+                    .any(|(name, epoch, statuses)| {
+                        name == session
+                            && *epoch == target.epoch
+                            && statuses.iter().any(|status| status.address == address)
+                    })
+            }
+        }
+    }
+
+    /// The daemon or core that lists an agent now; empty when none does.
+    pub(crate) fn agent_epoch(&self, id: &AgentIdentity) -> String {
+        let key = feed::key(id);
+        let live = &self.shell.inbox.live;
+        if let Some(epoch) = live.get(&(key.host, key.herdr)) {
+            return epoch.clone();
+        }
+        // Not read yet: what the next read will say.
+        let Some(terminal) = self.terminal_for(&id.host, id.kind) else {
+            return String::new();
+        };
+        match id.kind {
+            HerdrKind::Herdr1 => {
+                snapshot(&terminal.live).map_or_else(String::new, |s| s.boot_id.clone())
+            }
+            HerdrKind::Herdr2 => {
+                let (session, _) = split_pane_identity(&id.pane);
+                let mut sessions = feed::sessions(terminal).into_iter();
+                let found = sessions.find(|(name, ..)| name == session);
+                found.map_or_else(String::new, |(_, epoch, _)| epoch)
             }
         }
     }

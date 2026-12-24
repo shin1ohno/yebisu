@@ -9,7 +9,10 @@ use crate::{
     shell::{HerdrKind, herdr2_frame::session::split_pane_identity, sidebar::AgentIdentity},
 };
 use gpui::Context;
-use std::{collections::BTreeMap, sync::mpsc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::mpsc,
+};
 use yebisu_parity::inbox::{AgentKey, ESC_PENDING, EscGuard, EscRequest};
 
 /// How long a row says what came of its Esc.
@@ -23,8 +26,9 @@ pub(super) struct Escapes {
     guard: EscGuard,
     /// The connection each waiting row was drawn from.
     asked: BTreeMap<AgentKey, u64>,
-    /// Sent to a Herdr 2 worker or thread, whose outcome is still to come.
-    on_the_way: usize,
+    /// Handed to a Herdr 2 worker or thread, whose outcome is still to come:
+    /// it always comes, `Reply` sends one when it is dropped.
+    on_the_way: BTreeSet<AgentKey>,
     outcomes: mpsc::Receiver<Outcome>,
     sender: mpsc::SyncSender<Outcome>,
     /// What a row says until a time.
@@ -37,7 +41,7 @@ impl Default for Escapes {
         Self {
             guard: EscGuard::default(),
             asked: BTreeMap::new(),
-            on_the_way: 0,
+            on_the_way: BTreeSet::new(),
             outcomes,
             sender,
             notes: BTreeMap::new(),
@@ -53,7 +57,11 @@ impl Escapes {
 
     /// What `id`'s row says instead of its status.
     pub(super) fn says(&self, id: &AgentIdentity) -> Option<&'static str> {
-        self.notes.get(&feed::key(id)).map(|(text, _)| *text)
+        let key = feed::key(id);
+        if self.on_the_way.contains(&key) {
+            return Some("Sending Esc");
+        }
+        self.notes.get(&key).map(|(text, _)| *text)
     }
 
     pub(super) fn forget(&mut self, host: &str) {
@@ -91,11 +99,12 @@ impl Smoke {
     ) -> Result<()> {
         let now = self.inbox_now(cx);
         let key = feed::key(&target.id);
-        let live = &self.shell.inbox.live;
-        let epoch = live.get(&(key.host.clone(), key.herdr)).cloned();
-        let epoch = epoch.ok_or_else(|| Error::Ssh("Host unavailable; Esc not sent".into()))?;
         let escapes = &mut self.shell.inbox.escapes;
-        match escapes.guard.ask(&key, &epoch, now) {
+        // A slow one is still the answer to this wish.
+        if escapes.on_the_way.contains(&key) {
+            return Ok(());
+        }
+        match escapes.guard.ask(&key, &target.epoch, now) {
             Ok(()) => {}
             Err(yebisu_parity::Error::AlreadySent) => return Ok(()),
             Err(error) => return Err(error.into()),
@@ -113,8 +122,7 @@ impl Smoke {
         escapes.notes.retain(|_, (_, until)| now < *until);
         let mut changed = escapes.notes.len() != before;
         while let Ok((key, result)) = self.shell.inbox.escapes.outcomes.try_recv() {
-            let escapes = &mut self.shell.inbox.escapes;
-            escapes.on_the_way = escapes.on_the_way.saturating_sub(1);
+            self.shell.inbox.escapes.on_the_way.remove(&key);
             self.escape_came_back(&key, result, now);
             changed = true;
         }
@@ -124,6 +132,10 @@ impl Smoke {
     fn escape_came_back(&mut self, key: &AgentKey, result: Result<()>, now: u64) {
         let text = match result {
             Ok(()) => "Esc sent",
+            Err(Error::EscUnsure) => {
+                self.terminal.live.status = Error::EscUnsure.to_string();
+                "Esc unconfirmed"
+            }
             Err(error) => {
                 self.terminal.live.status = error.to_string();
                 "Esc not sent"
@@ -144,7 +156,9 @@ impl Smoke {
             let asked = self.shell.inbox.escapes.asked.remove(&request.key);
             match self.send_escape(&request, asked) {
                 Ok(Sent::Now) => self.escape_came_back(&request.key, Ok(()), now),
-                Ok(Sent::OnTheWay) => self.shell.inbox.escapes.on_the_way += 1,
+                Ok(Sent::OnTheWay) => {
+                    self.shell.inbox.escapes.on_the_way.insert(request.key);
+                }
                 Ok(Sent::Later) => {
                     let escapes = &mut self.shell.inbox.escapes;
                     let key = request.key.clone();
@@ -186,7 +200,7 @@ impl Smoke {
         }
         let core = terminal.core.as_ref().ok_or_else(stale)?;
         let escapes = &self.shell.inbox.escapes;
-        if escapes.on_the_way >= ON_THE_WAY {
+        if escapes.on_the_way.len() >= ON_THE_WAY {
             return Ok(Sent::Later);
         }
         let reply = Reply::new(key.clone(), escapes.sender.clone());
@@ -196,10 +210,13 @@ impl Smoke {
                 address: address.to_owned(),
                 reply,
             };
-            // A full queue: the reply goes with the command, unanswered.
-            return Ok(core.send(command).map_or(Sent::Later, |()| Sent::OnTheWay));
+            // A command that the queue refuses is dropped, and its reply says
+            // that nothing was sent.
+            let _ = core.send(command);
+            return Ok(Sent::OnTheWay);
         }
-        elsewhere(
+        // The reply answers for a thread that did not start, too.
+        let _ = elsewhere(
             &id.host,
             Elsewhere {
                 session: session.to_owned(),
@@ -207,7 +224,7 @@ impl Smoke {
                 address: address.to_owned(),
             },
             reply,
-        )?;
+        );
         Ok(Sent::OnTheWay)
     }
 }

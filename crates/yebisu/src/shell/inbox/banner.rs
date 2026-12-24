@@ -197,6 +197,7 @@ impl Smoke {
         let terminal = self.terminal_for(&id.host, id.kind).ok_or_else(stale)?;
         let boot = snapshot(&terminal.live).map_or_else(String::new, |s| s.boot_id.clone());
         let target = AgentTarget {
+            epoch: epoch.to_owned(),
             generation: terminal.link.generation,
             boot,
             id,
@@ -208,6 +209,7 @@ impl Smoke {
             id,
             boot,
             generation,
+            ..
         } = target;
         match id.kind {
             HerdrKind::Herdr1 => self.sidebar_tap(SidebarTap::Agent {

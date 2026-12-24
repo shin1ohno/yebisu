@@ -76,7 +76,8 @@ fn answer(
         let request: Value = serde_json::from_slice(&payload)?;
         let method = request["method"].as_str().unwrap_or_default().to_owned();
         seen.push((method.clone(), request["params"].clone()));
-        let known = request["params"]["terminal"] == "t9";
+        let typed = seen.iter().any(|(what, _)| what == "typed");
+        let known = request["params"]["terminal"] == "t9" && !(typed && paint == b"QUIT");
         let terminal = json!({"address": "t9", "state": "live", "cols": 100, "rows": 30});
         let result = match method.as_str() {
             "terminal.attach" => json!({"channel": 5, "terminal": terminal}),
@@ -95,7 +96,10 @@ fn answer(
         std::thread::sleep(Duration::from_millis(20));
         stream.write_all(tail)?;
         if method == "terminal.attach" {
-            stream.write_all(&frame(5, paint))?;
+            for part in paint.split_inclusive(|byte| *byte == b'|') {
+                stream.write_all(&frame(5, part))?;
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
@@ -190,4 +194,33 @@ fn escape_starts_no_server_and_refuses_unsafe_names() {
     assert!(command(&target("core-7", "t9; rm")).is_err());
     assert!(command(&target("core'7", "t9")).is_err());
     assert!(!include_str!("../shell/herdr2_frame/escape.py").contains("subprocess"));
+}
+
+#[test]
+fn escape_a_program_that_ends_on_esc_was_sent_its_esc() {
+    let (said, seen) = run(serve("quit", "space-7", b"QUIT"), "space-7", "core-7", "t9");
+    assert_eq!(typed(&seen), [json!([0x1b])]);
+    assert!(said.is_ok(), "{said:?}");
+}
+
+#[test]
+fn escape_a_key_mode_in_a_later_chunk_counts() {
+    let (_, seen) = run(
+        serve("late", "space-7", b"text|\x1b[>1u"),
+        "space-7",
+        "core-7",
+        "t9",
+    );
+    assert_eq!(typed(&seen), [json!(b"\x1b[27u")]);
+}
+
+#[test]
+fn escape_a_popped_inner_mode_restores_the_outer_one() {
+    let (_, seen) = run(
+        serve("nest", "space-7", b"\x1b[>1u\x1b[>1u\x1b[<u"),
+        "space-7",
+        "core-7",
+        "t9",
+    );
+    assert_eq!(typed(&seen), [json!(b"\x1b[27u")]);
 }
