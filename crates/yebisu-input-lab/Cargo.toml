@@ -1,0 +1,19 @@
+[package]
+name = "yebisu-input-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Explores every order of keys, text callbacks, surfaces and connection events around yebisu-input"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yebisu-input = { path = "../yebisu-input" }
+serde_json.workspace = true
+thiserror.workspace = true

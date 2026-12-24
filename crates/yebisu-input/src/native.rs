@@ -1,0 +1,404 @@
+//! Text from UIKit: typed by the software keyboard, an input source, a dead
+//! key or dictation. A callback names neither the key nor the composition it
+//! comes from, so the core tells them apart by what it knows was pressed.
+use std::ops::Range;
+
+use crate::{
+    core::{Age, Core, Leaving, Out},
+    document::Document,
+    effect::{Effect, FieldEvent, Item, Keymap, Phase, Why},
+    key::{Mods, Stroke},
+    outbox::refuse,
+    world::{Accept, FieldId, Place, Slot},
+};
+
+impl<T: Clone + PartialEq> Core<T> {
+    /// The place shown now has marked text.
+    pub fn composing(&self) -> bool {
+        self.document()
+            .is_some_and(|document| document.marked().is_some())
+    }
+
+    /// `insertText:`, `replaceRange:withText:`, the end of a composition, or
+    /// a deletion inside one.
+    pub fn insert<M: Keymap>(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        keys: &mut M,
+    ) -> Out<T, M::Command> {
+        let mut out = Vec::new();
+        self.dead = false;
+        if self.composing() {
+            self.awaited.pop_front();
+            self.end_composition(range, text, &mut out);
+        } else if !self.is_old(text, &mut out) {
+            let place = self.typed_at();
+            let text = self.without_old(text);
+            match place {
+                Place::Terminal(_) if place == self.place => self.type_text(&text, keys, &mut out),
+                Place::Terminal(to) => self.send(to, Item::Text(text), true, &mut out),
+                Place::Field(id) => self.insert_in_field(id, range, &text, &mut out),
+                Place::Nowhere => {
+                    if !text.is_empty() {
+                        refuse(Why::NoCursor, &mut out);
+                    }
+                }
+            }
+        }
+        self.run_late(keys, &mut out);
+        self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
+        out
+    }
+
+    /// `setMarkedText:selectedRange:`. `selected` is relative to `text`.
+    pub fn mark<M: Keymap>(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        keys: &mut M,
+    ) -> Out<T, M::Command> {
+        let mut out = Vec::new();
+        self.dead = false;
+        let text = self.without_old(text);
+        if self.composing() {
+            self.awaited.pop_front();
+            if text.is_empty() {
+                self.end_composition(range, "", &mut out);
+            } else {
+                self.set_marked(range, &text, selected);
+            }
+        } else if !text.is_empty() && !self.is_late_mark(&text) {
+            let by_hardware = !self.awaited.is_empty();
+            let place = self.typed_at();
+            if place != self.place {
+                // The first letter of a composition for a place that is gone
+                // from view: it stays with that place.
+                self.settle(None, &mut out);
+                self.leaving = Some(Leaving {
+                    owner: place,
+                    text,
+                    age: Age::Fresh,
+                });
+            } else {
+                self.start_composition(range, &text, selected, by_hardware, keys, &mut out);
+            }
+        }
+        self.run_late(keys, &mut out);
+        self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
+        out
+    }
+
+    /// The composition ends with the text it has.
+    pub fn unmark<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
+        let mut out = Vec::new();
+        self.finish(&mut out);
+        self.run_late(keys, &mut out);
+        self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
+        out
+    }
+
+    pub fn select(&mut self, range: Range<usize>) {
+        match &self.place {
+            Place::Terminal(_) => self.terminal.select(range),
+            Place::Field(id) => {
+                let id = *id;
+                if let Some(document) = self.document_mut(id) {
+                    document.select(range);
+                }
+            }
+            Place::Nowhere => {}
+        }
+    }
+
+    /// The clipboard's text, for the field that asked with `FieldEvent::Paste`.
+    pub fn paste_text<C>(&mut self, id: FieldId, text: &str) -> Out<T, C> {
+        let mut out = Vec::new();
+        self.insert_in_field(id, None, text, &mut out);
+        out
+    }
+
+    fn start_composition<M: Keymap>(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        by_hardware: bool,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        match self.place {
+            Place::Nowhere => {
+                refuse(Why::NoCursor, out);
+                self.remember(text);
+                return;
+            }
+            Place::Terminal(_) => {
+                // A latch or a prefix waits for a key, and this letter is it:
+                // an input source must not take it for a word.
+                if (keys.armed() || !self.latch.is_empty())
+                    && let Some(stroke) = Stroke::from_text(text)
+                {
+                    self.remember(text);
+                    self.tap_text(stroke, keys, out);
+                    return;
+                }
+                out.push(Effect::EndSelection);
+            }
+            Place::Field(id) => {
+                if !self.takes(id, text) {
+                    refuse(Why::FieldRefused, out);
+                    self.remember(text);
+                    return;
+                }
+            }
+        }
+        self.by_hardware = by_hardware;
+        self.set_marked(range, text, selected);
+    }
+
+    fn set_marked(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+    ) {
+        let document = match &self.place {
+            Place::Terminal(_) => Some(&mut self.terminal),
+            Place::Field(id) => {
+                let id = *id;
+                self.document_mut(id)
+            }
+            Place::Nowhere => None,
+        };
+        if let Some(document) = document {
+            // Only a range inside the text it has can be meant.
+            let range = range.filter(|range| range.end <= document.len());
+            document.mark(range, text, selected);
+        }
+    }
+
+    /// UIKit replaces the marked text, or a part of it, with `text`.
+    fn end_composition<C>(&mut self, range: Option<Range<usize>>, text: &str, out: &mut Out<T, C>) {
+        let place = self.place.clone();
+        let document = match &place {
+            Place::Terminal(_) => &mut self.terminal,
+            Place::Field(id) => match self.document_mut(*id) {
+                Some(document) => document,
+                None => return,
+            },
+            Place::Nowhere => return,
+        };
+        if let Some(range) = &range
+            && document.edit_marked(range, text)
+        {
+            return;
+        }
+        let whole = range.is_some() && range == document.marked();
+        match place {
+            Place::Terminal(to) => {
+                self.terminal = Document::default();
+                if !text.is_empty() {
+                    self.send(to, Item::Text(text.into()), true, out);
+                }
+            }
+            Place::Field(id) => {
+                document.insert(None, text);
+                out.push(Effect::Field(id, FieldEvent::Changed));
+            }
+            Place::Nowhere => {}
+        }
+        self.by_hardware = false;
+        // An unmark is followed by an insertion of the same text at times.
+        self.remember(if whole { text } else { "" });
+    }
+
+    /// Text for the terminal shown now, that no KeyDown brought.
+    pub(crate) fn type_text<M: Keymap>(
+        &mut self,
+        text: &str,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        let Place::Terminal(to) = self.place.clone() else {
+            if let Place::Field(id) = self.place {
+                self.insert_in_field(id, None, text, out);
+            }
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        if keys.armed() || !self.latch.is_empty() {
+            if let Some(stroke) = Stroke::from_text(text) {
+                self.tap_text(stroke, keys, out);
+                return;
+            }
+            // No key types this: the chord is over and the text is typed.
+            keys.disarm();
+            self.latch = Mods::NONE;
+        }
+        out.push(Effect::EndSelection);
+        self.send(to, Item::Text(text.into()), true, out);
+    }
+
+    /// A key that arrived as text goes down and up at once.
+    fn tap_text<M: Keymap>(
+        &mut self,
+        mut stroke: Stroke,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        let Place::Terminal(to) = self.place.clone() else {
+            return;
+        };
+        stroke.mods = stroke.mods.with(std::mem::take(&mut self.latch));
+        match keys.route(self.place.kind(), &stroke) {
+            crate::Route::Run(command) => out.push(Effect::Run(command, self.place.kind())),
+            crate::Route::Swallow => {}
+            crate::Route::Type => self.tap_terminal(to, stroke, out),
+        }
+    }
+
+    fn tap_terminal<C>(&mut self, to: Slot<T>, mut stroke: Stroke, out: &mut Out<T, C>) {
+        let options = self.world.options;
+        if stroke.mods.has(Mods::COMMAND) && options.command_is_control {
+            stroke.mods = stroke.mods.without(Mods::COMMAND).with(Mods::CONTROL);
+        }
+        out.push(Effect::EndSelection);
+        let alone = stroke.mods.without(Mods::SHIFT).is_empty() || stroke.mods.has(Mods::COMMAND);
+        if alone && let Some(text) = stroke.text.clone() {
+            self.send(to, Item::Text(text), true, out);
+            return;
+        }
+        self.send(
+            to.clone(),
+            Item::Key(stroke.clone(), Phase::Press),
+            true,
+            out,
+        );
+        if options.report_all {
+            self.send(to, Item::Key(stroke, Phase::Release), true, out);
+        }
+    }
+
+    pub(crate) fn insert_in_field<C>(
+        &mut self,
+        id: FieldId,
+        range: Option<Range<usize>>,
+        text: &str,
+        out: &mut Out<T, C>,
+    ) {
+        let text = match self.world.field(id) {
+            None => {
+                refuse(Why::FieldClosed, out);
+                return;
+            }
+            Some(field) if field.accept == Accept::Digits => text.trim(),
+            Some(_) => text,
+        };
+        if text.is_empty() && range.is_none() {
+            return;
+        }
+        if !self.takes(id, text) {
+            refuse(Why::FieldRefused, out);
+            return;
+        }
+        if let Some(document) = self.document_mut(id) {
+            document.insert(range, text);
+            out.push(Effect::Field(id, FieldEvent::Changed));
+        }
+    }
+
+    /// Whether the field takes `text` over its selection.
+    fn takes(&self, id: FieldId, text: &str) -> bool {
+        let (Some(field), Some(document)) = (self.world.field(id), self.field(id)) else {
+            return false;
+        };
+        let replaced = document.selected_text().map_or(0, str::len);
+        field.enabled
+            && document.text().len() - replaced + text.len() <= field.limit
+            && match field.accept {
+                Accept::Line => !text.chars().any(char::is_control),
+                Accept::Digits => text.chars().all(|char| char.is_ascii_digit()),
+            }
+    }
+
+    /// The core ends the composition and its text goes nowhere: Escape, or a
+    /// key that means "stop" to the program.
+    pub(crate) fn drop_composition(&mut self) {
+        let place = self.place.clone();
+        let text = match &place {
+            Place::Terminal(_) => std::mem::take(&mut self.terminal).text().to_owned(),
+            Place::Field(id) => match self.document_mut(*id) {
+                Some(document) => {
+                    let text = document.marked_text().to_owned();
+                    document.cancel();
+                    text
+                }
+                None => return,
+            },
+            Place::Nowhere => return,
+        };
+        self.remember(&text);
+    }
+
+    /// Where the text that comes now was typed: where the oldest press was
+    /// made whose text is still to come, else here.
+    fn typed_at(&mut self) -> Place<T> {
+        self.awaited
+            .pop_front()
+            .map_or_else(|| self.place.clone(), |awaited| awaited.place)
+    }
+
+    /// Whether an insertion is the end of a composition that is over here.
+    fn is_old<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
+        let pressed = !self.awaited.is_empty();
+        if let Some(leaving) = &self.leaving
+            && (leaving.text == text || !pressed)
+        {
+            self.settle(Some(text), out);
+            // It has said its last word.
+            self.settled = None;
+            return true;
+        }
+        if self
+            .settled
+            .as_ref()
+            .is_some_and(|settled| settled.text == text)
+            && !pressed
+        {
+            self.settled = None;
+            return true;
+        }
+        false
+    }
+
+    /// Whether marked text continues a composition that left with its place.
+    fn is_late_mark(&mut self, text: &str) -> bool {
+        if self.awaited.is_empty()
+            && let Some(leaving) = &mut self.leaving
+        {
+            leaving.text = text.into();
+            return true;
+        }
+        false
+    }
+
+    /// `text` without the old composition UIKit still puts in front.
+    fn without_old(&self, text: &str) -> String {
+        let old = self
+            .settled
+            .as_ref()
+            .map(|settled| settled.text.as_str())
+            .or_else(|| self.leaving.as_ref().map(|leaving| leaving.text.as_str()));
+        match old.and_then(|old| text.strip_prefix(old)) {
+            Some(new) if !new.is_empty() && !self.awaited.is_empty() => new.into(),
+            _ => text.into(),
+        }
+    }
+}

@@ -1,0 +1,165 @@
+//! What can happen next. One step is one thing a person, UIKit or the host
+//! does; the explorer tries every step that is possible in every state.
+use crate::app::{Name, Surface};
+
+/// A hardware key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Key {
+    /// A letter, with whatever the input source makes of it.
+    Letter,
+    /// A key the layout may hold back for an accent.
+    Accent,
+    Return,
+    Escape,
+    Delete,
+    Arrow,
+    /// Control-C: stops the program, and a composition.
+    Interrupt,
+    /// Control-A: a control key with no meaning to the app.
+    Control,
+    /// The app's shortcut for a surface.
+    Open(Surface),
+    /// Command-V.
+    Paste,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Source {
+    /// Types letters as they are.
+    Plain,
+    /// Composes: Japanese, Chinese, Korean.
+    Composing,
+}
+
+/// What UIKit does with a composition when it hears that the text changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Reset {
+    Forgets,
+    Commits,
+    Keeps,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Step {
+    // The hardware keyboard.
+    Press(Key),
+    Repeat,
+    Lift(Key),
+    // The software keyboard and the key band.
+    SoftLetter,
+    SoftReturn,
+    SoftDelete,
+    BandControl,
+    BandEscape,
+    Dictate,
+    HideKeyboard,
+    // The input source.
+    SwitchSource,
+    /// The composition is accepted (Return, a candidate, a space).
+    Accept,
+    /// As `Accept`, with UIKit's unmark followed by the same insertion.
+    AcceptTwice,
+    /// Escape or an emptied composition.
+    Abandon,
+    // UIKit's own time.
+    /// The main queue runs its next block: text of a press, or a marker.
+    Turn,
+    /// A frame was drawn and UIKit hears of the text the app changed.
+    Told(Reset),
+    /// UIKit makes the text view first responder, as asked.
+    Acquire,
+    /// Another view takes first responder and gives it back to nobody.
+    Resign,
+    // Surfaces.
+    TapOpen(Surface),
+    TapClose,
+    TapField(u8),
+    TapTerminal,
+    Menu,
+    MenuGone,
+    // The clipboard.
+    PasteReady,
+    PasteFailed,
+    // The host.
+    SwitchTab(Name),
+    Answer,
+    AnswerFailed,
+    /// Another client or the program moves the focus.
+    RemoteFocus(Name),
+    Popup,
+    PopupGone,
+    /// The size changes; the frame for it is on the way.
+    Resize,
+    Frame,
+    ReportAll,
+    // The connection.
+    Drop,
+    Redial,
+    Background,
+    Return,
+    /// The app moves to the other host.
+    SwitchHost,
+}
+
+impl Step {
+    /// The kind of event, for coverage and for a trace without what was
+    /// typed.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Press(Key::Letter) => "key-letter",
+            Self::Press(Key::Accent) => "key-accent",
+            Self::Press(Key::Return) => "key-return",
+            Self::Press(Key::Escape) => "key-escape",
+            Self::Press(Key::Delete) => "key-delete",
+            Self::Press(Key::Arrow) => "key-arrow",
+            Self::Press(Key::Interrupt) => "key-interrupt",
+            Self::Press(Key::Control) => "key-control",
+            Self::Press(Key::Open(_)) => "key-shortcut",
+            Self::Press(Key::Paste) => "key-paste",
+            Self::Repeat => "key-repeat",
+            Self::Lift(_) => "key-up",
+            Self::SoftLetter => "soft-letter",
+            Self::SoftReturn => "soft-return",
+            Self::SoftDelete => "soft-delete",
+            Self::BandControl => "band-control",
+            Self::BandEscape => "band-escape",
+            Self::Dictate => "dictate",
+            Self::HideKeyboard => "hide-keyboard",
+            Self::SwitchSource => "switch-source",
+            Self::Accept => "compose-accept",
+            Self::AcceptTwice => "compose-accept-twice",
+            Self::Abandon => "compose-abandon",
+            Self::Turn => "late-callback",
+            Self::Told(_) => "text-changed-told",
+            Self::Acquire => "responder-gained",
+            Self::Resign => "responder-lost",
+            Self::TapOpen(_) => "surface-open",
+            Self::TapClose => "surface-close",
+            Self::TapField(_) => "field-tap",
+            Self::TapTerminal => "terminal-tap",
+            Self::Menu => "menu-open",
+            Self::MenuGone => "menu-close",
+            Self::PasteReady => "paste-ready",
+            Self::PasteFailed => "paste-failed",
+            Self::SwitchTab(_) => "switch-asked",
+            Self::Answer => "switch-answered",
+            Self::AnswerFailed => "switch-failed",
+            Self::RemoteFocus(_) => "remote-focus",
+            Self::Popup => "popup-open",
+            Self::PopupGone => "popup-close",
+            Self::Resize => "resize",
+            Self::Frame => "late-frame",
+            Self::ReportAll => "report-all",
+            Self::Drop => "disconnect",
+            Self::Redial => "redial",
+            Self::Background => "background",
+            Self::Return => "foreground",
+            Self::SwitchHost => "switch-host",
+        }
+    }
+
+    /// Whether a finger touches the terminal: typing must never need it.
+    pub fn is_terminal_tap(self) -> bool {
+        self == Self::TapTerminal
+    }
+}

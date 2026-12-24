@@ -1,0 +1,261 @@
+//! What was typed and where it has to arrive. This is the specification: it
+//! looks at what reaches terminals and fields, never at how.
+use yebisu_input::{Item, Phase};
+
+use crate::app::{App, Spot, Surface, Term};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Fault {
+    /// Typed at a cursor and gone.
+    Lost,
+    /// Arrived twice, or although nobody typed it.
+    Doubled,
+    /// Arrived somewhere else.
+    Misrouted,
+    /// Arrived before something typed earlier.
+    Overtaken,
+    /// The program was told of a press and never of its release.
+    Stuck,
+    /// Typing does nothing until the terminal is tapped.
+    Dead,
+}
+
+impl Fault {
+    pub const ALL: [Self; 6] = [
+        Self::Lost,
+        Self::Doubled,
+        Self::Misrouted,
+        Self::Overtaken,
+        Self::Stuck,
+        Self::Dead,
+    ];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lost => "lost",
+            Self::Doubled => "doubled",
+            Self::Misrouted => "misrouted",
+            Self::Overtaken => "overtaken",
+            Self::Stuck => "stuck",
+            Self::Dead => "dead",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum What {
+    Char(char),
+    Key(&'static str),
+    Paste,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    /// On its way.
+    Open,
+    /// In the text of its field.
+    Landed,
+    /// Its place is gone, or the person took it back. It must not arrive.
+    Void,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Token {
+    pub what: What,
+    /// The place that showed the cursor. `None`: no cursor was shown.
+    pub spot: Option<Spot>,
+    pub state: State,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Ghost {
+    pub tokens: Vec<Token>,
+    /// Keys whose press a program was told of and whose release it is owed.
+    pub owed: Vec<(Term, &'static str)>,
+}
+
+/// Key names are few and fixed.
+pub fn name(key: &str) -> &'static str {
+    match key {
+        "enter" => "enter",
+        "escape" => "escape",
+        "backspace" => "backspace",
+        "left" => "left",
+        "a" => "a",
+        "c" => "c",
+        _ => "other",
+    }
+}
+
+fn goes_to(spot: Option<Spot>, term: Term) -> bool {
+    matches!(spot, Some(Spot::Terminal(to) | Spot::Switch(to)) if to == term)
+}
+
+impl Ghost {
+    pub fn typed(&mut self, what: What, spot: Option<Spot>) {
+        let state = if spot.is_some() {
+            State::Open
+        } else {
+            State::Void
+        };
+        self.tokens.push(Token { what, spot, state });
+    }
+
+    /// The person takes back what `text` names.
+    pub fn void(&mut self, text: &str) {
+        for char in text.chars() {
+            if let Some(token) = self
+                .tokens
+                .iter_mut()
+                .rev()
+                .find(|token| token.what == What::Char(char) && token.state != State::Void)
+            {
+                token.state = State::Void;
+            }
+        }
+    }
+
+    /// A character free to stand for the next letter.
+    pub fn letter(&self) -> Option<char> {
+        ('a'..='d').find(|char| {
+            !self
+                .tokens
+                .iter()
+                .any(|token| token.what == What::Char(*char))
+        })
+    }
+
+    fn arrive(&mut self, term: Term, what: What, faults: &mut Vec<Fault>) {
+        let here = |token: &Token| {
+            token.what == what && token.state == State::Open && goes_to(token.spot, term)
+        };
+        if let Some(at) = self.tokens.iter().position(here) {
+            let overtaken = self.tokens[..at]
+                .iter()
+                .any(|token| token.state == State::Open && goes_to(token.spot, term));
+            if overtaken {
+                faults.push(Fault::Overtaken);
+            }
+            self.tokens.remove(at);
+        } else if let Some(at) = self
+            .tokens
+            .iter()
+            .position(|token| token.what == what && token.state != State::Landed)
+        {
+            // It was meant for another place, or for none.
+            faults.push(Fault::Misrouted);
+            self.tokens.remove(at);
+        } else {
+            faults.push(Fault::Doubled);
+        }
+    }
+
+    /// A terminal got `item`.
+    pub fn sent(&mut self, term: Term, item: &Item, faults: &mut Vec<Fault>) {
+        match item {
+            Item::Text(text) => {
+                for char in text.chars() {
+                    self.arrive(term, What::Char(char), faults);
+                }
+            }
+            Item::Paste(_) => self.arrive(term, What::Paste, faults),
+            Item::Key(stroke, phase) => {
+                let key = name(&stroke.key);
+                match phase {
+                    Phase::Press | Phase::Repeat => {
+                        // A letter with a latched modifier is a key here.
+                        match stroke.text.as_deref().and_then(|text| text.chars().next()) {
+                            Some(char) => self.arrive(term, What::Char(char), faults),
+                            None => self.arrive(term, What::Key(key), faults),
+                        }
+                    }
+                    Phase::Release => {}
+                }
+            }
+        }
+    }
+
+    pub fn owes(&mut self, term: Term, item: &Item, report_all: bool) {
+        if let Item::Key(stroke, phase) = item {
+            let key = name(&stroke.key);
+            match phase {
+                Phase::Press if report_all && !self.owed.contains(&(term, key)) => {
+                    self.owed.push((term, key));
+                }
+                Phase::Release => self.owed.retain(|owed| *owed != (term, key)),
+                Phase::Press | Phase::Repeat => {}
+            }
+        }
+    }
+
+    /// Compares the text of every open field, `held` by the input code and
+    /// by UIKit, with what was typed. `deleted`: the step may take a
+    /// character out of a field.
+    pub fn check(
+        &mut self,
+        app: &App,
+        fields: &[((Surface, u8), String)],
+        held: &str,
+        deleted: bool,
+        faults: &mut Vec<Fault>,
+    ) {
+        for ((surface, field), text) in fields {
+            let spot = Some(Spot::Field(*surface, *field));
+            for (index, char) in text.char_indices() {
+                let before = text[..index].matches(char).count();
+                let known = self
+                    .tokens
+                    .iter()
+                    .filter(|token| token.what == What::Char(char) && token.spot == spot)
+                    .count();
+                if before >= known {
+                    let elsewhere = self
+                        .tokens
+                        .iter()
+                        .any(|token| token.what == What::Char(char) && token.spot != spot);
+                    faults.push(if elsewhere {
+                        Fault::Misrouted
+                    } else {
+                        Fault::Doubled
+                    });
+                }
+            }
+        }
+        let mut kept = Vec::new();
+        for mut token in std::mem::take(&mut self.tokens) {
+            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
+            if gone {
+                token.state = State::Void;
+            }
+            let What::Char(char) = token.what else {
+                // Keys and pastes are either sent or in the input code; the
+                // settled probe finds one that never comes.
+                if token.state != State::Void {
+                    kept.push(token);
+                }
+                continue;
+            };
+            let landed = fields.iter().any(|((surface, field), text)| {
+                token.spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
+            });
+            if landed && token.state != State::Void {
+                token.state = State::Landed;
+                kept.push(token);
+                continue;
+            }
+            let held = held.contains(char);
+            match token.state {
+                State::Void if held || landed => kept.push(token),
+                State::Void => {}
+                State::Landed if deleted || held => {
+                    if held {
+                        kept.push(token);
+                    }
+                }
+                State::Open if held => kept.push(token),
+                State::Open | State::Landed => faults.push(Fault::Lost),
+            }
+        }
+        self.tokens = kept;
+        self.owed.retain(|(term, _)| app.alive(*term));
+    }
+}

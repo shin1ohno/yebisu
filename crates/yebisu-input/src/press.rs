@@ -1,0 +1,496 @@
+//! Key presses. Each press is claimed once, when it goes down; repeats and
+//! the release follow the claim, whatever opened or closed since.
+use crate::{
+    core::{Age, Awaited, Core, Late, Out},
+    effect::{Answer, Effect, FieldEvent, Item, Keymap, Phase, Route, Why},
+    key::{Mods, Stroke},
+    outbox::refuse,
+    world::{FieldId, Place, Slot},
+};
+
+/// More keys than hands hold; the oldest is forgotten beyond it.
+const HELD: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Held<T> {
+    pub key: String,
+    pub claim: Claim<T>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Claim<T> {
+    /// Sent to a terminal as a key. The release goes there if it was asked
+    /// for when the key went down.
+    Sent {
+        to: Slot<T>,
+        stroke: Stroke,
+        release: bool,
+    },
+    /// Typed text here; a repeat types it again.
+    Typed { place: Place<T>, text: String },
+    /// An editing key of a field; a repeat edits again.
+    Edits { field: FieldId, stroke: Stroke },
+    /// UIKit types it and repeats it.
+    Native,
+    /// Done: a shortcut, or a key whose place is gone.
+    Spent,
+}
+
+impl<T: Clone + PartialEq> Held<T> {
+    pub(crate) fn answered(&mut self, asked: u64, target: &T) {
+        let expected = Slot::Expected(asked);
+        match &mut self.claim {
+            Claim::Sent { to, .. } if *to == expected => *to = Slot::Known(target.clone()),
+            Claim::Typed { place, .. } if *place == Place::Terminal(expected) => {
+                *place = Place::Terminal(Slot::Known(target.clone()));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> Core<T> {
+    /// A key went down, or repeats. `Pass` means UIKit is to have it.
+    pub fn key_down<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        repeat: bool,
+        keys: &mut M,
+    ) -> (Answer, Out<T, M::Command>) {
+        let mut out = Vec::new();
+        let answer = if repeat {
+            self.repeat(stroke, &mut out)
+        } else {
+            // A second press without a release: the release was lost.
+            self.release(&stroke.key, &mut out);
+            if self.must_wait() {
+                self.late.push_back(Late {
+                    stroke: stroke.clone(),
+                    lifted: false,
+                });
+                Answer::Taken
+            } else {
+                self.press(stroke, true, keys, &mut out)
+            }
+        };
+        self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
+        (answer, out)
+    }
+
+    pub fn key_up<C>(&mut self, key: &str) -> Out<T, C> {
+        let mut out = Vec::new();
+        if let Some(late) = self
+            .late
+            .iter_mut()
+            .rev()
+            .find(|late| late.stroke.key == key && !late.lifted)
+        {
+            late.lifted = true;
+        } else {
+            self.release(key, &mut out);
+        }
+        self.outbox.flush(&self.world, &mut out);
+        out
+    }
+
+    /// A key without a release of its own: the key band's.
+    pub fn tap<M: Keymap>(&mut self, stroke: &Stroke, keys: &mut M) -> Out<T, M::Command> {
+        let (_, mut out) = self.key_down(stroke, false, keys);
+        out.extend(self.key_up(&stroke.key));
+        out
+    }
+
+    /// Latches or unlatches a modifier for the next key at the terminal.
+    pub fn toggle_latch(&mut self, mods: Mods) -> Mods {
+        if matches!(self.place, Place::Terminal(_)) {
+            self.latch = if self.latch.has(mods) {
+                self.latch.without(mods)
+            } else {
+                self.latch.with(mods)
+            };
+        }
+        self.latch
+    }
+    pub fn clear_latch(&mut self) {
+        self.latch = Mods::NONE;
+    }
+
+    /// UIKit is about to be given a printable press first, because the input
+    /// source composes. Whether it should be.
+    pub fn ime_press<M: Keymap>(&mut self, keys: &mut M) -> (bool, Out<T, M::Command>) {
+        let mut out = Vec::new();
+        if !self.place.is_text() || keys.armed() || !self.latch.is_empty() || !self.late.is_empty()
+        {
+            return (false, out);
+        }
+        self.await_text();
+        self.ask(&mut out);
+        (true, out)
+    }
+
+    fn await_text(&mut self) {
+        self.awaited.push_back(Awaited {
+            place: self.place.clone(),
+            age: Age::Fresh,
+        });
+    }
+
+    /// A press must not overtake text typed before it for the same place.
+    fn must_wait(&self) -> bool {
+        !self.late.is_empty()
+            || !self.awaited.is_empty()
+            || self
+                .leaving
+                .as_ref()
+                .is_some_and(|leaving| leaving.owner == self.place)
+    }
+
+    /// Runs the presses that waited, in order, as far as they can go.
+    pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+        while let Some(late) = self.late.pop_front() {
+            let rest = std::mem::take(&mut self.late);
+            let blocked = self.must_wait();
+            self.late = rest;
+            if blocked {
+                self.late.push_front(late);
+                return;
+            }
+            if self.press(&late.stroke, false, keys, out) == Answer::Pass
+                && let Some(text) = late.stroke.text.as_deref()
+            {
+                // UIKit had its chance; it cannot be given an old press.
+                self.type_text(text, keys, out);
+            }
+            if late.lifted {
+                self.release(&late.stroke.key, out);
+            }
+        }
+    }
+
+    pub(crate) fn hold(&mut self, key: &str, claim: Claim<T>) {
+        self.held.retain(|held| held.key != key);
+        if self.held.len() >= HELD {
+            self.held.remove(0);
+        }
+        self.held.push(Held {
+            key: key.into(),
+            claim,
+        });
+    }
+
+    fn release<C>(&mut self, key: &str, out: &mut Out<T, C>) {
+        let Some(at) = self.held.iter().position(|held| held.key == key) else {
+            return;
+        };
+        if let Claim::Sent {
+            to,
+            stroke,
+            release: true,
+        } = self.held.remove(at).claim
+        {
+            self.send(to, Item::Key(stroke, Phase::Release), true, out);
+        }
+    }
+
+    /// The place changes: terminals get the releases they asked for, and no
+    /// key held now does anything until it is pressed again.
+    pub(crate) fn let_go(&mut self, old: &Place<T>) {
+        for held in &mut self.held {
+            let claim = std::mem::replace(&mut held.claim, Claim::Spent);
+            if let Claim::Sent {
+                to,
+                stroke,
+                release: true,
+            } = claim
+                && *old == Place::Terminal(to.clone())
+            {
+                self.outbox
+                    .push(to, Item::Key(stroke, Phase::Release), true);
+            }
+        }
+    }
+
+    fn repeat<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> Answer {
+        let claim = self
+            .held
+            .iter()
+            .find(|held| held.key == stroke.key)
+            .map(|held| held.claim.clone());
+        match claim {
+            Some(Claim::Sent { to, stroke, .. }) => {
+                self.send(to, Item::Key(stroke, Phase::Repeat), true, out);
+                Answer::Taken
+            }
+            Some(Claim::Typed { place, text }) => {
+                match place {
+                    Place::Terminal(to) => self.send(to, Item::Text(text), true, out),
+                    Place::Field(id) => self.insert_in_field(id, None, &text, out),
+                    Place::Nowhere => {}
+                }
+                Answer::Taken
+            }
+            Some(Claim::Edits { field, stroke }) => {
+                self.edit(field, &stroke, true, out);
+                Answer::Taken
+            }
+            Some(Claim::Native) => Answer::Pass,
+            Some(Claim::Spent) | None => Answer::Taken,
+        }
+    }
+
+    /// `may_pass`: UIKit can still be given this press.
+    fn press<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        may_pass: bool,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> Answer {
+        let at_terminal = matches!(self.place, Place::Terminal(_));
+        let mut stroke = stroke.clone();
+        if at_terminal && !self.latch.is_empty() {
+            stroke.mods = stroke.mods.with(std::mem::take(&mut self.latch));
+        }
+        if self.composing() {
+            if at_terminal && stroke.interrupts() {
+                self.drop_composition();
+            } else {
+                return self.press_while_composing(&stroke, may_pass, keys, out);
+            }
+        }
+        match keys.route(self.place.kind(), &stroke) {
+            Route::Run(command) => {
+                self.hold(&stroke.key, Claim::Spent);
+                out.push(Effect::Run(command, self.place.kind()));
+                Answer::Taken
+            }
+            Route::Swallow => {
+                self.hold(&stroke.key, Claim::Spent);
+                Answer::Taken
+            }
+            Route::Type => match self.place.clone() {
+                Place::Terminal(to) => self.press_terminal(to, stroke, may_pass, out),
+                Place::Field(id) => self.press_field(id, stroke, may_pass, out),
+                Place::Nowhere => {
+                    if self.world.layers.is_empty() {
+                        refuse(Why::NoCursor, out);
+                    }
+                    self.hold(&stroke.key, Claim::Spent);
+                    Answer::Taken
+                }
+            },
+        }
+    }
+
+    /// The composition is UIKit's: its keys go there. An app shortcut still
+    /// works, and leaves the composition to `settle_place` if it opens
+    /// another place.
+    fn press_while_composing<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        may_pass: bool,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> Answer {
+        if stroke.mods.has(Mods::COMMAND)
+            && let Route::Run(command) = keys.route(self.place.kind(), stroke)
+        {
+            self.hold(&stroke.key, Claim::Spent);
+            out.push(Effect::Run(command, self.place.kind()));
+            return Answer::Taken;
+        }
+        if may_pass {
+            self.hold(&stroke.key, Claim::Native);
+            return Answer::Pass;
+        }
+        // The press waited behind the first letter of this composition, so
+        // UIKit no longer takes it: Return and Escape mean what they mean to
+        // an input source, any other key ends the composition first.
+        match stroke.key.as_str() {
+            "enter" => self.finish(out),
+            "escape" => self.drop_composition(),
+            _ => {
+                self.finish(out);
+                return self.press(stroke, false, keys, out);
+            }
+        }
+        self.hold(&stroke.key, Claim::Spent);
+        Answer::Taken
+    }
+
+    fn press_terminal<C>(
+        &mut self,
+        to: Slot<T>,
+        mut stroke: Stroke,
+        may_pass: bool,
+        out: &mut Out<T, C>,
+    ) -> Answer {
+        let options = self.world.options;
+        if options.command_is_control && stroke.mods.has(Mods::COMMAND) {
+            stroke.mods = stroke.mods.without(Mods::COMMAND).with(Mods::CONTROL);
+        }
+        if stroke.mods.has(Mods::COMMAND) {
+            // No shortcut and nothing a terminal can be sent.
+            self.hold(&stroke.key, Claim::Native);
+            return Answer::Pass;
+        }
+        let alt_key = options.option_is_alt && stroke.mods.has(Mods::ALT);
+        if may_pass && (self.dead || (stroke.may_be_dead() && !alt_key)) {
+            return self.pass(&stroke);
+        }
+        out.push(Effect::EndSelection);
+        if let Some(text) = stroke.plain_text(options.option_is_alt) {
+            let text = text.to_owned();
+            self.hold(
+                &stroke.key,
+                Claim::Typed {
+                    place: Place::Terminal(to.clone()),
+                    text: text.clone(),
+                },
+            );
+            self.send(to, Item::Text(text), true, out);
+        } else {
+            self.hold(
+                &stroke.key,
+                Claim::Sent {
+                    to: to.clone(),
+                    stroke: stroke.clone(),
+                    release: options.report_all,
+                },
+            );
+            self.send(to, Item::Key(stroke, Phase::Press), true, out);
+        }
+        Answer::Taken
+    }
+
+    fn press_field<C>(
+        &mut self,
+        id: FieldId,
+        stroke: Stroke,
+        may_pass: bool,
+        out: &mut Out<T, C>,
+    ) -> Answer {
+        if may_pass && (self.dead || stroke.may_be_dead()) {
+            return self.pass(&stroke);
+        }
+        if let Some(text) = stroke.plain_text(false) {
+            let text = text.to_owned();
+            self.hold(
+                &stroke.key,
+                Claim::Typed {
+                    place: Place::Field(id),
+                    text: text.clone(),
+                },
+            );
+            self.insert_in_field(id, None, &text, out);
+        } else {
+            self.hold(
+                &stroke.key,
+                Claim::Edits {
+                    field: id,
+                    stroke: stroke.clone(),
+                },
+            );
+            self.edit(id, &stroke, false, out);
+        }
+        Answer::Taken
+    }
+
+    /// UIKit types this key; its text comes back for the place now.
+    fn pass(&mut self, stroke: &Stroke) -> Answer {
+        self.hold(&stroke.key, Claim::Native);
+        self.dead = true;
+        self.await_text();
+        Answer::Pass
+    }
+
+    /// A field's own keys. The same in every field.
+    fn edit<C>(&mut self, id: FieldId, stroke: &Stroke, repeat: bool, out: &mut Out<T, C>) {
+        use crate::document::Step;
+        let mods = stroke.mods;
+        let command = mods.has(Mods::COMMAND);
+        let step = if command {
+            Step::Line
+        } else if mods.has(Mods::ALT) {
+            Step::Word
+        } else {
+            Step::Char
+        };
+        let event = match stroke.key.as_str() {
+            "enter" if !repeat => Some(FieldEvent::Submit(mods.has(Mods::SHIFT))),
+            "escape" if !repeat => Some(FieldEvent::Cancel),
+            "up" => Some(FieldEvent::Up),
+            "down" => Some(FieldEvent::Down),
+            "v" if command && !repeat => Some(FieldEvent::Paste),
+            "tab" if !repeat => {
+                self.next_field(id, mods.has(Mods::SHIFT), out);
+                None
+            }
+            key => {
+                let enabled = self.world.field(id).is_some_and(|field| field.enabled);
+                let Some(document) = self.document_mut(id) else {
+                    return;
+                };
+                let extend = mods.has(Mods::SHIFT);
+                let copy = document.selected_text().map(str::to_owned);
+                let changed = match key {
+                    "left" | "right" => {
+                        document.step(key == "left", step, extend);
+                        false
+                    }
+                    "home" | "end" => {
+                        document.step(key == "home", Step::Line, extend);
+                        false
+                    }
+                    "a" if command => {
+                        document.select_all();
+                        false
+                    }
+                    "backspace" | "delete" if enabled => document.delete(key == "backspace", step),
+                    "c" | "x" if command && !repeat => {
+                        if let Some(copy) = copy {
+                            out.push(Effect::Copy(copy));
+                            key == "x" && enabled && document.delete(true, Step::Char)
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                changed.then_some(FieldEvent::Changed)
+            }
+        };
+        if let Some(event) = event {
+            out.push(Effect::Field(id, event));
+        }
+    }
+
+    /// Tab goes round the fields of the surface.
+    fn next_field<C>(&mut self, id: FieldId, back: bool, out: &mut Out<T, C>) {
+        let Some(layer) = self
+            .world
+            .layers
+            .iter()
+            .find(|layer| layer.fields.iter().any(|field| field.id == id))
+        else {
+            return;
+        };
+        let count = layer.fields.len();
+        let Some(at) = layer.fields.iter().position(|field| field.id == id) else {
+            return;
+        };
+        let step = if back { count - 1 } else { 1 };
+        let next = layer.fields[(at + step) % count].id;
+        let layer = layer.id;
+        if next != id {
+            self.focus.retain(|(open, _)| *open != layer);
+            self.focus.push((layer, next));
+            self.settle_place(&mut crate::effect::NoKeys, &mut Vec::new());
+            if let Some(document) = self.document_mut(next) {
+                document.select_all();
+            }
+            out.push(Effect::Field(next, FieldEvent::Changed));
+        }
+    }
+}

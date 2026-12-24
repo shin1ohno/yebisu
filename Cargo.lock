@@ -7405,6 +7405,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-input"
+version = "0.1.1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "yebisu-input-lab"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-input",
+]
+
+[[package]]
 name = "yebisu-mod-renderer"
 version = "0.1.0"
 source = "git+https://github.com/shin1ohno/yebisu-modhost?rev=eaa462b792a0a493277da78ddab531ed95166957#eaa462b792a0a493277da78ddab531ed95166957"

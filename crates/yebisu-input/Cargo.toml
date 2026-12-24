@@ -1,0 +1,14 @@
+[package]
+name = "yebisu-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "One decision for every key and text: the place that shows the cursor (no GPUI, no iOS)"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true

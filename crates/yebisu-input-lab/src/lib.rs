@@ -1,0 +1,14 @@
+//! The input code against everything that can happen around it.
+//!
+//! [`app`] and [`uikit`] model the world, [`step`] names what can happen,
+//! [`machine`] is the input code under test, [`ghost`] says what has to
+//! arrive where, [`sim`] runs one order of events and [`explore`] all of them.
+
+pub mod app;
+pub mod explore;
+pub mod fresh;
+pub mod ghost;
+pub mod machine;
+pub mod sim;
+pub mod step;
+pub mod uikit;
