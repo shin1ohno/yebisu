@@ -16,8 +16,8 @@ use serde_json::Value;
 use sheprd_client::protocol::ClientShellSnapshot;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -215,20 +215,8 @@ impl Pins {
         if bytes.len() as u64 > MAX_FILE {
             return Err(invalid());
         }
-        fs::create_dir_all(root)?;
-        let pending = root.join("yebisu-agent-pins.pending");
-        let result = (|| -> Result<()> {
-            let mut file = File::create(&pending)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&pending, root.join(FILE))?;
-            File::open(root)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(pending);
-        }
-        result
+        let pending = "yebisu-agent-pins.pending";
+        Ok(crate::persist::write_atomic(root, FILE, pending, &bytes)?)
     }
 }
 

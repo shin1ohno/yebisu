@@ -25,8 +25,11 @@ pub(crate) mod escape;
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
 mod initial_selection_tests;
+mod session_lists;
+use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
+mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
 #[cfg(test)]
@@ -40,6 +43,8 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
+#[cfg_attr(not(test), allow(dead_code))]
+mod herdr_doc_twins;
 pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
@@ -63,6 +68,7 @@ pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+mod openers;
 #[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
@@ -323,60 +329,6 @@ pub(crate) struct SessionTarget {
     pub(crate) initial_doc_selection: Option<InitialDocSelection>,
 }
 
-type SessionList = Arc<Mutex<SessionLists>>;
-
-/// Publications a view may still be drawing. The worker publishes the catalog
-/// with the Live of the same epoch, but the view keeps drawing the Live it
-/// took last until its next poll (every 33 ms, app.rs), so it can be several
-/// publications behind. Each publication is one epoch change (a command or an
-/// ended pane), so 64 covers far more than any view lags between two polls.
-const PUBLICATION_BOUND: usize = 64;
-
-#[derive(Default)]
-struct SessionLists {
-    /// Oldest first; epochs only increase within one session.
-    published: std::collections::VecDeque<(u64, Vec<SessionInfo>)>,
-    discovery: Discovery,
-    /// The session the worker serves: its layout and row are the worker's own.
-    current: String,
-    /// A failed stop, shown until the space is removed or the user acts: the
-    /// worker puts it over every screen it publishes (`worker.rs`).
-    notice: Option<String>,
-}
-
-impl SessionLists {
-    fn latest(&self) -> Option<&[SessionInfo]> {
-        self.published.back().map(|(_, rows)| rows.as_slice())
-    }
-
-    /// Rows for a new epoch, or new rows for the epoch already published:
-    /// a document read that changes no drawn pane keeps its epoch (#144), so
-    /// input aimed at that surface is not dropped as stale.
-    fn publish(&mut self, epoch: u64, rows: Vec<SessionInfo>) {
-        if let Some((latest, current)) = self.published.back_mut()
-            && *latest == epoch
-        {
-            *current = rows;
-            return;
-        }
-        if self.published.len() == PUBLICATION_BOUND {
-            self.published.pop_front();
-        }
-        self.published.push_back((epoch, rows));
-    }
-
-    /// The rows published with `viewed_epoch`. A view only takes a newer Live
-    /// after drawing this one, so older publications are dropped.
-    fn viewed(&mut self, viewed_epoch: u64) -> Option<&[SessionInfo]> {
-        let index = self
-            .published
-            .iter()
-            .position(|(epoch, _)| *epoch == viewed_epoch)?;
-        self.published.drain(..index);
-        self.published.front().map(|(_, rows)| rows.as_slice())
-    }
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct Discovery {
     rows: Option<Vec<SessionInfo>>,
@@ -541,11 +493,13 @@ impl Session {
     ) -> crate::Result<Self> {
         let host = target.host.clone();
         let name = target.name.clone();
+        let statuses = status::StatusMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
+            statuses: statuses.clone(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -560,7 +514,6 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();
@@ -973,28 +926,4 @@ fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }
-}
-
-fn merged_sessions(lists: &SessionLists, own: &str, rows: &[SessionInfo]) -> Vec<SessionInfo> {
-    let Some(external) = &lists.discovery.rows else {
-        return rows.to_vec();
-    };
-    let mut merged = rows
-        .iter()
-        .filter(|row| row.name == own)
-        .chain(external.iter().filter(|row| row.name != own))
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_sessions(&mut merged);
-    merged
-}
-
-fn sort_sessions(rows: &mut [SessionInfo]) {
-    rows.sort_by(|left, right| {
-        (left.created == 0, left.created, &left.name).cmp(&(
-            right.created == 0,
-            right.created,
-            &right.name,
-        ))
-    });
 }

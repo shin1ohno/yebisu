@@ -8,7 +8,7 @@ use crate::{
     shell::{
         rename::{RenameAnchor, RenameObject, RenameTarget},
         sidebar::long_press::row_press_layer,
-        style::{color, metric, radius, shadow, text},
+        style::{color, metric, radius, shadow, text, weight},
     },
 };
 use gpui::{
@@ -65,7 +65,22 @@ impl Smoke {
                 ))
             });
         if plain {
-            return body.truncate().child(label.to_owned()).into_any_element();
+            // The room is the semibold name's, drawn or not: selecting a tab
+            // changes its weight and moves nothing.
+            let shown = div().truncate().child(label.to_owned());
+            if font_weight == weight::SEMIBOLD {
+                return body.child(shown).into_any_element();
+            }
+            return body
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(weight::SEMIBOLD)
+                        .invisible()
+                        .child(label.to_owned()),
+                )
+                .child(shown.absolute().inset_0())
+                .into_any_element();
         }
         let (number, name) = split_label(label);
         let number = if name.is_empty() {
@@ -113,8 +128,13 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         row_press_layer(cx, move |app, at| {
-            app.shell.rename.tab_menu = Some(TabMenu { at, ..menu.clone() });
+            app.open_tab_menu(&menu, at);
         })
+    }
+
+    /// Opens the menu of the tab `menu` names, at the press.
+    pub(super) fn open_tab_menu(&mut self, menu: &TabMenu, at: Point<Pixels>) {
+        self.shell.rename.tab_menu = Some(TabMenu { at, ..menu.clone() });
     }
 
     /// The tab menu's rename target and why Rename… is disabled, if it is

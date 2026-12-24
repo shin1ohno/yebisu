@@ -214,3 +214,107 @@ fn legacy_availability_follows_request_target_and_host_state() {
     );
     assert!(evaluate(&terminal, Command::ToggleSidebar, None).is_ok());
 }
+
+/// A connected Herdr 1 terminal whose host has no space open.
+fn without_spaces() -> TerminalView {
+    use sheprd_client::{ClientEvent, protocol::ClientShellSnapshot};
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    fixture.workspaces.clear();
+    fixture.tabs.clear();
+    fixture.panes.clear();
+    fixture.agents.clear();
+    fixture.focused_workspace_id = None;
+    fixture.focused_tab_id = None;
+    fixture.focused_pane_id = None;
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    terminal.live.connected = true;
+    terminal
+        .live
+        .apply(ClientEvent::Snapshot(std::sync::Arc::new(fixture)));
+    terminal.live.methods = vec!["workspace.create".into(), "tab.create".into()];
+    terminal
+}
+
+/// With no space open, New tab starts one instead of being refused.
+#[test]
+fn issue_1899_new_tab_with_no_space_open_starts_a_space_on_herdr1() {
+    use super::availability::{evaluate, request};
+    use crate::board::snapshot;
+    use sheprd_client::Method;
+    let mut terminal = without_spaces();
+    assert_eq!(evaluate(&terminal, Command::Tab, None), Ok(()));
+    let shown = snapshot(&terminal.live).unwrap_or_else(|| panic!("snapshot"));
+    assert_eq!(
+        request(Command::Tab, shown),
+        Some((Method::WorkspaceCreate, serde_json::json!({"focus": true})))
+    );
+    // A command that needs something open is still refused.
+    assert_eq!(
+        evaluate(&terminal, Command::SplitRight, None),
+        Err(UnavailableReason::MissingTarget)
+    );
+    // The host must offer what New tab now sends.
+    terminal.live.methods = vec!["tab.create".into()];
+    assert_eq!(
+        evaluate(&terminal, Command::Tab, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+}
+
+/// The same on Herdr 2: a readable document without spaces gets a shared
+/// space; every other session keeps its plain new tab.
+#[test]
+fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
+    use crate::core::{Command as CoreCommand, DocCatalog, DocRows, DocSpace};
+    let doc = |state| {
+        Some(DocCatalog {
+            state,
+            selected: None,
+            local: Vec::new(),
+            version: 1,
+        })
+    };
+    let mut current = session();
+    let tab = current.tabs.clone();
+    current.tabs.clear();
+    current.doc = doc(DocRows::Readable(Vec::new()));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewDocSpace)
+    ));
+    current.doc = doc(DocRows::Unreadable);
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    current.doc = None;
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    // An iPad-only tab is open: the new one joins it.
+    current.tabs = tab;
+    current.doc = doc(DocRows::Readable(Vec::new()));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    // A space is there, though none of its tabs is drawn.
+    current.tabs.clear();
+    current.doc = doc(DocRows::Readable(vec![DocSpace {
+        id: "sp1".into(),
+        name: "Build".into(),
+        auto_name: false,
+        folder: String::new(),
+        tabs: Vec::new(),
+        busy: Vec::new(),
+    }]));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+}

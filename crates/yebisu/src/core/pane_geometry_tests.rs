@@ -181,3 +181,28 @@ fn steps_and_drags_move_one_line_and_keep_the_minimum() {
     assert_eq!(again.rects[0].cols, 70);
     assert_eq!(again.dividers[0].at, 70);
 }
+
+/// herdr-app #279: leaving a column split in two and coming back lands on
+/// its first pane, not on the one split last or the taller one.
+#[test]
+fn issue_279_moving_back_into_a_split_column_lands_on_its_first_pane() {
+    let column = [rect(0, 0, 40, 12), rect(0, 13, 40, 13), rect(41, 0, 40, 26)];
+    assert_eq!(neighbour(&column, 2, Direction::Left), Some(0));
+    assert_eq!(neighbour(&column, 0, Direction::Right), Some(2));
+    assert_eq!(neighbour(&column, 1, Direction::Right), Some(2));
+    // The same on the right side of the tab, and turned: two panes over one.
+    let right = [
+        rect(0, 0, 40, 26),
+        rect(41, 0, 40, 12),
+        rect(41, 13, 40, 13),
+    ];
+    assert_eq!(neighbour(&right, 0, Direction::Right), Some(1));
+    let over = [rect(0, 0, 40, 12), rect(41, 0, 41, 12), rect(0, 13, 82, 13)];
+    assert_eq!(neighbour(&over, 2, Direction::Up), Some(0));
+    let under = [
+        rect(0, 0, 82, 13),
+        rect(0, 14, 40, 12),
+        rect(41, 14, 41, 12),
+    ];
+    assert_eq!(neighbour(&under, 0, Direction::Down), Some(1));
+}

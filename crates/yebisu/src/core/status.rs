@@ -129,9 +129,28 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// The terminals that a Herdr client pinned (`agent_labels`).
     pinned: super::agent_labels::Pinned,
+    /// What a tab of each terminal is called (`worker::label`).
+    labels: BTreeMap<String, String>,
 }
 
 impl StatusMailbox {
+    /// Names each of `tabs` after its first terminal as listed last; true
+    /// when a name changed. A terminal not listed keeps its tab's name.
+    pub(super) fn label(&self, tabs: &mut [super::store::Tab]) -> bool {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
+        for tab in tabs {
+            if let Some(id) = tab.layout.ids.first()
+                && let Some(label) = listing.labels.get(id.as_str())
+                && *label != tab.label
+            {
+                tab.label.clone_from(label);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -186,6 +205,10 @@ impl StatusMailbox {
                 .collect(),
             views: super::attach::views(terminals),
             pinned: super::agent_labels::pinned(terminals),
+            labels: terminals
+                .iter()
+                .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
+                .collect(),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }

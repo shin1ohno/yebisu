@@ -379,3 +379,55 @@ fn every_qa_launch_environment_skips_the_restore() {
         "RUST_LOG"
     ])));
 }
+
+/// App Store review 955415629: one launch that could not read the hosts
+/// erased what was open. Nothing is written until the hosts are known, and
+/// a later good read in the same launch restores it.
+#[gpui::test]
+fn review_955415629_unreadable_hosts_never_erase_what_was_open(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    let record = Record {
+        selected: Some(herdr2(TWO, "space-a")),
+        others: Vec::new(),
+    };
+    let load = |this: &mut Smoke, reply| {
+        this.setup.busy = true;
+        this.setup.loading = true;
+        this.apply_setup_result(reply);
+    };
+    let (backend, _wire) = core_peer();
+    view.update(cx, |this, cx| {
+        launch(
+            this,
+            Some(record.clone()),
+            true,
+            listed(&["default", "space-a"]),
+        );
+        this.setup.hosts.clear();
+        this.setup.loaded = false;
+        let error = std::io::Error::other("unsupported saved hosts version");
+        load(this, Err(crate::Error::Storage(error)));
+        this.poll_terminal(cx);
+        this.poll_terminal(cx);
+        assert_eq!(this.launch.written(), None, "the record was overwritten");
+        assert!(!this.terminal.open);
+        let hosts = crate::hosts::SavedHosts {
+            targets: vec![ONE.into(), TWO.into()],
+            ..Default::default()
+        };
+        load(this, Ok(crate::setup::Reply::Hosts(hosts, String::new())));
+        this.poll_terminal(cx);
+        assert_eq!(this.terminal.reconnect.target, TWO, "nothing was restored");
+        this.terminal.core_test_backend = Some(backend);
+    });
+    cx.run_until_parked();
+    wait_until(&view, cx, "the restored space", |this| {
+        this.terminal.live.connected
+    });
+    view.update(cx, |this, cx| {
+        assert_eq!(core_name(&this.terminal).as_deref(), Some("space-a"));
+        this.poll_terminal(cx);
+        assert_eq!(this.launch.written(), Some(&record));
+        this.terminal.core.take();
+    });
+}

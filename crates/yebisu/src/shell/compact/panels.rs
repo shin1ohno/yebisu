@@ -122,6 +122,11 @@ impl Smoke {
     }
 
     pub(super) fn render_compact_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.shell
+            .single_pane
+            .compact
+            .reveal
+            .apply(self.shell.indicators.compact_tabs.handle(), cx);
         let host = self.terminal.reconnect.target.clone();
         let generation = self.terminal.link.generation;
         let core = self.terminal.core_mode;

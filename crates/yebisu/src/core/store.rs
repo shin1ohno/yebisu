@@ -175,12 +175,16 @@ fn prefix(host: &str) -> String {
 }
 
 fn path(root: &Path, host: &str, session: &str) -> PathBuf {
+    root.join(format!("{}.json", stem(host, session)))
+}
+
+fn stem(host: &str, session: &str) -> String {
     let suffix = if session == "default" {
         "default".to_owned()
     } else {
         hex(session)
     };
-    root.join(format!("{}{suffix}.json", prefix(host)))
+    format!("{}{suffix}", prefix(host))
 }
 
 pub(super) fn sessions(root: Option<&Path>, host: &str) -> crate::Result<Vec<String>> {
@@ -276,6 +280,36 @@ fn index(value: &serde_json::Value, count: usize) -> crate::Result<usize> {
         return Err(crate::Error::CoreState);
     }
     Ok(active)
+}
+
+/// `load_workspace` for a connection, which holds `LOCK`. A file that is not
+/// JSON at all, such as one a power loss left full of zeros (herdr-app
+/// #2135), is set aside and the host opens with an empty layout. A file this
+/// build only does not understand (a newer version) is still refused, and
+/// stays where it is.
+pub(super) fn open_workspace(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+) -> crate::Result<Workspace> {
+    let error = match load_workspace(root, host, session) {
+        Ok(workspace) => return Ok(workspace),
+        Err(error) => error,
+    };
+    let Some(path) = root.map(|root| path(root, host, session)) else {
+        return Err(error);
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?
+        .take((MAX_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_STATE_BYTES || serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()
+    {
+        return Err(error);
+    }
+    let aside = crate::persist::set_aside(&path)?;
+    tracing::warn!(aside = %aside.display(), "Herdr 2 layout file was damaged; starting empty");
+    Ok(Workspace::default())
 }
 
 pub(super) fn load_workspace(
@@ -539,21 +573,9 @@ fn save_value(
     if bytes.len() > MAX_STATE_BYTES {
         return Err(crate::Error::CoreState);
     }
-    std::fs::create_dir_all(root)?;
-    let path = path(root, host, session);
-    let pending = path.with_extension("pending");
-    let result = (|| {
-        let mut file = std::fs::File::create(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&pending, &path)?;
-        std::fs::File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(pending);
-    }
-    result
+    let stem = stem(host, session);
+    let (name, pending) = (format!("{stem}.json"), format!("{stem}.pending"));
+    Ok(crate::persist::write_atomic(root, &name, &pending, &bytes)?)
 }
 
 #[cfg(test)]

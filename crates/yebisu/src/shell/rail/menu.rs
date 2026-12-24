@@ -306,6 +306,22 @@ impl Smoke {
         }
     }
 
+    /// Opens the menu of `item` beside the rail, level with the press.
+    pub(super) fn open_rail_menu(
+        &mut self,
+        item: &RailItem,
+        press: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input_modal() {
+            return;
+        }
+        self.dismiss_rail_menu();
+        let at = point(px(RAIL_WIDTH + ITEM_GAP), press.y);
+        self.shell.rail.menu = Some(self.new_rail_menu(item, at));
+        cx.notify();
+    }
+
     fn rail_tab_target(&self, item: &RailItem) -> Option<RailTarget> {
         let host = match &item.target {
             RailTarget::Host(host) => host,
@@ -548,12 +564,7 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
-                    if !this.input_modal() {
-                        this.dismiss_rail_menu();
-                        let at = point(px(RAIL_WIDTH + ITEM_GAP), event.start_position.y);
-                        this.shell.rail.menu = Some(this.new_rail_menu(&item, at));
-                        cx.notify();
-                    }
+                    this.open_rail_menu(&item, event.start_position, cx);
                 });
                 window.prevent_default();
                 cx.stop_propagation();

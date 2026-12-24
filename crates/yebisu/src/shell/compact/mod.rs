@@ -42,6 +42,8 @@ pub(super) struct CompactState {
     panel: Option<Panel>,
     active: bool,
     pager: Option<Pager>,
+    /// The selected tab, asked for when the tab list opens.
+    reveal: crate::shell::tab_row::reveal::Reveal,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -416,6 +418,11 @@ impl Smoke {
         self.shell.frame.overflow_open = false;
         let state = &mut self.shell.single_pane.compact;
         state.panel = (state.panel != Some(panel)).then_some(panel);
+        if state.panel == Some(Panel::Tabs)
+            && let Some(row) = self.row_tabs().iter().position(|(_, _, active)| *active)
+        {
+            self.shell.single_pane.compact.reveal.ask(row);
+        }
     }
 
     fn dismiss_compact_panel(

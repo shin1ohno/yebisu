@@ -5,9 +5,11 @@
 //! from the tab body (S-9).
 pub(super) mod icons;
 pub(crate) mod menu;
+pub(crate) mod reveal;
 
 use super::{
     rename::RenameObject,
+    sidebar::long_press::control_click,
     sidebar_status::from_agent_status,
     style::{color, metric, radius, shadow, tint, weight},
 };
@@ -302,6 +304,9 @@ impl Smoke {
                     .any(|row| row.info.command == command && row.available)
             })
         };
+        self.shell
+            .tab_strip
+            .follow(&self.terminal.reconnect.target, &tabs, row_width, cx);
         let strip = div()
             .id("shell-tab-strip")
             .debug_selector(|| "shell-tab-strip".into())
@@ -310,6 +315,7 @@ impl Smoke {
             .min_w_0()
             .h_full()
             .overflow_x_scroll()
+            .track_scroll(self.shell.tab_strip.handle())
             // A vertical swipe stays vertical: it reaches an outer list, not
             // this strip as sideways motion.
             .restrict_scroll_to_axis()
@@ -406,6 +412,19 @@ impl Smoke {
             core: core_mode,
             at: Default::default(),
         };
+        let (body_menu, close_menu) = (press.clone(), press.clone());
+        // A secondary click on any part of the tab opens its menu (#1059).
+        let secondary = {
+            let press = press.clone();
+            move |this: &mut Self,
+                  event: &gpui::MouseDownEvent,
+                  _: &mut gpui::Window,
+                  cx: &mut Context<Self>| {
+                this.open_tab_menu(&press, event.position);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        };
         let (rename_host, rename_id, rename_boot) = (host.clone(), id.clone(), boot.clone());
         let name = self.tab_label(index, &label, &boot, &id, appearance.weight, focused);
         div()
@@ -423,6 +442,7 @@ impl Smoke {
             .border_color(rgb(color::RAISED))
             .text_color(rgb(appearance.text))
             .when_some(appearance.fill, |tab, fill| tab.bg(gpui::Rgba::from(fill)))
+            .on_mouse_down(MouseButton::Right, cx.listener(secondary))
             .when(focused, |tab| {
                 tab.child(
                     div()
@@ -447,17 +467,25 @@ impl Smoke {
                     .gap(px(metric::INLINE_GAP))
                     .min_w_0()
                     .pl(px(TAB_PADDING))
-                    .when(focused && show_status_dot, |body| {
-                        body.child(
+                    // Every tab keeps the dot's room: selecting one moves none.
+                    .when(show_status_dot, |body| {
+                        body.child(if focused {
                             status_dot(dot)
-                                .debug_selector(|| "shell-selected-tab-status-dot".into()),
-                        )
+                                .debug_selector(|| "shell-selected-tab-status-dot".into())
+                        } else {
+                            div().flex_none().size(px(metric::SMALL_DOT))
+                        })
                     })
                     .child(name)
                     .child(self.tab_press_layer(press, cx))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             if this.terminal.core_mode != core_mode {
+                                return;
+                            }
+                            if let Some(at) = control_click(event) {
+                                this.open_tab_menu(&body_menu, at);
+                                cx.notify();
                                 return;
                             }
                             // The first tap moved to the tab; the second renames it.
@@ -498,8 +526,14 @@ impl Smoke {
                     .justify_center()
                     .text_color(rgb(color::MUTED))
                     .child("×")
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event, window, cx| {
                         if this.terminal.core_mode != core_mode {
+                            return;
+                        }
+                        if let Some(at) = control_click(event) {
+                            this.open_tab_menu(&close_menu, at);
+                            cx.stop_propagation();
+                            cx.notify();
                             return;
                         }
                         let result = if core_mode {

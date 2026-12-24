@@ -4,15 +4,13 @@ use super::{
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
     screen, sort_sessions,
-    store::{self, Saved, Tab, Workspace},
+    status::StatusMailbox,
+    store::{self, Saved, Workspace},
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::{Size, Terminal as _};
-use sheprd_core_client::{
-    CoreBackend,
-    wire::{Run, Terminal as ListedTerminal},
-};
+use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -29,11 +27,17 @@ mod panes;
 pub(super) mod pass_timing;
 mod poll;
 mod tab_commands;
+mod tab_names;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
+pub(super) use tab_names::label;
+use tab_names::{new_tab, spawn_tab};
 
 pub(super) use active::Active;
 use panes::{Done, Panes};
+
+/// Why a terminal is not opened: it ended.
+const TERMINAL_GONE: &str = "Herdr 2 terminal no longer exists";
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -72,6 +76,7 @@ pub(super) fn run(
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
     let (stop, input_epoch, column, writes_ready) = controls;
+    let statuses = statuses_of(session_list);
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
     let storage = store::LOCK
@@ -87,14 +92,14 @@ pub(super) fn run(
         active::prepare_fixture(qa, &backend, &host, generation)?
     } else {
         (
-            store::load_workspace(root.as_deref(), &host, &name)?,
+            store::open_workspace(root.as_deref(), &host, &name)?,
             None,
             false,
             None,
         )
     };
     #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
-    let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
+    let mut workspace = store::open_workspace(root.as_deref(), &host, &name)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let mut gate = active::make_gate(&workspace, &qa, resumed)?;
     if workspace.created == 0 {
@@ -143,9 +148,7 @@ pub(super) fn run(
         && !qa_active
         && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 terminal no longer exists".into(),
-        ));
+        return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
     }
     let size = Size::new(80, 24)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -163,7 +166,7 @@ pub(super) fn run(
     // Attaching first drops what finished while no client was attached.
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
-        workspace.tabs.push(spawn_tab(&backend)?);
+        workspace.tabs.push(spawn_tab(&backend, None)?);
         active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     }
     let mut size = size;
@@ -211,6 +214,7 @@ pub(super) fn run(
             .and_then(|mailbox| mailbox.since(&mut doc_seen))
         {
             let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
+            let arranged = doc_tabs::arranged(&workspace);
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
@@ -218,11 +222,19 @@ pub(super) fn run(
                     epoch += 1;
                     changed = true;
                 }
+                // The same panes in another tree (a divider moved in the
+                // desktop app): `changed` sends each its new size.
+                changed |= arranged != doc_tabs::arranged(&workspace);
                 persist = view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;
                 command_error = doc.notice();
             }
+        }
+        // A tab without a name follows the program running in it.
+        if !qa_active && doc.label(&statuses, &mut workspace) {
+            refresh(&mut sessions, &name, &workspace, &doc);
+            rows_changed = true;
         }
         // #144 D5: the iPad's saved `default` tabs move in once.
         if doc.migration_due(&workspace) {
@@ -452,7 +464,9 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
+                    let column = column.latest();
+                    active =
+                        tab_commands::create(&backend, &mut workspace, &mut doc, size, column)?;
                     persist = true;
                     changed = true;
                     epoch += 1;
@@ -515,6 +529,7 @@ pub(super) fn run(
                     if panes::close_tab(
                         &backend,
                         &mut workspace,
+                        &mut doc,
                         &mut active,
                         place,
                         &mut command_error,
@@ -533,6 +548,7 @@ pub(super) fn run(
                         size,
                         column.latest(),
                     )? {
+                        command_error = Some(TERMINAL_GONE.into());
                         continue;
                     }
                     persist = true;
@@ -577,6 +593,7 @@ pub(super) fn run(
                                     let closed = panes::close_tab(
                                         &backend,
                                         &mut workspace,
+                                        &mut doc,
                                         &mut active,
                                         (&place.0, place.1, place.2),
                                         &mut command_error,
@@ -820,6 +837,14 @@ fn vacate_space(
     })
 }
 
+fn statuses_of(lists: &SessionList) -> StatusMailbox {
+    let lists = lists.lock();
+    lists
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .statuses
+        .clone()
+}
+
 fn notice(lists: &SessionList) -> Option<String> {
     lists
         .lock()
@@ -930,36 +955,6 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .tabs
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
-}
-
-fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {
-    let terminal = backend.core().run(&Run {
-        keep: true,
-        ..Run::default()
-    })?;
-    new_tab(&terminal)
-}
-
-fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {
-    let id = sheprd_backend::TerminalId::new(info.address.clone())?;
-    Ok(Tab {
-        id: info.address.clone(),
-        label: label(info),
-        layout: Saved {
-            ids: vec![id],
-            ..Saved::default()
-        },
-    })
-}
-
-fn label(info: &ListedTerminal) -> String {
-    let program = info.argv.first().and_then(|arg| arg.rsplit('/').next());
-    [info.name.as_deref(), info.title.as_deref(), program]
-        .into_iter()
-        .flatten()
-        .map(crate::shell::herdr2_frame::session::one_line)
-        .find(|text| !text.is_empty())
-        .unwrap_or_else(|| "Shell".to_owned())
 }
 
 fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {
