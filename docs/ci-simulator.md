@@ -7,7 +7,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 ## Xcode and iOS SDK
 
 Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check-ios`, `check-mac-tests`,
-`p12-mutations`, `layout-smoke`, `layout-mutations`) and the `testflight` job run on the `xcode-27` label, an arm64
+`layout-smoke`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
 default is Xcode 27.1, so each job sets
@@ -59,7 +59,9 @@ new entries.
   leaves a job scheduled. `check-ios` runs no layout mutation, so a PR
   `check-ios` whose steps all passed can replace main's `check-ios`.
 - **Source mutations** (`p12-mutations` and `layout-mutations`, owner decision
-  2026-12-04). Each runs in its own job, outside `check-ios`. A pull request runs
+  2026-12-04). Each runs in its own job on `ubuntu-24.04`, where all 102 cases are
+  killed as on macOS (owner decision 2026-12-24, run 51440460309), with
+  incremental builds and without a Cargo cache. A pull request runs
   only the cases whose source file, `X_tests.rs` or `X_tests/` test file
   beside it, (P12) `EXTRA_EDITS` file, a file that defines the case's named
   test, or a test helper file that test uses is in its diff (`--select` of
@@ -101,13 +103,9 @@ new entries.
   selection of 16 cases or fewer is one job; a larger one splits into the
   fewest file-based shards, at most four, that hold 16 cases or fewer each
   (`p12-mutations.py --shards`, owner decision 2026-12-05). 16 was one
-  shard's share of a full run of 64 cases: at the measured 1.11-1.13
-  minutes per case plus 1.0-1.8 minutes of setup (PR #319 runs 47291475441
-  and 47297441866), a 16-case job takes about 19-20 minutes,
-  which leaves about 10 minutes of the 30-minute pull request target for the
-  macOS queue. The longest shard then holds at most 16 cases, at most about
-  20 minutes: a selection of 17 cases is two shards (20-21 minutes in one
-  job), 40 cases three (45-47 in one job) and 64 four (72-74 in one job). The
+  shard's share of a full run of 64 cases. A shard of 16 or 17 cases took 6.5
+  to 9.5 minutes, 2.1 to 4.2 of them setup and cold build (run 51440460309):
+  a selection of 17 cases is two shards, 40 cases three and 64 four. The
   `p12-mutations-verdict` job (ubuntu) then reads every shard's `verdict.json`
   and fails unless each expected case (every case on a full run, exactly the
   selected ones otherwise) was killed and restored exactly once at the tested
@@ -117,7 +115,7 @@ new entries.
   including `commit-subjects`, `layout-smoke` and both mutation jobs with
   every case. The nightly run bypasses PR evidence, exercises the current runner
   environment and gives successful jobs a chance to populate main's Cargo cache.
-- **Manual CI.** A manual dispatch on main runs every macOS job, `edit-menu`
+- **Manual CI.** A manual dispatch on main runs every macOS job and both mutation jobs, `edit-menu`
   included, whatever it changes. The `layout-smoke` job is restricted to main.
   The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
   `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
