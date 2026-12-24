@@ -484,8 +484,8 @@ impl Smoke {
             .collect();
         let now = unix_now();
         let since = state.ledger.live.get(link).map_or_else(
-            || "not live yet".to_owned(),
-            |at| format!("not live since {}", groups::clock(*at, now)),
+            || "never connected".to_owned(),
+            |at| format!("last live {}", groups::clock(*at, now)),
         );
         let connecting = state.roster.hosts.iter().find(|h| h.key() == *link);
         let (why, dials) = match connecting.map(|host| host.link) {

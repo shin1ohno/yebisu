@@ -13,7 +13,7 @@ use super::{
     sidebar_status::SidebarStatus,
 };
 use crate::{app::Smoke, core::tail::Tails, terminal_view::retained::Frame};
-use gpui::{AppLifecyclePhase, Context, FocusHandle, ScrollHandle, Subscription, Window};
+use gpui::{AppLifecyclePhase, Context, FocusHandle, ScrollHandle, Window};
 use ledger::{Ledger, Link, News, Unix};
 use roster::{Member, Roster};
 use std::{
@@ -85,7 +85,6 @@ pub(crate) struct DigestState {
     pub(super) recent: Vec<AgentIdentity>,
     /// The last picture of the shown terminal, for when its link is lost.
     pub(super) picture: Option<(u64, Frame)>,
-    sleep: Option<Subscription>,
     /// When the next frame is drawn although nothing happens.
     wakes: Option<Instant>,
 }
@@ -197,12 +196,6 @@ impl Smoke {
         if !design.remembers_agents() || !self.ledger_ready(cx) {
             return;
         }
-        if self.shell.digest.sleep.is_none() {
-            let weak = cx.weak_entity();
-            self.shell.digest.sleep = Some(cx.on_app_lifecycle(move |phase, cx| {
-                let _ = weak.update(cx, |this, cx| this.digest_sleeps(phase, cx));
-            }));
-        }
         let (now, at) = (unix_now(), Instant::now());
         let roster = self.read_roster();
         self.shell.digest.follow(roster, now, at);
@@ -245,8 +238,12 @@ impl Smoke {
         .detach();
     }
 
-    /// iPadOS puts the app aside: links may end while nothing is drawn.
+    /// iPadOS puts the app aside (`lifecycle`, before it pauses the links):
+    /// they may end while nothing is drawn.
     pub(crate) fn digest_sleeps(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        if !design::current().remembers_agents() {
+            return;
+        }
         let leaves = match phase {
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => true,
             AppLifecyclePhase::Inactive => false,

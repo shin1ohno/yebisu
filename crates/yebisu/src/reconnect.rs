@@ -67,6 +67,7 @@ fn connection_phase(phase: AppLifecyclePhase, on_mac: bool) -> AppLifecyclePhase
 
 impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        self.digest_sleeps(phase, cx);
         // An iPad's Background holds the links for a grace, as Inactive.
         let entered = self.enter_grace(phase, connection_phase(phase, self.on_mac), cx);
         let connections = entered.connections;

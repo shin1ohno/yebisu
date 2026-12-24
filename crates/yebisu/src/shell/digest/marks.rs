@@ -14,7 +14,6 @@ use crate::{
     },
 };
 use gpui::{AnyElement, Context, Div, Role, Styled as _, div, prelude::*, px, rgb, svg};
-use sheprd_client::protocol::{CellData, FrameData};
 
 const ICON: f32 = 20.;
 const BADGE: f32 = 16.;
@@ -59,12 +58,11 @@ fn past(status: SidebarStatus) -> String {
     format!("was {}", status.label())
 }
 
-/// Whether the last rows, which the notice would cover, are empty.
-fn ends_early(frame: &FrameData) -> bool {
-    let width = usize::from(frame.width).max(1);
-    let last = frame.cells.len().saturating_sub(NOTICE_ROWS * width);
-    let blank = |cell: &CellData| cell.symbol.trim().is_empty();
-    frame.cells[last..].iter().all(blank)
+/// Whether the last rows, which the notice would cover, are empty in a
+/// screen of these cells.
+fn ends_early<'a>(width: usize, symbols: impl DoubleEndedIterator<Item = &'a str>) -> bool {
+    let mut last = symbols.rev().take(NOTICE_ROWS * width);
+    last.all(|symbol| symbol.trim().is_empty())
 }
 
 /// A tray with something in it.
@@ -416,7 +414,11 @@ impl Smoke {
         );
         // Over the oldest lines, or over the empty end of a short screen.
         let picture = self.shell.digest.picture.as_ref();
-        let below = picture.is_some_and(|(_, (_, surface))| ends_early(&surface.frame));
+        let below = picture.is_some_and(|(_, (_, surface))| {
+            let cells = surface.frame.cells.iter();
+            let symbols = cells.map(|cell| cell.symbol.as_ref());
+            ends_early(surface.frame.width.into(), symbols)
+        });
         let dials = self.chrome_state().connecting;
         let act = if dials { "Connecting…" } else { "Reconnect" };
         Some(

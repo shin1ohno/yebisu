@@ -37,6 +37,7 @@ crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
   person/                        timing, noticing, reading, slips, decisions
   tasks/                         tasks, their success and their errors
+  catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
 ```
 

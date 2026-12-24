@@ -19,7 +19,7 @@ fn ask(msg: &str) -> Step {
         screen: vec![format!("● {msg}"), "  Do you want to proceed?".into()],
         options: vec!["Yes".into(), "No, tell it what to do".into()],
         want: Some(1),
-        text: None,
+        ..Question::default()
     })
 }
 
@@ -39,6 +39,7 @@ fn agent(app: &str, title: &str, plan: Vec<Step>) -> Vec<AgentSpec> {
         app: app.into(),
         title: title.into(),
         plan,
+        ..AgentSpec::default()
     }]
 }
 
@@ -47,6 +48,7 @@ fn space(name: &str, folder: &str, tabs: Vec<Vec<AgentSpec>>) -> SpaceSpec {
         name: name.into(),
         folder: folder.into(),
         tabs,
+        ..SpaceSpec::default()
     }
 }
 
@@ -56,8 +58,12 @@ fn fleet() -> FleetSpec {
         name: name.into(),
         rtt_ms: 40,
         spaces,
+        ..HostSpec::default()
     };
-    let reading = work(0.1, &["● Plan: 3 files", "● Reading src/api.rs"]);
+    let steps: Vec<String> = (1..40).map(|n| format!("● Step {n} of 40")).collect();
+    let mut reading: Vec<&str> = steps.iter().map(String::as_str).collect();
+    reading.push("● Reading src/api.rs");
+    let reading = work(0.1, &reading);
     let quiet = work(0.1, &["● Ran 214 tests", "All 214 tests pass, 3 skipped"]);
     FleetSpec {
         hosts: vec![
@@ -421,6 +427,8 @@ fn finder() {
 fn lost() {
     let sizes = [
         device("13-inch landscape", 1376., 1032., 0.),
+        // Under the software keyboard the screen is full to its last row.
+        device("half", 605., 834., 320.),
         device("rail", 500., 1032., 0.),
         device("compact", 320., 1032., 0.),
     ];
@@ -464,7 +472,7 @@ fn lost() {
         }
         lab.tap("digest-show");
         assert!(lab.reads("NOT REACHABLE · 2"));
-        assert!(lab.reads("not live since"));
+        assert!(lab.reads("last live"));
         lab.picture();
         lab.tap("digest-close");
         for host in ["studio", "mini"] {
@@ -474,7 +482,7 @@ fn lost() {
         lab.wait(2500);
         assert!(!lab.offers("stale-reconnect"));
         assert!(lab.reads("Reading"));
-        if !compact && !rail {
+        if !compact && !rail && lab.screen.device.hardware_keyboard {
             assert!(live(&mut lab) && lost.is_some());
         }
         lab.picture();
@@ -522,10 +530,7 @@ fn away() {
     lab.picture();
     lab.tap("digest-close");
     let phase = |lab: &mut Lab, phase| {
-        let set = lab.screen.app(|this, _, cx| {
-            this.digest_sleeps(phase, cx);
-            this.lifecycle(phase, cx);
-        });
+        let set = lab.screen.app(|this, _, cx| this.lifecycle(phase, cx));
         set.unwrap_or_else(|e| panic!("{e}"));
     };
     // Away for a moment: the links come back, the summary does not.
@@ -542,4 +547,60 @@ fn away() {
     assert!(lab.offers("digest-close"));
     assert!(lab.reads("WAITING FOR YOU · 3"));
     lab.picture();
+}
+
+/// A lost agent's row dials its host and opens that agent; a space and a
+/// host are found by name like an agent; Escape closes both surfaces.
+#[test]
+#[ignore = "UX lab"]
+fn reopen() {
+    let mut design = all_on();
+    design["digest"] = json!("asked");
+    let size = device("13-inch landscape", 1376., 1032., 0.);
+    let mut lab = Lab::boot("reopen", design, size);
+    lab.screen.world.set_down("mini", true);
+    lab.wait(4000);
+    lab.tap("finder-open");
+    assert!(lab.reads("Not live since"));
+    lab.screen.hands.chord("escape");
+    lab.wait(300);
+    assert!(!lab.offers("finder-close"));
+    lab.screen.world.set_down("mini", false);
+    lab.tap("sidebar-lost-mini-t2");
+    lab.wait(2500);
+    assert!(lab.reads("state lock held"));
+    assert!(!lab.offers("sidebar-lost-mini-t2"));
+    let find = |lab: &mut Lab, words: &str| {
+        lab.tap("finder-open");
+        for letter in words.chars() {
+            let key = gpui::Keystroke {
+                key: letter.to_string(),
+                key_char: Some(letter.to_string()),
+                ..gpui::Keystroke::default()
+            };
+            lab.screen.hands.press(key, true);
+            lab.wait(60);
+        }
+    };
+    // The whole name of a space comes before the agents in it.
+    find(&mut lab, "train");
+    lab.picture();
+    lab.screen.hands.chord("enter");
+    lab.wait(2000);
+    lab.picture();
+    assert!(lab.reads("gpu-box · Herdr 2 · Connected"));
+    assert!(lab.reads("loss 0.41"));
+    find(&mut lab, "studio");
+    lab.screen.hands.chord("enter");
+    lab.wait(1500);
+    assert!(lab.reads("studio · Herdr 2 · Connected"));
+    lab.tap("digest-show");
+    lab.screen.hands.chord("down");
+    lab.screen.hands.chord("down");
+    lab.wait(200);
+    lab.picture();
+    lab.screen.hands.chord("escape");
+    lab.wait(500);
+    assert!(!lab.offers("digest-close"));
+    assert_eq!(lab.received(), []);
 }
