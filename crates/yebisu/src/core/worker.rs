@@ -6,6 +6,7 @@ use super::{
     screen, sort_sessions,
     status::StatusMailbox,
     store::{self, Saved, Tab, Workspace},
+    tab_program::TabProgram,
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
@@ -175,7 +176,8 @@ pub(super) fn run(
     // A host that cannot start a shell keeps the connection, with no tab.
     let mut unstarted = false;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
-        match tab_commands::create(&backend, &mut workspace, size, column.latest())? {
+        let place = (size, column.latest());
+        match tab_commands::create(&backend, &mut workspace, place, &Default::default())? {
             Ok(opened) => active = opened,
             Err(said) => {
                 set_notice(session_list, &said);
@@ -413,8 +415,10 @@ pub(super) fn run(
                 }
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
-                Command::NewTab if doc.drawing_space() => {
-                    if let Err(error) = doc.new_tab(&backend, doc_writer.as_ref(), &mut workspace) {
+                Command::NewTab | Command::RunTab(_) if doc.drawing_space() => {
+                    let program = tab_commands::program(&command.command);
+                    let writer = doc_writer.as_ref();
+                    if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &program) {
                         command_error = Some(error.to_string());
                     }
                 }
@@ -465,8 +469,10 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewTab => {
-                    match tab_commands::create(&backend, &mut workspace, size, column.latest())? {
+                Command::NewTab | Command::RunTab(_) => {
+                    let program = tab_commands::program(&command.command);
+                    let place = (size, column.latest());
+                    match tab_commands::create(&backend, &mut workspace, place, &program)? {
                         Ok(opened) => {
                             active = opened;
                             persist = true;
@@ -885,9 +891,11 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .map(|tab| &mut tab.layout)
 }
 
-fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {
+fn spawn_tab(backend: &CoreBackend, program: &TabProgram) -> crate::Result<Tab> {
     let terminal = backend.core().run(&Run {
         keep: true,
+        argv: &program.argv,
+        on: program.on.as_deref(),
         ..Run::default()
     })?;
     new_tab(&terminal)

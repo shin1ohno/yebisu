@@ -646,3 +646,26 @@ fn review_12341381717_no_key_or_saved_host_reaches_the_connected_machine() {
         }
     }
 }
+
+/// App Store review 8293375600: telnet runs on the host, as words and never
+/// through a shell, and its tab is one of the document's.
+#[test]
+fn review_8293375600_a_telnet_tab_runs_on_the_host_and_joins_the_space() {
+    let worker = worker(seeded("two-spaces"));
+    let telnet = crate::core::tab_program::Telnet::parse("telnet 10.0.0.5 2323")
+        .unwrap_or_else(|| panic!("an address and a port"));
+    worker.send(Command::RunTab(telnet.program()));
+    wait_until("the new tab in the document", || {
+        worker.space_tabs(0).len() == 3
+    });
+    let ran = worker
+        .host
+        .doc()
+        .requests()
+        .iter()
+        .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+        .find(|request| request["method"] == "terminal.run")
+        .unwrap_or_else(|| panic!("a run request"));
+    assert_eq!(ran["params"]["argv"], json!(["telnet", "10.0.0.5", "2323"]));
+    assert_eq!(ran["params"]["on"], Value::Null);
+}

@@ -106,6 +106,7 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+pub(crate) mod tab_program;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -150,6 +151,8 @@ pub(crate) enum Command {
     Split,
     SplitInDirection(bool),
     NewTab,
+    /// A new tab that runs `tab_program`'s program.
+    RunTab(tab_program::TabProgram),
     SelectTab(String),
     CloseTab(String),
     FocusAddress(String),

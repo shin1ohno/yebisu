@@ -12,6 +12,7 @@ use super::{
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     pane_tree::Node,
     store::{Saved, Tab, Workspace},
+    tab_program::TabProgram,
 };
 use crate::shell::herdr2_frame::{names, session::one_line};
 use serde_json::{Value, json};
@@ -200,6 +201,7 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
+        program: &TabProgram,
     ) -> crate::Result<()> {
         let space = workspace
             .doc_view
@@ -209,7 +211,7 @@ impl DocTabs {
             .ok_or(crate::Error::CoreState)?;
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
-        let terminal = run(backend, &space, &tab)?;
+        let terminal = run(backend, (&space, &tab), program)?;
         writer.send(Intent::NewTab {
             space: space.clone(),
             tab_id: tab.clone(),
@@ -232,7 +234,7 @@ impl DocTabs {
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
-        let terminal = run(backend, &space, &tab)?;
+        let terminal = run(backend, (&space, &tab), &TabProgram::default())?;
         writer.send(Intent::NewSpace {
             space_id: space.clone(),
             folder: terminal.cwd,
@@ -784,11 +786,13 @@ fn labels<'a>(space: &'a str, tab: &'a str) -> BTreeMap<&'static str, &'a str> {
 
 fn run(
     backend: &CoreBackend,
-    space: &str,
-    tab: &str,
+    (space, tab): (&str, &str),
+    program: &TabProgram,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
     Ok(backend.core().run(&Run {
         keep: true,
+        argv: &program.argv,
+        on: program.on.as_deref(),
         labels: labels(space, tab),
         ..Run::default()
     })?)
