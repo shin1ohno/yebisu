@@ -51,6 +51,8 @@ struct SplitLayout {
     /// Number of panes in a measured row or column.
     equal_panes: Option<usize>,
     minimum_width: f32,
+    /// The column height at which the lowest stacked pane holds text (#1962).
+    minimum_height: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -444,6 +446,7 @@ impl Smoke {
         let equal_panes = split.equal_panes.unwrap_or(2);
         let mode = if pane_mode(column_width, view.panes) == PaneMode::Split
             && column_width >= split.minimum_width
+            && metrics.height >= split.minimum_height
             && metrics.equal_panes_fit(equal_panes, split.vertical)
         {
             PaneMode::Split
@@ -508,6 +511,10 @@ impl Smoke {
                 .terminal
                 .geometry
                 .minimum_split_width(&surface, TERMINAL_MIN_WIDTH),
+            minimum_height: self
+                .terminal
+                .geometry
+                .minimum_split_height(&surface, TERMINAL_MIN_HEIGHT),
         }
     }
 

@@ -12,6 +12,7 @@
 use serde_json::{Value, json};
 
 mod geometry;
+mod room;
 pub use geometry::{Direction, Divider, Layout, across, drag, layout, neighbour, step};
 
 /// `Row` puts children side by side (Split right), `Column` stacks them

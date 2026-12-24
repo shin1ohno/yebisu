@@ -158,6 +158,22 @@ impl InputGeometry {
             .fold(0., f32::max)
     }
 
+    /// Column height required by the lowest pane of a stack, as
+    /// `minimum_split_width`. A pane as high as the column needs none: a
+    /// low column does not hide panes that are only side by side.
+    pub(crate) fn minimum_split_height(&self, surface: &PaneSurfaceFrame, text_height: f32) -> f32 {
+        let span = f32::from(self.pane_area().size.height);
+        self.framed_panes(surface)
+            .iter()
+            .filter(|pane| f32::from(pane.slot.size.height) < span - SPAN_TOLERANCE)
+            .map(|pane| {
+                let chrome = f32::from(pane.slot.size.height - pane.room.size.height);
+                let share = f32::from(pane.slot.size.height) / span;
+                (text_height + chrome) / share + OUTER_TOP + OUTER_SIDE
+            })
+            .fold(0., f32::max)
+    }
+
     /// Budget for equal panes. This budget depends on points and font
     /// metrics only, so switching between an unframed and a framed surface
     /// cannot change whether two panes fit.

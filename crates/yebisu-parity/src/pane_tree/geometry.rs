@@ -5,7 +5,7 @@
 //! layout every earlier build drew (`herdr2_frame::panes::pane_rects`): each
 //! child gets the same span, one line cell between neighbours, and the cells
 //! left over stay blank after the last child.
-use super::{Axis, Extent, Node, Path};
+use super::{Axis, Extent, Node, Path, room::room};
 use crate::rect::PaneRect;
 use std::ops::Range;
 
@@ -156,7 +156,7 @@ pub fn layout(root: &Node, cols: u16, rows: u16, cell: Option<(f32, f32)>) -> La
         let row = axis == Axis::Row;
         let span = if row { rect.cols } else { rect.rows };
         let cell = cell.map(|(w, h)| if row { w } else { h });
-        let Some(sizes) = spans(children, span, cell) else {
+        let Some(sizes) = spans(&room(children, span, cell), span, cell) else {
             return Layout {
                 rects: vec![frame; count],
                 dividers: Vec::new(),

@@ -180,3 +180,34 @@ fn removing_panes_prunes_the_tree() {
     assert_eq!(saved.ids, [id("t0")]);
     assert!(saved.tree.is_none() && !saved.zoomed);
 }
+
+/// Whether the tab draws one pane alone in a 200 x 50 frame.
+fn single(saved: &Saved) -> bool {
+    let size = sheprd_backend::Size::new(200, 50).unwrap_or_else(|e| panic!("size: {e}"));
+    super::screen::arrange(size, saved, None).single
+}
+
+#[test]
+fn issue_1423_zoom_ends_when_the_other_panes_are_gone() {
+    let mut saved = grown(2);
+    saved.active = 0;
+    saved.zoomed = true;
+    assert!(single(&saved));
+    // t1's program exits.
+    super::ended::remove_pane(&mut saved, 1);
+    assert_eq!(saved.ids, [id("t0")]);
+    assert!(!saved.zoomed, "one pane is left and it is still zoomed");
+    // A pane that joins later is drawn.
+    assert!(saved.split(id("t2"), Axis::Row));
+    assert_eq!(saved.ids.len(), 2);
+    assert!(!single(&saved), "the new pane is hidden");
+    // While two are left the user's Zoom stays, and one toggle ends it.
+    let mut saved = grown(3);
+    saved.active = 0;
+    saved.zoomed = true;
+    let last = saved.ids.len() - 1;
+    super::ended::remove_pane(&mut saved, last);
+    assert!(saved.zoomed && single(&saved));
+    saved.zoomed ^= true;
+    assert!(!single(&saved));
+}

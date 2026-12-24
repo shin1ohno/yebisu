@@ -564,3 +564,70 @@ fn issue_2135_a_zero_filled_layout_file_does_not_block_the_host(cx: &mut TestApp
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// A tap on another agent of a zoomed tab: the zoom follows the focus, so
+/// the keys never go to a pane that is not drawn.
+#[gpui::test]
+fn issue_503_focusing_a_hidden_pane_of_a_zoomed_tab_shows_it(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zoom-focus"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    rig.send(cx, Command::Focus(3));
+    rig.until(cx, "the last pane", |live| live.status.contains("active 4"));
+    rig.send(cx, Command::ToggleZoom);
+    rig.until(cx, "zoomed", |live| {
+        live.status.contains("Zoomed") && panes(live) == 1
+    });
+    let hidden = ids(&rig.saved())[1].to_owned();
+    rig.send(cx, Command::FocusAddress(hidden.clone()));
+    rig.until(cx, "the tapped agent has the focus", |live| {
+        live.snapshot
+            .as_ref()
+            .is_some_and(|s| s.focused_pane_id.as_deref() == Some(&hidden))
+    });
+    let destination = view.update(cx, |this, _| {
+        let surface = this
+            .terminal
+            .live
+            .surface
+            .clone()
+            .unwrap_or_else(|| panic!("surface"));
+        let drawn = surface
+            .panes
+            .iter()
+            .map(|pane| pane.pane_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(drawn, [&*hidden], "the focused pane is not the drawn one");
+        assert!(this.terminal.live.status.contains("Zoomed"));
+        crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
+            .unwrap_or_else(|| panic!("destination"))
+    });
+    assert!(rig.saved().zoomed, "the tab is still zoomed");
+    rig.send(
+        cx,
+        Command::Input(destination, ClientPaneInputEvent::TextCommit("503".into())),
+    );
+    // The mock numbers the attachments from 1, in order.
+    let attached = rig.host.doc().attachments();
+    let channel = attached
+        .iter()
+        .rposition(|address| *address == hidden)
+        .map(|index| index as u32 + 1);
+    loop {
+        let (to, bytes) = receipts
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| panic!("wire {e}"));
+        if bytes == b"503" {
+            assert_eq!(Some(to), channel, "{attached:?}");
+            break;
+        }
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
