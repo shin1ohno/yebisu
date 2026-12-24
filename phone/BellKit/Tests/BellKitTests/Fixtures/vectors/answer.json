@@ -1,0 +1,211 @@
+{
+  "about": "answer.signature is ECDSA P-256 with SHA-256 over framed_hex, r || s in base64url, by the key of answer.level. No signature under `refused` verifies.",
+  "cases": [
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c2"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "locked",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "sUNpZ3wjzNHYzQRmUkJmn4Fp3cOzD9oyPm8wfOJ_hI9k9od8Qws73K3DLrEi4dXzT_WngToGINkepBbmfezD3A",
+        "surface": "phone",
+        "v": 1
+      },
+      "framed_hex": "7965626973752d62656c6c2d616e737765722d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e546000000066c6f636b65640000001001010101010101010101010101010101000000205e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae00000001010000000101000000026332000000010000000000000000010000000000000000100101010101010101010101010101010100000008000001a2a75e3dc80000000570686f6e65",
+      "name": "deny from a locked phone"
+    },
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c1"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "presence",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "dGcgjmIxuP4gB0rAaNr_9yrO8EzXZFsh1vdWZ7n6G2Hd0FEXagLXYULd24dXSSwnGjW4hXPp7fgrgF5jBXniGw",
+        "surface": "phone",
+        "v": 1
+      },
+      "framed_hex": "7965626973752d62656c6c2d616e737765722d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e5460000000870726573656e63650000001001010101010101010101010101010101000000205e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae00000001010000000101000000026331000000010000000000000000010000000000000000100101010101010101010101010101010100000008000001a2a75e3dc80000000570686f6e65",
+      "name": "allow with presence"
+    },
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [],
+            "text": "MySQL にして 🙏"
+          },
+          {
+            "choices": [
+              "d1",
+              "d3"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "9d84cfbcd171972eadfac262216fc705033793db40cebcbf97fe4c5876c05695",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "unlocked",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "4wQ1G_h3rZ8M571JZhES2bwoaAqESI4Dj8TxGOhu0ulJgjoODh6aI8wBg9jyVj1l3phAFuo3yA4fr8QMW45iNw",
+        "surface": "watch",
+        "v": 1
+      },
+      "framed_hex": "7965626973752d62656c6c2d616e737765722d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e54600000008756e6c6f636b65640000001001010101010101010101010101010101000000209d84cfbcd171972eadfac262216fc705033793db40cebcbf97fe4c5876c05695000000010200000001000000000101000000144d7953514c20e381abe38197e381a620f09f998f0000000102000000026431000000026433000000010000000000000000010000000000000000100101010101010101010101010101010100000008000001a2a75e3dc8000000057761746368",
+      "name": "two parts, own words and two choices"
+    },
+    {
+      "answer": {
+        "answers": [],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "unlocked",
+        "question": "01010101010101010101010101010101",
+        "reply": "先に試験を実行して。\nそのあとで push",
+        "request": "03030303030303030303030303030303",
+        "sent_ms": 1798104301000,
+        "signature": "OoG4pa_TWt2_OKc1h9VaGs_lNy6t214-p4QkzvUSJYBhg9mopafYr54SwIJXuiDdPWXkfZ6ujaWkKAhIlWW28Q",
+        "surface": "phone",
+        "v": 1
+      },
+      "framed_hex": "7965626973752d62656c6c2d616e737765722d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e54600000008756e6c6f636b65640000001001010101010101010101010101010101000000205e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae0000000100000000010100000033e58588e381abe8a9a6e9a893e38292e5ae9fe8a18ce38197e381a6e380820ae3819de381aee38182e381a8e381a72070757368000000100303030303030303030303030303030300000008000001a2a75e3dc80000000570686f6e65",
+      "name": "reply on two lines"
+    }
+  ],
+  "keys": {
+    "everyday": {
+      "private_hex": "7716affb9aaf78511aca113b3563c70dc076723a85e1269ac3342f20bed9c719",
+      "public": "BL-HVLaIkSc0CrHmyIBEsLn6YfvVdCRNwofVaFV-JAT9Gu-d2Ejh1mlJFwzq6SEZS1NMwC28yL6B0jhLNhiVE10"
+    },
+    "presence": {
+      "private_hex": "5a0d7f6975d2707ef291dfafd3918a1bdf22389dfbf84ce6a088c650b1c5b107",
+      "public": "BFmowoJGokBPf_KwvQ5f76CScvQrLNCYBMp-1DeBIh9e0m7RKs6qEHJ1sF9RpNPgLsRVr3TQHcIzta2FuJFVSDU"
+    }
+  },
+  "refused": [
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c1"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "locked",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "sUNpZ3wjzNHYzQRmUkJmn4Fp3cOzD9oyPm8wfOJ_hI9k9od8Qws73K3DLrEi4dXzT_WngToGINkepBbmfezD3A",
+        "surface": "phone",
+        "v": 1
+      },
+      "name": "other choice"
+    },
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c2"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "unlocked",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "sUNpZ3wjzNHYzQRmUkJmn4Fp3cOzD9oyPm8wfOJ_hI9k9od8Qws73K3DLrEi4dXzT_WngToGINkepBbmfezD3A",
+        "surface": "phone",
+        "v": 1
+      },
+      "name": "other level, same key"
+    },
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c2"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "locked",
+        "question": "02020202020202020202020202020202",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301000,
+        "signature": "sUNpZ3wjzNHYzQRmUkJmn4Fp3cOzD9oyPm8wfOJ_hI9k9od8Qws73K3DLrEi4dXzT_WngToGINkepBbmfezD3A",
+        "surface": "phone",
+        "v": 1
+      },
+      "name": "other question"
+    },
+    {
+      "answer": {
+        "answers": [
+          {
+            "choices": [
+              "c2"
+            ],
+            "text": null
+          }
+        ],
+        "device": "82caed2779b88165098ef5fe6280e546",
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "level": "locked",
+        "question": "01010101010101010101010101010101",
+        "reply": null,
+        "request": "01010101010101010101010101010101",
+        "sent_ms": 1798104301001,
+        "signature": "sUNpZ3wjzNHYzQRmUkJmn4Fp3cOzD9oyPm8wfOJ_hI9k9od8Qws73K3DLrEi4dXzT_WngToGINkepBbmfezD3A",
+        "surface": "phone",
+        "v": 1
+      },
+      "name": "other time"
+    }
+  ]
+}
