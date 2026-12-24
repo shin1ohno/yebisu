@@ -119,6 +119,7 @@ fn open(app: &mut Smoke, host: &str, cx: &mut Context<Smoke>) -> Result<()> {
     let address = practice::address(host);
     list(app, &address);
     app.shell.hosts_sheet.close();
+    forget_stopped(app, &address, kind);
     let connected = app
         .terminal_for(&address, kind)
         .is_some_and(|view| view.live.connected);
@@ -131,12 +132,49 @@ fn open(app: &mut Smoke, host: &str, cx: &mut Context<Smoke>) -> Result<()> {
     Ok(())
 }
 
-/// Whether the host opened last is on the screen, or has said why not.
+/// The app never dials a Herdr 1 again that spoke another version. A gesture
+/// after one about that must not find the host as it was left there, so it
+/// gets a view of its own, as after a launch.
+fn forget_stopped(app: &mut Smoke, address: &str, kind: HerdrKind) {
+    let stopped = app
+        .terminal_for(address, kind)
+        .is_some_and(|view| view.link.stop_reason.get().is_some());
+    if !stopped {
+        return;
+    }
+    app.input_transition(|app| {
+        if app.terminal.reconnect.target == address && app.terminal.herdr_kind() == kind {
+            drop_shown(app);
+        } else {
+            app.board.hidden.remove(address);
+        }
+    });
+}
+
+/// Takes the terminal on the screen away; its link ends with it.
+fn drop_shown(app: &mut Smoke) {
+    app.handoff.cancel();
+    app.handoff.selection = None;
+    app.terminal.input.detach();
+    let mut next = TerminalView::default();
+    app.carry_terminal_settings(&mut next);
+    app.terminal = next;
+    app.board.selection = app.board.selection.wrapping_add(1);
+}
+
+/// Whether the host opened last is on the screen, or has refused this
+/// version of the app, which is an answer too.
 pub(super) fn shown(app: &Smoke, host: &str) -> bool {
     let live = &app.terminal.live;
+    let refused = live.version_mismatch.get().is_some()
+        || app
+            .terminal
+            .core
+            .as_ref()
+            .is_some_and(|core| core.ended() == Some(crate::core_redial::INCOMPATIBLE));
     app.terminal.open
         && app.terminal.reconnect.target == practice::address(host)
-        && (live.connected && live.surface.is_some() || live.version_mismatch.get().is_some())
+        && (live.connected && live.surface.is_some() || refused)
 }
 
 /// Puts a practice host into the host list, in memory. A reload of the saved
@@ -166,14 +204,7 @@ pub(super) fn leave(
         .retain(|host| practice::name(host).is_none());
     app.input_transition(|app| {
         if practice::name(&app.terminal.reconnect.target).is_some() {
-            app.handoff.cancel();
-            app.handoff.selection = None;
-            app.terminal.input.detach();
-            let mut next = TerminalView::default();
-            app.carry_terminal_settings(&mut next);
-            // The old view's link ends with it.
-            app.terminal = next;
-            app.board.selection = app.board.selection.wrapping_add(1);
+            drop_shown(app);
         }
         app.board
             .hidden

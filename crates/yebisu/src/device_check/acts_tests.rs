@@ -154,3 +154,74 @@ fn a_practice_host_stays_in_memory_and_the_owners_hosts_are_not_dialed(cx: &mut 
         assert!(!this.terminal.open, "the host list");
     });
 }
+
+#[gpui::test]
+fn a_host_that_spoke_another_version_is_opened_anew(cx: &mut TestAppContext) {
+    let bench = Bench::new("acts-mismatch");
+    let (view, cx) = bench.launch(catalog(), cx);
+    let (turn, _alive) = turn();
+    let open = |this: &mut Smoke, cx: &mut Context<Smoke>| {
+        let act = Act::Open { host: "h1".into() };
+        perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
+    };
+    view.update(cx, |this, cx| {
+        open(this, cx);
+        for hidden in [false, true] {
+            let mismatch = sheprd_client::VersionMismatch::DaemonOutdated {
+                server_version: Some("0.0.1".into()),
+            };
+            let _ = this.terminal.link.stop_reason.set(mismatch);
+            this.terminal.restore_stop_reason();
+            assert!(shown(this, "h1"), "it has said why not");
+            if hidden {
+                this.select_host_kind("owner@own-host", HerdrKind::Herdr1);
+            }
+            open(this, cx);
+            assert_eq!(this.terminal.reconnect.target, practice::address("h1"));
+            assert!(this.terminal.live.version_mismatch.get().is_none());
+            assert!(this.terminal.link.stop_reason.get().is_none());
+            assert!(!shown(this, "h1"), "it is dialed again");
+        }
+    });
+}
+
+#[gpui::test]
+fn an_incompatible_herdr_2_is_an_answer_too(cx: &mut TestAppContext) {
+    let bench = Bench::new("acts-core");
+    let (view, cx) = bench.launch(catalog(), cx);
+    let address = practice::address("h2");
+    let dial =
+        |view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, answer: fn() -> Error| {
+            view.update(cx, |this, _| {
+                this.select_host_kind(&address, HerdrKind::Herdr2);
+                let generation = this.terminal.link.reset_for_core();
+                let inbox = this.terminal.link.inbox.clone();
+                let column = crate::shell::single_pane::Mailbox::detached();
+                let session = crate::core::Session::start(
+                    address.clone(),
+                    generation,
+                    inbox,
+                    move || Err(answer()),
+                    None,
+                    column,
+                );
+                this.terminal.core = Some(session.unwrap_or_else(|error| panic!("{error}")));
+            });
+            crate::device_check::bench_tests::wait(view, cx, "the dial", |this| {
+                this.terminal
+                    .core
+                    .as_ref()
+                    .is_some_and(|core| core.finished())
+            });
+            view.update(cx, |this, _| shown(this, "h2"))
+        };
+    let incompatible = || {
+        Error::Core(sheprd_core_client::Error::Compat(
+            sheprd_core_client::hello::Mismatch::Newer(u32::MAX),
+        ))
+    };
+    assert!(dial(&view, cx, incompatible));
+    assert!(!dial(&view, cx, || Error::Core(
+        sheprd_core_client::Error::Lost
+    )));
+}
