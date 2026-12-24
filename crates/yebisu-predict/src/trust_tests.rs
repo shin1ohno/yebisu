@@ -19,7 +19,14 @@ fn a_prompt_keeps_its_skeleton_in_another_directory() {
 
 #[test]
 fn short_words_count_only_on_their_own() {
-    for text in ["Enter PIN: ", "pin", "OTP code: ", "PASSWORD", "パスワード: ", "[sudo] x: "] {
+    for text in [
+        "Enter PIN: ",
+        "pin",
+        "OTP code: ",
+        "PASSWORD",
+        "パスワード: ",
+        "[sudo] x: ",
+    ] {
         assert!(secret(text), "{text}");
     }
     for text in ["shopping: ", "spin> ", "Name: ", "laptop$ "] {
@@ -44,7 +51,13 @@ fn a_name_is_believed_once_it_can_be_this_runs() {
 
 #[test]
 fn a_shells_prompt_is_told_by_its_sign() {
-    for text in ["$ ", "lab@host:~$ ", "➜  demo git:(main) ", "~ \u{e0b0} ", "└─❯ "] {
+    for text in [
+        "$ ",
+        "lab@host:~$ ",
+        "➜  demo git:(main) ",
+        "~ \u{e0b0} ",
+        "└─❯ ",
+    ] {
         assert!(shellish(text), "{text}");
     }
     for text in ["Name: ", "", "Enter -> now", "demo "] {

@@ -46,6 +46,8 @@ pub(crate) struct Pending {
     /// The last piece of its key: a text of several characters is kept as
     /// one piece each, because Codex shows a commit one by one.
     whole: bool,
+    /// The box that was on the user's screen when the key was sent.
+    home: Option<u64>,
     drawn: bool,
     /// The line it goes to was on the screen when it was pressed.
     seen: bool,
@@ -156,6 +158,7 @@ impl Engine {
             caret: self.grid.caret,
             copies,
             whole,
+            home: self.box_in_sight(),
             drawn: false,
             seen,
             kept: false,
@@ -235,8 +238,12 @@ impl Engine {
         self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
         self.modes = modes;
         let ruled = self.front.governs();
-        self.front
-            .hear(now, hint.program, hint.bracketed_paste, hint.alternate_screen);
+        self.front.hear(
+            now,
+            hint.program,
+            hint.bracketed_paste,
+            hint.alternate_screen,
+        );
         self.grid.outside.hear(&hint, resized);
         if ruled != self.front.governs() {
             // What was found by other rules is found again.
@@ -297,9 +304,8 @@ impl Engine {
     /// for.
     pub fn waiting_since(&self) -> Option<Duration> {
         let silent = self.on_line();
-        let waits = |pending: &&Pending| {
-            pending.number > self.received.0 && (pending.seen || !silent)
-        };
+        let waits =
+            |pending: &&Pending| pending.number > self.received.0 && (pending.seen || !silent);
         self.pending.iter().find(waits).map(|pending| pending.at)
     }
 
@@ -425,6 +431,7 @@ impl Engine {
             Some(last) => self.pending.get(last).and_then(|p| p.state.clone()),
         };
         let settled = state.as_ref().and_then(|state| self.settle(caret, state));
+        let before = self.lock.as_ref().map(|lock| lock.field);
         let (Some(state), Some(lock)) = (state, self.lock.as_mut()) else {
             return;
         };
@@ -469,7 +476,7 @@ impl Engine {
             }
             self.rtt.sample(took);
         }
-        self.remember_box();
+        self.remember_box(before);
         self.replay();
     }
 
@@ -513,6 +520,7 @@ impl Engine {
             _ if let Some(count) = self.emptied(&found, newest) => (count, 0),
             Some(echo) => (echo.count, echo.glyphs),
             None if let Some(count) = self.answered(caret, &found.line, newest) => (count, 0),
+            None if self.recalled(&found, now) => (1, 0),
             None if oldest == self.pending.len() && (!strict || self.pending.is_empty()) => {
                 (oldest, 0)
             }
@@ -527,6 +535,7 @@ impl Engine {
         let known = self.lock.as_ref().and_then(|lock| {
             let floor = lock.base.line.floor;
             let same = !fresh
+                && boxes::prompt(&lock.field) == boxes::prompt(&found.field)
                 && floor <= found.line.caret
                 && lock.base.line.glyphs.get(..floor).map(texts)
                     == found.line.glyphs.get(..floor).map(texts);
@@ -567,7 +576,7 @@ impl Engine {
             folds: false,
             odd: false,
         });
-        self.remember_box();
+        self.remember_box(None);
         self.replay();
     }
 
@@ -661,7 +670,11 @@ impl Engine {
             return None;
         }
         if pending.number <= keys {
-            return Some(at + REDRAW);
+            return Some(at + self.redraw(pending));
+        }
+        // Where receipts come, a key without one is still on its way.
+        if keys > 0 {
+            return None;
         }
         // Without a receipt, only a server that was heard since can have
         // ignored the key; otherwise the network is slow.
@@ -693,7 +706,7 @@ impl Engine {
             && self
                 .pending
                 .front()
-                .is_some_and(|pending| matches!(pending.key, Key::Text(_)))
+                .is_some_and(|pending| boxes::typed(&lock.field, pending))
         {
             // Typing does not show here (a password, a command mode).
             lock.proven = false;
@@ -752,7 +765,10 @@ impl Engine {
                 }
                 break;
             };
-            if !learned.reliable(id, edit, boxed, known) {
+            // A box shows what is typed into it: what was typed before it
+            // came up may have been meant for something that does not.
+            let meant = !boxed || pending.home == Some(id);
+            if !meant || !learned.reliable(id, edit, boxed, known) {
                 break;
             }
             pending.drawn = true;
@@ -798,8 +814,8 @@ mod fuzz_tests;
 #[path = "line_tests.rs"]
 mod line_tests;
 #[cfg(test)]
-#[path = "fuzz/world.rs"]
-mod world;
-#[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "fuzz/world.rs"]
+mod world;

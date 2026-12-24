@@ -57,10 +57,7 @@ pub(crate) fn find_line(
         return Some(found);
     }
     let last = found.field.top + found_rows(grid, found.field.top);
-    let field = Field {
-        top,
-        ..found.field
-    };
+    let field = Field { top, ..found.field };
     read(grid, caret, field, last.max(caret.y))
 }
 

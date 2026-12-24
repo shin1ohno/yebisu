@@ -13,7 +13,7 @@
 //!
 //! KILL_SESSION waits for etserver's answer, so `kill` and `end` run it on
 //! a thread of their own: the caller may be the UI thread.
-use super::seam::{Duplex, Link, Plan, Start, Started, Watch};
+use super::seam::{Duplex, Link, Lively, Plan, Start, Started, Watch};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, SocketAddrV4, TcpStream},
@@ -206,6 +206,14 @@ struct EtLink {
 }
 
 impl Link for EtLink {
+    fn nudge(&self) {
+        self.handle.nudge();
+    }
+
+    fn lively(&self) -> Lively {
+        Lively::new(self.handle.lively())
+    }
+
     fn check_now(&self) -> bool {
         self.handle.check_now()
     }

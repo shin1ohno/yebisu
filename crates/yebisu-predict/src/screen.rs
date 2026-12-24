@@ -62,7 +62,8 @@ pub trait Screen {
 }
 
 /// What the caller knows about the program beside its screen. Every field is
-/// a hint that may be missing or late; the engine never needs one.
+/// a hint that may be missing or late; the engine never needs one. When one
+/// changes without a new screen, `Engine::hint` takes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hint<'a> {
     /// The foreground process group leader's name (Herdr 2 reports it) or

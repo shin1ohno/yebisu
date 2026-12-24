@@ -67,6 +67,17 @@ impl Shape {
         }
     }
 
+    /// The column of the mark before the text.
+    pub(crate) fn mark(&self) -> u16 {
+        self.left.saturating_sub(2)
+    }
+
+    /// The mode that the mark on row `y` tells, if it is not the usual one.
+    pub(crate) fn mode(&self, grid: &Grid, y: u16) -> Option<char> {
+        let mark = grid.slot(self.mark(), y)?.sym.as_str().chars().next()?;
+        matches!(mark, '!' | '#' | '&').then_some(mark)
+    }
+
     fn rows_of(&self, line: &Line) -> Option<Rows> {
         wrap::rows(&line.glyphs, self.manner.rule, self.manner.width)
     }
@@ -95,6 +106,7 @@ impl Shape {
             return false;
         };
         caret.x == self.left + x
+            && self.mode(grid, top) == line.mode
             && self.edged(grid, top, rows.count)
             && self.filled(grid, top, &rows, line)
     }
@@ -172,12 +184,18 @@ impl Shape {
             .max(edge);
         self.last = last;
         let spare = grid.rows.saturating_sub(last + 1);
-        self.grows = if spare == 0 || grid.outside.floor == Some(edge) {
-            Grows::Up
-        } else if spare > 2 {
-            Grows::Down
-        } else {
-            Grows::Unknown
+        let outside = &grid.outside;
+        self.grows = match (spare, self.edge) {
+            (0, _) => Grows::Up,
+            _ if outside.floor == Some(edge) => Grows::Up,
+            (3.., _) => Grows::Down,
+            // Claude Code keeps the last row of the main screen blank.
+            (1, Edge::Rule) => Grows::Up,
+            // It was seen higher up, so it stands where its text ends.
+            (_, Edge::Band) if outside.roams => Grows::Down,
+            // Its own lines still stand under it: it shrank from the bottom.
+            (2, Edge::Rule) if last > edge => Grows::Down,
+            _ => Grows::Unknown,
         };
         self
     }
@@ -185,6 +203,7 @@ impl Shape {
     /// `state` as the screen has it: its own looks, nothing guessed, and the
     /// suggestion that stands after the text now.
     pub(crate) fn confirmed(&self, grid: &Grid, mut state: State) -> State {
+        state.line.killed = false;
         let Some(rows) = self.rows_of(&state.line) else {
             return state;
         };
@@ -227,8 +246,22 @@ impl Shape {
     pub(crate) fn overlay(&self, grid: &Grid, caret: Caret, state: &State) -> Option<Overlay> {
         let rows = self.rows_of(&state.line)?;
         let top = self.top_for(rows.count, grid.rows)?;
-        let shrinks = rows.count < self.rows;
-        if shrinks && self.grows != Grows::Down {
+        let less = self.rows.saturating_sub(rows.count);
+        let edge = self.top + self.rows;
+        // What a smaller box lets show: the rows beside it, if they are
+        // known to move along; else nothing is drawn.
+        let known = match self.grows {
+            _ if less == 0 => true,
+            Grows::Up => {
+                grid.outside.shifts && !state.line.killed && less < 3 && self.top > less + 1
+            }
+            Grows::Down => {
+                self.edge == Edge::Band
+                    || (edge + 1..=self.last).all(|y| grid.row_text(y).is_empty())
+            }
+            Grows::Unknown => false,
+        };
+        if !known {
             return None;
         }
         let place = rows.carets.get(state.line.caret)?;
@@ -242,19 +275,28 @@ impl Shape {
             cells: Vec::new(),
         };
         if top != self.top {
-            // The upper edge moves up as it is.
+            // The upper edge moves as it is, and what was above it comes
+            // down behind it.
             out.row(self.top - 1, top - 1);
+            for down in 0..less {
+                out.row(self.top - 2 - down, top - 2 - down);
+            }
         }
         for y in 0..rows.count {
             self.text_row(&mut out, &rows, state, top, y);
         }
         let below = top + rows.count;
-        let edge = self.top + self.rows;
         if below != edge && self.grows == Grows::Down {
-            for y in edge..=self.last {
+            // Hints under a rule come and go with the text; lines under a
+            // band stay and move.
+            let last = match self.edge {
+                Edge::Band => self.last,
+                _ => edge,
+            };
+            for y in edge..=last {
                 out.row(y, below + (y - edge));
             }
-            for y in below + (self.last - edge) + 1..=self.last {
+            for y in below + (last - edge) + 1..=last {
                 for x in 0..grid.cols {
                     out.put(x, y, " ", Style::default(), 1, false);
                 }
@@ -270,6 +312,15 @@ impl Shape {
         let grid = out.grid;
         let on = |x: u16| look(grid, x, self.top);
         for x in 0..self.left {
+            if y == 0 && x == self.mark() && state.line.mode != self.mode(grid, self.top) {
+                let (mark, style) = match (state.line.mode, &grid.outside.mark) {
+                    (Some(mode), _) => (mode.to_string(), on(x)),
+                    (None, Some((mark, style))) => (mark.clone(), *style),
+                    (None, None) => (" ".to_owned(), on(x)),
+                };
+                out.put(x, top, &mark, style, 1, false);
+                continue;
+            }
             match grid.slot(x, self.top) {
                 Some(slot) if y == 0 || self.edge == Edge::Frame && x == 0 => {
                     out.copy(slot, x, top + y);

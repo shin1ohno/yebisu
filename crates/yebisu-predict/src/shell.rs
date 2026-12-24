@@ -24,6 +24,9 @@ pub(crate) enum Editor {
     Pager,
     /// Python 3.13's own prompt.
     Pyrepl,
+    /// Python's other prompt. It may be GNU readline or libedit, which take
+    /// other characters for a word.
+    Readline,
     /// The kernel's line discipline: no editor at all.
     Tty,
     Zsh,
@@ -234,7 +237,8 @@ fn kind(key: &Key, at_end: bool) -> Edit {
 fn plain_reader(name: &str) -> bool {
     const READERS: [&str; 11] = [
         // keep-sorted start
-        "bc", "cat", "dc", "ed", "grep", "head", "sed", "sort", "tail", "tee", "wc",
+        "bc", "cat", "dc", "ed", "grep", "head", "sed", "sort", "tail", "tee",
+        "wc",
         // keep-sorted end
     ];
     READERS.contains(&name)
@@ -253,7 +257,7 @@ impl Editor {
                 if bracketed? {
                     Self::Pyrepl
                 } else {
-                    Self::Bash
+                    Self::Readline
                 }
             }
             "zsh" => Self::Zsh,
@@ -301,6 +305,9 @@ impl Editor {
             };
         }
         let last = end.max(at);
+        if self == Self::Readline && (!ctrl || c == 'w') {
+            return None;
+        }
         if !ctrl {
             return Some(match c {
                 'b' => Deed::Move(self.left(line)),
@@ -355,10 +362,10 @@ impl Editor {
         let bound = match self {
             Self::Bash | Self::Fish => true,
             Self::Node => !alt,
-            Self::Pager | Self::Pyrepl | Self::Tty | Self::Zsh => false,
+            Self::Pager | Self::Pyrepl | Self::Readline | Self::Tty | Self::Zsh => false,
         };
         match name {
-            Named::Backspace if alt && self != Self::Tty => {
+            Named::Backspace if alt && !matches!(self, Self::Readline | Self::Tty) => {
                 Some(Deed::Cut(self.left(line), line.caret))
             }
             Named::Left if bound => Some(Deed::Move(self.left(line))),

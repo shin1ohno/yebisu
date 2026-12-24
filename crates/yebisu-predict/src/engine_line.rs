@@ -65,7 +65,12 @@ impl Engine {
                 lock.field.top,
             );
         }
-        let _ = write!(told, " left {} open {}", self.left, self.front.open.is_open());
+        let _ = write!(
+            told,
+            " left {} open {}",
+            self.left,
+            self.front.open.is_open()
+        );
         for pending in &self.pending {
             let kind = match &pending.key {
                 Key::Text(_) => "text".to_owned(),
@@ -79,7 +84,11 @@ impl Engine {
                 (!pending.seen, " ahead"),
                 (pending.kept, " kept"),
             ];
-            let flags: String = flags.iter().filter(|(on, _)| *on).map(|(_, f)| *f).collect();
+            let flags: String = flags
+                .iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, f)| *f)
+                .collect();
             let _ = write!(told, " [{} {kind}{flags}]", pending.number);
         }
         told
@@ -109,7 +118,10 @@ impl Engine {
             && self.front.governs()
             && !(self.front.alternate.is_none()
                 && self.front.bracketed != Some(false)
-                && self.grid.caret.is_some_and(|c| insert_mode(&self.grid, c.y)))
+                && self
+                    .grid
+                    .caret
+                    .is_some_and(|c| insert_mode(&self.grid, c.y)))
     }
 
     /// The same for the line that is locked.
@@ -164,7 +176,9 @@ impl Engine {
             let last = line.floor.checked_sub(1).and_then(|at| line.glyphs.get(at));
             let signed = || {
                 let before = line.glyphs.iter().take(line.floor).rev();
-                let last = before.map(|glyph| glyph.sym.as_str()).find(|sym| !sym.trim().is_empty());
+                let last = before
+                    .map(|glyph| glyph.sym.as_str())
+                    .find(|sym| !sym.trim().is_empty());
                 last.is_some_and(|sym| trust::sigil(sym).is_some())
             };
             lock.prompt.trust >= Some(Trust::Memory)
@@ -274,7 +288,14 @@ impl Engine {
     /// or its line stands above the caret, or it is overdue and what stands
     /// on the line cannot be from before it.
     fn taken(&self, now: Duration, at: usize, found: &Found, floor: Option<usize>) -> bool {
-        if self.left || self.submitted() {
+        // The editor shows what was typed before it leaves the line, so with
+        // a letter still missing it left for a submit from before.
+        let shown = !self
+            .pending
+            .iter()
+            .take(at)
+            .any(|pending| matches!(pending.key, Key::Text(_)));
+        if self.left && shown || self.submitted() {
             return true;
         }
         let Some(pending) = self.pending.get(at) else {
@@ -307,11 +328,10 @@ impl Engine {
         let empty = |glyphs: &[Glyph]| glyphs.iter().all(|glyph| glyph.sym.blank());
         match sent {
             Some(_) if bare => !reads,
-            _ if empty(rest) => {
-                self.lock
-                    .as_ref()
-                    .is_some_and(|lock| !same_text(&lock.base.line.glyphs, &found.line.glyphs))
-            }
+            _ if empty(rest) => self
+                .lock
+                .as_ref()
+                .is_some_and(|lock| !same_text(&lock.base.line.glyphs, &found.line.glyphs)),
             Some(sent) => {
                 !same_text(&sent.line.glyphs, &found.line.glyphs)
                     && self
@@ -410,11 +430,13 @@ impl Engine {
         let text = sent.map(|sent| {
             let line = &sent.line;
             let typed = line.glyphs.get(line.floor..).unwrap_or_default();
-            typed.iter().map(|glyph| glyph.sym.as_str()).collect::<String>()
+            typed
+                .iter()
+                .map(|glyph| glyph.sym.as_str())
+                .collect::<String>()
         });
-        let showed = |lock: &&Lock| {
-            lock.proven && text.as_ref().is_some_and(|text| !text.trim().is_empty())
-        };
+        let showed =
+            |lock: &&Lock| lock.proven && text.as_ref().is_some_and(|text| !text.trim().is_empty());
         self.front.candidate = self.lock.as_ref().filter(showed).map(|lock| lock.prompt.id);
         self.front.wary = text.as_ref().is_none_or(|text| {
             text.split(|c: char| !c.is_alphanumeric())
@@ -428,12 +450,16 @@ impl Engine {
 
     /// The line around the caret with all of its rows.
     fn read_again(&self, found: Found, caret: Caret) -> Found {
-        let prompt = self.lock.as_ref().filter(|_| self.front.editing()).map(|lock| {
-            let line = &lock.base.line;
-            let laid = lock.field.lay(line, self.grid.rows);
-            let rows = laid.map_or(0, |laid| laid.end.1.saturating_sub(lock.field.top) + 1);
-            (line.glyphs.get(..line.floor).unwrap_or_default(), rows)
-        });
+        let prompt = self
+            .lock
+            .as_ref()
+            .filter(|_| self.front.editing())
+            .map(|lock| {
+                let line = &lock.base.line;
+                let laid = lock.field.lay(line, self.grid.rows);
+                let rows = laid.map_or(0, |laid| laid.end.1.saturating_sub(lock.field.top) + 1);
+                (line.glyphs.get(..line.floor).unwrap_or_default(), rows)
+            });
         find_line(&self.grid, caret, self.editor(), prompt).unwrap_or(found)
     }
 
@@ -624,7 +650,7 @@ impl Engine {
             self.same_place(now, found, caret, floor, count);
             return;
         }
-        if untouched
+        if was.caret <= floor
             && changed
             && found.line.caret >= was.caret
             && self.pending.iter().all(|pending| !pending.seen)
@@ -729,7 +755,13 @@ impl Engine {
     }
 
     /// `born`: since when the line is on the screen.
-    pub(super) fn lock_line(&mut self, born: Duration, mut found: Found, caret: Caret, proven: bool) {
+    pub(super) fn lock_line(
+        &mut self,
+        born: Duration,
+        mut found: Found,
+        caret: Caret,
+        proven: bool,
+    ) {
         if self.editor() == Some(Editor::Tty) && found.field.wrap == Wrap::Char {
             found.field.wrap = Wrap::Late;
         }
@@ -798,8 +830,7 @@ impl Engine {
                 }
                 continue;
             }
-            let unseen =
-                matches!(front.key, Key::Text(_)) && front.seen && front.state.is_some();
+            let unseen = matches!(front.key, Key::Text(_)) && front.seen && front.state.is_some();
             if let Some(lock) = self.lock.as_mut().filter(|lock| unseen && !lock.odd) {
                 // Typing does not show here.
                 lock.proven = false;
@@ -821,7 +852,9 @@ impl Engine {
                     .pending
                     .get(count - 1)
                     .and_then(|pending| pending.state.as_ref())
-                    .is_some_and(|state| draw::fit(&self.grid, caret, lock, &[state], true).is_some())
+                    .is_some_and(|state| {
+                        draw::fit(&self.grid, caret, lock, &[state], true).is_some()
+                    })
         })
     }
 }

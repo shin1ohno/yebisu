@@ -28,8 +28,7 @@ impl Glyph {
     /// The same letter, perhaps in the other case.
     pub(crate) fn alike(&self, shown: &str) -> bool {
         self.sym.as_str() == shown
-            || self.sym.as_str().to_lowercase() == shown.to_lowercase()
-                && !shown.trim().is_empty()
+            || self.sym.as_str().to_lowercase() == shown.to_lowercase() && !shown.trim().is_empty()
     }
 
     /// Takes the letter as the program shows it.
@@ -85,6 +84,16 @@ pub(crate) struct Line {
     pub(crate) floor: usize,
     /// The column a run of up and down keys in a box keeps to.
     pub(crate) goal: Option<u16>,
+    /// Text or a line was killed since the last screen: Claude Code changes the hint
+    /// on the row above its box.
+    pub(crate) killed: bool,
+    /// The mark a box shows in place of its usual one: `!` for commands.
+    pub(crate) mode: Option<char>,
+    /// Esc was the last key: another one may clear the text.
+    pub(crate) escaped: bool,
+    /// The text was found on the screen, not typed here: it may be a message
+    /// from the history, where up and down go on through the history.
+    pub(crate) foreign: bool,
 }
 
 impl Line {

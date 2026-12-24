@@ -13,7 +13,7 @@ use crate::hosts::mutants::{Mutant, mutated};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, SocketAddrV4},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 /// What the dial knows about its host.
@@ -65,6 +65,14 @@ pub(crate) struct Carrying {
 }
 
 impl Carrying {
+    /// The session's control, for what the core is handed besides this
+    /// stream (`Link::nudge`, `Link::lively`). Weak, as in the registry: the
+    /// stream owns the session, and its control ends with it.
+    #[allow(dead_code, reason = "core/ calls it once its own waits are gone")]
+    pub(crate) fn link(&self) -> Weak<dyn Link> {
+        Arc::downgrade(&self.link)
+    }
+
     /// Whether the session can no longer carry the core; marks the host
     /// lost when it cannot.
     fn gone(&self) -> bool {

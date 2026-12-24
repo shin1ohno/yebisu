@@ -1,0 +1,34 @@
+{
+ "sessions": [
+  {
+   "id": "claude-en",
+   "title": "Claude Code(英語)",
+   "file": "sessions/page-claude-en.jsonl",
+   "size": 46159
+  },
+  {
+   "id": "claude-ja",
+   "title": "Claude Code(日本語)",
+   "file": "sessions/page-claude-ja.jsonl",
+   "size": 25735
+  },
+  {
+   "id": "codex",
+   "title": "Codex(英語と日本語)",
+   "file": "sessions/page-codex-mixed.jsonl",
+   "size": 251130
+  },
+  {
+   "id": "vim",
+   "title": "vim",
+   "file": "sessions/page-vim.jsonl",
+   "size": 33557
+  },
+  {
+   "id": "password",
+   "title": "bash とパスワード入力",
+   "file": "sessions/page-bash-password.jsonl",
+   "size": 17711
+  }
+ ]
+}

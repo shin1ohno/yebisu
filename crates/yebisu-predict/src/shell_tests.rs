@@ -112,6 +112,12 @@ fn the_kernel_erases_only_what_is_one_byte() {
         line: line("a語", "2"),
         ghost: Vec::new(),
     };
-    let (_, next) = press(Editor::Tty, &wide, &key("backspace"), Style::default(), true);
+    let (_, next) = press(
+        Editor::Tty,
+        &wide,
+        &key("backspace"),
+        Style::default(),
+        true,
+    );
     assert_eq!(next, None);
 }

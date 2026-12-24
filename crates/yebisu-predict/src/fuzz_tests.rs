@@ -348,7 +348,10 @@ fn no_secret_is_drawn_in_random_sessions() {
 #[test]
 #[ignore = "prints one session"]
 fn one_session_aloud() {
-    if let Some(seed) = std::env::var("FUZZ_SEED").ok().and_then(|seed| seed.parse().ok()) {
+    if let Some(seed) = std::env::var("FUZZ_SEED")
+        .ok()
+        .and_then(|seed| seed.parse().ok())
+    {
         println!("{:?}", session(seed));
     }
 }

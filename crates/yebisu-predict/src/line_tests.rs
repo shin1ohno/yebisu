@@ -122,7 +122,11 @@ impl Stage {
 
 #[test]
 fn a_shells_first_prompt_shows_typing_at_once() {
-    for (name, prompt) in [("bash", "$ "), ("-zsh", "lab% "), ("/usr/bin/fish", "~/demo> ")] {
+    for (name, prompt) in [
+        ("bash", "$ "),
+        ("-zsh", "lab% "),
+        ("/usr/bin/fish", "~/demo> "),
+    ] {
         let mut stage = Stage::at(name, prompt, true);
         assert_eq!(stage.typed("ls").drawn(), "ls", "{name}");
     }
@@ -174,7 +178,10 @@ fn a_prompt_in_another_directory_is_the_same_prompt() {
 #[test]
 fn the_kernels_echo_is_no_proof() {
     let mut stage = Stage::at("bash", "$ ", true);
-    stage.echoed("sudo ls").enter().asks("[sudo] password for lab: ");
+    stage
+        .echoed("sudo ls")
+        .enter()
+        .asks("[sudo] password for lab: ");
     stage.silent("one").enter().wait(100);
     stage.print("\r\nSorry, try again.\r\n");
     for c in ["t", "w"] {
@@ -234,7 +241,11 @@ fn a_prompt_that_ends_like_the_password_is_no_proof() {
 #[test]
 fn a_question_with_the_shells_own_prompt_draws_nothing() {
     let mut stage = Stage::at("bash", "$ ", true);
-    stage.echoed("read -s x").enter().asks("$ ").silent("hidden");
+    stage
+        .echoed("read -s x")
+        .enter()
+        .asks("$ ")
+        .silent("hidden");
     // With the shell's own line editor, which says that it reads.
     let mut stage = Stage::at("bash", "$ ", true);
     stage.echoed("ls").enter().runs("", "$ ");
@@ -257,7 +268,11 @@ fn a_submit_that_waits_behind_a_slow_key_hides_what_follows() {
 #[test]
 fn a_prompt_that_moved_is_not_the_next_prompt() {
     let mut stage = Stage::at("bash", "x\r\ny\r\n$ ", true);
-    stage.press(&control('l')).typed("sudo s").enter().typed("s");
+    stage
+        .press(&control('l'))
+        .typed("sudo s")
+        .enter()
+        .typed("s");
     stage.wait(100).print("\u{c}$ ");
     stage.typed("ecret");
     stage.print("sudo s").wait(3);
@@ -361,7 +376,10 @@ fn a_line_that_grows_past_the_last_row_scrolls_the_screen() {
     assert_eq!(stage.caret(), Some((1, bottom)));
     let cells = stage.engine.overlay().map(|overlay| overlay.cells.clone());
     let at = |x: u16, y: u16| {
-        let mut found = cells.iter().flatten().filter(|cell| (cell.x, cell.y) == (x, y));
+        let mut found = cells
+            .iter()
+            .flatten()
+            .filter(|cell| (cell.x, cell.y) == (x, y));
         found.next().map(|cell| cell.symbol.clone())
     };
     assert_eq!(at(0, 0).as_deref(), Some("2"));
@@ -411,8 +429,74 @@ fn nothing_that_is_typed_reaches_a_log() {
         },
     );
     stage.press(&paste).press(&alt).press(&named(Named::Enter));
-    let told = format!("{:?} {:?} {paste:?} {alt:?}", stage.engine, stage.engine.overlay());
+    let told = format!(
+        "{:?} {:?} {paste:?} {alt:?}",
+        stage.engine,
+        stage.engine.overlay()
+    );
     assert!(!told.contains(secret), "{told}");
     let error = crate::Error::EmptyScreen { cols: 0, rows: 0 };
     assert!(!format!("{error} {error:?}").contains(secret));
+}
+
+/// Without a hint a command may print what looks like a prompt, and the
+/// kernel echoes what is typed behind it.
+#[test]
+fn a_new_prompt_without_a_hint_has_to_come_back_first() {
+    let mut stage = Stage::untold("$ ");
+    stage.echoed("ab");
+    assert_eq!(stage.typed("c").drawn(), "c", "it was there first");
+    stage
+        .wait(100)
+        .print("c")
+        .enter()
+        .wait(100)
+        .print("\r\n% ")
+        .wait(300);
+    stage.typed("s").wait(100).print("s");
+    assert_eq!(stage.typed("e").drawn(), "", "one echo is not enough");
+    stage
+        .wait(100)
+        .print("e")
+        .enter()
+        .wait(100)
+        .print("\r\n% ")
+        .wait(300);
+    assert_eq!(stage.typed("l").drawn(), "l", "it asked again");
+}
+
+/// In tmux bracketed paste says nothing, and its name comes after its screen.
+#[test]
+fn a_multiplexer_is_read_again_once_it_is_known() {
+    let mut stage = Stage::untold("");
+    let mut hint = world::hint(true, "", &stage.shot);
+    hint.alternate_screen = Some(true);
+    let show = |stage: &mut Stage, text: &str, hint| {
+        text.chars().for_each(|c| stage.shot.put(c));
+        assert!(stage.engine.frame(stage.now, &stage.shot, hint).is_ok());
+        stage.wait(200);
+    };
+    show(&mut stage, "", hint);
+    show(&mut stage, "$ ", hint);
+    hint.program = Some("tmux: client");
+    stage.engine.hint(stage.now, hint);
+    stage.typed("a").wait(100);
+    show(&mut stage, "a", hint);
+    assert_eq!(stage.typed("b").drawn(), "b");
+}
+
+/// The Enter that ended a program was read by the shell after all, and so
+/// will be the line typed ahead of it.
+#[test]
+fn an_editor_that_leaves_before_it_shows_the_line_left_for_another() {
+    let mut stage = Stage::at("bash", "$ ", true);
+    stage.echoed("ask").enter().asks("Code: ");
+    stage.enter().typed("ls").enter().wait(100);
+    stage.shot.bracketed = true;
+    stage.print("\r\n$ ");
+    stage.shot.bracketed = false;
+    stage.print("\r\n");
+    stage.shot.bracketed = true;
+    stage.print("$ ");
+    assert_eq!(stage.typed("secret").drawn(), "");
 }

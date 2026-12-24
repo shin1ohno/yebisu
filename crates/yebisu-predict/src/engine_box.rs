@@ -1,18 +1,26 @@
 //! The engine's part for agents' input boxes: what a key does there, when a
 //! submit was taken, and how far a box is trusted.
 
-use super::{Engine, typed_style};
+use super::{Engine, Lock, Pending, typed_style};
 use crate::{
-    Key, Style,
+    Key, Named, Style,
     apply::State,
     boxed::{self, Edge, Shape},
-    boxfind::{self, field},
+    boxfind::{self, Sight, field},
     boxkeys::{self, press},
     field::{Field, Found, Wrap},
     grid::Caret,
     learn::{Edit, Prompt, leaves_line},
 };
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Duration,
+};
+
+/// How long an agent that has a key may take to show it: 180 ms were seen on
+/// a busy host. A box that shows what is typed by nature is worth waiting
+/// for; a key taken for swallowed that comes after all costs the line.
+const BOX_REDRAW: Duration = Duration::from_millis(600);
 
 fn shape(field: &Field) -> Option<Shape> {
     match field.wrap {
@@ -46,19 +54,60 @@ fn shows_by_nature(field: &Field) -> bool {
 }
 
 impl Engine {
-    pub(super) fn in_box(&self) -> bool {
-        self.lock
-            .as_ref()
-            .is_some_and(|lock| shape(&lock.field).is_some())
+    /// The locked box, if the confirmed screen still shows it.
+    pub(super) fn box_in_sight(&self) -> Option<u64> {
+        let lock = self.lock.as_ref()?;
+        let prompt = prompt(&lock.field)?;
+        let seen = lock.missed.is_none()
+            || self
+                .grid
+                .caret
+                .is_some_and(|caret| !matches!(boxfind::find(&self.grid, caret), Sight::None));
+        seen.then_some(prompt.id)
     }
 
-    /// The key as the box takes it: some keys type a newline.
-    pub(super) fn meant(&self, key: &Key) -> Option<Key> {
-        if self.in_box() {
-            boxkeys::newline(key)
+    /// How long a program that has this key may take to show it.
+    pub(super) fn redraw(&self, pending: &Pending) -> Duration {
+        let boxed = |lock: &Lock| shape(&lock.field).is_some();
+        // Of a key whose effect is not known nothing is on the screen that
+        // could turn out wrong.
+        if pending.state.is_some() && self.lock.as_ref().is_some_and(boxed) {
+            BOX_REDRAW
         } else {
-            None
+            super::REDRAW
         }
+    }
+
+    /// The oldest key did something only the program knows (a completion, a
+    /// message from the history), the box shows another text since, and no
+    /// later key can have come back yet: this text is what that key made.
+    pub(super) fn recalled(&self, found: &Found, now: Duration) -> bool {
+        let Some(lock) = &self.lock else {
+            return false;
+        };
+        let trip = self.rtt.least() * 9 / 10;
+        let back = |pending: &&Pending| pending.at + trip <= now;
+        let base = &lock.base.line;
+        shape(&found.field).is_some()
+            && prompt(&lock.field) == prompt(&found.field)
+            && self
+                .pending
+                .front()
+                .is_some_and(|front| front.state.is_none())
+            && self.pending.iter().take_while(back).count() == 1
+            && !(same_text(&base.glyphs, &found.line.glyphs) && base.caret == found.line.caret)
+    }
+
+    /// The key as the box takes it: some keys that leave a shell's line
+    /// type a newline or delete a letter here.
+    pub(super) fn meant(&self, key: &Key) -> Option<Key> {
+        let lock = self.lock.as_ref()?;
+        let shape = shape(&lock.field)?;
+        let state = match self.pending.back() {
+            Some(pending) => pending.state.as_ref(),
+            None => Some(&lock.base),
+        };
+        boxkeys::newline(key, shape.manner).or_else(|| boxkeys::deletes(key, &state?.line))
     }
 
     /// What `key` does to `state` in the locked field.
@@ -72,6 +121,14 @@ impl Engine {
         let Some(shape) = shape(field) else {
             return self.pressed_in_line(state, key, style);
         };
+        // Esc closes a menu at most, unless the box knows vim's modes; a
+        // second one would clear the text.
+        if let Key::Named(Named::Esc, mods) = key {
+            let once = mods.is_none() && !self.grid.outside.modal && !state.line.escaped;
+            let mut next = state.clone();
+            next.line.escaped = true;
+            return (Some(Edit::Escape), once.then_some(next));
+        }
         let style = match self.grid.outside.letters {
             Some(letters) if style == Style::default() => letters,
             _ => style,
@@ -122,7 +179,7 @@ impl Engine {
         shape(&lock.field)?;
         let manner = shape(&found.field)?.manner;
         let mut submits = (0..self.pending.len())
-            .filter(|&at| self.pending.get(at).is_some_and(|p| leaves_line(&p.key)));
+            .filter(|&at| self.pending.get(at).is_some_and(|p| submits(&p.key)));
         let at = submits.next()?;
         if submits.next().is_some() || at >= newest {
             return None;
@@ -151,11 +208,26 @@ impl Engine {
     }
 
     /// Keeps what the locked box tells about later screens.
-    pub(super) fn remember_box(&mut self) {
+    pub(super) fn remember_box(&mut self, before: Option<Field>) {
         if let Some(lock) = &self.lock {
+            if let Some(before) = before.as_ref().and_then(shape)
+                && let Some(now) = shape(&lock.field)
+            {
+                boxfind::watch(&mut self.grid, &before, &now);
+            }
             boxfind::remember(&mut self.grid, &lock.field, &lock.base.line);
         }
     }
+}
+
+fn submits(key: &Key) -> bool {
+    leaves_line(key) && !matches!(key, Key::Named(Named::Esc, _))
+}
+
+/// A key whose missing echo means that typing does not show.
+pub(super) fn typed(field: &Field, pending: &Pending) -> bool {
+    let known = shape(field).is_none() || pending.state.is_some();
+    known && matches!(pending.key, Key::Text(_))
 }
 
 fn same_text(one: &[crate::line::Glyph], other: &[crate::line::Glyph]) -> bool {
@@ -194,3 +266,7 @@ pub(crate) fn sent_copies(
         })
         .count()
 }
+
+#[cfg(test)]
+#[path = "engine_box_tests.rs"]
+mod tests;

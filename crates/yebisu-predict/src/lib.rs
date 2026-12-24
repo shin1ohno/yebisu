@@ -10,9 +10,12 @@
 //! works that out by comparing the screen with the results it computed for
 //! each number of pending keys, and withdraws its guess when none fits.
 //!
-//! Safety: nothing is drawn where echo has not been proven, so a password
-//! prompt shows nothing. The engine keeps no text beyond the pending keys and
-//! the input line they edit, logs nothing, and counts without content.
+//! Safety: a guess is drawn only on a line that was on the screen when its key
+//! was pressed, and only where typing is known to show: `trust.rs` lists these
+//! places, and a password prompt is none of them. The engine keeps no text
+//! beyond the pending keys, the input line they edit and the rows on the
+//! screen. It logs nothing, counts without content, and neither `Debug` nor
+//! an error prints a character.
 //!
 //! Time is a `Duration` since any fixed origin the caller picks; the engine
 //! has no clock, no thread and no I/O.

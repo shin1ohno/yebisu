@@ -34,6 +34,8 @@ pub(crate) struct Grid {
     pub(crate) rows: u16,
     slots: Vec<Slot>,
     pub(crate) caret: Option<Caret>,
+    /// The terminal's own cursor, hidden or not, stands on the caret.
+    pub(crate) parked: bool,
     /// What is known about input boxes beside the cells.
     pub(crate) outside: Outside,
 }
@@ -62,6 +64,11 @@ impl Grid {
             }
         }
         self.caret = self.find_caret(screen.cursor());
+        self.parked = self.caret.is_some_and(|caret| {
+            screen
+                .cursor()
+                .is_some_and(|cursor| (cursor.x, cursor.y) == (caret.x, caret.y))
+        });
     }
 
     pub(crate) fn slot(&self, x: u16, y: u16) -> Option<&Slot> {

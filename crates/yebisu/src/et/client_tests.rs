@@ -1,17 +1,18 @@
 //! The real client's own parts (`client.rs`): the start-up read over the
-//! bootstrap channel, and the dialer's questions to the watch before a
-//! reconnection. The session itself is yebisu-et's, tested there against
+//! bootstrap channel, the dialer's questions to the watch before a
+//! reconnection, and the core's nudges and guards on their way to the
+//! session. The session itself is yebisu-et's, tested there against
 //! its fake server.
 use super::{
-    client::{Dialer, read_id_passkey},
+    client::{CLIENT, Dialer, read_id_passkey},
     registry::Guard,
-    seam::Watch,
+    seam::{DISCONNECT_TIMEOUT, Plan, Start, Started, Watch},
     test_support::FakeRevisions,
 };
 use crate::hosts::mutants::{self, Mutant};
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
@@ -194,4 +195,49 @@ fn e2a_a_revoked_session_is_not_reconnected() {
         dialer.refusal().load(std::sync::atomic::Ordering::Acquire),
         "the refusal is not reported"
     );
+}
+
+/// How long the core's next read lasts on a stream that has nothing for it.
+fn quiet_read(stream: &mut dyn Read) -> Result<Duration, String> {
+    let started = Instant::now();
+    match stream.read(&mut [0; 16]) {
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(started.elapsed()),
+        other => Err(format!("a quiet stream returned {other:?}")),
+    }
+}
+
+/// `Link`'s defaults do nothing, so a link that forgot to pass a nudge on
+/// would only show as slow keys. etserver accepts the connection here and
+/// never answers, which leaves the session quiet for its handshake's 5 s.
+#[test]
+fn e2a_the_link_passes_nudges_and_guards_to_the_session() -> Result<(), Box<dyn std::error::Error>>
+{
+    let etserver = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let SocketAddr::V4(address) = etserver.local_addr()? else {
+        return Err("not an IPv4 address".into());
+    };
+    let revisions = FakeRevisions::new((2, 2));
+    let Started { mut stream, link } = CLIENT.start(Plan {
+        address,
+        command: "hc connect".into(),
+        disconnect_timeout: DISCONNECT_TIMEOUT,
+        bootstrap: Box::new(|_| {
+            let (channel, _) = Etterminal::new(vec![Some(LINE)]);
+            Ok(channel)
+        }),
+        watch: Arc::new(Guard::new(
+            "client-nudge@invalid.test",
+            (2, 2),
+            revisions.reader(),
+        )),
+    })?;
+    let half = Duration::from_millis(500);
+    assert!(quiet_read(&mut stream)? < half, "before the first nudge");
+    link.nudge();
+    assert!(quiet_read(&mut stream)? < half, "after a nudge");
+    let lively = link.lively();
+    assert!(quiet_read(&mut stream)? < half, "while a guard lives");
+    drop(lively);
+    assert!(quiet_read(&mut stream)? >= half, "with nothing to do");
+    Ok(())
 }

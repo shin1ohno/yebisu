@@ -129,7 +129,8 @@ impl Front {
     /// them goes to a prompt like any other.
     fn nested(&self) -> bool {
         self.name().is_some_and(|name| {
-            matches!(name, "less" | "man" | "more" | "screen" | "zellij") || name.starts_with("tmux")
+            matches!(name, "less" | "man" | "more" | "screen" | "zellij")
+                || name.starts_with("tmux")
         })
     }
 
@@ -138,19 +139,8 @@ impl Front {
     pub(crate) fn governs(&self) -> bool {
         const OTHERS: [&str; 13] = [
             // keep-sorted start
-            "claude",
-            "codex",
-            "emacs",
-            "hx",
-            "kak",
-            "micro",
-            "nano",
-            "nvim",
-            "pico",
-            "vi",
-            "view",
-            "vim",
-            "vimdiff",
+            "claude", "codex", "emacs", "hx", "kak", "micro", "nano", "nvim", "pico", "vi", "view",
+            "vim", "vimdiff",
             // keep-sorted end
         ];
         let editor = self.name().is_some_and(|name| OTHERS.contains(&name));

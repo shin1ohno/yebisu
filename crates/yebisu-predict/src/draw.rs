@@ -185,8 +185,7 @@ pub(crate) fn echoed(
             .iter()
             .take(run.first)
             .rfind(|(key, _)| crate::learn::leaves_line(key));
-        let taken =
-            submitted.is_none_or(|(_, sent)| sent.is_some_and(|sent| sent.y != caret.y));
+        let taken = submitted.is_none_or(|(_, sent)| sent.is_some_and(|sent| sent.y != caret.y));
         let sent = match run.first {
             0 => from.or_else(|| keys.first().and_then(|(_, sent)| *sent)),
             first => keys.get(first).and_then(|(_, sent)| *sent),
@@ -195,9 +194,7 @@ pub(crate) fn echoed(
             && sent.is_none_or(|sent| {
                 // On its own row the caret went as far as the letters are
                 // wide: a key that never showed leaves them too short.
-                submitted.is_some()
-                    || sent.y != caret.y
-                    || sent.x + run.width == caret.x
+                submitted.is_some() || sent.y != caret.y || sent.x + run.width == caret.x
             });
         let fits = taken && run.glyphs > 0 && (whole || run.glyphs >= SURE);
         if fits && best.as_ref().is_none_or(|best| run.glyphs > best.glyphs) {

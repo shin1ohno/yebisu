@@ -100,7 +100,10 @@ fn blocks(mut open: u8, line: &str) -> u8 {
                 _ => {}
             }
         }
-        begins = matches!(word, ";" | "do" | "then" | "else" | "|" | "||" | "&&" | "{" | "!");
+        begins = matches!(
+            word,
+            ";" | "do" | "then" | "else" | "|" | "||" | "&&" | "{" | "!"
+        );
     }
     open
 }
