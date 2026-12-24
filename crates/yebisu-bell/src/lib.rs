@@ -22,22 +22,22 @@
 //! - [`config`], [`paths`], [`random`]: the owner's settings, the private state
 //!   directory and this host's identity, and fresh identifiers.
 
-pub mod changes;
+pub mod addresses;
 pub mod apns;
+pub mod auth;
+pub mod changes;
 pub mod clock;
 pub mod config;
+pub mod devices;
 mod error;
 pub mod herdr;
-pub mod addresses;
-pub mod auth;
-pub mod devices;
 pub mod http;
 pub mod hub;
 pub mod origin;
 pub mod paths;
+pub mod push;
 pub mod random;
 pub mod record;
-pub mod push;
 pub mod source;
 pub mod terminals;
 pub mod tls;

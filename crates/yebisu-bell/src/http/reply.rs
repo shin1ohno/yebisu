@@ -72,9 +72,16 @@ impl From<Error> for Refusal {
             Error::Refused(_) => Self::new(Http::CONFLICT, "refused"),
             Error::Busy | Error::Stopped(_) => Self::new(Http::SERVICE_UNAVAILABLE, "busy"),
             Error::Undecided => Self::new(Http::GATEWAY_TIMEOUT, "undecided"),
-            Error::Certificates(_) | Error::File { .. } | Error::Listen { .. } | Error::Random => {
-                Self::INTERNAL
-            }
+            // The terminal server or Git of the host answered badly or not at all.
+            Error::Herdr(_) => Self::new(Http::BAD_GATEWAY, "terminal_unavailable"),
+            Error::Changes(_) => Self::new(Http::BAD_GATEWAY, "changes_unavailable"),
+            Error::Certificates(_)
+            | Error::File { .. }
+            | Error::Listen { .. }
+            | Error::PushKey(_)
+            | Error::Random
+            | Error::Tls(_)
+            | Error::TrialEndpoint => Self::INTERNAL,
         }
     }
 }
