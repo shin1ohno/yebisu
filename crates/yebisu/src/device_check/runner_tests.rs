@@ -480,11 +480,19 @@ fn a_cue_is_followed_however_late_the_poll_is(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_cue_counts_from_the_gestures_beginning(cx: &mut TestAppContext) {
     let bench = Bench::new("start-cue");
-    let (view, cx) = bench.launch(cued("start", 2000), cx);
+    let mut both = option_catalog();
+    both.gestures[0].prepare.clear();
+    both.gestures.extend(cued("start", 2000).gestures);
+    let (view, cx) = bench.launch(both, cx);
     first_turn(&view, cx);
-    // Nothing is recorded meanwhile: the owner reads the card.
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    // The gesture before closes long after the last event, and nothing is
+    // recorded after that either: the owner reads the card.
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(gesture(&view, cx).0, "look");
     for (ahead, acts) in [(1000, 0), (1900, 0), (2500, 1), (3000, 0)] {
-        poll_ahead(&view, cx, Duration::from_millis(ahead));
+        poll_ahead(&view, cx, QUIET + Duration::from_millis(ahead));
         assert_eq!(host_acts().len(), acts, "after {ahead} ms");
     }
 }

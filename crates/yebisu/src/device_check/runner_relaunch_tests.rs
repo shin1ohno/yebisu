@@ -214,7 +214,7 @@ fn a_window_opened_again_in_the_same_process_is_no_relaunch(cx: &mut TestAppCont
         this.device_check.run().is_some()
     });
     received("now");
-    poll_ahead(&view, cx, QUIET);
+    poll_ahead(&view, cx, Duration::ZERO);
     assert_eq!(
         standing(&view, cx),
         Standing::Open,

@@ -305,14 +305,10 @@ impl Run {
     }
 
     fn recorded(&mut self, store: &mut Store, stamped: Stamped) {
+        self.written = stamped.seq;
         self.last_ms = stamped.ms;
         self.events += 1;
         self.unjudged = self.unjudged.max(1);
-        if stamped.seq > self.written + 1 {
-            // The session recorded something itself in between.
-            return self.write_new(store);
-        }
-        self.written = stamped.seq;
         store.event(stamped);
     }
 
