@@ -38,6 +38,11 @@ impl Template {
         })
     }
 
+    /// The cleaned text, without the photos.
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
     /// How many host paths `render` needs.
     pub fn images(&self) -> usize {
         self.images

@@ -1,10 +1,11 @@
 //! One message on its way to a pane.
 //!
 //! The app calls `step` often and does what it says, then tells the result
-//! with `report`. Upload, Paste, Return and Cancel come at most once each.
+//! with `report`. Upload, Paste, Type, Right, Return and Cancel come at most
+//! once each.
 //! Without a report that the paste went out or failed, the message counts as
 //! maybe sent, never as unsent.
-use super::Template;
+use super::{Reader, Template};
 
 /// How long a message waits for its terminal.
 pub const TARGET_WAIT_MS: u64 = 5_000;
@@ -111,6 +112,12 @@ pub enum Step {
     Upload,
     /// Paste this text as one paste.
     Paste(String),
+    /// Type this one key, not as a paste: it answers a question. Report it
+    /// as a paste.
+    Type(String),
+    /// Press the Right arrow, so the program does not take the Return that
+    /// follows as a part of the paste.
+    Right,
     /// Press Return.
     Return,
     /// Stop the upload or the paste, then report what happened.
@@ -159,6 +166,7 @@ pub struct Outbox {
     id: SendId,
     target: Target,
     template: Template,
+    reader: Reader,
     press_return: bool,
     /// True after the person cancelled: Return is not pressed any more.
     cancelled: bool,
@@ -180,11 +188,20 @@ impl Outbox {
             id,
             target,
             template,
+            reader: Reader::default(),
             press_return,
             cancelled: false,
             state: State::Waiting(None),
             since_ms: now_ms,
         }
+    }
+
+    /// The same message for a program that needs more than a paste.
+    pub fn read_by(mut self, reader: Reader) -> Self {
+        // The key alone is the answer; a Return would answer the next question.
+        self.press_return &= reader.answer(&self.template).is_none();
+        self.reader = reader;
+        self
     }
 
     /// The number of this try.
@@ -254,6 +271,9 @@ impl Outbox {
             // runs a message that the person stopped.
             State::Pasted if elsewhere || self.cancelled => self.finish(Sent::ReturnSkipped),
             State::Pasted if front.is_some() && waited >= RETURN_DELAY_MS => {
+                if std::mem::take(&mut self.reader.key_first) {
+                    return Step::Right;
+                }
                 self.state = State::Returned;
                 Step::Return
             }
@@ -307,6 +327,11 @@ impl Outbox {
         if paths.is_none() && self.template.images() > 0 {
             self.enter(State::Uploading, now_ms);
             return Step::Upload;
+        }
+        if let Some(key) = self.reader.answer(&self.template) {
+            let key = key.to_owned();
+            self.enter(State::Pasting, now_ms);
+            return Step::Type(key);
         }
         match self.template.render(&paths.unwrap_or_default()) {
             Ok(text) => {

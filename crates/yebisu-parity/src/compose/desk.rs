@@ -4,7 +4,7 @@
 //! confirmed or the person discards it, and one tap on Send sends once.
 use super::{
     AttachFailure, AttachmentId, AttachmentState, Composer, Draft, DraftKey, Drafts, Outbox, Phase,
-    Report, SendId, Step, Target, Template, attach,
+    Reader, Report, SendId, Step, Target, Template, attach,
 };
 use crate::{Error, Result};
 
@@ -111,8 +111,19 @@ impl Desk {
     /// `target` is the terminal that the sheet was opened for. After an error
     /// nothing is on its way, and the sheet is open again with the reason.
     pub fn send(&mut self, sheet: &mut Composer, target: Target, now_ms: u64) -> Result<Outgoing> {
+        self.send_to(sheet, target, Reader::default(), now_ms)
+    }
+
+    /// `send` for a program that needs more than a paste; see `Reader`.
+    pub fn send_to(
+        &mut self,
+        sheet: &mut Composer,
+        target: Target,
+        reader: Reader,
+        now_ms: u64,
+    ) -> Result<Outgoing> {
         let composed = sheet.accepted()?;
-        let result = self.start(sheet, target, composed, now_ms);
+        let result = self.start(sheet, target, reader, composed, now_ms);
         sheet.answered(result.as_ref().err().cloned());
         result
     }
@@ -182,6 +193,7 @@ impl Desk {
         &mut self,
         sheet: &Composer,
         target: Target,
+        reader: Reader,
         composed: bool,
         now_ms: u64,
     ) -> Result<Outgoing> {
@@ -199,7 +211,8 @@ impl Desk {
         self.drafts.hold(sheet.key());
         self.remember(sheet);
         let id = SendId(self.number());
-        let outbox = Outbox::new(id, target, template.clone(), press_return, now_ms);
+        let outbox =
+            Outbox::new(id, target, template.clone(), press_return, now_ms).read_by(reader);
         self.sending = Some((sheet.key().clone(), outbox));
         Ok(Outgoing {
             id,
