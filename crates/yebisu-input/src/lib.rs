@@ -18,7 +18,7 @@ mod press;
 pub mod world;
 
 pub use crate::{
-    core::Core,
+    core::{Core, Native},
     document::Document,
     effect::{Answer, Effect, FieldEvent, Item, Keymap, NoKeys, Phase, Route, Why},
     error::{Error, Result},

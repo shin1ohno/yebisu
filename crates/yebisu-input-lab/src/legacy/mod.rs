@@ -283,7 +283,7 @@ fn host(name: Name) -> usize {
 }
 
 impl Machine for Legacy {
-    fn new(app: &App) -> Self {
+    fn new(app: &App, _: bool) -> Self {
         let mut legacy = Self {
             views: [View::new(), View::new()],
             at: host(app.shown),
@@ -417,9 +417,6 @@ impl Machine for Legacy {
         all
     }
 
-    fn holds_repeat(&self) -> bool {
-        self.views.iter().any(|view| view.input.holds_repeat()) || self.handoff.holds_repeat()
-    }
     fn has_band(&self, app: &App) -> bool {
         self.band_shown(app)
     }

@@ -51,7 +51,8 @@ pub enum Replaced {
 }
 
 pub trait Machine: Clone + Eq + Hash + Send {
-    fn new(app: &App) -> Self;
+    /// `late`: UIKit types a press from the main queue.
+    fn new(app: &App, late: bool) -> Self;
 
     /// `app` changed by `step`.
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out>;
@@ -61,6 +62,12 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// A press UIKit offers to the app first.
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>);
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
+    /// The Control key went down.
+    fn control_down(&mut self) {}
+    /// `Timing::Announced`: UIKit got a press the app was not asked about.
+    fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
+        Vec::new()
+    }
     /// Whether a printable press goes to the input source first.
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>);
     /// `whole`: UIKit names the marked range, as when it unmarks.
@@ -70,6 +77,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn band_control(&mut self, app: &App) -> Vec<Out>;
     fn band_key(&mut self, app: &App, stroke: &Stroke) -> Vec<Out>;
 
+    /// Whether the text view is first responder and a hardware key is down,
+    /// as the app can read at any time.
+    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: bool) -> Vec<Out> {
+        Vec::new()
+    }
     fn quiet(&mut self, app: &App) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
@@ -85,17 +97,17 @@ pub trait Machine: Clone + Eq + Hash + Send {
 
     /// The answer to `accepts_text_input`.
     fn accepts(&self, app: &App) -> bool;
+    /// Whether the app asks for first responder with every frame in which the
+    /// text view should have it and does not.
+    fn reclaims(&self) -> bool {
+        false
+    }
     /// The marked text UIKit reads back.
     fn marked(&self, app: &App) -> String;
     /// The text a field shows, marked text included.
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.
     fn holds(&self) -> String;
-    /// Whether it still means to send a repeat of a key without text, so that
-    /// its later arrival is not one nobody asked for.
-    fn holds_repeat(&self) -> bool {
-        false
-    }
     /// Whether the key band is on the screen; nobody can press it otherwise.
     fn has_band(&self, _: &App) -> bool {
         true

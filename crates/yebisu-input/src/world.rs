@@ -95,6 +95,9 @@ pub struct Options {
     pub command_is_control: bool,
     /// The program wants releases and repeats.
     pub report_all: bool,
+    /// UIKit types a press from a block on the main queue, as in an iPad app
+    /// on a Mac, and not inside the press, as on an iPad.
+    pub text_is_late: bool,
 }
 
 /// Everything the core needs to know about the app.

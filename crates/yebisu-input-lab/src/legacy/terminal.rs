@@ -360,11 +360,6 @@ impl TerminalInput {
         }
     }
 
-    pub fn holds_repeat(&self) -> bool {
-        let mut items = self.pending.iter().flat_map(|pending| &pending.fifo);
-        items.any(|item| matches!(item, Item::Key(_, Phase::Repeat)))
-    }
-
     /// Epochs and revisions are only ever compared with the current ones, so
     /// a run stays finite when the current ones become 1 and all others 0.
     pub fn settle(&mut self, epoch: u16) {

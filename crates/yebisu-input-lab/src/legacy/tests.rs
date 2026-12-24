@@ -4,6 +4,7 @@ use crate::{
     app::App,
     sim::{Event, Sim},
     uikit::Timing,
+    web::step,
 };
 use yebisu_input::{Item, Phase};
 
@@ -12,7 +13,7 @@ fn run(steps: &str) -> (Vec<String>, Sim<Legacy>) {
     let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
     let mut arrived = Vec::new();
     for word in steps.split_whitespace() {
-        let Some(step) = trace::step(word) else {
+        let Some(step) = step(word) else {
             panic!("no step {word}");
         };
         assert!(sim.steps().contains(&step), "{word} is not offered");
@@ -37,8 +38,8 @@ fn arrived(steps: &str) -> Vec<String> {
 
 #[test]
 fn a_letter_arrives_once() {
-    assert_eq!(arrived("press:letter lift:letter"), ["A:a"]);
-    assert_eq!(arrived("soft-letter soft-return"), ["A:a", "A:<enter>"]);
+    assert_eq!(arrived("press:letter lift:letter"), ["A:1"]);
+    assert_eq!(arrived("soft-letter soft-return"), ["A:1", "A:<enter>"]);
 }
 
 /// find/regression_tests.rs d2, d5: the closing Escape stays with the UI and
@@ -47,9 +48,9 @@ fn a_letter_arrives_once() {
 fn escape_closes_find_and_the_next_letter_reaches_the_terminal() {
     assert_eq!(
         arrived(
-            "press:find lift:find press:letter lift:letter press:escape repeat lift:escape press:letter"
+            "press:open:find lift:open:find press:letter lift:letter press:escape repeat lift:escape press:letter"
         ),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -68,8 +69,8 @@ fn settings_closed_over_find_leaves_the_focus_nowhere() {
 #[test]
 fn typing_during_a_switch_is_dropped() {
     assert_eq!(
-        arrived("switch-tab:b press:letter lift:letter answer acquire press:letter"),
-        ["B:a"]
+        arrived("switch-tab:B press:letter lift:letter answer acquire press:letter"),
+        ["B:1"]
     );
 }
 
@@ -77,7 +78,7 @@ fn typing_during_a_switch_is_dropped() {
 /// until the text view was replaced.
 #[test]
 fn a_cut_composition_fences_until_the_view_is_replaced() {
-    let cut = "switch-source press:letter lift:letter remote-focus:b";
+    let cut = "switch-source press:letter lift:letter remote-focus:B";
     let (_, sim) = run(cut);
     assert!(sim.input.input().requires_gesture());
     // A refused mark hardens the fence; the release of its key asks for the
@@ -85,7 +86,7 @@ fn a_cut_composition_fences_until_the_view_is_replaced() {
     let (arrived, sim) = run(&format!(
         "{cut} press:letter lift:letter turn press:letter lift:letter accept"
     ));
-    assert_eq!(arrived, ["B:a"]);
+    assert_eq!(arrived, ["B:1"]);
     assert!(!sim.input.input().requires_gesture());
 }
 
@@ -95,7 +96,7 @@ fn a_cut_composition_fences_until_the_view_is_replaced() {
 fn letters_typed_before_the_palette_key_is_up_are_lost() {
     assert_eq!(
         arrived("open:palette press:escape press:letter lift:escape lift:letter turn press:letter"),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -104,10 +105,10 @@ fn letters_typed_before_the_palette_key_is_up_are_lost() {
 fn input_behind_a_cancelled_paste_is_dropped() {
     assert_eq!(
         arrived("press:paste lift:paste press:letter lift:letter paste-ready"),
-        ["A:<paste>", "A:a"]
+        ["A:<paste>", "A:1"]
     );
     assert!(
-        arrived("press:paste lift:paste press:letter lift:letter remote-focus:b paste-ready")
+        arrived("press:paste lift:paste press:letter lift:letter remote-focus:B paste-ready")
             .is_empty()
     );
 }
@@ -121,13 +122,13 @@ fn a_failed_rename_holds_typing_until_a_tap() {
         arrived(
             "open:rename turn drop press:return lift:return turn redial frame acquire press:letter"
         ),
-        ["A:a"]
+        ["A:1"]
     );
     let failed = "open:rename turn press:letter lift:letter drop press:return lift:return turn redial frame acquire";
     assert!(arrived(&format!("{failed} press:letter lift:letter")).is_empty());
     assert_eq!(
         arrived(&format!("{failed} tap-terminal press:letter")),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -137,23 +138,6 @@ fn a_failed_rename_holds_typing_until_a_tap() {
 fn a_resize_queues() {
     assert_eq!(
         arrived("resize press:letter lift:letter press:return lift:return frame"),
-        ["A:a", "A:<enter>"]
+        ["A:1", "A:<enter>"]
     );
-}
-
-#[test]
-fn every_offered_step_has_a_word() {
-    let mut sims = vec![Sim::<Legacy>::new(App::default(), Timing::AtOnce)];
-    for _ in 0..2 {
-        let mut next = Vec::new();
-        for sim in &sims {
-            for step in sim.steps() {
-                assert_eq!(trace::step(&trace::word(step)), Some(step));
-                let mut sim = sim.clone();
-                sim.apply(step);
-                next.push(sim);
-            }
-        }
-        sims = next;
-    }
 }

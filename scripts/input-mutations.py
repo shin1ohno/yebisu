@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Put each past input fault back into the new core and require its test to fail.
+
+    input-mutations.py [CASE ...]        every case, or only the named ones (F15, F15.2)
+    input-mutations.py --check-anchors   only: every core fault has a case, every anchor is unique
+    input-mutations.py --list            the cases and their tests
+
+crates/yebisu-input-lab/past-faults.json names the faults and the test that
+has to catch each one. A case (scripts/input_mutation_cases.py) is the change
+that puts the fault back, in the form it would take in the new core. The
+changes are made in a copy under target/input-mutations, never in the working
+tree.
+
+Prints `INPUT_MUTATION <case>: <test> CAUGHT|SURVIVED|HUNG|DID NOT COMPILE` for
+each case and why the test failed. Exits non-zero unless every case is caught
+and the unchanged copy passes.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from input_mutation_cases import CASES  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+CRATES = ("crates/yebisu-input", "crates/yebisu-input-lab")
+RECORDS = "crates/yebisu-input-lab/past-faults.json"
+TESTS = "crates/yebisu-input-lab/tests/past_faults"
+
+
+def replaced(source, before, after):
+    count = source.count(before)
+    if count != 1:
+        raise ValueError(f"anchor must occur exactly once, found {count}: {before!r}")
+    return source.replace(before, after, 1)
+
+
+def parts(root=ROOT):
+    """Every part of every record: {(fault, part): part}."""
+    records = json.loads((root / RECORDS).read_text(encoding="utf-8"))
+    return {(record["id"], at): part for record in records
+            for at, part in enumerate([record, *record.get("more", [])])}
+
+
+def mutated(case, root=ROOT):
+    """The files of `case` with its changes: {path: text}."""
+    texts = {}
+    for path, before, after in case.edits:
+        source = texts.get(path) or (root / path).read_text(encoding="utf-8")
+        texts[path] = replaced(source, before, after)
+    return texts
+
+
+def problems(cases=CASES, root=ROOT):
+    """What keeps the list and the cases from being complete."""
+    listed = parts(root)
+    core = {key for key, part in listed.items() if part["layer"] == "core"}
+    covered = [(case.fault, case.part) for case in cases]
+    found = [f"{fault} part {part}: a fault of the core without a case" for fault, part in sorted(core - set(covered))]
+    found += [f"{fault} part {part}: a case without a fault of the core" for fault, part in sorted(set(covered) - core)]
+    found += [f"{fault} part {part}: two cases" for fault, part in sorted(set(covered)) if covered.count((fault, part)) > 1]
+    for fault, part in sorted(core):
+        module, _, function = listed[fault, part]["check"].partition("::")
+        source = root / TESTS / f"{module}.rs"
+        tests = re.findall(rf"#\[test\]\s+fn {re.escape(function)}\(", source.read_text(encoding="utf-8")) if source.is_file() else []
+        if len(tests) != 1:
+            found.append(f"{fault} part {part}: no test {module}::{function}")
+    for case in cases:
+        try:
+            if all(before == after for _, before, after in case.edits):
+                raise ValueError("changes nothing")
+            mutated(case, root)
+        except (OSError, ValueError) as error:
+            found.append(f"{case.name}: {error}")
+    return found
+
+
+def bounded(command, timeout, **options):
+    """Runs `command`. After `timeout` seconds it ends with everything it started, and says HUNG."""
+    process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **options)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(command, process.returncode, output)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        return subprocess.CompletedProcess(command, -signal.SIGKILL, f"{output}\nHUNG after {timeout} s\n")
+    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+        raise
+
+
+class Copy:
+    """The two crates in a workspace of their own, built apart from the rest."""
+
+    def __init__(self, jobs, root=ROOT):
+        self.root = root
+        self.home = root / "target" / "input-mutations"
+        self.tree = self.home / "tree"
+        self.jobs = jobs
+        self.changed = set()
+        shutil.rmtree(self.tree, ignore_errors=True)
+        # Without the old times: cargo would take the last run's changed build for
+        # that of an older, unchanged file.
+        for crate in CRATES:
+            shutil.copytree(root / crate, self.tree / crate, copy_function=shutil.copyfile)
+        manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
+        members = ", ".join(f'"{crate}"' for crate in CRATES)
+        manifest, count = re.subn(r"^members = \[.*?\]$", f"members = [{members}]", manifest, count=1, flags=re.M | re.S)
+        if count != 1:
+            raise ValueError("the workspace members were not found in Cargo.toml")
+        # The patched crates are not in this workspace.
+        (self.tree / "Cargo.toml").write_text(manifest.split("\n[patch.", 1)[0] + "\n", encoding="utf-8")
+        for name in ("Cargo.lock", "rust-toolchain.toml"):
+            if (root / name).is_file():
+                shutil.copy(root / name, self.tree / name)
+
+    def write(self, texts):
+        """Makes the copy the original with `texts` in it."""
+        for path in self.changed - set(texts):
+            (self.tree / path).write_text((self.root / path).read_text(encoding="utf-8"), encoding="utf-8")
+        for path, text in texts.items():
+            (self.tree / path).write_text(text, encoding="utf-8")
+        self.changed = set(texts)
+
+    def cargo(self, *args, timeout=600):
+        environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never"}
+        return bounded(["cargo", *args], timeout, cwd=self.tree, env=environment)
+
+    def test(self, *names):
+        return self.cargo("test", "-j", str(self.jobs), "-p", "yebisu-input-lab", "--test", "past_faults",
+                          *(("--", "--exact", *names) if names else ()))
+
+
+def verdict(output, code, test):
+    """CAUGHT only when the named test ran and failed itself, and its message."""
+    if re.search(r"^HUNG after", output, re.M):
+        return "HUNG", ""
+    if "error: could not compile" in output:
+        return "DID NOT COMPILE", ""
+    if not re.search(r"^running 1 test$", output, re.M):
+        return "DID NOT RUN", ""
+    if code == 0 or f"test {test} ... FAILED" not in output:
+        return "SURVIVED", ""
+    message = re.search(r"panicked at [^\n]*:\n(.*?)\n(?:note:|\n)", output, re.S)
+    return "CAUGHT", " ".join(message.group(1).split()) if message else ""
+
+
+def run(cases, jobs):
+    listed = parts()
+    copy = Copy(jobs)
+    clean = copy.test()
+    if clean.returncode != 0:
+        print(clean.stdout)
+        print("INPUT_MUTATIONS the unchanged copy FAILS")
+        return 1
+    failures = 0
+    start = time.monotonic()
+    for case in cases:
+        test = "past_faults::" + listed[case.fault, case.part]["check"]
+        copy.write(mutated(case))
+        result = copy.test(test)
+        word, why = verdict(result.stdout, result.returncode, test)
+        failures += word != "CAUGHT"
+        print(f"INPUT_MUTATION {case.name}: {test} {word} {why}".rstrip(), flush=True)
+        if word not in ("CAUGHT", "SURVIVED"):
+            print(result.stdout)
+    print(f"INPUT_MUTATIONS {len(cases) - failures} of {len(cases)} caught in {time.monotonic() - start:.0f} s")
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("cases", nargs="*", metavar="CASE")
+    parser.add_argument("--check-anchors", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--jobs", type=int, default=2)
+    args = parser.parse_args(argv)
+    found = problems()
+    if found:
+        print("\n".join(found), file=sys.stderr)
+        return 1
+    if args.check_anchors:
+        print(f"{len(CASES)} cases: every core fault has one, every anchor is unique, every test exists")
+        return 0
+    names = set(args.cases)
+    chosen = [case for case in CASES if not names or {case.name, case.fault} & names]
+    unknown = names - {name for case in chosen for name in (case.name, case.fault)}
+    if unknown:
+        parser.error(f"no such case: {', '.join(sorted(unknown))}")
+    if args.list:
+        listed = parts()
+        for case in chosen:
+            print(case.name, listed[case.fault, case.part]["check"])
+        return 0
+    return run(chosen, args.jobs)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,13 +4,14 @@ use std::collections::HashSet;
 
 use serde_json::json;
 
-use super::{Legacy, record::Recorded, trace};
+use super::{Legacy, record::Recorded};
 use crate::{
     app::{App, Surface},
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Step},
     uikit::Timing,
+    web::step_name,
 };
 
 /// xorshift64: the same seed gives the same runs.
@@ -67,7 +68,7 @@ pub fn line(name: &str, start: Start, steps: &[Step]) -> String {
         "name": name,
         "report_all": start.report_all,
         "hardware": start.hardware,
-        "steps": steps.iter().map(|step| trace::word(*step)).collect::<Vec<_>>(),
+        "steps": steps.iter().map(|step| step_name(*step)).collect::<Vec<_>>(),
         "ends": ends,
         "calls": calls,
     })
@@ -78,10 +79,17 @@ pub fn line(name: &str, start: Start, steps: &[Step]) -> String {
 /// open a surface and few to end a composition.
 fn topic(step: Step) -> usize {
     match step {
-        Step::Press(Key::Letter | Key::Accent) | Step::SoftLetter | Step::Dictate => 0,
+        Step::Press(Key::Letter | Key::Second | Key::Accent) | Step::SoftLetter | Step::Dictate => {
+            0
+        }
         Step::Press(_) | Step::Repeat | Step::SoftReturn | Step::SoftDelete => 1,
         Step::Lift(_) => 2,
-        Step::Accept | Step::AcceptTwice | Step::Abandon | Step::SwitchSource | Step::Told(_) => 3,
+        Step::Accept
+        | Step::AcceptTwice
+        | Step::AcceptPart
+        | Step::Abandon
+        | Step::SwitchSource
+        | Step::Told(_) => 3,
         Step::TapOpen(_) | Step::Menu | Step::MenuGone => 4,
         Step::TapClose | Step::TapField(_) | Step::TapTerminal => 5,
         Step::BandControl | Step::BandEscape => 6,

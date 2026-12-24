@@ -1,6 +1,6 @@
 //! What was typed and where it has to arrive. This is the specification: it
 //! looks at what reaches terminals and fields, never at how.
-use yebisu_input::{Item, Phase};
+use yebisu_input::{Item, Mods, Phase};
 
 use crate::app::{App, Spot, Surface, Term};
 
@@ -46,6 +46,9 @@ pub enum What {
     Char(char),
     Key(&'static str),
     Paste,
+    /// The paste shortcut was pressed: what it pastes comes before anything
+    /// typed later, even if the app gets to it later.
+    PasteKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,6 +67,9 @@ pub struct Token {
     /// The place that showed the cursor. `None`: no cursor was shown.
     pub spot: Option<Spot>,
     pub state: State,
+    /// It was typed with Control, or with Control latched on the key band,
+    /// and is to arrive the same way.
+    pub control: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -80,7 +86,7 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
-        "a" => "a",
+        "e" => "e",
         "c" => "c",
         _ => "other",
     }
@@ -92,12 +98,40 @@ fn goes_to(spot: Option<Spot>, term: Term) -> bool {
 
 impl Ghost {
     pub fn typed(&mut self, what: What, spot: Option<Spot>) {
+        self.typed_with(what, spot, false);
+    }
+
+    pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
         let state = if spot.is_some() {
             State::Open
         } else {
             State::Void
         };
-        self.tokens.push(Token { what, spot, state });
+        self.tokens.push(Token {
+            what,
+            spot,
+            state,
+            control,
+        });
+    }
+
+    /// The switch to `term` happened: it is a terminal like any other now.
+    pub fn answered(&mut self, term: Term) {
+        for token in &mut self.tokens {
+            if token.spot == Some(Spot::Switch(term)) {
+                token.spot = Some(Spot::Terminal(term));
+            }
+        }
+    }
+
+    /// A surface closed. What was typed there goes with it, also when the same
+    /// step opens it again.
+    pub fn closed(&mut self, surface: Surface) {
+        for token in &mut self.tokens {
+            if matches!(token.spot, Some(Spot::Field(of, _)) if of == surface) {
+                token.state = State::Void;
+            }
+        }
     }
 
     /// The person takes back what `text` names.
@@ -114,20 +148,64 @@ impl Ghost {
         }
     }
 
+    /// The turn of a Control chord that waited has come: it acts where the cursor is
+    /// now, in the order it was pressed. `None`: the input source uses it.
+    pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
+        let what = What::Key(key);
+        let at = self.tokens.iter().position(|token| token.what == what);
+        if let Some(at) = at {
+            self.tokens.remove(at);
+        }
+        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
+            let state = State::Open;
+            self.tokens.insert(
+                at.unwrap_or(0),
+                Token {
+                    what,
+                    spot,
+                    state,
+                    control: true,
+                },
+            );
+        }
+    }
+
+    /// The paste shortcut went down at a terminal.
+    pub fn paste_key(&mut self, spot: Option<Spot>) {
+        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
+            self.tokens.push(Token {
+                what: What::PasteKey,
+                spot,
+                state: State::Void,
+                control: false,
+            });
+        }
+    }
+
+    /// The app starts a paste.
+    pub fn paste(&mut self, spot: Option<Spot>) {
+        self.typed(What::Paste, spot);
+        let pressed = |token: &Token| token.what == What::PasteKey;
+        if let Some(at) = self.tokens.iter().position(pressed) {
+            self.tokens.swap_remove(at);
+        }
+    }
+
     /// A character free to stand for the next letter.
-    pub fn letter(&self) -> Option<char> {
-        ('a'..='d').find(|char| {
-            !self
-                .tokens
-                .iter()
-                .any(|token| token.what == What::Char(*char))
+    pub fn letter(&self, held: &str) -> Option<char> {
+        ('1'..='4').find(|char| {
+            !held.contains(*char)
+                && !self
+                    .tokens
+                    .iter()
+                    .any(|token| token.what == What::Char(*char))
         })
     }
 
-    fn arrive(&mut self, term: Term, what: What, faults: &mut Vec<Fault>) {
-        let here = |token: &Token| {
-            token.what == what && token.state == State::Open && goes_to(token.spot, term)
-        };
+    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) {
+        let same = |token: &Token| token.what == what && token.control == control;
+        let here =
+            |token: &Token| same(token) && token.state == State::Open && goes_to(token.spot, term);
         if let Some(at) = self.tokens.iter().position(here) {
             let overtaken = self.tokens[..at]
                 .iter()
@@ -139,7 +217,7 @@ impl Ghost {
         } else if let Some(at) = self
             .tokens
             .iter()
-            .position(|token| token.what == what && token.state != State::Landed)
+            .position(|token| same(token) && token.state != State::Landed)
         {
             // It was meant for another place, or for none.
             faults.push(Fault::Misrouted);
@@ -154,18 +232,21 @@ impl Ghost {
         match item {
             Item::Text(text) => {
                 for char in text.chars() {
-                    self.arrive(term, What::Char(char), faults);
+                    self.arrive(term, What::Char(char), false, faults);
                 }
             }
-            Item::Paste(_) => self.arrive(term, What::Paste, faults),
+            Item::Paste(_) => self.arrive(term, What::Paste, false, faults),
             Item::Key(stroke, phase) => {
                 let key = name(&stroke.key);
                 match phase {
                     Phase::Press | Phase::Repeat => {
+                        let control = stroke.mods.has(Mods::CONTROL);
                         // A letter with a latched modifier is a key here.
                         match stroke.text.as_deref().and_then(|text| text.chars().next()) {
-                            Some(char) => self.arrive(term, What::Char(char), faults),
-                            None => self.arrive(term, What::Key(key), faults),
+                            Some(char) => {
+                                self.arrive(term, What::Char(char), control, faults);
+                            }
+                            None => self.arrive(term, What::Key(key), control, faults),
                         }
                     }
                     Phase::Release => {}
@@ -229,7 +310,7 @@ impl Ghost {
             let What::Char(char) = token.what else {
                 // Keys and pastes are either sent or in the input code; the
                 // settled probe finds one that never comes.
-                if token.state != State::Void {
+                if token.state != State::Void || token.what == What::PasteKey {
                     kept.push(token);
                 }
                 continue;
@@ -246,6 +327,8 @@ impl Ghost {
             match token.state {
                 State::Void if held || landed => kept.push(token),
                 State::Void => {}
+                // A deletion that waited can take a letter that waited too.
+                State::Open if deleted && !held && matches!(token.spot, Some(Spot::Field(..))) => {}
                 State::Landed if deleted || held => {
                     if held {
                         kept.push(token);

@@ -9,19 +9,12 @@
 //!   comparison with the real application, one JSON line each.
 use yebisu_input_lab::{
     app::{App, Surface},
-    explore::{Scope, explore},
+    explore::{Group, Scope, explore},
     legacy::{Legacy, trace, walks},
     sim::Sim,
-    step::{Key, Step},
     uikit::Timing,
+    web::{step, step_name},
 };
-
-fn allows(_: &App, step: Step, surface: Option<Surface>) -> bool {
-    match step {
-        Step::TapOpen(open) | Step::Press(Key::Open(open)) => Some(open) == surface,
-        _ => true,
-    }
-}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -45,7 +38,7 @@ fn main() {
                 one_by_one: hands != "fast",
             };
             for (what, steps) in walks::calm_faults(limit.unwrap_or(20_000), typist) {
-                let steps: Vec<_> = steps.into_iter().map(trace::word).collect();
+                let steps: Vec<_> = steps.into_iter().map(step_name).collect();
                 println!("{what}\n    {}", steps.join(" "));
             }
         }
@@ -80,8 +73,9 @@ fn search(mut args: impl Iterator<Item = String>) {
             name: surface.name().into(),
             app: App::default(),
             timing: Timing::AtOnce,
-            allows,
-            surface: Some(surface),
+            groups: Group::ALL.to_vec(),
+            surfaces: vec![surface],
+            past_faults: false,
             limit,
         };
         let found = explore::<Legacy>(&scope, threads.max(1));
@@ -100,7 +94,7 @@ fn search(mut args: impl Iterator<Item = String>) {
 fn show(args: impl Iterator<Item = String>) {
     let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
     for arg in args {
-        let Some(step) = trace::step(&arg) else {
+        let Some(step) = step(&arg) else {
             eprintln!("no step {arg:?}");
             return;
         };

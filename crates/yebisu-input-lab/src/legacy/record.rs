@@ -9,6 +9,7 @@ use crate::{
     app::{App, Link, Surface},
     machine::{Machine, Out, Replaced},
     step::Step,
+    web::step_name,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -144,9 +145,9 @@ impl Recorded {
 }
 
 impl Machine for Recorded {
-    fn new(app: &App) -> Self {
+    fn new(app: &App, late: bool) -> Self {
         let mut recorded = Self {
-            legacy: Legacy::new(app),
+            legacy: Legacy::new(app, late),
             log: Vec::new(),
             opened: Vec::new(),
         };
@@ -163,7 +164,7 @@ impl Machine for Recorded {
             return self.legacy.app_changed(app, step);
         }
         let out = self.legacy.app_changed(app, step);
-        let word = super::trace::word(step);
+        let word = step_name(step);
         self.add(json!({"call": "change", "step": word}), app, &out);
         out
     }
@@ -276,9 +277,6 @@ impl Machine for Recorded {
     }
     fn holds(&self) -> String {
         self.legacy.holds()
-    }
-    fn holds_repeat(&self) -> bool {
-        self.legacy.holds_repeat()
     }
     fn has_band(&self, app: &App) -> bool {
         self.legacy.has_band(app)
