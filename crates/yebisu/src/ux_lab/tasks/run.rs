@@ -31,6 +31,8 @@ pub(crate) struct Job {
     pub(crate) device: Value,
     pub(crate) person: String,
     pub(crate) seed: u64,
+    /// A file with the task instead (`Setup` as JSON); `task` only names it.
+    pub(crate) setup: Option<String>,
     /// A folder for a picture of the first and the last screen.
     pub(crate) pictures: Option<String>,
 }
@@ -68,6 +70,14 @@ impl Job {
                 serde_json::from_value(device.clone()).map_err(|e| failed(format!("device: {e}")))
             }
         }
+    }
+
+    fn setup(&self) -> crate::Result<Setup> {
+        let Some(path) = &self.setup else {
+            let setup = super::make(&self.task, self.seed);
+            return setup.ok_or_else(|| failed(format!("no task {}", self.task)));
+        };
+        serde_json::from_slice(&std::fs::read(path)?).map_err(|e| failed(format!("setup: {e}")))
     }
 
     /// The record of a job that broke, so that its place is not empty.
@@ -216,8 +226,7 @@ impl Watch {
 /// Runs one job in a freshly launched app.
 pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
-    let setup = super::make(&job.task, job.seed);
-    let setup = setup.ok_or_else(|| failed(format!("no task {}", job.task)))?;
+    let setup = job.setup()?;
     let device = job.device()?;
     let name = device.name.clone();
     let mut person = Person::named(&job.person, job.seed)?;

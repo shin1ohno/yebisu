@@ -1,5 +1,5 @@
 {
  "role": "control",
- "about": "The rows of the sidebar are 14 points high. Must lose: a finger hits the neighbour.",
+ "about": "Rows and buttons look as usual, but only their middle 14 points take a finger. Must lose.",
  "design": {"tiny_targets": true}
 }

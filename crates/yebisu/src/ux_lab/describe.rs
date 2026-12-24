@@ -4,7 +4,8 @@ use std::io::Read as _;
 /// Prints `DESIGN {every field of Design::default()}`, `DESIGN null` for a
 /// commit without designs, and one `REFUSED {..}` for each line of the file
 /// `YEBISU_UX_DESIGNS` that is not a design of this commit: a thousand jobs
-/// must not find that out one by one.
+/// must not find that out one by one. `YEBISU_UX_SETUP=notice-one:7` adds
+/// `SETUP {..}`, that task as a file of `Job::setup` holds it.
 #[test]
 #[ignore = "UX lab"]
 fn describe() {
@@ -24,4 +25,11 @@ fn describe() {
     let default =
         super::choose(&serde_json::Value::Null).unwrap_or_else(|e| panic!("default: {e}"));
     println!("DESIGN {default}");
+    if let Ok(wanted) = std::env::var("YEBISU_UX_SETUP") {
+        let (task, seed) = wanted.split_once(':').unwrap_or((&wanted, "1"));
+        let seed = seed.parse().unwrap_or_else(|e| panic!("seed: {e}"));
+        let setup = super::tasks::make(task, seed).unwrap_or_else(|| panic!("no task {task}"));
+        let setup = serde_json::to_string(&setup).unwrap_or_else(|e| panic!("setup: {e}"));
+        println!("SETUP {setup}");
+    }
 }

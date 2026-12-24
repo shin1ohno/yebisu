@@ -29,7 +29,7 @@ pub(crate) const TASKS: [&str; 10] = [
 pub(crate) type Place = (String, String);
 
 /// What the score knows and the person does not.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Truth {
     /// The agents that ask, or the one the goal is about.
     pub(crate) agents: Vec<Place>,
@@ -39,8 +39,9 @@ pub(crate) struct Truth {
     pub(crate) text: String,
 }
 
-/// One task, ready to run.
-#[derive(Clone, Debug)]
+/// One task, ready to run. A file can hold one too (`Job::setup`): tasks this
+/// repository has never seen, for the sealed runs.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Setup {
     pub(crate) fleet: FleetSpec,
     pub(crate) goal: Goal,
