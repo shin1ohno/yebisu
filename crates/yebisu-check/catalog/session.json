@@ -199,6 +199,71 @@
       ]
     },
     {
+      "id": "keys.arrow_held", "stage": "keys", "title": "矢印キーを押し続ける",
+      "steps": ["上の矢印キーを2秒ほど押し続けます。", "離して、そのまま待ちます。"],
+      "seconds": 20,
+      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
+      "claims": [
+        {
+          "items": ["dc-p4/3.8", "dc-p4/4.4"],
+          "say": "押している間のくり返し", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.9"],
+          "say": "離したあとのくり返し", "source": "hand",
+          "checks": [{ "check": "repeats_until_release", "chord": "up", "min": 15 }]
+        },
+        {
+          "items": ["dc-p4/4.3", "s156/hw-7.27", "dc-p4/4.5", "s156/hw-7.28"],
+          "say": "押したことと離したことが届いた回数", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<up>{repeats}<up:up>" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.ctrl_held", "stage": "keys", "title": "Control を先に離す",
+      "steps": [
+        "Control キーと G キーを一緒に、1秒ほど押し続けます。",
+        "Control だけを先に離し、次に G を離します。",
+        "J キーを1回押します。"
+      ],
+      "seconds": 25,
+      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
+      "claims": [
+        {
+          "items": ["dc-p4/4.7"],
+          "say": "Control+G のくり返し", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/4.6", "dc-p4/4.8"],
+          "say": "Control+G を押したことと離したことが届いた回数", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.10"],
+          "say": "Control を先に離したあとの J", "source": "hand",
+          "checks": [
+            { "check": "modifier_first", "chord": "ctrl-g" },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
+          ]
+        }
+      ]
+    },
+    {
       "id": "keys.cat", "stage": "keys", "title": "cat の中で行を直す",
       "steps": [
         "「neko」と打ちます。",
@@ -317,71 +382,6 @@
       ]
     },
     {
-      "id": "keys.arrow_held", "stage": "keys", "title": "矢印キーを押し続ける",
-      "steps": ["上の矢印キーを2秒ほど押し続けます。", "離して、そのまま待ちます。"],
-      "seconds": 20,
-      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
-      "claims": [
-        {
-          "items": ["dc-p4/3.8", "dc-p4/4.4"],
-          "say": "押している間のくり返し", "source": "hand",
-          "checks": [
-            { "check": "repeats_until_release", "chord": "up", "min": 15 },
-            { "check": "lands_in", "at": "h1/p1" }
-          ]
-        },
-        {
-          "items": ["dc-p4/3.9"],
-          "say": "離したあとのくり返し", "source": "hand",
-          "checks": [{ "check": "repeats_until_release", "chord": "up", "min": 15 }]
-        },
-        {
-          "items": ["dc-p4/4.3", "s156/hw-7.27", "dc-p4/4.5", "s156/hw-7.28"],
-          "say": "押したことと離したことが届いた回数", "source": "hand",
-          "checks": [
-            { "check": "repeats_until_release", "chord": "up", "min": 15 },
-            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<up>{repeats}<up:up>" }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "keys.ctrl_held", "stage": "keys", "title": "Control を先に離す",
-      "steps": [
-        "Control キーと G キーを一緒に、1秒ほど押し続けます。",
-        "Control だけを先に離し、次に G を離します。",
-        "J キーを1回押します。"
-      ],
-      "seconds": 25,
-      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
-      "claims": [
-        {
-          "items": ["dc-p4/4.7"],
-          "say": "Control+G のくり返し", "source": "hand",
-          "checks": [
-            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
-            { "check": "lands_in", "at": "h1/p1" }
-          ]
-        },
-        {
-          "items": ["dc-p4/4.6", "dc-p4/4.8"],
-          "say": "Control+G を押したことと離したことが届いた回数", "source": "hand",
-          "checks": [
-            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
-            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
-          ]
-        },
-        {
-          "items": ["dc-p4/3.10"],
-          "say": "Control を先に離したあとの J", "source": "hand",
-          "checks": [
-            { "check": "modifier_first", "chord": "ctrl-g" },
-            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
-          ]
-        }
-      ]
-    },
-    {
       "id": "keys.escape", "stage": "keys", "title": "エディタで Esc を押す",
       "steps": ["I キーを1回押します。", "K キーを1回押します。", "Esc を1回押します。"],
       "seconds": 25,
@@ -429,6 +429,7 @@
           "say": "変換中の文の見え方", "source": "eye",
           "checks": [
             { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
             { "check": "stays_marked", "field": "terminal" },
             {
               "check": "seen", "times": { "at_least": 1 },
@@ -452,6 +453,7 @@
           "say": "確定した文と届いた文が同じこと", "source": "hand",
           "checks": [
             { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
             {
               "check": "seen", "times": { "at_least": 1 },
               "what": { "is": "marked", "field": "terminal", "contains": "日本語" }
@@ -469,6 +471,7 @@
           "say": "確定した文が届いた回数", "source": "hand",
           "checks": [
             { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
             {
               "check": "seen", "times": { "at_least": 1 },
               "what": { "is": "marked", "field": "terminal", "contains": "日本語" }
@@ -517,10 +520,12 @@
           "say": "iPad を回したあとの変換と、確定した文が届いた回数", "source": "hand",
           "checks": [
             { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
             {
               "check": "follows", "first": { "is": "turned", "to": "landscape" },
               "then": { "is": "turned", "to": "portrait" }
             },
+            { "check": "stays_marked", "field": "terminal" },
             { "check": "composition_survives", "across": { "is": "rotated" }, "times": 2 },
             { "check": "confirmed_as_marked", "field": "terminal" },
             { "check": "commits_arrive_once", "times": 1 },

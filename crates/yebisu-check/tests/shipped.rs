@@ -535,6 +535,17 @@ fn known_kinds_of_defects_are_found() {
             &["dc-p4/5.4"],
         ),
         (
+            "nobody selected a middle clause, so nothing is known about it",
+            "ime.sentence",
+            seen(
+                start()
+                    .reading("きょうはにほんごを")
+                    .mark("今日は日本語を入力する", (0, 3))
+                    .confirm("今日は日本語を入力する"),
+            ),
+            &["dc-p4/5.1", "dc-p4/5.2", "dc-p4/5.3", "dc-p4/5.4"],
+        ),
+        (
             "a rotation drops the marked text",
             "ime.rotate",
             start()
