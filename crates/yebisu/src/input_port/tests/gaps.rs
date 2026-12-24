@@ -3,26 +3,15 @@
 use super::support::{Desk, terminal};
 use gpui::TestAppContext;
 use sheprd_client::{ClientEvent, VersionMismatch};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 fn w1(events: &[&str]) -> Vec<String> {
     events.iter().map(|e| format!("w1:p1:{e}")).collect()
 }
 
-/// Gives the shown state and the reader's the same change.
-fn both(desk: &mut Desk<'_>, change: impl Fn(&mut crate::live::Live)) {
-    desk.update(|this, _, cx| {
-        change(&mut this.terminal.live);
-        let inbox = this.terminal.link.inbox.clone();
-        change(&mut inbox.lock().unwrap_or_else(PoisonError::into_inner));
-        this.sync_input(None, cx);
-        cx.notify();
-    });
-}
-
 /// The frame of the shown terminal is behind its snapshot, or there again.
 fn behind(desk: &mut Desk<'_>, behind: bool) {
-    both(desk, |live| {
+    desk.both(|live| {
         if let Some(surface) = live.surface.as_mut() {
             let revision = &mut Arc::make_mut(surface).projection_revision;
             *revision = if behind {
@@ -69,13 +58,13 @@ fn a_connection_that_ends_refuses_aloud_and_gives_up_the_keyboard(cx: &mut TestA
             desk.press("w");
         }
         match end {
-            "disconnected" => both(&mut desk, |live| {
+            "disconnected" => desk.both(|live| {
                 live.apply(ClientEvent::Disconnected {
                     reason: "test".into(),
                     ssh: None,
                 });
             }),
-            "version" => both(&mut desk, |live| {
+            "version" => desk.both(|live| {
                 live.apply(ClientEvent::VersionMismatch(
                     VersionMismatch::DaemonOutdated {
                         server_version: None,
@@ -99,7 +88,7 @@ fn a_connection_that_ends_refuses_aloud_and_gives_up_the_keyboard(cx: &mut TestA
 fn a_connection_without_a_terminal_takes_no_text(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     assert!(desk.accepts());
-    both(&mut desk, |live| {
+    desk.both(|live| {
         live.snapshot = None;
         live.surface = None;
     });

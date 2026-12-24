@@ -1,486 +1,142 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-use crate::{app::Smoke, input::Input};
-use gpui::{EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext};
+use crate::input_port::tests::support::{Desk, terminal, texts};
+use gpui::{ClipboardItem, EntityInputHandler, TestAppContext, point, px, size};
+use std::sync::Arc;
 
-#[gpui::test]
-fn modal_rejects_native_commits_composition_actions_and_clipboard(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.terminal.open = true;
-            this.input_port.focus.focus(window, cx);
-            this.terminal.input.composition = Input {
-                text: "old".into(),
-                marked: Some(0..3),
-                selected: 3..3,
-            };
-            this.begin_settings_modal(window, cx);
-            assert!(this.settings_modal);
-            assert!(this.composed().is_empty());
-            assert!(!this.accepts_text_input(window, cx));
-            let mut actual = Some(0..1);
-            assert!(this.text_for_range(0..1, &mut actual, window, cx).is_none());
-            assert!(actual.is_none());
-            assert!(this.selected_text_range(false, window, cx).is_none());
-            assert!(this.marked_text_range(window, cx).is_none());
-            assert!(this.text_length_utf16(window, cx).is_none());
-            this.set_selected_text_range(0..99, window, cx);
-            this.unmark_text(window, cx);
-            this.replace_text_in_range(None, "must not send", window, cx);
-            this.replace_and_mark_text_in_range(None, "candidate", Some(0..1), window, cx);
-            this.start_paste(false, cx);
-            this.copy_selection(cx);
-            assert_eq!(this.input_port.pastes.clipboard_reads, 0);
-            assert_eq!(this.handoff.clipboard_writes, 0);
-            assert!(
-                this.run_action(sheprd_commands::Command::ToggleSidebar)
-                    .is_err()
-            );
-            assert!(this.composed().is_empty());
-            assert!(this.terminal.input.next().is_none());
-            // A disappeared connection must restore the safe setup focus, not old terminal focus.
-            this.terminal.open = false;
-            this.end_settings_modal(window, cx);
-            assert!(!this.settings_modal);
-            assert!(this.focus.is_focused(window));
-        });
-    });
+fn open(desk: &mut Desk<'_>) {
+    desk.update(|this, window, cx| this.begin_settings_modal(window, cx));
+}
+fn close(desk: &mut Desk<'_>) {
+    desk.update(|this, window, cx| this.end_settings_modal(window, cx));
 }
 
-#[gpui::test]
-fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut TestAppContext) {
-    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
-    use std::time::{Duration, Instant};
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let (client, receipts) =
-        crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("{e}"));
-    view.update(cx, |this, _| {
-        this.select_host("sandbox");
-        let generation = this.terminal.link.reset();
-        this.terminal.link.install(generation, Ok(client));
-        this.terminal.open = true;
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if view.update(cx, |this, cx| {
-            this.poll_terminal(cx);
-            this.terminal.live.surface.is_some()
-        }) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "surface timeout");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.terminal.size = None;
-            this.sync_input(None, cx);
-            this.replace_text_in_range(None, "before", window, cx);
-            this.begin_settings_modal(window, cx);
-            // Keep terminal focus deliberately: the modal flag must fence late UIKit callbacks.
-            this.input_port.focus.focus(window, cx);
-            this.replace_text_in_range(None, "leak", window, cx);
-            this.replace_and_mark_text_in_range(None, "漏れ", Some(0..1), window, cx);
-            this.start_paste(false, cx);
-            let closing_key = Keystroke {
-                key: "enter".into(),
-                key_char: None,
-                modifiers: Default::default(),
-            };
-            this.input_key_down(
-                &KeyDownEvent {
-                    keystroke: closing_key.clone(),
-                    is_held: false,
-                    prefer_character_input: false,
-                },
-                window,
-                cx,
-            );
-            this.end_settings_modal(window, cx);
-            // Neither held closing keys nor late composition can become a fresh gesture.
-            this.input_key_down(
-                &KeyDownEvent {
-                    keystroke: closing_key.clone(),
-                    is_held: true,
-                    prefer_character_input: false,
-                },
-                window,
-                cx,
-            );
-            this.replace_text_in_range(None, "late-close-tail", window, cx);
-            this.input_key_up(
-                &KeyUpEvent {
-                    keystroke: closing_key,
-                },
-                window,
-                cx,
-            );
-            this.terminal.size = None;
-            this.sync_input(None, cx);
-            this.replace_text_in_range(None, "after", window, cx);
-            this.terminal
-                .link
-                .handle
-                .as_ref()
-                .unwrap_or_else(|| panic!("handle"))
-                .send_input(
-                    "boot-v1",
-                    "w1:p1",
-                    [ClientPaneInputEvent::Paste("barrier".into())],
-                )
-                .unwrap_or_else(|e| panic!("barrier {e}"));
-        })
-    });
-    let mut observed = Vec::new();
-    'wire: loop {
-        let message = receipts
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|e| panic!("wire {e}"));
-        if let ClientMessage::ClientShellPaneInput { pane_id, events } = message {
-            assert_eq!(pane_id, "w1:p1");
-            for event in events {
-                if event == ClientPaneInputEvent::Paste("barrier".into()) {
-                    break 'wire;
-                }
-                observed.push(event);
-            }
-        }
-    }
-    assert_eq!(
-        observed,
-        vec![
-            ClientPaneInputEvent::TextCommit("before".into()),
-            ClientPaneInputEvent::TextCommit("after".into())
-        ]
-    );
-}
-
-#[gpui::test]
-fn f19_pending_paste_is_cancelled_before_modal_receiving_barrier(cx: &mut TestAppContext) {
-    use gpui::ClipboardItem;
-    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
-    use std::time::{Duration, Instant};
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let (client, receipts) =
-        crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("{e}"));
-    view.update(cx, |this, _| {
-        this.select_host("sandbox");
-        let g = this.terminal.link.reset();
-        this.terminal.link.install(g, Ok(client));
-        this.terminal.open = true;
-    });
-    let until = Instant::now() + Duration::from_secs(5);
-    while !view.update(cx, |this, cx| {
-        this.poll_terminal(cx);
-        this.terminal.live.surface.is_some()
-    }) {
-        assert!(Instant::now() < until);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    cx.write_to_clipboard(ClipboardItem::new_string("P11_LATE_PASTE".into()));
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.terminal.size = None;
-            this.sync_input(None, cx);
-            this.start_paste(false, cx);
-            assert!(this.handoff.preparing);
-            this.begin_settings_modal(window, cx);
-        })
-    });
-    loop {
-        cx.run_until_parked();
-        if view.read_with(cx, |this, _| this.input_port.pastes.running == 0) {
-            break;
-        }
-        assert!(Instant::now() < until);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    view.update(cx, |this, _| {
-        this.terminal
-            .link
-            .handle
-            .as_ref()
-            .unwrap_or_else(|| panic!("handle"))
-            .send_input(
-                "boot-v1",
-                "w1:p1",
-                [ClientPaneInputEvent::Paste("modal-barrier".into())],
-            )
-            .unwrap_or_else(|e| panic!("{e}"));
-    });
-    loop {
-        let message = receipts
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap_or_else(|e| panic!("{e}"));
-        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
-            assert_eq!(
-                events,
-                vec![ClientPaneInputEvent::Paste("modal-barrier".into())]
-            );
-            break;
-        }
-    }
-}
-
-#[gpui::test]
-fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
-    cx: &mut TestAppContext,
-) {
-    use sheprd_client::protocol::ClientPaneInputEvent;
-    use std::{
-        sync::Arc,
-        time::{Duration, Instant},
-    };
-    for change in ["host", "generation", "boot", "pane"] {
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let (client, receipts) =
-            crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("{e}"));
-        view.update(cx, |this, _| {
-            this.select_host("sandbox");
-            let g = this.terminal.link.reset();
-            this.terminal.link.install(g, Ok(client));
-            this.terminal.open = true;
-        });
-        let until = Instant::now() + Duration::from_secs(5);
-        while !view.update(cx, |this, cx| {
-            this.poll_terminal(cx);
-            this.terminal.live.surface.is_some()
-        }) {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let barrier_handle = view.read_with(cx, |this, _| {
-            this.terminal
-                .link
-                .handle
-                .clone()
-                .unwrap_or_else(|| panic!("handle"))
-        });
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("F22_LATE_PASTE".into()));
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.terminal.size = None;
-                this.input_port.focus.focus(window, cx);
-                this.sync_input(None, cx);
-                let old = this
-                    .terminal
-                    .destination()
-                    .clone()
-                    .unwrap_or_else(|| panic!("destination"));
-                this.start_paste(false, cx);
-                assert!(this.handoff.preparing);
-                this.begin_settings_modal(window, cx);
-                match change {
-                    "host" => this.select_host("other-host"),
-                    "generation" => {
-                        // Keep the receiving stream alive while invalidating the
-                        // connection identity observed by every queued callback.
-                        this.terminal.link.generation += 1;
-                    }
-                    _ => {
-                        let mut live = this
-                            .terminal
-                            .link
-                            .inbox
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        if let Some(snapshot) = live.snapshot.as_mut() {
-                            let snapshot = Arc::make_mut(snapshot);
-                            if change == "boot" {
-                                snapshot.boot_id = "new-boot".into();
-                            } else {
-                                snapshot.focused_pane_id = Some("w1:p2".into());
-                            }
-                        }
-                        if change == "boot"
-                            && let Some(surface) = live.surface.as_mut()
-                        {
-                            Arc::make_mut(surface).boot_id = "new-boot".into();
-                        }
-                        live.input_epoch += 1;
-                    }
-                }
-                // Exercise every actual callback immediately after each change,
-                // while the modal is still active (not a combined final state).
-                let mut range = Some(0..1);
-                assert!(!this.accepts_text_input(window, cx));
-                assert!(this.text_for_range(0..1, &mut range, window, cx).is_none());
-                assert!(this.selected_text_range(false, window, cx).is_none());
-                assert!(this.marked_text_range(window, cx).is_none());
-                assert!(this.text_length_utf16(window, cx).is_none());
-                let point = gpui::point(gpui::px(0.), gpui::px(0.));
-                let bounds = gpui::Bounds::new(point, gpui::size(gpui::px(100.), gpui::px(100.)));
-                assert!(this.bounds_for_range(0..1, bounds, window, cx).is_none());
-                assert!(this.character_index_for_point(point, window, cx).is_none());
-                this.set_selected_text_range(0..1, window, cx);
-                this.replace_and_mark_text_in_range(None, "stale mark", Some(0..1), window, cx);
-                this.unmark_text(window, cx);
-                this.replace_text_in_range(None, "stale commit", window, cx);
-                this.start_paste(false, cx);
-                this.copy_selection(cx);
-                assert!(
-                    this.run_action(sheprd_commands::Command::ToggleSidebar)
-                        .is_err()
-                );
-                let key = Keystroke {
-                    key: "enter".into(),
-                    key_char: None,
-                    modifiers: Default::default(),
-                };
-                this.input_key_down(
-                    &KeyDownEvent {
-                        keystroke: key.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    },
-                    window,
-                    cx,
-                );
-                this.input_key_up(
-                    &KeyUpEvent {
-                        keystroke: key.clone(),
-                    },
-                    window,
-                    cx,
-                );
-                this.end_settings_modal(window, cx);
-                this.replace_and_mark_text_in_range(None, "late mark", Some(0..1), window, cx);
-                this.unmark_text(window, cx);
-                this.replace_text_in_range(None, "late commit", window, cx);
-                this.input_key_down(
-                    &KeyDownEvent {
-                        keystroke: key.clone(),
-                        is_held: true,
-                        prefer_character_input: false,
-                    },
-                    window,
-                    cx,
-                );
-                this.input_key_up(&KeyUpEvent { keystroke: key }, window, cx);
-                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
-                assert_eq!(this.handoff.clipboard_writes, 0);
-                assert!(this.composed().is_empty());
-                assert_ne!(this.terminal.destination().as_ref(), Some(&old));
-                assert!(
-                    !this
-                        .terminal
-                        .input
-                        .queue(crate::terminal_input::GeneratedInput {
-                            destination: old,
-                            event: ClientPaneInputEvent::TextCommit("stale".into())
-                        })
-                );
-                if change == "host" {
-                    assert!(this.focus.is_focused(window));
-                } else {
-                    assert!(this.terminal_has_keys());
-                }
-                if change != "host" {
-                    this.terminal.size = None;
-                    this.sync_input(None, cx);
-                    this.replace_text_in_range(None, "fresh", window, cx);
-                }
-            })
-        });
-        while view.read_with(cx, |this, _| this.input_port.pastes.running != 0) {
-            cx.run_until_parked();
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        barrier_handle
-            .send_input(
-                "boot-v1",
-                "w1:p1",
-                [ClientPaneInputEvent::Paste("f22-barrier".into())],
-            )
-            .unwrap_or_else(|e| panic!("{e}"));
-        let mut events = Vec::new();
-        'receive: loop {
-            if let sheprd_client::protocol::ClientMessage::ClientShellPaneInput {
-                pane_id,
-                events: batch,
-                ..
-            } = receipts
-                .recv_timeout(Duration::from_secs(3))
-                .unwrap_or_else(|e| panic!("{e}"))
-            {
-                for event in batch {
-                    if event == ClientPaneInputEvent::Paste("f22-barrier".into()) {
-                        assert_eq!(pane_id, "w1:p1");
-                        break 'receive;
-                    }
-                    assert_eq!(pane_id, if change == "pane" { "w1:p2" } else { "w1:p1" });
-                    events.push(event);
-                }
-            }
-        }
-        assert_eq!(
-            events,
-            if change == "host" || change == "boot" {
-                vec![]
-            } else {
-                vec![ClientPaneInputEvent::TextCommit("fresh".into())]
-            },
-            "{change}"
+/// Every callback UIKit can make while the sheet covers the terminal finds
+/// no text, and what it brings goes nowhere.
+fn refuses_everything(desk: &mut Desk<'_>) {
+    desk.update(|this, window, cx| {
+        assert!(!this.accepts_text_input(window, cx));
+        let mut actual = Some(0..1);
+        assert!(this.text_for_range(0..1, &mut actual, window, cx).is_none());
+        assert!(actual.is_none());
+        assert!(this.selected_text_range(false, window, cx).is_none());
+        assert!(this.marked_text_range(window, cx).is_none());
+        assert!(this.text_length_utf16(window, cx).is_none());
+        let at = point(px(0.), px(0.));
+        let bounds = gpui::Bounds::new(at, size(px(100.), px(100.)));
+        assert!(this.bounds_for_range(0..1, bounds, window, cx).is_none());
+        assert!(this.character_index_for_point(at, window, cx).is_none());
+        this.set_selected_text_range(0..99, window, cx);
+        this.unmark_text(window, cx);
+        this.replace_text_in_range(None, "must not send", window, cx);
+        this.replace_and_mark_text_in_range(None, "候補", Some(0..1), window, cx);
+        assert_eq!(this.composed(), "");
+        let reads = this.input_port.pastes.clipboard_reads;
+        this.start_paste(false, cx);
+        this.copy_selection(cx);
+        assert_eq!(this.input_port.pastes.clipboard_reads, reads);
+        assert_eq!(this.handoff.clipboard_writes, 0);
+        assert!(
+            this.run_action(sheprd_commands::Command::ToggleSidebar)
+                .is_err()
         );
-        if change == "host" {
-            let (client, new_wire) =
-                crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("{e}"));
-            view.update(cx, |this, _| {
-                let generation = this.terminal.link.reset();
-                this.terminal.link.install(generation, Ok(client));
-            });
-            while !view.update(cx, |this, cx| {
-                this.poll_terminal(cx);
-                this.terminal.live.surface.is_some()
-            }) {
-                assert!(Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(2));
+    });
+}
+
+#[gpui::test]
+fn the_sheet_takes_no_text_and_leaves_the_terminal_what_is_its(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.insert("before");
+    desk.mark("old");
+    open(&mut desk);
+    refuses_everything(&mut desk);
+    desk.down("enter"); // held while the sheet closes
+    close(&mut desk);
+    desk.held("enter");
+    desk.up("enter");
+    desk.insert("after");
+    assert_eq!(
+        desk.received(),
+        ["w1:p1:before", "w1:p1:old", "w1:p1:after"],
+        "the composition is the terminal's; the sheet's keys are nobody's"
+    );
+    // A terminal that ended under the sheet leaves no place for text.
+    open(&mut desk);
+    desk.update(|this, _, _| this.terminal.open = false);
+    close(&mut desk);
+    assert!(!desk.update(|this, _, _| this.terminal_has_keys()));
+}
+
+/// A paste belongs to the terminal it was asked for: it arrives there once,
+/// whatever is open by then, or the person is told that it did not (F19,
+/// F22).
+#[gpui::test]
+fn a_paste_under_the_sheet_reaches_its_own_terminal_only(cx: &mut TestAppContext) {
+    for change in ["none", "host", "connection", "boot", "pane"] {
+        let mut desk = terminal(cx);
+        desk.cx
+            .write_to_clipboard(ClipboardItem::new_string("LATE_PASTE".into()));
+        let (gate, control) = crate::handoff::AsyncPublicationGate::new();
+        desk.update(|this, window, cx| {
+            this.input_port.pastes.publication_gate = Some(gate);
+            this.start_paste(false, cx);
+            assert_eq!(this.input_port.pastes.running, 1);
+            this.begin_settings_modal(window, cx);
+        });
+        let mut left = None;
+        match change {
+            "host" => {
+                desk.update(|this, _, _| this.select_host("other-host"));
+                let (client, old) = desk.next_peer_keeping_the_old();
+                desk.install(client);
+                left = Some(old);
             }
-            cx.update(|window, cx| {
-                view.update(cx, |this, cx| {
-                    this.terminal.size = None;
-                    this.input_port.focus.focus(window, cx);
-                    this.sync_input(None, cx);
-                    this.replace_text_in_range(None, "new-host-fresh", window, cx);
-                    this.terminal
-                        .link
-                        .handle
-                        .as_ref()
-                        .unwrap_or_else(|| panic!("handle"))
-                        .send_input(
-                            "boot-v1",
-                            "w1:p1",
-                            [ClientPaneInputEvent::Paste("new-host-barrier".into())],
-                        )
-                        .unwrap_or_else(|e| panic!("{e}"));
-                })
-            });
-            let mut delivered = Vec::new();
-            'new_receive: loop {
-                if let sheprd_client::protocol::ClientMessage::ClientShellPaneInput {
-                    pane_id,
-                    events,
-                    ..
-                } = new_wire
-                    .recv_timeout(Duration::from_secs(3))
-                    .unwrap_or_else(|e| panic!("{e}"))
-                {
-                    assert_eq!(pane_id, "w1:p1");
-                    for event in events {
-                        if event == ClientPaneInputEvent::Paste("new-host-barrier".into()) {
-                            break 'new_receive;
-                        }
-                        delivered.push(event);
-                    }
+            "connection" => {
+                let (client, old) = desk.next_peer_keeping_the_old();
+                desk.install(client);
+                left = Some(old);
+            }
+            "boot" => desk.both(|live| {
+                if let Some(snapshot) = live.snapshot.as_mut() {
+                    Arc::make_mut(snapshot).boot_id = "new-boot".into();
                 }
-            }
-            assert_eq!(
-                delivered,
-                [ClientPaneInputEvent::TextCommit("new-host-fresh".into())]
-            );
+                if let Some(surface) = live.surface.as_mut() {
+                    Arc::make_mut(surface).boot_id = "new-boot".into();
+                }
+            }),
+            "pane" => desk.both(|live| {
+                if let Some(snapshot) = live.snapshot.as_mut() {
+                    Arc::make_mut(snapshot).focused_pane_id = Some("w1:p3".into());
+                }
+            }),
+            _ => {}
         }
+        refuses_everything(&mut desk);
+        control.release();
+        desk.until("the end of the paste", |this| {
+            this.input_port.pastes.running == 0
+        });
+        close(&mut desk);
+        let queued = desk.update(|this, _, _| this.terminal.live.status == "Paste queued");
+        if change != "host" {
+            assert_eq!(queued, matches!(change, "none" | "pane"), "{change}");
+        }
+        if change != "boot" {
+            desk.insert("fresh");
+            let expected: &[_] = match change {
+                "none" => &["w1:p1:[LATE_PASTE]", "w1:p1:fresh"],
+                "pane" => &["w1:p1:[LATE_PASTE]", "w1:p3:fresh"],
+                _ => &["w1:p1:fresh"],
+            };
+            assert_eq!(desk.received(), expected, "{change}");
+        }
+        if let Some(old) = left {
+            let expected: &[_] = if change == "host" {
+                &["[LATE_PASTE]"]
+            } else {
+                &[]
+            };
+            assert_eq!(texts(&old), expected);
+        }
+        desk.view
+            .update(desk.cx, |this, _| this.terminal.link.pause());
     }
 }

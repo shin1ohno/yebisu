@@ -53,6 +53,7 @@ impl EntityInputHandler for Smoke {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        *actual = None;
         let document = self.input_port.core.document()?;
         let range = document.clamp(range);
         let text = document.slice(&range)?.to_owned();

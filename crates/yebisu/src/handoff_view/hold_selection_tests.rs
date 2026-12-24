@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! HS-1 to HS-3: touch and hold, then drag selects terminal text with a
 //! finger, outside Select mode and with no keyboard, in both Start modes;
 //! a hold that stays on its cell keeps the edit menu and selects nothing.

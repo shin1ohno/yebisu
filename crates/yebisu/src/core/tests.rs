@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use sheprd_backend::ClientPaneInputEvent;
 
@@ -127,7 +126,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
         loop {
             if view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
-                this.terminal.at_size()
+                this.typing_is_live()
                     && this.handoff.stamp.is_some()
                     && this.terminal.live.keyboard_report_all == report
             }) {
@@ -146,7 +145,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 this.actions.terminal_priority = bits & 8 != 0;
                 this.sync_input(None, cx);
                 this.replace_and_mark_text_in_range(None, "日本語", Some(1..2), window, cx);
-                assert_eq!(this.terminal.input.composition.selected, 1..2);
+                assert_eq!(this.input_port.core.composition().selected(), 1..2);
                 this.terminal.geometry = crate::input_geometry::InputGeometry {
                     grid: gpui::Bounds::new(
                         gpui::point(gpui::px(0.), gpui::px(0.)),

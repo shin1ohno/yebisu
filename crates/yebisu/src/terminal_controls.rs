@@ -63,7 +63,9 @@ impl Smoke {
         if let Some(reason) = self.rename_ended() {
             return format!("{reason} · press Return or tap the terminal to type there");
         }
-        if matches!(self.input_port.core.world().dest, Dest::Expected(_)) {
+        if self.terminal.live.connected
+            && matches!(self.input_port.core.world().dest, Dest::Expected(_))
+        {
             return "Switching… · typing waits for it".into();
         }
         if self.terminal.navigating.is_some() {

@@ -1,5 +1,5 @@
 //! A person, UIKit and the host around one window.
-use crate::{app::Smoke, mock_peer};
+use crate::{app::Smoke, live::Live, mock_peer};
 use gpui::{
     Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     PlatformInput, TestAppContext, VisualTestContext, point, px, size,
@@ -9,7 +9,7 @@ use sheprd_client::{
     protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent},
 };
 use std::{
-    sync::mpsc::Receiver,
+    sync::{PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
@@ -121,6 +121,17 @@ impl Desk<'_> {
             assert!(Instant::now() < deadline, "no {what}");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Gives the shown state and the reader's the same change.
+    pub(crate) fn both(&mut self, change: impl Fn(&mut Live)) {
+        self.update(|this, _, cx| {
+            change(&mut this.terminal.live);
+            let inbox = this.terminal.link.inbox.clone();
+            change(&mut inbox.lock().unwrap_or_else(PoisonError::into_inner));
+            this.sync_input(None, cx);
+            cx.notify();
+        });
     }
 
     pub(crate) fn update<R>(
@@ -351,4 +362,15 @@ pub(crate) fn describe(event: &ClientPaneInputEvent) -> String {
             name
         }
     }
+}
+
+/// What a peer got so far, without a marker.
+pub(crate) fn texts(wire: &Receiver<ClientMessage>) -> Vec<String> {
+    let mut all = Vec::new();
+    while let Ok(message) = wire.recv_timeout(Duration::from_millis(200)) {
+        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+            all.extend(events.iter().map(describe));
+        }
+    }
+    all
 }

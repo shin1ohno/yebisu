@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Option B through GPUI's real touch recognizer and element handlers: a
 //! finger holds a link, lifts, and taps the card's Open in Browser. Raw
 //! `TouchEvent`s and the recognizer's own long-press clock drive every

@@ -1,12 +1,8 @@
 //! What is typed while the person switches to another pane, host or space.
-use super::support::{Desk, describe, terminal, terminal_on};
+use super::support::{Desk, terminal, terminal_on, texts};
 use crate::{app::Smoke, mock_peer, observation::Observation};
 use gpui::{EntityInputHandler as _, TestAppContext};
-use sheprd_client::protocol::ClientMessage;
-use std::{
-    sync::mpsc::{self, Receiver, Sender},
-    time::Duration,
-};
+use std::sync::mpsc::{self, Sender};
 
 /// A terminal whose peer answers a switch before it shows the result, and
 /// shows it only on `release`.
@@ -100,17 +96,6 @@ fn each_host_gets_what_was_typed_for_it(cx: &mut TestAppContext) {
     desk.press("ctrl-a");
     assert_eq!(desk.received(), ["w1:p1:n", "w1:p1:ctrl-a"]);
     assert_eq!(texts(&left), ["のこり"], "the host that was left");
-}
-
-/// What a peer got so far, without a marker.
-fn texts(wire: &Receiver<ClientMessage>) -> Vec<String> {
-    let mut all = Vec::new();
-    while let Ok(message) = wire.recv_timeout(Duration::from_millis(200)) {
-        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
-            all.extend(events.iter().map(describe));
-        }
-    }
-    all
 }
 
 #[gpui::test]

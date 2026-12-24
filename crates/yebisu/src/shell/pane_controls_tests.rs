@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Close Pane's question and Resize mode through the real view (T9/T14 of
 //! the N-pane plan): catalog actions on a drawn Herdr 2 tab of three panes,
 //! and Resize mode's line dragged by real pointer events.
@@ -65,7 +64,7 @@ fn three<'a>(
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     pump(&view, cx, "connected", |this| {
-        this.terminal.live.connected && this.terminal.at_size()
+        this.terminal.live.connected && this.typing_is_live()
     });
     for count in [2, 3] {
         pump(&view, cx, "split available", |this| {

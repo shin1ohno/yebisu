@@ -183,7 +183,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
                 "palette still open after Escape"
             );
             assert!(
-                app.terminal.at_size(),
+                app.typing_is_live(),
                 "terminal destination unavailable after palette close"
             );
         });

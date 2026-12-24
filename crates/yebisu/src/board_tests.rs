@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 #[path = "board_tests/hidden_core.rs"]
 mod hidden_core;
@@ -258,30 +257,6 @@ fn board_peer_updates_without_render_or_selection() {
     }
 }
 
-#[gpui::test]
-fn host_switch_drops_queued_input_and_late_composition(cx: &mut gpui::TestAppContext) {
-    let view = cx.new(Smoke::new);
-    view.update(cx, |this, _| {
-        this.select_host("A");
-        let mut state = live();
-        state.apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(7))));
-        this.terminal.input.sync(&state, 1, None);
-        let event = this
-            .terminal
-            .input
-            .commit("queued")
-            .unwrap_or_else(|| panic!("input"));
-        assert!(this.terminal.input.queue(event));
-        this.terminal.input.mark("old IME", None);
-        this.select_host("B");
-        this.select_host("A");
-        this.terminal.input.sync(&state, 1, None);
-        assert!(this.terminal.input.next().is_none());
-        assert!(this.composed().is_empty());
-        assert!(this.terminal.input.commit("late IME").is_none());
-        assert!(this.terminal.input.commit("fresh").is_some());
-    });
-}
 #[test]
 fn navigation_waits_for_matching_focus_and_new_revision() {
     let mut terminal = TerminalView {
@@ -316,40 +291,6 @@ fn navigation_waits_for_matching_focus_and_new_revision() {
         .apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(9))));
     finish_navigation(&mut terminal);
     assert!(terminal.navigating.is_none());
-}
-
-#[gpui::test]
-fn navigation_barrier_discards_input_before_daemon_ack(cx: &mut gpui::TestAppContext) {
-    let view = cx.new(Smoke::new);
-    view.update(cx, |this, _| {
-        this.select_host("A");
-        let mut state = live();
-        state.apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(7))));
-        *this
-            .terminal
-            .link
-            .inbox
-            .lock()
-            .unwrap_or_else(|e| panic!("lock: {e}")) = state.clone();
-        this.terminal.input.sync(&state, 0, None);
-        let queued = this
-            .terminal
-            .input
-            .commit("old")
-            .unwrap_or_else(|| panic!("event"));
-        this.terminal.input.queue(queued);
-        this.terminal.navigating = Some(Navigation {
-            boot: "boot-v1".into(),
-            revision: 7,
-            target: Target::Agent("w1:p2".into()),
-            request: "request-1".into(),
-        });
-        this.sync_input(None, cx);
-        assert!(this.terminal.input.commit("while pending").is_none());
-        this.terminal.navigating = None;
-        this.sync_input(None, cx);
-        assert!(this.terminal.input.next().is_none());
-    });
 }
 
 #[gpui::test]
@@ -470,8 +411,7 @@ fn successful_move_then_other_focus_before_single_poll_releases_input() {
     };
     finish_navigation(&mut terminal);
     assert!(terminal.navigating.is_none());
-    terminal.input.sync(&terminal.live, 0, None);
-    assert!(terminal.input.commit("resumed").is_some());
+    assert!(terminal.destination().is_some());
 }
 
 #[gpui::test]

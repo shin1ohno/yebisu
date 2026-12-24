@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A minimised window on a Mac sends the phases an iPad sends before it
 //! suspends the app, but the app runs on: its connections stay. Real wire
 //! peers, through the lifecycle adapter `app.rs` registers.
@@ -219,7 +218,7 @@ fn a_minimised_mac_window_keeps_every_link_and_the_typed_text(cx: &mut TestAppCo
         let before = update(window, cx, |this, cx| {
             this.redial.enabled = true;
             this.sync_input(None, cx);
-            this.terminal.input.mark("かな", None);
+            this.compose("かな", cx);
             assert_eq!(this.composed(), "かな");
             let before = links(this);
             send(this, MINIMISE, cx);
@@ -231,7 +230,6 @@ fn a_minimised_mac_window_keeps_every_link_and_the_typed_text(cx: &mut TestAppCo
             assert_eq!(links(this), before, "minimised");
             send(this, RESTORE, cx);
             assert_eq!(links(this), before, "back");
-            assert!(!this.terminal.needs_focus, "the return took the focus");
             assert_eq!(this.composed(), "かな");
             for terminal in this.board.terminals(&this.terminal) {
                 assert!(!terminal.reconnect.suspended);

@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The rest of the plan's T5-T9 matrix: emoji and combining marks, a
 //! smooth-scroll slide and a host switch under an owned finger, the real
 //! Jump to bottom button over the terminal, and a double tap outside

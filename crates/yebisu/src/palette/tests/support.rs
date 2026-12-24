@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::app::Smoke;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::ClientMessage;
@@ -108,7 +107,7 @@ pub(crate) fn connected_closable(
                 this.sync_input(None, cx);
                 this.terminal.live.connected
                     && this.terminal.live.surface.is_some()
-                    && this.terminal.at_size()
+                    && this.typing_is_live()
             })
         });
         if ready {
@@ -120,15 +119,15 @@ pub(crate) fn connected_closable(
     (view, cx, wire, close)
 }
 
-/// The host test adapter acknowledges native retirement explicitly; the
-/// Simulator tests must exercise UIKit's real acknowledgement separately.
+/// Typing reaches the terminal without a tap; `forbidden` never does.
 pub(super) fn assert_fresh_input(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &Wire,
     forbidden: &str,
 ) {
-    view.update(cx, |this, _| this.controlled_text_retirement());
+    // No frame of this peer has the size the window asks for.
+    view.update(cx, |this, _| this.terminal.size = None);
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");

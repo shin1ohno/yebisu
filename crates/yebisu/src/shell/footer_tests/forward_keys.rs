@@ -12,7 +12,7 @@ fn pane_input(
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,
 ) -> Vec<ClientPaneInputEvent> {
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
         this.sync_input(None, cx);
     });

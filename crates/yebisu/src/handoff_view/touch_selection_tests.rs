@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! T1-T3, T9: raw `TouchEvent`s through GPUI's recognizer select a range
 //! in Select mode, forward and backward, across rows and wide cells, and
 //! copy exactly what is selected; Cancelled and Cancel never copy.
@@ -333,7 +332,7 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     pump(&view, cx, |this| {
-        this.terminal.live.connected && this.terminal.at_size()
+        this.terminal.live.connected && this.typing_is_live()
     });
     let text = "abcdEFGH 日本語XY";
     view.update(cx, |this, _| {
@@ -376,12 +375,12 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
     });
     assert!(skip, "Herdr 2 marks 日's second cell skip");
     for (from, to, expected) in [(col, col + 7, "abcdEFGH"), (col + 16, col + 10, "日本語XY")] {
-        view.update(cx, |this, _| {
+        view.update(cx, |this, cx| {
             this.sync_input(None, cx);
             this.toggle_selection();
         });
         cx.run_until_parked();
-        view.update(cx, |this, _| this.refresh_terminal_input());
+        view.update(cx, |this, cx| this.sync_input(None, cx));
         let start = cell(&view, cx, from, row);
         touch(cx, 7, TouchPhase::Started, start);
         let lift = cell(&view, cx, to, row);

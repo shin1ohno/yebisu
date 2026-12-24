@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A window that was closed and opened again (`app.rs`, `open_main_window`):
 //! the closed window's view is gone with its connection, and the new window's
 //! view has the focus and its menus. GPUI's test platform has no reopen
@@ -29,10 +28,9 @@ fn open_connected(cx: &mut TestAppContext, host: &Host, probe: &Probe) -> Window
     let (backend, _) = host
         .with_paste(false, probe.clone())
         .unwrap_or_else(|e| panic!("peer: {e}"));
-    let window = cx.add_window(|window, cx| {
+    let window = cx.add_window(|_, cx| {
         let mut view = Smoke::new(cx);
         view.follow_lifecycle(cx);
-        view.focus.clone().focus(window, cx);
         view
     });
     let opened = window.update(cx, |this, window, cx| {

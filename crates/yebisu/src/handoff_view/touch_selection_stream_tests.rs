@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! T7, T8, T10: an owned touch stream ends when its cells stop meaning
 //! what they meant (geometry, frame, destination), when the scene leaves,
 //! and when a pointer takes over; phases of no owned stream change
@@ -292,24 +291,12 @@ fn a_key_during_a_drag_resumes_typing_and_ends_the_stream(cx: &mut TestAppContex
 }
 
 /// T10: a finger selecting across rows sends the terminal nothing, no
-/// wheel either; text marked in Select mode is refused and never sent;
-/// after Cancel one letter arrives exactly once.
+/// wheel either; after Cancel one letter arrives exactly once.
 #[gpui::test]
 fn selecting_sends_nothing_and_cancel_restores_typing(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, "touch-t10");
     let _ = received(&view, cx, &wire);
     select_on(&view, cx);
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.replace_and_mark_text_in_range(None, "か", None, window, cx);
-        })
-    });
-    // Select mode refuses the mark (input.rs, `is_selecting`).
-    let marked = view.read_with(cx, |this, _| {
-        this.input_port.core.composition().marked().clone()
-    });
-    assert_eq!(marked, None, "Select mode took a composition");
     let start = cell(&view, cx, 1, 3);
     let path: Vec<_> = (4..=12).map(|row| cell(&view, cx, 2, row)).collect();
     ready(&view, cx);

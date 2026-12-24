@@ -378,7 +378,7 @@ fn herdr_settings_shortcut_preserves_copy_and_paste(cx: &mut TestAppContext) {
             this.terminal.size = None;
             this.sync_input(None, cx);
             this.sync_handoff();
-            assert!(this.terminal.at_size());
+            assert!(this.typing_is_live());
             let frame = this
                 .terminal
                 .live
@@ -450,7 +450,7 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
                 this.poll_terminal(cx);
                 this.sync_input(None, cx);
                 cx.notify();
-                this.terminal.at_size() && this.terminal_has_keys()
+                this.typing_is_live() && this.terminal_has_keys()
             })
         });
         if ready {
@@ -496,7 +496,7 @@ fn herdr_prefix_adapter_sends_only_replay_and_ipad_passthrough_before_the_tab_rp
             install_profile(this);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            assert!(this.terminal.at_size());
+            assert!(this.typing_is_live());
             press(this, "ctrl-a", window, cx); // iPad default: the prefix passes through.
             this.actions.herdr_prefix = true;
             press(this, "ctrl-a", window, cx);

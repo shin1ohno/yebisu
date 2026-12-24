@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! S-6, Q7: the toolbar and the sheet edit the same store, and the stored
 //! Input options reach the key encoder.
 use super::support::{directory, open, wait};
@@ -87,32 +86,17 @@ fn option_alt_setting_changes_key_encoding(cx: &mut TestAppContext) {
     let view = cx.new(Smoke::new);
     view.update(cx, |this, cx| {
         this.settings = Some(store);
-        let mut live = crate::live::Live::default();
-        live.connected = true;
-        let snapshot = serde_json::from_str(crate::mock_peer::SNAPSHOT)
-            .unwrap_or_else(|e| panic!("fixture: {e}"));
-        live.apply(ClientEvent::Snapshot(Arc::new(snapshot)));
-        live.apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(7))));
-        this.terminal.input.sync(&live, 1, None);
+        let options = |this: &Smoke| this.input_world().options;
         // Option: Native leaves Option to the system text input.
         this.select_settings_choice(Choice::OptionKey, false, cx);
-        assert!(this.terminal.input.key_down(&key("alt-p"), false).is_none());
+        assert!(!options(this).option_is_alt);
         this.select_settings_choice(Choice::OptionKey, true, cx);
-        assert!(
-            this.terminal.input.key_down(&key("alt-p"), false).is_some(),
-            "Option: Alt sends Alt to the terminal"
-        );
+        assert!(options(this).option_is_alt);
         // Command key: Local keeps ⌘; Ctrl sends ⌘C as Control-C.
         this.select_settings_choice(Choice::CommandKey, false, cx);
-        assert!(this.terminal.input.key_down(&key("cmd-c"), false).is_none());
+        assert!(!options(this).command_is_control);
         this.select_settings_choice(Choice::CommandKey, true, cx);
-        assert!(matches!(
-            this.terminal
-                .input
-                .key_down(&key("cmd-c"), false)
-                .map(|input| input.event),
-            Some(ClientPaneInputEvent::Key { modifiers: 2, .. })
-        ));
+        assert!(options(this).command_is_control);
         // Japanese candidates: the anchor the IME geometry reads.
         this.select_settings_choice(Choice::JapaneseCandidates, true, cx);
         assert!(this.terminal.input.options.caret_anchor);

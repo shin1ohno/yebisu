@@ -66,7 +66,7 @@ fn receive(
             Instant::now() < deadline,
             "wire timeout: {:?}",
             view.update(cx, |this, _| (
-                this.terminal.at_size(),
+                this.typing_is_live(),
                 this.terminal.size,
                 this.terminal.live.status.clone()
             ))
@@ -87,7 +87,7 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
             this.input_port.focus.focus(window, cx);
             this.poll_terminal(cx);
             this.sync_input(None, cx);
-            this.terminal.at_size()
+            this.typing_is_live()
         })
     }) {
         assert!(
