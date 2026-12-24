@@ -1,0 +1,362 @@
+import UIKit
+
+/// A custom text view with the callbacks herdr-uikit's GPUITextInputView has: UIKeyInput, UITextInput, all four
+/// press methods and insertDictationResult. It draws its own text and records every callback.
+final class ProbeTextView: UIView, UITextInput {
+    /// What the view does with a hardware key that types a character.
+    enum Consume: String {
+        /// Every press goes on to UIKit.
+        case off
+        /// The view inserts the character itself and UIKit never sees the press.
+        case all
+        /// As `all`, but only while the input language has no composition (not ja, ko, zh).
+        case latin
+    }
+
+    let number: Int
+    var document: ProbeDocument
+    var consume = Consume.off
+    /// Overrides `textInputMode` until the view got the language; nil leaves UIKit's answer alone.
+    var wantedMode: String?
+    /// Runs what the scenario armed for `hook`.
+    var hook: ((String) -> Void)?
+    /// Presses that this view kept from UIKit; their releases are kept too.
+    private var consumed: Set<Int> = []
+    private var recorder: Recorder { Recorder.shared }
+
+    weak var inputDelegate: UITextInputDelegate?
+    var markedTextStyle: [NSAttributedString.Key: Any]?
+
+    init(number: Int, document: ProbeDocument, frame: CGRect) {
+        self.number = number
+        self.document = document
+        super.init(frame: frame)
+        backgroundColor = .secondarySystemBackground
+        contentMode = .redraw
+        accessibilityIdentifier = "probe.text.\(number)"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var summary: [String: Any] {
+        [
+            "view": number, "first": isFirstResponder, "window": window != nil, "doc": document.id,
+            "text": document.text as String, "marked": pair(document.marked), "selection": pair(document.selection),
+            "view_language": super.textInputMode?.primaryLanguage ?? NSNull(),
+            "delegate": inputDelegate != nil,
+        ]
+    }
+
+    /// Records a callback that may change the text: the marked range before and after, and who called.
+    func mutation(_ name: String, _ fields: [String: Any], _ body: () -> Void) {
+        var fields = fields
+        fields["marked_before"] = pair(document.marked)
+        recorder.inside(name, body)
+        setNeedsDisplay()
+        recorder.write(name, fields, calls: true)
+        hook?(name)
+    }
+
+    // MARK: Responder
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        recorder.write("becomeFirstResponder")
+        let became = recorder.inside("becomeFirstResponder") { super.becomeFirstResponder() }
+        recorder.write("becomeFirstResponder.return", ["result": became])
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        recorder.write("resignFirstResponder", calls: true)
+        let resigned = recorder.inside("resignFirstResponder") { super.resignFirstResponder() }
+        recorder.write("resignFirstResponder.return", ["result": resigned])
+        return resigned
+    }
+
+    override var textInputMode: UITextInputMode? {
+        if let wantedMode, let mode = InputModes.find(wantedMode) { return mode }
+        return super.textInputMode
+    }
+
+    override func willMove(toWindow window: UIWindow?) {
+        if window == nil { recorder.write("leavesWindow", ["leaving": number]) }
+        super.willMove(toWindow: window)
+    }
+
+    // MARK: Presses
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        route(presses, "pressesBegan", "pressBegan") { super.pressesBegan($0, with: event) }
+    }
+
+    override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        route(presses, "pressesChanged", "pressChanged") { super.pressesChanged($0, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        route(presses, "pressesEnded", "pressEnded") { super.pressesEnded($0, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        route(presses, "pressesCancelled", "pressCancelled") { super.pressesCancelled($0, with: event) }
+    }
+
+    private func route(
+        _ presses: Set<UIPress>, _ selector: String, _ hookName: String, _ forward: (Set<UIPress>) -> Void
+    ) {
+        let described = presses.map(Self.describe)
+        // `on` is this view, whichever view the recorder follows now.
+        recorder.write(selector, ["presses": described, "count": presses.count, "on": number])
+        let label = described.compactMap { $0["usage"] as? Int }.map(String.init).joined(separator: "+")
+        markers("\(hookName) \(label)")
+        hook?(hookName + ".before")
+        let began = selector == "pressesBegan"
+        let kept = presses.filter { began ? keeps($0) : consumed.contains($0.key?.keyCode.rawValue ?? -1) }
+        for press in kept {
+            guard let key = press.key else { continue }
+            if began {
+                consumed.insert(key.keyCode.rawValue)
+                document.insert(key.characters)
+                setNeedsDisplay()
+                recorder.write("consumed", ["characters": key.characters, "on": number])
+            } else if selector != "pressesChanged" {
+                consumed.remove(key.keyCode.rawValue)
+            }
+        }
+        let rest = presses.subtracting(kept)
+        if !rest.isEmpty {
+            recorder.inside(selector) { forward(rest) }
+        }
+        recorder.write(selector + ".return", ["on": number, "forwarded": rest.count])
+        hook?(hookName + ".after")
+    }
+
+    private func keeps(_ press: UIPress) -> Bool {
+        guard consume != .off, let key = press.key, !key.characters.isEmpty,
+              key.modifierFlags.isDisjoint(with: [.command, .control]),
+              key.characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && $0.value < 0xF700 }),
+              document.marked == nil
+        else { return false }
+        guard consume == .latin else { return true }
+        let language = super.textInputMode?.primaryLanguage ?? ""
+        return !["ja", "ko", "zh", "yue"].contains { language.hasPrefix($0) }
+    }
+
+    static func describe(_ press: UIPress) -> [String: Any] {
+        guard let key = press.key else { return ["type": press.type.rawValue, "phase": press.phase.rawValue] }
+        return [
+            "usage": key.keyCode.rawValue, "characters": key.characters,
+            "scalars": key.characters.unicodeScalars.map { String($0.value, radix: 16) },
+            "unmodified": key.charactersIgnoringModifiers, "modifiers": key.modifierFlags.rawValue,
+            "phase": press.phase.rawValue, "timestamp": (press.timestamp * 1000).rounded(),
+        ]
+    }
+
+    /// One line each when the main queue, a timer of delay 0 and a second main queue turn come round, so that
+    /// the file shows whether a press's text came before or after them.
+    private func markers(_ label: String) {
+        DispatchQueue.main.async {
+            Recorder.shared.write("marker", ["kind": "async", "of": label], quiet: true)
+            DispatchQueue.main.async {
+                Recorder.shared.write("marker", ["kind": "async2", "of": label], quiet: true)
+            }
+        }
+        perform(#selector(delayed(_:)), with: label as NSString, afterDelay: 0)
+    }
+
+    @objc private func delayed(_ label: NSString) {
+        recorder.write("marker", ["kind": "delay0", "of": label as String], quiet: true)
+    }
+
+    // MARK: Edit commands
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        [#selector(copy(_:)), #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:))].contains(action)
+    }
+
+    override func paste(_ sender: Any?) { recorder.write("paste:", ["on": number], calls: true) }
+    override func copy(_ sender: Any?) { recorder.write("copy:", ["on": number], calls: true) }
+    override func cut(_ sender: Any?) { recorder.write("cut:", ["on": number], calls: true) }
+    override func selectAll(_ sender: Any?) { recorder.write("selectAll:", ["on": number], calls: true) }
+
+    // MARK: UIKeyInput
+
+    var hasText: Bool {
+        recorder.query("hasText")
+        return true
+    }
+
+    func insertText(_ text: String) {
+        mutation("insertText", ["string": text, "on": number]) { document.insert(text) }
+    }
+
+    func deleteBackward() {
+        mutation("deleteBackward", ["on": number]) { document.deleteBackward() }
+    }
+
+    // MARK: UITextInput, changes
+
+    func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        let string = markedText ?? ""
+        mutation(
+            "setMarkedText",
+            ["string": string, "nil": markedText == nil, "selected": pair(selectedRange), "on": number]
+        ) { document.mark(string, selected: selectedRange) }
+    }
+
+    func unmarkText() {
+        mutation("unmarkText", ["on": number]) { document.marked = nil }
+    }
+
+    func replace(_ range: UITextRange, withText text: String) {
+        guard let range = range as? ProbeRange else { return }
+        mutation("replaceRange", ["string": text, "range": pair(range.range), "on": number]) {
+            document.replace(range.range, with: text)
+            document.marked = nil
+        }
+    }
+
+    var selectedTextRange: UITextRange? {
+        get {
+            recorder.query("selectedTextRange", "\(document.selection)")
+            return ProbeRange(document.selection)
+        }
+        set {
+            let range = (newValue as? ProbeRange)?.range
+            mutation("setSelectedTextRange", ["range": pair(range), "on": number]) {
+                if let range { document.selection = document.clamp(range) }
+            }
+        }
+    }
+
+    func insertDictationResult(_ dictationResult: [UIDictationPhrase]) {
+        let string = dictationResult.map(\.text).joined()
+        mutation("insertDictationResult", ["string": string, "on": number]) { document.insert(string) }
+    }
+
+    // MARK: UITextInput, questions
+
+    var markedTextRange: UITextRange? {
+        recorder.query("markedTextRange", "\(String(describing: document.marked))")
+        return document.marked.map(ProbeRange.init)
+    }
+
+    func text(in range: UITextRange) -> String? {
+        guard let range = (range as? ProbeRange)?.range else { return nil }
+        let string = document.text.substring(with: document.clamp(range))
+        recorder.query("textInRange", "\(range) \(string)")
+        return string
+    }
+
+    var beginningOfDocument: UITextPosition { ProbePosition(0) }
+
+    var endOfDocument: UITextPosition {
+        recorder.query("endOfDocument", "\(document.text.length)")
+        return ProbePosition(document.text.length)
+    }
+
+    var tokenizer: UITextInputTokenizer { UITextInputStringTokenizer(textInput: self) }
+
+    func textRange(from start: UITextPosition, to end: UITextPosition) -> UITextRange? {
+        guard let start = (start as? ProbePosition)?.offset, let end = (end as? ProbePosition)?.offset else { return nil }
+        return ProbeRange(NSRange(location: min(start, end), length: abs(end - start)))
+    }
+
+    func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
+        guard let from = (position as? ProbePosition)?.offset else { return nil }
+        let target = from + offset
+        return (0...document.text.length).contains(target) ? ProbePosition(target) : nil
+    }
+
+    func position(
+        from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int
+    ) -> UITextPosition? {
+        switch direction {
+        case .left, .up: return self.position(from: position, offset: -offset)
+        default: return self.position(from: position, offset: offset)
+        }
+    }
+
+    func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
+        let left = (position as? ProbePosition)?.offset ?? 0
+        let right = (other as? ProbePosition)?.offset ?? 0
+        return left < right ? .orderedAscending : left > right ? .orderedDescending : .orderedSame
+    }
+
+    func offset(from: UITextPosition, to end: UITextPosition) -> Int {
+        ((end as? ProbePosition)?.offset ?? 0) - ((from as? ProbePosition)?.offset ?? 0)
+    }
+
+    func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? {
+        direction == .left || direction == .up ? range.start : range.end
+    }
+
+    func characterRange(
+        byExtending position: UITextPosition, in direction: UITextLayoutDirection
+    ) -> UITextRange? {
+        guard let other = self.position(from: position, in: direction, offset: 1) else { return nil }
+        return textRange(from: position, to: other)
+    }
+
+    func baseWritingDirection(
+        for position: UITextPosition, in direction: UITextStorageDirection
+    ) -> NSWritingDirection { .leftToRight }
+
+    func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+
+    // MARK: Geometry: every UTF-16 unit is 20 points wide, on one line
+
+    private static let cell = CGSize(width: 20, height: 30)
+
+    func firstRect(for range: UITextRange) -> CGRect {
+        let range = (range as? ProbeRange)?.range ?? NSRange(location: 0, length: 0)
+        recorder.query("firstRectForRange", "\(range)")
+        return CGRect(
+            x: CGFloat(range.location) * Self.cell.width, y: 0,
+            width: max(CGFloat(range.length), 1) * Self.cell.width, height: Self.cell.height)
+    }
+
+    func caretRect(for position: UITextPosition) -> CGRect {
+        let offset = (position as? ProbePosition)?.offset ?? 0
+        recorder.query("caretRectForPosition", "\(offset)")
+        return CGRect(x: CGFloat(offset) * Self.cell.width, y: 0, width: 2, height: Self.cell.height)
+    }
+
+    func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
+
+    func closestPosition(to point: CGPoint) -> UITextPosition? {
+        ProbePosition(min(max(Int(point.x / Self.cell.width), 0), document.text.length))
+    }
+
+    func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
+        closestPosition(to: point)
+    }
+
+    func characterRange(at point: CGPoint) -> UITextRange? {
+        closestPosition(to: point).flatMap { characterRange(byExtending: $0, in: .right) }
+    }
+
+    override func draw(_ rect: CGRect) {
+        let whole = document.text as String
+        let attributed = NSMutableAttributedString(
+            string: whole, attributes: [.font: UIFont.systemFont(ofSize: 20), .foregroundColor: UIColor.label])
+        if let marked = document.marked {
+            attributed.addAttribute(
+                .underlineStyle, value: NSUnderlineStyle.single.rawValue, range: document.clamp(marked))
+        }
+        attributed.draw(in: bounds)
+    }
+
+    // MARK: Traits: no text assistance, as the terminal asks for
+
+    var autocapitalizationType: UITextAutocapitalizationType = .none
+    var autocorrectionType: UITextAutocorrectionType = .no
+    var spellCheckingType: UITextSpellCheckingType = .no
+    var inlinePredictionType: UITextInlinePredictionType = .no
+    var smartQuotesType: UITextSmartQuotesType = .no
+    var smartDashesType: UITextSmartDashesType = .no
+    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
+    var returnKeyType: UIReturnKeyType = .default
+}
