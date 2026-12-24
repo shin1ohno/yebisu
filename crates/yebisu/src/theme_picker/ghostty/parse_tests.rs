@@ -48,6 +48,38 @@ fn roles_and_colour_spellings_are_read_and_the_last_line_wins() {
     assert_eq!(drawn(read("foreground = red\n")).cursor, 0xff0000);
 }
 
+/// A host may name any colours; the terminal must not go blank for them.
+#[test]
+fn text_and_cursor_are_seen_with_any_colours() {
+    use super::super::ink::contrast;
+    let shades = [
+        0x000000, 0xffffff, 0x777777, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0x282c34,
+    ];
+    for background in shades {
+        for text in shades {
+            for cursor in shades {
+                let theme = drawn(read(&format!(
+                    "background = {background:06x}\nforeground = {text:06x}\n\
+                     cursor-color = {cursor:06x}\nbold-color = {cursor:06x}\n"
+                )));
+                assert_eq!(theme.background, background);
+                for (name, drawn, wanted) in [
+                    ("text", theme.foreground, text),
+                    ("cursor", theme.cursor, cursor),
+                    ("bold", theme.bold.unwrap_or(background), cursor),
+                ] {
+                    let ratio = contrast(drawn, background);
+                    assert!(ratio >= 1.5, "{name} {drawn:06x} on {background:06x}");
+                    // A colour that can be seen is the host's own.
+                    if contrast(wanted, background) >= 1.5 {
+                        assert_eq!(drawn, wanted, "{name} on {background:06x}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn bright_bold_uses_the_upper_eight_colours() {
     use crate::terminal::{BOLD, cell_colors};
