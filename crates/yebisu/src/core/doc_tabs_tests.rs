@@ -698,3 +698,44 @@ fn issue_467_the_ipad_only_tabs_are_on_this_core() {
     assert_eq!(shown(&workspace), None);
     assert_eq!(drawn(&workspace), [pair("mine", &["t8"])]);
 }
+
+#[test]
+fn issue_467_the_last_ipad_only_tab_closes_to_the_same_machine() {
+    let mut workspace = Workspace {
+        tabs: vec![local("mine", &["t8"])],
+        ..Workspace::default()
+    };
+    let read = |list: &[(&str, &str)], mine: bool| {
+        let mut read = spaces(list);
+        read.live.extend(mine.then(|| "t8".into()));
+        read
+    };
+    let all = [BOX_1, LOCAL, ("C", "t9"), BOX_2];
+    let mut doc = DocTabs::default();
+    doc.take(read(&all, true), &mut workspace);
+    for space in [Some("C"), Some("A"), Some("B2"), None] {
+        doc.select(space.map(str::to_owned), &mut workspace);
+    }
+    assert_eq!(drawn(&workspace), [pair("mine", &["t8"])]);
+    workspace.tabs.clear();
+    doc.take(read(&all, false), &mut workspace);
+    // Not B1, the document's first, nor B2, which was used later.
+    assert_eq!(shown(&workspace), Some("A"));
+}
+
+/// herdr-app #1423 in a shared document: the other pane of a zoomed tab ends.
+#[test]
+fn issue_1423_a_document_tab_with_one_pane_left_is_not_zoomed() {
+    let value = fixture!("tree-three-panes");
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
+    workspace.tabs[0].layout.active = 0;
+    workspace.tabs[0].layout.zoomed = true;
+    doc.take(snapshot(&value, &["t1"]), &mut workspace);
+    assert!(!workspace.tabs[0].layout.zoomed);
+    // A pane that joins later is drawn beside it.
+    doc.take(snapshot(&value, &["t1", "t3"]), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t3"])]);
+    assert!(!workspace.tabs[0].layout.zoomed);
+}

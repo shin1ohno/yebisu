@@ -30,8 +30,12 @@ pub(super) struct Recent {
 }
 
 impl Recent {
-    /// `space` is drawn now.
-    pub(super) fn drawn(&mut self, space: Option<&String>) {
+    /// `space` is drawn now, or the iPad-only tabs, if there are any
+    /// (`local`): without them nothing was in use.
+    pub(super) fn drawn(&mut self, space: Option<&String>, local: bool) {
+        if space.is_none() && !local {
+            return;
+        }
         self.used.retain(|used| used.as_ref() != space);
         self.used.insert(0, space.cloned());
         self.used.truncate(USED);
@@ -51,11 +55,26 @@ impl Recent {
     }
 
     /// What to draw after `gone` left the document `view`: a space, or the
-    /// iPad-only tabs (`Some(None)`) while there are any (`local`). `None`
-    /// when nothing is known of `gone`. Call it before `see(view)`.
-    pub(super) fn after(&self, gone: &str, view: &View, local: bool) -> Option<Option<String>> {
-        let index = self.order.iter().position(|seen| seen.id == gone)?;
-        let home = self.order[index].machine.as_ref();
+    /// iPad-only tabs (`Some(None)`) while there are any (`local`). No
+    /// `gone` means that no space was drawn. `None` when nothing is known of
+    /// what was. Call it before `see(view)`.
+    pub(super) fn after(
+        &self,
+        gone: Option<&str>,
+        view: &View,
+        local: bool,
+    ) -> Option<Option<String>> {
+        let (home, before, after) = match gone {
+            Some(gone) => {
+                let index = self.order.iter().position(|seen| seen.id == gone)?;
+                let (before, after) = (&self.order[..index], &self.order[index + 1..]);
+                (self.order[index].machine.as_ref(), before, after)
+            }
+            None if local => return None,
+            // The last iPad-only tab closed: it ran on this core.
+            None if self.used.first() == Some(&None) => (Some(&None), &[][..], &self.order[..]),
+            None => return None,
+        };
         let here = |id: &str| {
             let space = view.spaces.iter().find(|space| space.id == id);
             space.is_some_and(|space| {
@@ -73,7 +92,6 @@ impl Recent {
         if let Some(used) = used_here {
             return Some(used.clone());
         }
-        let (before, after) = (&self.order[..index], &self.order[index + 1..]);
         let neighbour = after
             .iter()
             .chain(before.iter().rev())

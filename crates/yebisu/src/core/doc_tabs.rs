@@ -648,13 +648,13 @@ impl DocTabs {
         self.view()?.spaces.iter().find(|space| space.id == id)
     }
 
-    /// What to draw when the drawn space is gone (`Recent::after`), or when
-    /// none was drawn (`first`).
+    /// What to draw when the drawn space is gone, or the last iPad-only tab
+    /// is (`Recent::after`); `first` when nothing was drawn before.
     fn next(&self, workspace: &Workspace) -> Option<String> {
         let local = self.local_tabs(workspace) > 0;
         let gone = workspace.doc_view.space.as_deref();
-        gone.zip(self.view())
-            .and_then(|(gone, view)| self.recent.after(gone, view, local))
+        self.view()
+            .and_then(|view| self.recent.after(gone, view, local))
             .unwrap_or_else(|| self.first(workspace))
     }
 
@@ -694,7 +694,8 @@ impl DocTabs {
     }
 
     fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
-        self.recent.drawn(space.as_ref());
+        let local = self.local_tabs(workspace) > 0;
+        self.recent.drawn(space.as_ref(), local);
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
