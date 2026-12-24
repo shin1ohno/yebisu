@@ -142,3 +142,35 @@ fn issue_930_rows_the_runner_did_not_send_are_said(cx: &mut TestAppContext) {
     });
     assert_eq!(unsent, Some(30));
 }
+
+/// A list among more rows than the region holds: the region scrolls over all
+/// of them, and the rows out of sight keep their places (issue 512).
+#[gpui::test]
+fn issue_512_a_list_in_a_tall_region_leaves_the_rows_their_places(cx: &mut TestAppContext) {
+    let children: Vec<usize> = std::iter::once(1).chain(4..104).collect();
+    let mut nodes = vec![
+        with(
+            Component::VFlex,
+            None,
+            &children,
+            vec![ok(style("size_full"))],
+        ),
+        with(Component::List, None, &[2, 3], vec![dim("h", 150.)]),
+    ];
+    for _ in 0..102 {
+        nodes.push(with(Component::Text, Some("row"), &[], vec![dim("h", 28.)]));
+    }
+    let (_view, cx) = draw(cx, nodes, 1, ListKind::Uniform, 2, ListSizes::Estimate(28.));
+    assert_eq!(frame(cx, 1), (0., 0., SLOT_W, 150.));
+    assert_eq!(frame(cx, 4).1, 150.);
+    let last = "mod-node-103";
+    assert!(cx.debug_bounds(last).is_none(), "a row out of sight");
+    cx.simulate_event(ScrollEvent {
+        position: point(px(SLOT_X + 50.), px(SLOT_Y + 400.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10_000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(frame(cx, 103), (0., SLOT_H - 28., SLOT_W, 28.));
+    assert!(cx.debug_bounds("mod-node-1").is_none(), "the list is gone");
+}

@@ -2,7 +2,7 @@
 //! list in a chain without one would otherwise draw nothing.
 use super::Room;
 use crate::{
-    mod_view::{Kind, Style, scene::List},
+    mod_view::{Style, scene::List},
     shell::style::{color, metric},
 };
 use gpui::{AnyElement, Div, Stateful, div, prelude::*, px, rgb};
@@ -39,7 +39,7 @@ fn sized(element: Stateful<Div>, list: &List, style: &Style, room: Room) -> Stat
         element
     } else if room.gives_height(style) {
         element.min_h(px(list.least_height()))
-    } else if room.definite && room.kind == Kind::Column {
+    } else if room.takes_rest() {
         // It takes what its siblings leave.
         element.flex_1().min_h(px(list.least_height()))
     } else {

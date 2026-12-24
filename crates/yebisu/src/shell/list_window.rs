@@ -46,6 +46,8 @@ pub(crate) struct ListWindow {
     at: f32,
     /// The rows left out since the last child.
     skipped: f32,
+    /// What the list puts between two children.
+    gap: f32,
     children: Vec<AnyElement>,
 }
 
@@ -59,8 +61,16 @@ impl ListWindow {
             bottom: view.scrolled.max(0.) + view.height + OVERSCAN,
             at: 0.,
             skipped: 0.,
+            gap: 0.,
             children: Vec::new(),
         }
+    }
+
+    /// The list has `gap` between its children, which the rows' heights
+    /// leave out.
+    pub(crate) fn with_gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
     }
 
     /// Something `height` tall that the caller draws above the next row.
@@ -75,6 +85,7 @@ impl ListWindow {
 
     /// The next row, `height` tall; `keep` builds it out of sight too.
     pub(crate) fn row(&mut self, height: f32, keep: bool, build: impl FnOnce() -> AnyElement) {
+        let height = height + self.gap;
         let seen = self.sees(height);
         self.at += height;
         if !keep && !seen {
@@ -88,7 +99,8 @@ impl ListWindow {
     }
 
     fn space(&mut self) {
-        let skipped = std::mem::take(&mut self.skipped);
+        // The empty box has the list's gap after it too.
+        let skipped = std::mem::take(&mut self.skipped) - self.gap;
         if skipped > 0. {
             let space = div().flex_none().w_full().h(px(skipped));
             self.children.push(space.into_any_element());

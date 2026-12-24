@@ -10,6 +10,7 @@
 mod draw;
 mod events;
 mod fixtures;
+mod heights;
 mod notice;
 mod scene;
 mod tables;
@@ -17,6 +18,7 @@ mod tables;
 pub(crate) use draw::{Hit, Route, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent};
 pub(crate) use fixtures::Fixture;
+pub(crate) use heights::{Region, Scroller};
 pub(crate) use notice::CODES;
 #[cfg(test)]
 pub(crate) use scene::DECODED;
@@ -67,6 +69,8 @@ pub(crate) struct ModViewState {
     retired: Option<wire::Id128>,
     /// The refusals already in the diagnostics log, at most one per code.
     logged: Vec<&'static str>,
+    /// How far the region is scrolled.
+    pub(crate) scroller: Scroller,
 }
 
 impl ModViewState {
@@ -100,6 +104,7 @@ impl ModViewState {
             // Another generation's or runner's node indices mean other nodes.
             if drawn.source != scene.source || drawn.generation != scene.generation {
                 self.focused = None;
+                self.scroller.to_top();
             }
             if restarted {
                 self.retired = Some(drawn.source.boot.clone());

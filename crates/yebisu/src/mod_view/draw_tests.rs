@@ -13,6 +13,10 @@ pub(super) const SLOT_X: f32 = 100.;
 pub(super) const SLOT_Y: f32 = 50.;
 pub(super) const SLOT_W: f32 = 320.;
 pub(super) const SLOT_H: f32 = 600.;
+const REGION: Region = Region {
+    width: SLOT_W,
+    height: SLOT_H,
+};
 
 /// Draws one region at the slot rectangle, as the shell does for M2.
 pub(super) struct Host {
@@ -34,7 +38,7 @@ impl Render for Host {
             })
             .ok();
         });
-        let region = slot(&self.state, &focus, route);
+        let region = slot(&self.state, REGION, &focus, route);
         div().size_full().relative().child(
             div()
                 .absolute()
@@ -336,4 +340,107 @@ fn issue_1643_a_refused_mods_last_view_is_dimmed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let dimmed = alpha(cx);
     assert!((0.2..0.7).contains(&dimmed), "{dimmed}");
+}
+
+/// A column of `rows` nodes, each made by `row` from its index.
+fn column(rows: usize, gap: f64, row: impl Fn(usize) -> Node) -> Scene {
+    let children = (1..=rows).collect::<Vec<_>>();
+    let fill = style("size_full").unwrap_or_else(|e| panic!("{e}"));
+    let mut ops = vec![fill];
+    if gap > 0. {
+        ops.push(dim("gap", gap));
+    }
+    let mut nodes = vec![with(Component::VFlex, None, &children, ops)];
+    nodes.extend((1..=rows).map(row));
+    publication(1, 1, nodes)
+        .and_then(|publish| Session::new()?.adopt(publish))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn scene_host(cx: &mut TestAppContext, scene: Scene) -> (Entity<Host>, &mut VisualTestContext) {
+    let (view, cx) = host(cx, Fixture::Counter);
+    install(&view, cx, scene);
+    (view, cx)
+}
+
+fn install(view: &Entity<Host>, cx: &mut VisualTestContext, scene: Scene) {
+    view.update(cx, |host, cx| {
+        host.state.install(Ok(scene));
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn drawn(cx: &mut VisualTestContext, index: usize) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(format!("mod-node-{index}").into_boxed_str()))
+}
+
+fn scroll(cx: &mut VisualTestContext, down: f32) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(SLOT_X + 50.), px(SLOT_Y + 50.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-down))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Touch,
+    });
+    cx.run_until_parked();
+}
+
+/// Scrolls a region of `rows` rows to its end and checks both ends, with
+/// `step` from one row's top to the next one's.
+fn reaches_the_end(cx: &mut VisualTestContext, rows: usize, step: f32, height: f32) {
+    let count = |cx: &mut VisualTestContext| (1..=rows).filter(|i| drawn(cx, *i).is_some()).count();
+    let most = (SLOT_H / step) as usize + 8;
+    assert!((10..=most).contains(&count(cx)), "{} rows built", count(cx));
+    assert!(drawn(cx, rows).is_none(), "the last row is not built yet");
+    assert_eq!(frame(cx, 5), (0., 4. * step, SLOT_W, height));
+    scroll(cx, 10. * step);
+    assert_eq!(frame(cx, 15).1, 4. * step, "rows keep their places");
+    scroll(cx, rows as f32 * step);
+    assert!(count(cx) <= most, "{} rows built at the end", count(cx));
+    let last = frame(cx, rows);
+    assert_eq!(last.1 + last.3, SLOT_H, "the last row ends the region");
+    assert!(drawn(cx, 1).is_none());
+}
+
+#[gpui::test]
+fn issue_512_a_panel_of_1500_rows_builds_the_visible_ones_and_scrolls(cx: &mut TestAppContext) {
+    let row = |index: usize| {
+        let name = format!("dataset/f{index}.txt");
+        with(Component::Text, Some(&name), &[], vec![dim("h", 28.)])
+    };
+    let (view, cx) = scene_host(cx, column(1500, 0., row));
+    assert!(drawn(cx, 1500).is_none());
+    scroll(cx, 42_000.);
+    let Some(last) = drawn(cx, 1500) else {
+        panic!("the last row cannot be reached");
+    };
+    assert!(f32::from(last.bottom()) <= SLOT_Y + SLOT_H && last.top() > px(SLOT_Y));
+    // The same program's next scene keeps the place; another one's does not.
+    let mut next = column(1500, 0., row);
+    next.pub_rev = 2;
+    install(&view, cx, next.clone());
+    assert!(drawn(cx, 1500).is_some(), "an update jumps to the top");
+    next.generation = 2;
+    install(&view, cx, next);
+    assert!(drawn(cx, 1).is_some() && drawn(cx, 1500).is_none());
+    reaches_the_end(cx, 1500, 28., 28.);
+}
+
+#[gpui::test]
+fn issue_512_gaps_between_rows_keep_their_places(cx: &mut TestAppContext) {
+    let row = |_| with(Component::Text, Some("row"), &[], vec![dim("h", 28.)]);
+    let (_view, cx) = scene_host(cx, column(1000, 6., row));
+    reaches_the_end(cx, 1000, 34., 28.);
+}
+
+/// Rows that leave their height to their text are drawn once to be measured.
+#[gpui::test]
+fn issue_512_rows_as_tall_as_their_text_scroll_too(cx: &mut TestAppContext) {
+    let row = |_| with(Component::Text, Some("row"), &[], vec![]);
+    let (view, cx) = scene_host(cx, column(1000, 0., row));
+    let height = frame(cx, 1).3;
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    reaches_the_end(cx, 1000, height, height);
 }

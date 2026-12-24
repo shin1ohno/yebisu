@@ -72,6 +72,10 @@ impl Smoke {
             .focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
+        let region = mod_view::Region {
+            width: rect.width,
+            height: rect.height,
+        };
         let weak = cx.entity().downgrade();
         let route: mod_view::Route = Rc::new(move |hit, _, cx| {
             weak.update(cx, |this, cx| {
@@ -103,7 +107,7 @@ impl Smoke {
                     .absolute()
                     .size_full(),
                 )
-                .child(mod_view::slot(&self.shell.mod_view, &focus, route))
+                .child(mod_view::slot(&self.shell.mod_view, region, &focus, route))
                 .into_any_element(),
         )
     }

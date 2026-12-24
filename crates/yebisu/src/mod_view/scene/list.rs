@@ -3,7 +3,7 @@
 //! around it has one.
 use super::style::points;
 use crate::{
-    mod_view::{Error, Result},
+    mod_view::{Error, Result, Style, draw::Room},
     shell::style::metric,
 };
 use yebisu_mod_wire as wire;
@@ -61,6 +61,18 @@ impl List {
     /// The height its siblings must leave it.
     pub(crate) fn least_height(&self) -> f32 {
         self.content.min(metric::TOUCH)
+    }
+
+    /// The height counted for the list where the region's own is added up;
+    /// one that fills its place may be drawn taller.
+    pub(in crate::mod_view) fn height_in(&self, style: &Style, room: Room) -> f32 {
+        if let Some(height) = style.height {
+            height
+        } else if room.gives_height(style) || room.takes_rest() {
+            self.least_height()
+        } else {
+            self.open_height()
+        }
     }
 
     /// The fixed height of the row at `position`.
