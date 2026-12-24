@@ -12,14 +12,14 @@ import XCTest
 /// and, once that ran out with no word that the animations ended, `stuckLimit` for that process. Each
 /// process it caught prints one `QA-IDLE-STUCK {json}` line; resend_budget.py shows it as a warning on the
 /// job and fails a job with more of them than UIKit's fault explains, so an animation of the app's own
-/// that never ends still fails. The run loop half keeps XCTest's 60 s.
+/// that runs on every screen still fails. The run loop half keeps XCTest's 60 s.
 ///
 /// XCTest has no public setting for this wait. The names below are checked before use, and
 /// QAAxLogicTests.testTheIdleGuardIsInstalled fails when an Xcode update changes one of them.
 enum QAIdleGuard {
     static let firstLimit: TimeInterval = 10
-    /// The longest of 9831 healthy event waits took 2.09 s (22 hosted jobs, December 2026), so a step in a
-    /// caught process does not run earlier than it would in a healthy one.
+    /// The longest of some 9800 healthy event waits took 2.09 s (22 hosted jobs, December 2026), so a step in
+    /// a caught process does not run earlier than it would in a healthy one.
     static let stuckLimit: TimeInterval = 3
 
     /// What this XCTest lacks or declares differently, or nil once the guard is in place. Installs it on first use.
@@ -85,7 +85,8 @@ enum QAIdleGuard {
             print(String(format: "QA-IDLE-%@ {\"pid\": %d, \"pre_event\": %@, \"waited\": %.1f}",
                          late ? "LATE" : "STUCK", id, preEvent ? "true" : "false", waited))
         }
-        method_setImplementation(waitMethod, imp_implementationWithBlock(bounded))
-        return nil
+        let replacement = imp_implementationWithBlock(bounded)
+        method_setImplementation(waitMethod, replacement)
+        return method_getImplementation(waitMethod) == replacement ? nil : "\(wait) was not replaced"
     }
 }
