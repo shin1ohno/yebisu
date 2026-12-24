@@ -7454,6 +7454,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-parity-web"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "yebisu-parity",
+]
+
+[[package]]
 name = "yeslogic-fontconfig-sys"
 version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

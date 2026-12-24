@@ -310,6 +310,16 @@ impl Session {
                 return self.reply(&Value::Null, Err(refusal));
             }
         };
+        // Only a call that can be answered does something: a stream nobody
+        // heard of could never be closed.
+        let id = match &request["id"] {
+            Value::Null => return Ok(()),
+            id @ Value::Number(_) => id,
+            _ => {
+                let refusal = Refusal::new("invalid_request", "an id is a number");
+                return self.reply(&Value::Null, Err(refusal));
+            }
+        };
         let method = request["method"].as_str().unwrap_or_default();
         let params = Params::new(&request);
         let answer = match method {
@@ -317,15 +327,7 @@ impl Session {
             "terminal.attach" => self.attach(herd, &params),
             _ => rpc::call(herd, method, &params),
         };
-        match &request["id"] {
-            // A notification gets no answer.
-            Value::Null => Ok(()),
-            id @ Value::Number(_) => self.reply(id, answer),
-            _ => {
-                let refusal = Refusal::new("invalid_request", "an id is a number");
-                self.reply(&Value::Null, Err(refusal))
-            }
-        }
+        self.reply(id, answer)
     }
 
     fn reply(&mut self, id: &Value, answer: Answer) -> Result<()> {

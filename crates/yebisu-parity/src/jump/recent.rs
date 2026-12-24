@@ -10,6 +10,9 @@ pub const RECENT: usize = 64;
 const NAME_BYTES: usize = 512;
 /// How many entries of a saved list are read.
 const READ: usize = RECENT * 4;
+/// The latest time taken from a clock or a file, far past any real one. A
+/// wrong time then still leaves room for the ones after it.
+const LATEST_MS: u64 = 1 << 53;
 const VERSION: u64 = 1;
 const WHAT: &str = "recent terminals";
 
@@ -22,7 +25,8 @@ pub struct Recent {
     pub session: String,
     /// Its address on that host, or its pane id.
     pub address: String,
-    /// When it was last opened, in milliseconds.
+    /// When it was last opened, in milliseconds. No two entries of a list
+    /// have the same time, and none has 0.
     pub at_ms: u64,
 }
 
@@ -52,7 +56,7 @@ impl Recents {
             host: host.to_owned(),
             session: session.to_owned(),
             address: address.to_owned(),
-            at_ms: now_ms.max(after.unwrap_or(0)),
+            at_ms: now_ms.min(LATEST_MS).max(after.unwrap_or(1)),
         });
         Ok(())
     }
@@ -109,21 +113,22 @@ impl Recents {
             .get("terminals")
             .and_then(Value::as_array)
             .ok_or(Error::Invalid(WHAT))?;
-        let mut items: Vec<Recent> = Vec::new();
-        for entry in terminals.iter().take(READ) {
-            let Some(item) = read(entry) else {
-                continue;
-            };
+        let mut entries: Vec<Recent> = terminals.iter().take(READ).filter_map(read).collect();
+        entries.sort_by_key(|item| std::cmp::Reverse(item.at_ms));
+        let mut items: VecDeque<Recent> = VecDeque::new();
+        for item in entries {
             let known = |old: &Recent| old.is(&item.host, &item.session, &item.address);
-            if !items.iter().any(known) {
-                items.push(item);
+            if items.len() < RECENT && !items.iter().any(known) {
+                items.push_back(item);
             }
         }
-        items.sort_by_key(|item| std::cmp::Reverse(item.at_ms));
-        items.truncate(RECENT);
-        Ok(Self {
-            items: items.into(),
-        })
+        // The times alone must tell the order, from the oldest on.
+        let mut least = 1;
+        for item in items.iter_mut().rev() {
+            item.at_ms = item.at_ms.min(LATEST_MS).max(least);
+            least = item.at_ms + 1;
+        }
+        Ok(Self { items })
     }
 }
 

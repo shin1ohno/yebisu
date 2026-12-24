@@ -120,16 +120,14 @@ fn run_is_bounded() -> Outcome {
 }
 
 #[test]
-fn kill_ends_the_helpers_too() -> Outcome {
+fn kill_ends_one_terminal_once() -> Outcome {
     let mut herd = DemoHerd::new(0);
     herd.kill("lab/t2")?;
-    for address in ["lab/t2", "lab/t3", "lab/t4"] {
-        let record = herd.terminal(address)?;
-        assert!(!record.live(), "{address}");
-        assert_eq!(record.reason.as_deref(), Some("killed"));
-        assert_eq!(record.status, None);
-    }
-    assert!(herd.terminal("lab/t1")?.live());
+    let record = herd.terminal("lab/t2")?;
+    assert_eq!(record.reason.as_deref(), Some("killed"));
+    assert_eq!((record.exit_code, &record.status), (None, &None));
+    let live: Vec<_> = herd.terminals().filter(|t| t.live()).collect();
+    assert_eq!(live.len(), 8, "each other pane stays");
     assert_eq!(herd.kill("lab/t2"), Err(Error::NotReady("terminal")));
     assert_eq!(herd.kill("t99"), Err(Error::Missing("terminal")));
     Ok(())

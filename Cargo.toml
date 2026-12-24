@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/yebisu", "crates/yebisu-et", "crates/yebisu-native", "crates/yebisu-parity"]
+members = [
+    "crates/yebisu",
+    "crates/yebisu-et",
+    "crates/yebisu-native",
+    "crates/yebisu-parity",
+    "crates/yebisu-parity-web",
+]
 resolver = "2"
 
 [workspace.package]
@@ -50,3 +56,12 @@ incremental = false
 # a pan's own last movement.
 [patch.crates-io]
 gpui-pre = { git = "https://github.com/shin1ohno/gpui-pre", rev = "fb53487295ce2034d42db1c8c4c52062c7d9d176" }
+
+# The browser demo is downloaded by the page: small, not fast.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

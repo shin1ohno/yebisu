@@ -71,7 +71,7 @@ pub enum Blocked {
     ProxyCommand,
     /// It names the computer the config is on, seen from itself.
     ThisComputer,
-    /// Its route has more than [`MAX_JUMPS`] jumps, or a loop.
+    /// Its route has more than [`MAX_JUMPS`] jumps, or one machine twice.
     TooManyJumps,
     /// Its account name is outside the grammar of [`SshTarget`].
     User,
@@ -86,7 +86,7 @@ impl Blocked {
             Self::Jump => "one of its jumps cannot be read",
             Self::ProxyCommand => "it runs a command to connect",
             Self::ThisComputer => "it is only reachable on the computer that has this file",
-            Self::TooManyJumps => "it goes through more than 3 jumps",
+            Self::TooManyJumps => "it goes through more than 3 jumps, or through one machine twice",
             Self::User => "its user name has characters that yebisu cannot use",
         }
     }
@@ -153,7 +153,11 @@ fn route(
             .ok_or(Blocked::ThisComputer)?;
         jumps.insert(0, Address::from(computer));
     }
-    if jumps.len() > MAX_JUMPS {
+    // `herdr_ssh::Route` takes each host and port once.
+    let again = |(at, jump): (usize, &Address)| {
+        jump.same_place(address) || jumps[..at].iter().any(|other| other.same_place(jump))
+    };
+    if jumps.len() > MAX_JUMPS || jumps.iter().enumerate().any(again) {
         return Err(Blocked::TooManyJumps);
     }
     Ok(jumps)

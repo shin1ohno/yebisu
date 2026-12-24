@@ -505,6 +505,8 @@ impl Smoke {
                         // A rename's row scrolls into view (issue #143 B-5).
                         .overflow_y_scroll()
                         .track_scroll(&self.shell.rename.sidebar_scroll)
+                        // A sideways swipe on a row is the row's own.
+                        .restrict_scroll_to_axis()
                         .child(list)
                         .child(self.shell.indicators.sidebar.thumb()),
                 )

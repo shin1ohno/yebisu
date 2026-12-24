@@ -78,11 +78,11 @@ pub(super) fn terminals(now_ms: u64) -> Vec<Terminal> {
             let machine = record.machine().to_owned();
             let program = match seed.agent {
                 Some(agent) => Program::Agent(Box::new(agent)),
-                None => Program::Shell(Shell::new(&machine)),
+                None => Program::Shell(Shell::new(&machine, seed.cwd)),
             };
             let app = match &program {
                 Program::Agent(agent) => agent.status().app,
-                _ => Shell::new(&machine).name().to_owned(),
+                _ => Shell::new(&machine, seed.cwd).name().to_owned(),
             };
             record.argv = vec![app];
             record.parent = seed.parent.map(str::to_owned);

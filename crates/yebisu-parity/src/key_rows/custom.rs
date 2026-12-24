@@ -2,7 +2,7 @@
 //! so no `Debug` output here has their text.
 
 use super::{
-    Chord,
+    Chord, Mods,
     chord::breaks_a_label,
     config::{CUSTOM_END, CUSTOM_FIRST, Extra},
 };
@@ -104,7 +104,7 @@ impl fmt::Debug for Sends {
 /// A custom key as the key editor has it, not checked yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
-    /// The label; a blank one is made from a chord.
+    /// The label; a blank one is made from a chord or a single character.
     pub label: String,
     /// What VoiceOver says; a blank one is made from the chord or the label.
     pub name: String,
@@ -152,39 +152,25 @@ pub struct CustomKey {
 impl CustomKey {
     /// A checked key with `id`. Shift with a letter is typing, so it becomes text.
     pub(super) fn new(id: u32, draft: &Draft, extra: Extra) -> Result<Self> {
-        let (action, label, name) = match &draft.sends {
+        let action = match &draft.sends {
             Sends::Chord(spelling) => {
                 let chord = Chord::parse(spelling)?;
                 match chord.typed() {
-                    None => {
-                        let (label, name) = (chord.label(), chord.spoken());
-                        (CustomAction::Chord(chord), label, name)
-                    }
-                    Some(text) => {
-                        let (label, name) = if text == " " {
-                            (chord.label(), chord.spoken())
-                        } else {
-                            (text.clone(), String::new())
-                        };
-                        let text = Snippet::new(&text)?;
-                        (CustomAction::Text { text, enter: false }, label, name)
-                    }
+                    None => CustomAction::Chord(chord),
+                    Some(text) => CustomAction::Text {
+                        text: Snippet::new(&text)?,
+                        enter: false,
+                    },
                 }
             }
-            Sends::Text { text, enter } => {
-                let text = Snippet::new(text)?;
-                let enter = *enter;
-                // A blank label is refused: the text itself can be private.
-                (
-                    CustomAction::Text { text, enter },
-                    String::new(),
-                    String::new(),
-                )
-            }
+            Sends::Text { text, enter } => CustomAction::Text {
+                text: Snippet::new(text)?,
+                enter: *enter,
+            },
         };
-        let label = checked_label(first_not_blank(&draft.label, &label))?;
-        let name = first_not_blank(&draft.name, first_not_blank(&name, label));
-        let name = checked_name(name)?;
+        let own = Face::of(&action);
+        let label = checked_label(first_not_blank(&draft.label, &own.label))?;
+        let name = checked_name(first_not_blank(&draft.name, own.name(label)))?;
         Ok(Self {
             id,
             label: label.to_owned(),
@@ -192,6 +178,21 @@ impl CustomKey {
             action,
             extra,
         })
+    }
+
+    /// The key with `draft`'s content. The editor shows the label and the name
+    /// that the key made itself; left as they were, they follow the new content.
+    pub(super) fn updated(&self, draft: &Draft) -> Result<Self> {
+        let mut next = Self::new(self.id, draft, self.extra.clone())?;
+        let (was, own) = (Face::of(&self.action), Face::of(&next.action));
+        let made = |now: &str, before: &str, made: &str| now == before && before == made;
+        if made(&next.label, &self.label, &was.label) && checked_label(&own.label).is_ok() {
+            next.label.clone_from(&own.label);
+        }
+        if made(&next.name, &self.name, was.name(&self.label)) {
+            next.name = own.name(&next.label).to_owned();
+        }
+        Ok(next)
     }
 
     /// A key that this build cannot use.
@@ -248,6 +249,47 @@ impl CustomKey {
     }
 }
 
+/// The label and the name that an action has when a person gives none.
+struct Face {
+    /// Blank for a snippet, whose text can be private.
+    label: String,
+    /// Blank if the label says it all.
+    name: String,
+}
+
+impl Face {
+    fn of(action: &CustomAction) -> Self {
+        let typed = match action {
+            CustomAction::Chord(chord) => return Self::of_chord(chord),
+            CustomAction::Text { text, enter: false } => text.single(),
+            CustomAction::Text { .. } | CustomAction::Unknown(_) => None,
+        };
+        match typed {
+            Some(' ') => Self::of_chord(&Chord::for_typed(' ', Mods::NONE)),
+            typed => Self {
+                label: typed.map_or(String::new(), String::from),
+                name: String::new(),
+            },
+        }
+    }
+
+    fn of_chord(chord: &Chord) -> Self {
+        Self {
+            label: chord.label(),
+            name: chord.spoken(),
+        }
+    }
+
+    /// The name of a key that shows `label`.
+    fn name<'a>(&'a self, label: &'a str) -> &'a str {
+        if self.name.is_empty() {
+            label
+        } else {
+            &self.name
+        }
+    }
+}
+
 /// Whether `id` can be a custom key's id.
 pub(super) fn is_custom_id(id: u32) -> bool {
     (CUSTOM_FIRST..CUSTOM_END).contains(&id)
@@ -258,6 +300,12 @@ fn first_not_blank<'a>(text: &'a str, fallback: &'a str) -> &'a str {
     if text.is_empty() { fallback } else { text }
 }
 
+/// Whether `text` shows something, on one line and in its own order.
+fn is_one_visible_line(text: &str) -> bool {
+    let breaks = |c| breaks_a_label(c) || matches!(c, '\u{2028}' | '\u{2029}');
+    text.width() > 0 && !text.chars().any(breaks)
+}
+
 fn checked_label(label: &str) -> Result<&str> {
     let too_large = Error::TooLarge {
         what: LABEL,
@@ -266,7 +314,7 @@ fn checked_label(label: &str) -> Result<&str> {
     if label.len() > LABEL_BYTES {
         return Err(too_large);
     }
-    if label.chars().any(breaks_a_label) || label.width() == 0 {
+    if !is_one_visible_line(label) {
         return Err(Error::Invalid(LABEL));
     }
     if label.width() > LABEL_CELLS {
@@ -282,7 +330,7 @@ fn checked_name(name: &str) -> Result<&str> {
             limit: NAME_BYTES,
         });
     }
-    if name.chars().any(breaks_a_label) {
+    if !is_one_visible_line(name) {
         return Err(Error::Invalid(NAME));
     }
     Ok(name)

@@ -10,9 +10,9 @@ const SEMI_VOICED: &str = "はひふへほ";
 
 /// The first `limit` characters of `text` in one form: lower case, full-width
 /// letters as half-width ones, katakana of both widths as hiragana with its
-/// voiced marks joined, dashes as `-`, and one space for any run of spaces or
-/// control characters. Characters that only steer the text direction and
-/// accents that stand alone are left out.
+/// voiced marks joined, dashes as `-`, curved quotes as straight ones, and one
+/// space for any run of spaces or control characters. Characters that only
+/// steer the text direction and the accents of Latin letters are left out.
 pub fn fold(text: &str, limit: usize) -> String {
     let mut out = String::new();
     for c in text.chars().take(limit) {
@@ -34,7 +34,7 @@ pub fn fold(text: &str, limit: usize) -> String {
                 }
             }
             // The small form of a dotted capital I holds an accent of its own.
-            c => out.extend(c.to_lowercase().filter(|c| !is_accent(*c))),
+            c => out.extend(c.to_lowercase().filter(|c| !is_accent(*c)).map(plain)),
         }
     }
     if out.ends_with(' ') {
@@ -57,6 +57,37 @@ fn narrow(c: char) -> char {
         }
         '\u{30a1}'..='\u{30f6}' | '\u{30fd}'..='\u{30fe}' => shifted(c, -0x60),
         '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        // An iPad types these for a tilde and for straight quotes.
+        '\u{301c}' => '~',
+        '\u{2018}' | '\u{2019}' => '\'',
+        '\u{201c}' | '\u{201d}' => '"',
+        c => c,
+    }
+}
+
+/// A small Latin letter without its accent. A keyboard gives one character
+/// and a folder name from a Mac a letter and a mark: both must match.
+fn plain(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' | 'ǎ' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' => 'd',
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ĥ' => 'h',
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ǐ' => 'i',
+        'ĵ' => 'j',
+        'ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò'..='ö' | 'ō' | 'ŏ' | 'ő' | 'ǒ' | 'ơ' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
+        'ţ' | 'ť' | 'ț' => 't',
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ǔ' | 'ư' => 'u',
+        'ŵ' => 'w',
+        'ý' | 'ÿ' | 'ŷ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
         c => c,
     }
 }

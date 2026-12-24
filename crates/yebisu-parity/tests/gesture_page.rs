@@ -229,6 +229,13 @@ fn another_source_neither_ends_nor_feeds_a_swipe() {
 }
 
 #[test]
+fn the_longest_step_that_counts_is_4096_points() {
+    let finger = |dx: f32| swipe(Source::Finger, LeftToRight, 2, &[(dx, 0.0)]);
+    assert_eq!(finger(-4096.0), [None, Some(PageTurn::Next)]);
+    assert_eq!(finger(-4097.0), [None, None]);
+}
+
+#[test]
 fn deltas_that_are_not_movements_turn_nothing() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MIN, -5.0e3] {
         for source in [Source::Finger, Source::Trackpad] {

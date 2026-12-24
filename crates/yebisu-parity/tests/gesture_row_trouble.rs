@@ -145,7 +145,11 @@ fn a_trackpads_coast_opens_a_row_but_never_runs_an_action() {
         RowEffect::Redraw
     );
     assert_eq!(swipe.offset(&"a", Millis(16)), 20.0);
-    for at in 2..20 {
+    assert_eq!(
+        trackpad(&mut swipe, Phase::Moved, 60.0, 0.0, 32),
+        opened("a", Side::Leading)
+    );
+    for at in 3..20 {
         let _ = trackpad(&mut swipe, Phase::Moved, 60.0, 0.0, at * 16);
     }
     assert_eq!(
@@ -156,8 +160,9 @@ fn a_trackpads_coast_opens_a_row_but_never_runs_an_action() {
     assert_eq!(swipe.armed(&"a"), None);
     assert_eq!(
         trackpad(&mut swipe, Phase::Ended, 0.0, 0.0, 2_000),
-        opened("a", Side::Leading)
+        RowEffect::None
     );
+    assert!(swipe.is_open(&"a"));
     // The coast beyond the stop is not remembered: 50 points back close it.
     let _ = trackpad(&mut swipe, Phase::Started, 500.0, 0.0, 3_000);
     let _ = trackpad(&mut swipe, Phase::Moved, 500.0, 0.0, 3_010);
@@ -239,6 +244,25 @@ fn a_row_caught_while_it_slides_continues_from_there() {
     assert!(sliding < -60.0 && sliding > -96.0);
     let _ = finger(&mut swipe, "a", Phase::Started, 10.0, 150);
     assert_eq!(swipe.offset(&"a", Millis(150)), sliding + 10.0);
+}
+
+#[test]
+fn a_row_caught_on_its_way_back_from_further_out_does_not_jump() {
+    let mut swipe = Swipe::default();
+    // 170 points are not a full swipe: it opens, sliding back to 80.
+    assert_eq!(drag(&mut swipe, "a", 170.0, 0), opened("a", Side::Leading));
+    let sliding = swipe.offset(&"a", Millis(120));
+    assert!(sliding > 100.0);
+    let _ = finger(&mut swipe, "a", Phase::Started, -10.0, 120);
+    assert_eq!(swipe.offset(&"a", Millis(120)), sliding - 10.0);
+    let _ = finger(&mut swipe, "a", Phase::Moved, 200.0, 220);
+    assert_eq!(swipe.offset(&"a", Millis(220)), sliding, "but no further");
+    assert_eq!(swipe.armed(&"a"), None);
+    assert_eq!(
+        finger(&mut swipe, "a", Phase::Ended, 0.0, 320),
+        RowEffect::Redraw
+    );
+    assert_eq!(swipe.offset(&"a", Millis(520)), 80.0);
 }
 
 #[test]

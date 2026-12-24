@@ -57,9 +57,15 @@ pub fn read_tailscale_status(json: &[u8], seen_on: Option<&SshTarget>) -> Result
     if !report.running {
         return Ok(report);
     }
+    // Peers keep a DNSName when their tailnet has no DNS to answer for it.
+    let named = status
+        .get("CurrentTailnet")
+        .and_then(|tailnet| tailnet.get("MagicDNSEnabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let peers = status.get("Peer").and_then(Value::as_object);
     for peer in peers.into_iter().flat_map(|peers| peers.values()) {
-        let Some(candidate) = machine(peer) else {
+        let Some(candidate) = machine(peer, named) else {
             continue;
         };
         if flag(peer, "Online") {
@@ -89,8 +95,9 @@ fn flag(object: &Value, key: &str) -> bool {
 
 /// The row for a peer that is a computer of this tailnet, online or not. Its
 /// name is the one people type after `ssh`, the first part of its DNS name.
-/// The name its system reports may be shared by several machines.
-fn machine(peer: &Value) -> Option<Candidate> {
+/// The name its system reports may be shared by several machines. `named` is
+/// whether DNS names of this tailnet resolve.
+fn machine(peer: &Value, named: bool) -> Option<Candidate> {
     let system = text(peer, "OS");
     if NOT_REACHABLE
         .iter()
@@ -119,8 +126,8 @@ fn machine(peer: &Value) -> Option<Candidate> {
         return None;
     }
     let host = match &dns {
-        Some(dns) => dns.clone(),
-        None => addresses.first()?.to_string(),
+        Some(dns) if named || addresses.is_empty() => dns.clone(),
+        _ => addresses.first()?.to_string(),
     };
     let label = dns.as_deref().and_then(|dns| dns.split('.').next());
     let address = Address::from_parts(None, &host, target::DEFAULT_PORT).ok()?;
@@ -130,6 +137,7 @@ fn machine(peer: &Value) -> Option<Candidate> {
     let also = addresses
         .iter()
         .map(IpAddr::to_string)
+        .chain(dns.clone())
         .filter(|address| *address != host)
         .collect();
     Some(Candidate {

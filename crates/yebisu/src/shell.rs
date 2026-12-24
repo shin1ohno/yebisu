@@ -19,6 +19,7 @@ pub(crate) mod fit;
 pub(crate) mod footer;
 pub(crate) mod forward_sheet;
 pub(crate) mod frame;
+pub(crate) mod header_swipe;
 pub(crate) mod herdr2_frame;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
