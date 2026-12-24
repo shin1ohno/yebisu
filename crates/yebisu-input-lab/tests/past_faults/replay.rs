@@ -83,7 +83,7 @@ pub fn spell(item: &Item) -> String {
 fn own(sim: &Sim<Fresh>) -> Option<Step> {
     let untold = !sim.uikit.marked.is_empty() && sim.input.marked(&sim.app).is_empty();
     if !sim.uikit.queue.is_empty() {
-        Some(Step::Turn)
+        Some(sim.uikit.next_turn())
     } else if sim.uikit.tell || untold {
         Some(Step::Told(Reset::Forgets))
     } else {
@@ -104,7 +104,7 @@ pub fn play(name: &str, record: &Value) -> Run {
     let timing = if flag("mac") {
         Timing::Queued
     } else {
-        Timing::AtOnce
+        Timing::Pad
     };
     let mut run = Run {
         arrived: Vec::new(),

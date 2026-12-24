@@ -40,6 +40,10 @@ RELEASED = ("            for held in std::mem::take(&mut self.held) {\n"
 # With every callback and frame.
 ASKED_AGAIN = ("            self.outbox.flush(&self.world, &mut out);\n        }\n"
                "        self.ask(&mut out);\n        out\n    }\n")
+QUIET_FORGETS = "            self.settled = None;\n            self.telling = false;\n            self.prefix.clear();\n        }\n        self.run_late"
+# A flag as the old code had one: typed text is dropped while it is up.
+FENCE = ((CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) fence: bool,\n}\n"),
+         (CORE, "            telling: false,\n        }\n", "            telling: false,\n            fence: false,\n        }\n"))
 LET_GO = "                    .push(to, Item::Key(stroke, Phase::Release), true);\n            }\n        }\n"
 TYPED = ("            let text = text.to_owned();\n            self.hold(\n                &stroke.key,\n"
          "                Claim::Typed {\n                    place: Place::Terminal(to.clone()),\n")
@@ -64,9 +68,13 @@ CASES = (
          "            self.held = spent;\n"
          "            for held in held {\n                self.lift(held.claim, &mut out);\n            }\n"),
         (PRESS, ANSWER, SPENT + "        let answer = if repeat || spent {\n"))),
-    Case("F06", 0, ((CORE, "            self.settled.take_if(|settled| !settled.echo);\n", ""),)),
-    Case("F07", 1, ((CORE, "        self.finish(&mut out);\n        out.push(Effect::EndSelection);\n",
-        "        self.drop_composition();\n        out.push(Effect::EndSelection);\n"),)),
+    Case("F06", 0, (
+        (CORE, "            self.settled.take_if(|settled| !settled.echo);\n", ""),
+        (CORE, QUIET_FORGETS, QUIET_FORGETS.replace("            self.settled = None;\n", "")))),
+    Case("F07", 1, (
+        (CORE, "        self.finish(&mut out);\n        out.push(Effect::EndSelection);\n",
+         "        self.drop_composition();\n        out.push(Effect::EndSelection);\n"),
+        (PRESS, "                age: Age::Fresh,\n                drop,\n", "                age: Age::Fresh,\n                drop: true,\n"))),
     Case("F10", 0, ((CORE, PLACE_SHOWN,
         "        let next = self.shown();\n"
         "        if next == self.place || matches!(self.place, Place::Terminal(Slot::Expected(_))) {\n"),)),
@@ -85,13 +93,14 @@ CASES = (
     Case("F14", 1, ((CORE, "            Place::Field(id) => self.field(*id),\n            Place::Nowhere => None,\n",
         "            Place::Field(_) => Some(&self.terminal),\n            Place::Nowhere => None,\n"),)),
     Case("F15", 0, ((PRESS, ANSWER, "        self.settled = None;\n" + ANSWER),)),
-    Case("F15", 1, (
-        (CORE, "        if let Some(text) = self.lift_marked(&old) {\n",
-         "        if let Some(text) = self.lift_marked(&old).or(Some(String::new())) {\n"),
-        (CORE, "            if !self.world.options.text_is_late {\n", "            if false {\n"))),
-    Case("F15", 2, ((CORE, SYNC_END, SYNC_END.replace("        self.ask(&mut out);\n",
-        "        if self.world.dest == Dest::Gone {\n            self.settled = None;\n        }\n"
-        "        self.ask(&mut out);\n")),)),
+    Case("F15", 1, (*FENCE,
+        (CORE, "        self.let_go(&old);\n", "        self.fence = old != Place::Nowhere;\n        self.let_go(&old);\n"),
+        (PRESS, ANSWER, "        self.fence = false;\n" + ANSWER),
+        (NATIVE, "        self.part_ways(&mut out);\n        if self.composing() {\n",
+         "        if self.fence {\n            return out;\n        }\n"
+         "        self.part_ways(&mut out);\n        if self.composing() {\n"))),
+    Case("F15", 2, ((CORE, NEW_WORLD,
+        "        if self.world.dest == Dest::Gone && world.dest != Dest::Gone {\n            self.settled = None;\n        }\n" + NEW_WORLD),)),
     Case("F18", 0, ((CORE, PLACE_SHOWN,
         "        let next = self.shown();\n"
         "        if next == self.place\n"
@@ -99,8 +108,9 @@ CASES = (
     Case("F24", 0, ((CORE, "        if !std::mem::take(&mut self.marker) {\n", "        if !self.marker {\n"),)),
     Case("F25", 0, ((PRESS, LET_GO, LET_GO + "        self.held.clear();\n"), UNKNOWN_IS_NEW)),
     Case("F26", 0, (
-        (CORE, "        if echo == Some(false) && !self.telling {\n",
-         "        if echo == Some(false) && !self.telling && !self.native.keys_down {\n"),
+        (CORE, "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n",
+         "        if self.native.keys_down {\n            return;\n        }\n"
+         "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n"),
         (CORE, ASKED_AGAIN, ASKED_AGAIN.replace("        self.ask(&mut out);\n", "")))),
     Case("F27", 0, (
         (PRESS, "        out.push(Effect::EndSelection);\n"
@@ -114,9 +124,7 @@ CASES = (
     Case("F30", 1, ((CORE, RELEASED, ""), (PRESS, ANSWER, RECORDED + "        let answer = if repeat || known {\n"))),
     Case("F31", 0, ((PRESS, "            || self.leaving.is_some()\n    }\n",
         "            || self.leaving.is_some()\n            || self.settled.is_some()\n    }\n"),)),
-    Case("F31", 1, (
-        (CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) fence: bool,\n}\n"),
-        (CORE, "            telling: false,\n        }\n", "            telling: false,\n            fence: false,\n        }\n"),
+    Case("F31", 1, (*FENCE,
         (CORE, "        self.let_go(&old);\n",
          "        self.fence = !matches!(old, Place::Terminal(_));\n        self.let_go(&old);\n"),
         (PRESS, TYPED, "            if self.fence {\n                return Answer::Taken;\n            }\n" + TYPED))),
@@ -138,10 +146,10 @@ CASES = (
         "        let open = |id: &LayerId| world.layers.last().is_some_and(|layer| layer.id == *id);\n"),)),
     Case("F40", 0, ((NATIVE, "                Place::Field(id) => self.insert_in_field(id, range, &text, &mut out),\n",
         "                Place::Field(_) => {}\n"),)),
-    Case("F41", 0, ((NATIVE, "            let place = self.typed_at(&text);\n            if place != self.place {\n",
+    Case("F41", 0, ((NATIVE, "            let goes_on = std::mem::take(&mut self.rest) == text;\n",
         "            if self.awaited.is_empty() && matches!(self.place, Place::Field(_)) {\n"
         "                refuse(Why::FieldRefused, &mut out);\n                self.remember(&text);\n                return out;\n            }\n"
-        "            let place = self.typed_at(&text);\n            if place != self.place {\n"),)),
+        "            let goes_on = std::mem::take(&mut self.rest) == text;\n"),)),
     Case("F42", 0, ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
         "                Place::Field(id) => match self.world.dest.clone() {\n"
         "                    crate::world::Dest::Live(target) if stroke.mods.has(Mods::CONTROL) => {\n"
@@ -169,7 +177,9 @@ CASES = (
         "                Dest::Pending(_) => Place::Nowhere,\n                Dest::Live(target) => {\n                    Place::Terminal"),)),
     Case("F57", 0, ((ADAPTER, "        app.hardware || hidden || self.core.place().is_text()\n",
         "        app.hardware || hidden || (self.core.place().is_text() && !app.waiting)\n"),)),
-    Case("F60", 0, ((PRESS, "            if at_terminal && stroke.interrupts() {\n", "            if false {\n"),)),
+    Case("F60", 0, (
+        (PRESS, "            if at_terminal && stroke.interrupts() {\n", "            if false {\n"),
+        (PRESS, "        let drop = matches!(self.place, Place::Terminal(_)) && stroke.interrupts();\n", "        let drop = false;\n"))),
     Case("F60", 1, ((NATIVE, "        self.muted = self.typing.take().or(self.muted.take());\n        self.remember(&text);\n",
         "        self.muted = self.typing.take().or(self.muted.take());\n        let _ = text;\n"),)),
     Case("F61", 0, ((CORE, FIELD_SHOWN,

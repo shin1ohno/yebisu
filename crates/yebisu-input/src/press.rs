@@ -1,11 +1,11 @@
 //! Key presses. Each press is claimed once, when it goes down; repeats and
 //! the release follow the claim, whatever opened or closed since.
 use crate::{
-    core::{Age, Awaited, Core, Late, Out},
+    core::{Age, Awaited, Core, Ending, Late, Out},
     effect::{Answer, Effect, FieldEvent, Item, Keymap, Phase, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
-    world::{FieldId, Place, Slot},
+    world::{Arrival, FieldId, Place, Slot},
 };
 
 /// More keys than hands hold; the oldest is forgotten beyond it.
@@ -88,6 +88,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.release(&stroke.key, &mut out);
             // UIKit keeps its own order: an accent and its letter go there at
             // once.
+            self.ends_composition(stroke);
             let to_uikit = may_pass && self.late.is_empty() && self.accents(stroke);
             if !to_uikit && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
@@ -116,9 +117,19 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             late.lifted = true;
         } else {
+            let ours = |held: &Held<T>| {
+                held.key == key && !matches!(held.claim, Claim::Native | Claim::Spent)
+            };
+            if !self.held.iter().any(ours) {
+                // A key that UIKit had, most likely the last one: it repeats
+                // no more, though its last repeat can be on its way.
+                self.typing = None;
+                self.unmute();
+            }
             self.release(key, &mut out);
         }
         self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
         out
     }
 
@@ -164,6 +175,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     fn await_text(&mut self, accent: Option<String>) {
+        self.busy = true;
         self.awaited.push_back(Awaited {
             place: self.place.clone(),
             accent,
@@ -188,6 +200,22 @@ impl<T: Clone + PartialEq> Core<T> {
         out
     }
 
+    /// A shortcut, or a key that means "stop" to the program, ends the
+    /// composition once UIKit has typed what was pressed before it.
+    fn ends_composition(&mut self, stroke: &Stroke) {
+        let drop = matches!(self.place, Place::Terminal(_)) && stroke.interrupts();
+        if self.world.options.arrival == Arrival::AnyTime
+            && self.composing()
+            && self.ending.is_none()
+            && (drop || stroke.mods.has(Mods::COMMAND))
+        {
+            self.ending = Some(Ending {
+                age: Age::Fresh,
+                drop,
+            });
+        }
+    }
+
     /// The Control key went down.
     pub fn control_down(&mut self) {
         for awaited in &mut self.awaited {
@@ -199,11 +227,15 @@ impl<T: Clone + PartialEq> Core<T> {
     /// holds Control chords back itself, so one can come after a later letter
     /// was pressed; when Control went down tells which came first.
     fn must_wait(&self, control: bool) -> bool {
+        if self.ending.is_some() {
+            return true;
+        }
         if control && self.composing() {
             // It is for the composition as it is, or stops all of it.
             return !self.late.is_empty();
         }
         !self.late.is_empty()
+            || (self.busy && self.world.options.arrival == Arrival::AnyTime && !self.composing())
             || self
                 .awaited
                 .iter()

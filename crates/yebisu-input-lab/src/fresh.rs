@@ -1,14 +1,15 @@
 //! The new input code: `yebisu_input::Core` with the thin layer the app puts
 //! around it.
 use yebisu_input::{
-    Accept, Answer, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer, LayerId, Mods,
-    Native, Options, Place, Route, Stroke, Where, World,
+    Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
+    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
 };
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
     machine::{Machine, Out},
     step::Step,
+    uikit::Timing,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,7 +51,7 @@ impl Keymap for Keys {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Fresh {
     core: Core<Term>,
-    late: bool,
+    arrival: Arrival,
 }
 
 const FIELDS: u16 = 4;
@@ -87,7 +88,7 @@ fn layer(open: &Open) -> Layer {
 }
 
 /// What the app tells the core.
-fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
+fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
     let front = app.front();
     let dest = match (app.link, app.asked, front) {
         _ if app.small => Dest::Gone,
@@ -112,7 +113,7 @@ fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
             .collect(),
         options: Options {
             report_all: app.report_all,
-            text_is_late: late,
+            arrival,
             ..Options::default()
         },
     }
@@ -157,10 +158,15 @@ impl Fresh {
 }
 
 impl Machine for Fresh {
-    fn new(app: &App, late: bool) -> Self {
+    fn new(app: &App, timing: Timing) -> Self {
         let mut core = Core::default();
-        core.sync(world(app, None, late), &mut Self::keys(app));
-        Self { core, late }
+        let arrival = match timing {
+            Timing::Pad => Arrival::AnyTime,
+            Timing::Queued | Timing::Announced => Arrival::NextTurn,
+            Timing::AtOnce => Arrival::InPress,
+        };
+        core.sync(world(app, None, arrival), &mut Self::keys(app));
+        Self { core, arrival }
     }
 
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out> {
@@ -170,7 +176,7 @@ impl Machine for Fresh {
         }
         let effects = self
             .core
-            .sync(world(app, Some(step), self.late), &mut Self::keys(app));
+            .sync(world(app, Some(step), self.arrival), &mut Self::keys(app));
         self.outs(effects)
     }
     fn tap_field(&mut self, app: &App, field: u8) -> Vec<Out> {
@@ -198,6 +204,9 @@ impl Machine for Fresh {
     }
     fn control_down(&mut self) {
         self.core.control_down();
+    }
+    fn drains(&mut self) -> bool {
+        self.core.drains()
     }
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         let effects = self.core.forwarded_press(repeat);
@@ -234,8 +243,8 @@ impl Machine for Fresh {
         });
         self.outs(effects)
     }
-    fn quiet(&mut self, app: &App) -> Vec<Out> {
-        let effects = self.core.quiet(&mut Self::keys(app));
+    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
+        let effects = self.core.quiet(delivered, &mut Self::keys(app));
         self.outs(effects)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
