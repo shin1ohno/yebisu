@@ -1,0 +1,228 @@
+# XcodeGen spec of the phone app: questions of the agents on the owner's hosts on
+# the iPhone, the iPad and the Apple Watch (docs/bell.md). Run `xcodegen` in this
+# directory; what it writes is not committed (.gitignore).
+#
+# The app stands beside the iPad app com.shin1ohno.yebisu and shares nothing with
+# it: no identifier, profile, App Group or Keychain group.
+#
+# Several people add to this file: only add lines, and keep one target together.
+name: YebisuPhone
+
+options:
+  bundleIdPrefix: com.shin1ohno.yebisu
+  deploymentTarget:
+    iOS: "26.0"
+    watchOS: "26.0"
+  developmentLanguage: ja
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # A release sets both on the command line, for all targets at once: App Store
+    # Connect refuses an app whose parts differ.
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    # Given on the command line or in Xcode, never here.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    # Of Apple's two push services, the one this build belongs to. An export for
+    # TestFlight signs the app for production by itself; signing by hand sets
+    # APS_ENVIRONMENT=production. The app asks its own profile, not this value.
+    APS_ENVIRONMENT: development
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Written down, so that a newer Xcode does not change what the code means.
+    SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+    SWIFT_APPROACHABLE_CONCURRENCY: false
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: true
+
+packages:
+  # Every decision and every format. It has no dependency on Apple's platforms.
+  BellKit:
+    path: BellKit
+
+targets:
+  YebisuPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      # Shared/Keys: all targets. Shared/Hub: the app and its extensions.
+      # Shared/Intents: the app and the widgets. Shared/Answering: only the app.
+      - path: Shared
+    dependencies:
+      - package: BellKit
+      - target: YebisuPhoneNotifications
+      - target: YebisuPhoneWidgets
+      - target: YebisuWatch
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleName: yebisu bell
+        CFBundleDisplayName: yebisu bell
+        CFBundleLocalizations: [ja]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Only the system's TLS, AES-GCM, ECDH and signatures, which are exempt.
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.shin1ohno.yebisu.phone
+            CFBundleURLSchemes: [yebisu-phone]
+        # App Transport Security checks an address that is not local, such as
+        # Tailscale's 100.x, against the system's authorities even after
+        # PinnedTrust has accepted it, and refuses it. NSAllowsLocalNetworking does
+        # not cover those addresses, and its presence would switch this key off, so
+        # do not add it. PinnedTransport opens nothing but https, follows no
+        # redirect, and trusts only the hub's own authority.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSCameraUsageDescription: ホストに表示されたペアリング用のQRコードを読み取ります。
+        NSFaceIDUsageDescription: 危険な操作の許可や端末への入力の前に、本人であることを確認します。
+        NSLocalNetworkUsageDescription: 同じネットワークにあるご自分のホストから質問を受け取り、回答を送ります。
+        # Beside notices: a push may wake the app to look for more questions.
+        UIBackgroundModes: [remote-notification]
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: App/YebisuPhone.entitlements
+      properties:
+        aps-environment: $(APS_ENVIRONMENT)
+        # Also the name of the Keychain group.
+        com.apple.security.application-groups: [group.com.shin1ohno.yebisu.phone]
+        # A waiting agent passes a Focus and is not held back for a summary.
+        com.apple.developer.usernotifications.time-sensitive: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  YebisuPhoneNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notifications
+      - path: Shared/Keys
+      - path: Shared/Hub
+    dependencies:
+      - package: BellKit
+    info:
+      path: Notifications/Info.plist
+      properties:
+        CFBundleName: yebisu bell
+        CFBundleDisplayName: yebisu bell
+        CFBundleLocalizations: [ja]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # It sends receipts to the hub, like the app (see there).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: Notifications/YebisuPhoneNotifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.shin1ohno.yebisu.phone]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone.notifications
+
+  YebisuPhoneWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared/Keys
+      - path: Shared/Hub
+      - path: Shared/Intents
+    dependencies:
+      - package: BellKit
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleName: yebisu bell
+        CFBundleDisplayName: yebisu bell
+        CFBundleLocalizations: [ja]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widgets/YebisuPhoneWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.shin1ohno.yebisu.phone]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone.widgets
+        # The answer of a button runs in the app; the widget only draws it.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+
+  YebisuWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: Watch
+      - path: Shared/Keys
+    dependencies:
+      - package: BellKit
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleName: yebisu bell
+        CFBundleDisplayName: yebisu bell
+        CFBundleLocalizations: [ja]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleIconName: AppIcon
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.shin1ohno.yebisu.phone
+        # Every answer travels through the iPhone.
+        WKRunsIndependentlyOfCompanionApp: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone.watchkitapp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "4"
+
+  # UI tests against `-sample SCENE`; they never use a network.
+  YebisuPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: YebisuPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: YebisuPhone
+
+schemes:
+  YebisuPhone:
+    build:
+      targets:
+        YebisuPhone: all
+        YebisuPhoneUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [YebisuPhoneUITests]
+    archive:
+      config: Release

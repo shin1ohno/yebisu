@@ -1,0 +1,41 @@
+# The phone app
+
+Questions of the agents on the owner's hosts, on the iPhone, the iPad and the Apple Watch.
+The decisions are in [docs/bell.md](../docs/bell.md), the bytes and rules in
+[docs/bell-contract.md](../docs/bell-contract.md).
+
+```sh
+cd phone && xcodegen        # writes YebisuPhone.xcodeproj, Info.plists and entitlements
+swift test --package-path BellKit                    # on a Mac or on Linux
+python3 -I tools/app-icons.py --check                # icons still match assets/app-icon
+```
+
+## What is where
+
+| Folder | In which target | Content |
+|---|---|---|
+| `BellKit` | all | every decision and every format, tested without a simulator |
+| `Shared/Keys` | all, the watch too | App Group, Keychain, keys, signer |
+| `Shared/Hub` | app, notifications, widgets | pinned transport, what an extension needs of the hub |
+| `Shared/Intents` | app, widgets | the button of the Live Activity |
+| `Shared/Answering` | app | `Bell` (the one session), `AnswerService`, `NoticeBoard`, `Ground` |
+| `App` | app | `AppDelegate`, `AppState`, screens |
+| `Notifications`, `Widgets`, `Watch`, `UITests` | their own | |
+
+A target's texts are in its `Strings.swift`; permission questions are in `project.yml`.
+
+## Rules that are easy to break
+
+- An answer leaves through `AnswerService`, from wherever it was pressed. Nothing else signs.
+- `Bell.shared` works without a window. Code that a press on a notice reaches must not touch
+  `AppState`: it is made when a window appears.
+- One process writes the inbox: the app, through `HubSession`. The extension adds a push with
+  `QuestionStore.add`, readers use `QuestionStore.current(keys:)`.
+- A new file API or `UserDefaults` in a target needs a line in that target's
+  `PrivacyInfo.xcprivacy`.
+
+## Launch arguments (debug builds)
+
+`-sample SCENE` shows fixed data and never uses a network; the scenes are the cases of
+`SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
+the transport runs as it does for the owner. `-pairLink URL` pairs at once.

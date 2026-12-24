@@ -33,7 +33,8 @@ public struct Identifier<Kind: IdentifierKind>: Hashable, Sendable {
         return Self(unchecked: bytes)
     }
 
-    fileprivate init(unchecked bytes: [UInt8]) {
+    /// Only for bytes that have the right length by construction.
+    init(unchecked bytes: [UInt8]) {
         self.bytes = bytes
     }
 }

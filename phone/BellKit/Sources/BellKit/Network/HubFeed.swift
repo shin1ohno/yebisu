@@ -91,8 +91,11 @@ public actor HubFeed {
 
     public func item(_ question: QuestionId) -> QuestionInbox.Item? { inbox.item(question) }
 
+    /// The newest state, for a reader that does not follow `snapshots`.
+    public var snapshot: Snapshot { Snapshot(inbox: inbox, status: status, clock: clock) }
+
     private func show() {
-        publish.yield(Snapshot(inbox: inbox, status: status, clock: clock))
+        publish.yield(snapshot)
     }
 
     private func run() async {
