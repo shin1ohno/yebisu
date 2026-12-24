@@ -7,6 +7,7 @@ use crate::{
     shell::{
         sidebar::icons::Icon,
         style::{color, metric, radius, shadow, text, tint, weight},
+        tab_row::menu::TabMenu,
     },
 };
 use gpui::{AnyElement, BoxShadow, Context, Role, div, prelude::*, px, rgb, rgba};
@@ -128,6 +129,14 @@ impl Smoke {
             .map(|(index, (id, name, active))| {
                 let host = host.clone();
                 let boot = boot.clone();
+                let press = TabMenu {
+                    host: host.clone(),
+                    id: id.clone(),
+                    boot: boot.clone().unwrap_or_default(),
+                    generation,
+                    core,
+                    at: Default::default(),
+                };
                 div()
                     .id(("shell-compact-tab", index))
                     .debug_selector(move || format!("shell-compact-tab-{index}"))
@@ -140,7 +149,10 @@ impl Smoke {
                     .items_center()
                     .px(px(metric::INSET))
                     .when(active, |row| row.bg(gpui::Rgba::from(tint::SELECTED)))
+                    .relative()
                     .child(div().truncate().child(name))
+                    // Close Tab, as on the wide tab row.
+                    .child(self.tab_press_layer(press, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.terminal.core_mode != core || this.input_modal() {
                             return;
@@ -159,7 +171,8 @@ impl Smoke {
                         window.dismiss_virtual_keyboard();
                         cx.notify();
                     }))
-            });
+            })
+            .collect::<Vec<_>>();
         div()
             .absolute()
             .inset_0()

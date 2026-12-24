@@ -48,6 +48,12 @@ impl Chooser {
             .map(|kind| (index, *kind));
     }
 
+    #[cfg(test)]
+    pub(super) fn chosen_host(&self) -> Option<&str> {
+        let host = self.hosts.get(self.selected_host?)?;
+        Some(host.name.destination())
+    }
+
     fn select_kind(&mut self, kind: HerdrKind) {
         self.error = None;
         if let Some((index, _)) = self.choice
@@ -181,6 +187,31 @@ impl Smoke {
             return;
         }
         self.close_new_space(window, cx);
+        self.start_space(host, kind, cx);
+        cx.notify();
+    }
+
+    /// New space for the machine row's + (F27): `host` is already chosen.
+    pub(in crate::shell) fn open_new_space_on(&mut self, host: &str, cx: &mut Context<Self>) {
+        self.open_new_space(cx);
+        let index = self.shell.herdr2.new_space.as_ref().and_then(|chooser| {
+            chooser
+                .hosts
+                .iter()
+                .position(|choice| choice.name.destination() == host)
+        });
+        if let Some(index) = index {
+            self.select_new_space_host(index, cx);
+        }
+    }
+
+    /// Creates a space on `host`, connecting to it first when needed.
+    pub(in crate::shell) fn start_space(
+        &mut self,
+        host: String,
+        kind: HerdrKind,
+        cx: &mut Context<Self>,
+    ) {
         match kind {
             HerdrKind::Herdr1 => self.new_herdr1_space(&host, cx),
             HerdrKind::Herdr2 => {
@@ -198,12 +229,13 @@ impl Smoke {
                     || self
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
-                if started {
-                    let _ = self.try_core_command(crate::core::Command::NewDocSpace);
+                if started
+                    && let Err(error) = self.try_core_command(crate::core::Command::NewDocSpace)
+                {
+                    self.terminal.live.status = error.to_string();
                 }
             }
         }
-        cx.notify();
     }
 
     fn select_new_space_host(&mut self, index: usize, _cx: &mut Context<Self>) {

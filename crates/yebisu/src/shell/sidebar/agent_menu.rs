@@ -196,7 +196,8 @@ impl Smoke {
                 )));
             }
         }
-        list.into_any_element()
+        list.child(self.agent_close_item(menu, cx))
+            .into_any_element()
     }
 
     /// Herdr 1's menu: Open, Pin or Unpin, Rename…, as before SH1-347.
@@ -292,6 +293,7 @@ impl Smoke {
                 }
             };
         }
+        let list = list.child(self.agent_close_item(menu, cx));
         let list = list.children(unavailable.map(|why| {
             div()
                 .px(px(metric::SIDE))

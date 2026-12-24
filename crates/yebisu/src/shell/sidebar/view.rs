@@ -457,11 +457,7 @@ impl Smoke {
         }
         let menu = self.render_long_press_menu(cx);
         let agent_menu = self.render_agent_menu(cx);
-        let close = self.render_space_close_confirm(cx);
-        list.children(menu)
-            .children(agent_menu)
-            .children(close)
-            .into_any_element()
+        list.children(menu).children(agent_menu).into_any_element()
     }
 
     fn host_row(&self, host: &ListHost, cx: &mut Context<Self>) -> AnyElement {
@@ -517,6 +513,7 @@ impl Smoke {
                         }
                     })),
             )
+            .child(self.host_add_button(host, cx))
             .child(
                 div()
                     .id(gpui::ElementId::Name(chevron_id.clone().into()))

@@ -190,6 +190,11 @@ fn herdr2_tab_row_matches_herdr1(cx: &mut TestAppContext) {
             .any(|tab| tab.id == before && tab.active)
     });
     run_action(&view, cx, Command::CloseTab);
+    // Closing asks first (F25).
+    view.update(cx, |this, _| {
+        this.confirm_close()
+            .unwrap_or_else(|error| panic!("confirm: {error}"));
+    });
     wait_for(&view, cx, "first tab closed", |this| {
         let tabs = this.core_tabs();
         tabs.len() == 1 && tabs[0].id != before

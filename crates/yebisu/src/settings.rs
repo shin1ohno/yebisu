@@ -34,6 +34,8 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    /// Settings › Sidebar: closing a plain idle shell asks first (F25).
+    pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
 }
 
@@ -55,6 +57,7 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            ask_idle_shell: true,
             text_scale: Default::default(),
         }
     }

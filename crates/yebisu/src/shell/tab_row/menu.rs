@@ -6,6 +6,7 @@ use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
+        close_ask::Shown,
         rename::{RenameAnchor, RenameObject, RenameTarget},
         sidebar::long_press::row_press_layer,
         style::{color, metric, radius, shadow, text},
@@ -107,7 +108,7 @@ impl Smoke {
     }
 
     /// The layer that opens the tab's menu on a long press.
-    pub(super) fn tab_press_layer(
+    pub(in crate::shell) fn tab_press_layer(
         &self,
         menu: TabMenu,
         cx: &mut Context<Self>,
@@ -131,8 +132,13 @@ impl Smoke {
         (target, reason)
     }
 
-    /// The open tab menu, drawn over everything at the press.
-    pub(super) fn render_tab_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open tab menu, drawn over everything at the press. `rename`: the
+    /// row can show the rename field (the compact tab list cannot).
+    pub(in crate::shell) fn render_tab_menu(
+        &mut self,
+        rename: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.shell.rename.tab_menu.clone()?;
         if self.input_modal() || menu.core != self.terminal.core_mode {
             self.shell.rename.tab_menu = None;
@@ -167,51 +173,50 @@ impl Smoke {
                 this.shell.rename.tab_menu = None;
                 cx.notify();
             }))
-            .child(
-                item("shell-tab-menu-rename", "Rename…")
-                    .text_color(rgb(if reason.is_some() {
-                        color::DISABLED
-                    } else {
-                        color::TEXT
-                    }))
-                    .children(crate::qa_ax::mark(
-                        crate::qa_ax::ids::TAB_MENU_RENAME,
-                        "Rename tab",
-                    ))
-                    .children(reason.map(|why| {
-                        div()
-                            .text_points(text::SMALL)
-                            .text_color(rgb(color::DISABLED))
-                            .child(why)
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shell.rename.tab_menu = None;
-                        match reason {
-                            Some(why) => this.terminal.live.status = why.into(),
-                            None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
-                        }
-                        cx.notify();
-                    })),
-            )
+            .when(rename, |menu| {
+                menu.child(
+                    item("shell-tab-menu-rename", "Rename…")
+                        .text_color(rgb(if reason.is_some() {
+                            color::DISABLED
+                        } else {
+                            color::TEXT
+                        }))
+                        .children(crate::qa_ax::mark(
+                            crate::qa_ax::ids::TAB_MENU_RENAME,
+                            "Rename tab",
+                        ))
+                        .children(reason.map(|why| {
+                            div()
+                                .text_points(text::SMALL)
+                                .text_color(rgb(color::DISABLED))
+                                .child(why)
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.shell.rename.tab_menu = None;
+                            match reason {
+                                Some(why) => this.terminal.live.status = why.into(),
+                                None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 item("shell-tab-menu-close", "Close Tab")
+                    .debug_selector(|| "shell-tab-menu-close".into())
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TAB_MENU_CLOSE,
                         "Close tab",
                     ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.shell.rename.tab_menu = None;
-                        let result = if close.core {
-                            this.core_tab_action(&close.host, close.generation, &close.id, true)
-                        } else {
-                            this.close_tab_by_id(
-                                &close.host,
-                                &close.id,
-                                &close.boot,
-                                close.generation,
-                            )
+                        let shown = Shown {
+                            host: close.host.clone(),
+                            kind: this.terminal.herdr_kind(),
+                            boot: close.boot.clone(),
+                            generation: close.generation,
                         };
-                        if let Err(error) = result {
+                        if let Err(error) = this.ask_close_tab(shown, &close.id, Some(close.at)) {
                             this.terminal.live.status = error.to_string();
                         }
                         window.dismiss_virtual_keyboard();

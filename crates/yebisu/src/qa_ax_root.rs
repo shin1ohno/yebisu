@@ -223,6 +223,11 @@ impl Smoke {
                         })
                     }),
             ),
+            // F25, F26: the title of the open question about a tab or terminal.
+            (
+                "close_ask",
+                (self.shell.close.ask.as_ref()).map_or(Value::Null, |ask| json!(ask.title)),
+            ),
             ("host_settings_entry", self.host_entry_qa(window)),
             ("settings_host_line", settings_host_line),
             ("settings_host_texts", settings_host_texts),

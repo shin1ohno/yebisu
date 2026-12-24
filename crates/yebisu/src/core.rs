@@ -178,6 +178,9 @@ pub(crate) enum Command {
     /// Close Pane, after the user confirmed it: terminal `0` ends and its
     /// neighbours take its room. The last pane closes the tab.
     ClosePane(String),
+    /// Close Terminal (F26), after its question: like `ClosePane`, for a
+    /// terminal of any tab or space of this core.
+    CloseTerminal(String),
     /// A step of Resize Left/Right/Up/Down on the focused pane.
     ResizePane(pane_tree::Direction),
     /// Resize mode's drag: the line after child `index` of the split at
@@ -723,6 +726,10 @@ impl Session {
     /// `None` before the first list (Close Space asks from it, #249).
     pub(crate) fn busy(&self) -> Option<Vec<String>> {
         self.statuses.busy()
+    }
+    /// The live terminals of the last list, and the ended ones.
+    pub(crate) fn lives(&self) -> status::Lives {
+        self.statuses.lives()
     }
     /// The process of each terminal the poll listed last.
     pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {

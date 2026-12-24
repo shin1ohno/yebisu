@@ -56,7 +56,7 @@ pub(crate) struct SidebarState {
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
-    agent_menu: Option<agent_menu::AgentMenu>,
+    pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
 }
 
 #[derive(Debug, Default)]

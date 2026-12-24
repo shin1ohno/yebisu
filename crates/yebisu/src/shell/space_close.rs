@@ -1,12 +1,14 @@
 //! Close Space from a sidebar space row's menu (#231). Owner: L3.
 //!
 //! The menu (`sidebar/long_press.rs`, opened by a long press or a secondary
-//! click) lists Close Space beside Rename. Close asks first only when
-//! something could be lost (owner decision 2026-11-26):
+//! click) lists Close Space beside Rename. Close asks first, as the official
+//! app does (F25), unless nothing could be lost:
 //!
-//! - Herdr 2: a live terminal of the space reported a status of its own (an
-//!   agent) or runs a program other than a shell in its foreground
-//!   (`core/running.rs`); shells alone close at once.
+//! - Herdr 2: it names what runs when a live terminal of the space reported
+//!   a status of its own (an agent) or runs a program other than a shell in
+//!   its foreground (`core/running.rs`). Shells alone ask too, unless
+//!   Settings › Sidebar closes them at once, as every build before did
+//!   (owner decision 2026-11-26). A space whose terminals ended never asks.
 //! - Herdr 1: its snapshot names agents, never the foreground program, so a
 //!   pane is never known to be an idle shell. Close asks whenever the space
 //!   has a pane (controller decision 2026-11-26: fail safe; an agent, or
@@ -27,6 +29,7 @@
 //! never closes.
 use super::{
     HerdrKind,
+    close_ask::Runs,
     herdr2_frame::session::split_space_identity,
     host_menus::{MenuScope, menu_name},
     style::{color, metric, radius, shadow, text},
@@ -54,6 +57,10 @@ pub(crate) enum Running {
     Programs(usize),
     /// Herdr 1: this many agents; other programs are not reported.
     Agents(usize),
+    /// Herdr 2: shells with nothing in their foreground.
+    Shells,
+    /// Herdr 2 has not listed every terminal yet.
+    Unknown,
 }
 
 /// Why Close Space asks first, and what it closes.
@@ -80,6 +87,8 @@ impl Question {
             Running::Agents(0) => "Herdr 1 can't tell whether a program is running.".to_owned(),
             Running::Agents(1) => "An agent is running in it and will end.".to_owned(),
             Running::Agents(n) => format!("{n} agents are running in it and will end."),
+            Running::Shells => "Only shells are running in it. They will end.".to_owned(),
+            Running::Unknown => "Its terminals end, with anything running in them.".to_owned(),
         }
     }
 }
@@ -107,7 +116,8 @@ pub(crate) fn herdr1_question(snapshot: &ClientShellSnapshot, id: &str) -> Optio
     })
 }
 
-/// Herdr 2's document space: `None` closes at once (shells only).
+/// Herdr 2's document space: `None` without a busy terminal, when
+/// `quiet_question` decides.
 pub(crate) fn herdr2_question(space: &DocSpace) -> Option<Question> {
     (!space.busy.is_empty()).then_some(Question {
         tabs: space.tabs.len(),
@@ -185,6 +195,25 @@ pub(crate) struct CloseConfirm {
 }
 
 impl Smoke {
+    /// The question for a Herdr 2 space of `tabs` tabs with no busy
+    /// terminal among `terminals` (F25): shells ask too unless Settings
+    /// says otherwise, and a space whose terminals all ended never does.
+    fn quiet_question(&self, tabs: usize, terminals: &[String]) -> Option<Question> {
+        let runs = self.core_runs(terminals);
+        if terminals.is_empty() || !self.close_asks(runs) {
+            return None;
+        }
+        Some(Question {
+            tabs,
+            running: match runs {
+                Runs::Shells | Runs::Ended => Running::Shells,
+                Runs::Programs(n) => Running::Programs(n),
+                Runs::Agents(n) => Running::Agents(n),
+                Runs::Unknown => Running::Unknown,
+            },
+        })
+    }
+
     /// Why Close Space cannot run on the Herdr 2 row `shown` that the
     /// document does not hold, or `None` when it is the connected
     /// `space-<ms>` session's row.
@@ -222,7 +251,7 @@ impl Smoke {
 
     /// The document space a Herdr 2 row names, as the drawn `default`
     /// session last read it.
-    fn doc_space(&self, identity: &str) -> Option<DocSpace> {
+    pub(crate) fn doc_space(&self, identity: &str) -> Option<DocSpace> {
         let (session, Some(id)) = split_space_identity(identity) else {
             return None;
         };
@@ -263,29 +292,50 @@ impl Smoke {
         let question = match kind {
             HerdrKind::Herdr1 => herdr1_question(shown_snapshot, &space),
             HerdrKind::Herdr2 => match self.doc_space(&space) {
-                Some(doc) => herdr2_question(&doc),
+                Some(doc) => herdr2_question(&doc).or_else(|| {
+                    let terminals = doc.tabs.iter().flat_map(|tab| tab.panes.clone());
+                    self.quiet_question(doc.tabs.len(), &terminals.collect::<Vec<_>>())
+                }),
                 None => {
                     let named = self
                         .named_close(shown)
                         .map_err(|reason| crate::Error::Ssh(reason.into()))?;
-                    let (tabs, busy) = match named {
-                        NamedClose::Connected => (
-                            crate::actions::current_core_session(&self.terminal)
-                                .map_or(0, |row| row.tabs.len()),
-                            self.terminal
-                                .core
-                                .as_ref()
-                                .and_then(|core| core.busy())
-                                .ok_or_else(|| crate::Error::Ssh(NO_LIST_YET.into()))?,
-                        ),
+                    let (tabs, busy, quiet) = match named {
+                        NamedClose::Connected => {
+                            let session = crate::actions::current_core_session(&self.terminal);
+                            let tabs = session.map_or_else(Vec::new, |row| row.tabs);
+                            let terminals = tabs
+                                .iter()
+                                .flat_map(|tab| tab.panes.clone())
+                                .collect::<Vec<_>>();
+                            (
+                                tabs.len(),
+                                self.terminal
+                                    .core
+                                    .as_ref()
+                                    .and_then(|core| core.busy())
+                                    .ok_or_else(|| crate::Error::Ssh(NO_LIST_YET.into()))?,
+                                self.quiet_question(tabs.len(), &terminals),
+                            )
+                        }
                         NamedClose::Listed(listed) => {
                             let tabs = self.listed_tabs(&space).max(1);
+                            // The discovery poll names its live terminals.
+                            let runs = if listed.expect.end.is_empty() {
+                                Runs::Ended
+                            } else {
+                                Runs::Shells
+                            };
+                            let quiet = self.close_asks(runs).then_some(Question {
+                                tabs,
+                                running: Running::Shells,
+                            });
                             target.listed = Some(listed.expect);
-                            (tabs, listed.busy)
+                            (tabs, listed.busy, quiet)
                         }
                     };
                     target.asked = busy.clone();
-                    named_question(tabs, &busy)
+                    named_question(tabs, &busy).or(quiet)
                 }
             },
         };
@@ -450,6 +500,7 @@ impl Smoke {
         let button = |id: &'static str, label: &'static str, ink: u32| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::Button)
                 .aria_label(label)
                 .relative()
@@ -462,6 +513,7 @@ impl Smoke {
         };
         let card = div()
             .id("sidebar-space-close")
+            .debug_selector(|| "sidebar-space-close".into())
             .w(px(CONFIRM_WIDTH))
             .py(px(metric::MENU_PADDING))
             .rounded(px(radius::POPOVER))

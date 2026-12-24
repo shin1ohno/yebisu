@@ -27,7 +27,7 @@ pub(crate) fn one_line(text: &str) -> String {
         .to_owned()
 }
 
-fn agent_name(status: &CoreStatus) -> String {
+pub(crate) fn agent_name(status: &CoreStatus) -> String {
     status
         .status
         .as_ref()
@@ -48,7 +48,7 @@ fn pane_identity(session: &str, address: &str) -> String {
     }
 }
 
-pub(super) fn split_pane_identity(identity: &str) -> (&str, &str) {
+pub(crate) fn split_pane_identity(identity: &str) -> (&str, &str) {
     identity
         .split_once('\0')
         .unwrap_or((HERDR2_SESSION, identity))

@@ -575,7 +575,13 @@ impl Smoke {
                 })),
             );
         }
-        choice_row("Board", None, options).into_any_element()
+        let board = choice_row("Board", None, options);
+        div()
+            .flex()
+            .flex_col()
+            .child(board)
+            .child(self.settings_choices(&[(None, &choices::CLOSING)], values, enabled, cx))
+            .into_any_element()
     }
 
     /// The build, zoom and window sizes at the top of About. Read each time

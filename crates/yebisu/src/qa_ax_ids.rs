@@ -635,6 +635,11 @@ pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";
+/// The question before a tab or a terminal closes (`shell/close_ask.rs`).
+pub(crate) const CLOSE_ASK_CONFIRM: &str = "qa.close.confirm";
+pub(crate) const CLOSE_ASK_CANCEL: &str = "qa.close.cancel";
+pub(crate) const SIDEBAR_AGENT_CLOSE: &str = "qa.sidebar.agent-close";
+pub(crate) const SIDEBAR_SPACE_TERMINALS: &str = "qa.sidebar.space-terminals";
 /// The current space's name in its sidebar row and the current tab's label,
 /// where the rename QA (SmokeQA+Rename.swift) long-presses and double-taps.
 pub(crate) const SIDEBAR_CURRENT_SPACE: &str = "qa.sidebar.current-space";

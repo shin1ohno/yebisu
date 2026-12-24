@@ -542,7 +542,8 @@ pub(super) fn run(
                 | Command::Orientation
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
-                | Command::ClosePane(_) => {
+                | Command::ClosePane(_)
+                | Command::CloseTerminal(_) => {
                     let panes = Panes {
                         backend: &backend,
                         doc: &doc,
@@ -562,7 +563,10 @@ pub(super) fn run(
                         Command::MoveDivider { path, index, at } => {
                             panes.drag(&mut workspace, (&path, index, at))
                         }
-                        Command::ClosePane(address) => {
+                        Command::CloseTerminal(address) if !panes::drawn(&workspace, &address) => {
+                            panes.close_elsewhere(&mut workspace, &address)
+                        }
+                        Command::ClosePane(address) | Command::CloseTerminal(address) => {
                             match panes.close(&mut workspace, &mut active, &address)? {
                                 Some(done) => done,
                                 // The last pane: Close Tab.

@@ -344,6 +344,7 @@ impl Render for Smoke {
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
+        self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the
         // edit bar is built for it. publish_native_edits checks it again
         // after the screen; a selection it ended there left the bar drawn
@@ -361,6 +362,8 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_close_picker(cx))
+            .children(self.render_close_question(cx))
             .children(self.render_pane_map(window, cx))
             .children(self.render_compose(window, cx))
             .into_any_element();

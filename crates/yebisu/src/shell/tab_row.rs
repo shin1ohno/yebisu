@@ -7,6 +7,7 @@ pub(super) mod icons;
 pub(crate) mod menu;
 
 use super::{
+    close_ask::Shown,
     rename::RenameObject,
     sidebar_status::from_agent_status,
     style::{color, metric, radius, shadow, tint, weight},
@@ -368,7 +369,7 @@ impl Smoke {
                 .text_color(rgb(color::TEXT))
                 .children(switcher)
                 .child(strip)
-                .children(self.render_tab_menu(cx))
+                .children(self.render_tab_menu(true, cx))
                 .child(new_tab)
                 .child(div().flex_1())
                 .child(pinned)
@@ -496,22 +497,26 @@ impl Smoke {
                     .justify_center()
                     .text_color(rgb(color::MUTED))
                     .child("×")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.terminal.core_mode != core_mode {
-                            return;
-                        }
-                        let result = if core_mode {
-                            this.core_tab_action(&host, generation, &id, true)
-                        } else {
-                            this.close_tab_by_id(&host, &id, &boot, generation)
-                        };
-                        if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
-                        }
-                        window.dismiss_virtual_keyboard();
-                        cx.stop_propagation();
-                        cx.notify();
-                    })),
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            if this.terminal.core_mode != core_mode {
+                                return;
+                            }
+                            let shown = Shown {
+                                host: host.clone(),
+                                kind: this.terminal.herdr_kind(),
+                                boot: boot.clone(),
+                                generation,
+                            };
+                            let result = this.ask_close_tab(shown, &id, Some(event.position()));
+                            if let Err(error) = result {
+                                this.terminal.live.status = error.to_string();
+                            }
+                            window.dismiss_virtual_keyboard();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }

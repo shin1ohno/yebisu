@@ -23,6 +23,8 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A question about closing something (`close_ask.rs`).
+    CloseQuestion,
 }
 
 impl Smoke {
@@ -35,6 +37,8 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.close_question_open() {
+            KeyOwner::CloseQuestion
         } else {
             KeyOwner::Terminal
         }
@@ -53,6 +57,7 @@ impl Smoke {
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.new_space_open()
+            && !self.close_question_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -83,7 +88,7 @@ impl Smoke {
     }
 
     /// What every sheet over a terminal does before it takes the keys.
-    fn take_terminal_input(&mut self) {
+    pub(crate) fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }

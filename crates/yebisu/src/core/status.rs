@@ -11,7 +11,7 @@
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use sheprd_core_client::wire::Terminal;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -127,6 +127,35 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// The live terminals of the last list.
+    live: BTreeSet<String>,
+    /// Terminals an earlier list of this connection had live and a later one
+    /// had not: they ended, so closing them loses nothing.
+    ended: BTreeSet<String>,
+}
+
+/// The live terminals of a list, and those that ended before it.
+pub(crate) type Lives = (BTreeSet<String>, BTreeSet<String>);
+
+/// The most ended terminals remembered; past it one asks again.
+const ENDED_BOUND: usize = 1024;
+
+impl Listing {
+    /// The lives of `terminals`, one list, after those of this one.
+    fn lives(&mut self, terminals: &[Terminal]) {
+        let live = terminals
+            .iter()
+            .filter(|terminal| terminal.state == sheprd_core_client::wire::TerminalState::Live)
+            .map(|terminal| terminal.address.clone())
+            .collect::<BTreeSet<_>>();
+        let mut ended = std::mem::take(&mut self.ended);
+        ended.append(&mut self.live);
+        ended.retain(|address| !live.contains(address));
+        while ended.len() > ENDED_BOUND {
+            ended.pop_first();
+        }
+        (self.live, self.ended) = (live, ended);
+    }
 }
 
 impl StatusMailbox {
@@ -153,6 +182,13 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The live terminals of the last list, and those that ended since an
+    /// earlier list of this connection.
+    pub(crate) fn lives(&self) -> Lives {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        (listing.live.clone(), listing.ended.clone())
+    }
+
     /// The terminal each viewer of the last list shows.
     pub(crate) fn views(&self) -> BTreeMap<String, String> {
         self.listing
@@ -166,16 +202,17 @@ impl StatusMailbox {
     /// live terminals run a program or an agent (Close Space, #249), the
     /// process of each and the terminal each viewer shows. Returns their
     /// statuses.
-    fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+    pub(crate) fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
-            pids: terminals
-                .iter()
-                .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
-                .collect(),
-            views: super::attach::views(terminals),
-        };
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        listing.pids = terminals
+            .iter()
+            .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
+            .collect();
+        listing.views = super::attach::views(terminals);
+        listing.lives(terminals);
+        drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
     }
 
