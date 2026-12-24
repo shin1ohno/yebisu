@@ -39,6 +39,8 @@ pub(crate) struct TerminalView {
     pub input: crate::terminal_input::TerminalInput,
     pub geometry: crate::input_geometry::InputGeometry,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    /// Where each pane's name was painted last, on its border and above it.
+    pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
     pub show_options: bool,
     pub needs_focus: bool,
     /// A switch (host, tab, space, pane) or navigation finished: the next
@@ -638,6 +640,8 @@ impl Smoke {
                         }),
                     )
                     .child(self.edit_menu_canvas(cx))
+                    // Behind the wheel: it gets what the terminal leaves.
+                    .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
                     .children(self.jump_to_bottom_buttons(cx))
                     // Last, so no other child's hitbox lies over it.

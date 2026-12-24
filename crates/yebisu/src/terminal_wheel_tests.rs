@@ -26,6 +26,8 @@ mod jump;
 mod links;
 #[path = "terminal_wheel_tests/sheets.rs"]
 mod sheets;
+#[path = "terminal_wheel_tests/sideways.rs"]
+mod sideways;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
 

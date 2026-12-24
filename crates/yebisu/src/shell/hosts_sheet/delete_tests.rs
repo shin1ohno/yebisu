@@ -13,6 +13,7 @@ use gpui::{
 };
 use herdr_ssh::PinName;
 use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
+use yebisu_parity::gesture::settle;
 
 /// The saved-host QA fixture: its row and Delete carry QA identifiers.
 const A: &str = "qa@qa-alpha.invalid";
@@ -236,6 +237,31 @@ fn a_left_swipe_shows_the_rows_delete_and_a_vertical_pan_still_scrolls(cx: &mut 
         "a vertical pan on a row scrolls the list"
     );
     assert_eq!(row_offset(&view, cx, A), -SWIPE_DELETE_WIDTH);
+}
+
+/// A pan that iPadOS takes away leaves no row half open, and no row open that
+/// its owner did not open.
+#[gpui::test]
+fn a_cancelled_swipe_closes_the_row(cx: &mut TestAppContext) {
+    use crate::shell::swipe::touch::drag;
+    let (view, cx) = window(cx, &[A, B]);
+    let row = bounds(cx, "hosts-row-0");
+    let at = point(row.left() + px(40.), row.center().y);
+    for x in [-40., -90., -200.] {
+        drag(cx, at, x, 0., TouchPhase::Cancelled);
+        assert_eq!(row_offset(&view, cx, A), 0., "cancelled after {x} points");
+    }
+    pan(cx, at, -200., 0.);
+    assert_eq!(row_offset(&view, cx, A), -SWIPE_DELETE_WIDTH);
+    drag(cx, at, 30., 0., TouchPhase::Cancelled);
+    assert_eq!(
+        row_offset(&view, cx, A),
+        0.,
+        "cancelled on its way to close"
+    );
+    view.update(cx, |this, _| {
+        assert!(this.shell.hosts_sheet.delete.is_none(), "nothing was asked");
+    });
 }
 
 #[gpui::test]

@@ -131,16 +131,6 @@ impl Swipes {
     }
 }
 
-/// After a sideways pan ends, a row more than half open opens fully and
-/// any other closes. `offset` is the row's scroll (0 closed, `-width` open).
-pub(crate) fn settle(offset: f32, width: f32) -> f32 {
-    if width > 0. && offset < -width / 2. {
-        -width
-    } else {
-        0.
-    }
-}
-
 fn disconnect(view: &mut TerminalView) {
     view.core.take();
     view.link.pause();
