@@ -33,6 +33,12 @@ its own SSH connection and needs only `sshd`.
   `Port 3000 forward ended: {reason}`. The first Open of a process adds `Keep
   yebisu on screen beside Safari, or the forward pauses.`
 
+Open of remote port 3389 (a Windows desktop) goes to an RDP app instead, as
+`rdp://full%20address=s:127.0.0.1:<local>`, the form Microsoft documents for its
+iOS and macOS app. The status line then says `Opens in an RDP app such as
+Windows App.`, since iPadOS reports nothing when no app takes the address. yebisu
+draws no desktop itself; that would be the owner's decision.
+
 The first-choice local port is the remote port, or the remote port + 10000
 below 1024 (80 → 10080). Another app on the iPad holding it moves the forward
 to a port the system chooses. Forwards are not saved: a new process starts
