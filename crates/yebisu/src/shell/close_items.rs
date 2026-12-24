@@ -151,7 +151,7 @@ impl Smoke {
                         .filter(|pane| pane.tab_id == tab.tab_id)
                         .map(|pane| {
                             let name = self.herdr1_terminal_name(&pane.pane_id);
-                            (pane.pane_id.clone(), row(tab.number as usize, name))
+                            (pane.pane_id.clone(), row(tab.number, name))
                         })
                 })
                 .collect()
