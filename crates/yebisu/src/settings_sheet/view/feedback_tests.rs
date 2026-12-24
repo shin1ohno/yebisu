@@ -334,6 +334,11 @@ fn the_draft_stays_and_the_terminal_gets_its_keyboard_back(cx: &mut TestAppConte
     });
     open_settings(&view, cx);
     assert_eq!(typed(&view, cx), "下書きみてい");
+    // The composition ended as typed: UIKit has none to take up again.
+    let marked = with_field(&view, cx, |field, window, cx| {
+        field.marked_text_range(window, cx)
+    });
+    assert_eq!(marked, None);
     assert!(drawn(&view, cx).1.starts_with("下書きみてい\n\n"));
     std::thread::sleep(Duration::from_millis(50));
     let crate::palette::tests::support::Wire::Legacy(wire) = wire else {

@@ -123,6 +123,7 @@ fn only_colour_lines_leave_the_host() {
          command = /usr/bin/secret --token=abc\n\
          \tbackground=#112233  \r\n\
          env = API_KEY=hunter2\n\
+         title = secret\n\
          foreground = \"ffffff\"\n\
          palette = 3=#010203\n\
          palette = 300 = nonsense!\n\
