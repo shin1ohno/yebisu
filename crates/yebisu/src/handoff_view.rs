@@ -5,6 +5,8 @@ use crate::{
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
+#[path = "handoff_view/copy_on_lift.rs"]
+mod copy_on_lift;
 #[path = "handoff_view/hold_selection.rs"]
 mod hold_selection;
 #[path = "handoff_view/pane_tap.rs"]
@@ -386,7 +388,7 @@ impl Smoke {
             }
         }
         if self.handoff.copy_on_select {
-            self.copy_selection(cx);
+            self.copy_on_lift(window, cx);
         }
         cx.notify();
     }

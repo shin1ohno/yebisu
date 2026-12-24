@@ -392,3 +392,74 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.end_selection());
     }
 }
+
+/// #943: with After copying: Clear, a lift copies once and the selection
+/// goes, so the next key types; with Keep, the default, it stays. The mouse
+/// and the finger end a selection the same way.
+#[gpui::test]
+fn issue_943_a_copied_selection_goes_and_typing_works_at_once(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943");
+    let start = cell(&view, cx, 1, 7);
+    let lift = cell(&view, cx, 6, 7);
+    for (clear, pointer) in [(false, false), (true, false), (true, true)] {
+        view.update(cx, |this, _| {
+            this.end_selection();
+            this.handoff.copy_on_select = true;
+            this.handoff.clear_after_copy = clear;
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+        ready(&view, cx);
+        let before = writes(&view, cx);
+        if pointer {
+            cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(lift, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_up(lift, gpui::MouseButton::Left, Default::default());
+        } else {
+            select_on(&view, cx);
+            drag(&view, cx, 6, start, &[lift]);
+        }
+        let case = format!("clear {clear}, pointer {pointer}");
+        assert_eq!(clipboard(cx).as_deref(), Some("ANSI p"), "{case}");
+        assert_eq!(writes(&view, cx), before + 1, "{case}: one copy");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.handoff.selection.is_none(), clear, "{case}");
+            assert_eq!(this.handoff.blocks_input(), !clear, "{case}");
+        });
+    }
+}
+
+/// #943: a selection too long to copy is not thrown away as if it had been.
+#[gpui::test]
+fn issue_943_a_selection_that_was_not_copied_stays(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943-long");
+    let start = cell(&view, cx, 1, 7);
+    let lift = cell(&view, cx, 6, 7);
+    view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        this.handoff.clear_after_copy = true;
+    });
+    select_on(&view, cx);
+    let before = writes(&view, cx);
+    touch(cx, 7, TouchPhase::Started, start);
+    touch(cx, 7, TouchPhase::Moved, lift);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            // More than the 2 MiB a copy takes, on the selected row.
+            let Some(shown) = this.terminal.live.surface.as_ref() else {
+                panic!("no surface");
+            };
+            let mut surface = (**shown).clone();
+            let at = usize::from(surface.frame.width) * 7 + 2;
+            surface.frame.cells[at].symbol = "x".repeat(crate::handoff::TEXT_LIMIT + 1);
+            let Some(selection) = this.handoff.selection.as_mut() else {
+                panic!("no selection");
+            };
+            selection.frame = std::sync::Arc::new(surface.frame.clone());
+            this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+            this.handoff.touch_owner = None;
+            this.copy_on_lift(window, cx);
+            assert!(this.handoff.selection.is_some(), "the selection went");
+        });
+    });
+    assert_eq!(writes(&view, cx), before, "nothing was copied");
+}

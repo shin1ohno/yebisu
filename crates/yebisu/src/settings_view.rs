@@ -106,6 +106,7 @@ impl Smoke {
             board_hidden: self.actions.board_hidden,
             drag_select: self.handoff.drag_select,
             copy_on_select: self.handoff.copy_on_select,
+            clear_after_copy: self.handoff.clear_after_copy,
             herdr_prefix: self.actions.herdr_prefix,
             use_server_keybindings: self.actions.use_server_keybindings,
             option_alt,
@@ -190,6 +191,7 @@ impl Smoke {
             self.actions.board_hidden = host.draft.board_hidden;
             self.handoff.drag_select = host.draft.drag_select;
             self.handoff.copy_on_select = host.draft.copy_on_select;
+            self.handoff.clear_after_copy = host.draft.clear_after_copy;
             self.shell.sidebar.density = host.draft.sidebar_density;
             self.shell.sidebar.view = host.draft.sidebar_view;
             self.shell.sidebar.agent_groups = host.draft.agent_groups;
@@ -395,6 +397,7 @@ impl Smoke {
         self.actions.board_hidden = values.board_hidden;
         self.handoff.drag_select = values.drag_select;
         self.handoff.copy_on_select = values.copy_on_select;
+        self.handoff.clear_after_copy = values.clear_after_copy;
         self.shell.sidebar.density = values.sidebar_density;
         self.shell.sidebar.view = values.sidebar_view;
         self.shell.sidebar.agent_groups = values.agent_groups;

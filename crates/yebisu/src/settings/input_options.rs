@@ -134,6 +134,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CLOSE_IDLE_SHELL,
     &TERMINAL_MARGIN,
     &super::nav_order::NAV_ORDER,
+    &super::after_copy::AFTER_COPY,
 ];
 
 /// Reads every field of `document` into `values`.

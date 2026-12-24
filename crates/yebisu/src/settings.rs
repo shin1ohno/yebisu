@@ -1,4 +1,5 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
+pub(crate) mod after_copy;
 pub(crate) mod agent_groups;
 pub(crate) mod font;
 pub(crate) mod input_options;
@@ -34,6 +35,7 @@ pub(crate) struct Values {
     pub board_hidden: bool,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     // SH1-157 L1 (Q7, q7): Input options and Return, see input_options.rs.
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
@@ -67,6 +69,7 @@ impl Default for Values {
             board_hidden: false,
             drag_select: true,
             copy_on_select: false,
+            clear_after_copy: false,
             herdr_prefix: false,
             use_server_keybindings: true,
             option_alt: false,
