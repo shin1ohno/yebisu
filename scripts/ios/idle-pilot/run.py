@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -25,7 +26,7 @@ APP = "com.shin1ohno.yebisu"
 MODES = {"noanim": "noanim", "trace": "trace", "balance": "balance", "leak": "leak", "leak-runner": "leak"}
 STALL = "App animations complete notification not received"
 SHOWN = ("PILOT ", "QA-IDLE-STUCK", STALL, "Test Case", "rror:")
-APP_EVENTS = ("stuck", "cleared", "freed-open", "balanced", "animations", "leaked", "hook")
+APP_EVENTS = ("stuck", "cleared", "freed-open", "double-start", "balanced", "animations", "leaked", "hook")
 
 
 def load(name, path):
@@ -40,6 +41,39 @@ def run(*args, **options):
     return subprocess.run(list(map(str, args)), cwd=ROOT, check=True, text=True, **options)
 
 
+def exposed(cycles):
+    """The cycles that began while their app process was clean. A stuck count never recovers, so the
+    cycles after the first stall of a process say nothing about how often a stall begins."""
+    stuck, count = set(), 0
+    for cycle in cycles:
+        if cycle["pid"] in stuck:
+            continue
+        count += 1
+        if cycle.get("stuck") or cycle["stalled"]:
+            stuck.add(cycle["pid"])
+    return count
+
+
+def inactive(variant, lines, app):
+    """Why this block did not measure its variant, or None: a hook that never loaded is a baseline."""
+    if variant.endswith("runner") and not any("PILOT GUARD installed" in line for line in lines):
+        return "the guard was not installed"
+    mode = MODES.get(variant)
+    if mode is None:
+        return "the pilot library was loaded" if app else None
+    launches = [record for record in app if record["event"] == "load"]
+    if not launches or any(record["mode"] != mode for record in launches):
+        return "the pilot library was not loaded"
+    pids = {record["pid"] for record in launches}
+    proof = {"noanim": lambda r: r["event"] == "animations" and not r["enabled"],
+             "leak": lambda r: r["event"] == "leaked" and r["after"]}.get(
+        mode, lambda r: r["event"] == "hook" and r["start"] and r["stop"])
+    active = {record["pid"] for record in app if proof(record)}
+    if mode == "leak":
+        return None if active else "no count was leaked"
+    return None if active == pids else f"{len(pids - active)} of {len(pids)} launches ran without it"
+
+
 def summary(lines):
     """What one block's output says: cycles, stalls and the longest and median event times."""
     records = [json.loads(line.split("PILOT ", 1)[1]) for line in lines if "PILOT {" in line]
@@ -47,6 +81,9 @@ def summary(lines):
     events = sorted(value for r in cycles for value in [r.get("escape", 0), r.get("tap", 0), *r["clicks"]] if value)
     return {
         "launches": sum(r["kind"] == "launch" for r in records),
+        "stalled_launches": sum(r["kind"] == "launch" and r["stalled"] for r in records),
+        "exposed_cycles": exposed(cycles),
+        "issues": sum(r["kind"] == "issue" for r in records),
         "launch_failures": sum(r["kind"] == "launch-failed" for r in records),
         "cycles": len(cycles),
         "cycles_without_menu": sum(not r.get("menu", True) for r in cycles),
@@ -73,27 +110,32 @@ def block(index, variant, seconds, device, products, dylib):
                "-destination", "id=" + device, "-derivedDataPath", str(products), "-resultBundlePath", str(directory / "result.xcresult"),
                "CODE_SIGNING_ALLOWED=NO", "-only-testing:SmokeOracle/IdlePilotQA/testCycles"]
     print(f"PILOT BLOCK {name} {seconds} s", flush=True)
-    lines, started = [], time.monotonic()
+    lines, started, limit = [], time.monotonic(), seconds + 420
     process = subprocess.Popen(command, cwd=ROOT, env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    timer = threading.Timer(limit, process.kill)
+    timer.start()
     with (directory / "xctest.log").open("w") as log:
         for line in process.stdout:
             log.write(line)
             lines.append(line)
             if any(text in line for text in SHOWN):
                 print(f"  {time.monotonic() - started:7.1f} {line.strip()[:420]}", flush=True)
-            if time.monotonic() - started > seconds + 420:
-                print("PILOT BLOCK over its limit; stopping xcodebuild", flush=True)
-                process.terminate()
-                break
     code = process.wait()
+    timer.cancel()
+    if time.monotonic() - started > limit:
+        print(f"PILOT BLOCK {name} ran over its {limit} s and was stopped", flush=True)
     subprocess.run(["xcrun", "simctl", "terminate", device, APP], check=False, capture_output=True)
     for record in ["idle-pilot.jsonl", "p0-smoke.jsonl"]:
         if (container / "Documents" / record).is_file():
             shutil.copyfile(container / "Documents" / record, directory / record)
-    result = {"block": name, "variant": variant, "seconds": seconds, "exit": code, **summary(lines)}
-    print("PILOT RESULT " + json.dumps(result, sort_keys=True), flush=True)
     app_file = directory / "idle-pilot.jsonl"
-    for line in app_file.read_text(errors="replace").splitlines() if app_file.is_file() else []:
+    app_lines = app_file.read_text(errors="replace").splitlines() if app_file.is_file() else []
+    app = [json.loads(line) for line in app_lines if line.startswith("{") and line.endswith("}")]
+    result = {"block": name, "variant": variant, "seconds": seconds, "exit": code, **summary(lines),
+              "app_events": collections.Counter(record["event"] for record in app),
+              "repaired": sum(record.get("told", 0) for record in app), "invalid": inactive(variant, lines, app)}
+    print("PILOT RESULT " + json.dumps(result, sort_keys=True), flush=True)
+    for line in app_lines:
         if any(f'"event":"{event}"' in line for event in APP_EVENTS):
             print("  APP " + line[:3000], flush=True)
     return result
@@ -124,16 +166,24 @@ def main():
         run("xcrun", "simctl", "install", device, bundle)
         results = []
         for index, (variant, seconds) in enumerate(blocks, 1):
-            results.append(block(index, variant, seconds, device, products, dylib))
+            result = block(index, variant, seconds, device, products, dylib)
+            # Classes R and R2: a test runner that never got to a test measured nothing, so it runs once more.
+            if not result["done"] and sim_ready.runner_never_started((OUT / result["block"] / "xctest.log").read_text()):
+                print(f"PILOT BLOCK {result['block']}: the test runner never started; once more", flush=True)
+                result = block(index + 50, variant, seconds, device, products, dylib)
+            results.append(result)
             (OUT / "results.json").write_text(json.dumps(results, indent=1))
         totals = collections.defaultdict(collections.Counter)
         for result in results:
-            for key in ("launches", "cycles", "stalled_cycles", "stall_lines", "guard_hits", "cycles_without_menu", "launch_failures"):
+            if result["invalid"]:
+                print("PILOT INVALID", result["block"], result["invalid"], flush=True)
+                continue
+            for key in ("launches", "stalled_launches", "cycles", "exposed_cycles", "stalled_cycles", "repaired", "stall_lines", "guard_hits", "cycles_without_menu", "launch_failures", "issues"):
                 totals[result["variant"]][key] += result[key]
         for variant, counts in totals.items():
             print("PILOT TOTAL", variant, json.dumps(counts, sort_keys=True), flush=True)
-        if not all(result["done"] for result in results):
-            sys.exit("PILOT: a block did not finish")
+        if not all(result["done"] and not result["invalid"] for result in results):
+            sys.exit("PILOT: a block did not finish or did not run its variant")
     finally:
         subprocess.run(["xcrun", "simctl", "shutdown", device], check=False)
         subprocess.run(["xcrun", "simctl", "delete", device], check=False)

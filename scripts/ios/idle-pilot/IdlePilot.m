@@ -9,6 +9,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <execinfo.h>
+#import <math.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -42,30 +43,69 @@ static void tellXCTest(NSString *name) {
   if ([notifier respondsToSelector:tell]) ((void (*)(id, SEL))objc_msgSend)(notifier, tell);
 }
 
-static void stateFreed(int open, NSArray *history);
+static NSNumber *now(void) { return @(round((CACurrentMediaTime() - origin) * 1000) / 1000); }
+
+// One CAAnimation of a state. Core Animation calls the state back with the layer's own copy, so a start
+// and its stop carry the same object, and one stop ends it however often its start was reported.
+@interface IPAnimation : NSObject {
+ @public
+  int starts, stops;
+  NSMutableDictionary *facts;
+  NSData *stack;
+}
+@end
+@implementation IPAnimation
+- (instancetype)init {
+  self = [super init];
+  facts = [NSMutableDictionary dictionary];
+  return self;
+}
+- (int)open { return MAX(0, starts - stops); }
+- (NSDictionary *)readable {
+  NSMutableDictionary *copy = [facts mutableCopy];
+  copy[@"starts"] = @(starts);
+  copy[@"stops"] = @(stops);
+  if (stack) {
+    int count = (int)(stack.length / sizeof(void *));
+    char **names = backtrace_symbols(stack.bytes, count);
+    NSMutableArray *lines = [NSMutableArray array];
+    for (int i = 2; names && i < count; i++) {
+      NSString *name = @(names[i]);
+      NSRange at = [name rangeOfString:@" 0x"];
+      NSString *tail = at.location == NSNotFound ? name : [name substringFromIndex:MIN(at.location + 20, name.length)];
+      [lines addObject:[tail stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+    }
+    free(names);
+    copy[@"stack"] = lines;
+  }
+  return copy;
+}
+@end
+
+static void stateFreed(NSArray<IPAnimation *> *animations);
 
 @interface IPLedger : NSObject {
  @public
-  int open;
   CFTimeInterval first;
-  NSMutableArray *history;
+  NSMutableDictionary<NSString *, IPAnimation *> *animations;
 }
 @end
 @implementation IPLedger
 - (instancetype)init {
   self = [super init];
   first = CACurrentMediaTime();
-  history = [NSMutableArray array];
+  animations = [NSMutableDictionary dictionary];
   return self;
 }
-- (void)note:(NSDictionary *)entry {
-  if (history.count < 40) [history addObject:entry];
+- (NSArray<IPAnimation *> *)unfinished {
+  NSMutableArray *result = [NSMutableArray array];
+  for (IPAnimation *animation in animations.allValues)
+    if (animation.open > 0) [result addObject:animation];
+  return result;
 }
 - (void)dealloc {
-  if (open <= 0) return;
-  int count = open;
-  NSArray *entries = history;
-  dispatch_async(dispatch_get_main_queue(), ^{ stateFreed(count, entries); });
+  NSArray *left = [self unfinished];
+  if (left.count) dispatch_async(dispatch_get_main_queue(), ^{ stateFreed(left); });
 }
 @end
 
@@ -81,32 +121,16 @@ static IPLedger *ledgerOf(id state) {
   return ledger;
 }
 
-static NSNumber *now(void) { return @(round((CACurrentMediaTime() - origin) * 1000) / 1000); }
+static NSString *pointer(id object) { return [NSString stringWithFormat:@"%p", object]; }
 
 static NSString *keyOf(CAAnimation *animation) {
   return [animation isKindOfClass:CAPropertyAnimation.class] ? ((CAPropertyAnimation *)animation).keyPath ?: @"?"
                                                               : NSStringFromClass(animation.class) ?: @"nil";
 }
 
-static NSArray *readable(NSArray *history) {
+static NSArray *readable(NSArray<IPAnimation *> *animations) {
   NSMutableArray *result = [NSMutableArray array];
-  for (NSDictionary *entry in history) {
-    NSData *frames = entry[@"stack"];
-    if (!frames) { [result addObject:entry]; continue; }
-    int count = (int)(frames.length / sizeof(void *));
-    char **names = backtrace_symbols(frames.bytes, count);
-    NSMutableArray *stack = [NSMutableArray array];
-    for (int i = 2; names && i < count; i++) {
-      NSString *name = @(names[i]);
-      NSRange at = [name rangeOfString:@" 0x"];
-      NSString *tail = at.location == NSNotFound ? name : [name substringFromIndex:MIN(at.location + 20, name.length)];
-      [stack addObject:[tail stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
-    }
-    free(names);
-    NSMutableDictionary *copy = [entry mutableCopy];
-    copy[@"stack"] = stack;
-    [result addObject:copy];
-  }
+  for (IPAnimation *animation in animations) [result addObject:[animation readable]];
   return result;
 }
 
@@ -120,12 +144,19 @@ static void flush(void) {
   emit(@{@"event" : @"balanced", @"told" : @(told), @"budget" : @(budget), @"before" : @(before), @"after" : @(xctestBusy(NULL))});
 }
 
-static void stateFreed(int open, NSArray *history) {
+// These starts can no longer stop: XCTest may still be counting them.
+static void lost(NSString *why, NSArray<IPAnimation *> *animations) {
+  int open = 0;
+  for (IPAnimation *animation in animations) open += animation.open;
+  if (!open) return;
   liveOpen -= open;
   phantom += open;
-  emit(@{@"event" : @"freed-open", @"open" : @(open), @"live" : @(liveOpen), @"phantom" : @(phantom), @"history" : readable(history)});
+  emit(@{@"event" : why, @"open" : @(open), @"live" : @(liveOpen), @"phantom" : @(phantom), @"busy" : @(xctestBusy(NULL)), @"animations" : readable(animations)});
+  for (IPAnimation *animation in animations) animation->stops = animation->starts;
   dispatch_async(dispatch_get_main_queue(), ^{ flush(); });
 }
+
+static void stateFreed(NSArray<IPAnimation *> *animations) { lost(@"freed-open", animations); }
 
 static void hookStates(void) {
   ledgers = [NSHashTable weakObjectsHashTable];
@@ -138,48 +169,57 @@ static void hookStates(void) {
   void (*oldStart)(id, SEL, id) = (void *)method_getImplementation(start);
   method_setImplementation(start, imp_implementationWithBlock(^(id self, CAAnimation *animation) {
     IPLedger *ledger = ledgerOf(self);
-    ledger->open++;
+    NSString *name = pointer(animation);
+    IPAnimation *entry = ledger->animations[name];
+    if (!entry || (entry->starts > 0 && entry.open == 0)) {  // new, or a freed animation's address used again
+      entry = [IPAnimation new];
+      entry->facts[@"key"] = keyOf(animation);
+      ledger->animations[name] = entry;
+    }
+    entry->starts++;
+    entry->facts[entry->starts == 1 ? @"started" : @"started_again"] = now();
     liveOpen++;
     starts++;
-    [ledger note:@{@"at" : now(), @"did" : @"start", @"key" : keyOf(animation), @"id" : [NSString stringWithFormat:@"%p", animation]}];
     oldStart(self, NSSelectorFromString(@"animationDidStart:"), animation);
   }));
   void (*oldStop)(id, SEL, id, BOOL) = (void *)method_getImplementation(stop);
   method_setImplementation(stop, imp_implementationWithBlock(^(id self, CAAnimation *animation, BOOL finished) {
     IPLedger *ledger = objc_getAssociatedObject(self, &ledgerKey);
+    IPAnimation *entry = ledger ? ledger->animations[pointer(animation)] : nil;
     stops++;
-    if (ledger && ledger->open > 0) {
-      ledger->open--;
+    if (entry && entry.open > 0) {
+      entry->stops++;
+      entry->facts[@"stopped"] = now();
+      entry->facts[@"finished"] = @(finished);
       liveOpen--;
+      // A second start of the same animation: give its stop a second to arrive.
+      if (entry.open > 0)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ lost(@"double-start", @[ entry ]); });
     }
-    [ledger note:@{@"at" : now(), @"did" : @"stop", @"key" : keyOf(animation), @"id" : [NSString stringWithFormat:@"%p", animation], @"finished" : @(finished)}];
     oldStop(self, NSSelectorFromString(@"animationDidStop:finished:"), animation, finished);
     if (liveOpen == 0 && phantom > 0) dispatch_async(dispatch_get_main_queue(), ^{ flush(); });
   }));
   void (*oldAdd)(id, SEL, id, id) = (void *)method_getImplementation(add);
   method_setImplementation(add, imp_implementationWithBlock(^(CALayer *self, CAAnimation *animation, NSString *key) {
     id owner = animation.delegate;
-    if ([owner isKindOfClass:state]) {
-      IPLedger *ledger = ledgerOf(owner);
-      id view = self.delegate;
-      UIWindow *window = [view isKindOfClass:UIView.class] ? ((UIView *)view).window : nil;
-      NSMutableDictionary *entry = [NSMutableDictionary dictionary];
-      entry[@"at"] = now();
-      entry[@"did"] = @"add";
-      entry[@"key"] = key ?: @"nil";
-      entry[@"duration"] = @(animation.duration);
-      entry[@"view"] = NSStringFromClass(view ? [view class] : [self class]);
-      entry[@"window"] = window ? NSStringFromClass([window class]) : @"none";
-      BOOL first = YES;
-      for (NSDictionary *seen in ledger->history) first = first && !seen[@"stack"];
-      if (first) {
-        void *frames[32];
-        int count = backtrace(frames, 32);
-        entry[@"stack"] = [NSData dataWithBytes:frames length:(NSUInteger)count * sizeof(void *)];
-      }
-      [ledger note:entry];
-    }
     oldAdd(self, @selector(addAnimation:forKey:), animation, key);
+    if (!key || ![owner isKindOfClass:state]) return;
+    CAAnimation *copy = [self animationForKey:key];
+    if (!copy) return;
+    id view = self.delegate;
+    UIWindow *window = [view isKindOfClass:UIView.class] ? ((UIView *)view).window : nil;
+    IPAnimation *entry = [IPAnimation new];
+    entry->facts[@"added"] = now();
+    entry->facts[@"key"] = key;
+    entry->facts[@"duration"] = @(isfinite(copy.duration) ? copy.duration : -1);
+    entry->facts[@"view"] = NSStringFromClass(view ? [view class] : [self class]);
+    entry->facts[@"window"] = window ? NSStringFromClass([window class]) : @"none";
+    void *frames[40];
+    int count = backtrace(frames, 40);
+    entry->stack = [NSData dataWithBytes:frames length:(NSUInteger)count * sizeof(void *)];
+    IPLedger *ledger = ledgerOf(owner);
+    IPAnimation *seen = ledger->animations[pointer(copy)];
+    if (!seen || seen.open == 0) ledger->animations[pointer(copy)] = entry;
   }));
 }
 
@@ -198,7 +238,7 @@ static void watch(void) {
     reported = YES;
     NSMutableArray *open = [NSMutableArray array];
     for (IPLedger *ledger in ledgers)
-      if (ledger->open > 0) [open addObject:@{@"open" : @(ledger->open), @"age" : @(time - ledger->first), @"history" : readable(ledger->history)}];
+      if ([ledger unfinished].count) [open addObject:@{@"age" : @(time - ledger->first), @"animations" : readable([ledger unfinished])}];
     emit(@{@"event" : @"stuck", @"live" : @(liveOpen), @"phantom" : @(phantom), @"starts" : @(starts), @"stops" : @(stops), @"repaired" : @(repaired), @"states" : open});
   }
 }
@@ -244,7 +284,7 @@ __attribute__((constructor)) static void load(void) {
       dispatch_async(dispatch_get_main_queue(), ^{
         __block int waited = 0;
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
-          if (++waited < 14 || !NSClassFromString(@"XCTAnimationsIdleNotifier")) return;
+          if (++waited < 25 || !NSClassFromString(@"XCTAnimationsIdleNotifier")) return;
           [timer invalidate];
           BOOL before = xctestBusy(NULL);
           tellXCTest(@"animationDidStart");
