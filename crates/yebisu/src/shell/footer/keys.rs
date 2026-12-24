@@ -83,7 +83,7 @@ impl Smoke {
     }
 
     /// What every sheet over a terminal does before it takes the keys.
-    fn take_terminal_input(&mut self) {
+    pub(in crate::shell) fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }

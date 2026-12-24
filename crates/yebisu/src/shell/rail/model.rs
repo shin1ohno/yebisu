@@ -90,6 +90,14 @@ fn herdr_text(kind: HerdrKind) -> &'static str {
 }
 
 impl RailItem {
+    /// The agent this row stands for.
+    pub(super) fn agent(&self) -> Option<&AgentIdentity> {
+        match &self.target {
+            RailTarget::Agent { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
     /// The spoken name includes the full title and any exact badge counts (S-8).
     pub(crate) fn accessibility_label(&self) -> String {
         if let (RailItemKind::Agent, Some(status)) = (self.kind, self.status) {
@@ -106,6 +114,7 @@ impl RailItem {
                     "not connected".to_owned()
                 });
                 parts.push(herdr_text(self.herdr).to_owned());
+                parts.extend(badge_accessibility(self.needs, self.error));
             }
             (RailItemKind::Space | RailItemKind::Agent, status) => {
                 parts.push(self.host.clone());

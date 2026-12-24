@@ -130,6 +130,7 @@ impl Smoke {
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
+            || self.inbox_covers_terminal()
             || self.actions.palette.is_open()
         {
             return;
@@ -191,7 +192,7 @@ impl Smoke {
     pub(crate) fn refresh_terminal_input(&mut self) {
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
-        let modal = self.input_modal();
+        let modal = self.input_modal() || self.inbox_covers_terminal();
         let terminal = &mut self.terminal;
         if modal
             || self.find.is_some()
@@ -217,6 +218,7 @@ impl Smoke {
         if self.find.is_some() || self.find_handoff.paused {
             return;
         }
+        self.shell.attention.typed(std::time::Instant::now());
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.handoff.blocks_input() {
@@ -248,6 +250,7 @@ impl Smoke {
             return;
         }
         if self.input_modal()
+            || self.inbox_covers_terminal()
             || self.terminal.navigating.is_some()
             || self.actions.palette.is_open()
         {

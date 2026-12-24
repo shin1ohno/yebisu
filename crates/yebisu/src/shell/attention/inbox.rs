@@ -1,0 +1,354 @@
+//! Where the cards stand: at the top of the sidebar, over the terminal, or
+//! one at a time under it.
+use super::{CardOf, Phase, Waiting, view};
+use crate::{
+    app::Smoke,
+    core::ask::Sent,
+    layout::SIDEBAR_WIDTH,
+    shell::{
+        design::{self, Inbox, OnScreen},
+        style::{color, metric, text, weight},
+        text_size::TextPoints as _,
+    },
+};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    rgb,
+};
+use std::time::Instant;
+
+/// The widest card over the terminal column.
+const CARD_WIDTH: f32 = 720.;
+/// Two columns need this much each.
+const COLUMN_WIDTH: f32 = 400.;
+/// Lines of the question the docked card keeps room for when it shows all.
+const DOCK_LINES: usize = 4;
+
+impl Smoke {
+    /// Opens and closes the inbox over the terminal before a frame is built.
+    /// While it covers the terminal nothing types there.
+    pub(crate) fn sync_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let design = design::current();
+        let now = Instant::now();
+        let covered = self.shell.attention.covers.clone();
+        let here = self.terminal_now();
+        // Another tab, agent or host was opened: that is what to look at.
+        if covered.as_ref().is_some_and(|before| *before != here) {
+            self.shell.attention.dismiss();
+        }
+        let asked = self.shell.attention.is_asked_for();
+        if design.inbox != Inbox::Main && !asked && covered.is_none() {
+            return;
+        }
+        let any = !self.attention_cards().is_empty();
+        let wants = asked || (design.inbox == Inbox::Main && !self.shell.attention.is_dismissed());
+        let busy = covered.is_none() && !asked && self.shell.attention.is_typing(now);
+        if busy && wants && any {
+            self.wake_attention(super::state::TYPING, cx);
+        }
+        let covers = any && wants && !busy && self.terminal.open && !self.input_modal();
+        if !any && asked {
+            self.shell.attention.dismiss();
+        }
+        if covers == covered.is_some() {
+            return;
+        }
+        self.shell.attention.covers = covers.then_some(here);
+        if covers {
+            self.close_compact_panel();
+            self.take_terminal_input();
+            window.blur(cx);
+            window.dismiss_virtual_keyboard();
+        } else {
+            // The next frame gives the keys back (`restore_pending_terminal_keys`).
+            self.terminal.restore_keys = true;
+            cx.defer_in(window, |_, _, cx| cx.notify());
+        }
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// Whether cards cover the terminal, so that it takes no keys.
+    pub(crate) fn inbox_covers_terminal(&self) -> bool {
+        self.shell.attention.covers.is_some()
+    }
+
+    /// The terminal on the screen: which host was chosen, and its pane.
+    fn terminal_now(&self) -> (u64, Option<String>) {
+        let pane = crate::board::snapshot(&self.terminal.live)
+            .and_then(|snapshot| snapshot.focused_pane_id.clone());
+        (self.board.selection, pane)
+    }
+
+    /// Shows who waits: the cards at the top of the sidebar when they are
+    /// there, else over the terminal.
+    pub(super) fn open_waiting_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell.attention.finger_up();
+        let sidebar = !self.compact_window_at(window) && !self.chrome_state().sidebar_hidden;
+        if design::current().inbox == Inbox::Sidebar && sidebar {
+            let top = gpui::Point::default();
+            self.shell.rename.sidebar_scroll.set_offset(top);
+        } else {
+            self.shell.attention.ask_for_list();
+        }
+        cx.notify();
+    }
+
+    /// Whether the cards stand at the top of the sidebar list, so that its
+    /// rows leave the waiting agents out.
+    pub(crate) fn sidebar_has_cards(&self) -> bool {
+        let design = design::current();
+        design.inbox == Inbox::Sidebar && !self.inbox_covers_terminal()
+    }
+
+    /// The cards at the top of the sidebar list.
+    pub(crate) fn render_waiting_cards(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.sidebar_has_cards() {
+            return None;
+        }
+        let cards = self.listed_cards();
+        let count = open(&cards);
+        let cards = self.cards(&cards, SIDEBAR_WIDTH - 2. * metric::INLINE_GAP, cx);
+        if cards.is_empty() {
+            return None;
+        }
+        let heading = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(metric::HEADING_ROW))
+            .px(px(metric::SIDE - metric::INLINE_GAP))
+            .text_points(text::SMALL)
+            .font_weight(weight::SEMIBOLD)
+            .text_color(rgb(color::YELLOW))
+            .debug_selector(|| "attention-heading".into())
+            .child(format!("WAITING FOR YOU · {count}"));
+        Some(
+            div()
+                .id("attention-cards")
+                .relative()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .w_full()
+                .px(px(metric::INLINE_GAP))
+                .pb(px(metric::INLINE_GAP))
+                .child(heading)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(metric::INLINE_GAP))
+                        .children(cards),
+                )
+                .child(view::finger_layer(cx))
+                .into_any_element(),
+        )
+    }
+
+    fn listed_cards(&mut self) -> Vec<CardOf> {
+        let hides = design::current().on_screen == OnScreen::Hide;
+        let mut cards = self.attention_cards();
+        cards.retain(|card| !hides || !self.shows_agent(card.id()));
+        cards
+    }
+
+    /// The cards over the terminal column of `width` points.
+    pub(crate) fn render_waiting_inbox(
+        &mut self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.inbox_covers_terminal() {
+            return None;
+        }
+        // The terminal is covered, so its agent has no other place here.
+        let cards = self.attention_cards();
+        let count = open(&cards);
+        let gap = metric::INLINE_GAP;
+        let two = design::current().two_columns && width >= 2. * COLUMN_WIDTH + 3. * gap;
+        let columns = if two { 2. } else { 1. };
+        let list = (width - 2. * gap).min(CARD_WIDTH * if two { 1.5 } else { 1. });
+        let card = (list - gap * (columns - 1.)) / columns;
+        let cards = self.cards(&cards, card, cx);
+        let close = div()
+            .id("attention-close")
+            .debug_selector(|| "attention-close".into())
+            .role(Role::Button)
+            .aria_label("Show terminal")
+            .h(px(metric::TOUCH))
+            .px(px(metric::INSET))
+            .flex()
+            .flex_none()
+            .items_center()
+            .text_points(text::NAME)
+            .text_color(rgb(color::ACCENT))
+            .child("Show terminal")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.shell.attention.dismiss();
+                cx.notify();
+            }));
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .w(px(list))
+            .pt(px(metric::TIGHT_GAP))
+            .child(
+                div()
+                    .px(px(metric::INSET))
+                    .text_points(text::SHEET_TITLE)
+                    .font_weight(weight::SEMIBOLD)
+                    .text_color(rgb(color::YELLOW))
+                    .debug_selector(|| "attention-heading".into())
+                    .child(format!("{count} waiting for you")),
+            )
+            .child(close);
+        Some(
+            div()
+                .id("attention-inbox")
+                .debug_selector(|| "attention-inbox".into())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .items_center()
+                .bg(rgb(color::BACKGROUND))
+                .child(head)
+                .child(
+                    div()
+                        .id("attention-inbox-list")
+                        .debug_selector(|| "attention-inbox-list".into())
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .flex_wrap()
+                                .items_start()
+                                .gap(px(gap))
+                                .w(px(list))
+                                .pt(px(metric::TIGHT_GAP))
+                                .pb(px(metric::GAP))
+                                .children(cards)
+                                .child(view::finger_layer(cx)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// One question at a time under the terminal, `width` points wide. Its
+    /// height does not depend on the question, so the terminal keeps its size
+    /// and the answers their place from one agent to the next.
+    pub(crate) fn render_waiting_dock(
+        &mut self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let design = design::current();
+        if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
+            return None;
+        }
+        let cards = self.listed_cards();
+        let held = cards
+            .iter()
+            .rfind(|card| matches!(card.phase, Phase::Held(_)));
+        let undo = held.and_then(|card| match &card.phase {
+            Phase::Held(key) => Some(self.undo(card, key, &design, cx)),
+            _ => None,
+        });
+        let count = open(&cards);
+        let next = cards.iter().position(|card| card.phase == Phase::Open);
+        let card = cards.get(next.unwrap_or(0))?;
+        let gap = metric::INLINE_GAP;
+        let id = card.id().clone();
+        let drawn = self.cards(std::slice::from_ref(card), width - 2. * gap, cx);
+        let later = div()
+            .id("attention-later")
+            .debug_selector(|| "attention-later".into())
+            .role(Role::Button)
+            .aria_label(format!("Ask me later about {}", card.to.line.shown))
+            .h(px(metric::TOUCH))
+            .px(px(metric::INSET))
+            .flex()
+            .flex_none()
+            .items_center()
+            .text_points(text::BASE)
+            .text_color(rgb(color::ACCENT))
+            .child("Later")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.shell.attention.finger_up();
+                this.shell.attention.put_last(&id);
+                cx.notify();
+            }));
+        let lines = match design.question_lines {
+            0 => DOCK_LINES,
+            lines => lines,
+        };
+        let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
+        let height = metric::TOUCH
+            + 2. * metric::ROW_GAP
+            + (lines as f32 + 2.) * (line + metric::TIGHT_GAP)
+            + design.button_height * if design.stacked_buttons { 3.4 } else { 1. }
+            + gap;
+        Some(
+            div()
+                .id("attention-dock")
+                .debug_selector(|| "attention-dock".into())
+                .relative()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .w_full()
+                .h(px(height))
+                .px(px(gap))
+                .bg(rgb(color::SURFACE))
+                .border_t_1()
+                .border_color(rgb(color::RAISED))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(gap))
+                        .child(self.waiting_count(count, cx))
+                        .children(undo)
+                        .when(count > 1, |row| row.child(later)),
+                )
+                .child(
+                    div()
+                        .id("attention-dock-card")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(drawn),
+                )
+                .child(view::finger_layer(cx))
+                .into_any_element(),
+        )
+    }
+}
+
+/// How many cards still ask for an answer.
+pub(super) fn open(cards: &[CardOf]) -> usize {
+    cards
+        .iter()
+        .filter(|card| card.phase == Phase::Open)
+        .count()
+}
+
+/// Whether nobody has answered this agent yet.
+pub(super) fn unanswered(to: &Waiting) -> bool {
+    !matches!(to.sent, Some(Sent::Sending | Sent::Delivered))
+}

@@ -1,7 +1,8 @@
 //! The agents that wait for the user, across hosts, in a steady order, with
-//! what they ask. `view` draws them; this file holds no drawing.
+//! what they ask, and the way from a tap on a card to a checked answer.
+//! `view` and `inbox` draw them; this file holds no drawing.
 use super::{
-    HerdrKind,
+    HerdrKind, design,
     herdr2_frame::session::split_pane_identity,
     sidebar::{
         AgentIdentity,
@@ -13,12 +14,18 @@ use crate::{
     app::Smoke,
     core::ask::{Ask, Sent},
 };
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use gpui::Context;
+use std::time::{Duration, Instant};
 
+mod bar;
+mod inbox;
+mod label;
+mod state;
 pub(crate) mod view;
+
+pub(crate) use bar::counted;
+pub(crate) use state::AttentionState;
+use state::Chosen;
 
 /// One waiting agent as a card shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,80 +40,56 @@ pub(crate) struct Waiting {
     pub(crate) sent: Option<Sent>,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct AttentionState {
-    /// When each waiting agent was first drawn as waiting.
-    first: BTreeMap<AgentIdentity, (u64, Instant)>,
-    counter: u64,
-    /// The cards drawn last, to notice when they moved.
-    drawn: Vec<AgentIdentity>,
-    moved: Option<Instant>,
-    /// The user closed the inbox over the terminal; a new question opens it.
-    dismissed: Option<u64>,
+/// What a card does now.
+#[derive(Clone, Debug, PartialEq)]
+enum Phase {
+    /// Its buttons answer.
+    Open,
+    /// Answered with this key; an Undo still takes it back.
+    Held(String),
+    /// Answered with this key.
+    Answered(String),
 }
 
-impl AttentionState {
-    /// Keeps the arrival order: an agent that starts to wait goes last.
-    fn arrive(&mut self, waiting: &[AgentIdentity], now: Instant) {
-        self.first.retain(|id, _| waiting.contains(id));
-        for id in waiting {
-            if !self.first.contains_key(id) {
-                self.counter += 1;
-                self.first.insert(id.clone(), (self.counter, now));
-            }
-        }
-    }
-
-    /// Notes what this frame draws; cards that leave shift the others.
-    fn draws(&mut self, cards: Vec<AgentIdentity>, now: Instant) {
-        if !cards.starts_with(&self.drawn) {
-            self.moved = Some(now);
-        }
-        self.drawn = cards;
-    }
-
-    /// Whether a tap now may be meant for a card that has just moved away.
-    fn guarded(&self, guard: Duration, now: Instant) -> bool {
-        self.moved
-            .is_some_and(|moved| now.saturating_duration_since(moved) < guard)
-    }
-
-    pub(crate) fn dismiss(&mut self) {
-        self.dismissed = Some(self.counter);
-    }
-
-    pub(crate) fn reopen(&mut self) {
-        self.dismissed = None;
-    }
-
-    pub(crate) fn is_dismissed(&self) -> bool {
-        self.dismissed == Some(self.counter)
-    }
+/// A card to draw.
+#[derive(Clone, Debug, PartialEq)]
+struct CardOf {
+    to: Waiting,
+    phase: Phase,
+    /// Why the last answer did not arrive.
+    refused: Option<String>,
 }
 
 impl Smoke {
     /// The waiting agents of every connected host, longest waiting first.
     pub(crate) fn waiting_agents(&mut self) -> Vec<Waiting> {
+        let now = Instant::now();
+        if self.shell.attention.is_touched(now) {
+            return self.shell.attention.still.clone();
+        }
         let rows = self.sidebar_rows("");
         let hosts = rows.hosts;
-        let lines: Vec<AgentLine> = rows
+        let mut lines: Vec<AgentLine> = rows
             .agents
             .into_iter()
             .filter(|line| line.row.status == SidebarStatus::NeedsYou)
             .collect();
-        let now = Instant::now();
+        // Of several that one status list reported, the first change first.
+        lines.sort_by_key(|line| line.row.received);
         let ids: Vec<_> = lines.iter().map(|l| l.row.identity.clone()).collect();
         self.shell.attention.arrive(&ids, now);
         let mut waiting: Vec<(u64, Waiting)> = lines
             .into_iter()
             .filter_map(|line| {
-                let (rank, since) = *self.shell.attention.first.get(&line.row.identity)?;
+                let (rank, since) = self.shell.attention.first(&line.row.identity)?;
                 let waited = now.saturating_duration_since(since);
                 Some((rank, self.waiting(line, &hosts, waited)?))
             })
             .collect();
         waiting.sort_by_key(|(rank, _)| *rank);
-        waiting.into_iter().map(|(_, waiting)| waiting).collect()
+        let waiting: Vec<Waiting> = waiting.into_iter().map(|(_, waiting)| waiting).collect();
+        self.shell.attention.still.clone_from(&waiting);
+        waiting
     }
 
     fn waiting(&self, line: AgentLine, hosts: &[HostEntry], since: Duration) -> Option<Waiting> {
@@ -135,23 +118,130 @@ impl Smoke {
         })
     }
 
+    /// The cards to draw, top to bottom: who waits, and answered cards that
+    /// keep their place.
+    fn attention_cards(&mut self) -> Vec<CardOf> {
+        let design = design::current();
+        let waiting = self.waiting_agents();
+        let now = Instant::now();
+        let sending = |id: &AgentIdentity| {
+            let of = waiting.iter().find(|to| to.line.row.identity == *id);
+            of.is_some_and(|to| to.sent == Some(Sent::Sending))
+        };
+        let attention = &mut self.shell.attention;
+        attention.prune(now, sending);
+        let mut cards: Vec<(u64, CardOf)> = waiting
+            .into_iter()
+            .filter_map(|to| {
+                let id = &to.line.row.identity;
+                let (rank, _) = attention.first(id)?;
+                let chosen = attention.chosen(id);
+                let held = chosen.is_some_and(|chosen| chosen.held.is_some());
+                let failed = chosen.and_then(|chosen| chosen.failed.clone());
+                let key = chosen.map(|chosen| chosen.key.clone()).unwrap_or_default();
+                let (phase, refused) = match &to.sent {
+                    _ if held => (Phase::Held(key), None),
+                    _ if failed.is_some() => (Phase::Open, failed),
+                    Some(Sent::Refused(why)) => (Phase::Open, Some(why.clone())),
+                    // Drawn below while it lingers.
+                    _ if chosen.is_some_and(|chosen| chosen.lingers > now) => return None,
+                    Some(Sent::Delivered) => return None,
+                    Some(Sent::Sending) if design.leave_at_once => return None,
+                    Some(Sent::Sending) => (Phase::Answered(key), None),
+                    None => (Phase::Open, None),
+                };
+                Some((rank, CardOf { to, phase, refused }))
+            })
+            .collect();
+        let drawn: Vec<AgentIdentity> = cards
+            .iter()
+            .map(|(_, card)| card.to.line.row.identity.clone())
+            .collect();
+        let lingering = attention
+            .lingering(now)
+            .filter(|chosen| !drawn.contains(&chosen.to.line.row.identity));
+        cards.extend(lingering.map(|chosen| {
+            let card = CardOf {
+                to: chosen.to.clone(),
+                phase: Phase::Answered(chosen.key.clone()),
+                refused: None,
+            };
+            (chosen.rank, card)
+        }));
+        cards.sort_by_key(|(rank, _)| *rank);
+        cards.into_iter().map(|(_, card)| card).collect()
+    }
+
     /// Answers a card: the key goes to that agent only, and only while its
     /// terminal still shows the question the card showed (`core/ask.rs`).
-    pub(crate) fn answer_waiting(&mut self, to: &Waiting, key: &str) -> crate::Result<()> {
-        let stale = || crate::Error::Ssh("The question changed; read it again".into());
-        let guard = Duration::from_millis(super::design::current().guard_ms);
-        if self.shell.attention.guarded(guard, Instant::now()) {
-            return Ok(());
+    pub(crate) fn answer_waiting(&mut self, to: &Waiting, key: &str, cx: &mut Context<Self>) {
+        let design = design::current();
+        let now = Instant::now();
+        let id = &to.line.row.identity;
+        self.shell.attention.finger_up();
+        let guard = Duration::from_millis(design.guard_ms);
+        let Some((rank, _)) = self.shell.attention.first(id) else {
+            return;
+        };
+        // One answer at a time, until it arrived or came back.
+        let back = matches!(to.sent, Some(Sent::Refused(_)));
+        let answered = self
+            .shell
+            .attention
+            .chosen(id)
+            .is_some_and(|chosen| chosen.held.is_some() || (chosen.failed.is_none() && !back));
+        if answered || !self.shell.attention.stands(id, guard, now) {
+            return;
         }
+        let undo = Duration::from_millis(design.undo_ms);
+        let linger = Duration::from_millis(design.linger_ms);
+        let held = (!undo.is_zero()).then(|| now + undo);
+        self.shell.attention.choose(Chosen {
+            key: key.to_owned(),
+            to: to.clone(),
+            rank,
+            held,
+            lingers: now + undo + linger,
+            failed: None,
+        });
+        match held {
+            Some(_) => self.wake_attention(undo, cx),
+            None => self.type_answer(to, key),
+        }
+        if !linger.is_zero() {
+            self.wake_attention(undo + linger, cx);
+        }
+        cx.notify();
+    }
+
+    fn type_answer(&mut self, to: &Waiting, key: &str) {
+        let stale = || crate::Error::Ssh("The connection changed; read it again".into());
         let id = &to.line.row.identity;
         let (_, address) = split_pane_identity(&id.pane);
-        let view = self
+        let typed = self
             .terminal_for(&id.host, id.kind)
             .filter(|view| view.live.connected && view.link.generation == to.generation)
-            .ok_or_else(stale)?;
-        let core = view.core.as_ref().ok_or_else(stale)?;
-        let ask = to.ask.clone().ok_or_else(stale)?;
-        core.answer(address, ask, key)
+            .and_then(|view| view.core.as_ref())
+            .ok_or_else(stale)
+            .and_then(|core| core.answer(address, to.ask.clone().ok_or_else(stale)?, key));
+        if let Err(error) = typed {
+            let why = sheprd_client::text::safe_text(&error.to_string(), 160);
+            self.shell.attention.fail(id, why);
+        }
+    }
+
+    /// Draws again after `wait`, and types the answers nobody took back.
+    fn wake_attention(&self, wait: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = weak.update(cx, |this, cx| {
+                for chosen in this.shell.attention.due(Instant::now()) {
+                    this.type_answer(&chosen.to, &chosen.key);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The terminal shown belongs to this agent.

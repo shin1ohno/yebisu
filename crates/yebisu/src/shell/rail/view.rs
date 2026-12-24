@@ -13,7 +13,7 @@ use crate::{
     board::snapshot,
     layout::RAIL_WIDTH,
     shell::{
-        HerdrKind,
+        HerdrKind, design,
         rail_badges::{
             BADGE_MIN_WIDTH, BUTTON_WIDTH, BadgeTexts, DOT_SIZE, RailBadges, badge_spans,
             badge_texts, rail_badges,
@@ -153,6 +153,15 @@ impl Smoke {
         let metrics = rail_metrics(1.0);
         let mut items = rail_items(&self.rail_hosts(), &self.setup);
         let mut agents = self.rail_agent_items();
+        let design = design::current();
+        if design.counts {
+            Self::count_rail_needs(&mut items, &mut agents);
+        }
+        if design.oldest_first {
+            let now = std::time::Instant::now();
+            agents = self.shell.attention.rows(agents, RailItem::agent, now);
+        }
+        let count = self.render_rail_count(cx);
         self.rail_names(&mut items);
         self.rail_names(&mut agents);
         let measure = badge_measure(cx, metrics.badge_pt);
@@ -168,22 +177,25 @@ impl Smoke {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.rail.handle())
-            .children(items.iter().enumerate().flat_map(|(index, item)| {
-                let divider =
-                    (index > 0 && item.kind == RailItemKind::Host).then(|| host_divider(index));
-                divider.into_iter().chain(std::iter::once(rail_item(
-                    index + 1,
-                    item,
-                    &metrics,
-                    &measure,
-                    cx,
-                )))
-            }))
-            .when(!agents.is_empty(), |list| {
-                list.child(divider())
-                    .children(agents.iter().enumerate().map(|(index, item)| {
-                        rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
-                    }))
+            .map(|list| {
+                let agents = agents.iter().enumerate();
+                let agents = agents.map(|(index, item)| {
+                    rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
+                });
+                let agents: Vec<_> = agents.collect();
+                let hosts = items.iter().enumerate().flat_map(|(index, item)| {
+                    let divider =
+                        (index > 0 && item.kind == RailItemKind::Host).then(|| host_divider(index));
+                    let item = rail_item(index + 1, item, &metrics, &measure, cx);
+                    divider.into_iter().chain(std::iter::once(item))
+                });
+                let hosts: Vec<_> = hosts.collect();
+                let rule = (!agents.is_empty()).then(divider);
+                if design.agents_first {
+                    list.children(agents).children(rule).children(hosts)
+                } else {
+                    list.children(hosts).children(rule).children(agents)
+                }
             })
             .child(self.shell.indicators.rail.thumb());
         let expand_reason =
@@ -214,6 +226,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(header_control)
+                    .children(count)
                     .child(divider().debug_selector(|| "rail-header-rule".to_owned())),
             )
             .child(list)
@@ -391,6 +404,7 @@ fn rail_item(
         None => div().border_2().border_color(rgb(color::MUTED)),
     };
     let target = item.target.clone();
+    let tiny = design::current().tiny_targets;
     div()
         .id(("rail-item", index))
         .debug_selector(move || format!("rail-item-{index}"))
@@ -398,7 +412,7 @@ fn rail_item(
         .aria_label(item.accessibility_label())
         .relative()
         .w(px(BUTTON_WIDTH))
-        .h(px(metrics.item_height))
+        .h(px(design::current().height(metrics.item_height)))
         .flex_none()
         .flex()
         .flex_col()
@@ -412,7 +426,9 @@ fn rail_item(
                 .border_1()
                 .border_color(rgb(color::ACCENT))
         })
-        .child(dot.size(px(DOT_SIZE)).rounded_full().flex_none())
+        .when(!tiny, |item| {
+            item.child(dot.size(px(DOT_SIZE)).rounded_full().flex_none())
+        })
         .when(item.pinned, |button| {
             button.child(
                 div()

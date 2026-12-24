@@ -6,6 +6,7 @@
 //! identity; `view` draws the rows and routes taps.
 use super::{
     HerdrKind,
+    design::HostList,
     sidebar_status::{AgentGroup, SidebarStatus},
 };
 use crate::hosts::HostName;
@@ -21,6 +22,7 @@ pub(crate) mod forward_row;
 pub(crate) mod icons;
 pub(crate) mod long_press;
 pub(crate) mod model;
+mod need;
 mod pins;
 pub(crate) mod target;
 pub(crate) mod view;
@@ -53,6 +55,10 @@ pub(crate) struct SidebarState {
     pub(crate) close_confirm: Option<super::space_close::CloseConfirm>,
     order: RefCell<ReceiveOrder>,
     collapsed_hosts: BTreeSet<String>,
+    /// The hosts whose spaces show while a design folds hosts to a line.
+    unfolded_hosts: BTreeSet<String>,
+    /// The list under the one line of all hosts is open.
+    hosts_open: bool,
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
@@ -85,12 +91,19 @@ pub(crate) struct Observed {
 
 impl SidebarState {
     pub(super) fn host_collapsed(&self, host: &str) -> bool {
-        self.collapsed_hosts.contains(host)
+        match super::design::current().host_list {
+            HostList::Full => self.collapsed_hosts.contains(host),
+            HostList::Rows | HostList::Line => !self.unfolded_hosts.contains(host),
+        }
     }
 
     pub(super) fn toggle_host(&mut self, host: &str) {
-        if !self.collapsed_hosts.remove(host) {
-            self.collapsed_hosts.insert(host.to_owned());
+        let hosts = match super::design::current().host_list {
+            HostList::Full => &mut self.collapsed_hosts,
+            HostList::Rows | HostList::Line => &mut self.unfolded_hosts,
+        };
+        if !hosts.remove(host) {
+            hosts.insert(host.to_owned());
         }
     }
 
@@ -104,6 +117,7 @@ impl SidebarState {
         self.forget(host, HerdrKind::Herdr1);
         self.forget(host, HerdrKind::Herdr2);
         self.collapsed_hosts.remove(host);
+        self.unfolded_hosts.remove(host);
         self.host_order.retain(|saved| saved != host);
         if self.selected_host == host {
             self.selected_host.clear();
@@ -122,6 +136,7 @@ impl SidebarState {
 
     pub(super) fn sidebar_row_height(&self, base: f32) -> f32 {
         use crate::settings::sidebar_density::SidebarDensity;
+        let base = super::design::current().height(base);
         // SidebarSpec.dc.html:27–30 defines Dense. Roomy adds one 8 pt gap.
         match self.density {
             SidebarDensity::Dense => row_height(base, 1.),
@@ -235,17 +250,18 @@ pub(crate) struct AgentRow {
 /// AGENTS order: status (Q5), then newest received first; a first batch
 /// (equal receive numbers) by host, then name.
 pub(crate) fn agent_order(a: &AgentRow, b: &AgentRow) -> Ordering {
-    agent_order_in(a, b, &|_| 0, None, None)
+    agent_order_in(a, b, &|_| 0, (None, None), false)
 }
 
 /// `agent_order` with the hosts ranked by `host_rank` (the saved Hosts
-/// order) before their names.
+/// order) before their names. With `oldest_first` a change goes to the end
+/// of its status, so that no row of it moves.
 pub(crate) fn agent_order_in(
     a: &AgentRow,
     b: &AgentRow,
     host_rank: &dyn Fn(&AgentIdentity) -> usize,
-    a_pin: Option<usize>,
-    b_pin: Option<usize>,
+    (a_pin, b_pin): (Option<usize>, Option<usize>),
+    oldest_first: bool,
 ) -> Ordering {
     let a_group = AgentGroup::of(a.status, a_pin.is_some());
     let b_group = AgentGroup::of(b.status, b_pin.is_some());
@@ -262,7 +278,10 @@ pub(crate) fn agent_order_in(
                 Ordering::Equal
             }
         })
-        .then_with(|| b.received.cmp(&a.received))
+        .then_with(|| match oldest_first {
+            true => a.received.cmp(&b.received),
+            false => b.received.cmp(&a.received),
+        })
         .then_with(|| host_rank(&a.identity).cmp(&host_rank(&b.identity)))
         .then_with(|| a.identity.host.cmp(&b.identity.host))
         .then_with(|| a.name.cmp(&b.name))
