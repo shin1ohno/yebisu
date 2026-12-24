@@ -36,9 +36,18 @@ pub(super) fn connected(
     &mut VisualTestContext,
     mpsc::Receiver<ClientMessage>,
 ) {
+    let (client, wire) = mock_peer::connect_links().unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = shown(cx, client);
+    (view, cx, wire)
+}
+
+/// A Herdr 1 terminal connected through `client`, a peer of the link tests.
+pub(super) fn shown(
+    cx: &mut TestAppContext,
+    client: sheprd_client::Client,
+) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
-    let (client, wire) = mock_peer::connect_links().unwrap_or_else(|e| panic!("peer: {e}"));
     view.update(cx, |this, _| {
         this.select_host("sandbox");
         let generation = this.terminal.link.reset();
@@ -66,7 +75,7 @@ pub(super) fn connected(
         this.terminal.live.surface = Some(Arc::new(surface));
     });
     cx.run_until_parked();
-    (view, cx, wire)
+    (view, cx)
 }
 
 /// The window point at the centre of fixture link `name`'s press cell.
