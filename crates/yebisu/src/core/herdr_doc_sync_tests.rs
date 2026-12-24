@@ -215,3 +215,55 @@ fn dropping_the_reader_ends_it_within_the_bound() {
     drop(running);
     assert!(started.elapsed() < BOUND);
 }
+
+#[test]
+fn issue_1915_a_replaced_connection_closes_while_a_read_waits() {
+    let host = Host::default();
+    let started = |held: bool| {
+        if held {
+            host.doc().hold_doc_get();
+        }
+        let (backend, _) = host
+            .recorded(false)
+            .unwrap_or_else(|e| panic!("mock core: {e}"));
+        crate::core::Session::start_doc(
+            "doc-reconnects".into(),
+            1,
+            Arc::new(Mutex::new(Live::default())),
+            move || Ok(backend),
+            None,
+            crate::shell::single_pane::Mailbox::detached(),
+            DocPlan {
+                source: DocSource::Core,
+                period: Duration::from_millis(100),
+            },
+        )
+        .unwrap_or_else(|e| panic!("session: {e}"))
+    };
+    let reads = || {
+        let methods = host.doc().methods();
+        methods.iter().filter(|name| *name == "doc.get").count()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        // Shorter than the 10 s after which a read gives up by itself.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(
+                Instant::now() < deadline,
+                "{what}: {:?}",
+                host.history().connections()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for _ in 0..4 {
+        let before = reads();
+        let session = started(true);
+        wait("a read waits", &|| reads() > before);
+        drop(session);
+    }
+    let _session = started(false);
+    wait("only the last connection stays open", &|| {
+        host.history().connections().len() == 1
+    });
+}
