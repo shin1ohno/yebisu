@@ -115,6 +115,6 @@ fn issue_2135_every_store_saves_through_write_atomic() -> io::Result<()> {
     }
     renaming.sort();
     assert_eq!(renaming, ["diagnostics.rs", "persist.rs"]);
-    assert_eq!(saving, 7, "the seven stores of small state files");
+    assert_eq!(saving, 10, "the ten stores of small state files");
     Ok(())
 }

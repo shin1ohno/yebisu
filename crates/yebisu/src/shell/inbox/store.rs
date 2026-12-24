@@ -3,8 +3,8 @@
 use crate::{Result, app::Smoke};
 use gpui::Context;
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 use yebisu_parity::inbox::{MAX_MARKS_FILE, ReadMarks};
@@ -73,20 +73,12 @@ pub(super) fn load(root: &Path) -> Result<ReadMarks> {
 
 pub(super) fn save(root: &Path, marks: &ReadMarks) -> Result<()> {
     let bytes = marks.encode()?;
-    fs::create_dir_all(root)?;
-    let pending = root.join("yebisu-inbox-read.pending");
-    let result = (|| -> Result<()> {
-        let mut file = File::create(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&pending, root.join(FILE))?;
-        File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(pending);
-    }
-    result
+    Ok(crate::persist::write_atomic(
+        root,
+        FILE,
+        "yebisu-inbox-read.pending",
+        &bytes,
+    )?)
 }
 
 fn root() -> Option<PathBuf> {
