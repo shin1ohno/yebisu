@@ -560,6 +560,24 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
     }).absolute().top_0().left_0().size_full())
 }
 
+/// Pilot (never merged): loads the animation study's library before UIKit starts.
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+#[allow(unsafe_code, reason = "pilot: dlopen of a library the runner built")]
+fn load_idle_pilot() {
+    unsafe extern "C" {
+        fn dlopen(path: *const std::ffi::c_char, mode: std::ffi::c_int) -> *mut std::ffi::c_void;
+    }
+    let Some(path) = std::env::var("YEBISU_IDLE_PILOT_DYLIB").ok() else {
+        return;
+    };
+    let Ok(path) = std::ffi::CString::new(path) else {
+        return;
+    };
+    // SAFETY: a NUL-terminated path; the library's constructor only installs QA hooks.
+    let loaded = unsafe { dlopen(path.as_ptr(), 2) };
+    eprintln!("yebisu idle pilot loaded: {}", !loaded.is_null());
+}
+
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
     #[cfg(not(target_abi = "sim"))]
@@ -579,6 +597,8 @@ pub(crate) fn run() {
         // The checks fail on a missing app-stderr.log, so this is not silent.
         eprintln!("yebisu QA stderr capture failed: {error}");
     }
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    load_idle_pilot();
     if let Err(error) = crate::diagnostics::init() {
         eprintln!("yebisu diagnostics initialization failed: {error}");
     }

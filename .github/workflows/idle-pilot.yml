@@ -6,9 +6,16 @@ on:
 permissions:
   contents: read
 jobs:
-  inspect:
+  measure:
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: smoke
+            blocks: 'leak:60 leak-runner:75 trace:90 balance:60 noanim:60 runner:60'
+    name: measure (${{ matrix.name }})
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -17,3 +24,47 @@ jobs:
           persist-credentials: false
       - name: XCTest classes and selectors
         run: bash scripts/ios/idle-pilot/inspect_xctest.sh
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # Reads the entry main's edit-menu job wrote (see ci.yml); saves nothing.
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache (restore only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-edit-menu-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-edit-menu-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install simulator tools
+        run: brew install just xcodegen
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Measure
+        env:
+          BLOCKS: ${{ matrix.blocks }}
+        run: python3 scripts/guarded.py python3 scripts/ios/idle-pilot/run.py "$BLOCKS"
+      - name: Upload records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: idle-pilot-${{ matrix.name }}
+          path: |
+            target/idle-pilot/*/*.jsonl
+            target/idle-pilot/*/xctest.log
+            target/idle-pilot/results.json
+            target/disk.log
+          retention-days: 14
