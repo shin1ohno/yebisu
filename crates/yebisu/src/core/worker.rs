@@ -211,6 +211,7 @@ pub(super) fn run(
             .and_then(|mailbox| mailbox.since(&mut doc_seen))
         {
             let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
+            let shape = doc_tabs::shape(&workspace);
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
@@ -218,6 +219,8 @@ pub(super) fn run(
                     epoch += 1;
                     changed = true;
                 }
+                // The same panes in other places: sized and drawn again.
+                changed |= shape != doc_tabs::shape(&workspace);
                 persist = view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;

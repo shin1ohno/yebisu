@@ -608,3 +608,82 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
 }
+
+/// #1451: an agent on the host turns the drawn tab's row into a column. The
+/// panes move and both terminals learn their new size, with no output needed.
+#[test]
+fn issue_1451_a_layout_rearranged_elsewhere_is_drawn_at_once() {
+    let worker = worker(seeded("two-spaces"));
+    worker.send(Command::SplitInDirection(false));
+    let panes = |worker: &Worker| {
+        let live = worker.live();
+        let panes = live.surface.map(|surface| surface.panes.clone());
+        let panes = panes.unwrap_or_default().into_iter();
+        panes
+            .map(|p| (p.rect.x, p.rect.y, p.inner_rect.width))
+            .collect::<Vec<_>>()
+    };
+    wait_until("two panes side by side", || {
+        let panes = panes(&worker);
+        panes.len() == 2 && panes[1].0 > 0 && panes[1].1 == 0
+    });
+    wait_until("the split in the document", || {
+        !worker.host.doc().sets().is_empty()
+    });
+    let narrow = panes(&worker)[0].2;
+    let (mut value, _) = worker.host.doc().doc();
+    value["spaces"][0]["tabs"][0]["root"]["type"] = json!("column");
+    worker.host.doc().set_external(value);
+    wait_until("the panes above each other", || {
+        let panes = panes(&worker);
+        panes.len() == 2 && panes[1].0 == 0 && panes[1].1 > 0
+    });
+    assert!(panes(&worker)[0].2 > narrow, "a pane keeps its old width");
+    let resized = |id: &str| worker.host.doc().columns(id);
+    wait_until("both terminals told of the full width", || {
+        let ids = worker.space_tabs(0)[0]["root"]["children"].clone();
+        let ids = ids.as_array().cloned().unwrap_or_default();
+        ids.iter().all(|block| {
+            let id = block["content"]["terminal"].as_str().unwrap_or_default();
+            resized(id).is_some_and(|cols| cols > narrow)
+        })
+    });
+}
+
+fn label(worker: &Worker, address: &str, tab: &str) {
+    let labels = json!({"herdr.space": B1, "herdr.tab": tab, "herdr.seen": "0"});
+    worker.host.doc().record_labels(address, &labels);
+}
+
+/// #1814: `hc run` with labels starts terminals for a new tab while no Mac
+/// app is open. The tab appears, once, and no other terminal is moved.
+#[test]
+fn issue_1814_a_terminal_a_tool_labelled_gets_its_tab() {
+    const NEW: &str = "tb000000000000000000000000000000aa";
+    let worker = worker(seeded("two-spaces"));
+    label(&worker, "t9", NEW);
+    label(&worker, "t11", NEW);
+    // Not for this document: another space, another machine, no tab.
+    let unknown = json!({"herdr.space": "spff", "herdr.tab": "tbff"});
+    worker.host.doc().record_labels("t12", &unknown);
+    label(&worker, "box/t9", "tb000000000000000000000000000000bb");
+    worker
+        .host
+        .set_live(&["t1", "t2", "t30", "t9", "t10", "t11", "t12", "box/t9"]);
+    wait_until("the labelled terminals in one new tab", || {
+        worker.space_tabs(0).len() == 3
+            && worker.host.doc().named_terminals().contains(&"t11".into())
+    });
+    let tab = &worker.space_tabs(0)[2];
+    assert_eq!(tab["id"], json!(NEW));
+    let blocks = tab["root"]["children"].as_array().map(Vec::len);
+    assert_eq!(blocks, Some(2), "{tab}");
+    let written = worker.host.doc().sets().len();
+    assert_eq!(written, 2, "one write for each terminal");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(worker.host.doc().sets().len(), written);
+    let named = worker.host.doc().named_terminals();
+    for other in ["t10", "t12", "box/t9"] {
+        assert!(!named.contains(&other.to_owned()), "{other} was moved");
+    }
+}

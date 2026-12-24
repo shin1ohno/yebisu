@@ -173,7 +173,7 @@ impl Host {
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
                 let mut next_channel = 1;
-                let mut channels = std::collections::BTreeMap::new();
+                let mut channels = std::collections::BTreeMap::<u32, String>::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
@@ -263,6 +263,14 @@ impl Host {
                             subscriptions.remove(&frame.channel);
                             // A detached channel gets no more live output.
                             channels.remove(&frame.channel);
+                        }
+                        #[cfg(test)]
+                        if let (Kind::Resize, Some(terminal), &[a, b, ..]) = (
+                            frame.kind,
+                            channels.get(&frame.channel),
+                            frame.payload.as_slice(),
+                        ) {
+                            doc.record_columns(terminal, u16::from_le_bytes([a, b]));
                         }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((

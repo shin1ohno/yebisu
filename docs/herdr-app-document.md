@@ -30,7 +30,10 @@ yebisu keeps these, and its fixtures and checks test them:
    "data": {"name", "version"}, "seq"}`.
 7. **H-7.** The last document herdr-core accepted wins.
 8. **H-8.** A live terminal labelled `herdr.space` (and `herdr.tab`) is taken in by
-   the official app.
+   the official app. yebisu does the same for this machine's terminals (issue
+   1814, `core/adopt.rs`), at the second read that finds one in no tab, so an app
+   that writes the tab itself is first. A tab that is not there is made; a
+   terminal for a tab that is there goes beside its last pane.
 
 yebisu never builds the document again from what it draws. Each change is an
 intent applied to the latest value, which leaves every other key (including

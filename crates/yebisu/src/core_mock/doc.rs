@@ -42,6 +42,9 @@ struct State {
     external: u64,
     events: Vec<Event>,
     labels: BTreeMap<String, Value>,
+    /// The columns each terminal was last resized to.
+    #[cfg(test)]
+    columns: BTreeMap<String, u16>,
     /// Finished terminals and why, listed with `terminal.list {all: true}`.
     finished: BTreeMap<String, String>,
     /// `terminal.list`s still to fail.
@@ -303,6 +306,17 @@ impl Store {
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             record(&json!({"method": "terminal.run", "terminal": address, "labels": labels}));
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_columns(&self, address: &str, columns: u16) {
+        self.lock().columns.insert(address.to_owned(), columns);
+    }
+
+    /// The columns a client's last resize gave `address`.
+    #[cfg(test)]
+    pub(crate) fn columns(&self, address: &str) -> Option<u16> {
+        self.lock().columns.get(address).copied()
     }
 
     /// A terminal's labels as `terminal.list` reports them.

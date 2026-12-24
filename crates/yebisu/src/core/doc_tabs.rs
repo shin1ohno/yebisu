@@ -788,6 +788,12 @@ pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
     Some((tab.id.clone(), ids.collect()))
 }
 
+/// How the drawn tab's panes lie: their tree, and what Zoom shows of it.
+pub(super) fn shape(workspace: &Workspace) -> Option<(Option<Node>, bool)> {
+    let tab = workspace.tabs.get(workspace.active)?;
+    Some((tab.layout.layout(), tab.layout.zoomed))
+}
+
 /// Design E: a named tab shows its name, an unnamed one its position.
 fn tab_name(name: &str, index: usize) -> String {
     let name = one_line(name);
