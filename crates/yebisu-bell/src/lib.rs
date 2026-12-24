@@ -15,9 +15,15 @@
 //! - `hub`: devices, pushes and the phone-facing server;
 //! - `link`: the same origin interface over the network, for other hosts.
 
+pub mod addresses;
+pub mod auth;
 pub mod clock;
+pub mod devices;
 mod error;
+pub mod http;
+pub mod hub;
 pub mod origin;
 pub mod source;
+pub mod tls;
 
 pub use error::{Error, Result};

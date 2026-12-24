@@ -11,8 +11,33 @@ description = "Host companion: tells the owner's iPhone, iPad and Apple Watch th
 workspace = true
 
 [dependencies]
+# The phone-facing server, in the versions the pinned fork uses. hyper runs the
+# connections itself because axum's own loop has no time limit for a request head.
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
+base64.workspace = true
+# The operating system's random bytes; yebisu-bell-core never draws its own.
+getrandom = "0.4"
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["service", "tokio"] }
+if-addrs = "0.15"
+qrcode = { version = "0.14.1", default-features = false }
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+# This host's name, for the certificate.
+rustix = { version = "1", features = ["system"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
+# raw_value: a receipt batch is signed over its bytes as they were sent.
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.11.1"
 thiserror.workspace = true
+# Certificate validity dates for rcgen, from a `SystemTime`.
+time = { version = "0.3.47", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+x509-parser = { version = "0.18", default-features = false }
 yebisu-bell-core = { path = "../yebisu-bell-core" }
+
+[dev-dependencies]
+p256 = { version = "0.14.0", default-features = false, features = ["alloc", "ecdsa"] }
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
