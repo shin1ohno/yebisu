@@ -14,3 +14,6 @@ mod probe;
 pub mod sim;
 pub mod step;
 pub mod uikit;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+pub mod web;

@@ -29,6 +29,8 @@ pub struct Sim<M> {
     pub paste: bool,
     /// Control is latched on the key band, for the next key here.
     pub latched: bool,
+    /// The letter the next key types, when the page chooses it.
+    pub next: Option<char>,
 }
 
 pub fn stroke(key: Key, char: char) -> Stroke {
@@ -62,11 +64,15 @@ impl<M: Machine> Sim<M> {
             ghost: Ghost::default(),
             paste: false,
             latched: false,
+            next: None,
         }
     }
 
     /// A letter that stands for nothing yet.
     pub(crate) fn letter(&self) -> Option<char> {
+        if self.next.is_some() {
+            return self.next;
+        }
         let held = self.input.holds() + &self.uikit.holds();
         self.ghost.letter(&held)
     }

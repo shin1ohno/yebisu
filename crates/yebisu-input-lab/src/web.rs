@@ -1,0 +1,415 @@
+//! The lab behind the public page: the same events for two versions of the
+//! input code, and where each key went. Requests and answers are JSON.
+use serde_json::{Value, json};
+use yebisu_input::{Item, Phase};
+
+use crate::{
+    app::{App, Link, Name, Spot, Surface, Term},
+    fresh::Fresh,
+    ghost::{State, What},
+    machine::Machine,
+    sim::{Event, Sim},
+    step::{Key, Reset, Source, Step},
+    uikit::Timing,
+};
+
+/// A letter typed while the input source composes. The page draws a run of
+/// them as kana, pinyin or hangul.
+pub const COMPOSED: u32 = 0xE000;
+
+fn surface(name: &str) -> Option<Surface> {
+    Surface::ALL.into_iter().find(|surface| surface.name() == name)
+}
+
+fn key(name: &str) -> Option<Key> {
+    Some(match name {
+        "letter" => Key::Letter,
+        "accent" => Key::Accent,
+        "return" => Key::Return,
+        "escape" => Key::Escape,
+        "delete" => Key::Delete,
+        "arrow" => Key::Arrow,
+        "interrupt" => Key::Interrupt,
+        "control" => Key::Control,
+        "paste" => Key::Paste,
+        name => Key::Open(surface(name.strip_prefix("open:")?)?),
+    })
+}
+
+/// A step by the name the page uses, `verb` or `verb:object`.
+pub fn step(name: &str) -> Option<Step> {
+    let (verb, object) = name.split_once(':').unwrap_or((name, ""));
+    Some(match verb {
+        "press" => Step::Press(key(object)?),
+        "lift" => Step::Lift(key(object)?),
+        "repeat" => Step::Repeat,
+        "soft-letter" => Step::SoftLetter,
+        "soft-return" => Step::SoftReturn,
+        "soft-delete" => Step::SoftDelete,
+        "band-control" => Step::BandControl,
+        "band-escape" => Step::BandEscape,
+        "dictate" => Step::Dictate,
+        "hide-keyboard" => Step::HideKeyboard,
+        "switch-source" => Step::SwitchSource,
+        "accept" => Step::Accept,
+        "accept-twice" => Step::AcceptTwice,
+        "abandon" => Step::Abandon,
+        "turn" => Step::Turn,
+        "told" => Step::Told(match object {
+            "commits" => Reset::Commits,
+            _ => Reset::Forgets,
+        }),
+        "acquire" => Step::Acquire,
+        "resign" => Step::Resign,
+        "open" => Step::TapOpen(surface(object)?),
+        "close" => Step::TapClose,
+        "tap-field" => Step::TapField(object.parse().ok()?),
+        "tap-terminal" => Step::TapTerminal,
+        "menu" => Step::Menu,
+        "menu-gone" => Step::MenuGone,
+        "paste-ready" => Step::PasteReady,
+        "paste-failed" => Step::PasteFailed,
+        "switch-tab" => Step::SwitchTab(if object == "B" { Name::B } else { Name::A }),
+        "answer" => Step::Answer,
+        "answer-failed" => Step::AnswerFailed,
+        "remote-focus" => Step::RemoteFocus(if object == "B" { Name::B } else { Name::A }),
+        "popup" => Step::Popup,
+        "popup-gone" => Step::PopupGone,
+        "resize" => Step::Resize,
+        "frame" => Step::Frame,
+        "report-all" => Step::ReportAll,
+        "drop" => Step::Drop,
+        "redial" => Step::Redial,
+        "background" => Step::Background,
+        "foreground" => Step::Return,
+        "switch-host" => Step::SwitchHost,
+        _ => return None,
+    })
+}
+
+/// The name `step` takes for this step.
+pub fn step_name(step: Step) -> String {
+    let key = |key: Key| match key {
+        Key::Letter => "letter".to_owned(),
+        Key::Accent => "accent".into(),
+        Key::Return => "return".into(),
+        Key::Escape => "escape".into(),
+        Key::Delete => "delete".into(),
+        Key::Arrow => "arrow".into(),
+        Key::Interrupt => "interrupt".into(),
+        Key::Control => "control".into(),
+        Key::Paste => "paste".into(),
+        Key::Open(surface) => format!("open:{}", surface.name()),
+    };
+    let tab = |name: Name| if name == Name::B { "B" } else { "A" };
+    match step {
+        Step::Press(pressed) => format!("press:{}", key(pressed)),
+        Step::Lift(lifted) => format!("lift:{}", key(lifted)),
+        Step::Repeat => "repeat".into(),
+        Step::SoftLetter => "soft-letter".into(),
+        Step::SoftReturn => "soft-return".into(),
+        Step::SoftDelete => "soft-delete".into(),
+        Step::BandControl => "band-control".into(),
+        Step::BandEscape => "band-escape".into(),
+        Step::Dictate => "dictate".into(),
+        Step::HideKeyboard => "hide-keyboard".into(),
+        Step::SwitchSource => "switch-source".into(),
+        Step::Accept => "accept".into(),
+        Step::AcceptTwice => "accept-twice".into(),
+        Step::Abandon => "abandon".into(),
+        Step::Turn => "turn".into(),
+        Step::Told(Reset::Commits) => "told:commits".into(),
+        Step::Told(_) => "told:forgets".into(),
+        Step::Acquire => "acquire".into(),
+        Step::Resign => "resign".into(),
+        Step::TapOpen(surface) => format!("open:{}", surface.name()),
+        Step::TapClose => "close".into(),
+        Step::TapField(field) => format!("tap-field:{field}"),
+        Step::TapTerminal => "tap-terminal".into(),
+        Step::Menu => "menu".into(),
+        Step::MenuGone => "menu-gone".into(),
+        Step::PasteReady => "paste-ready".into(),
+        Step::PasteFailed => "paste-failed".into(),
+        Step::SwitchTab(name) => format!("switch-tab:{}", tab(name)),
+        Step::Answer => "answer".into(),
+        Step::AnswerFailed => "answer-failed".into(),
+        Step::RemoteFocus(name) => format!("remote-focus:{}", tab(name)),
+        Step::Popup => "popup".into(),
+        Step::PopupGone => "popup-gone".into(),
+        Step::Resize => "resize".into(),
+        Step::Frame => "frame".into(),
+        Step::ReportAll => "report-all".into(),
+        Step::Drop => "drop".into(),
+        Step::Redial => "redial".into(),
+        Step::Background => "background".into(),
+        Step::Return => "foreground".into(),
+        Step::SwitchHost => "switch-host".into(),
+    }
+}
+
+fn terminal(term: Term) -> &'static str {
+    match term.name {
+        Name::A => "A",
+        Name::B => "B",
+        Name::Popup => "popup",
+        Name::Other => "other",
+    }
+}
+
+fn spot(spot: Option<Spot>) -> Value {
+    match spot {
+        None => Value::Null,
+        Some(Spot::Terminal(term)) => json!({"terminal": terminal(term)}),
+        Some(Spot::Switch(term)) => json!({"terminal": terminal(term), "switching": true}),
+        Some(Spot::Field(surface, field)) => json!({"field": surface.name(), "index": field}),
+    }
+}
+
+/// One version of the input code with its own copy of the world.
+#[derive(Clone)]
+pub struct Side<M> {
+    sim: Sim<M>,
+    /// UIKit and the host answer by themselves after each step.
+    flows: bool,
+}
+
+impl<M: Machine> Side<M> {
+    pub fn new(hardware: bool, timing: Timing, flows: bool) -> Self {
+        let app = App {
+            hardware,
+            ..App::default()
+        };
+        Self {
+            sim: Sim::new(app, timing),
+            flows,
+        }
+    }
+
+    /// Does a step if it is possible, and what UIKit does by itself after it.
+    pub fn apply(&mut self, step: Step, char: Option<char>) -> Value {
+        let mut log = Vec::new();
+        if self.possible(step) {
+            self.sim.next = char;
+            Self::log(step, self.sim.apply(step), &mut log);
+            self.sim.next = None;
+            for _ in 0..32 {
+                let Some(step) = self.flows.then(|| self.own()).flatten() else {
+                    break;
+                };
+                Self::log(step, self.sim.apply(step), &mut log);
+            }
+        }
+        json!({"log": log, "state": self.state()})
+    }
+
+    /// What UIKit does next without anybody doing anything.
+    fn own(&self) -> Option<Step> {
+        let uikit = &self.sim.uikit;
+        if !uikit.queue.is_empty() {
+            return Some(Step::Turn);
+        }
+        if uikit.tell || self.sim.untold() {
+            return Some(Step::Told(Reset::Forgets));
+        }
+        (!uikit.responder && uikit.wanted).then_some(Step::Acquire)
+    }
+
+    fn possible(&self, step: Step) -> bool {
+        let sim = &self.sim;
+        let app = &sim.app;
+        let down = |key: Key| sim.uikit.down.iter().any(|down| down.key == key);
+        let soft = sim.uikit.responder && !sim.uikit.hidden;
+        let up = app.link == Link::Up;
+        match step {
+            Step::Press(key) => app.hardware && !down(key) && !app.background,
+            Step::Lift(key) => down(key),
+            Step::Repeat => sim.repeating().is_some(),
+            Step::SoftLetter
+            | Step::SoftReturn
+            | Step::SoftDelete
+            | Step::BandControl
+            | Step::BandEscape
+            | Step::Dictate
+            | Step::HideKeyboard => soft && !app.background,
+            Step::Accept | Step::AcceptTwice | Step::Abandon => !sim.uikit.marked.is_empty(),
+            Step::Turn => !sim.uikit.queue.is_empty(),
+            Step::Told(_) => sim.uikit.tell || sim.untold(),
+            Step::Acquire => !sim.uikit.responder && sim.uikit.wanted,
+            Step::Resign => sim.uikit.responder,
+            Step::TapOpen(surface) => {
+                !app.background
+                    && (app.top().is_none()
+                        || (surface == Surface::Settings && !app.is_open(surface)))
+            }
+            Step::TapClose => app.top().is_some(),
+            Step::TapField(field) => app.top().is_some_and(|top| field < top.surface.fields()),
+            Step::TapTerminal | Step::Menu => app.top().is_none() && !app.menu,
+            Step::MenuGone => app.menu,
+            Step::PasteReady | Step::PasteFailed => sim.paste,
+            Step::SwitchTab(name) => {
+                up && app.asked.is_none()
+                    && app.top().is_none()
+                    && !app.popup
+                    && app.shown != Name::Other
+                    && app.shown != name
+            }
+            Step::Answer | Step::AnswerFailed => up && app.asked.is_some(),
+            Step::RemoteFocus(name) => {
+                up && app.asked.is_none()
+                    && !app.popup
+                    && app.shown != name
+                    && app.shown != Name::Other
+            }
+            Step::Popup => up && !app.popup && app.asked.is_none() && app.shown != Name::Other,
+            Step::PopupGone => app.popup,
+            Step::Resize => up && !app.waiting && app.asked.is_none(),
+            Step::Frame => app.waiting || app.link == Link::Dialed,
+            Step::Drop => up,
+            Step::Redial => app.link == Link::Down,
+            Step::Background => !app.background,
+            Step::Return => app.background,
+            Step::SwitchHost => {
+                up && app.asked.is_none() && app.top().is_none() && !app.popup && !app.waiting
+            }
+            Step::SwitchSource | Step::ReportAll => true,
+        }
+    }
+
+    fn log(step: Step, events: Vec<Event>, log: &mut Vec<Value>) {
+        let events: Vec<Value> = events
+            .into_iter()
+            .map(|event| match event {
+                Event::Arrived(term, item) => {
+                    let (kind, text) = match item {
+                        Item::Text(text) => ("text", text),
+                        Item::Paste(_) => ("paste", String::new()),
+                        Item::Key(stroke, Phase::Release) => ("release", stroke.key),
+                        Item::Key(stroke, Phase::Repeat) => ("repeat", key_name(&stroke)),
+                        Item::Key(stroke, Phase::Press) => ("key", key_name(&stroke)),
+                    };
+                    json!({"arrived": terminal(term), "kind": kind, "text": text})
+                }
+                Event::Refused(why) => json!({"refused": why}),
+                Event::Fault(fault) => json!({"fault": fault.name()}),
+            })
+            .collect();
+        log.push(json!({"step": step_name(step), "events": events}));
+    }
+
+    pub fn state(&self) -> Value {
+        let sim = &self.sim;
+        let app = &sim.app;
+        let open: Vec<Value> = app
+            .open
+            .iter()
+            .map(|open| {
+                let fields: Vec<String> = (0..open.surface.fields())
+                    .map(|field| sim.input.field(open.surface, field))
+                    .collect();
+                json!({"surface": open.surface.name(), "cursor": open.cursor, "fields": fields})
+            })
+            .collect();
+        let tokens: Vec<Value> = sim
+            .ghost
+            .tokens
+            .iter()
+            .map(|token| {
+                let (kind, text) = match token.what {
+                    What::Char(char) => ("text", char.to_string()),
+                    What::Key(key) => ("key", key.into()),
+                    What::Paste => ("paste", String::new()),
+                };
+                let state = match token.state {
+                    State::Open => "open",
+                    State::Landed => "landed",
+                    State::Void => "void",
+                };
+                json!({"kind": kind, "text": text, "spot": spot(token.spot), "state": state})
+            })
+            .collect();
+        let inside: serde_json::Map<String, Value> = sim
+            .input
+            .describe(app)
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        json!({
+            "cursor": spot(app.cursor()),
+            "open": open,
+            "link": match app.link { Link::Up => "up", Link::Down => "down", Link::Dialed => "dialed" },
+            "shown": terminal(app.term(app.shown)),
+            "popup": app.popup,
+            "asked": app.asked.map(|name| terminal(app.term(name))),
+            "waiting": app.waiting,
+            "menu": app.menu,
+            "background": app.background,
+            "marked": sim.input.marked(app),
+            "held": sim.input.holds(),
+            "uikit": {
+                "marked": sim.uikit.marked,
+                "queued": sim.uikit.queue.len(),
+                "responder": sim.uikit.responder,
+                "hidden": sim.uikit.hidden,
+                "composing": sim.uikit.source == Source::Composing,
+                "down": sim.uikit.down.len(),
+            },
+            "paste": sim.paste,
+            "typed": tokens,
+            "inside": inside,
+            // What typing would do now, if nobody touched the terminal.
+            "stuck": sim.probe().iter().map(|fault| fault.name()).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn key_name(stroke: &yebisu_input::Stroke) -> String {
+    use yebisu_input::Mods;
+    let mut name = String::new();
+    if stroke.mods.has(Mods::CONTROL) {
+        name.push_str("ctrl-");
+    }
+    if stroke.mods.has(Mods::ALT) {
+        name.push_str("alt-");
+    }
+    name + &stroke.key
+}
+
+/// Both versions side by side.
+pub struct Session {
+    fresh: Side<Fresh>,
+}
+
+impl Session {
+    pub fn new(request: &Value) -> Self {
+        let flag = |name: &str, default: bool| request[name].as_bool().unwrap_or(default);
+        let timing = if flag("mac", false) {
+            Timing::Queued
+        } else {
+            Timing::AtOnce
+        };
+        let hardware = flag("hardware", true);
+        let flows = flag("flows", true);
+        Self {
+            fresh: Side::new(hardware, timing, flows),
+        }
+    }
+
+    /// `{"new": {...}}` starts over; `{"step": name, "char": "k"}` does one
+    /// step in both versions; `{"flows": bool}` lets UIKit run by itself.
+    pub fn call(&mut self, request: &Value) -> Value {
+        if request["new"].is_object() {
+            *self = Self::new(&request["new"]);
+        }
+        if let Some(flows) = request["flows"].as_bool() {
+            self.fresh.flows = flows;
+        }
+        let char = request["char"]
+            .as_str()
+            .and_then(|text| text.chars().next());
+        match request["step"].as_str().map(step) {
+            Some(Some(step)) => json!({"fresh": self.fresh.apply(step, char)}),
+            Some(None) => json!({"error": "unknown step"}),
+            None => json!({"fresh": {"log": [], "state": self.fresh.state()}}),
+        }
+    }
+}
