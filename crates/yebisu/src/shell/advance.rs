@@ -29,7 +29,8 @@ pub(crate) mod keys;
 mod title;
 pub(crate) use title::HEIGHT as TITLE_HEIGHT;
 
-/// Keys that follow an answer this closely belong to it, as Return after `y`.
+/// Return after an answer, as after `y`, leaves at least this much of the
+/// pause: it was typed for the agent still in view.
 const TAIL: Duration = Duration::from_millis(400);
 /// An answer that changed nothing for this long is forgotten: the agent was
 /// answered elsewhere, and nobody expects the screen to change any more.
@@ -221,7 +222,7 @@ impl AdvanceState {
                 let gone = design.advance_on_screen && chosen && seen.choices_gone == Some(true);
                 if seen.agent.as_ref() != Some(&agent) || quiet >= FORGET {
                     Step::Rest
-                } else if (seen.waits && !gone) || quiet < TAIL {
+                } else if seen.waits && !gone {
                     Step::Answered {
                         agent,
                         unsent,

@@ -155,6 +155,13 @@ impl World {
         });
     }
 
+    /// Ends a terminal at its own machine, past the app.
+    pub(crate) fn close(&self, host: &str, address: &str) {
+        self.with(host, |machine, now, _| {
+            machine.call("terminal.kill", &json!({"terminal": address}), now)
+        });
+    }
+
     /// A host that is down ends its connections and refuses new ones.
     pub(crate) fn set_down(&self, host: &str, down: bool) {
         if let Some(machine) = self.lock().machines.get_mut(host) {

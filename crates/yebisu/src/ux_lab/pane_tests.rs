@@ -484,3 +484,191 @@ fn the_pad_and_the_list_work_at_605_points() {
 fn the_pad_and_the_list_work_at_320_points() {
     narrow_window("narrow", narrow());
 }
+
+/// Simulated milliseconds until `address` of `studio` is on the terminal.
+fn until_shown(run: &mut Run, name: &str) -> f64 {
+    let start = run.screen.world.now();
+    for _ in 0..600 {
+        if run.shown() == name {
+            return (run.screen.world.now() - start) * 1000.;
+        }
+        run.screen.hands.frame();
+    }
+    panic!("{name} never came; {} is shown", run.shown());
+}
+
+#[test]
+fn the_screen_tells_sooner_than_the_host() {
+    let mut design = advancing();
+    let mut times = Vec::new();
+    for on_screen in [false, true] {
+        design["advance_on_screen"] = on_screen.into();
+        let mut run = Run::new("sooner", design.clone(), Device::default());
+        run.open("studio", "t2");
+        run.tap("pad-answer-1");
+        times.push(until_shown(&mut run, "studio/t3"));
+        run.wait(1500);
+        run.tap("pad-answer-2");
+        until_shown(&mut run, "mini/t2");
+        run.wait(1500);
+        assert_eq!(run.heard(), ["studio/t2: answer 1", "studio/t3: answer 2"]);
+    }
+    println!("from the answer to the next agent, ms: {times:?}");
+    assert!(times[1] < 1350. && times[1] < times[0], "{times:?}");
+}
+
+#[test]
+fn y_and_return_go_on_with_the_keyboard_up() {
+    let mut run = Run::new("typed", advancing(), Device::default());
+    run.open("studio", "t2");
+    assert!(!run.screen.hands.keyboard.is_up());
+    // A tap on the terminal raises the keyboard.
+    let at = run.screen.hands.cell(4, 4);
+    run.screen.hands.tap(at, Duration::from_millis(60));
+    run.wait(600);
+    assert!(run.screen.hands.keyboard.is_up());
+    run.shot();
+    assert!(run.screen.hands.insert("2"));
+    until_shown(&mut run, "studio/t3");
+    // The next question comes with the keyboard as the user left it.
+    for _ in 0..90 {
+        run.screen.hands.frame();
+        assert!(run.screen.hands.keyboard.is_up());
+    }
+    run.shot();
+    assert!(run.screen.hands.insert("y"));
+    run.wait(150);
+    run.screen.hands.return_key();
+    until_shown(&mut run, "mini/t2");
+    run.wait(1000);
+    // Return after `y` is the first agent's, whatever it does with it.
+    let heard = run.heard();
+    assert_eq!(heard[..2], ["studio/t2: answer 2", "studio/t3: answer 1"]);
+    assert!(
+        heard.iter().all(|line| !line.starts_with("mini")),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn return_after_a_reply_never_reaches_the_agent_opened_next() {
+    let mut run = Run::new("return", pad(), Device::default());
+    run.open("mini", "t2");
+    run.tap("pad-reply-1");
+    run.tap("sidebar-core-agent-studio-t2");
+    run.wait(2000);
+    assert_eq!(run.shown(), "studio/t2");
+    let heard = run.heard();
+    assert!(
+        heard.iter().all(|line| line.starts_with("mini/t2")),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_press_while_scrolled_back_shows_the_question_first() {
+    let mut run = Run::new("scrolled", pad(), Device::default());
+    run.open("studio", "t2");
+    // The keyboard makes the terminal short, so there are lines above.
+    run.tap("pad-keyboard");
+    run.wait(1000);
+    let from = run.screen.hands.cell(20, 2);
+    let to = run.screen.hands.cell(20, 10);
+    let finger = run.screen.hands.finger_down(from);
+    run.screen
+        .hands
+        .finger_to(finger, from, to, Duration::from_millis(300));
+    run.wait(200);
+    run.screen.hands.finger_up(finger, to);
+    run.wait(1500);
+    let back = |run: &mut Run| run.has("terminal-jump-bottom-0");
+    assert!(back(&mut run), "scrolled back");
+    run.shot();
+    run.tap("pad-answer-1");
+    run.wait(600);
+    assert!(run.heard().is_empty());
+    assert!(!back(&mut run));
+    run.tap("pad-answer-1");
+    run.wait(600);
+    assert_eq!(run.heard(), ["studio/t2: answer 1"]);
+}
+
+#[test]
+fn a_pad_in_a_split_answers_the_focused_agent() {
+    let mut pair = agent(
+        "Left",
+        vec![work(1.0), ask("make left", &["Yes", "No"]), work(900.)],
+    );
+    pair.extend(agent(
+        "Right",
+        vec![
+            work(1.0),
+            ask("make right", &["No", "Later", "Yes"]),
+            work(900.),
+        ],
+    ));
+    let fleet = FleetSpec {
+        hosts: vec![host("studio", vec![pair])],
+    };
+    let mut run = Run::on("split", &fleet, pad(), Device::default());
+    assert_eq!(run.shown(), "studio/t1");
+    assert!(!run.has("pad-answer-3"));
+    // Both panes show once the keyboard the launch raised is down.
+    run.tap("pad-keyboard");
+    run.wait(1000);
+    run.shot();
+    // Today's app moves the focus with keys and rows, not with a tap.
+    run.open("studio", "t2");
+    run.wait(400);
+    run.shot();
+    assert_eq!(run.shown(), "studio/t2");
+    run.tap("pad-answer-3");
+    run.wait(600);
+    assert_eq!(run.heard(), ["studio/t2: answer 3"]);
+}
+
+#[test]
+fn a_closed_agent_is_no_way_back() {
+    let mut run = Run::new("closed", pad(), Device::default());
+    run.open("studio", "t2");
+    run.wait(600);
+    run.open("studio", "t3");
+    run.wait(600);
+    // Its tab is closed on the Mac.
+    run.screen.world.close("studio", "t2");
+    run.wait(7000);
+    run.tap("agent-back");
+    run.wait(1000);
+    assert_eq!(run.shown(), "studio/t1");
+}
+
+#[test]
+fn the_default_design_draws_none_of_it() {
+    let mut run = Run::new("plain", serde_json::json!({}), Device::default());
+    run.open("studio", "t2");
+    let look = run.look();
+    let ours = [
+        "pad-",
+        "pane-title",
+        "agent-back",
+        "waiting-",
+        "advance-",
+        "answer-pad",
+    ];
+    let found = look
+        .controls
+        .iter()
+        .find(|c| ours.iter().any(|name| c.name.starts_with(name)));
+    assert!(found.is_none(), "{found:?}");
+    assert!(
+        run.screen.hands.keyboard.is_up(),
+        "today a tap on a row raises it"
+    );
+    let rows = run
+        .screen
+        .hands
+        .app
+        .read_with(&run.screen.hands.cx, |this, _| this.palette_catalog());
+    let agents = rows.iter().any(|row| row.info.name.contains("agent"));
+    assert!(!agents, "no command for agents in the catalog");
+}
