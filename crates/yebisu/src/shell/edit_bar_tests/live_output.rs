@@ -124,7 +124,7 @@ fn session<'a>(
         this.select_host(host);
         this.connect_core_using(cx, move |_| Ok(backend));
     });
-    pump(&view, cx, "input ready", |this| this.terminal.input.ready);
+    pump(&view, cx, "input ready", |this| this.terminal.at_size());
     // The same eight lines in one program write: one wire echo and one
     // settle instead of eight (SH1-499). The output after the selection,
     // which these cases test, is still its own write.

@@ -1,7 +1,6 @@
 use crate::{
     app::Smoke,
     handoff::{Selection, Stamp},
-    terminal_input::GeneratedInput,
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
@@ -14,14 +13,9 @@ pub(crate) mod touch_selection;
 mod touch_selection_qa;
 impl Smoke {
     pub(crate) fn sync_handoff(&mut self) {
-        let stamp = if !self.input_modal()
-            && self.find.is_none()
-            && !self.find_handoff.paused
-            && self.terminal.open
+        let stamp = if self.terminal_has_keys()
             && self.terminal.navigating.is_none()
-            && !self.actions.palette.is_open()
             && !self.terminal.reconnect.suspended
-            && !self.native_field_open()
         {
             let Ok(live) = self.terminal.link.inbox.try_lock() else {
                 return;
@@ -83,178 +77,15 @@ impl Smoke {
         }
         cx.notify();
     }
-    pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.start_paste_inner(image_only, cx))
-    }
-    fn start_paste_inner(&mut self, image_only: bool, cx: &mut Context<Self>) {
-        self.refresh_terminal_input();
-        self.sync_handoff();
-        let Some(stamp) = self.handoff.stamp.clone() else {
-            return;
-        };
-        // One preparation at a time: cancelled workers keep their slot until exit.
-        if self
-            .handoff
-            .core_ticket
-            .as_ref()
-            .is_some_and(|ticket| !ticket.is_finished())
-            || self.handoff.workers != 0
-            || self
-                .handoff
-                .cancellation
-                .as_ref()
-                .is_some_and(|c| !c.is_finished())
-            || !self.terminal.input.ready
-        {
-            self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
-            self.handoff.refused_tail = self.handoff.preparing;
-            cx.notify();
-            return;
-        }
-        self.handoff.selection = None;
-        self.handoff.select_mode = false;
-        self.terminal.input.discard();
-        // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
-        self.terminal.input.fresh_gesture();
-        self.flush_terminal();
-        if self.terminal.core_mode {
-            self.paste_core(stamp.destination, image_only, cx);
-            return;
-        }
-        let target = match &stamp.destination.target {
-            crate::terminal::InputTarget::Pane(id) => {
-                sheprd_client::protocol::ClientClipboardImageTarget::Pane(id.clone())
-            }
-            crate::terminal::InputTarget::Popup(id) => {
-                sheprd_client::protocol::ClientClipboardImageTarget::Popup(id.clone())
-            }
-        };
-        let Some(handle) = self.terminal.link.handle.as_ref() else {
-            return;
-        };
-        let upload = match handle.reserve_clipboard_input(&stamp.destination.boot, target) {
-            Ok(upload) => upload,
-            Err(e) => {
-                self.terminal.live.status = e.to_string();
-                cx.notify();
-                return;
-            }
-        };
-        self.handoff.cancellation = Some(upload.cancellation_handle());
-        self.handoff.preparing = true;
-        self.handoff.workers += 1;
-        let serial = self.handoff.serial;
-        let inbox = self.terminal.link.inbox.clone();
-        let destination = stamp.destination.clone();
-        #[cfg(test)]
-        {
-            self.handoff.clipboard_reads += 1;
-        }
-        let payload = crate::handoff_clipboard::read(image_only, cx);
-        #[cfg(test)]
-        let publication_gate = self.handoff.publication_gate.take();
-        let work = cx.background_executor().spawn(async move {
-            payload.and_then(|payload| {
-                crate::handoff::prepare(
-                    payload,
-                    sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
-                )
-            })
-        });
-        #[cfg(test)]
-        let completion_gate = self.handoff.completion_gate.take();
-        cx.spawn(async move |weak, cx| {
-            let prepared = work.await;
-            #[cfg(test)]
-            if let Some(gate) = completion_gate {
-                gate.await;
-            }
-            let current = weak
-                .update(cx, |this, _| {
-                    this.sync_handoff();
-                    this.handoff.serial == serial && this.handoff.stamp.as_ref() == Some(&stamp)
-                })
-                .unwrap_or(false);
-            let result = if current {
-                // Publication may encode a large wire payload: never run on UI.
-                cx.background_executor()
-                    .spawn(async move {
-                        // This seam is after UI stamp admission. The live target
-                        // check and SDK cancellation gate still run on release.
-                        #[cfg(test)]
-                        if let Some(gate) = publication_gate { gate.await; }
-                        prepared.and_then(|p| {
-                            let live = inbox
-                                .lock()
-                                .map_err(|_| crate::Error::Ssh("Paste state unavailable".into()))?;
-                            if crate::terminal_input::destination(&live, destination.generation)
-                                .as_ref()
-                                != Some(&destination)
-                            {
-                                return Err(crate::Error::Ssh("Paste target changed".into()));
-                            }
-                            p.publish(upload)
-                                .map_err(|e| crate::Error::Ssh(e.to_string()))
-                        })
-                    })
-                    .await
-            } else {
-                drop(upload);
-                Err(crate::Error::Ssh("Paste cancelled: target changed".into()))
-            };
-            let _ = weak.update(cx, |this, cx| {
-                this.observation.record(serde_json::json!({"kind":"p8-paste-result","serial":serial,"current":this.handoff.serial==serial,"result":result.as_ref().map(|_|"queued").map_err(|e|e.to_string())}));
-                this.handoff.workers = this.handoff.workers.saturating_sub(1);
-                // Cancelled workers also release the slot used by native edit availability.
-                cx.notify();
-                this.sync_handoff();
-                if this.handoff.serial != serial {
-                    return;
-                }
-                this.handoff.preparing = false;
-                this.handoff.refused_tail = false;
-                match result {
-                    Ok(()) => {
-                        this.terminal.live.status = "Paste queued".into();
-                        let held = std::mem::take(&mut this.handoff.held);
-                        for event in held {
-                            this.send_terminal(event);
-                        }
-                    }
-                    Err(e) => {
-                        this.handoff.cancel();
-                        this.terminal.live.status = e.to_string();
-                    }
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
     pub(crate) fn toggle_selection(&mut self) {
-        self.input_transition(|this| this.toggle_selection_inner())
-    }
-    fn toggle_selection_inner(&mut self) {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode ^= true;
         self.handoff.cancel();
-        self.terminal.input.detach();
         if !self.handoff.select_mode {
             self.handoff.selection = None;
-            if !self.find_handoff.paused {
-                self.terminal.input.fresh_gesture();
-            }
         }
     }
     pub(crate) fn selection_down(
-        &mut self,
-        event: &gpui::MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.input_transition(|this| this.selection_down_inner(event, window, cx))
-    }
-    fn selection_down_inner(
         &mut self,
         event: &gpui::MouseDownEvent,
         window: &mut Window,
@@ -267,7 +98,8 @@ impl Smoke {
         if !self.terminal.geometry.contains(event.position) {
             return;
         }
-        self.terminal_focus.focus(window, cx);
+        self.dismiss_ended_rename();
+        self.input_port.focus.focus(window, cx);
         self.handoff.passive_highlight = false;
         if self.handoff.stamp.is_some()
             && (self.handoff.select_mode || self.handoff.drag_select || event.click_count >= 2)
@@ -280,7 +112,6 @@ impl Smoke {
             // the status line asks for: selection_up turns it into typing.
             self.handoff.tap_to_type = !self.handoff.select_mode && event.click_count < 2;
             self.handoff.cancel();
-            self.terminal.input.detach();
             let Some(surface) = &self.terminal.live.surface else {
                 return;
             };
@@ -297,9 +128,6 @@ impl Smoke {
             });
         } else {
             self.handoff.selection = None;
-            if !self.find_handoff.paused {
-                self.terminal.input.fresh_gesture();
-            }
             window.request_virtual_keyboard();
         }
         cx.notify();
@@ -358,9 +186,6 @@ impl Smoke {
             // highlight" state); input resumes as after a tap with Start:
             // Select, and UIKit is asked for the text responder again.
             self.handoff.passive_highlight = true;
-            if !self.find_handoff.paused {
-                self.terminal.input.fresh_gesture();
-            }
             window.request_virtual_keyboard();
         }
         if self.handoff.copy_on_select {
@@ -426,8 +251,7 @@ impl Smoke {
                                     if !this.handoff.select_mode {
                                         // Typing resumes in the terminal, as
                                         // after a tap (SH1-156).
-                                        this.terminal_focus.focus(window, cx);
-                                        window.request_virtual_keyboard();
+                                        this.take_keyboard(window, cx);
                                     }
                                 }
                                 "typing-highlight" => {
@@ -457,15 +281,6 @@ impl Smoke {
         if let Some(host) = &mut self.settings {
             host.edit(values);
             host.flush();
-        }
-    }
-
-    pub(crate) fn hold_for_paste(&mut self, event: GeneratedInput) -> bool {
-        if !self.handoff.hold(event) {
-            self.terminal.live.status = "Input refused behind paste".into();
-            false
-        } else {
-            true
         }
     }
 }

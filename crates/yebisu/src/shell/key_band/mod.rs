@@ -7,14 +7,14 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
+    input_port::wire,
     shell::style::{color, weight},
-    terminal::HeldKeys,
-    terminal_input::{Destination, GeneratedInput},
 };
 use gpui::{
-    AnyElement, AvailableSpace, Context, Div, KeyDownEvent, Keystroke, Modifiers, MouseButton,
-    PathBuilder, Role, Stateful, Window, canvas, div, point, prelude::*, px, rgb,
+    AnyElement, AvailableSpace, Context, Div, MouseButton, PathBuilder, Role, Stateful, Window,
+    canvas, div, point, prelude::*, px, rgb,
 };
+use yebisu_input::{Mods, Stroke};
 
 pub(crate) mod bar;
 #[cfg(not(test))]
@@ -39,63 +39,6 @@ const KEY_RADIUS: f32 = 10.0;
 const KEY_TEXT: f32 = 12.0;
 const ROW_GAP: f32 = 8.0;
 const PAGER_MIN_WIDTH: f32 = 160.0;
-
-#[derive(Debug, Default)]
-pub(crate) struct State {
-    destination: Option<Destination>,
-    modifiers: Modifiers,
-}
-
-impl State {
-    #[cfg(any(target_os = "ios", test))]
-    pub(super) fn is_armed(&self) -> bool {
-        self.modifiers.control || self.modifiers.alt || self.modifiers.platform
-    }
-
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    fn toggle(&mut self, action: Action, destination: Destination) {
-        if self.destination.as_ref() != Some(&destination) {
-            self.clear();
-        }
-        self.destination = Some(destination);
-        match action {
-            Action::Control => self.modifiers.control = !self.modifiers.control,
-            Action::Alt => self.modifiers.alt = !self.modifiers.alt,
-            Action::Command => self.modifiers.platform = !self.modifiers.platform,
-            _ => {}
-        }
-    }
-
-    fn pressed(&self, action: Action, destination: Option<&Destination>) -> bool {
-        self.destination.as_ref() == destination
-            && match action {
-                Action::Control => self.modifiers.control,
-                Action::Alt => self.modifiers.alt,
-                Action::Command => self.modifiers.platform,
-                _ => false,
-            }
-    }
-
-    fn latched(&self, destination: &Destination) -> Modifiers {
-        if self.destination.as_ref() == Some(destination) {
-            self.modifiers
-        } else {
-            Modifiers::default()
-        }
-    }
-
-    fn take(&mut self, destination: &Destination) -> Modifiers {
-        let previous = std::mem::take(self);
-        if previous.destination.as_ref() == Some(destination) {
-            previous.modifiers
-        } else {
-            Modifiers::default()
-        }
-    }
-}
 
 /// Compact layout embeds the same keys in one horizontally scrollable row.
 pub(crate) fn render_key_row(
@@ -165,11 +108,10 @@ fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context
 }
 
 fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement {
-    let pressed = app
-        .shell
-        .frame
-        .key_band
-        .pressed(key.action, app.terminal.input.destination.as_ref());
+    let pressed = key
+        .action
+        .latch()
+        .is_some_and(|mods| app.input_port.core.latch().has(mods));
     let action = key.action;
     let face = div()
         .flex()
@@ -304,272 +246,60 @@ fn hide_icon() -> impl IntoElement {
     .size(px(20.0))
 }
 
-fn stroke(key: &str, modifiers: Modifiers) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke {
-            key: key.into(),
-            modifiers,
-            key_char: None,
-        },
-        is_held: false,
-        prefer_character_input: false,
-    }
-}
-
-/// Convert an accepted UIKit commit only after the existing retirement and IME
-/// handling has vetted it. A multiscalar commit stays intact.
-pub(crate) fn apply_latch(
-    state: &mut State,
-    input: GeneratedInput,
-    report_all: bool,
-) -> [Option<GeneratedInput>; 2] {
-    use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
-    let TextCommit(text) = &input.event else {
-        return [Some(input), None];
-    };
-    let mut chars = text.chars();
-    let Some(ch) = chars.next() else {
-        return [Some(input), None];
-    };
-    if chars.next().is_some() {
-        return [Some(input), None];
-    }
-    let modifiers = state.take(&input.destination);
-    // A committed control character spends the latch and keeps its original bytes.
-    if ch.is_control() || (!modifiers.alt && !modifiers.control) {
-        return [Some(input), None];
-    }
-    let key = if ch == ' ' { "space" } else { text.as_str() };
-    // An explicit Alt latch represents intent even if hardware Option types text.
-    let Some(event) = crate::terminal::key_input(&stroke(key, modifiers), true) else {
-        return [Some(input), None];
-    };
-    let mut held = HeldKeys::default();
-    let press = held.press(key, event, report_all);
-    let release = held.release(key).map(|event| GeneratedInput {
-        destination: input.destination.clone(),
-        event,
-    });
-    [
-        Some(GeneratedInput {
-            event: press,
-            ..input
-        }),
-        release,
-    ]
-}
-
-/// The key a hardware press of one committed scalar reports (herdr-uikit
-/// keymap.rs), with the band's `latch`: a capital is its letter with Shift,
-/// and a C0 control letter, as from Control-A, is Control and the letter.
-/// None for text that no single key types.
-fn typed_keystroke(text: &str, latch: Modifiers) -> Option<Keystroke> {
-    let mut chars = text.chars();
-    let (Some(ch), None) = (chars.next(), chars.next()) else {
-        return None;
-    };
-    let mut modifiers = latch;
-    let key = match ch {
-        ' ' => "space".into(),
-        '\n' | '\r' => "enter".into(),
-        '\t' => "tab".into(),
-        '\u{1b}' => "escape".into(),
-        _ if control_letter(ch) => {
-            modifiers.control = true;
-            char::from_u32(u32::from(ch) + 0x60)?.to_string()
-        }
-        _ if ch.is_control() => return None,
-        _ if ch.is_ascii_uppercase() => {
-            modifiers.shift = true;
-            ch.to_ascii_lowercase().to_string()
-        }
-        _ => ch.to_string(),
-    };
-    Some(Keystroke {
-        key,
-        modifiers,
-        key_char: None,
-    })
-}
-
-/// U+0001 to U+001A without the ones with keys of their own (Backspace,
-/// Tab, Return).
-fn control_letter(ch: char) -> bool {
-    matches!(ch, '\u{1}'..='\u{1a}') && !matches!(ch, '\u{8}' | '\t' | '\n' | '\r')
-}
-
 impl Smoke {
-    /// Herdr prefix style for a commit without a KeyDown of its own (the
-    /// software keyboard, an IME, the band's text keys). A commit is a key
-    /// under the band's latch, as a control letter, or after an armed
-    /// prefix; other text stays typing, because a hardware press took the
-    /// prefix route before UIKit typed it. Returns whether the app took the
-    /// commit; the latch is then spent.
-    pub(crate) fn route_typed(
-        &mut self,
-        input: &GeneratedInput,
-        latched: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
-        let TextCommit(text) = &input.event else {
-            return false;
-        };
-        let latch = if latched {
-            self.shell.frame.key_band.latched(&input.destination)
-        } else {
-            Modifiers::default()
-        };
-        if latch.platform {
-            // ⌘ and the letter act as a hardware ⌘ chord would. A commit no
-            // single key types spends the latch and types nothing.
-            self.shell.frame.key_band.clear();
-            if let Some(keystroke) = typed_keystroke(text, latch) {
-                self.dispatch_chord(keystroke, window, cx);
-            }
-            return true;
-        }
-        let armed = self.actions.host_keys.armed();
-        if !(armed || latch.control || latch.alt || text.chars().all(control_letter)) {
-            return false;
-        }
-        let Some(keystroke) = typed_keystroke(text, latch) else {
-            // A commit ends a pending prefix as any hardware key would.
-            self.actions.host_keys.clear_press();
-            return false;
-        };
-        if !self.route_generated_key(keystroke, window, cx) {
-            return false;
-        }
-        self.shell.frame.key_band.clear();
-        true
-    }
-
-    /// Replays `keystroke` through GPUI's key dispatch, as the hardware
-    /// keyboard's press of it: key bindings, Shortcut priority and the
-    /// terminal decide as they do for that press. Deferred, as this runs
-    /// inside an input callback or a band tap.
-    fn dispatch_chord(
-        &mut self,
-        keystroke: Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.defer(cx, move |window, cx| {
-            window.dispatch_keystroke(keystroke, cx);
-        });
-    }
-
+    /// A tap on a key of the band or of the keyboard's bar.
     pub(crate) fn press_key_band(
         &mut self,
         action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A tap that began on the band before the search panel took the
-        // keyboard: Hide must not become a keyboard dismissal, nor any key input.
-        if self.native_field_open() {
+        // UIKit's own field has the keyboard; its bar is not this one.
+        if self.search_open() || self.rename_open() {
             return;
         }
         // Any band key ends an earlier key binding's failure reason (L57).
         self.actions.key_status = None;
-        if action == Action::Hide {
-            self.shell.frame.key_band.clear();
-            let dismiss = Window::dismiss_virtual_keyboard;
-            #[cfg(test)]
-            let dismiss = tests::observe_dismissal(dismiss, cx);
-            dismiss(window);
-            cx.notify();
-            return;
-        }
-        if self.input_modal()
-            || self.find.is_some()
-            || self.find_handoff.paused
-            || self.actions.palette.is_open()
-        {
-            return;
-        }
-        if !self.terminal_focus.is_focused(window) || self.shell.fit.too_small.is_some() {
-            return;
-        }
-        self.input_transition(|app| {
-            app.refresh_terminal_input();
-            app.sync_handoff();
-            let Some(destination) = app.terminal.input.destination.clone() else {
-                return;
-            };
-            match action {
-                Action::Control | Action::Alt | Action::Command => {
-                    app.shell.frame.key_band.toggle(action, destination)
-                }
-                Action::Prefix => {
-                    app.shell.frame.key_band.clear();
-                    if let Some(prefix) = app.actions.host_keys.prefix_keystroke(&app.terminal) {
-                        app.dispatch_chord(prefix, window, cx);
-                    }
-                }
-                Action::Paste => {
-                    app.shell.frame.key_band.clear();
-                    app.start_paste(false, cx);
-                }
-                Action::Text(text) => {
-                    if app.terminal.input.composition.marked.is_none()
-                        && let Some(input) = app.terminal.input.commit(text)
-                    {
-                        app.handoff.resume_typing();
-                        if !app.route_typed(&input, true, window, cx) {
-                            let events = apply_latch(
-                                &mut app.shell.frame.key_band,
-                                input,
-                                app.terminal.input.report_all,
-                            );
-                            for event in events.into_iter().flatten() {
-                                app.send_terminal(event);
-                            }
-                        }
-                    }
-                }
-                Action::Key(key) => {
-                    let modifiers = app.shell.frame.key_band.take(&destination);
-                    let keystroke = Keystroke {
-                        key: key.into(),
-                        modifiers,
-                        key_char: None,
-                    };
-                    if modifiers.platform {
-                        app.dispatch_chord(keystroke, window, cx);
-                        window.notify_text_input_changed(&app.terminal_focus);
-                        cx.notify();
-                        return;
-                    }
-                    let routed =
-                        (modifiers.control || modifiers.alt || app.actions.host_keys.armed())
-                            && app.route_generated_key(keystroke, window, cx);
-                    let report_all = app.terminal.input.report_all;
-                    if !routed
-                        && let Some(press) = app
-                            .terminal
-                            .input
-                            .key_down(&stroke(key, modifiers), report_all)
-                    {
-                        app.handoff.resume_typing();
-                        app.send_terminal(press);
-                        if let Some(release) = app.terminal.input.key_up(key) {
-                            app.send_terminal(release);
-                        }
-                    }
-                }
-                Action::Hide => {}
+        match action {
+            Action::Hide => {
+                self.input_port.core.clear_latch();
+                let dismiss = Window::dismiss_virtual_keyboard;
+                #[cfg(test)]
+                let dismiss = dismissals::observe_dismissal(dismiss, cx);
+                dismiss(window);
             }
-            window.notify_text_input_changed(&app.terminal_focus);
-            cx.notify();
-        });
+            Action::Control | Action::Alt | Action::Command => {
+                if let Some(mods) = action.latch() {
+                    self.latch_modifier(mods, window, cx);
+                }
+            }
+            Action::Prefix => {
+                self.input_port.core.clear_latch();
+                if let Some(prefix) = self.actions.host_keys.prefix_keystroke(&self.terminal) {
+                    self.tap_key(&wire::stroke(&prefix), window, cx);
+                }
+            }
+            Action::Paste => {
+                self.input_port.core.clear_latch();
+                self.start_paste(false, cx);
+            }
+            Action::Text(text) => {
+                if let Some(stroke) = Stroke::from_text(text) {
+                    self.tap_key(&stroke, window, cx);
+                }
+            }
+            Action::Key(key) => {
+                self.tap_key(&Stroke::new(key, Mods::NONE), window, cx);
+            }
+        }
+        cx.notify();
     }
 }
 
 #[cfg(test)]
 mod bar_tests;
+#[cfg(test)]
+mod dismissals;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]

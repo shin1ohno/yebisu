@@ -82,7 +82,6 @@ impl Smoke {
         };
         let state = (&mut terminal.navigating, &mut terminal.switch);
         navigation.begin(handle, &mut live, state, true);
-        terminal.input.detach();
         self.actions.palette.retire();
         Ok(())
     }

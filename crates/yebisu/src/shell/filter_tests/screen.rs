@@ -75,7 +75,7 @@ fn sent(view: &Entity<Smoke>, receipts: &Receipts, cx: &mut VisualTestContext) -
 /// windows, so two runs compare this, not the handle).
 fn terminal_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
     let view = view.clone();
-    cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window))
+    cx.update(|window, cx| view.read(cx).terminal_has_keys())
 }
 
 fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {

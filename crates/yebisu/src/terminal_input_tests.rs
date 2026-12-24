@@ -449,7 +449,7 @@ fn uikit_handler_callbacks_preserve_mark_selection_and_setup_isolation(cx: &mut 
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.replace_and_mark_text_in_range(None, "a😀かな", Some(1..3), window, cx);
             assert_eq!(
                 this.selected_text_range(false, window, cx).map(|s| s.range),
@@ -473,7 +473,7 @@ fn uikit_handler_callbacks_preserve_mark_selection_and_setup_isolation(cx: &mut 
             assert_eq!(this.input.text, "", "terminal focus leaked into setup");
             this.focus.focus(window, cx);
             this.replace_text_in_range(None, "user@host", window, cx);
-            assert_eq!(this.setup_input.text, "user@host");
+            assert_eq!(this.host_text(), "user@host");
             assert_eq!(
                 this.terminal.input.composition.text, "a😀かな",
                 "setup edited terminal composition"
@@ -481,7 +481,7 @@ fn uikit_handler_callbacks_preserve_mark_selection_and_setup_isolation(cx: &mut 
             this.setup.busy = true;
             assert!(!this.accepts_text_input(window, cx));
             this.replace_text_in_range(None, "blocked", window, cx);
-            assert_eq!(this.setup_input.text, "user@host");
+            assert_eq!(this.host_text(), "user@host");
         });
     });
 }
@@ -601,7 +601,7 @@ fn target_change_between_generation_and_send_discards_commit_ctrl_and_release(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = first;
             this.terminal.input = TerminalInput::default();
-            this.refresh_terminal_input();
+this.sync_input(None, cx);
             let generated = match kind {
                 "commit" => this.terminal.input.commit("A"),
                 "ctrl" => this.terminal.input.key_down(&key("ctrl-c", false), true),
@@ -652,7 +652,7 @@ fn uikit_selected_backspace_and_escape_callbacks_edit_then_cancel(cx: &mut TestA
                 .inbox
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = live();
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.replace_and_mark_text_in_range(None, "かな😀変換", Some(2..4), window, cx);
             // Pinned UIKit editing.rs delete_in_handler uses the selected range.
             let selected = this

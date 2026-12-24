@@ -101,7 +101,7 @@ fn nearby_rows_appear_and_disappear(cx: &mut TestAppContext) {
 fn nearby_tap_fills_host_and_name_but_preserves_hand_typed_name(cx: &mut TestAppContext) {
     let (fake, view, cx) = open(cx);
     view.update(cx, |this, cx| {
-        this.setup_input.set_text("alex@".into());
+        this.set_host_text("alex@");
         cx.notify();
     });
     fake.snapshots
@@ -119,7 +119,7 @@ fn nearby_tap_fills_host_and_name_but_preserves_hand_typed_name(cx: &mut TestApp
         .unwrap_or_else(|| panic!("first row missing"));
     cx.simulate_click(first.center(), Modifiers::default());
     view.update(cx, |this, cx| {
-        assert_eq!(this.setup_input.text, "alex@mini.local");
+        assert_eq!(this.host_text(), "alex@mini.local");
         assert_eq!(
             this.shell
                 .hosts_sheet
@@ -144,7 +144,7 @@ fn nearby_tap_fills_host_and_name_but_preserves_hand_typed_name(cx: &mut TestApp
         .unwrap_or_else(|| panic!("second row missing"));
     cx.simulate_click(second.center(), Modifiers::default());
     view.update(cx, |this, cx| {
-        assert_eq!(this.setup_input.text, "alex@studio.local:2222");
+        assert_eq!(this.host_text(), "alex@studio.local:2222");
         assert_eq!(
             this.shell
                 .hosts_sheet

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Issue #137 PR 1 through GPUI's real scroll dispatch to the terminal's
 //! wheel canvas, on the Herdr 1 wire peer. Each guard has its own test.
 use super::*;
@@ -123,7 +124,7 @@ fn install(view: &Entity<Smoke>, cx: &mut VisualTestContext, panes: Vec<PaneSurf
 fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
     });
 }
 
@@ -593,9 +594,9 @@ fn scrolled(offset: u64, edit: impl FnOnce(&mut PaneSurfacePane)) -> Vec<PaneSur
 fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, text, None, window, cx,

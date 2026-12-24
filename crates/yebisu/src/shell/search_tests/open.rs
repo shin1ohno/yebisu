@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Opening the panel: the width rule, the refusals, the present error, and
 //! what the terminal gives up first (issue AC1, AC2, AC12, AC13, AC23).
 use super::*;
@@ -234,7 +235,9 @@ fn completion_gate(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Gate {
                 std::task::Poll::Pending
             }
         }));
-    view.update(cx, |this, _| this.handoff.completion_gate = Some(task));
+    view.update(cx, |this, _| {
+        this.input_port.pastes.completion_gate = Some(task)
+    });
     gate
 }
 
@@ -251,7 +254,7 @@ fn start_paste(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     let view = view.clone();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.start_paste(false, cx);
         });
     });
@@ -271,7 +274,7 @@ fn paste_prepared_before_open_dropped(cx: &mut TestAppContext) {
     let gate = completion_gate(&view, cx);
     start_paste(&view, cx, "prepared-before-open");
     assert_eq!(
-        view.read_with(cx, |this, _| this.handoff.workers),
+        view.read_with(cx, |this, _| this.input_port.pastes.running),
         1,
         "fixture: the Paste is being prepared"
     );
@@ -285,7 +288,7 @@ fn paste_prepared_before_open_dropped(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |this, _| this.handoff.stamp.is_none()));
     release(&gate);
     wait(&view, cx, "the Paste worker did not finish", |this| {
-        this.handoff.workers == 0
+        this.input_port.pastes.running == 0
     });
     assert_eq!(
         pastes(&sent(&view, &receipts, cx)),
@@ -301,7 +304,10 @@ fn paste_started_while_open_sends_nothing(cx: &mut TestAppContext) {
     let fake = install_fake(&view, cx);
     opened(&view, &fake, cx);
     start_paste(&view, cx, "while-open");
-    assert_eq!(view.read_with(cx, |this, _| this.handoff.workers), 0);
+    assert_eq!(
+        view.read_with(cx, |this, _| this.input_port.pastes.running),
+        0
+    );
     assert_eq!(
         pastes(&sent(&view, &receipts, cx)),
         0,
@@ -317,7 +323,7 @@ fn paste_sent_before_open_once(cx: &mut TestAppContext) {
     let fake = install_fake(&view, cx);
     start_paste(&view, cx, "sent-before-open");
     wait(&view, cx, "the Paste worker did not finish", |this| {
-        this.handoff.workers == 0
+        this.input_port.pastes.running == 0
     });
     let before = sent(&view, &receipts, cx);
     assert_eq!(

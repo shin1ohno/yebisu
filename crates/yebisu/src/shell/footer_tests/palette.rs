@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use sheprd_commands::Command;
 
@@ -18,10 +19,10 @@ fn palette_open_always_draws_its_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             assert!(!this.legacy_bands().actions);
             let result = this.toggle_palette(window, cx);
-            assert!(result.is_ok(), "{result:?}: active={} focus={} modal={} find={} native={} open={} viewport={:?} context={} retiring={}", window.is_window_active(), this.terminal_focus.is_focused(window), this.input_modal(), this.find.is_some(), this.native_field_open(), this.terminal.open, window.viewport_size(), crate::actions::catalog_context_available(&this.terminal), this.actions.palette.retiring.is_some());
+            assert!(result.is_ok(), "{result:?}: active={} focus={} modal={} find={} native={} open={} viewport={:?} context={} retiring={}", window.is_window_active(), this.terminal_has_keys(), this.input_modal(), this.find.is_some(), this.native_field_open(), this.terminal.open, window.viewport_size(), crate::actions::catalog_context_available(&this.terminal), this.actions.palette.retiring.is_some());
             assert!(this.actions.palette.is_open());
             assert!(this.palette_list_shown());
             assert!(

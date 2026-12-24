@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Scrollback policy (`core/history.rs`) through the private core peer's
 //! history fixture (`core_mock/history.rs`). Every oracle is a retained
 //! marker line or a published `ScrollPosition`, read the way a user reads

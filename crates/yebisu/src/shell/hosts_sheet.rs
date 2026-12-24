@@ -34,7 +34,6 @@ mod options_view;
 mod view;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
-pub(crate) use field_paint::FieldPaint;
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
 pub(crate) const fn developer_buttons_allowed(ios: bool, simulator: bool) -> bool {
@@ -69,8 +68,6 @@ pub(crate) struct HostsSheetState {
     et: options_et::EtEdit,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
-    /// The Host field as last drawn; its text is `Smoke::setup_input`.
-    pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,
@@ -126,6 +123,23 @@ impl HostsSheetState {
         if self.visible() && !self.over_terminal {
             self.close();
         }
+    }
+
+    /// TEMPORARY (`input_port::foreign`): the focus of the Name, SSH options
+    /// or ET destination field, if one has it.
+    pub(crate) fn focused_entity_field(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<gpui::FocusHandle> {
+        let name = self.name.as_ref().map(|field| field.read(cx).focus());
+        let options = self.options.as_ref().map(|field| field.read(cx).focus());
+        let et = self.et.field.as_ref().map(|field| field.read(cx).focus());
+        [name, options, et]
+            .into_iter()
+            .flatten()
+            .find(|focus| focus.is_focused(window))
+            .cloned()
     }
 
     pub(crate) fn visible(&self) -> bool {
@@ -210,13 +224,12 @@ impl Smoke {
     pub(crate) fn open_hosts(&mut self, cx: &mut Context<Self>) -> bool {
         self.shell.hosts_sheet.open_list();
         self.shell.hosts_sheet.over_terminal = self.terminal.open;
-        self.hosts_sheet_takes_input();
+        self.actions.palette.retire();
         cx.notify();
         true
     }
 
-    /// The Hosts or Add host sheet is on screen. Integrator files that guard
-    /// terminal input with `settings_modal` should guard with this too.
+    /// The Hosts or Add host sheet is on screen over a terminal.
     pub(crate) fn hosts_sheet_modal(&self) -> bool {
         self.shell.hosts_sheet.visible() && self.terminal.open
     }
@@ -247,7 +260,7 @@ impl Smoke {
         };
         if let Some(session) = &self.shell.hosts_sheet.add {
             let host = session.flow.typed_host.trim().to_owned();
-            self.setup_input.set_text(host);
+            self.set_host_text(&host);
         }
         self.shell.hosts_sheet.close();
         match kind {

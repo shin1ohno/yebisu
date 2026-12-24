@@ -11,8 +11,6 @@ impl EntityInputHandler for Field {
         {
             return accepted;
         }
-        // GPUI must advertise the focused successor so UIKit can acquire its
-        // replacement. Editing callbacks remain fenced until acknowledgement.
         !self.retired && self.live.load(Ordering::Acquire) && self.focus.is_focused(window)
     }
     fn text_for_range(
@@ -78,10 +76,7 @@ impl EntityInputHandler for Field {
         {
             return;
         }
-        if !self.retired
-            && self.live.load(Ordering::Acquire)
-            && self.native_ready.load(Ordering::Acquire)
-        {
+        if !self.retired && self.live.load(Ordering::Acquire) {
             self.input.marked = None;
             self.changed(window, cx);
         }
@@ -176,10 +171,7 @@ impl EntityInputHandler for Field {
         {
             return;
         }
-        if self.retired
-            || !self.live.load(Ordering::Acquire)
-            || !self.native_ready.load(Ordering::Acquire)
-        {
+        if self.retired || !self.live.load(Ordering::Acquire) {
             return;
         }
         let start = self.input.byte(range.start);

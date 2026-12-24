@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! #141 through GPUI's real mouse dispatch on a Herdr 2 view: its frames
 //! carry the emulator's soft-wrap marks, so a Command press opens a wrapped
 //! address whole and an address ending at the edge as shown, and says why

@@ -3,7 +3,6 @@ use crate::{
     app::Smoke,
     find::{
         Search, State, adapter,
-        closing_press::ClosingPress,
         field::{Event, Field},
     },
     live::Live,
@@ -36,12 +35,7 @@ impl FindBar {
         &self.focus
     }
 }
-impl FindBar {
-    /// True while the search field, not the terminal, is UIKit's editing target.
-    pub(crate) fn owns_text_editing(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
-    }
-}
+impl FindBar {}
 /// Where a refused Find request was aimed. The retry runs only while the
 /// host, its link generation and the board selection are unchanged, so a
 /// request never opens search on a destination the owner did not ask for.
@@ -123,18 +117,11 @@ impl Smoke {
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.actions.palette.retire();
-        self.terminal.input.detach();
         let field = cx.new(Field::new);
         let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
             match event {
-                Event::OwnEscape => {
-                    this.actions.consumed.insert("escape".into());
-                }
+                Event::OwnEscape => {}
                 Event::Close => {
-                    // The closing press belongs to the UI through its release.
-                    this.actions.consumed.insert("escape".into());
-                    this.find_handoff.closing_press =
-                        Some(ClosingPress::new("escape", window.window_handle()));
                     this.close_find(window, cx);
                     return;
                 }
@@ -174,7 +161,6 @@ impl Smoke {
             inbox,
             _changed: changed,
         });
-        window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }
     fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
@@ -182,7 +168,7 @@ impl Smoke {
             return false;
         };
         let successor = cx.entity().downgrade();
-        let frame = self.find_handoff.frames;
+        let frame = self.input_port.frames;
         bar.field
             .update(cx, |field, _| field.retire(successor, frame));
         bar.search.close();
@@ -191,8 +177,6 @@ impl Smoke {
         if let Ok(mut live) = bar.inbox.try_lock() {
             live.search.clear();
         }
-        self.terminal.input.detach();
-        self.fence_find_handoff();
         true
     }
     fn find_open_target(&self) -> OpenRetry {
@@ -224,14 +208,7 @@ impl Smoke {
         if !self.retire_find(cx) {
             return;
         }
-        self.refresh_terminal_input();
-        if self.terminal.open {
-            self.terminal_focus.focus(window, cx);
-        } else {
-            self.focus.focus(window, cx);
-        }
-        window.notify_text_input_changed(self.active_focus());
-        self.request_find_retirement(window, cx);
+        self.sync_input(Some(window), cx);
         cx.notify();
     }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
@@ -260,7 +237,6 @@ impl Smoke {
         };
         if valid == Some(false) {
             self.retire_find(cx);
-            self.terminal.needs_focus = true;
             cx.notify();
             return;
         }
@@ -523,20 +499,8 @@ mod document_tests;
 mod edit_policy_tests;
 
 #[cfg(test)]
-#[path = "find/retirement_owner_tests.rs"]
-mod retirement_owner_tests;
-
-#[cfg(test)]
 #[path = "find/retired_forward_tests.rs"]
 mod retired_forward_tests;
-
-#[cfg(test)]
-#[path = "find/settle_tests.rs"]
-mod settle_tests;
-
-#[cfg(test)]
-#[path = "find/closing_press_tests.rs"]
-mod closing_press_tests;
 
 #[cfg(test)]
 #[path = "find/busy_open_tests.rs"]

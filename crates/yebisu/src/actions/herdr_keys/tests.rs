@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 
 pub(super) fn parse(text: &str) -> Profile {

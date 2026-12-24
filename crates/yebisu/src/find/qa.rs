@@ -18,8 +18,8 @@ impl Smoke {
                 if step==0 { this.open_find(window,cx); }
                 else if step==13 {
                     let mut repeat=qa_key("escape");repeat.is_held=true;
-                    this.terminal_key_down(&repeat,window,cx);
-                    this.terminal_key_up(&KeyUpEvent{keystroke:qa_key("escape").keystroke},window,cx);
+                    this.input_key_down(&repeat,window,cx);
+                    this.input_key_up(&KeyUpEvent{keystroke:qa_key("escape").keystroke},window,cx);
                 } else if let Some(bar)=&this.find {
                     let field=bar.field.clone();
                     let focus=field.read(cx).focus.clone(); focus.focus(window,cx);

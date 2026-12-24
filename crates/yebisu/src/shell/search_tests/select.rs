@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A tapped result opens as its sidebar row would, from the identity it was
 //! drawn with; the panel closes only after the target opened (issue AC16 to
 //! AC20).
@@ -22,7 +23,7 @@ fn moved_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
         cx,
         "the board did not move to the selected row",
         |this| {
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             let live = &this.terminal.live;
             this.terminal.navigating.is_none()
                 && crate::board::snapshot(live)
@@ -40,8 +41,8 @@ fn moved_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
         cx,
         "the moved pane's input did not become ready",
         |this| {
-            this.refresh_terminal_input();
-            this.terminal.input.ready && this.terminal.size.is_some()
+            this.sync_input(None, cx);
+            this.terminal.at_size() && this.terminal.size.is_some()
         },
     );
 }

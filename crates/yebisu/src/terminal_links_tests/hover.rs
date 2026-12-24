@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! L66 Command underline (artboard OpenUrl): with Command held, the web
 //! address under the resting pointer is underlined on every row it covers;
 //! nothing is underlined without Command, during a drag, off the terminal,

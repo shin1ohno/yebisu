@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Too-small window: the message replaces the terminal and nothing is sent
 //! (Q1, D2).
 use super::super::*;

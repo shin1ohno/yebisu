@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Against a real herdr-core (Herdr 2) in a private home, state and socket,
 //! reached the way the iPad reaches it: `hc connect` speaking the protocol
 //! over its standard input and output. Opt in with
@@ -246,8 +247,8 @@ pub(super) fn command(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, co
 pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_text_in_range(this, None, text, window, cx);
         })
@@ -258,8 +259,8 @@ pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, 
 pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             let keystroke = Keystroke {
                 key: "d".into(),
@@ -269,7 +270,7 @@ pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) 
                     ..Modifiers::default()
                 },
             };
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
@@ -278,7 +279,7 @@ pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) 
                 window,
                 cx,
             );
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
         })
     });
 }

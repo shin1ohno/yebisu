@@ -36,7 +36,7 @@ impl Smoke {
             return self.present_edit_menu(at, window, cx);
         }
         // As the iPadOS menu does, the press focuses the terminal.
-        self.terminal_focus.focus(window, cx);
+        self.input_port.focus.focus(window, cx);
         self.dismiss_edit_menu(window);
         self.place_edit_bar_at_selection();
         crate::qa_ax::count("menu_bar");

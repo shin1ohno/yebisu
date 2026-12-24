@@ -16,13 +16,11 @@ use crate::{
 use gpui::Keystroke;
 use sheprd_client::Method;
 use sheprd_commands::{Command, CommandInfo};
-use std::collections::BTreeSet;
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
-    pub consumed: BTreeSet<String>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -62,7 +60,6 @@ impl Default for Actions {
             board_hidden: false,
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
-            consumed: BTreeSet::new(),
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
@@ -169,7 +166,6 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
             .surface
             .as_ref()
             .is_none_or(|s| s.popup.is_none())
-        && terminal.input.composition.text.is_empty()
 }
 pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
     let core = current_core_session(terminal);
@@ -446,23 +442,23 @@ pub(crate) fn shortcut(
     actions: &Actions,
     key: &Keystroke,
 ) -> Option<Command> {
-    shortcut_candidate(terminal, actions, key).filter(|command| {
-        catalog(terminal)
-            .iter()
-            .any(|a| a.info.command == *command && a.available)
-    })
+    shortcut_candidate(terminal, command_priority_masked(terminal, actions), key).filter(
+        |command| {
+            catalog(terminal)
+                .iter()
+                .any(|a| a.info.command == *command && a.available)
+        },
+    )
 }
 // Recognition precedes availability: stale native commands must not fall through
 // into terminal input when their capability disappears. Policy exclusions still
 // belong to the terminal/IME, as before.
 pub(crate) fn shortcut_candidate(
     terminal: &TerminalView,
-    actions: &Actions,
+    masked: bool,
     key: &Keystroke,
 ) -> Option<Command> {
-    if !catalog_context_available(terminal)
-        || (actions.terminal_priority && terminal.input.options.command_control)
-    {
+    if masked || !catalog_context_available(terminal) {
         return None;
     }
     if Keystroke::parse("cmd-/")
@@ -529,9 +525,6 @@ impl Smoke {
     }
 
     pub(crate) fn run_action(&mut self, command: Command) -> crate::Result<()> {
-        self.input_transition(|this| this.run_action_inner(command))
-    }
-    fn run_action_inner(&mut self, command: Command) -> crate::Result<()> {
         // A new action replaces an earlier key binding's failure.
         self.actions.key_status = None;
         // A sheet over the terminal (Settings or Hosts, A6) blocks actions.
@@ -655,7 +648,6 @@ impl Smoke {
         };
         let state = (&mut terminal.navigating, &mut terminal.switch);
         navigation.begin(handle, &mut live, state, moves);
-        terminal.input.detach();
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())

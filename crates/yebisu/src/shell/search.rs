@@ -243,7 +243,6 @@ pub(crate) struct SearchSession {
     /// Dropped at `Dismissed` or `Failed`, which releases the SDK handle.
     control: Option<Box<dyn SearchControl>>,
     /// `terminal.input.retirement_revision()` right after the open's detach.
-    pub(crate) revision_at_open: u64,
     pub(crate) presentation: Presentation,
     pub(crate) rows: results::RowTable,
     /// The `(revision, id)` that opened and is waiting for its dismissal.
@@ -258,7 +257,6 @@ impl std::fmt::Debug for SearchSession {
             .field("id", &self.id)
             .field("phase", &self.phase)
             .field("holds_control", &self.control.is_some())
-            .field("revision_at_open", &self.revision_at_open)
             .field("presentation", &self.presentation)
             .field("pending", &self.pending)
             .finish_non_exhaustive()
@@ -342,16 +340,7 @@ impl Smoke {
                 return;
             }
         };
-        // What `hand_keys_to_sheet` gives up, without moving GPUI focus and
-        // without a fence: the panel's field owns the keys, and UIKit gives
-        // first responder back at `InputRestored`.
-        if let Some(core) = &self.terminal.core {
-            core.invalidate_input();
-        }
         self.actions.palette.retire();
-        self.actions.consumed.clear();
-        self.terminal.input.detach();
-        let revision_at_open = self.terminal.input.retirement_revision();
         self.shell.search.next_session += 1;
         let id = self.shell.search.next_session;
         let receiver = cx.spawn_in(window, async move |this, cx| {
@@ -370,16 +359,12 @@ impl Smoke {
             id,
             phase: Phase::Presenting,
             control: Some(control),
-            revision_at_open,
             presentation,
             rows,
             pending: None,
             _events: receiver,
         });
-        // Registered first: `sync_handoff` now yields no stamp, so a Paste
-        // that was being prepared is dropped at its completion check.
         self.handoff.sync(None);
-        self.handoff.cancel();
         self.handoff.select_mode = false;
         cx.notify();
     }
@@ -437,16 +422,9 @@ impl Smoke {
                 });
             }
             SearchEvent::InputRestored(restored) => {
-                let Some(session) = self.shell.search.session.take() else {
-                    return;
-                };
-                if restored == Restored::Text {
-                    self.terminal
-                        .input
-                        .release_after_native_search(session.revision_at_open);
-                }
-                self.refresh_terminal_input();
-                window.notify_text_input_changed(&self.terminal_focus);
+                self.shell.search.session = None;
+                tracing::debug!(?restored, "sidebar search gave the keyboard back");
+                self.sync_input(Some(window), cx);
             }
         }
         cx.notify();

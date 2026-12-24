@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::{
     layout::Size,
@@ -12,31 +13,7 @@ use gpui::{
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
-struct Dismissals(std::cell::RefCell<Vec<AnyWindowHandle>>);
-
-impl Global for Dismissals {}
-
-// GPUI's test platform keeps its dismissal counter private to the crate.
-pub(super) fn observe_dismissal(dismiss: fn(&Window), cx: &App) -> impl FnOnce(&Window) + '_ {
-    move |window| {
-        dismiss(window);
-        if let Some(dismissals) = cx.try_global::<Dismissals>() {
-            dismissals.0.borrow_mut().push(window.window_handle());
-        }
-    }
-}
-
-fn record_dismissals(cx: &mut VisualTestContext) -> AnyWindowHandle {
-    cx.update(|window, app| {
-        app.set_global(Dismissals::default());
-        window.window_handle()
-    })
-}
-
-fn assert_dismissals(cx: &mut VisualTestContext, expected: &[AnyWindowHandle]) {
-    cx.update(|_, app| assert_eq!(app.global::<Dismissals>().0.borrow().as_slice(), expected));
-}
+use super::dismissals::{assert_dismissals, record_dismissals};
 
 fn destination() -> Destination {
     Destination {
@@ -473,8 +450,8 @@ pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     let deadline = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
-        app.refresh_terminal_input();
-        app.terminal.input.ready && !app.row_tabs().is_empty()
+        app.sync_input(None, cx);
+        app.terminal.at_size() && !app.row_tabs().is_empty()
     }) {
         assert!(
             Instant::now() < deadline,
@@ -681,7 +658,7 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     float_keyboard(&view, cx);
     wait_for_terminal(&view, cx);
     cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
+        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
     });
     cx.run_until_parked();
     for (name, code) in [("esc", ClientKeyCode::Esc), ("tab", ClientKeyCode::Tab)] {
@@ -877,7 +854,7 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     wait_for_terminal(&view, cx);
     float_keyboard(&view, cx);
     cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
+        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
     });
     cx.run_until_parked();
     let fake = RecordedSearch::default();

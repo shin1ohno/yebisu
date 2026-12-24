@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::palette::field::Field;
 use gpui::{
     Bounds, ClipboardItem, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, px, size,

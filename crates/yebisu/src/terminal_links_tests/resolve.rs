@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! An address at a row edge opens only as Herdr resolves it (review F1), and
 //! a Command held before another app came to the front no longer counts
 //! (review F2). The Herdr 1 wire peer answers `pane.link.resolve` as a

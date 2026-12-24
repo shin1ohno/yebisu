@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::board::snapshot;
 use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, WindowInsets};

@@ -694,17 +694,8 @@ impl Smoke {
     /// not select). It takes the same path as `run_action`'s Close tab: the
     /// input transition (native text retirement), the Settings fence, the
     /// handoff cleanup, and the suspended / version-mismatch refusals.
-    pub(crate) fn close_tab_by_id(
-        &mut self,
-        host: &str,
-        id: &str,
-        boot: &str,
-        generation: u64,
-    ) -> crate::Result<()> {
-        self.input_transition(|this| this.close_tab_by_id_inner(host, id, boot, generation))
-    }
 
-    fn close_tab_by_id_inner(
+    pub(crate) fn close_tab_by_id(
         &mut self,
         host: &str,
         id: &str,
@@ -762,7 +753,6 @@ impl Smoke {
         };
         let state = (&mut terminal.navigating, &mut terminal.switch);
         navigation.begin(handle, &mut live, state, moves);
-        terminal.input.detach();
         Ok(())
     }
 }

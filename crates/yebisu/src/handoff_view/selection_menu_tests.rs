@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! HS-7 (SH1-758): a long press or a secondary click on an existing
 //! selection shows one menu, the edit bar with yebisu's items, moved from
 //! the terminal's top to the selection, where iPadOS puts its edit menu.

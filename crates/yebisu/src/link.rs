@@ -229,42 +229,6 @@ impl Drop for Link {
     }
 }
 
-// replaced by input port
-/// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
-#[allow(dead_code)]
-pub(crate) struct HeldInput {
-    pub boot: String,
-    pub target: InputTarget,
-    fifo: std::collections::VecDeque<ClientPaneInputEvent>,
-}
-#[allow(dead_code)]
-impl HeldInput {
-    pub fn new(boot: String, target: InputTarget) -> Self {
-        Self {
-            boot,
-            target,
-            fifo: Default::default(),
-        }
-    }
-    pub fn push(&mut self, event: ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= 64 {
-            return false;
-        }
-        self.fifo.push_back(event);
-        true
-    }
-    pub fn is_empty(&self) -> bool {
-        self.fifo.is_empty()
-    }
-    pub fn pop(&mut self, boot: &str, target: &InputTarget) -> Option<ClientPaneInputEvent> {
-        if self.boot != boot || &self.target != target {
-            self.fifo.clear();
-            return None;
-        }
-        self.fifo.pop_front()
-    }
-}
-
 impl Link {
     /// Hands `event` to `target` if this connection has that terminal, shown
     /// or not: the wire names the pane. What the connection has no room for
@@ -338,60 +302,6 @@ impl Link {
     /// A dial or a connection whose reader still runs.
     pub(crate) fn coming(&self) -> bool {
         self.dialing || (self.handle.is_some() && !self.drained.load(Ordering::Acquire))
-    }
-
-    // replaced by input port
-    /// Recheck the reader's state at enqueue time, not only a UI polling copy.
-    ///
-    /// When the reader is publishing, the mailbox is busy. Input must not wait
-    /// for it: a request sent meanwhile goes straight to the ordered writer
-    /// and would overtake the input (P13 D5). `Live::apply` advances
-    /// `input_epoch` and publishes it whenever the destination changes, so an
-    /// equal published epoch means the newest completed publication still has
-    /// this destination. Sending then orders the input before the publication
-    /// in progress, exactly as winning the `try_lock` an instant earlier would.
-    pub(crate) fn send_verified(
-        &self,
-        destination: &crate::terminal_input::Destination,
-        event: ClientPaneInputEvent,
-    ) -> crate::Result<()> {
-        let changed = || {
-            Err(crate::Error::Ssh(
-                "Input target changed; input discarded".into(),
-            ))
-        };
-        let _live = match self.inbox.try_lock() {
-            Ok(live) => {
-                if crate::terminal_input::destination(&live, self.generation).as_ref()
-                    != Some(destination)
-                {
-                    return changed();
-                }
-                Some(live)
-            }
-            Err(TryLockError::WouldBlock) => {
-                if destination.generation != self.generation
-                    || self.published_epoch.load(Ordering::Acquire) != destination.epoch
-                {
-                    return changed();
-                }
-                None
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(crate::Error::Ssh(
-                    "Input state busy; input discarded".into(),
-                ));
-            }
-        };
-        let handle = self
-            .handle
-            .as_ref()
-            .ok_or_else(|| crate::Error::Ssh("Disconnected; input discarded".into()))?;
-        match &destination.target {
-            InputTarget::Pane(id) => handle.send_input(&destination.boot, id, [event]),
-            InputTarget::Popup(id) => handle.send_popup_input(&destination.boot, id, [event]),
-        }
-        .map_err(|e| crate::Error::Ssh(e.to_string()))
     }
 
     /// Wheel input for `pane`, which need not be the focused pane. The

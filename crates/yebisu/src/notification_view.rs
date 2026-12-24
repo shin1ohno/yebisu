@@ -559,7 +559,6 @@ impl Smoke {
             live.begin_navigation(Some(navigation.clone()));
             drop(live);
             self.select_host_kind(&target.host, target.herdr);
-            self.terminal.input.detach();
             self.terminal.navigating = Some(navigation);
             self.terminal
                 .switch

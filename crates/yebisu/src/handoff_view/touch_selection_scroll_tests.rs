@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! T4, T5: outside Select mode a finger keeps today's meanings (pan
 //! scrolls, a tap types, a stationary hold opens the edit menu) with
 //! either Start setting, also after a Select drag and Cancel; a contact

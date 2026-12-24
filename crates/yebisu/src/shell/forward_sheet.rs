@@ -3,9 +3,7 @@
 //! host's forwards. Forward port… opens it from the Host menu, a host row's
 //! long press, the Shortcuts list, or a forward row that is not listening.
 //!
-//! While it is open the terminal receives nothing: the sheet's port field
-//! holds the window focus and the terminal's input is detached and fenced,
-//! as for the Hosts sheet (`KeyOwner::ForwardSheet`, `footer/keys.rs`).
+//! While it is open the keys are the sheet's (`input_port::Surface`).
 mod field;
 mod view;
 
@@ -132,10 +130,9 @@ impl Smoke {
         {
             return;
         }
-        self.retire_palette_in_window(cx);
+        self.actions.palette.retire();
         self.shell.sidebar.long_press = None;
         let field = cx.new(PortField::new);
-        let focus = field.read(cx).focus_handle();
         let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
             PortEvent::Submit => {
                 let _ = this.submit_forward(window, cx);
@@ -151,7 +148,7 @@ impl Smoke {
         sheet.error = None;
         sheet.selected_chip = None;
         sheet.chips = None;
-        self.hand_keys_to_forward_sheet(&focus, window, cx);
+        self.sync_input(Some(window), cx);
         window.request_virtual_keyboard();
         cx.notify();
     }
@@ -163,7 +160,7 @@ impl Smoke {
             scan,
             ..Default::default()
         };
-        self.return_keys_to_terminal(window, cx);
+        self.sync_input(Some(window), cx);
         cx.notify();
     }
 

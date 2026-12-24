@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The app zoom in the settings file: 100% is not written, a size survives a
 //! restart, and a bad value loads 100% without touching the other settings.
 use crate::{

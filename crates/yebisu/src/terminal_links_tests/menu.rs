@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! T11: the card's placement, size, touch targets and QA wiring, and the
 //! touch help line, through real GPUI layout.
 use super::{

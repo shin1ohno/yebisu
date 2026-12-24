@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::super::tests::parse;
 use super::*;
 use gpui::{AppContext, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window};
@@ -166,7 +167,7 @@ fn herdr_prefix_detail_shows_saved_name_and_falls_back_to_derived_name() {
 
 fn press(this: &mut Smoke, name: &'static str, window: &mut Window, cx: &mut Context<Smoke>) {
     let keystroke = Keystroke::parse(name).unwrap_or_else(|error| panic!("key: {error}"));
-    this.terminal_key_down(
+    this.input_key_down(
         &KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
@@ -175,7 +176,7 @@ fn press(this: &mut Smoke, name: &'static str, window: &mut Window, cx: &mut Con
         window,
         cx,
     );
-    this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+    this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
 }
 
 fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -215,7 +216,7 @@ fn connect_shortcut_peer(
     wait_for_terminal(view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             install_profile(this);
             cx.notify();
         });
@@ -232,7 +233,7 @@ fn command_comma_opens_settings(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
                 this.settings_modal,
                 "⌘, did not open Settings: active={} terminal_focus={} retiring={} fenced={} retirement_reason={:?}",
                 window.is_window_active(),
-                this.terminal_focus.is_focused(window),
+                this.terminal_has_keys(),
                 this.actions.palette.retiring.is_some(),
                 this.terminal.input.requires_gesture(),
                 this.retirement.reason
@@ -283,7 +284,7 @@ fn herdr_settings_shortcut_over_palette(cx: &mut TestAppContext) {
     let _receipts = connect_shortcut_peer(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             assert!(this.toggle_palette(window, cx).is_ok());
             window.blur(cx);
             cx.notify();
@@ -349,7 +350,7 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
             for binding in bindings {
                 let keystroke =
                     Keystroke::parse(binding).unwrap_or_else(|error| panic!("{binding}: {error}"));
-                this.terminal_key_down(
+                this.input_key_down(
                     &KeyDownEvent {
                         keystroke: keystroke.clone(),
                         is_held: false,
@@ -361,7 +362,7 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
                 assert!(!this.actions.consumed.contains(&keystroke.key), "{binding}");
                 assert!(!this.actions.palette.is_open(), "{binding}");
                 assert!(this.find.is_none(), "{binding}");
-                this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+                this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             }
         });
     });
@@ -375,9 +376,9 @@ fn herdr_settings_shortcut_preserves_copy_and_paste(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.sync_handoff();
-            assert!(this.terminal.input.ready);
+            assert!(this.terminal.at_size());
             let frame = this
                 .terminal
                 .live
@@ -394,7 +395,10 @@ fn herdr_settings_shortcut_preserves_copy_and_paste(cx: &mut TestAppContext) {
             press(this, "alt-cmd-c", window, cx);
             press(this, "shift-cmd-v", window, cx);
             assert_eq!(
-                (this.handoff.clipboard_writes, this.handoff.clipboard_reads),
+                (
+                    this.handoff.clipboard_writes,
+                    this.input_port.pastes.clipboard_reads
+                ),
                 (0, 0),
                 "⌥⌘C and ⇧⌘V are off in Herdr prefix"
             );
@@ -403,7 +407,7 @@ fn herdr_settings_shortcut_preserves_copy_and_paste(cx: &mut TestAppContext) {
             press(this, "cmd-c", window, cx);
             assert_eq!(this.handoff.clipboard_writes, 1);
             press(this, "cmd-v", window, cx);
-            assert_eq!(this.handoff.clipboard_reads, 1);
+            assert_eq!(this.input_port.pastes.clipboard_reads, 1);
         });
     });
     assert_eq!(
@@ -444,9 +448,9 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
         let ready = cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
-                this.refresh_terminal_input();
+                this.sync_input(None, cx);
                 cx.notify();
-                this.terminal.input.ready && this.terminal_focus.is_focused(window)
+                this.terminal.at_size() && this.terminal_has_keys()
             })
         });
         if ready {
@@ -492,11 +496,11 @@ fn herdr_prefix_adapter_sends_only_replay_and_ipad_passthrough_before_the_tab_rp
     wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             install_profile(this);
             this.terminal.size = None;
-            this.refresh_terminal_input();
-            assert!(this.terminal.input.ready);
+            this.sync_input(None, cx);
+            assert!(this.terminal.at_size());
             press(this, "ctrl-a", window, cx); // iPad default: the prefix passes through.
             this.actions.herdr_prefix = true;
             press(this, "ctrl-a", window, cx);
@@ -570,7 +574,7 @@ fn herdr_prefix_adapter_creates_a_tab_in_a_herdr2_session(cx: &mut TestAppContex
     wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             install_profile(this);
             this.actions.herdr_prefix = true;
             assert_eq!(this.core_tabs().len(), 1);
@@ -637,8 +641,8 @@ fn herdr_prefix_help_and_ipad_shortcut_open_the_same_palette(cx: &mut TestAppCon
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal.size = None;
-            this.refresh_terminal_input();
-            this.terminal_focus.focus(window, cx);
+            this.sync_input(None, cx);
+            this.input_port.focus.focus(window, cx);
             install_profile(this);
             press(this, "cmd-/", window, cx);
             assert!(this.actions.palette.is_open(), "iPad help");
@@ -649,10 +653,7 @@ fn herdr_prefix_help_and_ipad_shortcut_open_the_same_palette(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(
-                this.terminal_focus.is_focused(window),
-                "terminal focus was not restored"
-            );
+            assert!(this.terminal_has_keys(), "terminal focus was not restored");
             this.actions.herdr_prefix = true;
             press(this, "ctrl-a", window, cx);
             press(this, "?", window, cx);

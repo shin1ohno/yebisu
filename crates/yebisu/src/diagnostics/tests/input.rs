@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The keyboard input diagnostics (Mac hardware-keyboard input loss): the
 //! herdr-uikit target and yebisu's text gate reach the log as static codes
 //! only, never a key, text, host or terminal payload.

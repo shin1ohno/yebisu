@@ -58,7 +58,7 @@ fn set_boot(this: &mut Smoke, boot: &str) -> String {
         Arc::make_mut(snapshot).boot_id = boot.into();
     }
     drop(inbox);
-    this.refresh_terminal_input();
+this.sync_input(None, cx);
     old
 }
 
@@ -78,7 +78,7 @@ fn gap(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     let boot = view.update(cx, |this, _| set_boot(this, OTHER_BOOT));
     let _ = drawn(view, cx);
     assert!(
-        view.read_with(cx, |this, _| this.terminal.input.destination.is_none()),
+        view.read_with(cx, |this, _| this.terminal.destination().is_none()),
         "fixture: the gap has no input destination"
     );
     boot
@@ -99,7 +99,7 @@ fn takes_text(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
 fn commit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     view.update_in(cx, |this, window, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+this.sync_input(None, cx);
         this.replace_text_in_range(None, text, window, cx);
     });
 }
@@ -156,7 +156,7 @@ fn a_boot_mismatch_keeps_native_text_input_on_a_live_connection(cx: &mut TestApp
     for _ in 0..3 {
         answers.push(drawn(&view, cx));
         assert!(
-            view.read_with(cx, |this, _| this.terminal.input.destination.is_none()),
+            view.read_with(cx, |this, _| this.terminal.destination().is_none()),
             "the gap kept a destination"
         );
         assert!(
@@ -176,7 +176,7 @@ fn a_boot_mismatch_keeps_native_text_input_on_a_live_connection(cx: &mut TestApp
     );
     restore(&view, cx, &boot);
     view.read_with(cx, |this, _| {
-        assert!(this.terminal.input.destination.is_some());
+        assert!(this.terminal.destination().is_some());
         assert!(!this.terminal.input.requires_gesture(), "the hold fenced");
     });
     assert!(takes_text(&view, cx));
@@ -329,7 +329,7 @@ fn herdr2_with_no_tabs_releases_native_input(cx: &mut TestAppContext) {
             .input
             .sync(&live, this.terminal.link.generation, None);
         this.terminal.live = live;
-        assert!(this.terminal.input.destination.is_none());
+        assert!(this.terminal.destination().is_none());
         assert!(
             !this.accepts_text_input(window, cx),
             "an empty Herdr 2 session kept the native text input"

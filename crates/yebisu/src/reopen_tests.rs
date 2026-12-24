@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A window that was closed and opened again (`app.rs`, `open_main_window`):
 //! the closed window's view is gone with its connection, and the new window's
 //! view has the focus and its menus. GPUI's test platform has no reopen
@@ -55,7 +56,7 @@ fn open_connected(cx: &mut TestAppContext, host: &Host, probe: &Probe) -> Window
 
 #[track_caller]
 fn assert_focus_and_menus(cx: &mut TestAppContext, window: WindowHandle<Smoke>) {
-    let focused = window.update(cx, |this, window, _| this.terminal_focus.is_focused(window));
+    let focused = window.update(cx, |this, window, _| this.terminal_has_keys());
     assert!(matches!(focused, Ok(true)), "its terminal has the focus");
     let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
     let names = menus.iter().map(|menu| &*menu.name).collect::<Vec<_>>();

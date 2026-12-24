@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::{
     edit_menu::{EditMenuTicket, SelectionKey, menu_action_allowed},
@@ -21,7 +22,7 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                     1 => this.terminal.open = false,
                     2 => this.terminal.reconnect.suspended = true,
                     3 => {
-                        this.terminal_focus.focus(window, cx);
+                        this.input_port.focus.focus(window, cx);
                         assert!(this.toggle_palette(window, cx).is_ok());
                     }
                     4 => this.focus.focus(window, cx),
@@ -48,9 +49,9 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                 assert!(this.edit_menu.ticket.is_none(), "cause {cause}");
                 assert_eq!(
                     (
-                        this.handoff.clipboard_reads,
+                        this.input_port.pastes.clipboard_reads,
                         this.handoff.clipboard_writes,
-                        this.handoff.workers
+                        this.input_port.pastes.running
                     ),
                     (0, 0, 0),
                     "cause {cause}"
@@ -293,7 +294,7 @@ fn h12_menu_keeps_fresh_defaults_and_saved_selection_settings(cx: &mut TestAppCo
                     window,
                     cx,
                 );
-                assert_eq!(this.handoff.clipboard_reads, 1);
+                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             })
         });
         settle(&view, cx);

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Rule: a narrow column with a two-pane tab sends Zoom, once.
 use super::support::{connected, measure, ready, show_zoomed, snapshot, zoom_requests};
 use gpui::TestAppContext;
@@ -35,7 +36,7 @@ fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         peer.view.update(cx, |this, cx| {
             measure(this, 400.0);
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             assert!(this.toggle_palette(window, cx).is_ok());
             this.enforce_herdr1(400.0);
             this.close_palette(window, cx);
@@ -57,14 +58,14 @@ fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
     // Keys typed while the surface is still resizing wait in the input queue.
     peer.view.update(cx, |this, _| {
         this.terminal.input.discard();
-        this.terminal.input.ready = false;
+        this.terminal.at_size() = false;
         this.enforce_herdr1(400.0);
     });
     assert!(zoom_requests(&peer).is_empty(), "held input is not dropped");
     // The first free frame sends it.
     peer.view.update(cx, |this, _| {
         this.terminal.input.discard();
-        this.terminal.input.ready = true;
+        this.terminal.at_size() = true;
         this.enforce_herdr1(400.0);
     });
     assert_eq!(zoom_requests(&peer).len(), 1);

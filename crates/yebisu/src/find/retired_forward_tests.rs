@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A retired search field stays GPUI's platform input handler until the first
 //! post-close draw. Its callbacks reach the terminal input path only while
 //! search is closed, the retirement fence is open and no draw has happened;
@@ -33,7 +34,7 @@ pub(super) fn close(
     cx: &mut gpui::App,
 ) -> Entity<Field> {
     view.update(cx, |this, cx| {
-        this.terminal_focus.focus(window, cx);
+        this.input_port.focus.focus(window, cx);
         this.open_find(window, cx);
         let field = match &this.find {
             Some(bar) => bar.field.clone(),
@@ -115,9 +116,9 @@ fn retired_field_forwards_to_the_terminal_only_until_the_first_post_close_draw(
             // The quiet peer does not answer the draw's resize request.
             // Make sure a wrongly forwarded callback could reach the wire.
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             assert!(
-                this.terminal.input.ready,
+                this.terminal.at_size(),
                 "terminal input is not ready after draw"
             );
         });

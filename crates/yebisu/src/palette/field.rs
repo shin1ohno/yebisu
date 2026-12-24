@@ -13,7 +13,7 @@ use std::sync::{
 
 pub(crate) enum Event {
     Changed,
-    Close(String),
+    Close,
     OwnEscape,
     Navigate(bool),
     Activate,
@@ -27,7 +27,6 @@ pub(crate) struct Field {
     pub(super) oversized: bool,
     pub(super) successor: Option<(WeakEntity<Smoke>, u64)>,
     pub(crate) live: Arc<AtomicBool>,
-    pub(crate) native_ready: Arc<AtomicBool>,
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(super) qa: Option<super::qa::PaintRef>,
 }
@@ -45,7 +44,6 @@ impl Field {
             oversized: false,
             successor: None,
             live: Arc::new(AtomicBool::new(true)),
-            native_ready: Arc::new(AtomicBool::new(true)),
             #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
             qa: None,
         }
@@ -78,7 +76,7 @@ impl Field {
         let smoke = successor.upgrade()?;
         smoke.update(cx, |smoke, cx| {
             smoke
-                .inherits_retired_palette(*frame, window)
+                .inherits_retired_field(*frame)
                 .then(|| f(smoke, window, cx))
         })
     }
@@ -107,11 +105,7 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.retired
-            || !self.live.load(Ordering::Acquire)
-            || !self.native_ready.load(Ordering::Acquire)
-            || !self.focus.is_focused(window)
-        {
+        if self.retired || !self.live.load(Ordering::Acquire) || !self.focus.is_focused(window) {
             return;
         }
         // The search field is single-line. A platform Return callback or pasted
@@ -183,11 +177,7 @@ impl Field {
         }
     }
     pub(crate) fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.retired
-            || !self.live.load(Ordering::Acquire)
-            || !self.native_ready.load(Ordering::Acquire)
-            || !self.focus.is_focused(window)
-        {
+        if self.retired || !self.live.load(Ordering::Acquire) || !self.focus.is_focused(window) {
             return;
         }
         self.copy(cx);
@@ -208,10 +198,7 @@ impl Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.retired
-            || !self.live.load(Ordering::Acquire)
-            || !self.native_ready.load(Ordering::Acquire)
-        {
+        if self.retired || !self.live.load(Ordering::Acquire) {
             cx.stop_propagation();
             return;
         }
@@ -238,7 +225,7 @@ impl Field {
         });
         if app_toggle && self.input.marked.is_none() {
             if !event.is_held {
-                cx.emit(Event::Close(key.to_owned()));
+                cx.emit(Event::Close);
             }
         } else if key == "escape" {
             if !event.is_held {
@@ -247,7 +234,7 @@ impl Field {
                     self.input.replace(Some(marked), "", false, None);
                     self.changed(window, cx);
                 } else {
-                    cx.emit(Event::Close(key.to_owned()));
+                    cx.emit(Event::Close);
                 }
             }
         } else if matches!(key, "up" | "down") && self.input.marked.is_none() {

@@ -47,6 +47,7 @@ impl PasteTicket {
             *state = TicketState::Failed;
         }
     }
+    #[cfg(test)]
     pub fn is_finished(&self) -> bool {
         match &*self.lock() {
             TicketState::Pending => false,

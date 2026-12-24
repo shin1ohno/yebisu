@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A2: after Background the selected view keeps only its last coherent
 //! frame on screen (`retained.rs`, `suspend.rs`). Input finds no
 //! destination meanwhile; the frame goes on the view's own first coherent

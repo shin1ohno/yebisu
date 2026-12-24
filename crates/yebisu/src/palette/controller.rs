@@ -50,34 +50,6 @@ impl Smoke {
         (left, top, usable_width, usable_height)
     }
     pub(crate) fn reconcile_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let frame = self.actions.palette.frames;
-        let successor = cx.entity().downgrade();
-        if let Some(retiring) = self.actions.palette.retiring.as_mut()
-            && !retiring.retirement_prepared
-        {
-            retiring
-                .field
-                .update(cx, |field, _| field.retire(successor, frame));
-            retiring.retirement_prepared = true;
-            retiring.retirement_frame = Some(frame);
-            self.terminal.input.fence();
-            self.retirement.reason = Some("Text input paused · retiring palette keyboard");
-            self.terminal.restore_keys = true;
-        }
-        if self
-            .actions
-            .palette
-            .retiring
-            .as_ref()
-            .is_some_and(|retiring| {
-                retiring.retirement_prepared
-                    && retiring.retirement_frame != Some(frame)
-                    && !self.terminal.input.requires_gesture()
-                    && self.retirement.reason.is_none()
-            })
-        {
-            self.actions.palette.retiring = None;
-        }
         let Some(session) = self.actions.palette.session.as_ref() else {
             return;
         };
@@ -96,12 +68,7 @@ impl Smoke {
             if width < 192. || height < 252. {
                 self.terminal.live.status = "Window too small for the command palette".into();
             }
-            if window.is_window_active() && !self.input_modal() {
-                self.close_palette(window, cx);
-            } else {
-                self.retire_palette_in_window(cx);
-                self.terminal.restore_keys = true;
-            }
+            self.close_palette(window, cx);
             return;
         }
         let query = session.field.read(cx).query().map(str::to_owned);
@@ -152,44 +119,11 @@ impl Smoke {
             self.close_palette_for(window, cx, "toggle");
             return Ok(());
         }
-        let reopening = self
-            .actions
-            .palette
-            .retiring
-            .as_ref()
-            .is_some_and(|retiring| {
-                retiring.retirement_prepared
-                    && retiring.owner.admits_reopen(&self.palette_owner())
-                    && (!self.terminal.live.connected || self.terminal.navigating.is_some())
-            });
-        if self.actions.palette.retiring.is_some() && !reopening {
-            return Err(crate::Error::PaletteUiContext);
-        }
-        #[cfg(target_os = "ios")]
-        let retired_origin = if reopening {
-            let Some(origin) = herdr_uikit::native_input_origin(window.window_handle()) else {
-                return Err(crate::Error::PaletteUiContext);
-            };
-            Some(origin)
-        } else {
-            None
-        };
-        let focused = self.terminal_focus.is_focused(window)
-            || (reopening
-                && self
-                    .actions
-                    .palette
-                    .retiring
-                    .as_ref()
-                    .is_some_and(|session| session.focus.is_focused(window)));
         let (_, _, width, height) = self.palette_usable_viewport(window);
         if width < 192.
             || height < 252.
             || !window.is_window_active()
-            || self.input_modal()
-            || self.find.is_some()
-            || self.native_field_open()
-            || !focused
+            || !self.terminal_has_keys()
             || !(if prefix {
                 actions::catalog_for_keys(&self.terminal, &self.actions, true)
             } else {
@@ -203,21 +137,9 @@ impl Smoke {
             return Err(crate::Error::PaletteUiContext);
         }
         let owner = self.palette_owner();
-        let Some(identity) = self.actions.palette.identity.checked_add(1) else {
-            return Err(crate::Error::PaletteUiContext);
-        };
-        self.actions.palette.identity = identity;
         let field = cx.new(Field::new);
-        if reopening {
-            field.update(cx, |field, _| {
-                field
-                    .native_ready
-                    .store(false, std::sync::atomic::Ordering::Release);
-            });
-        }
         let focus = field.read(cx).focus.clone();
         let live = field.read(cx).live.clone();
-        let native_ready = field.read(cx).native_ready.clone();
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         let qa = {
             self.actions.palette.next_session = self.actions.palette.next_session.saturating_add(1);
@@ -245,13 +167,8 @@ impl Smoke {
                 }
                 Event::Navigate(backward) => this.navigate_palette(*backward, cx),
                 Event::Activate => this.activate_palette(window, cx),
-                Event::Close(key) => {
-                    this.actions.consumed.insert(key.clone());
-                    this.close_palette_for(window, cx, "keyboard");
-                }
-                Event::OwnEscape => {
-                    this.actions.consumed.insert("escape".into());
-                }
+                Event::Close => this.close_palette_for(window, cx, "keyboard"),
+                Event::OwnEscape => {}
             }
             cx.notify();
         });
@@ -260,22 +177,15 @@ impl Smoke {
         self.handoff.cancel();
         self.handoff.selection = None;
         self.handoff.select_mode = false;
-        self.terminal.input.detach();
         self.actions.palette.session = Some(PaletteSession {
-            identity,
             entry,
             field,
             focus: focus.clone(),
             owner,
             live,
-            native_ready,
-            #[cfg(target_os = "ios")]
-            retired_origin,
             selected,
             scroll: gpui::ScrollHandle::new(),
             notice: None,
-            retirement_prepared: false,
-            retirement_frame: None,
             #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
             qa,
             _subscription: subscription,
@@ -287,22 +197,6 @@ impl Smoke {
         }
         focus.focus(window, cx);
         window.request_virtual_keyboard();
-        if reopening {
-            // The replacement must see the successor's installed input handler.
-            // The first callback precedes the next draw; the second follows it.
-            let owner = cx.entity().downgrade();
-            window.on_next_frame(move |window, _| {
-                window.on_next_frame(move |_, cx| {
-                    if let Some(owner) = owner.upgrade() {
-                        owner.update(cx, |this, _| {
-                            if this.local_palette_retirement() == Some(identity) {
-                                this.request_text_retirement();
-                            }
-                        });
-                    }
-                });
-            });
-        }
         cx.notify();
         Ok(())
     }
@@ -354,8 +248,7 @@ impl Smoke {
         }
         self.actions.palette.last_close = Some(reason);
         self.retire_palette_in_window(cx);
-        self.terminal.restore_keys = true;
-        self.restore_terminal_keys(window, cx, "palette-close");
+        self.sync_input(Some(window), cx);
         cx.notify();
     }
 
@@ -363,18 +256,14 @@ impl Smoke {
         if !self.actions.palette.is_open() {
             return;
         }
-        let frame = self.actions.palette.frames;
+        let frame = self.input_port.frames;
         let successor = cx.entity().downgrade();
-        if let Some(session) = self.actions.palette.session.as_mut() {
+        if let Some(session) = self.actions.palette.session.as_ref() {
             session
                 .field
                 .update(cx, |field, _| field.retire(successor, frame));
-            session.retirement_prepared = true;
-            session.retirement_frame = Some(frame);
         }
         self.actions.palette.retire();
-        self.terminal.input.fence();
-        self.retirement.reason = Some("Text input paused · retiring palette keyboard");
     }
 
     pub(super) fn activate_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -425,7 +314,6 @@ impl Smoke {
             }
             return;
         }
-        self.actions.consumed.insert("enter".into());
         if command == Command::Find {
             self.open_find(window, cx);
             if self.find.is_none() {
@@ -437,9 +325,6 @@ impl Smoke {
                 }
                 return;
             }
-            // open_find has installed its successor and moved the old session
-            // to retiring; prepare its field before returning to native input.
-            self.reconcile_palette(window, cx);
             self.actions.palette.last_activation = Some(row.info.name);
             self.actions.palette.activations = self.actions.palette.activations.saturating_add(1);
             self.actions.palette.last_close = Some("command");

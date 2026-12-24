@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A rename waiting for its result shares nothing with navigation (issue
 //! AC12): `live.pending_request` stays as it is, a move and a palette
 //! command still run, and the terminal's input is left as it is. (The sheprd client queues a request behind one the

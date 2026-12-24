@@ -189,6 +189,10 @@ impl OptionsField {
         self.enabled && self.focused(window)
     }
 
+    pub(super) fn focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     /// The field holds the window focus, whether or not it takes text now.
     pub(super) fn focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)

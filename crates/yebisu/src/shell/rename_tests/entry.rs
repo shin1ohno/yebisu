@@ -133,7 +133,7 @@ fn palette_rename_opens_the_field(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             assert!(this.toggle_palette(window, cx).is_ok());
             let ran = this.run_action(Command::RenameTab);
             assert!(ran.is_ok(), "{ran:?}");

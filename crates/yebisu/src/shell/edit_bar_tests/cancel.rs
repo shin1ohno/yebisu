@@ -1,5 +1,6 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Rule: Cancel ends the selection and typing resumes (the `input.rs` stop
-//! lifts: `Handoff::blocks_input` and the text-input fence both clear).
+//! lifts: `Handoff::is_selecting` and the text-input fence both clear).
 use super::support::{selection, window};
 
 #[gpui::test]

@@ -64,19 +64,23 @@ fn rect(bounds: gpui::Bounds<gpui::Pixels>) -> [f32; 4] {
     ]
 }
 
-pub(super) fn report(terminal: &TerminalView, face: &gpui::Font, window: &gpui::Window) {
+pub(super) fn report(
+    terminal: &TerminalView,
+    composition: &yebisu_input::Document,
+    face: &gpui::Font,
+    window: &gpui::Window,
+) {
     crate::qa_ax::report("input_mode", || {
         let surface = terminal.live.surface.as_deref();
         let cursor = terminal.geometry.cursor(surface);
-        let composition = &terminal.input.composition;
         // The range `bounds_for_range` places for the IME (`input.rs`).
         let range = if terminal.input.options.caret_anchor {
-            composition.selected.start..composition.selected.start
+            composition.selected().start..composition.selected().start
         } else {
-            composition.selected.clone()
+            composition.selected()
         };
         let composition_bounds = terminal.painter.composition_bounds(
-            &composition.text,
+            composition.text(),
             range,
             cursor,
             terminal.geometry.area(surface),
@@ -103,7 +107,7 @@ pub(super) fn report(terminal: &TerminalView, face: &gpui::Font, window: &gpui::
             "needs_update_calls": sdk.as_ref().map(|s| s.needs_update_calls),
             "cursor": rect(cursor),
             "composition_bounds": rect(composition_bounds),
-            "marked": composition.text,
+            "marked": composition.text(),
             "invalidations": terminal.input_indicator.invalidations(),
             "shown": shown,
         })

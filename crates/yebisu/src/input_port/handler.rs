@@ -1,0 +1,350 @@
+//! UIKit's text system, through GPUI's text input handler. Every method asks
+//! the core at the moment it is called; the handler has no state.
+use super::wire;
+use crate::app::Smoke;
+use gpui::{
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
+    InputHandler, Pixels, Point, TextInputConfiguration, UTF16Selection, Window,
+};
+use std::ops::Range;
+use yebisu_input::{FieldEvent, Place};
+
+impl Smoke {
+    /// UIKit is about to be given a printable press first, as its input
+    /// source composes (herdr-uikit `key_routing.rs`). Asked once per press.
+    pub(crate) fn input_ime_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.before_input(window, cx);
+        let (first, effects) = self.with_core(|core, keys| core.ime_press(keys));
+        self.carry_out(effects, Some(window), cx);
+        first
+    }
+
+    /// Text came: a failure told before it is over.
+    fn text_came(&mut self) {
+        self.actions.key_status = None;
+    }
+
+    /// The marked text of a field changed, which the core has no event for.
+    fn marked_in_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Place::Field(id) = *self.input_port.core.place() {
+            self.field_event(id, FieldEvent::Changed, window, cx);
+        }
+    }
+
+    /// Where typing goes is drawn here.
+    pub(super) fn input_bounds(&self) -> Bounds<Pixels> {
+        let field = match self.input_port.core.place() {
+            Place::Field(id) => self.input_port.painted.get(id).and_then(|f| f.bounds()),
+            Place::Terminal(_) | Place::Nowhere => None,
+        };
+        field.or(self.terminal.canvas_bounds).unwrap_or_default()
+    }
+}
+
+impl EntityInputHandler for Smoke {
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.takes_text()
+    }
+
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let document = self.input_port.core.document()?;
+        let range = document.clamp(range);
+        let text = document.slice(&range)?.to_owned();
+        *actual = Some(range);
+        Some(text)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let document = self.input_port.core.document()?;
+        Some(UTF16Selection {
+            range: document.selected(),
+            reversed: document.reversed(),
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.input_port.core.document()?.marked()
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.input_port.core.document()?.len())
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.before_input(window, cx);
+        let effects = self.with_core(|core, keys| core.unmark(keys));
+        self.carry_out(effects, Some(window), cx);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(stroke) = wire::control_letter(text) {
+            // The key it stands for, which a prefix or a latch may wait for.
+            return self.tap_key(&stroke, window, cx);
+        }
+        self.before_input(window, cx);
+        self.text_came();
+        if self.herdr_prefix_context() {
+            self.poll_host_keys(cx);
+        }
+        let effects = self.with_core(|core, keys| core.insert(range, text, keys));
+        self.carry_out(effects, Some(window), cx);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.before_input(window, cx);
+        self.text_came();
+        let composing = self.composing_at_terminal();
+        let effects = self.with_core(|core, keys| core.mark(range, text, selected, keys));
+        self.carry_out(effects, Some(window), cx);
+        if !composing && self.composing_at_terminal() {
+            self.compose_started_at_bottom(window);
+        }
+        self.marked_in_field(window, cx);
+        cx.notify();
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.before_input(window, cx);
+        self.input_port.core.select(range);
+        cx.notify();
+    }
+
+    /// Where the text is drawn, in the coordinates it is drawn with.
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let document = self.input_port.core.document()?;
+        if let Place::Field(id) = self.input_port.core.place() {
+            let painted = self.input_port.painted.get(id)?;
+            return painted.bounds_for_range(document, range);
+        }
+        let view = &self.terminal;
+        let range = if view.input.options.caret_anchor {
+            range.start..range.start
+        } else {
+            range
+        };
+        Some(view.painter.composition_bounds(
+            document.text(),
+            range,
+            view.geometry.cursor(view.live.surface.as_deref()),
+            view.geometry.area(view.live.surface.as_deref()),
+            &gpui::font(view.font.family.clone()),
+            window,
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let document = self.input_port.core.document()?;
+        if let Place::Field(id) = self.input_port.core.place() {
+            let painted = self.input_port.painted.get(id)?;
+            return painted.index_for_point(document, point);
+        }
+        let view = &self.terminal;
+        if !view.geometry.contains(point) {
+            return None;
+        }
+        view.painter.composition_index(
+            document.text(),
+            point,
+            view.geometry.cursor(view.live.surface.as_deref()),
+            view.geometry.area(view.live.surface.as_deref()),
+            &gpui::font(view.font.family.clone()),
+            window,
+        )
+    }
+}
+
+/// The window's one text input handler: GPUI's element handler, except for
+/// which presses the input source gets first.
+pub(super) struct RootInputHandler {
+    element: ElementInputHandler<Smoke>,
+    view: Entity<Smoke>,
+}
+
+impl RootInputHandler {
+    pub(super) fn new(bounds: Bounds<Pixels>, view: Entity<Smoke>) -> Self {
+        Self {
+            element: ElementInputHandler::new(bounds, view.clone()),
+            view,
+        }
+    }
+}
+
+impl InputHandler for RootInputHandler {
+    fn selected_text_range(
+        &mut self,
+        ignore_disabled_input: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<UTF16Selection> {
+        self.element
+            .selected_text_range(ignore_disabled_input, window, cx)
+    }
+
+    fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
+        self.element.marked_text_range(window, cx)
+    }
+
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        self.element
+            .text_for_range(range_utf16, adjusted_range, window, cx)
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        replacement_range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element
+            .replace_text_in_range(replacement_range, text, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element.replace_and_mark_text_in_range(
+            range_utf16,
+            new_text,
+            new_selected_range,
+            window,
+            cx,
+        );
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
+        self.element.unmark_text(window, cx);
+    }
+
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut App) {
+        self.element.paste(item, window, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Bounds<Pixels>> {
+        self.element.bounds_for_range(range_utf16, window, cx)
+    }
+
+    fn selection_bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Bounds<Pixels>> {
+        self.element
+            .selection_bounds_for_range(range_utf16, window, cx)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        self.element.character_index_for_point(point, window, cx)
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element
+            .set_selected_text_range(range_utf16, window, cx);
+    }
+
+    fn element_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+        self.element.element_bounds(window, cx)
+    }
+
+    fn text_length_utf16(&mut self, window: &mut Window, cx: &mut App) -> Option<usize> {
+        self.element.text_length_utf16(window, cx)
+    }
+
+    fn apple_press_and_hold_enabled(&mut self) -> bool {
+        self.element.apple_press_and_hold_enabled()
+    }
+
+    fn accepts_text_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.element.accepts_text_input(window, cx)
+    }
+
+    fn text_input_editable_range(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Range<usize>> {
+        self.element.text_input_editable_range(window, cx)
+    }
+
+    fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.view
+            .update(cx, |view, cx| view.input_ime_press(window, cx))
+    }
+
+    fn text_input_configuration(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> TextInputConfiguration {
+        self.element.text_input_configuration(window, cx)
+    }
+}

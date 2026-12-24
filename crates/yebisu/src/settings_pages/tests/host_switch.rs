@@ -50,7 +50,7 @@ fn host_switch_keeps_stored_input_options_and_return(cx: &mut TestAppContext) {
         // A host never opened before starts from a default terminal view.
         this.select_host("beta");
         // The key path refreshes input before it encodes a key.
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         assert_eq!(live(this), CHOSEN, "beta encodes with the stored options");
         // The 33 ms settings poll reads the live values into the draft.
         this.poll_settings(cx);
@@ -190,7 +190,7 @@ fn key_path_alone_gives_new_host_stored_values(cx: &mut TestAppContext) {
         chosen(this, store, cx);
         this.select_host("beta");
         // A key arrives before the next poll.
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         assert_eq!(live(this), CHOSEN, "beta encodes with the stored values");
     });
 }

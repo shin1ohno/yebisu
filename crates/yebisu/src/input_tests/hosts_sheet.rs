@@ -53,7 +53,7 @@ fn pane_input(
 ) -> Vec<ClientPaneInputEvent> {
     view.update(cx, |this, _| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+this.sync_input(None, cx);
         this.flush_terminal();
     });
     cx.run_until_parked();
@@ -89,7 +89,7 @@ fn add_host_field_takes_typed_text_over_terminal(cx: &mut TestAppContext) {
         assert!(this.hosts_sheet_modal());
         assert!(!this.terminal_owns_text_input());
         assert_eq!(
-            this.setup_input.text, "qa",
+            this.host_text(), "qa",
             "the host field missed the text"
         );
         assert!(this.terminal.input.composition.text.is_empty());
@@ -114,7 +114,7 @@ fn hosts_close_returns_terminal_focus(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(!this.terminal_focus.is_focused(window));
+            assert!(!this.terminal_has_keys());
             this.hosts_close(cx);
         })
     });
@@ -122,7 +122,7 @@ fn hosts_close_returns_terminal_focus(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, _| {
             assert!(
-                this.terminal_focus.is_focused(window),
+                this.terminal_has_keys(),
                 "hosts_close left the terminal without focus"
             );
         })

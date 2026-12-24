@@ -27,7 +27,6 @@ pub(super) struct Chooser {
     selected_host: Option<usize>,
     checking: bool,
     error: Option<String>,
-    focus: Option<gpui::FocusHandle>,
 }
 
 impl Chooser {
@@ -130,22 +129,10 @@ impl Smoke {
                 .map(|entry| (entry.host, entry.kind))
                 .chain(remembered),
         );
-        self.input_transition(|this| {
-            if let Some(core) = &this.terminal.core {
-                core.invalidate_input();
-            }
-            this.terminal.input.detach();
-            this.terminal.input.fence();
-            this.terminal.needs_focus = false;
-            this.actions.palette.retire();
-            this.actions.consumed.clear();
-            this.handoff.sync(None);
-            this.handoff.cancel();
-            this.handoff.select_mode = false;
-            let mut chooser = Chooser::new(hosts);
-            chooser.focus = Some(cx.focus_handle());
-            this.shell.herdr2.new_space = Some(chooser);
-        });
+        self.actions.palette.retire();
+        self.handoff.sync(None);
+        self.handoff.select_mode = false;
+        self.shell.herdr2.new_space = Some(Chooser::new(hosts));
         cx.notify();
     }
 
@@ -153,11 +140,12 @@ impl Smoke {
         self.shell.herdr2.new_space.is_some()
     }
 
-    fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.herdr2.new_space = None;
         #[cfg(all(target_os = "ios", not(test)))]
         self.shell.herdr2.host_probe.take();
-        self.return_keys_to_terminal(window, cx);
+        self.sync_input(Some(window), cx);
+        cx.notify();
     }
 
     fn create_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -318,21 +306,6 @@ impl Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
         self.remember_connected_core();
-        let Some(focus) = self
-            .shell
-            .herdr2
-            .new_space
-            .as_ref()
-            .and_then(|chooser| chooser.focus.as_ref())
-        else {
-            return;
-        };
-        self.terminal.needs_focus = false;
-        if !focus.is_focused(window) {
-            focus.focus(window, cx);
-            window.dismiss_virtual_keyboard();
-            window.notify_text_input_changed(&self.terminal_focus);
-        }
     }
 
     #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
@@ -392,7 +365,6 @@ impl Smoke {
 
     pub(crate) fn render_new_space(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chooser = self.shell.herdr2.new_space.as_ref()?;
-        let focus = chooser.focus.as_ref()?;
         let picked = chooser.choice;
         let selected_host = chooser.selected_host;
         let checking = chooser.checking;
@@ -445,7 +417,6 @@ impl Smoke {
         let enabled = chooser.selection().is_some();
         let panel = div()
             .id("new-space-panel")
-            .track_focus(focus)
             .flex()
             .flex_col()
             .w_full()
@@ -496,14 +467,7 @@ impl Smoke {
                                 )
                             }),
                     ),
-            )
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_new_space(window, cx);
-                }
-                cx.stop_propagation();
-                window.prevent_default();
-            }));
+            );
         Some(
             div()
                 .id("new-space-overlay")

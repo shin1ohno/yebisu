@@ -109,7 +109,7 @@ impl Smoke {
             &Drawn {
                 live: &view.live,
                 generation: view.link.generation,
-                shown: view.open && !view.reconnect.suspended && !view.input.holds_size(),
+                shown: view.open && !view.reconnect.suspended && self.shell.fit.too_small.is_none(),
                 size: view.size,
                 switch: &view.switch,
             },

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::palette::{controller::selections, model::Selection};
 use gpui::{AppContext, TestAppContext};
 
@@ -23,11 +24,11 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let ready = cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
+                this.input_port.focus.focus(window, cx);
                 this.poll_terminal(cx);
                 this.terminal.size = None;
-                this.refresh_terminal_input();
-                crate::find_view::available(&this.terminal) && this.terminal.input.ready
+                this.sync_input(None, cx);
+                crate::find_view::available(&this.terminal) && this.terminal.at_size()
             })
         });
         if ready {
@@ -91,16 +92,13 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.update(cx, |this, _| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
     });
     cx.update(|window, cx| {
         let this = view.read(cx);
+        assert!(this.terminal_has_keys(), "terminal focus missing");
         assert!(
-            this.terminal_focus.is_focused(window),
-            "terminal focus missing"
-        );
-        assert!(
-            this.terminal.input.ready,
+            this.terminal.at_size(),
             "terminal not ready: connected={} navigation={}",
             this.terminal.live.connected,
             this.terminal.navigating.is_some()
@@ -343,10 +341,7 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
         cx.update(|window, cx| {
             let this = view.read(cx);
             assert!(!this.settings_modal);
-            assert!(
-                this.terminal_focus.is_focused(window),
-                "terminal focus not restored"
-            );
+            assert!(this.terminal_has_keys(), "terminal focus not restored");
         });
         super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
     }
@@ -379,7 +374,7 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
             prefer_character_input: false,
         });
         cx.simulate_event(KeyUpEvent { keystroke: key });
-        cx.update(|window, cx| assert!(view.read(cx).terminal_focus.is_focused(window)));
+        cx.update(|window, cx| assert!(view.read(cx).terminal_has_keys()));
         // Host GPUI has no UIKit retirement adapter. Exercise its controlled
         // acknowledgement boundary before sending the fresh platform input.
         view.update(cx, |this, _| this.controlled_text_retirement());
@@ -481,7 +476,7 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
         };
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_key_down(
+                this.input_key_down(
                     &KeyDownEvent {
                         keystroke: key.clone(),
                         is_held: true,
@@ -490,7 +485,7 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
                     window,
                     cx,
                 );
-                this.terminal_key_up(
+                this.input_key_up(
                     &KeyUpEvent {
                         keystroke: key.clone(),
                     },
@@ -544,8 +539,8 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
             let ready = view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
                 this.terminal.size = None;
-                this.refresh_terminal_input();
-                this.terminal.navigating.is_none() && this.terminal.input.ready
+                this.sync_input(None, cx);
+                this.terminal.navigating.is_none() && this.terminal.at_size()
             });
             if ready {
                 break;

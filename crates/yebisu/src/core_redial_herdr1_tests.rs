@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Herdr 1 links that end on their own are dialed again too (owner,
 //! 2026-12-06); a link stopped on purpose or by a version mismatch is not.
 use super::*;

@@ -43,7 +43,7 @@ impl Smoke {
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         {
             let mut paint = session.qa.borrow_mut();
-            paint.frame = self.actions.palette.frames;
+            paint.frame = self.input_port.frames;
             paint.panel = None;
             paint.field = None;
             paint.selected = None;

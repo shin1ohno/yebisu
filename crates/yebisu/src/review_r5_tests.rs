@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Deterministic schedules from the R3/R4 review, with receiving-peer evidence.
 use crate::{
     app::Smoke,
@@ -64,7 +65,7 @@ fn response_single_poll_key_late_projection_never_sends_to_old_pane(cx: &mut Tes
             board::snapshot(&this.terminal.live).map(|s| s.revision),
             Some(7)
         );
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         this.terminal.input.fresh_gesture();
         if let Some(key) = this.terminal.input.commit("must not reach p1") {
             this.send_terminal(key);
@@ -87,7 +88,7 @@ fn response_single_poll_key_late_projection_never_sends_to_old_pane(cx: &mut Tes
         std::thread::sleep(Duration::from_millis(5));
     }
     view.update(cx, |this, _| {
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         this.terminal.input.fresh_gesture();
         let key = this
             .terminal

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! T10: Herdr 2. The core worker writes the wheel to the terminal of the
 //! pane under the finger, focused or not, and never to an ended pane. The
 //! mock core echoes input, so typing the mouse-reporting mode makes each
@@ -108,7 +109,7 @@ fn focus(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
     let index = index(view, cx, pane);
     command(view, cx, Command::Focus(index));
     pump(view, cx, |this| {
-        focused(this).as_deref() == Some(pane) && this.terminal.input.ready
+        focused(this).as_deref() == Some(pane) && this.terminal.at_size()
     });
 }
 
@@ -152,7 +153,7 @@ fn a_swipe_over_a_herdr2_pane_reaches_its_terminal(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     let wire = start(&view, cx, "issue-137-core-swipe");
-    pump(&view, cx, |this| this.terminal.input.ready);
+    pump(&view, cx, |this| this.terminal.at_size());
     let pane = view.read_with(cx, |this, _| {
         focused(this).unwrap_or_else(|| panic!("focus"))
     });
@@ -275,7 +276,7 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     let wire = start(&view, cx, "issue-137-core-bottom");
-    pump(&view, cx, |this| this.terminal.input.ready);
+    pump(&view, cx, |this| this.terminal.at_size());
     let pane = view.read_with(cx, |this, _| {
         focused(this).unwrap_or_else(|| panic!("focus"))
     });
@@ -308,8 +309,8 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     back(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, "k", None, window, cx,

@@ -29,11 +29,7 @@ pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
 impl Smoke {
     pub(crate) fn palette_qa(&self, window: &Window) -> Value {
         let Some(session) = &self.actions.palette.session else {
-            #[cfg(target_os = "ios")]
-            let native_status = self.native_retirement_status();
-            #[cfg(not(target_os = "ios"))]
-            let native_status: Option<&str> = None;
-            return json!({"open": false, "retirement_pending": self.actions.palette.retiring.is_some(), "restore_pending": self.terminal.restore_keys, "retirement_reason": self.retirement.reason, "native_retirement": native_status, "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations});
+            return json!({"open": false, "retirement_pending": !self.input_port.core.is_idle(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations});
         };
         let paint = session.qa.borrow();
         let rows = self.palette_catalog();
@@ -56,7 +52,7 @@ impl Smoke {
             "entry": format!("{:?}", session.entry), "shortcut_style": if self.actions.herdr_prefix { "herdr-prefix" } else { "ipad" }, "query": paint.query, "marked_len": paint.marked_len, "selected_id": selected, "matching": matching,
             "rows": rows.iter().filter(|row| row.info.command != sheprd_commands::Command::Palette).map(|row| json!({"id":row.info.name,"available":row.available,"reason":row.reason,"keys":crate::actions::presentation::shortcut_labels(&self.terminal, &self.actions, row)})).collect::<Vec<_>>(),
             "available": available, "total": total, "field_focused": session.focus.is_focused(window),
-            "retirement_pending": self.actions.palette.retiring.is_some(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations})
+            "retirement_pending": !self.input_port.core.is_idle(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations})
     }
 }
 
@@ -86,9 +82,8 @@ pub(crate) fn launch_fixture(smoke: &mut Smoke, cx: &mut gpui::Context<Smoke>) -
             .link
             .install(generation, crate::mock_peer::connect());
         smoke.terminal.open = true;
-        smoke.terminal.needs_focus = true;
     } else {
-        smoke.setup_input.set_text("qa@private-core".into());
+        smoke.set_host_text("qa@private-core");
         smoke.connect_core(cx);
     }
     cx.notify();

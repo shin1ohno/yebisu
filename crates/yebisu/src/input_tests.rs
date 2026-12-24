@@ -34,7 +34,7 @@ fn saved_target_and_delayed_load_never_change_p0_input(cx: &mut gpui::TestAppCon
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.apply_setup_result(Ok(Reply::Loaded("user@saved".into(), "pin".into())));
-            assert_eq!(this.setup_input.text, "user@saved");
+            assert_eq!(this.host_text(), "user@saved");
             assert!(this.input.text.is_empty());
             this.smoke_mode = true;
             this.focus.focus(window, cx);
@@ -46,10 +46,10 @@ fn saved_target_and_delayed_load_never_change_p0_input(cx: &mut gpui::TestAppCon
                 this.input.text, "P0-input",
                 "late Load overwrote typed text"
             );
-            assert_eq!(this.setup_input.text, "user@late");
+            assert_eq!(this.host_text(), "user@late");
             this.smoke_mode = false;
             this.replace_text_in_range(Some(0..9), "other@host", window, cx);
-            assert_eq!(this.setup_input.text, "other@host");
+            assert_eq!(this.host_text(), "other@host");
             assert_eq!(this.input.text, "P0-input");
         });
     });

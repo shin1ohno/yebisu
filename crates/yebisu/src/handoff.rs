@@ -1,13 +1,10 @@
-//! Local selection and a bounded asynchronous paste barrier.
+//! Local selection, and what a paste is made of.
 use crate::{
-    terminal_input::{Destination, GeneratedInput},
+    terminal_input::Destination,
     terminal_painter::{Highlight, Tint},
 };
-use sheprd_client::{
-    clipboard::ClipboardImageCancellation,
-    protocol::{ClientPaneInputEvent, FrameData, PaneSurfaceFrame},
-};
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use sheprd_client::protocol::{ClientPaneInputEvent, FrameData, PaneSurfaceFrame};
+use std::{ops::Range, sync::Arc};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
@@ -16,7 +13,6 @@ pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const IMAGE_LIMIT: usize = 128 * 1024 * 1024;
 pub(crate) const PIXEL_LIMIT: u64 = 64 * 1024 * 1024;
-pub(crate) const EVENT_LIMIT: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
@@ -28,13 +24,7 @@ pub(crate) struct Handoff {
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     pub qa_image_ready: bool,
     #[cfg(test)]
-    pub clipboard_reads: usize,
-    #[cfg(test)]
-    pub publication_gate: Option<AsyncPublicationGate>,
-    #[cfg(test)]
     pub clipboard_writes: usize,
-    #[cfg(test)]
-    pub completion_gate: Option<gpui::Task<()>>,
     pub touch_owner: Option<TouchOwner>,
     /// A finger held on a terminal cell that may still drag out a range
     /// (handoff_view/hold_selection.rs). Cleared by every `cancel`.
@@ -49,17 +39,6 @@ pub(crate) struct Handoff {
     pub drag_select: bool,
     pub copy_on_select: bool,
     pub serial: u64,
-    pub preparing: bool,
-    // Count workers even after cancellation, so repeated switching stays bounded.
-    pub workers: usize,
-    #[cfg(test)]
-    pub core_timeout: Option<std::time::Duration>,
-    #[cfg(test)]
-    pub core_test: Option<Arc<crate::handoff_ticket::TestHooks>>,
-    pub core_ticket: Option<crate::handoff_ticket::PasteTicket>,
-    pub cancellation: Option<ClipboardImageCancellation>,
-    pub held: VecDeque<GeneratedInput>,
-    pub refused_tail: bool,
 }
 impl Handoff {
     pub fn sync(&mut self, stamp: Option<Stamp>) {
@@ -71,10 +50,10 @@ impl Handoff {
             self.stamp = stamp;
         }
     }
-    pub fn blocks_input(&self) -> bool {
+    pub fn is_selecting(&self) -> bool {
         self.select_mode || (self.selection.is_some() && !self.passive_highlight)
     }
-    /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
+    /// Typing in the terminal ends the selection there.
     pub fn resume_typing(&mut self) {
         self.touch_owner = None;
         self.hold = None;
@@ -88,30 +67,11 @@ impl Handoff {
             self.selection = None;
         }
     }
+    /// Ends a gesture in progress; an established selection stays.
     pub fn cancel(&mut self) {
         self.touch_owner = None;
         self.hold = None;
-        if let Some(ticket) = self.core_ticket.take() {
-            ticket.cancel();
-        }
-        if let Some(c) = self.cancellation.take() {
-            c.cancel();
-        }
         self.serial = self.serial.wrapping_add(1);
-        self.preparing = false;
-        self.refused_tail = false;
-        self.held.clear();
-    }
-    pub fn hold(&mut self, event: GeneratedInput) -> bool {
-        if self.refused_tail {
-            return false;
-        }
-        if self.held.len() >= EVENT_LIMIT {
-            self.cancel();
-            return false;
-        }
-        self.held.push_back(event);
-        true
     }
 }
 

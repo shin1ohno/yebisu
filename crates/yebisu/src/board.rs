@@ -259,7 +259,6 @@ pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
 
 fn end_navigation(terminal: &mut TerminalView, shown: bool) {
     terminal.navigating = None;
-    terminal.restore_keys = true;
     if terminal.switch.awaits_projection() {
         if shown {
             terminal.switch.answer();
@@ -271,9 +270,6 @@ fn end_navigation(terminal: &mut TerminalView, shown: bool) {
 
 impl Smoke {
     pub(crate) fn select_host(&mut self, host: &str) {
-        self.input_transition(|this| this.select_host_inner(host))
-    }
-    pub(crate) fn select_host_inner(&mut self, host: &str) {
         let kind = if self.terminal.reconnect.target == host {
             self.terminal.herdr_kind()
         } else if !self.board.hidden.contains_key(host) && self.board.hidden_core.contains_key(host)
@@ -282,11 +278,7 @@ impl Smoke {
         } else {
             HerdrKind::Herdr1
         };
-        self.select_host_kind_inner(host, kind);
-    }
-
-    pub(crate) fn select_host_kind(&mut self, host: &str, kind: HerdrKind) {
-        self.input_transition(|this| this.select_host_kind_inner(host, kind))
+        self.select_host_kind(host, kind);
     }
 
     pub(crate) fn terminal_for(&self, host: &str, kind: HerdrKind) -> Option<&TerminalView> {
@@ -308,15 +300,7 @@ impl Smoke {
         }
     }
 
-    fn select_host_kind_inner(&mut self, host: &str, kind: HerdrKind) {
-        if !self.terminal.open {
-            let marked = if self.smoke_mode {
-                self.input.marked.is_some()
-            } else {
-                self.setup_input.marked.is_some()
-            };
-            self.terminal.input.retain_discard(marked);
-        }
+    pub(crate) fn select_host_kind(&mut self, host: &str, kind: HerdrKind) {
         self.handoff.cancel();
         self.handoff.selection = None;
         if self.terminal.reconnect.target == host && self.terminal.herdr_kind() == kind {
@@ -325,10 +309,8 @@ impl Smoke {
         }
         if self.terminal.reconnect.target != host {
             // Every host stays connected (owner, 2026-12-06): leaving a
-            // destination keeps its Herdr 2 worker and tunnel. Its queued
-            // input is cancelled here and its paste by `handoff.cancel`
-            // above; keys the worker already handed to the SDK still reach
-            // that host, never this one.
+            // destination keeps its Herdr 2 worker and tunnel, and what was
+            // typed or pasted there still goes there, never to this one.
             let previous_core = if self.terminal.core_mode {
                 Some(&mut self.terminal)
             } else {
@@ -338,20 +320,13 @@ impl Smoke {
             };
             if let Some(previous) = previous_core {
                 previous.note_listed();
-                if let Some(core) = &previous.core {
-                    core.invalidate_input();
-                }
             }
             // The left host's key copy stays bound, so its settings read
             // stops here rather than at the next draw.
             if self.host_entry_field.is_some() {
                 self.invalidate_host_entry();
             }
-        } else if let Some(core) = &self.terminal.core {
-            core.invalidate_input();
         }
-        self.terminal.input.detach();
-        let discarded = self.terminal.input.requires_gesture();
         let mut next = match kind {
             HerdrKind::Herdr1 => self.board.hidden.remove(host),
             HerdrKind::Herdr2 => self.board.hidden_core.remove(host),
@@ -363,10 +338,8 @@ impl Smoke {
         if std::mem::take(&mut next.auto_connected) {
             next.reconnect.core_session_on_return = None;
         }
-        next.input.retain_discard(discarded);
         self.carry_terminal_settings(&mut next);
-        let mut previous = std::mem::replace(&mut self.terminal, next);
-        previous.input.detach();
+        let previous = std::mem::replace(&mut self.terminal, next);
         if !previous.reconnect.target.is_empty() {
             let hidden = if previous.core_mode {
                 &mut self.board.hidden_core
@@ -376,11 +349,8 @@ impl Smoke {
             hidden.insert(previous.reconnect.target.clone(), previous);
         }
         self.terminal.reconnect.target = host.to_owned();
-        self.terminal.input.detach();
         self.terminal.size = None;
         self.terminal.open = true;
-        self.terminal.needs_focus = true;
-        self.terminal.restore_keys = true;
         // What is typed from here on is for the host the person chose, once
         // it shows a terminal.
         self.terminal.switch.ask(Until::Frame, Instant::now());
@@ -445,20 +415,10 @@ impl Smoke {
         boot: &str,
         generation: u64,
     ) -> crate::Result<()> {
-        self.input_transition(|this| this.navigate_board_inner(host, target, boot, generation))
-    }
-    pub(crate) fn navigate_board_inner(
-        &mut self,
-        host: &str,
-        target: Target,
-        boot: &str,
-        generation: u64,
-    ) -> crate::Result<()> {
         if self.terminal_for(host, HerdrKind::Herdr1).is_none() {
             return Err(crate::Error::Ssh("Stale board row; tap again".into()));
         }
-        self.select_host_kind_inner(host, HerdrKind::Herdr1);
-        self.terminal.input.detach();
+        self.select_host_kind(host, HerdrKind::Herdr1);
         let terminal = &mut self.terminal;
         let mut live = terminal
             .link

@@ -79,7 +79,7 @@ impl Smoke {
     pub(crate) fn sh1_152_advance_e1_text(&self, window: &mut Window, cx: &mut Context<Self>) {
         if std::env::var_os("YEBISU_SH1_152_AUTO_MARKERS").is_none()
             || case() != "E1-text"
-            || !self.terminal.input.ready
+            || !self.terminal.at_size()
             || !window.is_window_active()
             || self.sh1_152_e1_text_command().is_none()
         {
@@ -94,9 +94,8 @@ impl Smoke {
             if !window.is_window_active() {
                 return;
             }
-            this.refresh_terminal_input();
             this.sync_handoff();
-            if this.terminal.input.ready && this.handoff.stamp.is_some() {
+            if this.terminal.at_size() && this.handoff.stamp.is_some() {
                 this.sh1_152_command(command, window, cx);
                 this.menu_qa.e1_text_ended = command == "End";
             }
@@ -212,18 +211,13 @@ impl Smoke {
     }
 
     fn sh1_152_marker(&mut self, edge: &str) {
-        self.refresh_terminal_input();
         self.sync_handoff();
         let Some(destination) = self.handoff.stamp.as_ref().map(|s| s.destination.clone()) else {
             return;
         };
         let text = format!("sh1-152-{edge}-{}-{}", case(), self.menu_qa.stage);
         let event = sheprd_client::protocol::ClientPaneInputEvent::Paste(text);
-        let result = if let Some(core) = &self.terminal.core {
-            core.send(crate::core::Command::Input((&destination).into(), event))
-        } else {
-            self.terminal.link.send_verified(&destination, event)
-        };
+        let result = self.send_input(&(&destination).into(), event);
         self.observation.record(serde_json::json!({"kind":"sh1-152-marker", "edge":edge, "case":case(), "stage":self.menu_qa.stage,"sent":result.is_ok()}));
         // qa.state: the stage of the last marker and one count per edge, so a
         // test waits for the marker it pressed for and then for that text at the peer.
@@ -263,7 +257,7 @@ impl Smoke {
                 self.handoff.selection = None;
                 self.handoff.select_mode = false;
                 self.handoff.drag_select = false;
-                self.terminal_focus.focus(window, cx);
+                self.input_port.focus.focus(window, cx);
                 if case().contains("key") {
                     window.dismiss_virtual_keyboard();
                 } else {
@@ -277,7 +271,7 @@ impl Smoke {
                 self.menu_qa.begun = Some(self.menu_qa.stage);
                 cx.notify();
                 if case().starts_with("E1") {
-                    self.focus.focus(window, cx);
+                    self.input_port.focus.focus(window, cx);
                 }
             }
             "Select" => {
@@ -318,7 +312,7 @@ impl Smoke {
                 crate::qa_ax::count("sh152_selection");
             }
             "Restore" => {
-                self.terminal_focus.focus(window, cx);
+                self.input_port.focus.focus(window, cx);
                 if case().contains("key") {
                     window.dismiss_virtual_keyboard();
                 } else {
@@ -381,7 +375,6 @@ impl Smoke {
         match case().as_str() {
             "E3a" | "E3i" | "E3a-core" => {
                 let result = if let Some(core) = &self.terminal.core {
-                    self.terminal.input.detach();
                     core.send(crate::core::Command::Split)
                 } else {
                     // The mock peer publishes a newly focused pane at its

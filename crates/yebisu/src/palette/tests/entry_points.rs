@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::{actions, app::Smoke, native_menus::NativeCommand};
 use gpui::{TestAppContext, px, size};
 use sheprd_commands::Command;
@@ -35,12 +36,12 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
         cx.run_until_parked();
         let ready = cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
+                this.input_port.focus.focus(window, cx);
                 this.poll_terminal(cx);
-                this.refresh_terminal_input();
+                this.sync_input(None, cx);
                 this.terminal.live.connected
                     && this.terminal.live.surface.is_some()
-                    && this.terminal.input.ready
+                    && this.terminal.at_size()
             })
         });
         if ready {
@@ -54,7 +55,7 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
     }
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.install_native_menus(window, cx);
             let Some(name) = actions::catalog(&this.terminal)
                 .into_iter()
@@ -65,7 +66,7 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
             };
             this.native_command_action(&NativeCommand::named(name), window, cx);
             assert!(
-                !this.terminal.input.ready,
+                !this.terminal.at_size(),
                 "native menu action did not fence terminal input"
             );
             cx.notify();

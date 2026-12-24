@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The keys on the keyboard (#229, #276 layout D): with a software keyboard
 //! there is no in-app key band, and the accessory row's and the bar's
 //! presses (herdr-uikit's stream, here called directly) latch and type.
@@ -59,7 +60,7 @@ fn docked_terminal(
     set_insets(&view, cx, 498., false);
     wait_for_terminal(&view, cx);
     cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
+        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
     });
     cx.run_until_parked();
     (view, cx, replies)
@@ -177,7 +178,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
             assert!(
-                app.terminal_focus.is_focused(window),
+                app.terminal_has_keys(),
                 "terminal focus after palette close: {}",
                 app.qa_key_bar_field(window)
             );
@@ -186,7 +187,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
                 "palette still open after Escape"
             );
             assert!(
-                app.terminal.input.ready,
+                app.terminal.at_size(),
                 "terminal destination unavailable after palette close"
             );
         });

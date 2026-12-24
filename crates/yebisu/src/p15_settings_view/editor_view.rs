@@ -14,7 +14,7 @@ use crate::{
     settings_pages::Page,
     settings_sheet::button,
 };
-use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*};
+use gpui::{AnyElement, Context, div, prelude::*};
 use std::time::Instant;
 
 impl Smoke {
@@ -83,23 +83,6 @@ impl Smoke {
                         crate::hosts::settings_file_guard::current_epoch() == Some(token.epoch)
                     })
             })
-    }
-
-    pub(crate) fn host_entry_accepts_key(&self, event: &KeyDownEvent, window: &Window) -> bool {
-        let modifiers = event.keystroke.modifiers;
-        self.host_entry_current()
-            && self
-                .host_entry_focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && event
-                .keystroke
-                .key_char
-                .as_ref()
-                .is_some_and(|text| !text.is_empty() && text.chars().all(|ch| !ch.is_control()))
     }
 
     pub(crate) fn reconcile_host_entry(&mut self, cx: &mut Context<Self>) {

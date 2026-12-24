@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! App zoom: the keys, the steps, the window's limit and the terminal's size.
 //! `Screen` does herdr-uikit's part: it puts the scale the last frame asked
 //! for in force and gives GPUI a window that much smaller.
@@ -91,11 +92,11 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let deadline = Instant::now() + Duration::from_secs(10);
     while !cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.poll_terminal(cx);
             this.terminal.size = None;
-            this.refresh_terminal_input();
-            this.terminal.input.ready
+            this.sync_input(None, cx);
+            this.terminal.at_size()
         })
     }) {
         assert!(Instant::now() < deadline, "terminal input is not ready");

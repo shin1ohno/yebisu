@@ -172,7 +172,7 @@ impl Smoke {
             .presenter
             .revoked(window.window_handle(), ticket.token);
         if !window.is_window_active()
-            || !self.terminal_focus.is_focused(window)
+            || !self.terminal_has_keys()
             || self.handoff.stamp.is_none()
             || ticket.stamp != self.handoff.stamp
             || ticket.selection != selection
@@ -191,7 +191,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<MenuToken> {
-        self.terminal_focus.focus(window, cx);
+        self.input_port.focus.focus(window, cx);
         self.publish_native_edits(window);
         self.dismiss_edit_menu(window);
         let token = self
@@ -217,7 +217,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let availability = self.native_edit_availability(window);
+        let availability = self.native_edit_availability();
         self.edit_menu_check(window);
         let selection = self.handoff.selection.as_ref().map(SelectionKey::from);
         let allowed = token.is_none_or(|token| {

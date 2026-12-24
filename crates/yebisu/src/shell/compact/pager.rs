@@ -255,7 +255,7 @@ impl Smoke {
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
-            self.input_transition(|this| this.focus_herdr1_page(shown, pane))
+            self.focus_herdr1_page(shown, pane)
         };
         if let Err(error) = result {
             self.terminal.live.status = error.to_string();
@@ -292,7 +292,6 @@ impl Smoke {
         };
         let state = (&mut terminal.navigating, &mut terminal.switch);
         navigation.begin(handle, &mut live, state, true);
-        terminal.input.detach();
         Ok(())
     }
 }

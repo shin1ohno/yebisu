@@ -267,12 +267,11 @@ impl Badge {
 }
 
 impl Smoke {
-    /// Taps go through PR 40's `input_transition`, like the board's.
     pub(crate) fn sidebar_tap(&mut self, tap: SidebarTap) -> crate::Result<()> {
-        self.input_transition(|this| match tap {
+        match tap {
             SidebarTap::Host(host) => {
-                this.shell.sidebar.reveal_host(&host);
-                this.select_host_inner(&host);
+                self.shell.sidebar.reveal_host(&host);
+                self.select_host(&host);
                 Ok(())
             }
             SidebarTap::Space {
@@ -280,14 +279,14 @@ impl Smoke {
                 id,
                 boot,
                 generation,
-            } => this.navigate_board_inner(&host, Target::Space(id), &boot, generation),
+            } => self.navigate_board(&host, Target::Space(id), &boot, generation),
             SidebarTap::Agent {
                 host,
                 pane,
                 boot,
                 generation,
-            } => this.navigate_board_inner(&host, Target::Agent(pane), &boot, generation),
-        })
+            } => self.navigate_board(&host, Target::Agent(pane), &boot, generation),
+        }
     }
 
     pub(super) fn tap_row(

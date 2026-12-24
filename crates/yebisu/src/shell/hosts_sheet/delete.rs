@@ -144,7 +144,6 @@ pub(crate) fn settle(offset: f32, width: f32) -> f32 {
 fn disconnect(view: &mut TerminalView) {
     view.core.take();
     view.link.pause();
-    view.input.detach();
     view.open = false;
 }
 
@@ -235,7 +234,7 @@ impl Smoke {
                 // hidden ones and is closed below.
                 self.select_host(&next);
             } else {
-                self.input_transition(Self::clear_selected_terminal);
+                self.clear_selected_terminal();
             }
         }
         for mut view in [
@@ -255,7 +254,6 @@ impl Smoke {
     fn clear_selected_terminal(&mut self) {
         self.handoff.cancel();
         self.handoff.selection = None;
-        self.terminal.input.detach();
         let mut next = TerminalView::default();
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);
@@ -266,8 +264,8 @@ impl Smoke {
 
     /// Reply hook (`apply_setup_result`): the host is gone from disk.
     pub(crate) fn hosts_after_delete(&mut self, hosts: &SavedHosts, deleted: &str) {
-        if self.setup_input.text.trim() == deleted {
-            self.setup_input.set_text(hosts.selected.clone());
+        if self.host_text().trim() == deleted {
+            self.set_host_text(&hosts.selected);
         }
         let sheet = &mut self.shell.hosts_sheet;
         sheet.swipes.retain(&hosts.targets);

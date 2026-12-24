@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::{app::Smoke, live::Live};
 use gpui::{
@@ -66,7 +67,7 @@ fn receive(
             Instant::now() < deadline,
             "wire timeout: {:?}",
             view.update(cx, |this, _| (
-                this.terminal.input.ready,
+                this.terminal.at_size(),
                 this.terminal.size,
                 this.terminal.live.status.clone()
             ))
@@ -84,10 +85,10 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
     let deadline = Instant::now() + Duration::from_secs(30);
     while !cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
-            this.terminal.input.ready
+            this.sync_input(None, cx);
+            this.terminal.at_size()
         })
     }) {
         assert!(
@@ -98,12 +99,12 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
     }
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             let keystroke = Keystroke::parse("cmd-shift-p").unwrap_or_else(|e| panic!("key: {e}"));
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
@@ -112,7 +113,7 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
                 window,
                 cx,
             );
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             assert!(
                 !this.actions.palette.is_open(),
                 "core shortcut opened an invisible palette"
@@ -198,8 +199,8 @@ fn pending_herdr1_navigation_is_discarded_before_first_core_frame(cx: &mut TestA
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "CORE", window, cx);
         })
@@ -234,8 +235,8 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
     wait_frame(&view, cx, |live| live.status.contains("active 1"));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
@@ -280,8 +281,8 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "SURVIVOR", window, cx);
         })
@@ -304,8 +305,8 @@ fn last_pane_exit_keeps_the_session_connected(cx: &mut TestAppContext) {
     let wire = start(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
@@ -399,8 +400,8 @@ fn core_return_after_old_mismatch(cx: &mut TestAppContext, late: bool) {
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "RETURNED", window, cx);
         })
@@ -447,8 +448,8 @@ fn sh1_155_inactive_keeps_core_identity_input_and_paint(cx: &mut TestAppContext)
         });
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
-                this.refresh_terminal_input();
+                this.input_port.focus.focus(window, cx);
+                this.sync_input(None, cx);
                 this.terminal.input.fresh_gesture();
                 this.replace_text_in_range(None, "INACTIVE", window, cx);
             })

@@ -58,7 +58,7 @@ fn trust_is_bound_to_the_scanned_target(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.shell.hosts_sheet.add = Some(comparing());
-            this.setup_input.set_text(HOST.into());
+            this.set_host_text(HOST);
             // The pending key was scanned for another host: refused, no job.
             this.setup.pending = Some(("user@other.host".into(), pending_key()));
             this.hosts_trust(cx);

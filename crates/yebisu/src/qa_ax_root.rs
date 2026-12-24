@@ -65,15 +65,10 @@ impl Smoke {
         };
         let live = &self.terminal.live;
         let pane = crate::board::snapshot(live).and_then(|s| s.focused_pane_id.clone());
-        let input_pane = self
-            .terminal
-            .input
-            .destination
-            .as_ref()
-            .and_then(|d| match &d.target {
-                crate::terminal::InputTarget::Pane(id) => Some(id.clone()),
-                crate::terminal::InputTarget::Popup(_) => None,
-            });
+        let input_pane = self.terminal.destination().and_then(|d| match d.target {
+            crate::terminal::InputTarget::Pane(id) => Some(id),
+            crate::terminal::InputTarget::Popup(_) => None,
+        });
         // The second E5 scene's root (edit_menu_qa_scenes.rs); host tests
         // have no SH1-152 scenes.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -150,18 +145,7 @@ impl Smoke {
             ),
             // A paste is being prepared or sent (a test waits for it to end
             // before the next case's marker, which the old tests slept for).
-            (
-                "pasting",
-                json!(
-                    self.handoff.preparing
-                        || self.handoff.workers != 0
-                        || self
-                            .handoff
-                            .core_ticket
-                            .as_ref()
-                            .is_some_and(|ticket| !ticket.is_finished())
-                ),
-            ),
+            ("pasting", json!(self.input_port.pastes.running != 0)),
             ("second", json!(second)),
             ("peer", super::peer::field()),
             // #229: where the terminal keys show, the keyboard's placement,
@@ -170,7 +154,13 @@ impl Smoke {
             // UI test redesign S6: the P0 smoke screen's input text (what
             // the field draws), the terminal's font size, the local theme
             // and the selected host (P11, P15).
-            ("p0_input", json!(self.input.text)),
+            (
+                "p0_input",
+                json!(
+                    self.field_text(crate::input_port::world::field::SMOKE)
+                        .unwrap_or_default()
+                ),
+            ),
             ("font_size", json!(self.terminal_font_metrics(window).0)),
             ("theme", json!(self.local_theme.key())),
             ("host", json!(self.terminal.reconnect.target)),

@@ -1,13 +1,11 @@
 //! Connection-scoped terminal search. Modeled on the pinned fork's find.rs.
 //! The caller serializes send/registration with the connection reader mailbox.
 pub(crate) mod adapter;
-pub(crate) mod closing_press;
 pub(crate) mod field;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_probe;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_queries;
-pub(crate) mod retirement;
 use sheprd_client::scrollback::{
     CopySearchParams, CopySearchResult, MAX_SEARCH_QUERY_BYTES, SearchDirection, TextPoint,
 };

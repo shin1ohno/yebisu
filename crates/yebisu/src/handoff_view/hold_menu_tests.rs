@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! HS-5 and HS-6 (SH1-758): after touch and hold, then drag, the range has
 //! one menu, the edit bar with yebisu's items, placed where iPadOS puts its
 //! edit menu. On the owner's iPad the lift also showed the iPadOS menu

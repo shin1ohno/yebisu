@@ -324,7 +324,7 @@ impl Smoke {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
         match target.kind {
-            HerdrKind::Herdr1 => self.input_transition(|this| this.close_workspace(target))?,
+            HerdrKind::Herdr1 => self.close_workspace(target)?,
             HerdrKind::Herdr2 => match self.doc_space(&target.space) {
                 Some(space) => {
                     self.try_core_command(crate::core::Command::CloseDocSpace(space.id))?;
@@ -438,7 +438,6 @@ impl Smoke {
         };
         let state = (&mut terminal.navigating, &mut terminal.switch);
         navigation.begin(handle, &mut live, state, moves);
-        terminal.input.detach();
         Ok(())
     }
 

@@ -124,7 +124,7 @@ fn flush_turn(
                     }
                     this.observation.record(serde_json::json!({
                         "kind":"p13-barrier","label":label,"flushed":flushed,
-                        "ready":this.terminal.input.ready,"turns":turns
+                        "ready":this.terminal.at_size(),"turns":turns
                     }));
                     this.p13_native_barrier(label);
                     true
@@ -173,7 +173,7 @@ impl Smoke {
                 let _ = weak.update(cx, |this, cx| {
                     this.p13_native_barrier("old-before-close");
                     this.close_find(window, cx);
-                    this.observation.record(serde_json::json!({"kind":"p13-close","focused":this.terminal_focus.is_focused(window),"active":this.find.is_some()}));
+                    this.observation.record(serde_json::json!({"kind":"p13-close","focused":this.terminal_has_keys(),"active":this.find.is_some()}));
                     cx.notify();
                 });
             });

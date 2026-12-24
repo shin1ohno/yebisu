@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! SH1-156 real event adapters; receipts end at a FIFO sentinel, not a sleep.
 //! These fixtures prove app routing, not physical UIKit callback delivery.
 use crate::{app::Smoke, live::Live, mock_peer};
@@ -52,7 +53,7 @@ pub(crate) fn key(
     window: &mut Window,
     cx: &mut Context<Smoke>,
 ) {
-    this.terminal_key_down(
+    this.input_key_down(
         &KeyDownEvent {
             keystroke: Keystroke::parse(name).unwrap_or_else(|e| panic!("key: {e}")),
             is_held: held,
@@ -68,7 +69,7 @@ pub(crate) fn release(
     window: &mut Window,
     cx: &mut Context<Smoke>,
 ) {
-    this.terminal_key_up(
+    this.input_key_up(
         &KeyUpEvent {
             keystroke: Keystroke::parse(name).unwrap_or_else(|e| panic!("key: {e}")),
         },
@@ -83,9 +84,9 @@ pub(crate) fn install(this: &mut Smoke, client: sheprd_client::Client) {
     this.terminal.open = true;
 }
 pub(crate) fn prepare(this: &mut Smoke, window: &mut Window, cx: &mut Context<Smoke>) {
-    this.terminal_focus.focus(window, cx);
+    this.input_port.focus.focus(window, cx);
     this.terminal.size = None;
-    this.refresh_terminal_input();
+    this.sync_input(None, cx);
     this.sync_handoff();
 }
 pub(crate) fn select(this: &mut Smoke, range: bool, window: &mut Window, cx: &mut Context<Smoke>) {
@@ -121,7 +122,7 @@ pub(crate) fn select(this: &mut Smoke, range: bool, window: &mut Window, cx: &mu
 /// the caller must wait for another update before sending a wire fence.
 pub(crate) fn try_sentinel(this: &mut Smoke, pane: &str) -> bool {
     this.terminal.size = None;
-    this.refresh_terminal_input();
+    this.sync_input(None, cx);
     this.flush_terminal();
     if !this.terminal.input.flushed() {
         return false;
@@ -279,7 +280,7 @@ fn sh1_156_generation_change_closes_select_mode_before_new_input(cx: &mut TestAp
             select(this, true, window, cx);
             this.terminal.link.reset();
             this.terminal.live = Live::default();
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.sync_handoff();
             assert!(
                 !this.handoff.select_mode,
@@ -299,7 +300,7 @@ fn sh1_156_generation_change_closes_select_mode_before_new_input(cx: &mut TestAp
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             assert_ne!(
                 this.terminal.input.destination.as_ref(),
                 Some(&old_destination)

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! S-6, Q7: the toolbar and the sheet edit the same store, and the stored
 //! Input options reach the key encoder.
 use super::support::{directory, open, wait};

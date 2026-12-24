@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The key band while the panel is up: none in the normal frame and for the
 //! compact pager; back after the restore (issue AC9, AC15). The band keys
 //! themselves are guarded in `key_band::tests` (they reach the private

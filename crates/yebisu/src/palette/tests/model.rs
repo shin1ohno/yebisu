@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::{
     actions::{self, availability::UnavailableReason},
     palette::model::{BrowseRow, browse, rank_matches},

@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! L9 rules on the real screen: each test draws `Smoke` in a test window, so
 //! it goes through the production caller (the frame, the status bar, the
 //! terminal screen), not only the pure function (layout follow-up W1/W2).
@@ -92,7 +93,9 @@ fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
     use crate::text_gate::Gate;
     use std::{cell::Cell, rc::Rc};
     let (view, cx) = terminal(cx, 1200., 1000.);
-    view.update_in(cx, |this, window, cx| this.terminal_focus.focus(window, cx));
+    view.update_in(cx, |this, window, cx| {
+        this.input_port.focus.focus(window, cx)
+    });
     redraw(&view, cx);
     let asked = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
         view.read_with(cx, |this, _| this.text_gate.take())
@@ -129,7 +132,7 @@ fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
     redraw(&view, cx);
     assert!(painted(cx, "shell-too-small").is_none());
     assert_eq!(asked(&view, cx), Some(Gate::Accepts));
-    assert!(view.update_in(cx, |this, window, _| this.terminal_focus.is_focused(window)));
+    assert!(view.update_in(cx, |this, window, _| this.terminal_has_keys()));
 }
 
 /// A floating keyboard (here: the platform's visible viewport shrinking

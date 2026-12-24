@@ -21,6 +21,8 @@ mod app_setup;
 #[cfg(any(target_os = "ios", test))]
 mod input;
 #[cfg(any(target_os = "ios", test))]
+mod input_port;
+#[cfg(any(target_os = "ios", test))]
 mod input_target;
 
 fn main() {
@@ -62,8 +64,6 @@ mod split_keyboard_qa;
 mod terminal_links;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_view;
-#[cfg(any(target_os = "ios", test))]
-mod text_gate;
 #[cfg(any(target_os = "ios", test))]
 mod text_scale;
 
@@ -232,11 +232,6 @@ mod discard_connection_tests;
 
 #[cfg(test)]
 mod direct_text_recovery_tests;
-
-#[cfg(any(target_os = "ios", test))]
-mod input_retirement;
-#[cfg(target_os = "ios")]
-mod native_retirement;
 
 #[cfg(test)]
 mod sh1_156_tap_tests;

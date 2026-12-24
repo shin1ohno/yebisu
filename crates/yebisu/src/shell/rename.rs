@@ -302,8 +302,6 @@ pub(crate) struct RenameSession {
     pub(crate) phase: Phase,
     /// Dropped after `Dismissed`, once a commit has been sent.
     pub(crate) control: Option<Box<dyn FieldControl>>,
-    /// `terminal.input.retirement_revision()` right after the open's detach.
-    pub(crate) revision_at_open: u64,
     /// Renders in a row that did not draw the anchor (Q-R5).
     pub(crate) missed: u8,
     /// A commit was sent: a session sends at most one request.
@@ -335,6 +333,8 @@ impl std::fmt::Debug for RenameSession {
 
 #[derive(Default)]
 pub(crate) struct RenameState {
+    /// Why the field closed under the person, until they saw it (#270).
+    ended: Option<&'static str>,
     pub(crate) session: Option<RenameSession>,
     /// The name sent and shown until the host confirms or refuses it.
     pub(crate) pending: Option<PendingLabel>,
@@ -419,6 +419,16 @@ impl Smoke {
         self.shell.rename.session.is_some()
     }
 
+    /// The field closed under the person: why, until a Return, an Escape or
+    /// a tap says that they saw it.
+    pub(crate) fn rename_ended(&self) -> Option<&'static str> {
+        self.shell.rename.ended
+    }
+
+    pub(crate) fn dismiss_ended_rename(&mut self) {
+        self.shell.rename.ended = None;
+    }
+
     /// A native field (the search panel's or the rename field) holds first
     /// responder: keys, retirement and the key band leave the terminal alone.
     pub(crate) fn native_field_open(&self) -> bool {
@@ -500,12 +510,7 @@ impl Smoke {
             self.terminal.live.status = FieldError::AlreadyPresented.reason().into();
             return;
         }
-        // What the search panel gives up when it opens: composition is
-        // dropped, a Paste being prepared is cancelled, no palette.
         self.actions.palette.retire();
-        self.actions.consumed.clear();
-        self.terminal.input.detach();
-        let revision_at_open = self.terminal.input.retirement_revision();
         self.shell.rename.next_session += 1;
         self.shell.rename.session = Some(RenameSession {
             id: self.shell.rename.next_session,
@@ -513,7 +518,6 @@ impl Smoke {
             anchor,
             phase: Phase::Measuring,
             control: None,
-            revision_at_open,
             missed: 0,
             committed: false,
             closing: false,
@@ -521,9 +525,7 @@ impl Smoke {
             placed: None,
             events: None,
         });
-        // Registered first: `sync_handoff` now yields no stamp.
         self.handoff.sync(None);
-        self.handoff.cancel();
         self.handoff.select_mode = false;
     }
 
@@ -623,7 +625,6 @@ impl Smoke {
             if let Some(reason) = reason {
                 self.terminal.live.status = reason.into();
             }
-            self.refresh_terminal_input();
         }
         cx.notify();
     }
@@ -701,16 +702,10 @@ impl Smoke {
                 if session.anchor == RenameAnchor::RailHeader {
                     self.dismiss_rail_menu();
                 }
-                if restored == FieldRestored::Text {
-                    self.terminal
-                        .input
-                        .release_after_native_search(session.revision_at_open);
-                }
-                if let Some(reason) = session.held {
-                    self.terminal.input.hold_until_tap(reason);
-                }
-                self.refresh_terminal_input();
-                window.notify_text_input_changed(&self.terminal_focus);
+                tracing::debug!(?restored, "the rename field gave the keyboard back");
+                // #270: what the person still types was meant for the field.
+                self.shell.rename.ended = session.held;
+                self.sync_input(Some(window), cx);
             }
         }
         cx.notify();
@@ -731,7 +726,6 @@ impl Smoke {
         if session.phase == Phase::Measuring {
             self.shell.rename.session = None;
             self.terminal.live.status = reason.into();
-            self.refresh_terminal_input();
             return;
         }
         if session.closing {

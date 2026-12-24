@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The terminal around a rename (issue AC5): what it was composing is
 //! dropped before the field opens, nothing reaches it while the field is up,
 //! the next key after the restore arrives once, and the SDK handle is

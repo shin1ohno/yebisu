@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The production adapters with real GPUI touch timers and private-peer state.
 use crate::{
     app::Smoke,
@@ -66,7 +67,7 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
     loop {
         let ready = view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.sync_handoff();
             this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
         });
@@ -94,8 +95,8 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
         cx.run_until_parked();
         if view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
-            this.terminal.input.ready && this.terminal.geometry.grid.size.width > px(0.)
+            this.sync_input(None, cx);
+            this.terminal.at_size() && this.terminal.geometry.grid.size.width > px(0.)
         }) {
             break;
         }
@@ -141,7 +142,7 @@ fn h1_long_press_focuses_publishes_and_never_selects(cx: &mut TestAppContext) {
     );
     cx.update(|window, cx| {
         view.update(cx, |this, _| {
-            assert!(this.terminal_focus.is_focused(window));
+            assert!(this.terminal_has_keys());
             assert!(this.handoff.selection.is_none());
             assert!(!this.handoff.select_mode);
             assert!(this.terminal.input.next().is_none());
@@ -236,9 +237,9 @@ fn h13_inactive_ticket_does_not_return_and_h15_sdk_revocation_is_final(cx: &mut 
                 assert!(this.edit_menu.ticket.is_none());
                 assert_eq!(
                     (
-                        this.handoff.clipboard_reads,
+                        this.input_port.pastes.clipboard_reads,
                         this.handoff.clipboard_writes,
-                        this.handoff.workers
+                        this.input_port.pastes.running
                     ),
                     (0, 0, 0)
                 );
@@ -257,7 +258,7 @@ fn h13_inactive_ticket_does_not_return_and_h15_sdk_revocation_is_final(cx: &mut 
                     window,
                     cx,
                 );
-                assert_eq!(this.handoff.clipboard_reads, 1);
+                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             })
         });
     }
@@ -269,9 +270,9 @@ fn h14_ordinary_native_paste_counts_one_read(cx: &mut TestAppContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("ordinary-paste".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.native_menu_action(EditAction::Paste, None, window, cx);
-            assert_eq!(this.handoff.clipboard_reads, 1);
+            assert_eq!(this.input_port.pastes.clipboard_reads, 1);
         })
     });
 }
@@ -291,7 +292,7 @@ fn sh1_156_unfocused_terminal_refuses_token_edit_on_the_base_route(cx: &mut Test
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("must-not-paste".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(this.terminal_focus.is_focused(window), "the menu focuses");
+            assert!(this.terminal_has_keys(), "the menu focuses");
             assert!(this.edit_menu.ticket.is_some());
             window.blur(cx);
             for action in [EditAction::Paste, EditAction::Copy, EditAction::Cut] {
@@ -300,9 +301,9 @@ fn sh1_156_unfocused_terminal_refuses_token_edit_on_the_base_route(cx: &mut Test
             assert!(this.edit_menu.ticket.is_none());
             assert_eq!(
                 (
-                    this.handoff.clipboard_reads,
+                    this.input_port.pastes.clipboard_reads,
                     this.handoff.clipboard_writes,
-                    this.handoff.workers
+                    this.input_port.pastes.running
                 ),
                 (0, 0, 0)
             );

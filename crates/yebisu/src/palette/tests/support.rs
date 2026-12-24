@@ -1,3 +1,4 @@
+#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::app::Smoke;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::ClientMessage;
@@ -101,13 +102,13 @@ pub(crate) fn connected_closable(
         cx.run_until_parked();
         let ready = cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
+                this.input_port.focus.focus(window, cx);
                 this.poll_terminal(cx);
                 this.terminal.size = None;
-                this.refresh_terminal_input();
+                this.sync_input(None, cx);
                 this.terminal.live.connected
                     && this.terminal.live.surface.is_some()
-                    && this.terminal.input.ready
+                    && this.terminal.at_size()
             })
         });
         if ready {

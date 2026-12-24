@@ -1,15 +1,13 @@
 //! Drawing for the first-run frame, the Hosts sheet and the Add host sheet.
 //! Colours and sizes follow canvas AddHost.dc.html; no rule lives here.
 use super::{
-    DEVELOPER_BUTTONS, developer_items,
-    field_paint::{FieldPaint, border},
-    name_field::NameField,
-    options_summary,
-    options_view::fingerprint_intro,
+    DEVELOPER_BUTTONS, developer_items, field_paint::border, name_field::NameField,
+    options_summary, options_view::fingerprint_intro,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
+    input_port::{InputField, field::Look, world::field},
     layout::SIDEBAR_WIDTH,
     settings::key_ops::State,
     setup::Job,
@@ -19,8 +17,8 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, Context, ElementId, MouseButton, Rgba, Role, SharedString, Stateful, Window,
-    canvas, div, prelude::*, px, rgb,
+    AnyElement, Context, ElementId, MouseButton, Rgba, Role, SharedString, Stateful, Window, div,
+    prelude::*, px, rgb,
 };
 
 // AddHost.dc.html:29–33
@@ -149,7 +147,7 @@ impl Smoke {
     fn record_setup_observation(&self) {
         self.observation.record(serde_json::json!({
             "kind": "setup", "busy": self.setup.busy, "status": self.setup.status,
-            "target": self.setup_input.text, "fingerprints": self.setup.fingerprints,
+            "target": self.host_text(), "fingerprints": self.setup.fingerprints,
             "key_ready": self.hosts_key_line().is_some(), "hosts": self.setup.hosts,
         }));
     }
@@ -254,7 +252,6 @@ impl Smoke {
                 .flex()
                 .bg(rgb(color::BACKGROUND))
                 .text_color(rgb(color::TEXT))
-                .track_focus(&self.focus)
                 .child(sidebar)
                 .child(div().id("first-run-terminal-column").flex_1().h_full())
                 .into_any_element(),
@@ -299,7 +296,7 @@ impl Smoke {
         };
         let height = (sheet_height(available_height) - (top - margin)).max(0.);
         let body = if is_add {
-            self.add_host_sheet(window, cx)
+            self.add_host_sheet(cx)
         } else {
             self.hosts_list_sheet(cx)
         };
@@ -524,7 +521,7 @@ impl Smoke {
         let close = button("hosts-close", "Close", true, false)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.hosts_close(cx);
-                this.return_keys_to_terminal(window, cx);
+                this.sync_input(Some(window), cx);
             }))
             .into_any_element();
         let add = button("hosts-add", ADD_HOST_LABEL, !busy, true)
@@ -568,19 +565,13 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// The Host field keeps typed text: it has the focus, no job runs and the
+    /// The Host field takes text: it has the cursor, no job runs and the
     /// host is not yet trusted.
-    fn host_field_active(&self, window: &Window) -> bool {
-        let editable = self
-            .shell
-            .hosts_sheet
-            .add
-            .as_ref()
-            .is_some_and(|session| session.flow.can_edit_host());
-        editable && !self.setup.busy && self.focus.is_focused(window)
+    fn host_field_active(&self) -> bool {
+        self.field_has_cursor(field::HOST) && self.host_editable() && !self.setup.busy
     }
 
-    fn add_host_sheet(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn add_host_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.hosts_sync_field();
         let summary = self.hosts_sync_options(cx);
         let Some(session) = self.shell.hosts_sheet.add.clone() else {
@@ -600,49 +591,21 @@ impl Smoke {
         let scanning = flow.scanning && flow.step == AddHostStep::Address;
         let trusting = flow.scanning && flow.step == AddHostStep::Trust;
         let host_done = flow.step == AddHostStep::SignIn;
-        let input_entity = cx.entity();
-        let field = div()
-            .id("target-field")
-            .debug_selector(|| "target-field".into())
+        let look = Look {
+            placeholder: HOST_PLACEHOLDER,
+            ..Look::default()
+        };
+        let field = InputField::new(field::HOST, "target-field", look)
+            .render(cx)
             .flex_1()
             .min_w_0()
             .h(px(HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
-            .overflow_hidden()
             .rounded(px(radius::CONTROL))
             .border_1()
-            .border_color(rgb(border(self.host_field_active(window))))
+            .border_color(rgb(border(self.host_field_active())))
             .bg(rgb(color::BACKGROUND))
             .relative()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.focus.focus(window, cx);
-                window.request_virtual_keyboard();
-            }))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        input_entity.update(cx, |this, cx| {
-                            let active = this.host_field_active(window);
-                            this.shell.hosts_sheet.host_field = FieldPaint::paint(
-                                &this.setup_input,
-                                HOST_PLACEHOLDER,
-                                active,
-                                bounds,
-                                window,
-                                cx,
-                            );
-                        });
-                        let focus = input_entity.read(cx).focus.clone();
-                        window.handle_input(
-                            &focus,
-                            gpui::ElementInputHandler::new(bounds, input_entity),
-                            cx,
-                        );
-                    },
-                )
-                .size_full(),
-            )
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::HOSTS_HOST_FIELD,
                 "Host",
@@ -785,7 +748,7 @@ impl Smoke {
         let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
             |this, _, window, cx| {
                 this.hosts_close(cx);
-                this.return_keys_to_terminal(window, cx);
+                this.sync_input(Some(window), cx);
             },
         ));
         let connect = header_text_button("hosts-add-connect", "Connect", session.can_sign_in())
