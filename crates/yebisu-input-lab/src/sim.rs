@@ -99,8 +99,11 @@ impl<M: Machine> Sim<M> {
         self.act(step, &mut deleted, &mut events, &mut faults);
         let out = self.input.drawn(&self.app);
         self.take(out, &mut events, &mut faults);
-        if self.input.accepts(&self.app) {
-            if !self.uikit.responder && !self.uikit.hidden && !matches!(step, Step::Resign) {
+        let accepts = self.input.accepts(&self.app);
+        // GPUI tells the window when the answer changes, and only then.
+        let gained = !std::mem::replace(&mut self.uikit.accepted, accepts) && accepts;
+        if accepts {
+            if (gained || self.input.reclaims()) && !self.uikit.responder && !self.uikit.hidden {
                 self.uikit.wanted = true;
             }
         } else if self.uikit.responder {

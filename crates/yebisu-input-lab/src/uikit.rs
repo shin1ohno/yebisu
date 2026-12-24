@@ -64,6 +64,8 @@ pub struct UiKit {
     pub responder: bool,
     /// The app asked for it since it last was.
     pub wanted: bool,
+    /// The last answer to `accepts_text_input`.
+    pub accepted: bool,
     /// The person hid the software keyboard.
     pub hidden: bool,
     /// The app waits to hear that UIKit knows of its text change.
@@ -86,6 +88,7 @@ impl UiKit {
             queue: VecDeque::new(),
             responder: true,
             wanted: false,
+            accepted: true,
             hidden: false,
             tell: false,
             overdue: false,

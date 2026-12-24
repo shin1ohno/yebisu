@@ -52,12 +52,12 @@ const place = (spot) => {
 };
 const same = (a, b) => a && b && (a.field ? a.field === b.field && a.index === b.index : a.terminal === b.terminal);
 
-const blank = (state) => ({state, typed: [], text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: []});
+const blank = (state) => ({state, typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: []});
 
 /** What a step types, and at which place, before it is done. */
 const typing = (step, char, state) => {
   const [verb, object] = step.split(':');
-  const letter = object === 'letter' || verb === 'soft-letter' || verb === 'dictate';
+  const letter = step === 'press:letter' || verb === 'soft-letter' || verb === 'dictate';
   if (letter) return {label: plain(char), char, spot: state.cursor};
   if (state.uikit.marked || state.marked) return null;
   const key = verb === 'press' ? object : {'soft-return': 'return', 'soft-delete': 'delete', 'band-escape': 'escape'}[verb];
@@ -66,9 +66,14 @@ const typing = (step, char, state) => {
   return null;
 };
 
+const inFields = (state, char) => state.open.flatMap((open) => open.fields).join('').split(char).length - 1;
 /** Follows one answer of the lab: what arrived, and what is missing. */
-const follow = (side, answer, typed) => {
+const follow = (side, step, answer, typed) => {
   const before = side.state;
+  const repeat = step === 'repeat' && side.down;
+  if (repeat && side.down.here) typed = {label: plain(side.down.char), char: side.down.char, spot: before.cursor};
+  if (step === 'press:letter' && typed) side.down = {char: typed.char, spot: typed.spot, here: true};
+  if (step === 'lift:letter') side.down = null;
   if (typed) side.typed.push({...typed, state: 'wait'});
   for (const {events} of answer.log) {
     for (const event of events) {
@@ -80,15 +85,18 @@ const follow = (side, answer, typed) => {
           if (match) {
             match.state = same(match.spot, {terminal: event.arrived}) ? 'ok' : 'wrong';
             match.at = event.arrived;
-          } else side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: 'twice', at: event.arrived});
+          } else side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: repeat ? 'wrong' : 'twice', at: event.arrived});
         }
       }
       if (event.arrived && event.kind === 'repeat') side.text[event.arrived] += KEYS[event.text] ?? event.text;
       if (event.refused) side.notes.push(event.refused);
+      if (event.fault) side.faults.add(event.fault);
     }
   }
   side.state = answer.state;
   const state = side.state;
+  if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
+  if (repeat && !typed && inFields(state, side.down.char) > inFields(before, side.down.char)) side.typed.push({label: plain(side.down.char), state: 'wrong', at: state.cursor?.field});
   const holds = state.held + state.uikit.marked + state.marked;
   for (const one of side.typed) {
     if (one.state === 'field') {
@@ -109,7 +117,7 @@ const follow = (side, answer, typed) => {
         continue;
       }
       if (holds.includes(one.char)) continue;
-    } else if (state.paste || state.asked || state.waiting || (one.key && state.typed.some((token) => token.kind === 'key' && token.state === 'open'))) continue;
+    } else if (state.paste || state.asked || state.waiting) continue;
     one.state = !one.spot ? 'none' : alive(one.spot, before, state) ? 'lost' : 'gone';
   }
 };
@@ -185,6 +193,7 @@ const judge = (side) => {
   if (count('wrong')) parts.push(`${count('wrong')} 文字が別の場所へ`);
   if (count('twice')) parts.push(`${count('twice')} 文字が二重`);
   if (side.state.stuck.includes('dead')) parts.push('端末をタップするまで打てない');
+  if (!parts.length && side.faults.size) parts.push('検査が違反を見つけた');
   return parts;
 };
 
@@ -194,7 +203,9 @@ const draw = () => {
     const parts = judge(side);
     const verdict = $(`verdict-${name}`);
     verdict.className = parts.length ? 'verdict bad' : 'verdict';
-    verdict.textContent = parts.length ? parts.join('、') : side.typed.length ? '打ったものは全部、カーソルのあった場所にあります' : 'まだ何も打っていません';
+    verdict.textContent = parts.length ? parts.join('、') : !side.typed.length ? 'まだ何も打っていません'
+      : side.typed.some((one) => one.state === 'gone') ? `届け先が閉じた文字のほかは、全部カーソルのあった場所にあります${side.notes.length ? '。届かなかったことは画面で知らせます' : ''}`
+      : '打ったものは全部、カーソルのあった場所にあります';
     const list = $(`keys-${name}`);
     list.replaceChildren();
     for (const one of side.typed.slice(-14)) {
@@ -229,7 +240,7 @@ const send = (step, char) => {
   if (answer.error) return;
   for (const [name, key] of Object.entries(SIDES)) {
     const side = sides[name];
-    if (answer[key]) follow(side, answer[key], answer[key].log.length ? typing(step, char, side.state) : null);
+    if (answer[key]) follow(side, step, answer[key], answer[key].log.length ? typing(step, char, side.state) : null);
   }
   steps.push(char ? [step, char] : [step]);
 };
@@ -373,7 +384,7 @@ const play = (preset) => {
     if (name === 'switch-source') $('kana').checked = !$('kana').checked;
     send(name, char && letter(char));
     draw();
-    timer = setTimeout(next, 420);
+    timer = setTimeout(next, window.FAST || 420);
   };
   timer = setTimeout(next, 500);
 };
