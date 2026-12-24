@@ -70,7 +70,8 @@ def sessions():
     names = set()
     if os.path.isdir(state):
         with os.scandir(state) as entries:
-            names.update(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
+            # A space may be a link to a folder on another disk.
+            names.update(entry.name for entry in entries if os.path.isdir(entry.path))
     if runtime and os.path.isdir(runtime):
         with os.scandir(runtime) as entries:
             names.update(

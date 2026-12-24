@@ -18,6 +18,8 @@ use discovery::DISCOVER;
 use discovery::start_discovery;
 #[cfg(target_os = "ios")]
 pub(crate) use discovery::{probe_running_spaces, probe_spaces};
+#[cfg(all(test, not(target_os = "ios")))]
+mod discovery_links_tests;
 #[cfg(test)]
 mod discovery_tests;
 mod doc_recent;
