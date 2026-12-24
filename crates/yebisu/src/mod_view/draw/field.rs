@@ -101,7 +101,7 @@ pub(super) fn draw(
         .py(px(metric::TIGHT_GAP))
         .border_1()
         .border_color(rgb(color::SLATE))
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .text_size(points)
         .line_height(relative(LINE))
         .child(text)

@@ -141,7 +141,7 @@ impl Drawing<'_> {
                     .debug_selector(move || format!("mod-code-{index}-{piece}"))
                     .when(*boxed, |code| {
                         code.p(px(metric::SMALL_INSET))
-                            .rounded(px(radius::CONTROL))
+                            .rounded(radius::of(radius::CONTROL))
                             .bg(rgb(color::RAISED))
                     })
                     .child(self.piece(piece).font_family(MONO).whitespace_nowrap())
