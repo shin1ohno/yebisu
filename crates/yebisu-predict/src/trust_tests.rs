@@ -41,3 +41,13 @@ fn a_name_is_believed_once_it_can_be_this_runs() {
     front.answer(4 * second);
     assert!(front.sure());
 }
+
+#[test]
+fn a_shells_prompt_is_told_by_its_sign() {
+    for text in ["$ ", "lab@host:~$ ", "➜  demo git:(main) ", "~ \u{e0b0} ", "└─❯ "] {
+        assert!(shellish(text), "{text}");
+    }
+    for text in ["Name: ", "", "Enter -> now", "demo "] {
+        assert!(!shellish(text), "{text}");
+    }
+}

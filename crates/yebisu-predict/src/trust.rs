@@ -6,6 +6,9 @@
 //!
 //! - a line editor is reading: bracketed paste is on, and the prompt is one
 //!   that has shown an echo, or the first one of a known shell;
+//! - without that hint (Herdr 1, tmux), a prompt that ends like a shell's and
+//!   was there before the first command, or came back after a line that
+//!   showed its typing;
 //! - a prompt that only one program draws (`>>> `), after an echo in this
 //!   very run of it.
 //!
@@ -58,12 +61,17 @@ pub(crate) struct Front {
     named: bool,
     /// When the newest key was pressed that the server is known to have had.
     answered: Duration,
-    /// A submit was pressed since the engine was made.
-    pub(crate) submitted: bool,
+    /// When the first submit was pressed since the engine was made.
+    pub(crate) submitted: Option<Duration>,
+    /// The prompt behind which the line submitted last showed its typing.
+    pub(crate) candidate: Option<u64>,
     /// This run of `node` greeted the user as its prompt does.
     greeted: bool,
     /// What the lines submitted to this shell left open.
     pub(crate) open: Open,
+    /// The line submitted last may read silently with the shell's own line
+    /// editor (`read -es`), which looks like the shell's prompt.
+    pub(crate) wary: bool,
 }
 
 impl Front {
@@ -103,6 +111,13 @@ impl Front {
     /// The program's name, without a directory.
     pub(crate) fn name(&self) -> Option<&str> {
         self.name.as_deref().map(base_name)
+    }
+
+    fn is_shell(&self) -> bool {
+        matches!(
+            self.name(),
+            Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh")
+        )
     }
 
     /// The name is this run's and not the one before it.
@@ -154,6 +169,11 @@ impl Front {
         if self.nested() { None } else { self.bracketed }
     }
 
+    /// Nothing says whether a line editor reads: Herdr 1, or a multiplexer.
+    pub(crate) fn untold(&self) -> bool {
+        self.reading().is_none()
+    }
+
     /// Whether a line editor says that it reads.
     pub(crate) fn editing(&self) -> bool {
         self.reading() == Some(true)
@@ -192,7 +212,7 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         // ask for anything.
         return prompt(Trust::Echo, id);
     }
-    let shell = sigil(&text).is_some();
+    let shell = shellish(&text);
     front.greeted |= matches!(text.as_str(), "> ") && greets(grid, y);
     let trust = match front.reading() {
         // The line before is not finished: the shell reads on, whatever its
@@ -200,9 +220,11 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         Some(true) if front.open.is_open() && goes_on(&text) => Trust::Known,
         // No other program asks like Python.
         Some(true) if python(&text) => Trust::Known,
-        Some(true) if !shell => Trust::Echo,
-        Some(true) if common(&text) => Trust::Echo,
-        Some(true) if !front.submitted && first_of_shell(front) => Trust::Known,
+        Some(true) if text.is_empty() || common(&text) || asks(&text) => Trust::Echo,
+        // A name that comes late may be the shell's still; a prompt without
+        // a sign is one only there.
+        Some(true) if front.wary || !shell && !front.is_shell() => Trust::Echo,
+        Some(true) if front.submitted.is_none() && shell && front.is_shell() => Trust::Known,
         Some(true) => Trust::Memory,
         Some(false) if one_of_a_kind(front, &text) => {
             run.hash(&mut id);
@@ -215,18 +237,15 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
                 Trust::Never
             }
         }
-        None if shell && !common(&text) => Trust::Memory,
+        None if shell && !common(&text) && !front.wary => Trust::Memory,
         _ => Trust::Never,
     };
     prompt(trust, id)
 }
 
-/// A shell whose own silent reads turn bracketed paste off.
-fn first_of_shell(front: &Front) -> bool {
-    matches!(
-        front.name(),
-        Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh")
-    )
+/// A question rather than a prompt.
+fn asks(text: &str) -> bool {
+    text.trim_end().ends_with([':', '?', '：', '？'])
 }
 
 /// The prompt with which bash and zsh ask for the rest of a command.
@@ -244,8 +263,12 @@ fn greets(grid: &Grid, y: u16) -> bool {
         .is_some_and(|above| grid.row_text(above) == "Type \".help\" for more information.")
 }
 
+/// Python indents the next line of a block itself.
 fn python(text: &str) -> bool {
-    matches!(text, ">>> " | "... ")
+    let after = text
+        .strip_prefix(">>> ")
+        .or_else(|| text.strip_prefix("... "));
+    after.is_some_and(|indent| indent.trim().is_empty())
 }
 
 /// A place to type that only one program makes, and that always echoes.
@@ -258,14 +281,21 @@ fn one_of_a_kind(front: &Front, text: &str) -> bool {
     }
 }
 
+const SIGILS: &str = "$%#>❯›»λ➜→▶⟩✗✘⚡\u{e0b0}\u{e0b1}\u{e0b4}\u{e0bc}";
+
 /// The last character of a prompt that ends in one.
 pub(crate) fn sigil(text: &str) -> Option<char> {
     let last = text.trim_end().chars().next_back()?;
-    matches!(
-        last,
-        '$' | '%' | '#' | '>' | '❯' | '›' | '»' | 'λ' | '➜' | '→' | '▶' | '⟩'
-    )
-    .then_some(last)
+    SIGILS.contains(last).then_some(last)
+}
+
+/// A shell's prompt: it ends in a sign, or begins with one that stands alone
+/// (`➜  demo git:(main) `).
+fn shellish(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    let mut letters = first.chars();
+    let alone = letters.next().is_some_and(|c| "❯λ➜→▶".contains(c)) && letters.next().is_none();
+    sigil(text).is_some() || alone
 }
 
 /// A prompt so plain that any program could ask with it.

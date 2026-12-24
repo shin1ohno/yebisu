@@ -164,48 +164,92 @@ pub(crate) struct Echo {
 }
 
 /// The most pending keys whose typed characters stand right before the caret
-/// as an echo: put there since those keys were sent, not found there.
+/// as an echo: put there since those keys were sent, not found there. `from`:
+/// where the caret stood before all of them, if that is known.
 pub(crate) fn echoed(
     keys: &[(&Key, Option<Caret>)],
+    from: Option<Caret>,
     caret: Caret,
     line: &Line,
     counts: RangeInclusive<usize>,
 ) -> Option<Echo> {
-    counts.rev().filter(|&count| count > 0).find_map(|count| {
-        let mut at = line.caret;
-        let mut glyphs = 0;
-        let mut index = count;
-        // The typed characters before the caret, newest first.
-        while let Some(before) = index.checked_sub(1)
-            && let Some((Key::Text(text), _)) = keys.get(before)
-        {
-            for c in text.chars().rev() {
-                at = at.checked_sub(1)?;
-                let mut buffer = [0; 4];
-                let shown = line.glyphs.get(at)?;
-                if shown.sym.as_str() != &*c.encode_utf8(&mut buffer) {
-                    return None;
-                }
-                glyphs += 1;
-            }
-            index = before;
-        }
+    /// So many letters in a row are no chance.
+    const SURE: usize = 3;
+    let mut best: Option<Echo> = None;
+    for count in counts.rev().filter(|&count| count > 0) {
+        let run = run(keys, line, count);
         // Behind a submit, only a caret on another row proves that the submit
         // was taken: `sudo` typed, then a password, must never be confirmed
         // by the late echo of the command's own letters.
-        let submitted = index
-            .checked_sub(1)
-            .and_then(|before| keys.get(before))
-            .filter(|(key, _)| crate::learn::leaves_line(key));
-        let moved = match submitted {
-            Some((_, sent)) => sent.is_some_and(|sent| sent.y != caret.y),
-            None => keys
-                .get(index)
-                .and_then(|(_, sent)| *sent)
-                .is_none_or(|sent| (sent.x, sent.y) != (caret.x, caret.y)),
+        let submitted = keys
+            .iter()
+            .take(run.first)
+            .rfind(|(key, _)| crate::learn::leaves_line(key));
+        let taken =
+            submitted.is_none_or(|(_, sent)| sent.is_some_and(|sent| sent.y != caret.y));
+        let sent = match run.first {
+            0 => from.or_else(|| keys.first().and_then(|(_, sent)| *sent)),
+            first => keys.get(first).and_then(|(_, sent)| *sent),
         };
-        (glyphs > 0 && moved).then_some(Echo { count, glyphs })
-    })
+        let whole = run.whole
+            && sent.is_none_or(|sent| {
+                // On its own row the caret went as far as the letters are
+                // wide: a key that never showed leaves them too short.
+                submitted.is_some()
+                    || sent.y != caret.y
+                    || sent.x + run.width == caret.x
+            });
+        let fits = taken && run.glyphs > 0 && (whole || run.glyphs >= SURE);
+        if fits && best.as_ref().is_none_or(|best| run.glyphs > best.glyphs) {
+            best = Some(Echo {
+                count,
+                glyphs: run.glyphs,
+            });
+        }
+    }
+    best
+}
+
+/// The letters of the first `count` keys that stand before the caret in a
+/// row, from the newest back.
+struct Run {
+    /// The key it begins with, if it is whole.
+    first: usize,
+    glyphs: usize,
+    width: u16,
+    /// Every letter typed since the last other key stands there.
+    whole: bool,
+}
+
+fn run(keys: &[(&Key, Option<Caret>)], line: &Line, count: usize) -> Run {
+    let mut run = Run {
+        first: count,
+        glyphs: 0,
+        width: 0,
+        whole: true,
+    };
+    let mut at = line.caret.min(line.glyphs.len());
+    while let Some(before) = run.first.checked_sub(1)
+        && let Some((Key::Text(text), _)) = keys.get(before)
+    {
+        for c in text.chars().rev() {
+            let shown = at.checked_sub(1).and_then(|at| line.glyphs.get(at));
+            let mut buffer = [0; 4];
+            match shown {
+                Some(shown) if shown.sym.as_str() == &*c.encode_utf8(&mut buffer) => {
+                    run.glyphs += 1;
+                    run.width += u16::from(shown.width);
+                    at -= 1;
+                }
+                _ => {
+                    run.whole = false;
+                    return run;
+                }
+            }
+        }
+        run.first = before;
+    }
+    run
 }
 
 /// The cells in which `state` differs from the confirmed screen.

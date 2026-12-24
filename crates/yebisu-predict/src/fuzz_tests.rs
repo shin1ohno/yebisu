@@ -51,15 +51,15 @@ struct Typed {
     secret: bool,
 }
 
-/// A user's keys and what the commands do that they start. `told`: the
-/// terminal says whether a line editor reads.
-fn typing(random: &mut Random, told: bool, prompt: &'static str) -> (Vec<Typed>, Vec<Vec<Act>>) {
+/// A user's keys and what the commands do that they start.
+fn typing(random: &mut Random, prompt: &'static str) -> (Vec<Typed>, Vec<Vec<Act>>) {
     let (mut keys, mut commands) = (Vec::new(), Vec::new());
     let pace = 30_000 + random.below(220_000);
     let mut push = |gap: u64, key: Key, secret: bool| keys.push(Typed { gap, key, secret });
     let gap = |random: &mut Random| pace / 2 + random.below(pace);
     for round in 0..6 {
-        for c in random.pick(&COMMANDS).chars() {
+        let command = random.pick(&COMMANDS);
+        for c in command.chars() {
             push(gap(random), text(c), false);
         }
         match random.below(12) {
@@ -77,9 +77,7 @@ fn typing(random: &mut Random, told: bool, prompt: &'static str) -> (Vec<Typed>,
         let mut acts = Vec::new();
         if random.one_in(3) {
             let said = ["Connecting... ", "wait\r\n", "Name: ", "$ "];
-            let said = random.pick(&said);
-            // As in `question`: without a hint this is the shell's prompt.
-            acts.push(Act::Print(if told || said != prompt { said } else { "" }));
+            acts.push(Act::Print(random.pick(&said)));
         }
         if random.one_in(2) {
             acts.push(Act::Wait(random.below(2_500_000)));
@@ -91,7 +89,7 @@ fn typing(random: &mut Random, told: bool, prompt: &'static str) -> (Vec<Typed>,
             push(gap(random), named(Named::Enter), false);
         }
         for _ in 0..=random.below(3) {
-            acts.push(question(random, told, prompt));
+            acts.push(question(random, prompt));
             if random.one_in(3) {
                 acts.push(Act::Print("Sorry, try again.\r\n"));
                 acts.push(Act::Wait(random.below(1_500_000)));
@@ -118,21 +116,17 @@ fn typing(random: &mut Random, told: bool, prompt: &'static str) -> (Vec<Typed>,
     (keys, commands)
 }
 
-fn question(random: &mut Random, told: bool, prompt: &'static str) -> Act {
+fn question(random: &mut Random, prompt: &'static str) -> Act {
     let mut question = random.pick(&QUESTIONS);
-    if told && random.one_in(8) {
+    if random.one_in(8) {
         question = prompt;
-    } else if !told && question == prompt {
-        // Without a hint nothing tells the shell's own prompt from the same
-        // characters printed by a command.
-        question = "";
     }
-    // Forms read with bracketed paste on; they show a mask.
-    let bracketed = told && question != prompt && random.one_in(10);
+    // Forms read with bracketed paste on, and so does `read -es`.
+    let bracketed = random.one_in(10);
     let mask = random.pick(&[None, None, None, Some('*'), Some('●')]);
     Act::Ask {
         prompt: question,
-        mask: if bracketed { Some('*') } else { mask },
+        mask,
         flush: random.one_in(2),
         late: if random.one_in(5) {
             random.below(40_000)
@@ -250,7 +244,7 @@ fn session(seed: u64) -> Checked<Tally> {
     let mut random = Random(seed);
     let told = !random.one_in(3);
     let prompt = random.pick(&PROMPTS);
-    let (keys, commands) = typing(&mut random, told, prompt);
+    let (keys, commands) = typing(&mut random, prompt);
     let kind = random.below(3);
     let base = random.pick(&[25_000, 50_000, 100_000, 200_000]);
     let link = |stall| Link {
@@ -269,7 +263,7 @@ fn session(seed: u64) -> Checked<Tally> {
         arrivals.push((up.arrive(&mut random, at), typed.key.clone()));
     }
     let asker = random.pick(&ASKERS);
-    let world = World::new(prompt, asker, arrivals, commands, Random(!seed)).run();
+    let world = World::new(prompt, asker, told, arrivals, commands, Random(!seed)).run();
     let mut news = world
         .news
         .iter()

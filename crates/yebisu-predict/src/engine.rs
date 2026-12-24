@@ -10,7 +10,7 @@ use crate::{
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
     line::Line,
     rtt::Rtt,
-    trust::Front,
+    trust::{Front, Trust},
 };
 use std::{collections::VecDeque, time::Duration};
 
@@ -143,7 +143,9 @@ impl Engine {
             0
         };
         let seen = self.sees_line();
-        self.front.submitted |= matches!(key, Key::Named(crate::Named::Enter, _));
+        if matches!(key, Key::Named(crate::Named::Enter, _)) {
+            self.front.submitted.get_or_insert(now);
+        }
         self.escaped(&key);
         self.pending.push_back(Pending {
             key,
@@ -214,6 +216,8 @@ impl Engine {
         if self.hear(now, hint, false) && self.on_line() {
             // The screen that shows why is on its way.
             self.withdraw();
+        } else if self.pages() {
+            self.page(now);
         } else {
             self.rejudge();
         }
@@ -222,16 +226,26 @@ impl Engine {
 
     /// Takes the hint in; true when another program reads now.
     fn hear(&mut self, now: Duration, hint: Hint<'_>, resized: bool) -> bool {
-        if self.program.as_deref() != hint.program {
+        let renamed = self.program.as_deref() != hint.program;
+        if renamed {
             self.program = hint.program.map(str::to_owned);
         }
         let modes = (hint.bracketed_paste, hint.alternate_screen);
         let turned = modes != self.modes;
         self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
         self.modes = modes;
+        let ruled = self.front.governs();
         self.front
             .hear(now, hint.program, hint.bracketed_paste, hint.alternate_screen);
         self.grid.outside.hear(&hint, resized);
+        if ruled != self.front.governs() {
+            // What was found by other rules is found again.
+            self.unlock();
+            self.relock_on(now, false, true);
+        } else if renamed && self.on_line() {
+            // The same keys do something else there.
+            self.replay();
+        }
         turned
     }
 
@@ -437,7 +451,9 @@ impl Engine {
         });
         if let Some(lock) = self.lock.as_mut().filter(|_| proof) {
             lock.proven = true;
-            self.learned.echoed(id);
+            if lock.prompt.trust != Some(Trust::Never) {
+                self.learned.echoed(id);
+            }
         }
         for pending in self.pending.drain(..count) {
             let took = now.saturating_sub(pending.at);
@@ -485,7 +501,14 @@ impl Engine {
         }
         let newest = self.newest_contained(now);
         let oldest = self.surely_contained(now);
-        let echo = draw::echoed(&self.pending_keys(), caret, &found.line, oldest..=newest);
+        let from = self.lock.as_ref().map(|lock| lock.caret);
+        let echo = draw::echoed(
+            &self.pending_keys(),
+            from,
+            caret,
+            &found.line,
+            oldest..=newest,
+        );
         let (count, echoed) = match echo {
             _ if let Some(count) = self.emptied(&found, newest) => (count, 0),
             Some(echo) => (echo.count, echo.glyphs),

@@ -130,8 +130,10 @@ fn a_shells_first_prompt_shows_typing_at_once() {
     for (name, prompt, bracketed) in [
         ("bash", "$ ", false),
         ("gum", "$ ", true),
-        ("bash", "Your name: ", true),
-        ("bash", "> ", true),
+        ("bash", "Enter it: ", true),
+        ("zsh", "demo ", true),
+        ("bash", "", true),
+        ("fish", "> ", true),
         ("fish", "read> ", true),
         ("sudo", "$ ", true),
     ] {
@@ -140,6 +142,21 @@ fn a_shells_first_prompt_shows_typing_at_once() {
     }
     let mut stage = Stage::untold("$ ");
     assert_eq!(stage.typed("ls").drawn(), "");
+}
+
+/// The first theme of oh-my-zsh ends its prompt with the directory.
+#[test]
+fn a_prompt_without_a_sign_is_known_after_an_echo() {
+    let mut stage = Stage::at("zsh", "➜  demo ", true);
+    stage.echoed("ls").enter().runs("a b\r\n", "➜  demo ");
+    assert_eq!(stage.typed("pwd").drawn(), "pwd");
+    let mut stage = Stage::at("bash", "demo ", true);
+    stage.echoed("ls").enter().runs("a b\r\n", "demo ");
+    assert_eq!(stage.typed("pwd").drawn(), "pwd");
+    // A question is not a shell's, whatever the name in front.
+    let mut stage = Stage::at("bash", "Name: ", true);
+    stage.echoed("ls").enter().runs("", "Name: ");
+    assert_eq!(stage.typed("pwd").drawn(), "");
 }
 
 #[test]
@@ -218,6 +235,11 @@ fn a_prompt_that_ends_like_the_password_is_no_proof() {
 fn a_question_with_the_shells_own_prompt_draws_nothing() {
     let mut stage = Stage::at("bash", "$ ", true);
     stage.echoed("read -s x").enter().asks("$ ").silent("hidden");
+    // With the shell's own line editor, which says that it reads.
+    let mut stage = Stage::at("bash", "$ ", true);
+    stage.echoed("ls").enter().runs("", "$ ");
+    stage.echoed("read -es -p '$ ' x").enter().runs("", "$ ");
+    stage.silent("hidden");
 }
 
 /// The shell still completes a word while the submit and a password follow.

@@ -125,7 +125,7 @@ fn paged(state: &State, key: &Key, style: Style) -> (Option<Edit>, Option<State>
             });
             (Some(Edit::Backspace), next)
         }
-        Key::Text(text) if !searching && matches!(text.as_str(), "/" | "?") => {
+        Key::Text(text) if !searching && waits(line) && matches!(text.as_str(), "/" | "?") => {
             let glyph = Glyph::new(text, Style::default(), true);
             let next = State {
                 line: Line {
@@ -140,6 +140,14 @@ fn paged(state: &State, key: &Key, style: Style) -> (Option<Edit>, Option<State>
         }
         _ => (None, None),
     }
+}
+
+/// less waits for a command: its prompt is `:` or stands in reverse video.
+/// An empty line is one that was not seen yet.
+fn waits(line: &Line) -> bool {
+    let mut signs = line.glyphs.iter().filter(|glyph| !glyph.sym.blank());
+    signs.clone().all(|glyph| glyph.style.reversed())
+        || signs.next().is_some_and(|glyph| glyph.sym.as_str() == ":") && signs.next().is_none()
 }
 
 /// fish suggests without regard to case, and then shows the whole word as it

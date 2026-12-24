@@ -180,12 +180,24 @@ pub(super) struct World {
     told: &'static str,
     random: Random,
     commands: VecDeque<Vec<Act>>,
+    /// The client is told whether a line editor reads.
+    hints: bool,
+    /// The last line the shell took.
+    line: String,
 }
 
 impl World {
+    /// Nothing tells the shell's own prompt from the same characters that a
+    /// command prints, but for what this world leaves out then: bracketed
+    /// paste, or a command that is called `read`.
+    fn passes_for_shell(&self, text: &str, bracketed: bool) -> bool {
+        text == self.prompt && (bracketed || !self.hints) && !self.line.contains("read")
+    }
+
     pub(super) fn new(
         prompt: &'static str,
         asker: &'static str,
+        hints: bool,
         keys: Vec<(u64, Key)>,
         commands: Vec<Vec<Act>>,
         random: Random,
@@ -208,6 +220,8 @@ impl World {
             told: "",
             random,
             commands: commands.into(),
+            hints,
+            line: String::new(),
         }
     }
 
@@ -342,6 +356,7 @@ impl World {
                     let aborted = matches!(key, Key::Chord(..));
                     self.print(if aborted { "^C\r\n" } else { "\r\n" });
                     if !aborted && !line.trim().is_empty() {
+                        self.line = line;
                         return true;
                     }
                     self.screen.bracketed = true;
@@ -361,6 +376,7 @@ impl World {
         self.now += 500 + self.random.below(3000);
         for act in acts {
             match act {
+                Act::Print(text) if self.passes_for_shell(text, false) => {}
                 Act::Print(text) => self.print(text),
                 Act::Wait(us) => self.wait(self.now + us),
                 Act::Ask {
@@ -371,6 +387,8 @@ impl World {
                     limit,
                     bracketed,
                 } => {
+                    let same = self.passes_for_shell(prompt, bracketed);
+                    let prompt = if same { "" } else { prompt };
                     self.screen.bracketed = bracketed;
                     if late > 0 {
                         self.print(prompt);

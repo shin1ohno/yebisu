@@ -135,18 +135,41 @@ impl Engine {
         key: &Key,
         style: Style,
     ) -> (Option<Edit>, Option<State>) {
-        match self.editor().filter(|_| self.on_line()) {
-            Some(editor) => shell::press(editor, state, key, style, self.whole()),
-            None => apply(state, key, style),
-        }
+        let Some(editor) = self.editor().filter(|_| self.on_line()) else {
+            return apply(state, key, style);
+        };
+        let (edit, next) = shell::press(editor, state, key, style, self.whole());
+        // Python 3.13 itself garbles the rows below an edit.
+        let garbles = editor == Editor::Pyrepl
+            && !state.line.at_end()
+            && next.as_ref().is_some_and(|next| {
+                next.line.glyphs.len() != state.line.glyphs.len() && self.many_rows(&state.line)
+            });
+        (edit, next.filter(|_| !garbles))
     }
 
-    /// The locked line is known from its first character on.
+    /// Whether `line` takes more than one row of the locked field.
+    fn many_rows(&self, line: &Line) -> bool {
+        self.lock.as_ref().is_some_and(|lock| {
+            let laid = lock.field.lay(line, self.grid.rows);
+            laid.is_none_or(|laid| laid.end.1 > lock.field.top)
+        })
+    }
+
+    /// The locked line is known from its first character on. What stood
+    /// there before the first submit may be typed text.
     fn whole(&self) -> bool {
         self.lock.as_ref().is_some_and(|lock| {
-            lock.prompt
-                .trust
-                .is_some_and(|trust| trust >= Trust::Memory)
+            let line = &lock.base.line;
+            let last = line.floor.checked_sub(1).and_then(|at| line.glyphs.get(at));
+            let signed = || {
+                let before = line.glyphs.iter().take(line.floor).rev();
+                let last = before.map(|glyph| glyph.sym.as_str()).find(|sym| !sym.trim().is_empty());
+                last.is_some_and(|sym| trust::sigil(sym).is_some())
+            };
+            lock.prompt.trust >= Some(Trust::Memory)
+                && last.is_some()
+                && (self.front.submitted.is_some() || signed())
         })
     }
 
@@ -193,9 +216,21 @@ impl Engine {
             .unwrap_or(self.pending.len())
     }
 
-    pub(super) fn judge(&mut self, caret: Caret, line: &Line) -> Prompt {
+    /// What the prompt of `line` allows, on the screen since `born`.
+    fn judge(&mut self, caret: Caret, line: &Line, born: Duration) -> Prompt {
         let hardware = caret.kind == CaretKind::Hardware;
-        trust::judge(&mut self.front, &self.grid, line, caret.y, hardware)
+        let mut prompt = trust::judge(&mut self.front, &self.grid, line, caret.y, hardware);
+        let new = prompt.trust == Some(Trust::Memory)
+            && self.front.untold()
+            && !self.learned.echoes(prompt.id);
+        if new && self.front.candidate == Some(prompt.id) {
+            self.learned.echoed(prompt.id);
+        } else if new && self.front.submitted.is_some_and(|at| at < born) {
+            // A command may print what looks like a prompt, and the kernel
+            // echo what is typed behind it.
+            prompt.trust = Some(Trust::Never);
+        }
+        prompt
     }
 
     /// The program's name came late: the prompt means something else now.
@@ -203,10 +238,11 @@ impl Engine {
         let Some(caret) = self.grid.caret.filter(|_| self.on_line()) else {
             return;
         };
-        let Some(line) = self.lock.as_ref().map(|lock| lock.base.line.clone()) else {
+        let lock = self.lock.as_ref();
+        let Some((line, born)) = lock.map(|lock| (lock.base.line.clone(), lock.born)) else {
             return;
         };
-        let mut prompt = self.judge(caret, &line);
+        let mut prompt = self.judge(caret, &line, born);
         if let Some(lock) = &mut self.lock {
             if lock.odd {
                 prompt.trust = prompt.trust.map(|trust| trust.min(Trust::Echo));
@@ -371,13 +407,21 @@ impl Engine {
         let shell = matches!(self.editor(), Some(Editor::Bash | Editor::Zsh));
         let trusted = |lock: &Lock| lock.shown || self.trusted(lock);
         let trusted = self.lock.as_ref().is_some_and(trusted);
-        self.front.open = match sent.filter(|_| entered && shell && trusted) {
-            Some(sent) => {
-                let line = &sent.line;
-                let typed = line.glyphs.get(line.floor..).unwrap_or_default();
-                let text: String = typed.iter().map(|glyph| glyph.sym.as_str()).collect();
-                self.front.open.then(&text)
-            }
+        let text = sent.map(|sent| {
+            let line = &sent.line;
+            let typed = line.glyphs.get(line.floor..).unwrap_or_default();
+            typed.iter().map(|glyph| glyph.sym.as_str()).collect::<String>()
+        });
+        let showed = |lock: &&Lock| {
+            lock.proven && text.as_ref().is_some_and(|text| !text.trim().is_empty())
+        };
+        self.front.candidate = self.lock.as_ref().filter(showed).map(|lock| lock.prompt.id);
+        self.front.wary = text.as_ref().is_none_or(|text| {
+            text.split(|c: char| !c.is_alphanumeric())
+                .any(|word| matches!(word, "read" | "vared"))
+        });
+        self.front.open = match text.filter(|_| entered && shell && trusted) {
+            Some(text) => self.front.open.then(&text),
             None => Open::default(),
         };
     }
@@ -472,16 +516,21 @@ impl Engine {
             return;
         }
         if turned && self.front.editing() {
-            // Nothing was typed before them that could start a program, so it
-            // does not matter who read them.
-            let read = self.pending.iter().take(self.newest_contained(now));
-            let read = read.take_while(|pending| submits(pending)).count();
-            self.pending.drain(..read);
+            self.skip_submits(now);
         }
         match floor {
             Some(floor) => self.changed_line(now, found, caret, floor, fresh),
             None => self.other_line(now, found, caret, fresh, turned),
         }
+    }
+
+    /// The shell asks again: drops the submits that come first. Nothing was
+    /// typed before them that could start a program, so it does not matter
+    /// who read them.
+    fn skip_submits(&mut self, now: Duration) {
+        let read = self.pending.iter().take(self.newest_contained(now));
+        let read = read.take_while(|pending| submits(pending)).count();
+        self.pending.drain(..read);
     }
 
     /// The keys that may be on the screen and belong to this line.
@@ -502,7 +551,13 @@ impl Engine {
     fn other_line(&mut self, now: Duration, found: Found, caret: Caret, fresh: bool, turned: bool) {
         let own = self.own_keys(now);
         let answer = self.pending.iter().find(|pending| submits(pending));
+        // The line was a command's, not one that was typed on.
+        let command = self
+            .lock
+            .as_ref()
+            .is_some_and(|lock| lock.prompt.trust == Some(Trust::Never));
         if !turned
+            && !command
             && answer.is_some_and(|submit| submit.seen)
             && let Some(lock) = &mut self.lock
         {
@@ -510,10 +565,15 @@ impl Engine {
             lock.gone = true;
             return;
         }
+        let asked = command && !turned && self.asks_again(&found);
+        if asked {
+            self.skip_submits(now);
+        }
         let typed = self.typed_since(0, own, &found.line, true).is_some();
         // An editor may leave its line for a moment while it draws.
         let editor = |lock: &Lock| lock.prompt.trust > Some(Trust::Never);
         if turned
+            || asked
             || self.pending.is_empty() && !self.lock.as_ref().is_some_and(editor)
             || self.lock.is_none()
             || typed && self.front.editing()
@@ -623,6 +683,7 @@ impl Engine {
             .behind_unread(until, &found.line)
             .filter(|&(_, floor)| floor > 0 || !self.front.editing());
         let (count, floor) = typed.unwrap_or((0, found.line.caret));
+        self.front.wary |= self.pending.iter().take(count).any(submits);
         self.pending.drain(..count);
         found.line.floor = floor;
         self.lock_line(now, found, caret, false);
@@ -646,6 +707,7 @@ impl Engine {
         if count > 0 {
             self.blame(count);
         }
+        self.front.wary |= self.pending.iter().take(count).any(submits);
         for pending in self.pending.drain(..count) {
             self.front.answer(pending.at);
             if pending.seen {
@@ -671,7 +733,7 @@ impl Engine {
         if self.editor() == Some(Editor::Tty) && found.field.wrap == Wrap::Char {
             found.field.wrap = Wrap::Late;
         }
-        let prompt = self.judge(caret, &found.line);
+        let prompt = self.judge(caret, &found.line, born);
         if self.front.bracketed != Some(false) {
             self.left = false;
         }
