@@ -610,17 +610,13 @@ impl DeviceCheck {
             AppLifecyclePhase::Foreground => return,
             _ => true,
         };
-        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) {
-            if !left && !run.left {
-                return;
-            }
+        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store)
+            && (left || run.left)
+        {
             run.left = left;
             run.save(store);
-            if !left {
-                return;
-            }
             #[cfg(target_os = "ios")]
-            if self.background.is_none() {
+            if left && self.background.is_none() {
                 self.background = herdr_uikit::BackgroundTask::begin("Saving the device session");
             }
         }
