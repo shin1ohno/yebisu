@@ -740,6 +740,10 @@ impl Session {
     pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.views()
     }
+    /// The name each terminal of the same list was given.
+    pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {
+        self.statuses.names()
+    }
     #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {
         self.statuses.clone()

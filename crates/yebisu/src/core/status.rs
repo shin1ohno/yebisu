@@ -8,7 +8,10 @@
 //! dirty so the UI draws again, and the UI reads the list from the session.
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
-use crate::{live::Live, shell::herdr2_frame::CoreStatus};
+use crate::{
+    live::Live,
+    shell::herdr2_frame::{CoreStatus, session::one_line},
+};
 use sheprd_core_client::wire::Terminal;
 use std::{
     collections::BTreeMap,
@@ -129,6 +132,10 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// What a tab of each terminal is called (`worker::label`).
     labels: BTreeMap<String, String>,
+    /// The name each terminal was given, on one line; none for the others.
+    names: BTreeMap<String, String>,
+    /// The names changed since the last `publish`.
+    renamed: bool,
 }
 
 impl StatusMailbox {
@@ -181,14 +188,33 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The name each terminal of the last list was given.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .clone()
+    }
+
     /// Keeps what `terminals`, one list, says beside the statuses: which
     /// live terminals run a program or an agent (Close Space, #249), the
-    /// process of each and the terminal each viewer shows. Returns their
-    /// statuses.
+    /// process of each, the terminal each viewer shows and the names given.
+    /// Returns their statuses.
     fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
+        let names = terminals
+            .iter()
+            .filter_map(|terminal| {
+                let name = one_line(terminal.name.as_deref()?);
+                (!name.is_empty()).then(|| (terminal.address.clone(), name))
+            })
+            .collect();
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        *listing = Listing {
+            renamed: listing.renamed || listing.names != names,
+            names,
             pids: terminals
                 .iter()
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
@@ -199,6 +225,7 @@ impl StatusMailbox {
                 .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
                 .collect(),
         };
+        drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
     }
 
@@ -243,11 +270,16 @@ impl StatusMailbox {
             .is_some()
     }
 
-    /// Stores `next`; true when it differs from what was there.
+    /// Stores `next`; true when it, or a terminal's name, differs from what
+    /// was there.
     pub(crate) fn publish(&self, next: Vec<CoreStatus>) -> bool {
+        let renamed = {
+            let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut listing.renamed)
+        };
         let mut slot = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.as_ref() == Some(&next) {
-            return false;
+            return renamed;
         }
         *slot = Some(next);
         true
