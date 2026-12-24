@@ -429,8 +429,8 @@ impl Smoke {
         self.shell.rename.ended = None;
     }
 
-    /// A native field (the search panel's or the rename field) holds first
-    /// responder: keys, retirement and the key band leave the terminal alone.
+    /// A field over the terminal has the keyboard: the search panel's, the
+    /// rename field or the palette's. The key band leaves its place to it.
     pub(crate) fn native_field_open(&self) -> bool {
         self.search_open() || self.rename_open() || self.actions.palette.is_open()
     }

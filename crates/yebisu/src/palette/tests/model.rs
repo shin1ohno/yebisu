@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::{
     actions::{self, availability::UnavailableReason},
     palette::model::{BrowseRow, browse, rank_matches},
@@ -194,7 +193,6 @@ fn browse_groups_and_missing_tabs() {
 
 #[gpui::test]
 fn available_total_uses_unfiltered_catalog(cx: &mut gpui::TestAppContext) {
-    use gpui::EntityInputHandler;
     for core in [false, true] {
         let (view, cx, wire) = super::support::connected(cx, core);
         cx.simulate_keystrokes("cmd-shift-p");
@@ -215,18 +213,7 @@ fn available_total_uses_unfiltered_catalog(cx: &mut gpui::TestAppContext) {
             assert_eq!(qa["available"], expected_available);
             (expected_total, expected_available)
         });
-        let field = view.read_with(cx, |this, _| {
-            let Some(session) = this.actions.palette.session.as_ref() else {
-                panic!("palette did not open")
-            };
-            session.field.clone()
-        });
-        cx.update(|window, cx| {
-            field.update(cx, |field, cx| {
-                field.replace_text_in_range(None, "next", window, cx)
-            });
-        });
-        cx.run_until_parked();
+        super::support::type_text(&view, cx, "next");
         cx.update(|window, cx| {
             let qa = view.read(cx).palette_qa(window);
             assert_eq!(qa["query"], "next");

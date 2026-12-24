@@ -43,8 +43,7 @@ pub(crate) struct InputPort {
     keyboard: keyboard::Keyboard,
     /// TEMPORARY: a field that is not the core's yet has the focus.
     foreign: bool,
-    /// TEMPORARY (`foreign`): draws begun, to know when an entity field that
-    /// closed is no longer GPUI's text input handler.
+    /// Draws begun; Simulator QA tells a painted frame by it.
     pub(crate) frames: u64,
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]

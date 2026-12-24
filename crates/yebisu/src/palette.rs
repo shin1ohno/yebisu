@@ -1,39 +1,47 @@
 mod controller;
-mod field;
-mod field_input;
-mod field_view;
 mod model;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) mod qa;
-mod view;
+pub(crate) mod view;
 
-use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use crate::input_target::Target;
+use gpui::ScrollHandle;
 
+/// The terminal under the palette, which its commands are for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub host: String,
-    pub generation: u64,
-    pub boot: Option<String>,
     pub selection: u64,
-    pub destination: Option<crate::terminal_input::Destination>,
+    /// A switch the person asked for, not answered yet.
+    pub asked: Option<u64>,
+    pub target: Option<Target>,
 }
 
+impl Owner {
+    /// Whether `now` is still the terminal the person saw. What answers the
+    /// switch they were waiting for is.
+    fn holds(&self, now: &Self) -> bool {
+        let same = match (self.asked, now.asked) {
+            (Some(_), None) => true,
+            (was, asked) => was == asked && self.target == now.target,
+        };
+        same && self.host == now.host && self.selection == now.selection
+    }
+}
+
+/// An open palette. Its query is text of the input core, not kept here.
 pub(crate) struct PaletteSession {
     pub entry: Entry,
-    pub field: Entity<field::Field>,
-    pub focus: FocusHandle,
     pub owner: Owner,
-    pub live: Arc<AtomicBool>,
+    /// Another terminal took the owner's place. The palette stays open, so
+    /// that a query being typed does not go on in a shell, runs nothing more
+    /// and says so until Return, Escape or a tap.
+    pub ended: bool,
     pub selected: Option<model::Selection>,
     pub scroll: ScrollHandle,
     pub notice: Option<String>,
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub qa: qa::PaintRef,
-    pub _subscription: Subscription,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -61,10 +69,9 @@ impl PaletteState {
         self.session.is_some()
     }
 
+    /// Another surface opens in its place.
     pub(crate) fn retire(&mut self) {
-        if let Some(session) = self.session.take() {
-            session.live.store(false, Ordering::Release);
-        }
+        self.session = None;
     }
 }
 

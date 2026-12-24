@@ -1,76 +1,26 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
+use super::support::{assert_fresh_input, connected, field, on};
 use crate::{actions, app::Smoke, native_menus::NativeCommand};
-use gpui::{TestAppContext, px, size};
+use gpui::{TestAppContext, px};
 use sheprd_commands::Command;
-use std::time::{Duration, Instant};
+
+fn choose_palette(this: &mut Smoke, window: &mut gpui::Window, cx: &mut gpui::Context<Smoke>) {
+    this.install_native_menus(window, cx);
+    let row = actions::catalog(&this.terminal)
+        .into_iter()
+        .find(|row| row.info.command == Command::Palette)
+        .unwrap_or_else(|| panic!("palette catalog row missing"));
+    this.native_command_action(&NativeCommand::named(row.info.name.to_owned()), window, cx);
+    cx.notify();
+}
 
 fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.simulate_resize(size(px(1200.), px(1000.)));
-    let mut core_wire = None;
-    let mut legacy_wire = None;
-    if core {
-        let Ok((backend, wire)) = crate::core_mock::recorded(false) else {
-            panic!("core peer creation failed");
-        };
-        core_wire = Some(wire);
-        view.update(cx, |this, cx| {
-            this.select_host("private-core");
-            this.connect_core_using(cx, move |_| Ok(backend));
-        });
-    } else {
-        let Ok((client, wire)) = crate::mock_peer::connect_recorded(1) else {
-            panic!("Herdr 1 peer creation failed");
-        };
-        legacy_wire = Some(wire);
-        view.update(cx, |this, _| {
-            this.select_host("sandbox");
-            let generation = this.terminal.link.reset();
-            this.terminal.link.install(generation, Ok(client));
-            this.terminal.open = true;
-        });
-    }
-    cx.update(|window, _| window.activate_window());
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        cx.run_until_parked();
-        let ready = cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.input_port.focus.focus(window, cx);
-                this.poll_terminal(cx);
-                this.sync_input(None, cx);
-                this.terminal.live.connected
-                    && this.terminal.live.surface.is_some()
-                    && this.terminal.at_size()
-            })
-        });
-        if ready {
-            break;
-        }
+    let (view, cx, wire) = connected(cx, core);
+    on(&view, cx, |this, window, cx| {
+        choose_palette(this, window, cx);
         assert!(
-            Instant::now() < deadline,
-            "connected terminal input readiness timed out"
+            !this.terminal_has_keys(),
+            "native menu action left the keys with the terminal"
         );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.install_native_menus(window, cx);
-            let Some(name) = actions::catalog(&this.terminal)
-                .into_iter()
-                .find(|row| row.info.command == Command::Palette)
-                .map(|row| row.info.name.to_owned())
-            else {
-                panic!("palette catalog row missing")
-            };
-            this.native_command_action(&NativeCommand::named(name), window, cx);
-            assert!(
-                !this.terminal.at_size(),
-                "native menu action did not fence terminal input"
-            );
-            cx.notify();
-        })
     });
     cx.run_until_parked();
     let Some(bounds) = cx.debug_bounds("action-palette") else {
@@ -82,31 +32,13 @@ fn native_menu_opens(cx: &mut TestAppContext, core: bool) {
     );
     cx.simulate_input("palette-only-query");
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.install_native_menus(window, cx);
-            let Some(name) = actions::catalog(&this.terminal)
-                .into_iter()
-                .find(|row| row.info.command == Command::Palette)
-                .map(|row| row.info.name.to_owned())
-            else {
-                panic!("palette catalog row missing")
-            };
-            this.native_command_action(&NativeCommand::named(name), window, cx);
-            cx.notify();
-        })
-    });
+    on(&view, cx, choose_palette);
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("action-palette").is_none(),
         "second native menu selection did not close the palette"
     );
-    let wire = match (core_wire, legacy_wire) {
-        (Some(wire), None) => super::support::Wire::Core(wire),
-        (None, Some(wire)) => super::support::Wire::Legacy(wire),
-        _ => panic!("exactly one recorded peer required"),
-    };
-    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
+    assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
@@ -120,7 +52,7 @@ fn native_menu_herdr2_reveals_palette(cx: &mut TestAppContext) {
 }
 
 fn app_chord_opens(cx: &mut TestAppContext, core: bool, prefix: bool, chord: &str) {
-    let (view, cx, wire) = super::support::connected(cx, core);
+    let (view, cx, wire) = connected(cx, core);
     view.update(cx, |this, _| this.actions.herdr_prefix = prefix);
     cx.simulate_keystrokes(chord);
     cx.run_until_parked();
@@ -130,11 +62,8 @@ fn app_chord_opens(cx: &mut TestAppContext, core: bool, prefix: bool, chord: &st
     );
     cx.simulate_input("palette-only-query");
     cx.run_until_parked();
-    view.read_with(cx, |this, cx| {
-        let Some(session) = this.actions.palette.session.as_ref() else {
-            panic!("{chord}: missing session")
-        };
-        assert_eq!(session.field.read(cx).query(), Some("palette-only-query"));
+    view.read_with(cx, |this, _| {
+        assert_eq!(field(this).text(), "palette-only-query", "{chord}");
     });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -142,7 +71,7 @@ fn app_chord_opens(cx: &mut TestAppContext, core: bool, prefix: bool, chord: &st
         cx.debug_bounds("action-palette").is_none(),
         "{chord}: Escape left overlay visible"
     );
-    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
+    assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
@@ -157,7 +86,7 @@ fn app_chords_open_both_hosts_and_styles(cx: &mut TestAppContext) {
 }
 
 fn touch_entry_opens(cx: &mut TestAppContext, core: bool, overflow: bool) {
-    let (view, cx, wire) = super::support::connected(cx, core);
+    let (view, cx, wire) = connected(cx, core);
     cx.run_until_parked();
     let selector = if overflow {
         "shell-more"
@@ -185,7 +114,7 @@ fn touch_entry_opens(cx: &mut TestAppContext, core: bool, overflow: bool) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("action-palette").is_none());
-    super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
+    assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
 
 #[gpui::test]
@@ -245,7 +174,7 @@ fn command_slash_follows_owner_decision_on_both_hosts(cx: &mut TestAppContext) {
 fn pending_navigation_still_allows_local_palette_on_both_hosts(cx: &mut TestAppContext) {
     use crate::board::{Navigation, Target};
     for core in [false, true] {
-        let (view, cx, wire) = super::support::connected(cx, core);
+        let (view, cx, wire) = connected(cx, core);
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.terminal.navigating = Some(Navigation {
@@ -254,15 +183,7 @@ fn pending_navigation_still_allows_local_palette_on_both_hosts(cx: &mut TestAppC
                     target: Target::Command,
                     request: "held".into(),
                 });
-                this.install_native_menus(window, cx);
-                let Some(name) = actions::catalog(&this.terminal)
-                    .into_iter()
-                    .find(|row| row.info.command == Command::Palette)
-                    .map(|row| row.info.name.to_owned())
-                else {
-                    panic!("missing Palette command")
-                };
-                this.native_command_action(&NativeCommand::named(name), window, cx);
+                choose_palette(this, window, cx);
             })
         });
         cx.run_until_parked();
@@ -284,7 +205,7 @@ fn pending_navigation_still_allows_local_palette_on_both_hosts(cx: &mut TestAppC
 #[gpui::test]
 fn offline_local_palette_is_visible_on_both_hosts(cx: &mut TestAppContext) {
     for core in [false, true] {
-        let (view, cx, wire) = super::support::connected(cx, core);
+        let (view, cx, wire) = connected(cx, core);
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.terminal.live.connected = false;

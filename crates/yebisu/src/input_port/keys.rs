@@ -145,10 +145,6 @@ impl Smoke {
         };
         #[cfg(target_abi = "sim")]
         self.observe_native_edit(action);
-        if !self.terminal_has_keys() {
-            return false;
-        }
-        self.close_url_card(cx);
         let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
         let action = match action {
             NativeEditAction::Copy => EditAction::Copy,
@@ -156,6 +152,14 @@ impl Smoke {
             NativeEditAction::Paste => EditAction::Paste,
             NativeEditAction::SelectAll => EditAction::SelectAll,
         };
+        if !self.terminal_has_keys() {
+            let edited = self.edit_composition(action, window, cx);
+            if edited {
+                take(window, cx);
+            }
+            return edited;
+        }
+        self.close_url_card(cx);
         self.native_menu_action(action, token, window, cx);
         true
     }

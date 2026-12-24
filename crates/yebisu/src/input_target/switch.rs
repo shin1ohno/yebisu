@@ -64,6 +64,11 @@ impl Switch {
     pub(crate) fn answered(&self) -> Option<u64> {
         self.answered
     }
+    /// The last one asked for, answered or not: another number means that
+    /// the person went to another terminal since.
+    pub(crate) fn latest(&self) -> Option<u64> {
+        self.asked().or(self.answered)
+    }
     /// Whether a Herdr 1 request waits for its projection.
     pub(crate) fn awaits_projection(&self) -> bool {
         self.asked

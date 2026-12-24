@@ -258,7 +258,14 @@ impl Smoke {
             self.start_herdr1_connection(host, cx);
         }
         self.poll_hidden(cx);
+        let asked = self.terminal.switch.asked();
         self.poll_input_transport(std::time::Instant::now());
+        if self.terminal.switch.asked() != asked {
+            // Answered or given up without a new frame: what was typed for
+            // it does not wait for the next key.
+            self.sync_input(None, cx);
+            cx.notify();
+        }
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
@@ -536,7 +543,7 @@ impl Smoke {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.find.is_some() {
+                            if this.find.is_some() && !this.close_ended_find(window, cx) {
                                 return;
                             }
                             // A press outside an open link card only closes

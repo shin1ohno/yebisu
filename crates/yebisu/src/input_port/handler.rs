@@ -31,6 +31,44 @@ impl Smoke {
         }
     }
 
+    /// Copy, Cut and Select All of UIKit over a composition. Its keys are
+    /// UIKit's, so the core passes the press on; UIKit answers with this and
+    /// has no text of its own to do it to. What is left of the composition
+    /// goes on. Paste is UIKit's: it replaces the composition.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn edit_composition(
+        &mut self,
+        action: crate::edit_menu::EditAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::edit_menu::EditAction;
+        let core = &mut self.input_port.core;
+        let Place::Field(id) = *core.place() else {
+            return false;
+        };
+        if action == EditAction::Paste || !core.composing() {
+            return false;
+        }
+        let Some(document) = core.field(id) else {
+            return false;
+        };
+        let (selected, all) = (document.selected(), 0..document.len());
+        let text = document.selected_text().map(str::to_owned);
+        match (action, text) {
+            (EditAction::SelectAll, _) => core.select(all),
+            (_, None) => {}
+            (_, Some(text)) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                if action == EditAction::Cut {
+                    self.replace_text_in_range(Some(selected), "", window, cx);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
     /// Where typing goes is drawn here.
     pub(super) fn input_bounds(&self) -> Bounds<Pixels> {
         let field = match self.input_port.core.place() {
@@ -106,6 +144,10 @@ impl EntityInputHandler for Smoke {
         }
         let effects = self.with_core(|core, keys| core.insert(range, text, keys));
         self.carry_out(effects, Some(window), cx);
+        if self.input_port.core.composing() {
+            // An edit inside the marked text.
+            self.marked_in_field(window, cx);
+        }
         cx.notify();
     }
 

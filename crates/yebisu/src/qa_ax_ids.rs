@@ -549,8 +549,15 @@ pub(crate) const SIDEBAR_LIST: &str = "qa.sidebar.list";
 pub(crate) const SIDEBAR_HOST_QA_ALPHA: &str = "qa.sidebar.host.qa-alpha";
 pub(crate) const SIDEBAR_HOST_QA_BETA: &str = "qa.sidebar.host.qa-beta";
 /// The sidebar magnifier (shell/filter.rs, `sidebar-search`): it opens the
-/// native search panel.
+/// search panel.
 pub(crate) const SIDEBAR_SEARCH: &str = "qa.sidebar.search";
+/// The search panel (shell/search/view.rs): its field, Cancel, the results
+/// with their first row, and "Clear filter" when there are none.
+pub(crate) const SEARCH_FIELD: &str = "qa.search.field";
+pub(crate) const SEARCH_CANCEL: &str = "qa.search.cancel";
+pub(crate) const SEARCH_RESULTS: &str = "qa.search.results";
+pub(crate) const SEARCH_ROW_FIRST: &str = "qa.search.row-first";
+pub(crate) const SEARCH_CLEAR: &str = "qa.search.clear";
 /// The "Clear filter" button of the sidebar's "Filtered by" row
 /// (shell/filter.rs, `filter-clear`).
 pub(crate) const SIDEBAR_FILTER_CLEAR: &str = "qa.sidebar.filter-clear";

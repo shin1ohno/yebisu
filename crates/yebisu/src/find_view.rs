@@ -1,11 +1,11 @@
 //! P13 adapter over the real Link reader mailbox and coherent terminal painter.
+//! The query is text of the input core, read from it and never kept here.
 use crate::{
     app::Smoke,
-    find::{
-        Search, State, adapter,
-        field::{Event, Field},
-    },
+    find::{Search, State, adapter},
+    input_port::{InputField, field::Look, world::field},
     live::Live,
+    shell::style::text,
 };
 use gpui::{prelude::*, *};
 use sheprd_client::{
@@ -17,25 +17,36 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+use yebisu_input::FieldEvent;
+
+const FIELD_FONT: &str = "SauceCodePro Nerd Font Mono";
+/// The field's box inside the bar; a tap anywhere in the bar's height is one
+/// in the field.
+const FIELD_HEIGHT: f32 = 28.;
 
 pub(crate) struct FindBar {
-    pub field: Entity<Field>,
-    /// The field's handle, readable without an App context while publishing
-    /// the window's native Edit policy.
-    focus: FocusHandle,
     pub search: Search,
     inbox: Arc<Mutex<Live>>,
-    _changed: Subscription,
+    /// The last switch of terminal the person had asked for when it opened.
+    switch: Option<u64>,
 }
 
 impl FindBar {
-    /// The field's focus handle: the Hosts sheet gives the keys back to it
-    /// when it closes over an open bar (Integration 2, review 87cd S1).
-    pub(crate) fn focus_handle(&self) -> &FocusHandle {
-        &self.focus
+    /// Its terminal is gone. It stays open, so that a query being typed does
+    /// not go on in a shell, and says so until Return, Escape or a tap.
+    pub(crate) fn ended(&self) -> bool {
+        self.search.state == State::Closed
+    }
+    /// Identity checks refuse a late answer as well, so a busy reader never
+    /// holds this up.
+    fn end(&mut self) {
+        self.search.close();
+        if let Ok(mut live) = self.inbox.try_lock() {
+            live.search.clear();
+        }
     }
 }
-impl FindBar {}
+
 /// Where a refused Find request was aimed. The retry runs only while the
 /// host, its link generation and the board selection are unchanged, so a
 /// request never opens search on a destination the owner did not ask for.
@@ -77,14 +88,13 @@ fn viewport_top(pane: &PaneSurfacePane) -> u32 {
 }
 impl Smoke {
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.is_some() {
-            if let Some(bar) = &self.find {
-                let focus = bar.field.read(cx).focus.clone();
-                focus.focus(window, cx);
-                window.request_virtual_keyboard();
-            }
+        if self.find.as_ref().is_some_and(|bar| !bar.ended()) {
+            self.focus_field(field::FIND, window, cx);
             return;
         }
+        // An ended bar makes way for a search of the terminal shown now; its
+        // query stays in the field.
+        self.retire_find();
         // Every attempt consumes a pending retry; only a busy mailbox re-arms it.
         self.find_open_retry = None;
         if !available(&self.terminal) {
@@ -117,66 +127,85 @@ impl Smoke {
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.actions.palette.retire();
-        let field = cx.new(Field::new);
-        let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
-            match event {
-                Event::OwnEscape => {}
-                Event::Close => {
-                    this.close_find(window, cx);
-                    return;
-                }
-                Event::Changed => {
-                    if let Some(bar) = &mut this.find {
-                        let field = field.read(cx);
-                        if field.input.marked.is_none() {
-                            if let Some(query) = field.query() {
-                                bar.search.set_query(query);
-                            } else {
-                                bar.search.set_query("");
-                                bar.search.state = State::Oversized;
-                            }
-                        }
-                    }
-                }
-                Event::Next(backward) => {
-                    if let Some(bar) = &mut this.find {
-                        bar.search.step(if *backward {
-                            SearchDirection::Backward
-                        } else {
-                            SearchDirection::Forward
-                        });
-                    }
-                }
-            }
-            this.poll_find(cx);
-            cx.notify();
-        });
-        let focus = field.read(cx).focus.clone();
-        focus.focus(window, cx);
-        window.request_virtual_keyboard();
         self.find = Some(FindBar {
-            field,
-            focus,
             search: Search::new(scope, true),
             inbox,
-            _changed: changed,
+            switch: self.terminal.switch.latest(),
         });
+        self.focus_field(field::FIND, window, cx);
+        // Typed while the request waited for the mailbox.
+        self.search_typed_query();
+    }
+
+    /// From the moment the person asks for the search: what they type next
+    /// is for it, also while a busy reader keeps the bar from opening.
+    pub(crate) fn find_asked(&self) -> bool {
+        self.find.is_some() || self.find_open_retry.is_some()
+    }
+
+    /// A key or a text in the search field.
+    pub(crate) fn find_field_event(
+        &mut self,
+        event: FieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FieldEvent::Changed => self.search_typed_query(),
+            FieldEvent::Submit(backward) => {
+                let direction = if backward {
+                    SearchDirection::Backward
+                } else {
+                    SearchDirection::Forward
+                };
+                return self.step_find(direction, window, cx);
+            }
+            FieldEvent::Cancel => return self.close_find(window, cx),
+            FieldEvent::Up | FieldEvent::Down | FieldEvent::Paste => return,
+        }
+        self.poll_find(cx);
         cx.notify();
     }
-    fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
+
+    /// A composition is not a query before it is committed.
+    fn search_typed_query(&mut self) {
+        if let (Some(bar), Some(typed)) = (&mut self.find, self.input_port.core.field(field::FIND))
+            && typed.marked().is_none()
+        {
+            bar.search.set_query(typed.text());
+        }
+    }
+
+    fn step_find(
+        &mut self,
+        direction: SearchDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.close_ended_find(window, cx) {
+            return;
+        }
+        if let Some(bar) = &mut self.find {
+            bar.search.step(direction);
+        }
+        self.poll_find(cx);
+        cx.notify();
+    }
+
+    /// Return, Escape or a tap after the bar said that its terminal is gone.
+    pub(crate) fn close_ended_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let ended = self.find.as_ref().is_some_and(FindBar::ended);
+        if ended {
+            self.close_find(window, cx);
+        }
+        ended
+    }
+
+    fn retire_find(&mut self) -> bool {
         let Some(mut bar) = self.find.take() else {
             return false;
         };
-        let successor = cx.entity().downgrade();
-        let frame = self.input_port.frames;
-        bar.field
-            .update(cx, |field, _| field.retire(successor, frame));
-        bar.search.close();
-        // Invalidation is also enforced by dropped owner and identity checks;
-        // a busy reader cannot hold UI teardown hostage.
-        if let Ok(mut live) = bar.inbox.try_lock() {
-            live.search.clear();
-        }
+        bar.end();
         true
     }
     fn find_open_target(&self) -> OpenRetry {
@@ -192,7 +221,8 @@ impl Smoke {
         let Some(request) = self.find_open_retry.take() else {
             return;
         };
-        if self.find.is_some() || request != self.find_open_target() {
+        if self.find.is_some() || request != self.find_open_target() || self.top_surface().is_some()
+        {
             return;
         }
         self.find_open_retry = Some(request.clone());
@@ -204,8 +234,8 @@ impl Smoke {
     }
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Closing also withdraws a Find still waiting for the mailbox.
-        self.find_open_retry = None;
-        if !self.retire_find(cx) {
+        let waited = self.find_open_retry.take().is_some();
+        if !self.retire_find() && !waited {
             return;
         }
         self.sync_input(Some(window), cx);
@@ -215,48 +245,46 @@ impl Smoke {
         let Some(bar) = self.find.as_mut() else {
             return;
         };
-        let identity = self.terminal.open
-            && !self.terminal.core_mode
-            && self.terminal.navigating.is_none()
-            && !self.terminal.reconnect.suspended
-            && Arc::ptr_eq(&bar.inbox, &self.terminal.link.inbox)
-            && bar.search.scope.host == self.terminal.reconnect.target;
-        let valid = if identity {
-            bar.inbox.try_lock().ok().map(|live| {
-                adapter::capable(&live)
-                    && adapter::scope(
-                        &live,
-                        &self.terminal.reconnect.target,
-                        self.terminal.link.generation,
-                    )
-                    .as_ref()
-                        == Some(&bar.search.scope)
-            })
-        } else {
-            Some(false)
-        };
-        if valid == Some(false) {
-            self.retire_find(cx);
+        let view = &self.terminal;
+        if !view.open
+            || view.navigating.is_some()
+            || view.reconnect.target != bar.search.scope.host
+            || view.switch.latest() != bar.switch
+        {
+            // The person went to another terminal and left the search there.
+            self.retire_find();
+            self.sync_input(None, cx);
             cx.notify();
             return;
         }
-        if valid.is_none() {
+        if bar.ended() {
+            return;
+        }
+        if view.core_mode || view.reconnect.suspended || !Arc::ptr_eq(&bar.inbox, &view.link.inbox)
+        {
+            bar.end();
+            cx.notify();
             return;
         }
         let now = Instant::now();
         let Ok(mut live) = bar.inbox.try_lock() else {
             return;
         };
-        // Recheck under the same lock used for enqueue and registration.
-        if adapter::scope(
-            &live,
-            &self.terminal.reconnect.target,
-            self.terminal.link.generation,
-        )
-        .as_ref()
-            != Some(&bar.search.scope)
-        {
-            return;
+        // Under the same lock as the enqueue and the registration below.
+        match adapter::sight(&live, &bar.search.scope, view.link.generation) {
+            adapter::Sight::Shown(scope) if scope == bar.search.scope => {}
+            adapter::Sight::Shown(scope) => {
+                live.search.clear();
+                bar.search.restart(scope);
+                cx.notify();
+            }
+            adapter::Sight::Coming => return,
+            adapter::Sight::Gone => {
+                live.search.clear();
+                bar.search.close();
+                cx.notify();
+                return;
+            }
         }
         if bar.search.expire(now) {
             live.search.clear();
@@ -342,6 +370,30 @@ impl Smoke {
                 )
             })
             .unwrap_or_else(|| bar.search.state.label().into());
+        let look = Look {
+            placeholder: State::Empty.label(),
+            size: text::NAME,
+        };
+        let field = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px((crate::layout::FIND_BAR_HEIGHT - FIELD_HEIGHT) / 2.))
+                    .h(px(FIELD_HEIGHT))
+                    .bg(rgb(0x3b4252)),
+            )
+            .child(
+                InputField::new(field::FIND, "terminal-search-field", look)
+                    .render(cx)
+                    .font_family(FIELD_FONT)
+                    .size_full(),
+            );
         let bar = div()
             .id("terminal-search")
             .flex_none()
@@ -351,7 +403,7 @@ impl Smoke {
             .flex()
             .items_center()
             .gap_3()
-            .child(div().flex_1().min_w_0().child(bar.field.clone()))
+            .child(field)
             .child(div().flex_none().whitespace_nowrap().child(label))
             .child(
                 div()
@@ -362,19 +414,13 @@ impl Smoke {
                         div()
                             .id("search-previous")
                             .child("Previous")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(bar) = &mut this.find {
-                                    bar.search.step(SearchDirection::Backward);
-                                }
-                                this.poll_find(cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.step_find(SearchDirection::Backward, window, cx);
                             })),
                     )
                     .child(div().id("search-next").child("Next").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some(bar) = &mut this.find {
-                                bar.search.step(SearchDirection::Forward);
-                            }
-                            this.poll_find(cx);
+                        |this, _, window, cx| {
+                            this.step_find(SearchDirection::Forward, window, cx);
                         },
                     )))
                     .child(
@@ -499,9 +545,9 @@ mod document_tests;
 mod edit_policy_tests;
 
 #[cfg(test)]
-#[path = "find/retired_forward_tests.rs"]
-mod retired_forward_tests;
-
-#[cfg(test)]
 #[path = "find/busy_open_tests.rs"]
 mod busy_open_tests;
+
+#[cfg(test)]
+#[path = "find/surface_tests.rs"]
+mod surface_tests;

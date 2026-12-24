@@ -37,11 +37,17 @@ pub(crate) mod field {
 
     pub(crate) const SMOKE: FieldId = FieldId(1);
     pub(crate) const HOST: FieldId = FieldId(2);
+    pub(crate) const FIND: FieldId = FieldId(10);
+    pub(crate) const PALETTE: FieldId = FieldId(11);
+    pub(crate) const SEARCH: FieldId = FieldId(12);
 }
 
 /// `user@host:port` of a saved name; the flow parses it.
 const HOST_BYTES: usize = 1024;
 const SMOKE_BYTES: usize = 4096;
+/// What a host takes as one search; the palette and the sidebar's filter
+/// share it.
+const QUERY_BYTES: usize = sheprd_client::scrollback::MAX_SEARCH_QUERY_BYTES;
 
 impl Smoke {
     /// Every open surface, the top one last.
@@ -52,7 +58,7 @@ impl Smoke {
         let hosts = sheet.over_terminal || !self.terminal.open;
         [
             (Surface::Smoke, self.smoke_mode && !self.terminal.open),
-            (Surface::Find, self.find.is_some()),
+            (Surface::Find, self.find_asked()),
             (Surface::Search, self.search_open()),
             (
                 Surface::Rename,
@@ -135,6 +141,9 @@ impl Smoke {
                     start: enabled.then_some(field::HOST),
                 }
             }
+            Surface::Find => Layer::with_field(id, Field::line(field::FIND, QUERY_BYTES)),
+            Surface::Palette => Layer::with_field(id, Field::line(field::PALETTE, QUERY_BYTES)),
+            Surface::Search => Layer::with_field(id, Field::line(field::SEARCH, QUERY_BYTES)),
             _ => Layer::without_text(id),
         }
     }
@@ -149,6 +158,7 @@ impl Smoke {
     pub(super) fn field_opens_with(&self, id: FieldId) -> &str {
         match id {
             field::HOST => &self.setup_target,
+            field::SEARCH => self.sidebar_filter(),
             _ => "",
         }
     }

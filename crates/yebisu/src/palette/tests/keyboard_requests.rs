@@ -1,10 +1,8 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-//! One palette close asks UIKit for the terminal's text responder once.
-//! Before, the close asked ("palette-close") and left a pending restore that
-//! the next render ran as a second request ("switch-restore"), both in one
-//! turn (Simulator observation, docs/ci-simulator.md "Palette idle stall").
-//! The host sees the requests, not UIKit's responder change.
-use crate::{app::Smoke, board::Navigation, board::Target};
+//! One palette close asks UIKit for the terminal's text responder once,
+//! also when a switch was answered meanwhile (Simulator observation,
+//! docs/ci-simulator.md "Palette idle stall"). The host sees the requests,
+//! not UIKit's responder change.
+use crate::{app::Smoke, input_target::Until};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use std::sync::mpsc;
 
@@ -55,7 +53,7 @@ fn close_by(view: &Entity<Smoke>, cx: &mut VisualTestContext, path: &str) {
         }
         "keyboard" => cx.simulate_keystrokes("escape"),
         // The native menu, status bar and prefix entries toggle; ⌘⇧P in the
-        // focused field closes as "keyboard".
+        // field closes as "keyboard".
         "toggle" => cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 assert!(this.toggle_palette(window, cx).is_ok(), "toggle refused");
@@ -83,19 +81,14 @@ fn close_by(view: &Entity<Smoke>, cx: &mut VisualTestContext, path: &str) {
 }
 
 fn assert_terminal_has_the_keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, case: &str) {
-    cx.update(|window, cx| {
-        let this = view.read(cx);
+    view.read_with(cx, |this, _| {
         assert!(
             !this.actions.palette.is_open(),
             "{case}: palette still open"
         );
         assert!(
             this.terminal_has_keys(),
-            "{case}: the terminal did not get its focus back"
-        );
-        assert!(
-            !this.terminal.restore_keys,
-            "{case}: a restore is still pending after the close"
+            "{case}: the terminal did not get its keys back"
         );
     });
 }
@@ -129,78 +122,40 @@ fn each_close_path_requests_the_keyboard_once_on_both_hosts(cx: &mut TestAppCont
     }
 }
 
-/// A switch that finished while the palette owned the keys left its restore
-/// pending; the close performs it, with one request.
+/// A switch the person asked for is answered while the palette is open: the
+/// close asks for the keyboard, not the switch as well.
 #[gpui::test]
-fn a_close_that_also_restores_a_pending_switch_requests_once(cx: &mut TestAppContext) {
-    for core in [false, true] {
-        let case = format!("core={core}");
-        let (view, cx, wire) = super::support::connected(cx, core);
-        open(&view, cx, core);
-        let recorded = record(&view, cx);
-        view.update(cx, |this, cx| {
-            this.terminal.restore_keys = true;
-            cx.notify();
-        });
-        cx.run_until_parked();
-        assert!(
-            keyboard_requests(&recorded).is_empty(),
-            "{case}: the restore ran while the palette owned the keys"
-        );
-        close_by(&view, cx, "close");
-        for _ in 0..3 {
-            view.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-        }
-        assert_eq!(
-            keyboard_requests(&recorded),
-            ["palette-close"],
-            "{case}: the close and the pending switch restore must share one request"
-        );
-        assert_terminal_has_the_keys(&view, cx, &case);
-        super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
-    }
-}
-
-/// Herdr 1: a close while a switch is still navigating has no destination
-/// to give back, so it leaves the restore pending; the navigation's end
-/// then asks once.
-#[gpui::test]
-fn a_close_during_a_navigation_leaves_one_request_for_its_end(cx: &mut TestAppContext) {
+fn a_switch_answered_under_the_palette_shares_the_request_of_the_close(cx: &mut TestAppContext) {
     let (view, cx, wire) = super::support::connected(cx, false);
+    view.update(cx, |this, _| {
+        this.terminal
+            .switch
+            .ask(Until::Projection, std::time::Instant::now());
+    });
     open(&view, cx, false);
     let recorded = record(&view, cx);
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.terminal.navigating = Some(Navigation {
-                boot: String::new(),
-                revision: 0,
-                target: Target::Command,
-                request: "switch-1".into(),
-            });
-            this.close_palette(window, cx);
-            assert!(
-                this.terminal.restore_keys,
-                "the close dropped the pending restore"
-            );
-        })
+    view.update(cx, |this, cx| {
+        this.terminal.switch.answer();
+        cx.notify();
     });
     cx.run_until_parked();
     assert!(
         keyboard_requests(&recorded).is_empty(),
-        "a close without a destination requested the keyboard"
+        "a request while the palette had the keyboard"
     );
-    view.update(cx, |this, cx| {
-        this.terminal.live.failed_request = Some("switch-1".into());
-        crate::board::finish_navigation(&mut this.terminal);
-        assert!(this.terminal.navigating.is_none());
-        cx.notify();
+    view.read_with(cx, |this, _| {
+        let session = this.actions.palette.session.as_ref();
+        assert!(
+            session.is_some_and(|session| !session.ended),
+            "the terminal the person waited for ended the palette"
+        );
     });
+    close_by(&view, cx, "close");
     for _ in 0..3 {
         view.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
-    assert_eq!(keyboard_requests(&recorded), ["switch-restore"]);
-    assert_terminal_has_the_keys(&view, cx, "navigation");
+    assert_eq!(keyboard_requests(&recorded), ["palette-close"]);
+    assert_terminal_has_the_keys(&view, cx, "switch");
     super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }

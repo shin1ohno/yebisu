@@ -20,6 +20,7 @@ pub(crate) enum AppCommand {
     },
     CloseLinkCard,
     CloseNewSpace,
+    ClosePalette,
     CloseSettings,
     Copy {
         one_line: bool,
@@ -40,6 +41,12 @@ static PALETTE: LazyLock<Vec<Keystroke>> = LazyLock::new(|| {
         .filter_map(|chord| Keystroke::parse(chord).ok())
         .collect()
 });
+
+fn is_palette_chord(key: &Keystroke) -> bool {
+    PALETTE
+        .iter()
+        .any(|chord| chord.key == key.key && chord.modifiers == key.modifiers)
+}
 
 pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
@@ -99,9 +106,7 @@ impl Keys<'_> {
         }
         if !self.masked
             && crate::actions::catalog_context_available(self.terminal)
-            && PALETTE
-                .iter()
-                .any(|chord| chord.key == key.key && chord.modifiers == key.modifiers)
+            && is_palette_chord(key)
         {
             return Route::Run(AppCommand::Palette);
         }
@@ -156,6 +161,9 @@ impl Keymap for Keys<'_> {
             }
             (Where::Nowhere, Some(Surface::NewSpace)) if key.key == "escape" => {
                 Route::Run(AppCommand::CloseNewSpace)
+            }
+            (_, Some(Surface::Palette)) if is_palette_chord(&key) => {
+                Route::Run(AppCommand::ClosePalette)
             }
             // The field closed under the person (#270).
             (Where::Nowhere, Some(Surface::Rename))

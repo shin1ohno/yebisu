@@ -9,7 +9,7 @@ mod refused;
 mod send;
 mod switch;
 
-pub(crate) use dest::{Drawn, Shown, dest};
+pub(crate) use dest::{Drawn, Shown, dest, place};
 pub(crate) use reach::Reach;
 pub(crate) use refused::Refusals;
 pub(crate) use send::{Backlog, QUEUE, typed};

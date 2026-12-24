@@ -28,13 +28,15 @@ pub(crate) fn terminal(cx: &mut TestAppContext) -> Desk<'_> {
         this.terminal.open = true;
     });
     let mut desk = Desk { view, cx, wire };
-    desk.until("the first frame", |this| {
-        matches!(
-            this.input_port.core.world().dest,
-            yebisu_input::Dest::Live(_)
-        )
-    });
+    desk.until("a frame of the window's size", live);
     desk
+}
+
+/// The terminal takes what is typed: its frame has the size the window asked
+/// for, and not merely the one from before the window asked.
+pub(crate) fn live(this: &Smoke) -> bool {
+    let dest = &this.input_port.core.world().dest;
+    this.terminal.size.is_some() && matches!(dest, yebisu_input::Dest::Live(_))
 }
 
 impl Desk<'_> {
@@ -44,9 +46,6 @@ impl Desk<'_> {
         loop {
             self.cx.run_until_parked();
             let done = self.view.update(self.cx, |this, cx| {
-                // The peer keeps its size, so no frame ever has the one this
-                // window asks for.
-                this.terminal.size = None;
                 this.poll_terminal(cx);
                 ready(this)
             });

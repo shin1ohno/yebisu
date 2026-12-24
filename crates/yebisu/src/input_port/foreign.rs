@@ -16,13 +16,6 @@ impl Smoke {
             .rfind(|surface| *surface != Surface::Foreign)?;
         match top {
             // One field that has the cursor for as long as it is on top.
-            Surface::Find => self.find.as_ref().map(|bar| bar.focus_handle().clone()),
-            Surface::Palette => self
-                .actions
-                .palette
-                .session
-                .as_ref()
-                .map(|session| session.focus.clone()),
             Surface::Forward => self
                 .shell
                 .forward_sheet
@@ -36,19 +29,14 @@ impl Smoke {
                 .clone()
                 .filter(|focus| focus.is_focused(window)),
             Surface::Smoke
+            | Surface::Find
             | Surface::Search
             | Surface::Rename
+            | Surface::Palette
             | Surface::Hosts
             | Surface::DeleteHost
             | Surface::NewSpace
             | Surface::Foreign => None,
         }
-    }
-
-    /// Whether an entity field that closed in draw `frame` still gets UIKit's
-    /// callbacks and hands them on: GPUI changes its text input handler only
-    /// with the next draw.
-    pub(crate) fn inherits_retired_field(&self, frame: u64) -> bool {
-        self.input_port.frames == frame
     }
 }

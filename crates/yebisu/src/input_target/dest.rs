@@ -58,7 +58,7 @@ fn shown(drawn: &Drawn<'_>) -> Dest<Target> {
 }
 
 /// The terminal that has the focus, and whether its frame is there.
-pub(super) fn place(live: &Live, generation: u64) -> Option<(Target, bool)> {
+pub(crate) fn place(live: &Live, generation: u64) -> Option<(Target, bool)> {
     if !live.link_up() {
         return None;
     }

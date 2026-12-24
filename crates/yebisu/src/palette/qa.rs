@@ -1,5 +1,5 @@
 //! Simulator-gated evidence of the actual painted palette.
-use crate::app::Smoke;
+use crate::{app::Smoke, input_port::world::field};
 use gpui::{Bounds, Pixels, Window};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
@@ -13,8 +13,6 @@ pub(crate) struct Paint {
     pub panel: Option<[f32; 4]>,
     pub field: Option<[f32; 4]>,
     pub selected: Option<[f32; 4]>,
-    pub query: String,
-    pub marked_len: usize,
 }
 
 pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
@@ -41,17 +39,27 @@ impl Smoke {
             super::model::Selection::MissingTabs(_) => None,
         });
         let (available, total) = super::model::counts(&rows);
-        let matching = if paint.query.trim().is_empty() {
+        let query = self.palette_query();
+        let matching = if query.trim().is_empty() {
             total
         } else {
-            super::model::rank_matches(&rows, &paint.query).len()
+            super::model::rank_matches(&rows, query).len()
         };
+        let marked = self
+            .input_port
+            .core
+            .field(field::PALETTE)
+            .map_or(0, |typed| {
+                yebisu_input::document::utf16(typed.marked_text())
+            });
+        let focused =
+            self.field_has_cursor(field::PALETTE) && self.input_port.focus.is_focused(window);
         json!({"open": true, "session": paint.id, "painted_session": paint.panel.map(|_| paint.id),
             "painted_frame": paint.frame, "panel_bounds": paint.panel, "field_bounds": paint.field,
             "selected_bounds": paint.selected, "host_kind": if self.terminal.core_mode { "herdr2" } else { "herdr1" },
-            "entry": format!("{:?}", session.entry), "shortcut_style": if self.actions.herdr_prefix { "herdr-prefix" } else { "ipad" }, "query": paint.query, "marked_len": paint.marked_len, "selected_id": selected, "matching": matching,
+            "entry": format!("{:?}", session.entry), "shortcut_style": if self.actions.herdr_prefix { "herdr-prefix" } else { "ipad" }, "query": query, "marked_len": marked, "selected_id": selected, "matching": matching,
             "rows": rows.iter().filter(|row| row.info.command != sheprd_commands::Command::Palette).map(|row| json!({"id":row.info.name,"available":row.available,"reason":row.reason,"keys":crate::actions::presentation::shortcut_labels(&self.terminal, &self.actions, row)})).collect::<Vec<_>>(),
-            "available": available, "total": total, "field_focused": session.focus.is_focused(window),
+            "available": available, "total": total, "field_focused": focused, "ended": session.ended,
             "retirement_pending": !self.input_port.core.is_idle(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations})
     }
 }

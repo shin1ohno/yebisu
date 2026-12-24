@@ -68,12 +68,10 @@ fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) 
     }
 }
 
-/// Issue #138: the sidebar's native search panel opening is a cancel source.
+/// Issue #138: the sidebar's search panel opens over the terminal.
 fn open_search(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
-    let fake = crate::shell::search::tests::fake::RecordedSearch::default();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.shell.search.set_presenter(Box::new(fake));
             let anchor = this.search_anchor(gpui::point(gpui::px(1.), gpui::px(1.)));
             this.open_sidebar_search(anchor, window, cx);
             assert!(this.search_open(), "fixture: the search panel opened");

@@ -1,18 +1,21 @@
 //! Window-owned palette session and catalog projection.
 use super::{
     Entry, Owner, PaletteSession,
-    field::{Event, Field},
     model::{BrowseRow, Selection, browse, rank_matches},
 };
 use crate::{
     actions::{self, Action, presentation::UiContext},
     app::Smoke,
+    input_port::world::field,
 };
-use gpui::{AppContext, Context, Window};
+use gpui::{Context, Window};
 use sheprd_commands::Command;
+use yebisu_input::FieldEvent;
 
 impl Smoke {
-    pub(super) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
+    /// Left, top, width and height without the safe areas and the keyboard,
+    /// for a panel over the whole window.
+    pub(crate) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);
@@ -54,33 +57,67 @@ impl Smoke {
             return;
         };
         let (_, _, width, height) = self.palette_usable_viewport(window);
-        let invalid = session.owner != self.palette_owner()
-            || !self.terminal.open
-            || !session.focus.is_focused(window)
-            || self.input_modal()
-            || self.find.is_some()
-            || self.search_open()
-            || self.rename_open()
-            || !window.is_window_active()
-            || width < 192.
-            || height < 252.;
-        if invalid {
-            if width < 192. || height < 252. {
+        let small = width < 192. || height < 252.;
+        let covered =
+            self.input_modal() || self.find_asked() || self.search_open() || self.rename_open();
+        if small || covered || !self.terminal.open {
+            if small {
                 self.terminal.live.status = "Window too small for the command palette".into();
             }
             self.close_palette(window, cx);
             return;
         }
-        let query = session.field.read(cx).query().map(str::to_owned);
+        let owner = self.palette_owner();
+        let ended = session.ended || !session.owner.holds(&owner);
         let current = session.selected;
-        let rows = self.palette_catalog();
-        let available = query
-            .as_deref()
-            .map_or_else(Vec::new, |query| selections(&rows, query));
-        if !current.is_some_and(|selected| available.contains(&selected))
-            && let Some(session) = self.actions.palette.session.as_mut()
-        {
-            session.selected = available.first().copied();
+        let available = selections(&self.palette_catalog(), self.palette_query());
+        if let Some(session) = self.actions.palette.session.as_mut() {
+            session.ended = ended;
+            session.owner = owner;
+            if !current.is_some_and(|selected| available.contains(&selected)) {
+                session.selected = available.first().copied();
+            }
+        }
+    }
+
+    /// What is typed, marked text included: the rows follow a composition.
+    pub(super) fn palette_query(&self) -> &str {
+        self.field_text(field::PALETTE).unwrap_or_default()
+    }
+
+    /// A key or a text in the palette's field.
+    pub(crate) fn palette_field_event(
+        &mut self,
+        event: FieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FieldEvent::Changed => {
+                let rows = self.palette_catalog();
+                let first = selections(&rows, self.palette_query()).first().copied();
+                if let Some(session) = self.actions.palette.session.as_mut() {
+                    session.selected = first;
+                    session.scroll.scroll_to_item(0);
+                    session.notice = None;
+                }
+            }
+            FieldEvent::Up => self.navigate_palette(true),
+            FieldEvent::Down => self.navigate_palette(false),
+            FieldEvent::Submit(_) => self.activate_palette(window, cx),
+            FieldEvent::Cancel => self.close_palette_for(window, cx, "keyboard"),
+            FieldEvent::Paste => {}
+        }
+        cx.notify();
+    }
+
+    /// The status line that says what was refused is behind the palette.
+    pub(crate) fn note_refusal_in_palette(&mut self) {
+        if let (Some(session), Some(status)) = (
+            self.actions.palette.session.as_mut(),
+            &self.actions.key_status,
+        ) {
+            session.notice = Some(status.text.clone());
         }
     }
     pub(crate) fn toggle_palette(
@@ -137,41 +174,14 @@ impl Smoke {
             return Err(crate::Error::PaletteUiContext);
         }
         let owner = self.palette_owner();
-        let field = cx.new(Field::new);
-        let focus = field.read(cx).focus.clone();
-        let live = field.read(cx).live.clone();
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         let qa = {
             self.actions.palette.next_session = self.actions.palette.next_session.saturating_add(1);
-            let qa = std::rc::Rc::new(std::cell::RefCell::new(super::qa::Paint {
+            std::rc::Rc::new(std::cell::RefCell::new(super::qa::Paint {
                 id: self.actions.palette.next_session,
                 ..Default::default()
-            }));
-            if crate::qa_ax::enabled() || cfg!(test) {
-                field.update(cx, |field, _| field.qa = Some(qa.clone()));
-            }
-            qa
+            }))
         };
-        let subscription = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
-            match event {
-                Event::Changed => {
-                    let query = field.read(cx).query().map(str::to_owned);
-                    let rows = this.palette_catalog();
-                    if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query
-                            .as_deref()
-                            .and_then(|query| selections(&rows, query).first().copied());
-                        session.scroll.scroll_to_item(0);
-                        session.notice = None;
-                    }
-                }
-                Event::Navigate(backward) => this.navigate_palette(*backward, cx),
-                Event::Activate => this.activate_palette(window, cx),
-                Event::Close => this.close_palette_for(window, cx, "keyboard"),
-                Event::OwnEscape => {}
-            }
-            cx.notify();
-        });
         let selected = selections(&self.palette_catalog(), "").first().copied();
         self.actions.host_keys.clear_press();
         self.handoff.cancel();
@@ -179,36 +189,27 @@ impl Smoke {
         self.handoff.select_mode = false;
         self.actions.palette.session = Some(PaletteSession {
             entry,
-            field,
-            focus: focus.clone(),
             owner,
-            live,
+            ended: false,
             selected,
             scroll: gpui::ScrollHandle::new(),
             notice: None,
             #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
             qa,
-            _subscription: subscription,
         });
-        if let Some(session) = &self.actions.palette.session {
-            self.observation.record(
-                serde_json::json!({"kind":"palette-open", "entry":format!("{:?}", session.entry)}),
-            );
-        }
-        focus.focus(window, cx);
-        window.request_virtual_keyboard();
-        cx.notify();
+        self.observation
+            .record(serde_json::json!({"kind":"palette-open", "entry":format!("{entry:?}")}));
+        self.focus_field(field::PALETTE, window, cx);
         Ok(())
     }
 
-    fn navigate_palette(&mut self, backward: bool, cx: &mut Context<Self>) {
+    fn navigate_palette(&mut self, backward: bool) {
         let Some(session) = self.actions.palette.session.as_ref() else {
             return;
         };
-        let query = session.field.read(cx).query().map(str::to_owned);
         let selected = session.selected;
         let rows = self.palette_catalog();
-        let Some(query) = query else { return };
+        let query = self.palette_query().to_owned();
         let candidates = selections(&rows, &query);
         if candidates.is_empty() {
             return;
@@ -247,23 +248,9 @@ impl Smoke {
             return;
         }
         self.actions.palette.last_close = Some(reason);
-        self.retire_palette_in_window(cx);
+        self.actions.palette.retire();
         self.sync_input(Some(window), cx);
         cx.notify();
-    }
-
-    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {
-        if !self.actions.palette.is_open() {
-            return;
-        }
-        let frame = self.input_port.frames;
-        let successor = cx.entity().downgrade();
-        if let Some(session) = self.actions.palette.session.as_ref() {
-            session
-                .field
-                .update(cx, |field, _| field.retire(successor, frame));
-        }
-        self.actions.palette.retire();
     }
 
     pub(super) fn activate_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -272,7 +259,7 @@ impl Smoke {
             .palette
             .session
             .as_ref()
-            .is_some_and(|session| session.owner != self.palette_owner())
+            .is_some_and(|session| session.ended || !session.owner.holds(&self.palette_owner()))
         {
             self.close_palette(window, cx);
             return;
@@ -349,20 +336,13 @@ impl Smoke {
         }
     }
     pub(super) fn palette_owner(&self) -> Owner {
+        let view = &self.terminal;
         Owner {
-            host: self.terminal.reconnect.target.clone(),
-            generation: self.terminal.link.generation,
-            boot: self
-                .terminal
-                .live
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.boot_id.clone()),
+            host: view.reconnect.target.clone(),
             selection: self.board.selection,
-            destination: crate::terminal_input::destination(
-                &self.terminal.live,
-                self.terminal.link.generation,
-            ),
+            asked: view.switch.asked(),
+            target: crate::input_target::place(&view.live, view.link.generation)
+                .map(|(target, _)| target),
         }
     }
 

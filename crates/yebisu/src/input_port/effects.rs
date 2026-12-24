@@ -91,6 +91,7 @@ impl Smoke {
     /// counted, never with what it was.
     pub(super) fn refuse_input(&mut self, why: Why) {
         self.show_refused(why);
+        self.note_refusal_in_palette();
         self.observation
             .record(serde_json::json!({"kind": "input-dropped", "reason": why.code()}));
         self.forget_refused_pastes();
@@ -108,6 +109,7 @@ impl Smoke {
             }
             AppCommand::CloseLinkCard => self.close_url_card(cx),
             AppCommand::CloseNewSpace => self.close_new_space(window, cx),
+            AppCommand::ClosePalette => self.close_palette_for(window, cx, "keyboard"),
             AppCommand::CloseSettings => self.settings_escape(window, cx),
             AppCommand::Copy { one_line: true } => self.copy_selection_as_one_line(cx),
             AppCommand::Copy { one_line: false } => self.copy_selection(cx),
@@ -137,6 +139,9 @@ impl Smoke {
             return self.paste_into_field(id, window, cx);
         }
         match (id, event) {
+            (field::FIND, _) => self.find_field_event(event, window, cx),
+            (field::PALETTE, _) => self.palette_field_event(event, window, cx),
+            (field::SEARCH, _) => self.search_field_event(event, window, cx),
             (field::HOST, FieldEvent::Changed) => self.host_field_changed(),
             (field::SMOKE, FieldEvent::Changed) => self.record_field(id),
             _ => {}

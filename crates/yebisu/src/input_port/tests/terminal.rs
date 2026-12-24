@@ -1,5 +1,5 @@
 //! Keys, text and compositions at the terminal.
-use super::support::terminal;
+use super::support::{live, terminal};
 use gpui::{TestAppContext, px, size};
 
 #[gpui::test]
@@ -73,7 +73,7 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
     desk.cx.simulate_resize(size(px(1200.), px(1000.)));
     desk.frames();
     desk.until("the terminal again", |this| {
-        this.shell.fit.too_small.is_none()
+        this.shell.fit.too_small.is_none() && live(this)
     });
     desk.press("a");
     assert_eq!(

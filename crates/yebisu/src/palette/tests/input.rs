@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::palette::{controller::selections, model::Selection};
 use gpui::{AppContext, TestAppContext};
 
@@ -22,14 +21,11 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
-        let ready = cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.input_port.focus.focus(window, cx);
-                this.poll_terminal(cx);
-                this.terminal.size = None;
-                this.sync_input(None, cx);
-                crate::find_view::available(&this.terminal) && this.terminal.at_size()
-            })
+        let ready = view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+            crate::find_view::available(&this.terminal) && this.terminal.at_size()
         });
         if ready {
             break;
@@ -87,57 +83,9 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
         assert_eq!(state["session"], state["painted_session"], "{state}");
     });
     cx.simulate_input("private-find-query");
-    view.update(cx, |this, _| this.terminal.size = None);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    view.update(cx, |this, _| {
-        this.terminal.size = None;
-        this.sync_input(None, cx);
-    });
-    cx.update(|window, cx| {
-        let this = view.read(cx);
-        assert!(this.terminal_has_keys(), "terminal focus missing");
-        assert!(
-            this.terminal.at_size(),
-            "terminal not ready: connected={} navigation={}",
-            this.terminal.live.connected,
-            this.terminal.navigating.is_some()
-        );
-    });
-    assert!(!wire.observed_contains("private-find-query"));
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            use gpui::EntityInputHandler;
-            this.controlled_text_retirement();
-            this.replace_text_in_range(None, "find-sentinel", window, cx);
-            this.replace_text_in_range(None, "find-fifo-fence", window, cx);
-        })
-    });
-    let Wire::Legacy(received) = wire else {
-        panic!("wrong peer")
-    };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut text = String::new();
-    while Instant::now() < deadline && !text.contains("find-fifo-fence") {
-        cx.run_until_parked();
-        for message in received.try_iter() {
-            if let sheprd_client::protocol::ClientMessage::ClientShellPaneInput { events, .. } =
-                message
-            {
-                for event in events {
-                    if let sheprd_client::protocol::ClientPaneInputEvent::TextCommit(value) = event
-                    {
-                        text.push_str(&value);
-                    }
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(
-        text, "find-sentinelfind-fifo-fence",
-        "incorrect terminal FIFO"
-    );
+    super::support::assert_fresh_input(&view, cx, &wire, "private-find-query");
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
@@ -267,37 +215,51 @@ fn return_runs_local_command_once_and_closes(cx: &mut TestAppContext) {
     }
 }
 
+/// A key alone, without the text GPUI's test window makes of it.
+fn press(
+    view: &gpui::Entity<crate::app::Smoke>,
+    cx: &mut gpui::VisualTestContext,
+    key: &'static str,
+) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+    super::support::on(view, cx, |this, window, cx| {
+        let down = gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        this.input_key_down(&down, window, cx);
+        this.input_key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Return and Escape of a composition are the input source's. It answers
+/// with the text it commits, or with none.
 #[gpui::test]
 fn marked_keys_do_not_activate_or_leak(cx: &mut TestAppContext) {
     use gpui::EntityInputHandler;
     for core in [false, true] {
         let (view, cx, wire) = super::support::connected(cx, core);
-        cx.simulate_keystrokes("cmd-shift-p");
-        cx.run_until_parked();
-        let field = view.read_with(cx, |this, _| {
-            let Some(session) = this.actions.palette.session.as_ref() else {
-                panic!("missing palette")
-            };
-            session.field.clone()
-        });
-        cx.update(|window, cx| {
-            field.update(cx, |field, cx| {
-                field.replace_and_mark_text_in_range(None, "New Tab", None, window, cx);
-            });
+        super::support::open(&view, cx);
+        super::support::on(&view, cx, |this, window, cx| {
+            this.replace_and_mark_text_in_range(None, "New Tab", None, window, cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
             assert_eq!(view.read(cx).palette_qa(window)["selected_id"], "new_tab");
         });
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
+        press(&view, cx, "enter");
         cx.update(|window, cx| {
             let state = view.read(cx).palette_qa(window);
             assert_eq!(state["open"], true, "{state}");
             assert_eq!(state["activation_count"], 0, "{state}");
             assert!(state["marked_len"].as_u64().is_some_and(|len| len > 0));
         });
-        cx.simulate_keystrokes("escape");
+        press(&view, cx, "escape");
+        super::support::on(&view, cx, |this, window, cx| {
+            this.replace_and_mark_text_in_range(None, "", None, window, cx);
+        });
         cx.run_until_parked();
         cx.update(|window, cx| {
             let state = view.read(cx).palette_qa(window);
@@ -338,8 +300,7 @@ fn settings_footer_transfers_focus_to_input_page(cx: &mut TestAppContext) {
         };
         cx.simulate_click(close.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let this = view.read(cx);
+        view.read_with(cx, |this, _| {
             assert!(!this.settings_modal);
             assert!(this.terminal_has_keys(), "terminal focus not restored");
         });
@@ -374,15 +335,15 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
             prefer_character_input: false,
         });
         cx.simulate_event(KeyUpEvent { keystroke: key });
-        cx.update(|window, cx| assert!(view.read(cx).terminal_has_keys()));
-        // Host GPUI has no UIKit retirement adapter. Exercise its controlled
-        // acknowledgement boundary before sending the fresh platform input.
-        view.update(cx, |this, _| this.controlled_text_retirement());
-        cx.run_until_parked();
+        assert!(view.read_with(cx, |this, _| this.terminal_has_keys()));
         cx.simulate_input("fresh-after-escape");
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut received = String::new();
         loop {
+            view.update(cx, |this, cx| {
+                this.terminal.size = None;
+                this.poll_terminal(cx);
+            });
             cx.run_until_parked();
             match &wire {
                 Wire::Legacy(rx) => {
