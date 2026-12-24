@@ -20,10 +20,18 @@ use std::sync::Arc;
 
 #[path = "inbox_tests/core.rs"]
 mod core;
+#[path = "inbox_tests/escape.rs"]
+mod escape;
+#[path = "inbox_tests/pins.rs"]
+mod pins;
 #[path = "inbox_tests/screen.rs"]
 mod screen;
+#[path = "inbox_tests/seen.rs"]
+mod seen;
 #[path = "inbox_tests/store.rs"]
 mod store;
+#[path = "inbox_tests/swipe.rs"]
+mod swipe;
 
 /// One agent of a test's Herdr 1 daemon.
 pub(super) struct Agent<'a> {
@@ -166,4 +174,44 @@ pub(super) fn painted(cx: &mut VisualTestContext, ids: &[&'static str]) -> Vec<&
         .collect::<Vec<_>>();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found.into_iter().map(|(_, id)| id).collect()
+}
+
+/// A finger goes down on the middle of `selector`, moves by `dx` and `dy`
+/// in steps and lifts.
+pub(super) fn swipe(cx: &mut VisualTestContext, selector: &'static str, dx: f32, dy: f32) {
+    let from = pull(cx, selector, dx, dy);
+    touch(cx, TouchPhase::Ended, from + gpui::point(px(dx), px(dy)));
+    cx.run_until_parked();
+    // The row slides to its place.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    // GPUI lets the pan coast from the next frame on. Over a list or a row at
+    // its edge the first step of the coast is its last; were it not, the next
+    // touch would only stop the coast and the test would see nothing happen.
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+}
+
+/// `swipe` without the lift; returns where the finger went down.
+pub(super) fn pull(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    dx: f32,
+    dy: f32,
+) -> Point<Pixels> {
+    let from = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not painted"))
+        .center();
+    touch(cx, TouchPhase::Started, from);
+    for step in 1..=4u8 {
+        let part = f32::from(step) / 4.;
+        let to = from + gpui::point(px(dx * part), px(dy * part));
+        touch(cx, TouchPhase::Moved, to);
+        cx.run_until_parked();
+    }
+    from
 }

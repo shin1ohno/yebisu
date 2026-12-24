@@ -1,53 +1,24 @@
-//! What Herdr's clients share about an agent through its terminal: the
-//! labels `herdr.seen` and `herdr.pinned` (herdr-app's docs/labels.md), and
-//! the turn that `herdr.seen` counts against where a list has it.
+//! What Herdr's clients share about an agent through its terminal's labels
+//! (herdr-app's docs/labels.md). yebisu reads `herdr.pinned`.
 //!
-//! The connected session's own list comes through the pinned client, whose
-//! `wire::Terminal` has no `turn`; the discovery of other sessions reads it.
+//! `herdr.seen` counts turns, and the pinned client's `wire::Terminal` has no
+//! `turn`: without it the label says nothing. The discovery of other sessions
+//! could read both, but an agent would then be judged by turns while another
+//! session is shown and by its status while its own is, and one that was
+//! watched to its end would turn unread at the switch.
 use super::Session;
 use sheprd_core_client::wire::Terminal;
-use std::{collections::BTreeMap, sync::PoisonError};
+use std::{collections::BTreeSet, sync::PoisonError};
+use yebisu_parity::inbox::{PINNED_LABEL, is_pinned};
 
-/// One terminal's shared labels. A missing `herdr.seen` is not 0.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AgentLabels {
-    pub(crate) seen: Option<u64>,
-    pub(crate) turn: Option<u64>,
-    pub(crate) pinned: bool,
-}
+/// The addresses of one session's terminals that a client pinned.
+pub(crate) type Pinned = BTreeSet<String>;
 
-/// The labels of one session's terminals, by address.
-pub(crate) type Labelled = BTreeMap<String, AgentLabels>;
-
-/// The labels `terminals` carry; `turns` where the list sent them. A
-/// terminal with neither is left out.
-pub(super) fn read(terminals: &[Terminal], turns: &BTreeMap<String, u64>) -> Labelled {
+pub(super) fn pinned(terminals: &[Terminal]) -> Pinned {
     terminals
         .iter()
-        .filter_map(|terminal| {
-            let label = |name| terminal.labels.get(name).map(String::as_str);
-            let labels = AgentLabels {
-                seen: yebisu_parity::inbox::seen_turn(label(yebisu_parity::inbox::SEEN_LABEL)),
-                turn: turns.get(&terminal.address).copied(),
-                pinned: yebisu_parity::inbox::is_pinned(label(yebisu_parity::inbox::PINNED_LABEL)),
-            };
-            (labels != AgentLabels::default()).then(|| (terminal.address.clone(), labels))
-        })
-        .collect()
-}
-
-/// The `turn` of each terminal of a raw `terminal.list`.
-pub(super) fn turns(terminals: &serde_json::Value) -> BTreeMap<String, u64> {
-    terminals
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|terminal| {
-            Some((
-                terminal.get("address")?.as_str()?.to_owned(),
-                terminal.get("turn")?.as_u64()?,
-            ))
-        })
+        .filter(|terminal| is_pinned(terminal.labels.get(PINNED_LABEL).map(String::as_str)))
+        .map(|terminal| terminal.address.clone())
         .collect()
 }
 
@@ -60,17 +31,17 @@ impl Session {
             .map(|backend| backend.core().hello().core.id.clone())
     }
 
-    /// The shared labels of `session`'s terminals: this session's from its
-    /// own list, another's from the discovery poll.
-    pub(crate) fn agent_labels(&self, session: &str) -> Labelled {
+    /// The pinned terminals of `session`: this session's from its own list,
+    /// another's from the discovery poll.
+    pub(crate) fn shared_pins(&self, session: &str) -> Pinned {
         if session == self.name() {
-            return self.statuses.labels();
+            return self.statuses.pinned();
         }
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .discovery
-            .labels
+            .pinned
             .get(session)
             .cloned()
             .unwrap_or_default()

@@ -20,6 +20,7 @@ mod ended;
 mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
+pub(crate) mod escape;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -124,6 +125,12 @@ pub(crate) enum Command {
         destination: Destination,
         pane: String,
         event: ClientPaneInputEvent,
+    },
+    /// Esc to a terminal of this session, drawn or not (`escape.rs`). No
+    /// input epoch cancels it: it is aimed at an address, not at the focus.
+    SendEscape {
+        address: String,
+        reply: escape::Reply,
     },
     PutImage {
         destination: Destination,
@@ -383,8 +390,8 @@ pub(crate) struct Discovery {
     unanswered: std::collections::BTreeSet<String>,
     /// The answering `space-<ms>` spaces, for Close Space (#249 B).
     listed: std::collections::BTreeMap<String, Listed>,
-    /// The shared labels of the answering sessions' terminals.
-    labels: std::collections::BTreeMap<String, agent_labels::Labelled>,
+    /// The answering sessions' terminals that a Herdr client pinned.
+    pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
 }
 
 pub(crate) struct Session {
@@ -763,6 +770,13 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut discovery = lists.discovery.clone();
+        // The poll is up to 5 s older than what this session showed last.
+        if let Some(statuses) = self.statuses.latest()
+            && let Some(rows) = &mut discovery.rows
+            && let Some(row) = rows.iter_mut().find(|row| row.name == self.name)
+        {
+            row.statuses = statuses;
+        }
         // The old current session may have been saved after the last poll.
         if let Some(rows) = &mut discovery.rows
             && !rows.iter().any(|row| row.name == self.name)
@@ -932,7 +946,6 @@ type Observations = std::collections::BTreeMap<String, Option<ExternalObservatio
 struct ExternalObservation {
     core_id: String,
     terminals: Vec<sheprd_core_client::wire::Terminal>,
-    turns: std::collections::BTreeMap<String, u64>,
     /// The server's pid, to tell a restarted server from the one seen.
     pid: Option<u64>,
 }

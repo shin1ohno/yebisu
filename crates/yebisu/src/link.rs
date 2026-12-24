@@ -7,6 +7,8 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
+pub(crate) mod escape;
+
 /// The next connection generation. One counter for every view of every
 /// host, so no two connections of the process share a generation: a key
 /// copy, a navigation or a callback of one never matches another's

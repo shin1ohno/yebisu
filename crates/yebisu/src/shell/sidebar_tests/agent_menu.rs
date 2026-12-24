@@ -1,7 +1,8 @@
 //! SH1-347: an AGENTS row's menu opens on a long press, a secondary click
 //! (a trackpad's two-finger tap) and a Control-click, on Herdr 1 and Herdr 2
-//! rows. Herdr 1 lists Open, Pin, Rename…; Herdr 2 lists Open only, which
-//! focuses the agent through the row's own Herdr 2 route.
+//! rows. Herdr 1 lists Open, Pin, Rename… and Send Esc; Herdr 2 lists the same
+//! without Rename…, and its Open focuses the agent through the row's own
+//! Herdr 2 route.
 //!
 //! Every input is a real event at the painted row (GPUI's hit test), and
 //! what the receiving side got is read from the private peers.
@@ -24,6 +25,8 @@ pub(crate) const H2_ROW: &str = r"sidebar-core-agent-pro-dev-yebisu\u{0}t2";
 pub(crate) const OPEN: &str = "sidebar-agent-open";
 pub(crate) const PIN: &str = "sidebar-agent-pin";
 pub(crate) const RENAME: &str = "sidebar-agent-rename";
+pub(crate) const ESC: &str = "sidebar-agent-esc";
+pub(crate) const READ: &str = "sidebar-agent-read";
 
 /// The three inputs that open a row's menu.
 #[derive(Clone, Copy, Debug)]
@@ -96,7 +99,7 @@ pub(crate) fn menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Value {
 
 /// The painted agent-menu items, top to bottom.
 pub(crate) fn drawn(cx: &mut VisualTestContext) -> Vec<&'static str> {
-    let mut items = [OPEN, PIN, RENAME]
+    let mut items = [OPEN, PIN, RENAME, READ, ESC]
         .into_iter()
         .filter_map(|id| cx.debug_bounds(id).map(|b| (b.origin.y, id)))
         .collect::<Vec<_>>();
@@ -294,7 +297,7 @@ pub(crate) fn end_herdr2(view: &Entity<Smoke>, cx: &mut VisualTestContext, root:
 }
 
 /// H1 (G1): each input on a Herdr 1 row opens that row's menu with Open,
-/// Pin Agent, Rename… in order, without moving focus, pinning, renaming or
+/// Pin Agent, Rename…, Send Esc in order, without moving focus, pinning, renaming or
 /// sending anything to the peer.
 #[gpui::test]
 fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
@@ -305,10 +308,10 @@ fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr1", "host": "A", "pane": "w1:p1",
-                   "items": ["open", "pin", "rename"]}),
+                   "items": ["open", "pin", "rename", "send-esc"]}),
             "{input:?}"
         );
-        assert_eq!(drawn(cx), [OPEN, PIN, RENAME], "{input:?}");
+        assert_eq!(drawn(cx), [OPEN, PIN, RENAME, ESC], "{input:?}");
         view.read_with(cx, |this, _| {
             assert!(this.terminal.navigating.is_none(), "{input:?}: no move");
             assert!(this.shell.rename.session.is_none(), "{input:?}: no rename");
@@ -331,20 +334,20 @@ fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
     });
 }
 
-/// H2 (G2): each input on a Herdr 2 row opens its menu with Open only; Open
+/// H2 (G2): each input on a Herdr 2 row opens its menu without Rename…; Open
 /// focuses `t2` through the Herdr 2 route.
 #[gpui::test]
-fn herdr2_row_opens_an_open_only_menu(cx: &mut TestAppContext) {
+fn herdr2_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
     let (view, receipts, root, cx) = herdr2(cx, "inputs");
     for input in INPUTS {
         send(cx, H2_ROW, input);
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr2", "host": "pro-dev", "pane": "yebisu\u{0}t2",
-                   "items": ["open"]}),
+                   "items": ["open", "pin", "send-esc"]}),
             "{input:?}"
         );
-        assert_eq!(drawn(cx), [OPEN], "{input:?}");
+        assert_eq!(drawn(cx), [OPEN, PIN, ESC], "{input:?}");
         assert!(
             view.read_with(cx, |this, _| focused(this)).as_deref() == Some("t1"),
             "{input:?}: opening the menu moves nothing"

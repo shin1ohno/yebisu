@@ -63,6 +63,8 @@ enum QAIds {
     // SH1-347: the AGENTS row menu's Open and Pin, the Herdr 2 mock's agent row, the AGENTS heading.
     static let sidebarAgentOpen = "qa.sidebar.agent-open"
     static let sidebarAgentPin = "qa.sidebar.agent-pin"
+    static let sidebarAgentRead = "qa.sidebar.agent-read"
+    static let sidebarAgentEsc = "qa.sidebar.agent-esc"
     static let sidebarCoreAgent = "qa.sidebar.core-agent"
     static let sidebarAgentsHeading = "qa.sidebar.agents-heading"
     static let sidebarViewHosts = "qa.sidebar.view-hosts"
