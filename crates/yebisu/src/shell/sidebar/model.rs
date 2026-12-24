@@ -59,11 +59,12 @@ pub(crate) enum HostLink {
 /// Maps a stop text to a fixed reason. The text only selects a label.
 pub(crate) fn offline_reason(text: &str) -> OfflineReason {
     let text = text.to_ascii_lowercase();
-    if text.contains("version mismatch") {
-        OfflineReason::VersionMismatch
-    } else if text.starts_with("herdr-core on the host ") || text.starts_with("no herdr-core ") {
-        // `core::StartFailure`: its end is the host's own words.
+    if text.starts_with("herdr-core on the host ") || text.starts_with("no herdr-core ") {
+        // `core::StartFailure`: its end is the host's own words, which choose
+        // no label, so it comes first.
         OfflineReason::HerdrNotRunning
+    } else if text.contains("version mismatch") {
+        OfflineReason::VersionMismatch
     } else if text.contains("host key") || text.contains("untrusted") {
         OfflineReason::HostKeyMismatch
     } else if text.contains("authentication")

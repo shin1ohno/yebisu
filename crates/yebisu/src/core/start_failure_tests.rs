@@ -90,7 +90,10 @@ fn issue_1975_a_core_that_ended_shows_its_own_words_as_plain_text() {
         "{ended}"
     );
     // The host's words never choose the label.
-    assert_eq!(offline_reason(&ended), OfflineReason::HerdrNotRunning);
+    for words in [&words[..], b"version mismatch", b"permission denied"] {
+        let ended = text(remote(Some(1), words), false, &[]);
+        assert_eq!(offline_reason(&ended), OfflineReason::HerdrNotRunning);
+    }
     for status in [Some(127), Some(137), None] {
         let text = text(remote(status, b""), false, &[]);
         assert_eq!(
