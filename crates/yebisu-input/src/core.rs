@@ -41,6 +41,8 @@ pub(crate) struct Awaited<T> {
     /// Control went down after it: a Control chord comes later than its text.
     pub before_control: bool,
     pub age: Age,
+    /// It repeats a key whose place was left: its text goes nowhere.
+    pub muted: bool,
 }
 
 /// A composition whose place changed while a hardware press may still add
@@ -78,6 +80,8 @@ pub(crate) struct Late<T> {
     pub place: Place<T>,
     pub stroke: Stroke,
     pub lifted: bool,
+    /// How often it repeated while it waited.
+    pub repeats: u8,
 }
 
 /// What the app can read off the native text view at any time.
@@ -123,9 +127,14 @@ pub struct Core<T> {
     pub(crate) native: Native,
     /// What the hardware key that UIKit types now has typed last.
     pub(crate) typing: Option<String>,
+    /// What was marked behind the text UIKit just inserted. A composition
+    /// that goes on with it is not a new key: no latch or prefix takes it.
+    pub(crate) rest: String,
     /// As `typing`, for a key whose place was left while it was down. UIKit
     /// repeats it without a new press, and that text is for no place.
     pub(crate) muted: Option<String>,
+    /// That key is up. Its last repeats can still be on the main queue.
+    pub(crate) muted_up: Option<Age>,
     /// A marker is on the main queue.
     pub(crate) marker: bool,
     /// `Effect::AskTold` was asked and not answered.
@@ -151,7 +160,9 @@ impl<T> Default for Core<T> {
             dead: false,
             native: Native::default(),
             typing: None,
+            rest: String::new(),
             muted: None,
+            muted_up: None,
             marker: false,
             telling: false,
         }
@@ -383,8 +394,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.telling = true;
             out.push(Effect::AskTold);
         }
-        if self.marker || (self.awaited.is_empty() && self.leaving.is_none() && echo != Some(true))
-        {
+        let waits = !self.awaited.is_empty()
+            || self.leaving.is_some()
+            || !self.late.is_empty()
+            || self.muted_up.is_some()
+            || echo == Some(true);
+        if self.marker || !waits {
             return;
         }
         self.marker = true;
@@ -393,6 +408,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if let Some(leaving) = &mut self.leaving {
             leaving.age = Age::Marked;
+        }
+        if let Some(muted) = &mut self.muted_up {
+            *muted = Age::Marked;
         }
         out.push(Effect::AskQuiet);
     }
@@ -406,6 +424,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.awaited.retain(|awaited| awaited.age == Age::Fresh);
         self.settled.take_if(|settled| settled.echo);
+        if self.muted_up.take_if(|age| *age == Age::Marked).is_some() {
+            self.muted = None;
+        }
         if self
             .leaving
             .as_ref()
@@ -469,12 +490,17 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !native.keys_down {
             self.typing = None;
-            self.muted = None;
+            if self.muted.is_some() && self.world.options.text_is_late {
+                self.muted_up.get_or_insert(Age::Fresh);
+            } else {
+                self.muted = None;
+            }
             for held in std::mem::take(&mut self.held) {
                 self.lift(held.claim, &mut out);
             }
             self.outbox.flush(&self.world, &mut out);
         }
+        self.ask(&mut out);
         out
     }
 

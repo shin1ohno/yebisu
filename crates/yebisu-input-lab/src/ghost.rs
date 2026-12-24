@@ -46,6 +46,9 @@ pub enum What {
     Char(char),
     Key(&'static str),
     Paste,
+    /// The paste shortcut was pressed: what it pastes comes before anything
+    /// typed later, even if the app gets to it later.
+    PasteKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +123,41 @@ impl Ghost {
             {
                 token.state = State::Void;
             }
+        }
+    }
+
+    /// The turn of a key that waited has come: it acts where the cursor is
+    /// now, in the order it was pressed. `None`: the input source uses it.
+    pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
+        let what = What::Key(key);
+        let at = self.tokens.iter().position(|token| token.what == what);
+        if let Some(at) = at {
+            self.tokens.remove(at);
+        }
+        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
+            let state = State::Open;
+            self.tokens
+                .insert(at.unwrap_or(0), Token { what, spot, state });
+        }
+    }
+
+    /// The paste shortcut went down at a terminal.
+    pub fn paste_key(&mut self, spot: Option<Spot>) {
+        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
+            self.tokens.push(Token {
+                what: What::PasteKey,
+                spot,
+                state: State::Void,
+            });
+        }
+    }
+
+    /// The app starts a paste.
+    pub fn paste(&mut self, spot: Option<Spot>) {
+        self.typed(What::Paste, spot);
+        let pressed = |token: &Token| token.what == What::PasteKey;
+        if let Some(at) = self.tokens.iter().position(pressed) {
+            self.tokens.swap_remove(at);
         }
     }
 
@@ -239,7 +277,7 @@ impl Ghost {
             let What::Char(char) = token.what else {
                 // Keys and pastes are either sent or in the input code; the
                 // settled probe finds one that never comes.
-                if token.state != State::Void {
+                if token.state != State::Void || token.what == What::PasteKey {
                     kept.push(token);
                 }
                 continue;
@@ -256,6 +294,8 @@ impl Ghost {
             match token.state {
                 State::Void if held || landed => kept.push(token),
                 State::Void => {}
+                // A deletion that waited can take a letter that waited too.
+                State::Open if deleted && !held && matches!(token.spot, Some(Spot::Field(..))) => {}
                 State::Landed if deleted || held => {
                     if held {
                         kept.push(token);

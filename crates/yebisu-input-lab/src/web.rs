@@ -321,18 +321,20 @@ impl<M: Machine> Side<M> {
             .ghost
             .tokens
             .iter()
-            .map(|token| {
+            .filter_map(|token| {
                 let (kind, text) = match token.what {
                     What::Char(char) => ("text", char.to_string()),
                     What::Key(key) => ("key", key.into()),
                     What::Paste => ("paste", String::new()),
+                    What::PasteKey => return None,
                 };
                 let state = match token.state {
                     State::Open => "open",
                     State::Landed => "landed",
                     State::Void => "void",
                 };
-                json!({"kind": kind, "text": text, "spot": spot(token.spot), "state": state})
+                let spot = spot(token.spot);
+                Some(json!({"kind": kind, "text": text, "spot": spot, "state": state}))
             })
             .collect();
         let inside: serde_json::Map<String, Value> = sim

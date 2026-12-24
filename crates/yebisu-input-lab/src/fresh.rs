@@ -198,6 +198,10 @@ impl Machine for Fresh {
     fn control_down(&mut self) {
         self.core.control_down();
     }
+    fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
+        let effects = self.core.forwarded_press(repeat);
+        self.outs(effects)
+    }
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
         let (first, effects) = self.core.ime_press(&mut Self::keys(app));
         (first, self.outs(effects))

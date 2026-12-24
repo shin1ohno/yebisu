@@ -29,6 +29,8 @@ pub struct Sim<M> {
     pub paste: bool,
     /// Control is latched on the key band, for the next key here.
     pub latched: bool,
+    /// A deletion was typed and may still have to happen.
+    pub deleting: bool,
     /// The letter the next key types, when the page chooses it.
     pub next: Option<char>,
 }
@@ -58,7 +60,7 @@ fn takes_accent(cursor: Option<Spot>) -> Option<Spot> {
 
 impl<M: Machine> Sim<M> {
     pub fn new(app: App, timing: Timing) -> Self {
-        let input = M::new(&app, timing == Timing::Queued);
+        let input = M::new(&app, timing.is_late());
         Self {
             app,
             uikit: UiKit::new(timing),
@@ -66,6 +68,7 @@ impl<M: Machine> Sim<M> {
             ghost: Ghost::default(),
             paste: false,
             latched: false,
+            deleting: false,
             next: None,
         }
     }
@@ -94,13 +97,20 @@ impl<M: Machine> Sim<M> {
     pub fn apply(&mut self, step: Step) -> Vec<Event> {
         let mut events = Vec::new();
         let mut faults = Vec::new();
-        let mut deleted = false;
+        let mut deleted = self.deleting;
         let before = self.app.cursor();
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut deleted, &mut events, &mut faults);
+        // The input code can hold a deletion back until UIKit has caught up.
+        self.deleting = deleted && !self.uikit.queue.is_empty();
+        if self.uikit.queue.is_empty() {
+            self.ghost
+                .tokens
+                .retain(|token| token.what != What::PasteKey);
+        }
         let out = self.input.drawn(&self.app);
         self.take(out, &mut events, &mut faults);
         let accepts = self.input.accepts(&self.app);
@@ -398,7 +408,7 @@ impl<M: Machine> Sim<M> {
                     self.take(out, events, faults);
                 }
                 Out::Paste => {
-                    self.ghost.typed(What::Paste, self.app.cursor());
+                    self.ghost.paste(self.app.cursor());
                     self.paste = true;
                 }
                 Out::AskQuiet => self.uikit.queue.push_back(Job::Marker),
@@ -467,6 +477,18 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// Control-C: the person takes the composition back, and a letter still
+    /// held was part of it.
+    fn interrupt(&mut self) {
+        let text = self.input.marked(&self.app);
+        if !text.is_empty() {
+            self.ghost.void(&text);
+            for down in &mut self.uikit.down {
+                down.spot = None;
+            }
+        }
+    }
+
     /// A key for the terminal is expected to arrive there.
     fn expect_key(&mut self, key: &'static str, cursor: Option<Spot>) {
         if matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))) {
@@ -496,6 +518,8 @@ impl<M: Machine> Sim<M> {
         let stroke = stroke(key, char);
         let app_marked = !self.input.marked(&self.app).is_empty();
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
+        // A Control chord means what it means when its turn comes.
+        let waits = self.uikit.timing.is_late() && matches!(key, Key::Interrupt | Key::Control);
         match key {
             Key::Letter | Key::Second => self.ghost.typed(What::Char(char), cursor),
             // With a latched modifier it is a key like any other.
@@ -511,20 +535,16 @@ impl<M: Machine> Sim<M> {
             Key::Delete => self.expect_key("backspace", cursor),
             Key::Arrow => self.expect_key("left", cursor),
             Key::Interrupt => {
-                if app_marked {
-                    let text = self.input.marked(&self.app);
-                    self.ghost.void(&text);
-                    // A letter still held was part of it.
-                    for down in &mut self.uikit.down {
-                        down.spot = None;
-                    }
+                if !waits {
+                    self.interrupt();
                 }
                 self.expect_key("c", cursor);
             }
             // While a composition is open it is the input source's.
-            Key::Control if app_marked => {}
+            Key::Control if app_marked && !waits => {}
             Key::Control => self.expect_key("e", cursor),
-            Key::Open(_) | Key::Paste => {}
+            Key::Paste => self.ghost.paste_key(cursor),
+            Key::Open(_) => {}
         }
         *deleted |= key == Key::Delete;
         // The input source's keys do not use the latch up.
@@ -549,9 +569,7 @@ impl<M: Machine> Sim<M> {
             spot: cursor,
         });
         self.observe(events, faults);
-        let waits =
-            self.uikit.timing == Timing::Queued && matches!(key, Key::Interrupt | Key::Control);
-        if self.uikit.timing == Timing::Queued && !waits {
+        if self.uikit.timing.is_late() && !waits {
             // Any other press makes the chords that wait run first.
             let chords: Vec<Job> = self
                 .uikit
@@ -588,10 +606,21 @@ impl<M: Machine> Sim<M> {
                 self.typed_accent(cursor);
             }
             self.type_key(key, char, deleted, events, faults);
+            if app_marked && uikit_first {
+                self.announce(false, events, faults);
+            }
         } else if route == Route::UiKit && !self.uikit.hidden {
             self.uikit.wanted = true;
         }
         self.take(out, events, faults);
+    }
+
+    /// The app hears of a press that UIKit gets without asking it.
+    fn announce(&mut self, repeat: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        if self.uikit.timing == Timing::Announced {
+            let out = self.input.forwarded_press(repeat);
+            self.take(out, events, faults);
+        }
     }
 
     /// UIKit's text system gets a press.
@@ -616,7 +645,7 @@ impl<M: Machine> Sim<M> {
         };
         match self.uikit.timing {
             Timing::AtOnce => self.run(job, deleted, events, faults),
-            Timing::Queued => self.uikit.queue.push_back(job),
+            Timing::Queued | Timing::Announced => self.uikit.queue.push_back(job),
         }
     }
 
@@ -647,6 +676,7 @@ impl<M: Machine> Sim<M> {
                         .typed(What::Char(down.char), cursor.filter(|_| expected));
                 }
                 self.type_key(down.key, down.char, deleted, events, faults);
+                self.announce(true, events, faults);
             }
             Route::UiKit => {}
         }
@@ -674,6 +704,13 @@ impl<M: Machine> Sim<M> {
         let out = match job {
             Job::Marker => self.input.quiet(&self.app),
             Job::Chord(key) => {
+                let app_marked = !self.input.marked(&self.app).is_empty();
+                let used = key == Key::Control && app_marked;
+                if key == Key::Interrupt {
+                    self.interrupt();
+                }
+                let name = crate::ghost::name(&stroke(key, ' ').key);
+                self.ghost.its_turn(name, cursor.filter(|_| !used));
                 let (_, out) = self.input.key_down(&self.app, &stroke(key, ' '), false);
                 out
             }

@@ -21,10 +21,15 @@ impl<M: Machine> Sim<M> {
         let app = &self.app;
         let up = app.link == Link::Up;
         if self.uikit.types() {
-            // Several key events can reach the app before the main queue
-            // runs. Taps and the host are taken to come in their turn.
+            // After a stall several key events reach the app before the main
+            // queue runs. Taps and the host come in their turn.
             self.typing_steps(&mut steps);
-            steps.retain(|step| matches!(step, Step::Press(_) | Step::Lift(_) | Step::Repeat));
+            let burst = self.uikit.timing == Timing::Announced;
+            steps.retain(|step| match step {
+                Step::Press(_) | Step::Repeat => burst,
+                Step::Lift(_) => true,
+                _ => false,
+            });
             steps.push(Step::Turn);
             return steps;
         }
@@ -102,6 +107,12 @@ impl<M: Machine> Sim<M> {
         !self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty()
     }
 
+    /// Presses whose text is still on the main queue.
+    fn ahead(&self) -> usize {
+        let queue = &self.uikit.queue;
+        queue.iter().filter(|job| **job != Job::Marker).count()
+    }
+
     fn typing_steps(&self, steps: &mut Vec<Step>) {
         let app = &self.app;
         let cursor = app.cursor();
@@ -113,7 +124,7 @@ impl<M: Machine> Sim<M> {
                 .filter(|token| token.spot == cursor)
                 .count()
                 < FIELD
-            && self.uikit.queue.len() < AHEAD
+            && self.ahead() < AHEAD
             && self.uikit.marked.chars().count() < FIELD;
         let keys_waiting = self
             .ghost
@@ -128,15 +139,15 @@ impl<M: Machine> Sim<M> {
             } else if room && free(Key::Second) {
                 steps.push(Step::Press(Key::Second));
             }
-            if room && free(Key::Letter) {
-                if self.uikit.source == Source::Plain
-                    && self.uikit.accent.is_none()
-                    && !self.accent_used()
-                {
-                    steps.push(Step::Press(Key::Accent));
-                }
+            if room
+                && free(Key::Letter)
+                && self.uikit.source == Source::Plain
+                && self.uikit.accent.is_none()
+                && !self.accent_used()
+            {
+                steps.push(Step::Press(Key::Accent));
             }
-            if self.uikit.queue.len() < AHEAD && !keys_waiting {
+            if self.ahead() < AHEAD && !keys_waiting {
                 let keys = [
                     Key::Return,
                     Key::Escape,
@@ -231,7 +242,7 @@ impl<M: Machine> Sim<M> {
         match down.key {
             Key::Letter | Key::Second => {
                 waiting(What::Char(down.char)) <= 1
-                    && self.uikit.queue.len() < AHEAD
+                    && self.ahead() < AHEAD
                     && self.uikit.marked.chars().count() < FIELD
             }
             Key::Arrow | Key::Delete | Key::Control => {
@@ -240,10 +251,10 @@ impl<M: Machine> Sim<M> {
                     .tokens
                     .iter()
                     .any(|token| matches!(token.what, What::Key(_)))
-                    && self.uikit.queue.len() < AHEAD
+                    && self.ahead() < AHEAD
             }
             Key::Accent => false,
-            _ => self.uikit.queue.len() < AHEAD,
+            _ => self.ahead() < AHEAD,
         }
     }
 

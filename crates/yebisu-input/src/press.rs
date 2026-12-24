@@ -59,15 +59,31 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
         let answer = if repeat {
-            self.repeat(stroke, &mut out)
+            let waits = self
+                .late
+                .iter_mut()
+                .find(|late| late.stroke.key == stroke.key && !late.lifted);
+            if let Some(late) = waits {
+                if late.place == self.place {
+                    late.repeats = late.repeats.saturating_add(1);
+                }
+                Answer::Taken
+            } else {
+                self.repeat(stroke, &mut out)
+            }
         } else {
+            self.rest.clear();
             // A second press without a release: the release was lost.
             self.release(&stroke.key, &mut out);
-            if self.must_wait(stroke.mods.has(Mods::CONTROL)) {
+            // UIKit keeps its own order: an accent and its letter go there at
+            // once.
+            let to_uikit = self.late.is_empty() && self.accents(stroke);
+            if !to_uikit && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
                     place: self.place.clone(),
                     stroke: stroke.clone(),
                     lifted: false,
+                    repeats: 0,
                 });
                 Answer::Taken
             } else {
@@ -141,7 +157,23 @@ impl<T: Clone + PartialEq> Core<T> {
             accent,
             before_control: false,
             age: Age::Fresh,
+            muted: false,
         });
+    }
+
+    /// UIKit got a press, or repeats one, that `ime_press` and `key_down` did
+    /// not bring: a key during a composition, or a held letter. herdr-uikit
+    /// does not say so today. Without it a burst of keys after a stall can be
+    /// taken apart in the wrong order on a Mac.
+    pub fn forwarded_press<C>(&mut self, repeat: bool) -> Out<T, C> {
+        let mut out = Vec::new();
+        let muted = repeat && self.muted.is_some() && !self.composing();
+        self.await_text(None);
+        if let Some(awaited) = self.awaited.back_mut() {
+            awaited.muted = muted;
+        }
+        self.ask(&mut out);
+        out
     }
 
     /// The Control key went down.
@@ -155,6 +187,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// holds Control chords back itself, so one can come after a later letter
     /// was pressed; when Control went down tells which came first.
     fn must_wait(&self, control: bool) -> bool {
+        if control && self.composing() {
+            // It is for the composition as it is, or stops all of it.
+            return !self.late.is_empty();
+        }
         !self.late.is_empty()
             || self
                 .awaited
@@ -174,11 +210,16 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
             if late.place != self.place {
-                self.press_elsewhere(late.place, late.stroke, out);
+                for _ in 0..=late.repeats {
+                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), out);
+                }
                 continue;
             }
             let before = out.len();
             self.press(&late.stroke, false, keys, out);
+            for _ in 0..late.repeats {
+                self.repeat(&late.stroke, out);
+            }
             if late.lifted {
                 self.release(&late.stroke.key, out);
             }
@@ -241,6 +282,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The place changes: terminals get the releases they asked for, and no
     /// key held now does anything until it is pressed again.
     pub(crate) fn let_go(&mut self, old: &Place<T>) {
+        self.rest.clear();
         for held in &mut self.held {
             let claim = std::mem::replace(&mut held.claim, Claim::Spent);
             if let Claim::Sent {
@@ -450,6 +492,13 @@ impl<T: Clone + PartialEq> Core<T> {
     fn is_accented(&self, stroke: &Stroke) -> bool {
         self.native.responder
             && (stroke.may_be_dead() || (self.dead && stroke.plain_text(false).is_some()))
+    }
+
+    /// `is_accented` where the place takes the text.
+    fn accents(&self, stroke: &Stroke) -> bool {
+        let options = self.world.options;
+        let alt_key = options.option_is_alt && stroke.mods.has(Mods::ALT);
+        self.place.is_text() && self.latch.is_empty() && !alt_key && self.is_accented(stroke)
     }
 
     /// UIKit types this key; its text comes back for the place now.

@@ -101,6 +101,7 @@ the core against. Each has to be confirmed by a recording
 | A4 | Between a change of text by the app and the frame that tells UIKit, a person does at most one thing | a frame is 1/60 s |
 | A5 | When UIKit hears of the change it forgets its composition or commits it; it does not go on with it | not recorded yet |
 | A6 | A key held down repeats only while it is the last one pressed | herdr-uikit `keys.rs` for keys the app took |
+| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
 
 ## What a device reports
 

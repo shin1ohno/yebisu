@@ -16,8 +16,18 @@ pub enum Timing {
     #[default]
     AtOnce,
     /// The text comes from a block on the main queue, as in an iPad app on
-    /// a Mac.
+    /// a Mac. Each key event finds the main queue empty.
     Queued,
+    /// As `Queued`, after a stall: several key events come before the main
+    /// queue runs. herdr-uikit announces every press it hands to UIKit, which
+    /// it does not do today.
+    Announced,
+}
+
+impl Timing {
+    pub fn is_late(self) -> bool {
+        self != Self::AtOnce
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

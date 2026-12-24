@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -52,10 +52,10 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let size = word(1).parse().unwrap_or(3);
     let limit = word(2).parse().unwrap_or(200_000);
-    let timing = if word(3) == "mac" {
-        Timing::Queued
-    } else {
-        Timing::AtOnce
+    let timing = match word(3) {
+        "mac" => Timing::Queued,
+        "burst" => Timing::Announced,
+        _ => Timing::AtOnce,
     };
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
