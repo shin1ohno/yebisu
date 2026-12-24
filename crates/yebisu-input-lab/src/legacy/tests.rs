@@ -83,7 +83,7 @@ fn a_cut_composition_fences_until_the_view_is_replaced() {
     // A refused mark hardens the fence; the release of its key asks for the
     // new view, and only then does a composition get through.
     let (arrived, sim) = run(&format!(
-        "{cut} press:letter lift:letter turn told:forgets press:letter lift:letter accept"
+        "{cut} press:letter lift:letter turn press:letter lift:letter accept"
     ));
     assert_eq!(arrived, ["B:1"]);
     assert!(!sim.input.input().requires_gesture());
