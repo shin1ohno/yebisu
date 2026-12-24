@@ -91,3 +91,31 @@ fn mismatch_shows_both_fingerprints() {
     assert!(!session.notice.as_ref().is_some_and(Notice::offers_retry));
     assert_eq!(session.flow.typed_host, HOST);
 }
+
+#[test]
+fn issue_100_a_changed_key_names_the_way_out_and_stays_refused() {
+    let mut state = HostsSheetState::default();
+    state.open_add(SheetMode::Open, HOST);
+    let session = state.add.as_mut().unwrap_or_else(|| panic!("sheet"));
+    session.notice = Some(Notice::Mismatch {
+        expected: "SHA256:EXPECTED".into(),
+        seen: "SHA256:SEEN".into(),
+    });
+    let text = session
+        .notice
+        .as_ref()
+        .map(Notice::lines)
+        .unwrap_or_default()
+        .join("\n");
+    for step in [
+        "delete it in Hosts",
+        "add it again",
+        "compare the new fingerprint",
+    ] {
+        assert!(text.contains(step), "no {step:?} in {text}");
+    }
+    // No promise for a key that changes on every connection.
+    assert!(text.contains("new key each time"), "{text}");
+    assert!(!session.flow.can_trust());
+    assert!(!session.notice.as_ref().is_some_and(Notice::offers_retry));
+}

@@ -369,6 +369,8 @@ impl Notice {
                 "The host key changed. Refused; nothing was trusted.".into(),
                 format!("Expected: {expected}"),
                 format!("Seen: {seen}"),
+                "If you rebuilt this host, delete it in Hosts, add it again and compare the new fingerprint on the host itself.".into(),
+                "Otherwise do not connect: another computer may be answering. A host that shows a new key each time can't be used here.".into(),
             ],
             Self::TrustFailed(reason) => vec![format!("Could not trust the host key: {reason}")],
             Self::SignInFailed(reason) => vec![format!("Sign-in failed: {reason}")],
