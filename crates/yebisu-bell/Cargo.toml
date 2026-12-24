@@ -11,8 +11,23 @@ description = "Host companion: tells the owner's iPhone, iPad and Apple Watch th
 workspace = true
 
 [dependencies]
+# Safe system calls for the hook client, which runs without a runtime.
+rustix = { version = "1.1.6", features = ["event", "net", "process", "stdio"] }
 serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+signal-hook = { version = "0.4.6", default-features = false }
 thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 yebisu-bell-core = { path = "../yebisu-bell-core" }
+
+# getpeereid: Apple systems have no SO_PEERCRED.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["socket", "user"] }
+
+[dev-dependencies]
+rustix = { version = "1.1.6", features = ["pty"] }
+
+# Plays the program in tests/hook_*.rs, which need real processes.
+[[example]]
+name = "hook_program"
+path = "tests/hook_support/program.rs"

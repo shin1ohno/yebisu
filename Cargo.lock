@@ -3482,6 +3482,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -7397,8 +7398,11 @@ dependencies = [
 name = "yebisu-bell"
 version = "0.1.1"
 dependencies = [
+ "nix",
+ "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "thiserror 2.0.21",
  "tokio",
  "yebisu-bell-core",

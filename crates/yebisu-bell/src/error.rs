@@ -29,6 +29,9 @@ pub enum Error {
     /// The host has it, but cannot do this with it.
     #[error("{0}")]
     Unsupported(&'static str),
+    /// Claude Code's settings are not in a form that can be edited safely.
+    #[error("{path} was not changed: {reason}")]
+    Settings { path: PathBuf, reason: &'static str },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

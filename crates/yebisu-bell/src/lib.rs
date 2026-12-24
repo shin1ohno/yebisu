@@ -17,6 +17,8 @@
 
 pub mod clock;
 mod error;
+pub mod hook;
+pub mod hooks_install;
 pub mod origin;
 pub mod source;
 
