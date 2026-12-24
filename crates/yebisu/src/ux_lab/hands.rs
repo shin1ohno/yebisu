@@ -80,6 +80,10 @@ impl SoftKeyboard {
     pub(crate) fn is_up(&self) -> bool {
         self.up
     }
+    /// How much of the window's bottom it covers now, points.
+    pub(crate) fn inset(&self) -> f32 {
+        self.inset
+    }
     /// One frame of the show or hide animation; whether the inset moved.
     fn step(&mut self) -> bool {
         let up = self.takes_text() && !self.hardware;

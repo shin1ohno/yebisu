@@ -322,6 +322,35 @@ impl Fills {
     }
 }
 
+/// A small coloured shape without words, such as a status dot.
+#[derive(Clone, Copy, Debug)]
+pub struct SeenMark {
+    pub at: Bounds<Pixels>,
+    pub color: Rgba,
+    pub contrast: f32,
+}
+
+/// Solid shapes from 4 to 24 points in both directions that nothing covers.
+pub fn marks(scene: &Scene, scale: f32) -> Vec<SeenMark> {
+    let fills = Fills::new(scene);
+    let small = |v: ScaledPixels| (4.0..=24.0).contains(&(v.0 / scale));
+    let mut seen = Vec::new();
+    for fill in &fills.fills {
+        if !small(fill.clip.size.width) || !small(fill.clip.size.height) {
+            continue;
+        }
+        let (bg, fg, through) = fills.look(fill.clip.center(), fill.order, fill.color);
+        if through > 0.05 {
+            seen.push(SeenMark {
+                at: fill.clip.map(|v| gpui::px(v.0 / scale)),
+                color: fg,
+                contrast: contrast(fg, bg),
+            });
+        }
+    }
+    seen
+}
+
 /// Every glyph of the scene, in paint order.
 pub fn glyphs(
     scene: &Scene,

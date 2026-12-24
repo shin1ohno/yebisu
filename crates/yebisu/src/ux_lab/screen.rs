@@ -4,7 +4,8 @@ use super::{
     fleet::FleetSpec,
     fonts,
     hands::Hands,
-    sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenText},
+    search_view::Desk,
+    sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenMark, SeenText},
     world::World,
 };
 use crate::{
@@ -114,7 +115,8 @@ fn failed(what: &str, error: impl std::fmt::Display) -> crate::Error {
 /// A drawn control: what a touch at its visible part reaches.
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Control {
-    /// The app's debug selector; a practised user knows what it does.
+    /// The app's debug selector, else the element's own id (a tab's body, a
+    /// host's title); a practised user knows what it does.
     pub(crate) name: String,
     /// The visible part, points.
     #[serde(serialize_with = "as_rect")]
@@ -131,6 +133,14 @@ fn as_rect<S: serde::Serializer>(b: &Bounds<Pixels>, s: S) -> Result<S::Ok, S::E
 pub(crate) struct Look {
     pub(crate) texts: Vec<SeenText>,
     pub(crate) controls: Vec<Control>,
+    /// Status dots and other small coloured marks without words.
+    pub(crate) marks: Vec<SeenMark>,
+}
+
+/// What a person can call a control by: its selector, else its last id.
+fn name_of(target: &gpui::DrawnTarget) -> Option<String> {
+    let id = || target.element.as_ref()?.last().map(ToString::to_string);
+    target.selector.clone().or_else(id)
 }
 
 /// The folder of one run; the next run must not find its layouts.
@@ -214,10 +224,11 @@ impl Screen {
             ..Default::default()
         };
         let bounds = size(px(device.width), px(device.height));
-        let window = outside(|| cx.open_window(bounds, |_, cx| cx.new(Smoke::new)))
-            .map_err(|e| failed("window", e))?;
+        let window =
+            outside(|| cx.open_window(bounds, |window, cx| cx.new(|cx| Desk::new(window, cx))))
+                .map_err(|e| failed("window", e))?;
         let view = cx
-            .update(|cx| window.entity(cx))
+            .update(|cx| window.read_with(cx, |desk, _| desk.app.clone()))
             .map_err(|e| failed("root view", e))?;
         let atlas = atlas.borrow().clone();
         let atlas = atlas.ok_or_else(|| failed("window", "no renderer"))?;
@@ -298,6 +309,8 @@ impl Screen {
     pub(crate) fn look(&mut self) -> crate::Result<Look> {
         let (atlas, text) = (self.atlas.clone(), self.text.clone());
         let window = self.hands.window;
+        // The software keyboard is UIKit's and lies over the app.
+        let bottom = px(self.device.height - self.hands.keyboard.inset());
         let look = self.hands.cx.update_window(window, |_, window, _| {
             let glyphs = sight::glyphs(window.drawn_scene(), window.scale_factor(), &atlas, &text);
             let mut controls = Vec::new();
@@ -305,19 +318,25 @@ impl Screen {
                 let Some(target) = window.drawn_target(hitbox.id) else {
                     continue;
                 };
-                let Some(name) = target.selector.clone() else {
+                let Some(name) = name_of(target) else {
                     continue;
                 };
-                let at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                let mut at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                at.size.height = at.size.height.min(bottom - at.origin.y);
                 // Covered controls are not there for a finger.
                 let open = !at.is_empty() && window.drawn_hits_at(at.center()).contains(&hitbox.id);
                 if (target.click || target.press) && open {
                     controls.push(Control { name, at });
                 }
             }
+            let mut texts = sight::runs(glyphs, 0.5);
+            texts.retain(|text| text.bounds.center().y < bottom);
+            let mut marks = sight::marks(window.drawn_scene(), window.scale_factor());
+            marks.retain(|mark| mark.at.center().y < bottom);
             Look {
-                texts: sight::runs(glyphs, 0.5),
+                texts,
                 controls,
+                marks,
             }
         });
         look.map_err(|e| failed("look", e))
@@ -330,7 +349,7 @@ impl Screen {
             window.drawn_hits_at(at).iter().find_map(|id| {
                 let target = window.drawn_target(*id)?;
                 (target.click || target.press)
-                    .then(|| target.selector.clone())
+                    .then(|| name_of(target))
                     .flatten()
             })
         });
