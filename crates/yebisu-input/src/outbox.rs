@@ -51,6 +51,9 @@ impl<T: Clone + PartialEq> Outbox<T> {
         self.0.push_back(Entry { to, item, ready });
         true
     }
+    pub(crate) fn holds_paste(&self, id: u64) -> bool {
+        self.0.iter().any(|entry| entry.item == Item::Paste(id))
+    }
     pub(crate) fn paste_ready(&mut self, id: u64) {
         for entry in &mut self.0 {
             if entry.item == Item::Paste(id) {

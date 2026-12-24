@@ -122,7 +122,7 @@ impl UiKit {
         let mut text = self.marked.clone();
         text.extend(self.accent);
         for job in &self.queue {
-            if let Job::Letter(char) = job {
+            if let Job::Letter(char) | Job::Accent(char) = job {
                 text.push(*char);
             }
         }
