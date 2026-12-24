@@ -1,0 +1,19 @@
+# Pilot (never merged): why XCTest's animation wait never ends, and which option removes it.
+name: idle-pilot
+on:
+  push:
+    branches: [ci/animation-idle-pilot]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: XCTest classes and selectors
+        run: bash scripts/ios/idle-pilot/inspect_xctest.sh
