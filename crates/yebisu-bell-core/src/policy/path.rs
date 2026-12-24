@@ -58,15 +58,19 @@ const SECRET_FOLDERS: [&str; 7] = [
 ];
 /// Public or harmless files of a secret folder.
 const PUBLIC_NAMES: [&str; 3] = ["config", "known_hosts", "allowed_signers"];
+/// The fixed beginning a pattern needs before it is compared with names: `a*`
+/// would stand for almost anything.
+const MIN_PATTERN: usize = 3;
 const EXAMPLE_ENDINGS: [&str; 5] = [".dist", ".example", ".sample", ".template", ".tpl"];
 
 /// Files that some program runs later without asking again.
-const RUN_NAMES: [&str; 38] = [
+const RUN_NAMES: [&str; 39] = [
     ".bash_aliases",
     ".bash_login",
     ".bash_logout",
     ".bash_profile",
     ".bashrc",
+    ".claude.json",
     ".curlrc",
     ".cshrc",
     ".envrc",
@@ -128,9 +132,7 @@ const RUN_FOLDERS: [&str; 23] = [
     "systemd",
 ];
 /// Two folders that mean this only together.
-const RUN_PAIRS: [(&str, &str); 6] = [
-    (".git", "config"),
-    (".git", "hooks"),
+const RUN_PAIRS: [(&str, &str); 4] = [
     (".github", "actions"),
     (".github", "workflows"),
     (".gitea", "workflows"),
@@ -186,6 +188,16 @@ impl Parts {
         self.names.last().map_or("", String::as_str)
     }
 
+    /// The settings and hooks of a repository, also of a submodule in it.
+    fn steers_git(&self) -> bool {
+        let Some(at) = self.names.iter().position(|name| name == ".git") else {
+            return false;
+        };
+        let inside = &self.names[at + 1..];
+        inside.iter().any(|name| name == "hooks")
+            || inside.last().is_some_and(|name| name == "config")
+    }
+
     fn within(&self, folders: &[&str]) -> bool {
         self.names
             .iter()
@@ -203,8 +215,14 @@ pub(super) fn is_secret(path: &str) -> bool {
     if path.within(&SECRET_FOLDERS) {
         return !PUBLIC_NAMES.contains(&file);
     }
+    // `.env*` stands for every name that begins like this.
+    let start = file.split(['*', '?', '[', '{']).next().unwrap_or_default();
+    let stands_for_secret = start.len() < file.len()
+        && start.len() >= MIN_PATTERN
+        && SECRET_NAMES.iter().any(|name| name.starts_with(start));
     let extension = file.rsplit_once('.').map(|(_, extension)| extension);
-    SECRET_NAMES.contains(&file)
+    stands_for_secret
+        || SECRET_NAMES.contains(&file)
         || file.starts_with(".env.")
         || extension
             .is_some_and(|extension| extension == "env" || SECRET_EXTENSIONS.contains(&extension))
@@ -221,7 +239,7 @@ pub(super) fn write_risk(path: &str) -> Option<Risk> {
         let [first, second] = pair else { return false };
         RUN_PAIRS.contains(&(first.as_str(), second.as_str()))
     });
-    if pair || path.within(&RUN_FOLDERS) || RUN_NAMES.contains(&file) {
+    if pair || path.steers_git() || path.within(&RUN_FOLDERS) || RUN_NAMES.contains(&file) {
         return Some(Risk::RunsLater);
     }
     let mut folders = path.names.iter().map(String::as_str);

@@ -2,58 +2,6 @@
 
 use super::Risk;
 
-/// Programs that start the program named in their arguments, with the options
-/// that take a value of their own.
-pub(super) const WRAPPERS: &[(&str, &[&str])] = &[
-    ("arch", &[]),
-    ("builtin", &[]),
-    ("bunx", &[]),
-    ("busybox", &[]),
-    ("caffeinate", &["-t", "-w"]),
-    ("command", &[]),
-    ("env", &["-u", "-C", "--unset", "--chdir"]),
-    ("exec", &["-a"]),
-    ("flock", &["-w", "-E"]),
-    ("gtimeout", &["-s", "-k", "--signal", "--kill-after"]),
-    ("ionice", &["-c", "-n", "-p"]),
-    ("nice", &["-n"]),
-    ("nocorrect", &[]),
-    ("noglob", &[]),
-    ("nohup", &[]),
-    ("npx", &["-p", "--package"]),
-    ("parallel", &["-j", "--jobs"]),
-    ("pnpx", &["-p", "--package"]),
-    ("setsid", &[]),
-    ("stdbuf", &["-i", "-o", "-e"]),
-    ("time", &["-f", "-o"]),
-    ("timeout", &["-s", "-k", "--signal", "--kill-after"]),
-    ("unbuffer", &[]),
-    ("uvx", &["--from", "--python", "--with"]),
-    ("watch", &["-n", "--interval"]),
-    (
-        "xargs",
-        &[
-            "-I", "-n", "-P", "-L", "-d", "-a", "-s", "-E", "-J", "-R", "-S",
-        ],
-    ),
-];
-
-/// The same with a word in between: `uv run pytest`.
-pub(super) const SUBCOMMAND_WRAPPERS: &[(&str, &str)] = &[
-    ("bun", "x"),
-    ("bundle", "exec"),
-    ("hatch", "run"),
-    ("npm", "exec"),
-    ("pdm", "run"),
-    ("pipenv", "run"),
-    ("pnpm", "dlx"),
-    ("pnpm", "exec"),
-    ("poetry", "run"),
-    ("uv", "run"),
-    ("yarn", "dlx"),
-    ("yarn", "exec"),
-];
-
 /// Options in front of the subcommand of `kubectl`, `gh`, `systemctl` and the
 /// like whose value is not that subcommand.
 pub(super) const VALUED: &[&str] = &[
@@ -112,8 +60,103 @@ pub(super) const LOOKS: &[&str] = &[
 
 pub(super) const SHELLS: &[&str] = &["ash", "bash", "dash", "fish", "ksh", "sh", "zsh"];
 
-pub(super) const INTERPRETERS: &[&str] = &[
-    "bun", "deno", "lua", "node", "perl", "php", "pypy", "python", "ruby", "tclsh",
+/// A program that runs code, and which of its options hold some.
+pub(super) struct Interpreter {
+    pub name: &'static str,
+    /// Letters whose value is code.
+    pub code: &'static str,
+    /// Letters whose value names an installed module to run.
+    pub module: &'static str,
+    /// Letters that take some other value.
+    pub takes: &'static str,
+    /// Letters whose value is always in the same word.
+    pub attached: &'static str,
+    pub long_code: &'static [&'static str],
+    pub long_takes: &'static [&'static str],
+    /// Words in front of the file or the code.
+    pub verbs: &'static [&'static str],
+}
+
+const INTERPRETER: Interpreter = Interpreter {
+    name: "",
+    code: "",
+    module: "",
+    takes: "",
+    attached: "",
+    long_code: &[],
+    long_takes: &[],
+    verbs: &[],
+};
+
+pub(super) const INTERPRETERS: &[Interpreter] = &[
+    Interpreter {
+        name: "bun",
+        code: "ep",
+        takes: "r",
+        long_code: &["eval", "print"],
+        long_takes: &["cwd", "env-file", "preload"],
+        verbs: &["run"],
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "deno",
+        takes: "c",
+        long_takes: &["config", "import-map"],
+        verbs: &["eval", "run"],
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "lua",
+        code: "e",
+        takes: "l",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "node",
+        code: "ep",
+        takes: "Cr",
+        long_code: &["eval", "print"],
+        long_takes: &["import", "loader", "require"],
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "perl",
+        code: "Ee",
+        takes: "I",
+        attached: "CFMimx",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "php",
+        code: "BERr",
+        takes: "Scdstz",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "pypy",
+        code: "c",
+        module: "m",
+        takes: "WX",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "python",
+        code: "c",
+        module: "m",
+        takes: "WX",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "ruby",
+        code: "e",
+        takes: "CEIr",
+        attached: "FKTWix",
+        ..INTERPRETER
+    },
+    Interpreter {
+        name: "tclsh",
+        ..INTERPRETER
+    },
 ];
 
 /// Programs whose output came from elsewhere or was encoded.
@@ -148,10 +191,87 @@ pub(super) const CODE_MARKS: &[(&str, Risk)] = &[
 
 /// Programs that pass on what a file holds.
 pub(super) const READERS: &[&str] = &[
-    "ack", "ag", "awk", "base32", "base64", "bat", "bzip2", "cat", "cp", "curl", "ditto", "egrep",
-    "fgrep", "gawk", "gh", "git", "grep", "gzip", "head", "hexdump", "http", "jq", "less", "ln",
-    "more", "mv", "nc", "ncat", "nl", "od", "openssl", "pbcopy", "rg", "rsync", "scp", "sed",
-    "sftp", "socat", "sort", "strings", "tac", "tail", "tar", "wget", "xxd", "yq", "zip",
+    "ack", "ag", "awk", "base32", "base64", "bat", "bzip2", "cat", "cp", "curl", "cut", "diff",
+    "ditto", "egrep", "fgrep", "gawk", "gh", "git", "grep", "gzip", "head", "hexdump", "http",
+    "jq", "less", "ln", "more", "mv", "nc", "ncat", "nl", "od", "openssl", "paste", "pbcopy", "rg",
+    "rsync", "scp", "sed", "sftp", "socat", "sort", "strings", "tac", "tail", "tar", "uniq",
+    "wget", "xxd", "yq", "zip",
+];
+
+/// Options that name a file or a folder to write to.
+pub(super) struct Output {
+    pub programs: &'static [&'static str],
+    pub letters: &'static str,
+    /// With their dashes.
+    pub names: &'static [&'static str],
+}
+
+pub(super) const OUTPUTS: &[Output] = &[
+    Output {
+        programs: &["aria2c"],
+        letters: "do",
+        names: &["--dir", "--out"],
+    },
+    Output {
+        programs: &["base32", "base64", "fetch", "gpg", "http", "https", "sort"],
+        letters: "o",
+        names: &["--output"],
+    },
+    Output {
+        programs: &["curl"],
+        letters: "Dco",
+        names: &[
+            "--cookie-jar",
+            "--dump-header",
+            "--etag-save",
+            "--output",
+            "--output-dir",
+            "--stderr",
+            "--trace",
+            "--trace-ascii",
+        ],
+    },
+    Output {
+        programs: &["cp", "gcp", "ginstall", "gln", "gmv", "install", "ln", "mv"],
+        letters: "t",
+        names: &["--target-directory"],
+    },
+    Output {
+        programs: &["bsdtar", "gtar", "tar"],
+        letters: "C",
+        names: &["--directory"],
+    },
+    Output {
+        programs: &["7z", "7za"],
+        letters: "o",
+        names: &[],
+    },
+    Output {
+        programs: &["openssl"],
+        letters: "",
+        names: &["-keyout", "-out"],
+    },
+    Output {
+        programs: &["patch"],
+        letters: "do",
+        names: &["--directory", "--output"],
+    },
+    Output {
+        programs: &["unzip"],
+        letters: "d",
+        names: &[],
+    },
+    Output {
+        programs: &["wget"],
+        letters: "OPao",
+        names: &[
+            "--append-output",
+            "--directory-prefix",
+            "--output-document",
+            "--output-file",
+            "--save-cookies",
+        ],
+    },
 ];
 
 /// Programs that change every file they are given.
