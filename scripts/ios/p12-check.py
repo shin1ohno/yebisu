@@ -73,6 +73,13 @@ def negative_control(directory, fault, tested, ui, screenshots, identity):
     print(json.dumps(verdict), flush=True)
 
 
+def require_logged(resends, retries, name):
+    """Every resend of the UI test is in its own event log. sim_ready.run_test's resends cannot be: no test ran."""
+    sent = [resend for resend in resends if resend.get("kind") not in resend_budget.RUN_RETRIES]
+    logged = sum(len(entries) for entries in retries.values())
+    oracle.require(len(sent) == logged, f"{name} QA-RESEND lines ({len(sent)}) and its retries ({logged}) disagree")
+
+
 def modal_pass(run, device, documents, directory, project):
     """M3: P12QA.testModalMenus, a second launch of the installed app with the modal fixture
     (YEBISU_P12_QA=modal). Settings and Find are opened and closed over the real OS menu; the oracle
@@ -107,8 +114,7 @@ def modal_pass(run, device, documents, directory, project):
     tested.check_returncode()
     oracle.require(ui is not None, "modal XCTest UI event attachment missing")
     detail = oracle.validate_modal(live_jsonl.read_records(modal / "app.jsonl"), live_jsonl.read_records(modal / "peer.jsonl"), ui, shots)
-    logged = sum(len(entries) for entries in detail["retries"].values())
-    oracle.require(len(resends) == logged, f"modal QA-RESEND lines ({len(resends)}) and the modal retries ({logged}) disagree")
+    require_logged(resends, detail["retries"], "modal")
     return {"status": "pass", **detail, "resends": len(resends)}
 
 
@@ -135,7 +141,7 @@ def main():
         if guarded:
             command = ["python3", "scripts/guarded.py", *command]
         if label.startswith("xctest"):
-            # Issue #142 stage 4 (class D): once more when xcodebuild found no device and ran no test.
+            # Once more when xcodebuild found no device or its test runner never got to a test (sim_ready.run_test).
             result = sim_ready.run_test(command, lambda: subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env))
         else:
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env)
@@ -242,8 +248,7 @@ def main():
         verdict["p11_p13_modal_integration"] = "not run: a fault is injected into the main test"
     else:
         verdict["p11_p13_modal_integration"] = modal_pass(run, device, documents, directory, project)
-    logged = sum(len(entries) for entries in verdict["retries"].values())
-    oracle.require(len(resends) == logged, f"QA-RESEND lines ({len(resends)}) and the verdict's retries ({logged}) disagree")
+    require_logged(resends, verdict["retries"], "main")
     modal = verdict["p11_p13_modal_integration"]
     modal_resends = modal["resends"] if isinstance(modal, dict) else 0
     verdict.update(head=head, device=device, screenshot_count=len(screenshots), fault=fault,

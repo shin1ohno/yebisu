@@ -1067,6 +1067,10 @@ jobs:
         run: just guarded cargo fetch --locked
       - name: Layout smoke receiving-system checks
         run: just guarded python3 scripts/ios/ci-layout-smoke.py
+      # Issue #142 stage 4 (Owner decision 5): more than 3 proven resends in this job fail it.
+      - name: Simulator input resend budget
+        if: always()
+        run: python3 scripts/ios/resend_budget.py judge target/sim-resends.jsonl
       - name: Upload layout smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -1077,6 +1081,7 @@ jobs:
             target/ios-p2/
             target/ios-p3/
             target/ios-p10/
+            target/sim-resends.jsonl
             target/disk.log
   # Layout geometry source mutations, moved out of check (owner decision
   # 2026-12-04). The changes job selects the cases: the ones a pull request's

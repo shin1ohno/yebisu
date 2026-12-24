@@ -37,7 +37,7 @@ def run(*command, **kwargs):
     print("P2 COMMAND", list(command), flush=True)
     if command[:2] == ("xcodebuild", "test"):
         # Issue #142 stage 4: streamed as before, and kept for the job's resend budget.
-        # Class D: once more when xcodebuild found no device and ran no test (sim_ready.run_test).
+        # Once more when xcodebuild found no device or its test runner never got to a test (sim_ready.run_test).
         result = sim_ready.run_test(list(command), lambda: subprocess.CompletedProcess(list(command), *resend_budget.run_tee(list(command), **kwargs)))
         resend_budget.record(Path(__file__).stem, result.stdout)
         if result.returncode:

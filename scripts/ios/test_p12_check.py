@@ -1,8 +1,12 @@
 """p12-check.py hands P12QA its inputs; P12QA.swift and p12-oracle.py must agree on their names."""
 import importlib.util
+import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).parent
 
@@ -75,6 +79,43 @@ class P12CheckEnvTests(unittest.TestCase):
         self.assertIn('shutil.copyfile(ROOT / "scripts/ios/smoke-qa/Tests/QAAx.swift", project / "Tests/QAAx.swift")', driver)
         self.assertLess(driver.index("QAAx.swift"), driver.index('run("xcodegen"'))
         self.assertNotIn("fifo_fence", driver.split("def main():")[1], "no live poll of the peer file")
+
+
+class ResendCountTests(unittest.TestCase):
+    """The UI test's resends match its event log; a whole run that run_test sent once more is not in that log."""
+    RUNNER = 'QA-RESEND {"kind": "runner-retry", "id": "UDID"}\n'
+    PICK = 'QA-RESEND {"kind": "pick-retry", "id": "Copy"}\n'
+
+    def modal(self, stdout, retries):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+
+            def run(label, command, **kwargs):
+                if label == "attachments-modal":
+                    export = Path(command[-1])
+                    export.mkdir()
+                    (export / "ui.json").write_text("[]")
+                    (export / "manifest.json").write_text(json.dumps([{"attachments": [
+                        {"suggestedHumanReadableName": "p12-ui-events", "exportedFileName": "ui.json"}]}]))
+                return subprocess.CompletedProcess(command, 0, stdout, "")
+            with mock.patch.object(check, "terminate"), \
+                    mock.patch.object(check.resend_budget, "record", lambda name, output: check.resend_budget.parse(output)), \
+                    mock.patch.object(check.live_jsonl, "read_records", return_value=[]), \
+                    mock.patch.object(check.oracle, "validate_modal", return_value={"retries": retries}):
+                return check.modal_pass(run, "UDID", directory, directory, directory)
+
+    def test_a_run_sent_once_more_can_pass_and_stays_in_the_verdict(self):
+        self.assertEqual(self.modal(self.RUNNER, {})["resends"], 1)
+        self.assertEqual(self.modal(self.RUNNER + self.PICK, {"pick": ["Copy"]})["resends"], 2)
+
+    def test_a_ui_resend_missing_from_the_log_still_fails(self):
+        for stdout, retries in ((self.PICK, {}), (self.RUNNER + self.PICK, {}), (self.RUNNER, {"pick": ["Copy"]})):
+            with self.subTest(stdout=stdout, retries=retries), self.assertRaisesRegex(ValueError, "modal QA-RESEND lines"):
+                self.modal(stdout, retries)
+
+    def test_the_main_run_is_held_to_the_same_rule(self):
+        main = (HERE / "p12-check.py").read_text().split("def main():")[1]
+        self.assertIn('    require_logged(resends, verdict["retries"], "main")\n', main)
 
 
 class P12QASourceTests(unittest.TestCase):

@@ -31,7 +31,7 @@ DISCARDED = "てすと"
 def run(*args, **kwargs):
     print("SH1-156 COMMAND", list(args), flush=True)
     if args[:2] == ("xcodebuild", "test"):
-        # Issue #142 stage 4 (class D): once more when xcodebuild found no device and ran no test.
+        # Once more when xcodebuild found no device or its test runner never got to a test (sim_ready.run_test).
         result = sim_ready.run_test(args, lambda: subprocess.run(args, text=True, capture_output=True, **kwargs))
     else:
         result = subprocess.run(args, text=True, capture_output=True, **kwargs)
