@@ -158,6 +158,30 @@ impl Step {
         }
     }
 
+    /// Whether a person does it.
+    pub fn is_by_hand(self) -> bool {
+        !matches!(
+            self,
+            Self::Repeat
+                | Self::Turn
+                | Self::Told(_)
+                | Self::Acquire
+                | Self::Resign
+                | Self::PasteReady
+                | Self::PasteFailed
+                | Self::Answer
+                | Self::AnswerFailed
+                | Self::RemoteFocus(_)
+                | Self::Popup
+                | Self::PopupGone
+                | Self::Resize
+                | Self::Frame
+                | Self::ReportAll
+                | Self::Drop
+                | Self::Redial
+        )
+    }
+
     /// Whether a finger touches the terminal: typing must never need it.
     pub fn is_terminal_tap(self) -> bool {
         self == Self::TapTerminal

@@ -36,6 +36,8 @@ pub(crate) enum Age {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Awaited<T> {
     pub place: Place<T>,
+    /// What the key types if the layout does not hold it back as an accent.
+    pub accent: Option<String>,
     pub age: Age,
 }
 
@@ -52,14 +54,46 @@ pub(crate) struct Leaving<T> {
 /// same text can come once more, or in front of new text.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Settled {
+    /// What UIKit put in front of it.
+    pub prefix: String,
     pub text: String,
+    /// UIKit ended it itself and can only repeat itself at once.
+    pub echo: bool,
+}
+
+impl Settled {
+    pub(crate) fn whole(&self) -> String {
+        format!("{}{}", self.prefix, self.text)
+    }
+    pub(crate) fn is(&self, text: &str) -> bool {
+        self.text == text || self.whole() == text
+    }
 }
 
 /// A press that must not overtake text still on its way.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Late {
+pub(crate) struct Late<T> {
+    pub place: Place<T>,
     pub stroke: Stroke,
     pub lifted: bool,
+}
+
+/// What the app can read off the native text view at any time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Native {
+    /// It is first responder, so UIKit's text system gets its keys.
+    pub responder: bool,
+    /// A hardware key is down.
+    pub keys_down: bool,
+}
+
+impl Default for Native {
+    fn default() -> Self {
+        Self {
+            responder: true,
+            keys_down: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -74,16 +108,25 @@ pub struct Core<T> {
     /// The composition began with a hardware key, so a press can be ahead
     /// of its callback.
     pub(crate) by_hardware: bool,
+    /// Text of an ended composition that UIKit still puts in front of this
+    /// one: a key came before UIKit heard of the end.
+    pub(crate) prefix: String,
     pub(crate) held: Vec<Held<T>>,
     pub(crate) awaited: VecDeque<Awaited<T>>,
     pub(crate) leaving: Option<Leaving<T>>,
     pub(crate) settled: Option<Settled>,
-    pub(crate) late: VecDeque<Late>,
+    pub(crate) late: VecDeque<Late<T>>,
     pub(crate) outbox: Outbox<T>,
     /// Modifiers tapped on the key band, for the next key.
     pub(crate) latch: Mods,
     /// UIKit holds a dead key; the next key is its too.
     pub(crate) dead: bool,
+    pub(crate) native: Native,
+    /// What the hardware key that UIKit types now has typed last.
+    pub(crate) typing: Option<String>,
+    /// As `typing`, for a key whose place was left while it was down. UIKit
+    /// repeats it without a new press, and that text is for no place.
+    pub(crate) muted: Option<String>,
     /// A marker is on the main queue.
     pub(crate) marker: bool,
     /// `Effect::AskTold` was asked and not answered.
@@ -99,6 +142,7 @@ impl<T> Default for Core<T> {
             fields: Vec::new(),
             terminal: Document::default(),
             by_hardware: false,
+            prefix: String::new(),
             held: Vec::new(),
             awaited: VecDeque::new(),
             leaving: None,
@@ -107,6 +151,9 @@ impl<T> Default for Core<T> {
             outbox: Outbox::default(),
             latch: Mods::NONE,
             dead: false,
+            native: Native::default(),
+            typing: None,
+            muted: None,
             marker: false,
             telling: false,
         }
@@ -149,10 +196,34 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.fields.push((field.id, Document::default()));
             }
         }
+        self.forget_places();
         self.outbox.flush(&self.world, &mut out);
         self.run_late(keys, &mut out);
         self.ask(&mut out);
         out
+    }
+
+    /// Text on its way to a place that is gone stays without one, even if a
+    /// place of the same name comes back.
+    fn forget_places(&mut self) {
+        let world = &self.world;
+        let gone = |place: &Place<T>| match place {
+            Place::Terminal(Slot::Known(target)) => !world.reaches(target),
+            Place::Terminal(Slot::Expected(asked)) => world.dest != Dest::Expected(*asked),
+            Place::Field(id) => world.field(*id).is_none(),
+            Place::Nowhere => false,
+        };
+        let places = self
+            .awaited
+            .iter_mut()
+            .map(|awaited| &mut awaited.place)
+            .chain(self.late.iter_mut().map(|late| &mut late.place))
+            .chain(self.leaving.iter_mut().map(|leaving| &mut leaving.owner));
+        for place in places {
+            if gone(place) {
+                *place = Place::Nowhere;
+            }
+        }
     }
 
     /// Whether `layer` was already open: its cursor is where the person put
@@ -187,6 +258,11 @@ impl<T: Clone + PartialEq> Core<T> {
             && leaving.owner == expected
         {
             leaving.owner = known();
+        }
+        for late in &mut self.late {
+            if late.place == expected {
+                late.place = known();
+            }
         }
         for held in &mut self.held {
             held.answered(asked, target);
@@ -228,13 +304,13 @@ impl<T: Clone + PartialEq> Core<T> {
                 text,
                 age: Age::Fresh,
             });
-            if !self.by_hardware {
+            if !(self.by_hardware && self.world.options.text_is_late) {
                 self.settle(None, out);
             }
         }
         self.by_hardware = false;
+        self.muted = self.typing.take().or(self.muted.take());
         self.latch = Mods::NONE;
-        self.dead = false;
         keys.disarm();
     }
 
@@ -280,7 +356,18 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// UIKit may still say `text`, which is over here.
     pub(crate) fn remember(&mut self, text: &str) {
-        self.settled = (!text.is_empty()).then(|| Settled { text: text.into() });
+        let mut prefix = std::mem::take(&mut self.prefix);
+        let text = if text.is_empty() {
+            // Nothing new was left, but UIKit still has the old text.
+            std::mem::take(&mut prefix)
+        } else {
+            text.into()
+        };
+        self.settled = (!text.is_empty()).then_some(Settled {
+            prefix,
+            text,
+            echo: false,
+        });
         // An answer to an earlier question says nothing about this text.
         self.telling = false;
     }
@@ -294,11 +381,13 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Asks for the two signals that end a wait on UIKit.
     pub(crate) fn ask<C>(&mut self, out: &mut Out<T, C>) {
-        if self.settled.is_some() && !self.telling {
+        let echo = self.settled.as_ref().map(|settled| settled.echo);
+        if echo == Some(false) && !self.telling {
             self.telling = true;
             out.push(Effect::AskTold);
         }
-        if self.marker || (self.awaited.is_empty() && self.leaving.is_none()) {
+        if self.marker || (self.awaited.is_empty() && self.leaving.is_none() && echo != Some(true))
+        {
             return;
         }
         self.marker = true;
@@ -319,6 +408,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return out;
         }
         self.awaited.retain(|awaited| awaited.age == Age::Fresh);
+        self.settled.take_if(|settled| settled.echo);
         if self
             .leaving
             .as_ref()
@@ -335,7 +425,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// and said what it had to say.
     pub fn told(&mut self) {
         if std::mem::take(&mut self.telling) {
-            self.settled = None;
+            self.settled.take_if(|settled| !settled.echo);
         }
     }
 
@@ -368,14 +458,35 @@ impl<T: Clone + PartialEq> Core<T> {
         out
     }
 
+    /// What the native text view says now. Call it before each key and text
+    /// callback and with each frame: a release that never came shows here.
+    pub fn observe<C>(&mut self, native: Native) -> Out<T, C> {
+        let mut out = Vec::new();
+        self.native = native;
+        if !native.responder {
+            // UIKit's composition and its accent went with the responder.
+            self.dead = false;
+            self.settled = None;
+            self.telling = false;
+            self.prefix.clear();
+        }
+        if !native.keys_down {
+            self.typing = None;
+            self.muted = None;
+            for held in std::mem::take(&mut self.held) {
+                self.lift(held.claim, &mut out);
+            }
+            self.outbox.flush(&self.world, &mut out);
+        }
+        out
+    }
+
     /// The app left the foreground: releases will not come.
     pub fn inactive<C>(&mut self) -> Out<T, C> {
-        let mut out = Vec::new();
-        let place = self.place.clone();
-        self.let_go(&place);
-        self.held.clear();
-        self.outbox.flush(&self.world, &mut out);
-        out
+        self.observe(Native {
+            keys_down: false,
+            ..self.native
+        })
     }
 
     /// Keeps a place in the terminal's order for a paste the app prepares.

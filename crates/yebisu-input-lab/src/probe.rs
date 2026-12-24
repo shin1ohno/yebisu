@@ -1,0 +1,107 @@
+//! Whether typing still works from a state, and whether what is on its way
+//! arrives.
+use crate::{
+    app::Link,
+    ghost::{Fault, State, What},
+    machine::Machine,
+    sim::{Event, Sim},
+    step::{Key, Reset, Source, Step},
+};
+
+impl<M: Machine> Sim<M> {
+    /// Lets everything that is on its way arrive, without a tap on the
+    /// terminal, closes every surface and types once more. Whatever is still
+    /// missing then never comes.
+    pub fn probe(&self) -> Vec<Fault> {
+        let mut sim = self.clone();
+        let mut faults = Vec::new();
+        let run = |sim: &mut Self, step: Step, faults: &mut Vec<Fault>| {
+            for event in sim.apply(step) {
+                if let Event::Fault(fault) = event {
+                    faults.push(fault);
+                }
+            }
+        };
+        if sim.app.background {
+            run(&mut sim, Step::Return, &mut faults);
+        }
+        sim.settle(&mut faults, &run);
+        if sim.pending() {
+            faults.push(Fault::Lost);
+        }
+        while sim.app.top().is_some() {
+            run(&mut sim, Step::TapClose, &mut faults);
+            sim.settle(&mut faults, &run);
+        }
+        sim.ghost.tokens.clear();
+        for source in [Source::Plain, Source::Composing] {
+            if sim.uikit.source != source {
+                run(&mut sim, Step::SwitchSource, &mut faults);
+            }
+            let typed = if sim.app.hardware {
+                Step::Press(Key::Letter)
+            } else {
+                Step::SoftLetter
+            };
+            if !sim.app.hardware && sim.uikit.hidden {
+                break;
+            }
+            let before = sim.letter();
+            run(&mut sim, typed, &mut Vec::new());
+            if !sim.uikit.marked.is_empty() {
+                run(&mut sim, Step::Accept, &mut Vec::new());
+            }
+            let mut after = Vec::new();
+            sim.settle(&mut after, &run);
+            let arrived = before.is_some_and(|char| {
+                !sim.ghost
+                    .tokens
+                    .iter()
+                    .any(|token| token.what == What::Char(char))
+            });
+            if !arrived || !after.is_empty() || sim.uikit.responder && sim.app.cursor().is_none() {
+                faults.push(Fault::Dead);
+            }
+            sim.ghost.tokens.clear();
+        }
+        faults.sort();
+        faults.dedup();
+        faults
+    }
+
+    /// Something typed has not arrived.
+    fn pending(&self) -> bool {
+        self.ghost
+            .tokens
+            .iter()
+            .any(|token| token.state == State::Open)
+    }
+
+    /// Lets time pass until nothing is on its way.
+    fn settle(&mut self, faults: &mut Vec<Fault>, run: &impl Fn(&mut Self, Step, &mut Vec<Fault>)) {
+        for _ in 0..40 {
+            let step = if !self.uikit.queue.is_empty() {
+                Step::Turn
+            } else if let Some(down) = self.uikit.down.last() {
+                Step::Lift(down.key)
+            } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
+                Step::Accept
+            } else if self.uikit.tell || !self.uikit.marked.is_empty() {
+                Step::Told(Reset::Forgets)
+            } else if self.app.link == Link::Down {
+                Step::Redial
+            } else if self.app.link == Link::Dialed || self.app.waiting {
+                Step::Frame
+            } else if self.app.asked.is_some() {
+                Step::Answer
+            } else if self.paste {
+                Step::PasteReady
+            } else if !self.uikit.responder && self.uikit.wanted {
+                Step::Acquire
+            } else {
+                return;
+            };
+            run(self, step, faults);
+        }
+    }
+}

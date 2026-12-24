@@ -200,7 +200,7 @@ impl App {
             Spot::Switch(term) => {
                 self.link == Link::Up
                     && term.link == self.generation
-                    && (self.asked == Some(term.name) || self.alive(term))
+                    && self.asked == Some(term.name)
             }
             Spot::Field(surface, _) => self.is_open(surface),
         }

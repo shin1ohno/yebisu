@@ -11,9 +11,82 @@ use crate::{
     ghost::Fault,
     machine::Machine,
     sim::{Event, Sim},
-    step::Step,
+    step::{Key, Step},
     uikit::Timing,
 };
+
+/// Groups of steps a search can leave out, so that it closes. Every pair of
+/// groups is covered by some scope (`scopes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Group {
+    /// The hardware keyboard's repeats and releases as steps of their own.
+    Held,
+    /// Return, Escape, Delete, arrows, Control chords.
+    Keys,
+    Accent,
+    /// An input source that composes.
+    Compose,
+    /// The software keyboard, dictation and hiding it.
+    Soft,
+    /// The key band.
+    Band,
+    /// First responder lost and gained.
+    Responder,
+    Paste,
+    Menu,
+    /// Switches the person asks for.
+    Switch,
+    /// The host moves the focus, opens popups, resizes.
+    Host,
+    /// Disconnect, redial, background, another host.
+    Connection,
+}
+
+impl Group {
+    pub const ALL: [Self; 12] = [
+        Self::Held,
+        Self::Keys,
+        Self::Accent,
+        Self::Compose,
+        Self::Soft,
+        Self::Band,
+        Self::Responder,
+        Self::Paste,
+        Self::Menu,
+        Self::Switch,
+        Self::Host,
+        Self::Connection,
+    ];
+    /// The group a step belongs to; `None` is in every search.
+    pub fn of(step: Step) -> Option<Self> {
+        Some(match step {
+            Step::Repeat => Self::Held,
+            Step::Press(
+                Key::Return
+                | Key::Escape
+                | Key::Delete
+                | Key::Arrow
+                | Key::Interrupt
+                | Key::Control,
+            ) => Self::Keys,
+            Step::Press(Key::Accent) => Self::Accent,
+            Step::SwitchSource | Step::Accept | Step::AcceptTwice | Step::Abandon => Self::Compose,
+            Step::SoftLetter
+            | Step::SoftReturn
+            | Step::SoftDelete
+            | Step::Dictate
+            | Step::HideKeyboard => Self::Soft,
+            Step::BandControl | Step::BandEscape => Self::Band,
+            Step::Resign => Self::Responder,
+            Step::Press(Key::Paste) => Self::Paste,
+            Step::Menu | Step::MenuGone => Self::Menu,
+            Step::SwitchTab(_) => Self::Switch,
+            Step::RemoteFocus(_) | Step::Popup | Step::Resize => Self::Host,
+            Step::Drop | Step::Background | Step::SwitchHost => Self::Connection,
+            _ => return None,
+        })
+    }
+}
 
 /// The part of the world one search covers.
 #[derive(Clone, Debug)]
@@ -21,11 +94,24 @@ pub struct Scope {
     pub name: String,
     pub app: App,
     pub timing: Timing,
-    /// Steps outside it are not taken.
-    pub allows: fn(&App, Step, Option<Surface>) -> bool,
-    pub surface: Option<Surface>,
+    /// The groups of steps it takes.
+    pub groups: Vec<Group>,
+    /// The surfaces it opens.
+    pub surfaces: Vec<Surface>,
     /// Stop after this many states; a search that hits it has not closed.
     pub limit: usize,
+}
+
+impl Scope {
+    fn allows(&self, step: Step) -> bool {
+        let opens = match step {
+            Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
+                self.surfaces.contains(&surface)
+            }
+            _ => true,
+        };
+        opens && Group::of(step).is_none_or(|group| self.groups.contains(&group))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -76,7 +162,7 @@ fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[HashSet<u64>], scope: &S
             share.faults.push((fault, node.index, None));
         }
         for step in node.sim.steps() {
-            if !(scope.allows)(&node.sim.app, step, scope.surface) {
+            if !scope.allows(step) {
                 continue;
             }
             let mut sim = node.sim.clone();

@@ -1,52 +1,77 @@
-//! `cargo run --release -p yebisu-input-lab --bin explore [scope] [limit]`
+//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac]`
+//!
+//! `surfaces` and `groups` are comma-separated names, or `all`.
 use yebisu_input_lab::{
     app::{App, Surface},
-    explore::{Scope, explore},
+    explore::{Group, Scope, explore},
     fresh::Fresh,
+    machine::Machine,
+    sim::Sim,
     step::Step,
     uikit::Timing,
 };
 
+/// Prints what each step of `path` did.
+fn show(scope: &Scope, path: &[Step]) {
+    let mut sim = Sim::<Fresh>::new(scope.app.clone(), scope.timing);
+    for step in path {
+        let events = sim.apply(*step);
+        println!(
+            "    {step:?} -> {events:?} | {:?} uikit {:?}",
+            sim.input.describe(&sim.app),
+            sim.uikit.holds()
+        );
+    }
+    println!("    probe {:?}", sim.probe());
+}
+
+fn pick<T: Copy>(word: &str, all: &[T], name: impl Fn(T) -> String) -> Vec<T> {
+    all.iter()
+        .copied()
+        .filter(|item| word == "all" || word.split(',').any(|word| word == name(*item)))
+        .collect()
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let only = args.next().unwrap_or_default();
+    let surfaces = args.next().unwrap_or_else(|| "all".into());
+    let groups = args.next().unwrap_or_else(|| "all".into());
     let limit = args
         .next()
         .and_then(|limit| limit.parse().ok())
         .unwrap_or(300_000);
+    let timing = if args.next().is_some_and(|word| word == "mac") {
+        Timing::Queued
+    } else {
+        Timing::AtOnce
+    };
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    for surface in Surface::ALL {
-        if !only.is_empty() && only != surface.name() {
-            continue;
-        }
-        let scope = Scope {
-            name: surface.name().into(),
-            app: App::default(),
-            timing: Timing::AtOnce,
-            allows: |_, step, surface| match step {
-                Step::TapOpen(open) => Some(open) == surface,
-                Step::Press(yebisu_input_lab::step::Key::Open(open)) => Some(open) == surface,
-                _ => true,
-            },
-            surface: Some(surface),
-            limit,
-        };
-        let clock = std::time::Instant::now();
-        let found = explore::<Fresh>(&scope, threads);
-        println!(
-            "{:<10} states {:>9} steps {:>10} depth {:>3} closed {} in {:.1?}",
-            scope.name,
-            found.states,
-            found.steps,
-            found.depth,
-            found.closed,
-            clock.elapsed()
-        );
-        let mut faults: Vec<_> = found.faults.iter().collect();
-        faults.sort();
-        for (fault, path) in faults {
-            println!("  {} x{}: {path:?}", fault.name(), found.counts[fault]);
-        }
-        println!("  layers {:?}", found.layers);
+    let scope = Scope {
+        name: format!("{surfaces} {groups} {timing:?}"),
+        app: App::default(),
+        timing,
+        groups: pick(&groups, &Group::ALL, |group| {
+            format!("{group:?}").to_lowercase()
+        }),
+        surfaces: pick(&surfaces, &Surface::ALL, |surface| surface.name().into()),
+        limit,
+    };
+    let clock = std::time::Instant::now();
+    let found = explore::<Fresh>(&scope, threads);
+    println!(
+        "{} states {} steps {} depth {} closed {} in {:.1?}",
+        scope.name,
+        found.states,
+        found.steps,
+        found.depth,
+        found.closed,
+        clock.elapsed()
+    );
+    let mut faults: Vec<_> = found.faults.iter().collect();
+    faults.sort();
+    for (fault, path) in faults {
+        println!("  {} x{}", fault.name(), found.counts[fault]);
+        show(&scope, path);
     }
+    println!("  layers {:?}", found.layers);
 }

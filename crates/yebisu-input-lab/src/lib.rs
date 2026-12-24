@@ -5,10 +5,12 @@
 //! arrive where, [`sim`] runs one order of events and [`explore`] all of them.
 
 pub mod app;
+mod choices;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;
 pub mod machine;
+mod probe;
 pub mod sim;
 pub mod step;
 pub mod uikit;

@@ -65,6 +65,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.release(&stroke.key, &mut out);
             if self.must_wait() {
                 self.late.push_back(Late {
+                    place: self.place.clone(),
                     stroke: stroke.clone(),
                     lifted: false,
                 });
@@ -120,18 +121,24 @@ impl<T: Clone + PartialEq> Core<T> {
     /// source composes. Whether it should be.
     pub fn ime_press<M: Keymap>(&mut self, keys: &mut M) -> (bool, Out<T, M::Command>) {
         let mut out = Vec::new();
-        if !self.place.is_text() || keys.armed() || !self.latch.is_empty() || !self.late.is_empty()
+        if !self.place.is_text()
+            || !self.native.responder
+            || keys.armed()
+            || !self.latch.is_empty()
+            || !self.late.is_empty()
+            || self.leaving.is_some()
         {
             return (false, out);
         }
-        self.await_text();
+        self.await_text(None);
         self.ask(&mut out);
         (true, out)
     }
 
-    fn await_text(&mut self) {
+    fn await_text(&mut self, accent: Option<String>) {
         self.awaited.push_back(Awaited {
             place: self.place.clone(),
+            accent,
             age: Age::Fresh,
         });
     }
@@ -139,11 +146,8 @@ impl<T: Clone + PartialEq> Core<T> {
     /// A press must not overtake text typed before it for the same place.
     fn must_wait(&self) -> bool {
         !self.late.is_empty()
-            || !self.awaited.is_empty()
-            || self
-                .leaving
-                .as_ref()
-                .is_some_and(|leaving| leaving.owner == self.place)
+            || self.awaited.iter().any(|awaited| awaited.accent.is_none())
+            || self.leaving.is_some()
     }
 
     /// Runs the presses that waited, in order, as far as they can go.
@@ -156,15 +160,32 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.late.push_front(late);
                 return;
             }
-            if self.press(&late.stroke, false, keys, out) == Answer::Pass
-                && let Some(text) = late.stroke.text.as_deref()
-            {
-                // UIKit had its chance; it cannot be given an old press.
-                self.type_text(text, keys, out);
+            if late.place != self.place {
+                self.press_elsewhere(late.place, late.stroke, out);
+                continue;
             }
+            self.press(&late.stroke, false, keys, out);
             if late.lifted {
                 self.release(&late.stroke.key, out);
             }
+        }
+    }
+
+    /// A press that waited while its place was left. The place gets the key;
+    /// an app shortcut for a view that is gone does nothing.
+    fn press_elsewhere<C>(&mut self, place: Place<T>, stroke: Stroke, out: &mut Out<T, C>) {
+        match place {
+            Place::Terminal(to) if !stroke.mods.has(Mods::COMMAND) => {
+                self.tap_terminal(to, stroke, out);
+            }
+            Place::Field(id) if self.world.field(id).is_some() => match stroke.plain_text(false) {
+                Some(text) => {
+                    let text = text.to_owned();
+                    self.insert_in_field(id, None, &text, out);
+                }
+                None => self.edit(id, &stroke, false, out),
+            },
+            _ => {}
         }
     }
 
@@ -183,11 +204,16 @@ impl<T: Clone + PartialEq> Core<T> {
         let Some(at) = self.held.iter().position(|held| held.key == key) else {
             return;
         };
+        let claim = self.held.remove(at).claim;
+        self.lift(claim, out);
+    }
+
+    pub(crate) fn lift<C>(&mut self, claim: Claim<T>, out: &mut Out<T, C>) {
         if let Claim::Sent {
             to,
             stroke,
             release: true,
-        } = self.held.remove(at).claim
+        } = claim
         {
             self.send(to, Item::Key(stroke, Phase::Release), true, out);
         }
@@ -212,6 +238,10 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     fn repeat<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> Answer {
+        if self.composing() {
+            // Text typed since is not committed yet; a repeat would pass it.
+            return Answer::Taken;
+        }
         let claim = self
             .held
             .iter()
@@ -336,7 +366,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return Answer::Pass;
         }
         let alt_key = options.option_is_alt && stroke.mods.has(Mods::ALT);
-        if may_pass && (self.dead || (stroke.may_be_dead() && !alt_key)) {
+        if may_pass && !alt_key && self.is_accented(&stroke) {
             return self.pass(&stroke);
         }
         out.push(Effect::EndSelection);
@@ -371,7 +401,7 @@ impl<T: Clone + PartialEq> Core<T> {
         may_pass: bool,
         out: &mut Out<T, C>,
     ) -> Answer {
-        if may_pass && (self.dead || stroke.may_be_dead()) {
+        if may_pass && self.is_accented(&stroke) {
             return self.pass(&stroke);
         }
         if let Some(text) = stroke.plain_text(false) {
@@ -397,11 +427,18 @@ impl<T: Clone + PartialEq> Core<T> {
         Answer::Taken
     }
 
+    /// Whether the layout may make an accent of this key, or put one on it.
+    fn is_accented(&self, stroke: &Stroke) -> bool {
+        self.native.responder
+            && (stroke.may_be_dead() || (self.dead && stroke.plain_text(false).is_some()))
+    }
+
     /// UIKit types this key; its text comes back for the place now.
     fn pass(&mut self, stroke: &Stroke) -> Answer {
         self.hold(&stroke.key, Claim::Native);
-        self.dead = true;
-        self.await_text();
+        let accent = stroke.may_be_dead().then(|| stroke.text.clone()).flatten();
+        self.dead = accent.is_some() || stroke.text.is_none();
+        self.await_text(accent);
         Answer::Pass
     }
 

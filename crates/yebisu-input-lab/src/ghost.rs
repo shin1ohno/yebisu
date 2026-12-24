@@ -80,7 +80,7 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
-        "a" => "a",
+        "e" => "e",
         "c" => "c",
         _ => "other",
     }
@@ -100,6 +100,15 @@ impl Ghost {
         self.tokens.push(Token { what, spot, state });
     }
 
+    /// The switch to `term` happened: it is a terminal like any other now.
+    pub fn answered(&mut self, term: Term) {
+        for token in &mut self.tokens {
+            if token.spot == Some(Spot::Switch(term)) {
+                token.spot = Some(Spot::Terminal(term));
+            }
+        }
+    }
+
     /// The person takes back what `text` names.
     pub fn void(&mut self, text: &str) {
         for char in text.chars() {
@@ -115,12 +124,13 @@ impl Ghost {
     }
 
     /// A character free to stand for the next letter.
-    pub fn letter(&self) -> Option<char> {
-        ('a'..='d').find(|char| {
-            !self
-                .tokens
-                .iter()
-                .any(|token| token.what == What::Char(*char))
+    pub fn letter(&self, held: &str) -> Option<char> {
+        ('1'..='4').find(|char| {
+            !held.contains(*char)
+                && !self
+                    .tokens
+                    .iter()
+                    .any(|token| token.what == What::Char(*char))
         })
     }
 

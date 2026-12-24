@@ -4,7 +4,10 @@
 //! explorer tries every one.
 use std::collections::VecDeque;
 
-use crate::step::{Key, Source};
+use crate::{
+    app::Spot,
+    step::{Key, Source},
+};
 
 /// How far a press is from its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -26,6 +29,9 @@ pub enum Job {
     Return,
     Escape,
     Delete,
+    /// A Control chord, which herdr-uikit holds back behind typed text.
+    Chord(Key),
+    ChordUp(Key),
     /// The app's marker.
     Marker,
 }
@@ -42,6 +48,8 @@ pub struct Down {
     pub key: Key,
     pub char: char,
     pub route: Route,
+    /// Where it went down, while that place still shows the cursor.
+    pub spot: Option<Spot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -60,7 +68,12 @@ pub struct UiKit {
     pub hidden: bool,
     /// The app waits to hear that UIKit knows of its text change.
     pub tell: bool,
+    /// The person did something since. The next frame is at most 1/60 s
+    /// away, so a second thing comes after it.
+    pub overdue: bool,
     pub down: Vec<Down>,
+    /// The key that repeats: the last one pressed, while it is down.
+    pub repeating: Option<Key>,
 }
 
 impl UiKit {
@@ -75,15 +88,21 @@ impl UiKit {
             wanted: false,
             hidden: false,
             tell: false,
+            overdue: false,
             down: Vec::new(),
+            repeating: None,
         }
+    }
+    /// Whether a key waits on the main queue.
+    pub fn types(&self) -> bool {
+        self.queue.iter().any(|job| *job != Job::Marker)
     }
     /// Text still on its way out of UIKit.
     pub fn holds(&self) -> String {
         let mut text = self.marked.clone();
         text.extend(self.accent);
         for job in &self.queue {
-            if let Job::Letter(char) | Job::Accent(char) = job {
+            if let Job::Letter(char) = job {
                 text.push(*char);
             }
         }

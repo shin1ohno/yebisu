@@ -29,7 +29,8 @@ pub enum Out {
 }
 
 pub trait Machine: Clone + Eq + Hash + Send {
-    fn new(app: &App) -> Self;
+    /// `late`: UIKit types a press from the main queue.
+    fn new(app: &App, late: bool) -> Self;
 
     /// `app` changed by `step`.
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out>;
@@ -48,6 +49,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn band_control(&mut self, app: &App) -> Vec<Out>;
     fn band_key(&mut self, app: &App, stroke: &Stroke) -> Vec<Out>;
 
+    /// Whether the text view is first responder and a hardware key is down,
+    /// as the app can read at any time.
+    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: bool) -> Vec<Out> {
+        Vec::new()
+    }
     fn quiet(&mut self, app: &App) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
