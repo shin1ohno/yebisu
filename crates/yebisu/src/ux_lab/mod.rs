@@ -4,6 +4,7 @@
 //! It is an ignored test of the ordinary test binary, started by
 //! `scripts/ux-lab/lab.py` with the virtual clock loaded. Ordinary tests
 //! never enter it: `on()` stays false for them.
+mod cards;
 mod fleet;
 mod fonts;
 #[allow(dead_code)]

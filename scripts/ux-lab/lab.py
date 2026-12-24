@@ -30,7 +30,8 @@ PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', 
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
 KEEP = ('/ux_lab/', '/shell/search.rs', '/shell/rename.rs',  # the lab uses their stand-ins
-        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs')  # their code names them
+        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs',  # their code names them
+        '/core/ask', '/shell/attention', '/shell/sidebar/need.rs')  # run in the lab, which shapes them
 PROFILE = '''
 # The lab: dependencies fast, the app quick to build again; the debug
 # selectors that name controls need debug assertions.
