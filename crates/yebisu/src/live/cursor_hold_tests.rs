@@ -2,7 +2,9 @@
 //! hold no further surface ends.
 use super::{cursor_hold::HOLD, *};
 use crate::{link::Link, mock_peer};
-use sheprd_client::protocol::{CursorState, PaneSurfacePane, SurfaceRect};
+use sheprd_client::protocol::{
+    CursorState, PaneSurfacePane, PaneSurfaceScrollMetrics, SurfaceRect,
+};
 use std::time::{Duration, Instant};
 
 fn surface(revision: u64, x: u16, visible: bool) -> Arc<PaneSurfaceFrame> {
@@ -45,6 +47,10 @@ fn issue_8_a_cursor_hidden_for_one_surface_never_blinks() {
         live.show_surface(surface(2 * frame + 2, x + 9, false), at);
         // Where it was drawn, not where the redraw left it.
         assert_eq!(column(&live), Some(x), "frame {frame}");
+        // The IME's candidates open where the cursor is drawn.
+        let origin = gpui::Point::default();
+        let ime = crate::terminal::input_cursor_bounds(live.surface.as_deref(), origin, 10., 20.);
+        assert_eq!(ime.origin.x, gpui::px(f32::from(x) * 10.));
         let drawn = live.surface.as_ref().map(|s| s.surface_revision);
         assert_eq!(drawn, Some(2 * frame + 2), "the cells are the new ones");
         assert!(!live.hide_held_cursor(at + Duration::from_millis(8)));
@@ -103,6 +109,17 @@ fn issue_8_a_held_cursor_goes_with_its_pane_and_its_surface() {
     live.show_surface(focused(surface(2, 1, false), "one"), now);
     assert_eq!(column(&live), Some(4));
     live.show_surface(focused(surface(2, 1, false), "two"), now);
+    assert_eq!(column(&live), None);
+
+    // The same pane scrolled back shows other rows there.
+    live.show_surface(focused(surface(3, 4, true), "one"), now);
+    let mut scrolled = focused(surface(4, 1, false), "one");
+    Arc::make_mut(&mut scrolled).panes[0].scroll = Some(PaneSurfaceScrollMetrics {
+        offset_from_bottom: 3,
+        max_offset_from_bottom: 9,
+        viewport_rows: 24,
+    });
+    live.show_surface(scrolled, now);
     assert_eq!(column(&live), None);
 
     // A surface dropped meanwhile does not come back with the hold's end.

@@ -91,7 +91,8 @@ fn same_place(old: &PaneSurfaceFrame, new: &PaneSurfaceFrame) -> bool {
     };
     let pane = |surface: &PaneSurfaceFrame| {
         let pane = surface.panes.iter().find(|pane| pane.focused)?;
-        Some((pane.pane_id.clone(), pane.inner_rect))
+        let back = pane.scroll.map_or(0, |scroll| scroll.offset_from_bottom);
+        Some((pane.pane_id.clone(), pane.inner_rect, back))
     };
     old.boot_id == new.boot_id
         && sides(old) == sides(new)
