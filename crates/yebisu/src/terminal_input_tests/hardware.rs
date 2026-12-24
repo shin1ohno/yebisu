@@ -123,3 +123,15 @@ fn issue_4_an_alt_gr_character_is_not_claimed_as_a_chord() {
     event.prefer_character_input = false;
     assert!(crate::terminal::key_input(&event, false).is_some());
 }
+
+/// `events`' text commits as one text: two commits are joined on their way
+/// when the connection is busy, and are the same text to the program.
+fn committed(events: Vec<ClientPaneInputEvent>) -> String {
+    events
+        .into_iter()
+        .map(|event| match event {
+            ClientPaneInputEvent::TextCommit(text) => text,
+            other => panic!("not text: {other:?}"),
+        })
+        .collect()
+}

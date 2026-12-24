@@ -17,7 +17,7 @@ fn issue_69_option_composed_ascii_is_typed_once_each(cx: &mut TestAppContext) {
         );
         lift(cx, key);
     }
-    assert_eq!(events(&view, cx, &receipts), typed.map(text));
+    assert_eq!(committed(events(&view, cx, &receipts)), typed.concat());
 }
 
 #[gpui::test]

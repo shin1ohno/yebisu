@@ -48,5 +48,5 @@ fn issue_1356_the_emoji_chord_passes_and_the_emoji_is_typed(cx: &mut TestAppCont
         lift(cx, chord);
         commit(&view, cx, "😀");
     }
-    assert_eq!(events(&view, cx, &receipts), [text("😀"), text("😀")]);
+    assert_eq!(committed(events(&view, cx, &receipts)), "😀😀");
 }

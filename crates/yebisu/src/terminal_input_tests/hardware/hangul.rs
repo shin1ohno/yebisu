@@ -47,7 +47,7 @@ fn retype(view: &gpui::Entity<crate::app::Smoke>, cx: &mut gpui::VisualTestConte
 fn review_14771703970_composed_hangul_is_sent_as_whole_syllables(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, false);
     compose(&view, cx);
-    assert_eq!(events(&view, cx, &receipts), [text("한"), text("글")]);
+    assert_eq!(committed(events(&view, cx, &receipts)), "한글");
 }
 
 #[gpui::test]
