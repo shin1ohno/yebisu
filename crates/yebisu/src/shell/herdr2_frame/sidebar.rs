@@ -306,6 +306,9 @@ impl Smoke {
             if let Some(command) = select_space {
                 self.try_core_command(command)?;
             }
+            // The same host stays selected and no navigation starts, so the
+            // compact sidebar cannot tell that the row opened something.
+            self.close_compact_panel();
             return Ok(());
         }
         let expected_core_id = {
