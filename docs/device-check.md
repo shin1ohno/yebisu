@@ -1401,3 +1401,11 @@ with the same connections or was left. Return: Automatic, a terminal open.
 |---|---|---|
 | R1 | Save one host that is on and one that is off; tap Hosts | `Checking…`, then `Reachable` with a green dot and, after the connect timeout, `No answer`; no terminal opens and the hosts' logs show no sign-in |
 | R2 | Return: Tap reconnect, force quit, open yebisu with no terminal | The list that opens by itself asks nobody; close it and tap Hosts, and it asks |
+
+## Hide a space of an unreachable host (herdr-app#497, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Turn a Herdr 2 host off, long-press one of its space rows and tap Hide on this iPad | Only that row leaves the sidebar and the rail |
+| H2 | Turn the host on, reconnect, force quit and open yebisu again | The row stays away; the space still runs on the computer and in the official app |
+| H3 | Long-press the host row and tap Show hidden spaces | The row is back |

@@ -240,6 +240,7 @@ impl Smoke {
         self.shell.herdr2.forget_host(host);
         self.shell.hosts_sheet.states.forget(host);
         self.forget_sidebar_host(host, cx);
+        self.forget_hidden_spaces(host, cx);
         cx.notify();
     }
 

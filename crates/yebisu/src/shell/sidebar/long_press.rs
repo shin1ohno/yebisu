@@ -56,7 +56,7 @@ impl Smoke {
         self.shell.sidebar.close_confirm = None;
         let state = self.menu_chrome_state();
         let current = self.current_menu_scope();
-        let (shown, entries) = match &row {
+        let (shown, mut entries) = match &row {
             PressedRow::Host(host) => (
                 MenuScope {
                     host: host.clone(),
@@ -90,6 +90,7 @@ impl Smoke {
                 Vec::new(),
             ),
         };
+        entries.extend(self.hidden_space_entries(&row));
         self.shell.sidebar.long_press = Some(LongPressMenu {
             row,
             shown,
@@ -114,6 +115,9 @@ impl Smoke {
             .ok_or(crate::Error::NativeMenu("no long-press menu"))?;
         if !menu.entries.iter().any(|e| e.item == item && e.enabled) {
             return Err(crate::Error::NativeMenu("menu item unavailable"));
+        }
+        if let Some(done) = self.pick_hidden_space(item, &menu.row, cx) {
+            return done;
         }
         if item == MenuItemId::Space(SpaceMenuItem::Close) {
             // Close Space (#231) closes the pressed row's space, which may

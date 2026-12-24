@@ -46,6 +46,9 @@ pub(crate) enum HostMenuItem {
     ForwardPort,
     /// Ends the demo herd; only in the demo host's menus (`demo.rs`).
     LeaveDemo,
+    /// Shows the spaces hidden on this iPad again. Only on a host row's menu,
+    /// while there are any (`herdr2_frame/hidden.rs`).
+    ShowHidden,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +59,9 @@ pub(crate) enum SpaceMenuItem {
     /// Closes the row's space (#231): its tabs and what runs in them. Only
     /// on a space row's menu, which knows the row (`space_close.rs`).
     Close,
+    /// Puts away the row of a host that is not connected, on this iPad only.
+    /// Only on such a row's menu (`herdr2_frame/hidden.rs`).
+    Hide,
 }
 
 /// Menu bar order of the Host menu.
@@ -94,6 +100,7 @@ impl HostMenuItem {
             Self::Edit => "Edit",
             Self::ForwardPort => "Forward port…",
             Self::LeaveDemo => super::demo::LEAVE,
+            Self::ShowHidden => "Show hidden spaces",
         }
     }
     /// The `NativeCommand` name of the menu bar item.
@@ -104,6 +111,7 @@ impl HostMenuItem {
             Self::Edit => "host.edit",
             Self::ForwardPort => "host.forward_port",
             Self::LeaveDemo => "host.leave_demo",
+            Self::ShowHidden => "host.show_hidden",
         }
     }
 }
@@ -115,6 +123,7 @@ impl SpaceMenuItem {
             Self::Detach => "Detach",
             Self::Rename => "Rename Space",
             Self::Close => "Close Space",
+            Self::Hide => "Hide on this iPad",
         }
     }
     pub(crate) const fn name(self) -> &'static str {
@@ -123,6 +132,7 @@ impl SpaceMenuItem {
             Self::Detach => "space.detach",
             Self::Rename => "space.rename",
             Self::Close => "space.close",
+            Self::Hide => "space.hide",
         }
     }
 }
@@ -187,8 +197,10 @@ fn host_entry(item: HostMenuItem, state: &ChromeState) -> MenuEntry {
         },
         HostMenuItem::Edit => entry(id, HOSTS_SHEET_FENCED || !state.connected, EDIT_UNFENCED),
         // Herdr 1 or 2, connected or not: the forward has its own connection.
-        HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
-        HostMenuItem::LeaveDemo => entry(id, true, SHEET_OPEN),
+        // Show hidden spaces is listed only while it can run.
+        HostMenuItem::ForwardPort | HostMenuItem::LeaveDemo | HostMenuItem::ShowHidden => {
+            entry(id, true, SHEET_OPEN)
+        }
     }
 }
 
@@ -229,6 +241,8 @@ fn space_entry(item: SpaceMenuItem, state: &ChromeState, has_space: bool) -> Men
             entry(id, state.connected, NOT_CONNECTED)
         }
         (SpaceMenuItem::Close, HerdrKind::Herdr2) => entry(id, false, HERDR2_NO_CLOSE),
+        // Listed only while it can run.
+        (SpaceMenuItem::Hide, _) => entry(id, true, NOT_CONNECTED),
     }
 }
 
@@ -593,9 +607,10 @@ impl Smoke {
             MenuItemId::Space(SpaceMenuItem::NewTab) => {
                 self.run_action(sheprd_commands::Command::Tab)?;
             }
-            // The row's menu runs it (`pick_long_press`), with the row.
-            MenuItemId::Space(SpaceMenuItem::Close) => {
-                return Err(crate::Error::NativeMenu("Close Space needs a space row"));
+            // The row's menu runs them (`pick_long_press`), with the row.
+            MenuItemId::Host(HostMenuItem::ShowHidden)
+            | MenuItemId::Space(SpaceMenuItem::Close | SpaceMenuItem::Hide) => {
+                return Err(crate::Error::NativeMenu("this item needs its row"));
             }
             MenuItemId::Space(SpaceMenuItem::Rename) => {
                 crate::qa_ax::count("space_menu_rename");

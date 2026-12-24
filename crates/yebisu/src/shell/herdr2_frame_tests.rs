@@ -17,6 +17,8 @@ mod connection;
 mod doc_rows;
 #[path = "herdr2_frame_tests/entry.rs"]
 mod entry;
+#[path = "herdr2_frame_tests/hidden_rows.rs"]
+mod hidden_rows;
 #[path = "herdr2_frame_tests/kin_rows.rs"]
 mod kin_rows;
 #[path = "herdr2_frame_tests/names.rs"]
