@@ -252,6 +252,11 @@ impl Smoke {
 
     /// Drops the swipe of a row whose agent or connection is gone.
     pub(super) fn retain_swipes(&mut self, cx: &mut Context<Self>) {
+        let column = !self.compact_active() && !self.shell.frame.sidebar_collapsed;
+        if !column && !self.compact_panel_open() && !self.inbox_drawer_open() {
+            // No list on screen gets the rest of a gesture.
+            self.close_swipes(cx);
+        }
         let mut swipes = std::mem::take(&mut self.shell.inbox.swipes);
         let gone = swipes.retain(|target| self.agent_target_current(target));
         self.shell.inbox.swipes = swipes;

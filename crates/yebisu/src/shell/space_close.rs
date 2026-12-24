@@ -390,6 +390,7 @@ impl Smoke {
         self.handoff.cancel();
         self.handoff.selection = None;
         self.actions.palette.retire();
+        self.note_close();
         let terminal = &mut self.terminal;
         let mut live = terminal
             .link

@@ -34,6 +34,8 @@ pub(super) struct RailMenu {
     at: Point<Pixels>,
     tab_target: Option<RailTarget>,
     needs: usize,
+    /// The core or daemon that listed the agent when the menu opened.
+    epoch: String,
 }
 
 #[derive(Clone, Copy)]
@@ -303,7 +305,27 @@ impl Smoke {
             at,
             tab_target: self.rail_tab_target(item),
             needs,
+            epoch: match &item.target {
+                RailTarget::Agent { id, .. } => self.agent_epoch(id),
+                _ => String::new(),
+            },
         }
+    }
+
+    /// Opens the menu of `item` beside the rail, level with the press.
+    pub(super) fn open_rail_menu(
+        &mut self,
+        item: &RailItem,
+        press: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input_modal() {
+            return;
+        }
+        self.dismiss_rail_menu();
+        let at = point(px(RAIL_WIDTH + ITEM_GAP), press.y);
+        self.shell.rail.menu = Some(self.new_rail_menu(item, at));
+        cx.notify();
     }
 
     fn rail_tab_target(&self, item: &RailItem) -> Option<RailTarget> {
@@ -426,6 +448,9 @@ impl Smoke {
                 else {
                     return Err(crate::Error::NativeMenu("no agent was shown"));
                 };
+                if self.agent_epoch(id) != menu.epoch {
+                    return Err(crate::Error::NativeMenu("Agent changed; reopen the menu"));
+                }
                 if self.shell.sidebar.is_agent_pinned(id, boot) != was_pinned {
                     return Err(crate::Error::NativeMenu(
                         "Agent pin changed; reopen the menu",
@@ -548,12 +573,7 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
-                    if !this.input_modal() {
-                        this.dismiss_rail_menu();
-                        let at = point(px(RAIL_WIDTH + ITEM_GAP), event.start_position.y);
-                        this.shell.rail.menu = Some(this.new_rail_menu(&item, at));
-                        cx.notify();
-                    }
+                    this.open_rail_menu(&item, event.start_position, cx);
                 });
                 window.prevent_default();
                 cx.stop_propagation();

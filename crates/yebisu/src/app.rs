@@ -380,6 +380,9 @@ impl Render for Smoke {
             .size_full()
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
+            // Before any handler: a close pressed now notes itself after this.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.note_person()))
+            .capture_key_down(cx.listener(|this, _, _, _| this.note_person()))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

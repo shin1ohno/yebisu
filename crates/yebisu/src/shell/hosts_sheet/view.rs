@@ -162,6 +162,9 @@ impl Smoke {
         if self.terminal.open {
             return None;
         }
+        if self.setup.load_failed {
+            self.shell.hosts_sheet.auto_open_failed();
+        }
         let opened = self
             .shell
             .hosts_sheet
@@ -178,7 +181,8 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap_1()
-            .p(px(metric::SMALL_INSET));
+            .p(px(metric::SMALL_INSET))
+            .children(self.hosts_load_failed("first-run-load-failed", "first-run-retry", cx));
         for (index, host) in hosts.into_iter().enumerate() {
             let target = host.clone();
             let label = self
@@ -460,8 +464,14 @@ impl Smoke {
             .flex_col()
             .gap(px(metric::INLINE_GAP));
         let hosts = self.setup.hosts.clone();
-        if hosts.is_empty() {
-            rows = rows.child(div().text_color(rgb(color::MUTED)).child("No hosts yet."));
+        rows = rows.children(self.hosts_load_failed("hosts-load-failed", "hosts-retry", cx));
+        if hosts.is_empty() && !self.setup.load_failed {
+            rows = rows.child(
+                div()
+                    .debug_selector(|| "hosts-none".into())
+                    .text_color(rgb(color::MUTED))
+                    .child("No hosts yet."),
+            );
         }
         let saved = options_summary::saved_hosts(&self.setup);
         for (index, host) in hosts.into_iter().enumerate() {

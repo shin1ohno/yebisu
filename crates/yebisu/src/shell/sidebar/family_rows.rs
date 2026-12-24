@@ -5,11 +5,14 @@
 use super::{
     AgentIdentity, AgentRow, SidebarState,
     agent_icon::AgentIcon,
+    grouping,
     icons::Icon,
     model::{AgentLine, HostEntry},
 };
 use crate::{
     app::Smoke,
+    hosts::HostName,
+    settings::agent_groups::AgentGroups,
     shell::{
         HerdrKind, filter,
         herdr2_frame::session::split_pane_identity,
@@ -74,6 +77,7 @@ pub(super) fn families(
                     shown: terminal.label().to_owned(),
                     space: terminal.space.clone(),
                     space_id: None,
+                    tab_name: None,
                     row: AgentRow {
                         name: terminal.label().to_owned(),
                         tab: terminal.tab,
@@ -133,6 +137,38 @@ pub(super) fn families(
             helpers: row.helpers,
             folded: row.folded,
             helper_status: row.helper_mark.map(SidebarStatus::of),
+        })
+        .collect()
+}
+
+/// AGENTS under the headings of Settings › Sidebar: a helper stays under the
+/// agent that started it, whatever heading its own row would have.
+pub(super) fn grouped(
+    rows: Vec<FamilyRow>,
+    by: AgentGroups,
+    hosts: &[HostEntry],
+    name: impl Fn(&str) -> HostName,
+) -> Vec<(Option<String>, Vec<FamilyRow>)> {
+    let mut families = HashMap::<AgentIdentity, Vec<FamilyRow>>::new();
+    let mut tops = Vec::new();
+    for row in rows {
+        if row.depth == 0 || tops.is_empty() {
+            tops.push(row.line.clone());
+        }
+        if let Some(top) = tops.last() {
+            let family = families.entry(top.row.identity.clone()).or_default();
+            family.push(row);
+        }
+    }
+    grouping::group(tops, by, hosts, name)
+        .into_iter()
+        .map(|(heading, tops)| {
+            let rows = tops
+                .iter()
+                .filter_map(|top| families.remove(&top.row.identity))
+                .flatten()
+                .collect();
+            (heading, rows)
         })
         .collect()
 }

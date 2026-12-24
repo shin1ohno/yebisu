@@ -346,9 +346,11 @@ impl Smoke {
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
+                    let keys_elsewhere = this.keys_elsewhere(window, cx);
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
+                    terminal.painter.keys_elsewhere = keys_elsewhere;
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);

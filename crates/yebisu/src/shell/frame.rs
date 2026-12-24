@@ -149,7 +149,8 @@ impl Smoke {
             find_available: crate::find_view::available(&self.terminal),
             // The rail is on screen when the user chose it or the width forces it.
             sidebar_hidden: self.actions.board_hidden || self.shell.frame.sidebar_collapsed,
-            sidebar_forced: self.sidebar_forced_rail(),
+            // A compact window has its drawer instead of a rail.
+            sidebar_forced: self.sidebar_forced_rail() && !self.compact_active(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
         }
     }

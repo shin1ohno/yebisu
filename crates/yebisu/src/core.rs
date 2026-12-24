@@ -25,8 +25,11 @@ pub(crate) mod escape;
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
 mod initial_selection_tests;
+mod session_lists;
+use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
+mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
 #[cfg(test)]
@@ -40,6 +43,8 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
+#[cfg_attr(not(test), allow(dead_code))]
+mod herdr_doc_twins;
 pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
@@ -66,6 +71,7 @@ pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+mod openers;
 #[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
@@ -90,7 +96,6 @@ mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
-mod session_lists;
 #[cfg(all(test, unix))]
 mod space_fleet;
 #[cfg(target_os = "ios")]
@@ -117,8 +122,6 @@ pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
 };
-pub(crate) use session_lists::Discovery;
-use session_lists::SessionLists;
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::{
     Arc, Mutex, OnceLock,
@@ -332,7 +335,26 @@ pub(crate) struct SessionTarget {
     pub(crate) initial_doc_selection: Option<InitialDocSelection>,
 }
 
-type SessionList = Arc<Mutex<SessionLists>>;
+#[derive(Clone, Default)]
+pub(crate) struct Discovery {
+    rows: Option<Vec<SessionInfo>>,
+    failed: bool,
+    /// Spaces the poll found vacant, to stop once they stay so (`vacate.rs`).
+    vacancies: vacate::Vacancies,
+    /// Spaces stopped here, with the pid of the server stopped: kept off the
+    /// rows while their server does not answer (or is that same server), and
+    /// back once another client has started it again and it runs a terminal.
+    removed: std::collections::BTreeMap<String, Option<u64>>,
+    /// Spaces the last successful poll found absent (no socket, nothing
+    /// listening) though their state remains: two in a row delete the layout.
+    unanswered: std::collections::BTreeSet<String>,
+    /// The answering `space-<ms>` spaces, for Close Space (#249 B).
+    listed: std::collections::BTreeMap<String, Listed>,
+    /// What the last list of each answering space says of its terminals.
+    facts: kin::SessionFacts,
+    /// The answering sessions' terminals that a Herdr client pinned.
+    pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
+}
 
 pub(crate) struct Session {
     queue: SyncSender<Queued>,
@@ -922,28 +944,4 @@ fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }
-}
-
-fn merged_sessions(lists: &SessionLists, own: &str, rows: &[SessionInfo]) -> Vec<SessionInfo> {
-    let Some(external) = &lists.discovery.rows else {
-        return rows.to_vec();
-    };
-    let mut merged = rows
-        .iter()
-        .filter(|row| row.name == own)
-        .chain(external.iter().filter(|row| row.name != own))
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_sessions(&mut merged);
-    merged
-}
-
-fn sort_sessions(rows: &mut [SessionInfo]) {
-    rows.sort_by(|left, right| {
-        (left.created == 0, left.created, &left.name).cmp(&(
-            right.created == 0,
-            right.created,
-            &right.name,
-        ))
-    });
 }

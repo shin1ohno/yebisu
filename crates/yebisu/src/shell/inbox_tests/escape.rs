@@ -92,6 +92,7 @@ fn a_stale_row_sends_no_esc(cx: &mut TestAppContext) {
                 id: id("A", HerdrKind::Herdr1, pane),
                 boot: boot.into(),
                 generation,
+                epoch: boot.into(),
             };
             let action = yebisu_parity::inbox::Action::SendEsc;
             assert!(this.run_agent_action(&target, action, cx).is_err());
@@ -183,6 +184,13 @@ fn a_herdr2_agent_in_the_drawn_tab_gets_one_esc(cx: &mut TestAppContext) {
         .map(|(_, bytes)| bytes.as_slice())
         .collect::<Vec<_>>();
     assert_eq!(keys, [b"\x1b"], "{got:?}");
+    // The drawn pane's own channel: a second Esc comes the same way, where a
+    // terminal attached for one Esc has a new channel each time.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    tick(&view, cx);
+    swipe(cx, H2_ROW, -200., 0.);
+    assert_eq!(received(&receipts), got);
     end_herdr2(&view, cx, &root);
 }
 
@@ -193,7 +201,7 @@ fn a_herdr2_agent_in_the_drawn_tab_gets_one_esc(cx: &mut TestAppContext) {
 fn a_herdr2_agent_in_another_session_is_reached_through_its_core(cx: &mut TestAppContext) {
     static ASKED: Mutex<Vec<Elsewhere>> = Mutex::new(Vec::new());
     let (view, receipts, root, cx) = herdr2(cx, "inbox-esc-session");
-    set_test_escaper(
+    let _escaper = set_test_escaper(
         "pro-dev",
         Arc::new(|target| {
             let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -240,4 +248,25 @@ fn a_herdr2_agent_in_another_session_is_reached_through_its_core(cx: &mut TestAp
     assert_eq!(*asked, [wanted.clone(), wanted]);
     assert!(received(&receipts).is_empty(), "nothing on this session");
     end_herdr2(&view, cx, &root);
+}
+
+/// The link checks for itself: the row's own check may be a tick old.
+#[gpui::test]
+fn the_link_refuses_another_connection_daemon_or_pane(cx: &mut TestAppContext) {
+    use crate::link::escape::Escape;
+    let (view, receipts, cx) = peer::terminal(cx);
+    view.update(cx, |this, _| {
+        let link = &this.terminal.link;
+        let now = link.generation;
+        assert!(link.send_escape("boot-v1", now + 1, "w2:p2").is_err());
+        assert!(link.send_escape("boot-v0", now, "w2:p2").is_err());
+        assert!(link.send_escape("boot-v1", now, "w9:p9").is_err());
+    });
+    assert!(peer::sent(&view, &receipts, cx).is_empty());
+    view.update(cx, |this, _| {
+        let link = &this.terminal.link;
+        let sent = link.send_escape("boot-v1", link.generation, "w2:p2");
+        assert_eq!(sent.ok(), Some(Escape::Sent));
+    });
+    assert_eq!(escs(&peer::sent(&view, &receipts, cx)), ["w2:p2"]);
 }

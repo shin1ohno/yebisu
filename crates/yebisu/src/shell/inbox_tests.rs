@@ -18,6 +18,8 @@ use sheprd_client::{
 };
 use std::sync::Arc;
 
+#[path = "inbox_tests/banner.rs"]
+mod banner;
 #[path = "inbox_tests/core.rs"]
 mod core;
 #[path = "inbox_tests/escape.rs"]
@@ -32,6 +34,10 @@ mod seen;
 mod store;
 #[path = "inbox_tests/swipe.rs"]
 mod swipe;
+#[path = "inbox_tests/tabs.rs"]
+mod tabs;
+#[path = "inbox_tests/trouble.rs"]
+mod trouble;
 
 /// One agent of a test's Herdr 1 daemon.
 pub(super) struct Agent<'a> {

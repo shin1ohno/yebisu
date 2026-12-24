@@ -31,7 +31,7 @@ const SHELLS: [&str; 15] = [
 // keep-sorted end
 
 /// A program name as the official app compares it.
-fn base(name: &str) -> &str {
+pub(super) fn base(name: &str) -> &str {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let name = name.trim_start_matches('-');
     match name.len().checked_sub(4) {

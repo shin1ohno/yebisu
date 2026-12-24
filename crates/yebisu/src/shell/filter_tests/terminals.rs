@@ -8,6 +8,7 @@ fn line(pane: &str) -> AgentLine {
         shown: "Claude Code".into(),
         space: Some("billing".into()),
         space_id: None,
+        tab_name: None,
         row: agent("pro-dev", "Claude Code", pane),
     }
 }

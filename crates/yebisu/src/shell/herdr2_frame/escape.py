@@ -4,7 +4,8 @@ Arguments: session, core id, terminal address. Never starts a server: it talks t
 session's socket directly. The terminal is attached at the size it already has, so nothing
 on the computer is resized, and left again. Exit status: 0 the core took the key; 3 another
 core than the one seen, or none; 4 the terminal is not live; 5 the core could not be asked;
-6 no usable Python."""
+6 no usable Python; 7 the key left and
+nothing confirmed it."""
 import json
 import os
 import re
@@ -87,21 +88,31 @@ def call(number, method, params):
             reply = json.loads(payload)
             if reply.get("id") == number:
                 if "result" not in reply:
-                    leave(4 if number == 1 else 5, "refused")
+                    # After the key a refusal is an answer: the program may have ended on Esc.
+                    leave(0 if typed else 4 if number == 1 else 5, "refused")
                 return reply["result"]
         elif kind == DATA:
             painted.extend(payload)
 
 
 def escape_key(output):
-    """Esc for the last key mode the program's own first paint sets (kitty keyboard protocol)."""
-    flags = 0
-    for mode in re.finditer(rb"\x1b\[([>=<])(\d*)(?:;\d+)?u", output):
-        flags = 0 if mode[1] == b"<" else int(mode[2] or 0)
+    """Esc for the key mode the program's own output leaves (kitty keyboard protocol)."""
+    levels = [0]
+    for mode in re.finditer(rb"\x1b\[([>=<])(\d{0,4})(?:;(\d))?u", output):
+        number = int(mode[2] or 0)
+        if mode[1] == b">":
+            levels.append(number)
+            del levels[:-32]
+        elif mode[1] == b"<":
+            del levels[max(1, len(levels) - max(1, number)) :]
+        else:
+            how = int(mode[3] or 1)
+            levels[-1] = levels[-1] | number if how == 2 else levels[-1] & ~number if how == 3 else number
     # 1: ambiguous keys are escape codes; 8: all keys are.
-    return b"\x1b[27u" if flags & 9 else b"\x1b"
+    return b"\x1b[27u" if levels[-1] & 9 else b"\x1b"
 
 
+typed = False
 try:
     connection = socket.socket(socket.AF_UNIX)
     connection.settimeout(0.05)
@@ -134,14 +145,18 @@ try:
         leave(4, "not live")
     attached = call(2, "terminal.attach", dict(terminal=address, cols=seen["cols"], rows=seen["rows"]))
     channel = attached["channel"]
+    # The paint may come in pieces: it is over after a pause.
     paint_by = time.monotonic() + 0.5
-    while not painted and time.monotonic() < paint_by:
+    while time.monotonic() < paint_by:
         frame = next(arriving)
+        if frame is None and painted:
+            break
         if frame is not None and frame[0] == channel and frame[1] == DATA:
             painted.extend(frame[2])
+    typed = True
     send(channel, DATA, escape_key(bytes(painted)))
     # Answered after the key, so leaving cannot overtake it.
     call(3, "terminal.get", dict(terminal=address))
     send(channel, CLOSE, b"")
-except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
-    leave(5, type(error).__name__)
+except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration) as error:
+    leave(7 if typed else 5, type(error).__name__)

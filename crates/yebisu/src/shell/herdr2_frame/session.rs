@@ -35,23 +35,27 @@ pub(crate) fn one_line(text: &str) -> String {
         .to_owned()
 }
 
-/// What an agent's row calls it: the name a person gave its tab, unless
-/// another agent shares the tab; what it says it does; its terminal's own
-/// name; its program.
+/// What an agent's row calls it: first the name a person gave its tab (not
+/// when another agent shares the tab: the rows would start alike), then what
+/// it says it does, else its terminal's own title or name; else its program.
 fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&str>) -> String {
     let report = status.status.as_ref();
     let app = report.map_or("", |report| report.app.as_str());
-    [
-        tab.unwrap_or_default(),
+    let first = |names: &[&str]| {
+        let mut names = names.iter().map(|name| one_line(name));
+        names.find(|name| !name.is_empty())
+    };
+    let title = first(&[
         report.map_or("", |report| report.title.as_str()),
         fact.and_then(|fact| fact.task(app)).unwrap_or_default(),
         fact.map_or("", |fact| fact.name.as_str()),
-        app,
-    ]
-    .into_iter()
-    .map(one_line)
-    .find(|name| !name.is_empty())
-    .unwrap_or_else(|| one_line(&status.address))
+    ]);
+    match (tab, title) {
+        (Some(tab), Some(title)) if title != tab => format!("{tab} · {title}"),
+        (Some(name), _) => name.to_owned(),
+        (None, Some(title)) => title,
+        (None, None) => first(&[app]).unwrap_or_else(|| one_line(&status.address)),
+    }
 }
 
 /// A pane address is local to a core daemon, so named sessions namespace
@@ -215,6 +219,8 @@ pub(crate) fn content(
         .iter()
         .zip(&reported)
         .map(|(row, (_, entry, _, _, place))| {
+            let own = place.as_ref().filter(|(_, own)| *own);
+            let tab_name = own.and_then(|(place, _)| place.named.clone());
             let (space_id, space) = match place {
                 Some((place, _)) => (Some(place.space_id.clone()), Some(place.space.clone())),
                 None => (
@@ -226,6 +232,7 @@ pub(crate) fn content(
                 shown: crate::shell::sidebar::display_name(row, &rows),
                 space,
                 space_id,
+                tab_name,
                 row: row.clone(),
             }
         })

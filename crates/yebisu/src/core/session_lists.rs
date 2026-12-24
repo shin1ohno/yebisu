@@ -1,15 +1,15 @@
-//! What a session's threads share of its rows: the catalogs the worker
-//! published, the host's other spaces as the discovery poll saw them, and the
-//! mailboxes the worker reads. Moved unchanged out of `core.rs` to keep it
-//! under the 1,000-line rule.
-use super::{Listed, SessionInfo, agent_labels, kin, preview, status, vacate};
+//! The spaces of a host as each publication showed them, and their order.
+use super::{Discovery, SessionInfo, preview, status};
+use std::sync::{Arc, Mutex};
+
+pub(super) type SessionList = Arc<Mutex<SessionLists>>;
 
 /// Publications a view may still be drawing. The worker publishes the catalog
 /// with the Live of the same epoch, but the view keeps drawing the Live it
 /// took last until its next poll (every 33 ms, app.rs), so it can be several
 /// publications behind. Each publication is one epoch change (a command or an
 /// ended pane), so 64 covers far more than any view lags between two polls.
-pub(super) const PUBLICATION_BOUND: usize = 64;
+const PUBLICATION_BOUND: usize = 64;
 
 #[derive(Default)]
 pub(super) struct SessionLists {
@@ -23,6 +23,7 @@ pub(super) struct SessionLists {
     pub(super) notice: Option<String>,
     /// The live screens of the pane map and the peek (`preview.rs`).
     pub(super) previews: preview::PreviewMailbox,
+    /// What the status poll listed last: the worker names tabs from it.
     pub(super) statuses: status::StatusMailbox,
 }
 
@@ -59,23 +60,30 @@ impl SessionLists {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Discovery {
-    pub(super) rows: Option<Vec<SessionInfo>>,
-    pub(super) failed: bool,
-    /// Spaces the poll found vacant, to stop once they stay so (`vacate.rs`).
-    pub(super) vacancies: vacate::Vacancies,
-    /// Spaces stopped here, with the pid of the server stopped: kept off the
-    /// rows while their server does not answer (or is that same server), and
-    /// back once another client has started it again and it runs a terminal.
-    pub(super) removed: std::collections::BTreeMap<String, Option<u64>>,
-    /// Spaces the last successful poll found absent (no socket, nothing
-    /// listening) though their state remains: two in a row delete the layout.
-    pub(super) unanswered: std::collections::BTreeSet<String>,
-    /// The answering `space-<ms>` spaces, for Close Space (#249 B).
-    pub(super) listed: std::collections::BTreeMap<String, Listed>,
-    /// What the last list of each answering space says of its terminals.
-    pub(super) facts: kin::SessionFacts,
-    /// The answering sessions' terminals that a Herdr client pinned.
-    pub(super) pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
+pub(super) fn merged_sessions(
+    lists: &SessionLists,
+    own: &str,
+    rows: &[SessionInfo],
+) -> Vec<SessionInfo> {
+    let Some(external) = &lists.discovery.rows else {
+        return rows.to_vec();
+    };
+    let mut merged = rows
+        .iter()
+        .filter(|row| row.name == own)
+        .chain(external.iter().filter(|row| row.name != own))
+        .cloned()
+        .collect::<Vec<_>>();
+    sort_sessions(&mut merged);
+    merged
+}
+
+pub(super) fn sort_sessions(rows: &mut [SessionInfo]) {
+    rows.sort_by(|left, right| {
+        (left.created == 0, left.created, &left.name).cmp(&(
+            right.created == 0,
+            right.created,
+            &right.name,
+        ))
+    });
 }

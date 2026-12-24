@@ -31,7 +31,7 @@ enum Event {
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// Each name's value and version; a name never written is absent.
     docs: BTreeMap<String, (Value, u64)>,
     /// Every `doc.set` received, accepted or not: its value and version.
@@ -64,11 +64,17 @@ struct State {
     methods: Vec<String>,
     #[cfg(test)]
     attachments: Vec<String>,
+    /// Each size a terminal was attached at or resized to, in order.
+    #[cfg(test)]
+    sizes: Vec<(String, u16, u16)>,
     /// How `terminal.get` answers for an address, in place of the default.
     get_answers: BTreeMap<String, Get>,
     /// Every `terminal.get` received: its address.
     #[cfg(test)]
     gets: Vec<String>,
+    /// What tests say about terminals, and every `terminal.run`.
+    #[cfg(test)]
+    pub(super) records: super::records::Records,
 }
 
 /// How the mock core answers `terminal.get` for one address, in place of
@@ -90,7 +96,7 @@ pub(crate) enum Get {
 pub(crate) struct Store(Arc<(Mutex<State>, Condvar)>);
 
 impl Store {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -133,9 +139,14 @@ impl Store {
             let mut state = self.lock();
             state.methods.push(method.to_owned());
             if method == "terminal.attach" {
-                state
-                    .attachments
-                    .push(params["terminal"].as_str().unwrap_or_default().to_owned());
+                let address = params["terminal"].as_str().unwrap_or_default().to_owned();
+                let cells = |key: &str| {
+                    let cells = params[key].as_u64().unwrap_or_default();
+                    u16::try_from(cells).unwrap_or(u16::MAX)
+                };
+                let size = (address.clone(), cells("cols"), cells("rows"));
+                state.attachments.push(address);
+                state.sizes.push(size);
             }
         }
         let name = params["name"].as_str().unwrap_or_default().to_owned();
@@ -164,6 +175,14 @@ impl Store {
                     state.list_failures -= 1;
                     Err(refusal("unavailable", "the list failed"))
                 })
+            }
+            #[cfg(test)]
+            "terminal.run" if self.lock().records.folder_missing(params) => {
+                Some(Err(refusal("invalid_params", "no such directory")))
+            }
+            #[cfg(test)]
+            "terminal.attach" if self.lock().records.ended(params) => {
+                Some(Err(refusal("finished", "the terminal finished")))
             }
             _ => None,
         }
@@ -386,6 +405,24 @@ impl Store {
 
     pub(crate) fn attachments(&self) -> Vec<String> {
         self.lock().attachments.clone()
+    }
+
+    /// A resize frame: columns, then rows, each two little-endian bytes.
+    pub(crate) fn record_resize(&self, address: &str, payload: &[u8]) {
+        if let [a, b, c, d] = *payload {
+            let size = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+            let resized = (address.to_owned(), size.0, size.1);
+            self.lock().sizes.push(resized);
+        }
+    }
+
+    /// The last size `address` was attached at or resized to.
+    pub(crate) fn last_size(&self, address: &str) -> Option<(u16, u16)> {
+        let state = self.lock();
+        let mut newest = state.sizes.iter().rev();
+        newest
+            .find(|(known, ..)| known == address)
+            .map(|(_, cols, rows)| (*cols, *rows))
     }
 
     pub(crate) fn methods(&self) -> Vec<String> {

@@ -563,3 +563,249 @@ impl Smoke {
         }
     }
 }
+/// Twelve machines: one full-width row each, and the one tapped is chosen.
+#[gpui::test]
+fn issue_1282_twelve_machines_get_a_readable_row_each(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    // Narrow enough to be tall; the second height does not hold the list.
+    for height in [1133., 480.] {
+        cx.simulate_resize(gpui::size(px(744.), px(height)));
+        view.update(cx, |this, cx| {
+            this.setup.hosts = (1..=12).map(|n| format!("studio-build-{n:02}")).collect();
+            this.open_new_space(cx);
+        });
+        cx.run_until_parked();
+        let rows = (0..12)
+            .map(|n| {
+                let name: &'static str = Box::leak(format!("new-space-host-{n}").into_boxed_str());
+                cx.debug_bounds(name)
+                    .unwrap_or_else(|| panic!("{name} is not laid out"))
+            })
+            .collect::<Vec<_>>();
+        let list = view.read_with(cx, |this, _| {
+            this.shell.indicators.new_space.handle().bounds()
+        });
+        for (n, row) in rows.iter().enumerate() {
+            assert!(row.size.height >= px(44.), "row {n}: {row:?}");
+            assert_eq!(row.left(), list.left(), "row {n}");
+            assert_eq!(row.right(), list.right(), "row {n}");
+            assert!(row.size.width >= px(200.), "row {n}: {row:?}");
+            if n > 0 {
+                assert!(
+                    row.top() >= rows[n - 1].bottom(),
+                    "row {n} is on its own line"
+                );
+            }
+        }
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2_000.))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Started,
+            source: gpui::ScrollSource::Touch,
+        });
+        cx.run_until_parked();
+        let last = cx
+            .debug_bounds("new-space-host-11")
+            .unwrap_or_else(|| panic!("last row"));
+        assert!(
+            last.bottom() <= list.bottom() + px(0.5),
+            "{last:?} in {list:?}"
+        );
+        click(cx, "new-space-host-11");
+        cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            let chooser = this
+                .shell
+                .herdr2
+                .new_space
+                .as_ref()
+                .unwrap_or_else(|| panic!("chooser"));
+            assert_eq!(chooser.selected_host, Some(11));
+            let name = chooser.hosts[11].name.to_string();
+            assert!(name.contains("studio-build-12"), "{name}");
+            this.shell.herdr2.new_space = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// The New space button of the sidebar: painted at a full touch target and
+/// opening the chooser.
+fn tap_new_space_button(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let button = cx
+        .debug_bounds("shell-footer-new-space")
+        .unwrap_or_else(|| panic!("no New space button without a space"));
+    assert_eq!(button.size, gpui::size(px(44.), px(44.)));
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| this.new_space_open()));
+}
+
+/// After the last space closed, the wide layout still makes a new one.
+#[gpui::test]
+fn issue_1620_the_wide_layout_makes_a_space_after_the_last_one_closed(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::core::{
+        Command,
+        herdr_doc_sync::{DocPlan, DocSource},
+    };
+    let host = crate::core_mock::Host::default();
+    host.set_live(&["t1", "t2"]);
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
+            .unwrap_or_else(|error| panic!("fixture: {error}"));
+    if let Some(spaces) = value["spaces"].as_array_mut() {
+        spaces.truncate(1);
+    }
+    let space = value["spaces"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    host.doc().set_silent(value);
+    let (backend, _) = host
+        .recorded(false)
+        .unwrap_or_else(|error| panic!("Herdr 2 peer: {error}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1376.), px(1032.)));
+    view.update(cx, |this, _| {
+        this.setup.hosts = vec![HOST.into()];
+        this.select_host(HOST);
+        this.terminal.reconnect.begin(HOST.into());
+        this.terminal.open = true;
+        let generation = this.terminal.link.reset_for_core();
+        this.terminal.core_mode = true;
+        this.terminal.core = Some(
+            crate::core::Session::start_doc(
+                HOST.into(),
+                generation,
+                this.terminal.link.inbox.clone(),
+                move || Ok(backend),
+                None,
+                crate::shell::single_pane::Mailbox::detached(),
+                DocPlan {
+                    source: DocSource::Core,
+                    period: std::time::Duration::from_millis(200),
+                },
+            )
+            .unwrap_or_else(|error| panic!("start: {error}")),
+        );
+    });
+    wait(&view, cx, |this| this.core_tabs().len() == 2);
+    view.update(cx, |this, _| {
+        this.try_core_command(Command::CloseDocSpace(space.clone()))
+            .unwrap_or_else(|error| panic!("close: {error}"));
+    });
+    wait(&view, cx, |this| this.core_tabs().is_empty());
+    let spaces = || {
+        let (value, _) = host.doc().doc();
+        value["spaces"].as_array().cloned().unwrap_or_default()
+    };
+    assert_eq!(spaces(), [] as [serde_json::Value; 0]);
+    tap_new_space_button(&view, cx);
+    click(cx, "new-space-host-0");
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        let chooser = this
+            .shell
+            .herdr2
+            .new_space
+            .as_mut()
+            .unwrap_or_else(|| panic!("chooser"));
+        chooser.select_kind(HerdrKind::Herdr2);
+        assert_eq!(chooser.selection(), Some((HOST, HerdrKind::Herdr2)));
+    });
+    cx.run_until_parked();
+    click(cx, "new-space-create-0");
+    wait(&view, cx, |this| this.core_tabs().len() == 1);
+    assert_eq!(spaces().len(), 1);
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shell-tab-0").is_some(), "its tab is drawn");
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+type Receipts = std::sync::mpsc::Receiver<sheprd_client::protocol::ClientMessage>;
+
+/// A wide window on a Herdr 1 host that lists no workspace any more.
+fn without_workspaces(
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::Entity<Smoke>, Receipts, &mut gpui::VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1376.), px(1032.)));
+    let (client, receipts) =
+        workspace_peer().unwrap_or_else(|error| panic!("workspace peer: {error}"));
+    view.update(cx, |this, _| {
+        this.setup.hosts = vec![HOST.into()];
+        this.select_host(HOST);
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    wait(&view, cx, |this| this.terminal.live.surface.is_some());
+    view.update(cx, |this, _| {
+        let empty = |live: &mut crate::live::Live| {
+            let snapshot = live.snapshot.as_mut().unwrap_or_else(|| panic!("snapshot"));
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            snapshot.workspaces.clear();
+            snapshot.tabs.clear();
+            snapshot.panes.clear();
+            snapshot.agents.clear();
+            snapshot.focused_workspace_id = None;
+            snapshot.focused_tab_id = None;
+            snapshot.focused_pane_id = None;
+        };
+        empty(&mut this.terminal.live);
+        let mut inbox = this
+            .terminal
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        empty(&mut inbox);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    (view, receipts, cx)
+}
+
+/// The methods the host was asked for.
+fn requested(receipts: &Receipts) -> Vec<serde_json::Value> {
+    use sheprd_client::protocol::ClientMessage;
+    let mut requests = Vec::new();
+    while let Ok(message) = receipts.recv_timeout(std::time::Duration::from_secs(1)) {
+        if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
+            let request: serde_json::Value =
+                serde_json::from_str(&request).unwrap_or_else(|error| panic!("request: {error}"));
+            requests.push(request["method"].clone());
+        }
+    }
+    requests
+}
+
+/// The same on Herdr 1, whose host lists no workspace any more.
+#[gpui::test]
+fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, receipts, cx) = without_workspaces(cx);
+    tap_new_space_button(&view, cx);
+    click(cx, "new-space-host-0");
+    cx.run_until_parked();
+    click(cx, "new-space-create-0");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
+}
+
+/// The tab row's + with no space open is drawn, and starts a space.
+#[gpui::test]
+fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui::TestAppContext) {
+    let (_view, receipts, cx) = without_workspaces(cx);
+    click(cx, "shell-new-tab");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
+}
