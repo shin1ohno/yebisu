@@ -7,6 +7,8 @@ use crate::app::{Name, Surface};
 pub enum Key {
     /// A letter, with whatever the input source makes of it.
     Letter,
+    /// Another letter, pressed before the first is up: fast typing.
+    Second,
     /// A key the layout may hold back for an accent.
     Accent,
     Return,
@@ -59,6 +61,9 @@ pub enum Step {
     Accept,
     /// As `Accept`, with UIKit's unmark followed by the same insertion.
     AcceptTwice,
+    /// UIKit commits the first part and goes on composing the rest, as when
+    /// a converted word is followed by more letters.
+    AcceptPart,
     /// Escape or an emptied composition.
     Abandon,
     // UIKit's own time.
@@ -101,12 +106,20 @@ pub enum Step {
     SwitchHost,
 }
 
+impl Key {
+    /// Whether it types a letter of its own.
+    pub fn is_letter(self) -> bool {
+        matches!(self, Self::Letter | Self::Second)
+    }
+}
+
 impl Step {
     /// The kind of event, for coverage and for a trace without what was
     /// typed.
     pub fn kind(self) -> &'static str {
         match self {
             Self::Press(Key::Letter) => "key-letter",
+            Self::Press(Key::Second) => "key-second-letter",
             Self::Press(Key::Accent) => "key-accent",
             Self::Press(Key::Return) => "key-return",
             Self::Press(Key::Escape) => "key-escape",
@@ -128,6 +141,7 @@ impl Step {
             Self::SwitchSource => "switch-source",
             Self::Accept => "compose-accept",
             Self::AcceptTwice => "compose-accept-twice",
+            Self::AcceptPart => "compose-accept-part",
             Self::Abandon => "compose-abandon",
             Self::Turn => "late-callback",
             Self::Told(_) => "text-changed-told",

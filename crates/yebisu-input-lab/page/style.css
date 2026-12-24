@@ -75,7 +75,14 @@ th,td{padding:6px 8px;text-align:left;vertical-align:top;border-bottom:1px solid
 .kinds b{font-variant-numeric:tabular-nums;font-weight:400;color:var(--soft)}
 #fix-table td:first-child{white-space:nowrap}
 #fix-table code{font-size:13px}
+.replay{min-height:32px;padding:2px 12px;font-size:13px;margin-left:6px}
+#sealed-table{max-width:44em}
+#sealed-table td{text-align:right;font-variant-numeric:tabular-nums}
+#sealed-table thead th:not(:first-child){text-align:right}
+#sealed-table tbody th{font-weight:400}
+#sealed-table tr:last-child>*{font-weight:600}
 .good{color:var(--new)}
+.bad{color:var(--old)}
 .todo{color:var(--soft)}
 .steps{padding-left:1.4em;max-width:52em}
 .steps .done::marker{color:var(--new)}

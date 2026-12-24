@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac]`
+//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac|burst]`
 //!
 //! `surfaces` and `groups` are comma-separated names, or `all`.
 use yebisu_input_lab::{
@@ -40,10 +40,10 @@ fn main() {
         .next()
         .and_then(|limit| limit.parse().ok())
         .unwrap_or(300_000);
-    let timing = if args.next().is_some_and(|word| word == "mac") {
-        Timing::Queued
-    } else {
-        Timing::AtOnce
+    let timing = match args.next().as_deref() {
+        Some("mac") => Timing::Queued,
+        Some("burst") => Timing::Announced,
+        _ => Timing::AtOnce,
     };
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let scope = Scope {

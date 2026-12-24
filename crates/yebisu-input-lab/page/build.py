@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds lab.js and data.js of the public page.
 
-usage: build.py WASM NEW.json OLD.json FIXES.json STATUS.json
+usage: build.py WASM NEW.json OLD.json STATUS.json
 """
 import base64
 import json
@@ -14,11 +14,11 @@ GROUPS = {'Held': '押しっぱなし', 'Keys': '制御キー', 'Accent': 'ア�
           'Host': 'ホストの都合', 'Connection': '切断・背面'}
 SURFACES = ['find', 'palette', 'search', 'hosts', 'forward', 'new-space', 'rename', 'settings']
 KINDS = {
-    'key-letter': '文字キーを押す', 'key-accent': 'アクセントのキー', 'key-return': 'Return', 'key-escape': 'Escape', 'key-delete': '削除キー',
+    'key-letter': '文字キーを押す', 'key-second-letter': '前のキーを離す前に次の文字', 'key-accent': 'アクセントのキー', 'key-return': 'Return', 'key-escape': 'Escape', 'key-delete': '削除キー',
     'key-arrow': '矢印キー', 'key-interrupt': 'Ctrl-C', 'key-control': 'Ctrl+文字', 'key-shortcut': 'アプリの ⌘ 操作', 'key-paste': '⌘V',
     'key-repeat': '押しっぱなしの繰り返し', 'key-up': 'キーを離す', 'soft-letter': '画面のキーボードの文字', 'soft-return': '画面の改行キー',
     'soft-delete': '画面の削除キー', 'band-control': '補助キー列の ctrl', 'band-escape': '補助キー列の esc', 'dictate': '音声入力',
-    'hide-keyboard': 'キーボードを隠す', 'switch-source': '入力言語の切替', 'compose-accept': '変換の確定', 'compose-accept-twice': '確定が二度届く',
+    'hide-keyboard': 'キーボードを隠す', 'switch-source': '入力言語の切替', 'compose-accept': '変換の確定', 'compose-accept-part': '変換の一部だけ確定', 'compose-accept-twice': '確定が二度届く',
     'compose-abandon': '変換の取り消し', 'late-callback': 'UIKit の遅い応答', 'text-changed-told': 'UIKit が変更を知る', 'responder-gained': '入力の受け手になる',
     'responder-lost': '入力の受け手を外れる', 'surface-open': '画面を開く', 'surface-close': '画面を閉じる', 'field-tap': '入力欄をタップ',
     'terminal-tap': '端末をタップ', 'menu-open': 'メニューを開く', 'menu-close': 'メニューを閉じる', 'paste-ready': '貼り付けの準備完了',
@@ -44,13 +44,48 @@ def grid(records):
     return rows
 
 
-def main(wasm, new, old, fixes, status):
+LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '製品の不具合ではない'}
+STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査'}
+
+
+NONE = '対象外(製品の不具合ではない)'
+
+
+def fix(record):
+    """One row: done only when the fault was put back and a check caught it."""
+    parts = [record, *record.get('more', [])]
+    layer = record['layer']
+    caught = [part for part in parts if part['status'].startswith('caught')]
+    done = layer == 'none' or len(caught) == len(parts)
+    if layer == 'none':
+        now = NONE
+    elif done:
+        now = '戻すと検査が気づく'
+    elif caught:
+        now = 'コアの分は戻すと検査が気づく。アプリの分は移植のあと'
+    else:
+        now = STATUS.get(next(part['status'] for part in parts if not part['status'].startswith('caught')), '検査を準備中')
+    row = {'id': record['id'], 'sha': record['sha'], 'title': record['ja'], 'symptom': record['symptom'], 'done': done,
+           'now': f'{LAYERS[layer]}：{now}' if layer != 'none' else now}
+    for name in ('scenario', 'soft', 'exact', 'mac'):
+        if record.get(name):
+            row[name] = record[name]
+    return row
+
+
+def sealed(status):
+    rows = json.loads((HERE / 'sealed.json').read_text())['rows']
+    count = {name: sum(row[name] for row in rows) for name in ('all', 'new', 'old')}
+    total = {'name': '合計', **count}
+    return {'lead': status['sealed_lead'].format(**count), 'note': status['sealed_note'], 'rows': [*rows, total]}
+
+
+def main(wasm, new, old, status):
     data = base64.b64encode(Path(wasm).read_bytes()).decode()
     (HERE / 'lab.js').write_text(f"const LAB_WASM = '{data}';\n")
     new = json.loads(Path(new).read_text())
     old = json.loads(Path(old).read_text())
     status = json.loads(Path(status).read_text())
-    titles = json.loads((HERE / 'titles.json').read_text())
     kinds = {}
     for record in new:
         for kind, count in record['kinds'].items():
@@ -60,11 +95,9 @@ def main(wasm, new, old, fixes, status):
     closed = sum(one['closed'] for one in new)
     faults = sum(sum(one['faults'].values()) for one in new)
     old_searches = sum(1 for one in old if one['faults'])
-    known = status['fixes']
-    listed = []
-    for fix in json.loads(Path(fixes).read_text()):
-        done, now = known.get(fix['id'], [False, status['fix_default']])
-        listed.append({'id': fix['id'], 'sha': fix['sha'], 'title': titles[fix['id']], 'symptom': fix['symptom'], 'done': done, 'now': now})
+    listed = [fix(record) for record in json.loads((HERE.parent / 'past-faults.json').read_text())]
+    caught = sum(row['done'] and row['now'] != NONE for row in listed)
+    partly = sum('コアの分は' in row['now'] for row in listed)
     page = {
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
@@ -79,7 +112,8 @@ def main(wasm, new, old, fixes, status):
             'rows': grid(new),
             'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
         },
-        'fixes': {'lead': status['fixes_lead'], 'symptoms': SYMPTOMS, 'list': listed},
+        'fixes': {'lead': status['fixes_lead'].format(caught=caught, partly=partly), 'symptoms': SYMPTOMS, 'list': listed},
+        'sealed': sealed(status),
         'progress': status['progress'],
         'stamp': status['stamp'],
     }

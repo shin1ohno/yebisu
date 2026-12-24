@@ -75,17 +75,20 @@ const follow = (side, step, answer, typed) => {
   if (step === 'press:letter' && typed) side.down = {char: typed.char, spot: typed.spot, here: true};
   if (step === 'lift:letter') side.down = null;
   if (typed) side.typed.push({...typed, state: 'wait'});
+  // The lab judges; the list only puts its verdict beside the right key.
+  const faults = new Set(answer.log.flatMap(({events}) => events.map((event) => event.fault)));
+  const extra = repeat || faults.has('misrouted') ? 'wrong' : faults.has('doubled') ? 'twice' : null;
   for (const {events} of answer.log) {
     for (const event of events) {
       if (event.arrived && event.kind !== 'release' && event.kind !== 'repeat') {
         const items = event.kind === 'text' ? [...event.text].map((char) => ({char})) : event.kind === 'paste' ? [{paste: true}] : [{key: event.text}];
         for (const item of items) {
           side.text[event.arrived] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
-          const match = side.typed.find((one) => one.state === 'wait' && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key));
+          const match = side.typed.find((one) => one.state === 'wait' && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key || (one.char && item.key.endsWith(`-${plain(one.char)}`))));
           if (match) {
             match.state = same(match.spot, {terminal: event.arrived}) ? 'ok' : 'wrong';
             match.at = event.arrived;
-          } else side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: repeat ? 'wrong' : 'twice', at: event.arrived});
+          } else if (extra) side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: extra, at: event.arrived});
         }
       }
       if (event.arrived && event.kind === 'repeat') side.text[event.arrived] += KEYS[event.text] ?? event.text;
@@ -118,7 +121,8 @@ const follow = (side, step, answer, typed) => {
       }
       if (holds.includes(one.char)) continue;
     } else if (state.paste || state.asked || state.waiting) continue;
-    one.state = !one.spot ? 'none' : alive(one.spot, before, state) ? 'lost' : 'gone';
+    const lost = faults.has('lost') || (!one.char && state.stuck.includes('lost'));
+    one.state = !one.spot ? 'none' : lost && alive(one.spot, before, state) ? 'lost' : 'gone';
   }
 };
 /** Whether the place still exists after the step. */
@@ -132,7 +136,7 @@ const alive = (spot, before, state) => {
 const SAYS = {
   wait: () => '届く途中', ok: (one) => `${TERMINALS[one.at]}に届いた`, field: (one) => `${SURFACES[one.at]}に入った`,
   lost: () => '消えた', wrong: (one) => `${TERMINALS[one.at] ?? SURFACES[one.at]}へ誤配送`, twice: () => '二重に届いた',
-  none: () => '行き先なし(カーソル非表示)', gone: () => '行き先が閉じた',
+  none: () => '行き先なし(カーソル非表示)', gone: (one) => (one.char && one.spot?.terminal ? '取り消したか、行き先が閉じた' : '行き先が閉じた'),
 };
 const BAD = ['lost', 'wrong', 'twice'];
 
@@ -204,7 +208,7 @@ const draw = () => {
     const verdict = $(`verdict-${name}`);
     verdict.className = parts.length ? 'verdict bad' : 'verdict';
     verdict.textContent = parts.length ? parts.join('、') : !side.typed.length ? 'まだ何も打っていません'
-      : side.typed.some((one) => one.state === 'gone') ? `届け先が閉じた文字のほかは、全部カーソルのあった場所にあります${side.notes.length ? '。届かなかったことは画面で知らせます' : ''}`
+      : side.typed.some((one) => one.state === 'gone') ? `取り消した文字と届け先が閉じた文字のほかは、全部カーソルのあった場所にあります${side.notes.length ? '。届かなかったことは画面で知らせます' : ''}`
       : '打ったものは全部、カーソルのあった場所にあります';
     const list = $(`keys-${name}`);
     list.replaceChildren();
@@ -252,9 +256,9 @@ const act = (step, char) => {
   const next = step === 'press:paste' && sides.new.state.paste ? 'paste-ready' : NEXT[step.split(':')[0]];
   if (next && !$('slow').checked) timer = setTimeout(() => act(next), 900);
 };
-const start = () => {
+const start = (mac) => {
   clearTimeout(timer);
-  const answer = call({new: {hardware: !$('soft').checked, flows: true}});
+  const answer = call({new: {hardware: !$('soft').checked, flows: true, mac: !!mac}});
   sides = Object.fromEntries(Object.entries(SIDES).filter(([, key]) => answer[key]).map(([name, key]) => [name, blank(answer[key].state)]));
   steps = [];
 };
@@ -373,7 +377,8 @@ const play = (preset) => {
   $('kana').checked = false;
   $('soft').checked = !!preset.soft;
   held = [];
-  start();
+  start(preset.mac);
+  if (preset.exact) call({flows: false});
   $('story').textContent = preset.story;
   draw();
   const rest = [...preset.steps];
@@ -425,6 +430,14 @@ for (const [name, count] of DATA.map.kinds) {
   item.append(element('b', '', count.toLocaleString('ja-JP')));
   $('kinds').append(item);
 }
+$('sealed-lead').textContent = DATA.sealed.lead;
+$('sealed-note').textContent = DATA.sealed.note;
+for (const row of DATA.sealed.rows) {
+  const line = element('tr');
+  line.append(element('th', 'name', row.name), element('td', '', row.all), element('td', row.old < row.all ? 'bad' : 'good', row.old), element('td', row.new < row.all ? 'bad' : 'good', row.new));
+  $('sealed-table').tBodies[0].append(line);
+}
+
 $('fixes-lead').textContent = DATA.fixes.lead;
 let filter = 'all';
 const drawFixes = () => {
@@ -436,6 +449,16 @@ const drawFixes = () => {
     const what = element('td', '', fix.title);
     const sha = element('code', '', ` ${fix.sha}`);
     what.append(sha);
+    if (fix.scenario) {
+      const button = element('button', 'replay', '再生');
+      button.type = 'button';
+      button.setAttribute('aria-label', `${fix.id} の順番を再生`);
+      button.onclick = () => {
+        play({story: `${fix.id}：${fix.title}`, steps: fix.scenario, soft: fix.soft, exact: fix.exact, mac: fix.mac});
+        $('try').scrollIntoView();
+      };
+      what.append(' ', button);
+    }
     row.append(element('td', '', fix.id), what, element('td', '', DATA.fixes.symptoms[fix.symptom]), element('td', fix.done ? 'good' : 'todo', fix.now));
     [...row.cells].forEach((cell, at) => { cell.dataset.l = ['番号', '直した内容', '症状', '新しいコアでは'][at]; });
     body.append(row);
