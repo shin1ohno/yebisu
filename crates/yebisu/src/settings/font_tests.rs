@@ -22,6 +22,7 @@ fn size_edit_before_load_preserves_stored_family_and_durable_newest_draft() {
         font: TerminalFont {
             size: Some(18.),
             family: "Menlo".into(),
+            ..TerminalFont::default()
         },
         ..Values::default()
     };
@@ -143,6 +144,7 @@ fn regular_button_before_load_preserves_reset_intent_and_other_fields(
             font: TerminalFont {
                 size: Some(18.),
                 family: "Menlo".into(),
+                ..TerminalFont::default()
             },
             copy_on_select: true,
             theme: crate::theme_picker::Palette::HighContrast,
@@ -188,7 +190,10 @@ fn regular_button_before_load_preserves_reset_intent_and_other_fields(
         view.update(cx, |this, cx| {
             let host = this.settings.as_ref().unwrap_or_else(|| panic!("host"));
             assert!(!host.loaded, "test must click before Loaded");
-            assert!(host.edited_before_load.compact && host.edited_before_load.font_size);
+            assert!(
+                host.edited_before_load.compact
+                    && host.edited_before_load.font.has(super::font::Key::Size)
+            );
             assert!(host.revision > 0);
             this.select_host("regular-other-host");
             this.settings_lifecycle(gpui::AppLifecyclePhase::Background);

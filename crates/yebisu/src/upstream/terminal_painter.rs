@@ -1,6 +1,7 @@
 // Modified from shin1ohno/herdr-gpui crates/sheprd-gpui/src/terminal_painter.rs at 398c132a06723a0cc1494842a34666d173ec0200
 mod area;
 mod decorations;
+mod face;
 mod glyphs;
 mod graphics;
 mod grid;
@@ -16,6 +17,7 @@ pub(crate) use self::area::{Layer, Part, Span, cell_ranges, clip, covers};
 use self::decorations::decoration_offsets;
 pub(crate) use self::decorations::decoration_spans;
 use self::decorations::underline_offset;
+pub(crate) use self::face::FaceOptions;
 use self::glyphs::GlyphCache;
 pub(crate) use self::graphics::CellSeparator;
 use self::graphics::Graphic;
@@ -137,7 +139,9 @@ pub(crate) struct TerminalPainter {
     // Resolved foreground includes reverse, dim and hidden; only bold/italic
     // affect shaping. Decorations remain at exact cell-grid coordinates.
     glyphs: GlyphCache,
+    /// The font's own cell width; `cell_width()` is the one to draw with.
     cell_width: Option<f32>,
+    options: FaceOptions,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
     /// Each image painted, with its z, in paint order.
@@ -159,6 +163,7 @@ impl Default for TerminalPainter {
             config: None,
             glyphs: GlyphCache::default(),
             cell_width: None,
+            options: FaceOptions::default(),
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
             #[cfg(test)]
@@ -299,69 +304,6 @@ fn byte_index(text: &str, utf16: usize) -> usize {
 }
 
 impl TerminalPainter {
-    pub fn set_appearance(&mut self, font_size: f32, cell_height: f32, theme: Theme) {
-        if self.font_size != font_size || self.cell_height != cell_height || self.theme != theme {
-            self.font_size = font_size;
-            self.cell_height = cell_height;
-            self.theme = theme;
-            self.glyphs.clear();
-            self.cell_width = None;
-        }
-    }
-
-    /// Glyphs for one cell symbol. Color is left to `paint_glyphs`, so one
-    /// shape serves every color the symbol is drawn in.
-    fn shape(&self, font: &Font, style: usize, symbol: &str, window: &Window) -> ShapedLine {
-        window.text_system().shape_line(
-            SharedString::from(symbol.to_owned()),
-            px(self.font_size),
-            &[TextRun {
-                len: symbol.len(),
-                font: glyphs::styled_font(font, style),
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }],
-            None,
-        )
-    }
-
-    fn configure(&mut self, font: &Font) {
-        if self.config.as_ref() != Some(font) {
-            self.glyphs.clear();
-            self.cell_width = None;
-            self.config = Some(font.clone());
-        }
-    }
-
-    pub fn cell_width(&mut self, font: &Font, window: &Window, cx: &mut App) -> f32 {
-        self.configure(font);
-        if let Some(width) = self.cell_width {
-            return width;
-        }
-        let width = window
-            .text_system()
-            .shape_line(
-                "M".into(),
-                px(self.font_size),
-                &[TextRun {
-                    len: 1,
-                    font: font.clone(),
-                    color: rgb(self.theme.foreground).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width
-            .to_f64() as f32;
-        let _ = cx;
-        self.cell_width = Some(width);
-        width
-    }
-
     /// Underlines the cells of a hovered link, painted after `paint_frame`
     /// for the same frame and origin. Each cell takes its own text color, as
     /// an SGR underline would, and spaces along the link are underlined too.

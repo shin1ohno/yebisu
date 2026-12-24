@@ -1,5 +1,11 @@
 //! UIKit/GPUI adapter. Settings flush precedes reconnect's suspension early return.
-use crate::{app::Smoke, settings::Values};
+use crate::{
+    app::Smoke,
+    settings::{
+        Values,
+        font::{Key, TerminalFont},
+    },
+};
 
 impl Smoke {
     #[cfg(target_os = "ios")]
@@ -292,10 +298,20 @@ impl Smoke {
         family: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.change_settings_font(Key::Family, |font| font.family = family, cx);
+    }
+
+    /// An explicit choice of one value of the terminal font.
+    pub(crate) fn change_settings_font(
+        &mut self,
+        key: Key,
+        change: impl FnOnce(&mut TerminalFont),
+        cx: &mut gpui::Context<Self>,
+    ) {
         let mut values = self.settings_values();
-        values.font.family = family;
+        change(&mut values.font);
         if let Some(host) = &mut self.settings {
-            host.edit_font_family(values.clone());
+            host.edit_font(values.clone(), key);
         }
         self.apply_settings(values, cx);
     }

@@ -16,11 +16,11 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(super) mod family;
 mod shortcut_style;
+mod terminal_font;
 mod zoom;
 
-/// Hidden by design until a supported installed-font picker is proven.
-const FAMILY_PICKER: bool = false;
 const DONE_LABEL: &str = "Done";
 
 // Settings.dc.html:26–28
@@ -235,6 +235,9 @@ impl Smoke {
                 this.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
+                if this.family_list_key(&event.keystroke.key, cx) {
+                    return;
+                }
                 if event.keystroke.key == "escape" && !event.is_held {
                     this.settings_escape(window, cx);
                 }
@@ -438,7 +441,7 @@ impl Smoke {
             .child(div().debug_selector(move || shown).child(line))
             .child(
                 div()
-                    .font_family(values.font.family.clone())
+                    .font(values.font.face())
                     .text_size(px(self.terminal_font_metrics(window).0))
                     .child("日本語 ABC → 0123456789"),
             );
@@ -459,11 +462,7 @@ impl Smoke {
                     .children(qa_mark),
             );
         }
-        view = view.child(format!(
-            "Family: {} (bundled: {})",
-            values.font.family,
-            crate::settings_pages::fonts::TERMINAL_FAMILY
-        ));
+        view = view.child(self.settings_family(&values.font.family, enabled, window, cx));
         let board = if values.board_hidden {
             "Board: Hidden"
         } else {
@@ -476,21 +475,8 @@ impl Smoke {
                 this.apply_settings(v, cx);
             })),
         );
-        // The design hides the family picker until a supported installed-font picker is
-        // proven: proportional faces break the cell grid. Size stays adjustable.
-        if FAMILY_PICKER {
-            for (index, family) in self.settings_fonts.iter().enumerate() {
-                let family = family.clone();
-                view = view.child(
-                    button(format!("font-family-{index}"), family.clone(), enabled).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.select_settings_font_family(family.clone(), cx);
-                        }),
-                    ),
-                );
-            }
-        }
-        view.into_any_element()
+        view.child(self.settings_terminal_face(values, enabled, window, cx))
+            .into_any_element()
     }
     /// The Shortcuts section: the read-only shortcut list. Its priority
     /// toggle is the Input page's Shortcut priority row (plan v2 7.4).
@@ -538,6 +524,7 @@ impl Smoke {
             if let Some(host) = &mut this.settings {
                 host.keys.view_open();
             }
+            this.settings_family.close();
             this.settings_page = page;
             this.read_key_on_page_open(cx);
             if page == Page::Appearance {

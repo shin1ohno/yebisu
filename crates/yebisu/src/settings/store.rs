@@ -83,6 +83,7 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         if let Some(document) = document.as_object_mut() {
             super::input_options::save(document, values);
             super::text_scale::save(document, values.text_scale);
+            values.font.save(document);
         }
         let bytes = serde_json::to_vec(&document)
             .map_err(|_| Error::Settings("invalid local settings".into()))?;

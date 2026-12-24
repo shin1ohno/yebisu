@@ -1,5 +1,5 @@
 mod view;
-pub(crate) use view::button;
+pub(crate) use view::{button, family::Picker as FamilyPicker};
 // Modal adapter shared by production sheet and nested confirmation.
 use crate::app::Smoke;
 use gpui::{Context, Window};
@@ -55,20 +55,10 @@ impl Smoke {
         }
         if self.settings_fonts.is_empty() && !self.settings_fonts_loading {
             self.settings_fonts_loading = true;
+            let shown = self.settings_family.shown;
             let text_system = cx.text_system().clone();
             let work = cx.background_executor().spawn(async move {
-                let mut fonts = text_system.all_font_names();
-                fonts.retain(|family| {
-                    crate::settings::font::TerminalFont {
-                        size: None,
-                        family: family.clone(),
-                    }
-                    .validate()
-                    .is_ok()
-                });
-                fonts.sort();
-                fonts.dedup();
-                fonts
+                view::family::offered(&text_system, text_system.all_font_names(), shown)
             });
             cx.spawn(async move |weak, cx| {
                 let fonts = work.await;
@@ -135,6 +125,7 @@ impl Smoke {
         self.retire_host_entry(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
+        self.settings_family.close();
         // Recompute from current live state. No opening-time destination is retained.
         self.refresh_terminal_input();
         if self.terminal.open && self.terminal.input.ready {

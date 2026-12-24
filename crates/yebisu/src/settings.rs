@@ -65,8 +65,7 @@ impl Default for Values {
 struct Edited {
     notifications: crate::notifications::Edits,
     theme: bool,
-    font_size: bool,
-    font_family: bool,
+    font: font::Edits,
     compact: bool,
     terminal_priority: bool,
     board_hidden: bool,
@@ -80,7 +79,7 @@ struct Edited {
 enum EditIntent {
     Snapshot,
     Density,
-    FontFamily,
+    Font(font::Key),
     SidebarDensity,
     TextScale,
 }
@@ -163,9 +162,9 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::Density);
     }
 
-    // Selecting the displayed default before Loaded still overrides the disk family.
-    pub(crate) fn edit_font_family(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::FontFamily);
+    // Selecting the displayed default before Loaded still overrides the disk value.
+    pub(crate) fn edit_font(&mut self, values: Values, key: font::Key) {
+        self.edit_values(values, EditIntent::Font(key));
     }
 
     // Even the displayed Dense default is explicit when picked before loading.
@@ -188,9 +187,9 @@ impl SettingsHost {
             match intent {
                 EditIntent::Density => {
                     self.edited_before_load.compact = true;
-                    self.edited_before_load.font_size = true;
+                    self.edited_before_load.font.mark(font::Key::Size);
                 }
-                EditIntent::FontFamily => self.edited_before_load.font_family = true,
+                EditIntent::Font(key) => self.edited_before_load.font.mark(key),
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
                 EditIntent::Snapshot | EditIntent::SidebarDensity => {}
             }
@@ -201,8 +200,9 @@ impl SettingsHost {
                     .notifications
                     .track(&self.draft.notifications, &values.notifications);
                 self.edited_before_load.theme |= self.draft.theme != values.theme;
-                self.edited_before_load.font_size |= self.draft.font.size != values.font.size;
-                self.edited_before_load.font_family |= self.draft.font.family != values.font.family;
+                self.edited_before_load
+                    .font
+                    .track(&self.draft.font, &values.font);
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
                 self.edited_before_load.terminal_priority |=
                     self.draft.terminal_priority != values.terminal_priority;
@@ -256,12 +256,9 @@ impl SettingsHost {
                             if !self.edited_before_load.theme {
                                 self.draft.theme = values.theme;
                             }
-                            if !self.edited_before_load.font_size {
-                                self.draft.font.size = values.font.size;
-                            }
-                            if !self.edited_before_load.font_family {
-                                self.draft.font.family = values.font.family;
-                            }
+                            self.edited_before_load
+                                .font
+                                .merge(&mut self.draft.font, &values.font);
                             if !self.edited_before_load.compact {
                                 self.draft.compact = values.compact;
                             }
@@ -417,6 +414,9 @@ mod font_tests;
 
 #[cfg(test)]
 mod family_tests;
+
+#[cfg(test)]
+mod face_tests;
 
 #[cfg(test)]
 mod notification_tests;

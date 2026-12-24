@@ -320,7 +320,7 @@ impl EntityInputHandler for Smoke {
             range,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         ))
     }
@@ -345,7 +345,7 @@ impl EntityInputHandler for Smoke {
             point,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         )
     }
