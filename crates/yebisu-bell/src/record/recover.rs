@@ -56,8 +56,13 @@ impl Recovery {
                 request,
                 content,
             } => {
+                // It is written again at the end of this wait. Whatever else a
+                // damaged line holds here must not make that line too long.
+                let content = Digest::parse(content)
+                    .map(|content| content.to_string())
+                    .unwrap_or_default();
                 self.open.entry(*question).or_default().committed =
-                    Some((*device, *request, content.clone()));
+                    Some((*device, *request, content));
             }
             Event::HandedOver {
                 question, result, ..

@@ -448,3 +448,25 @@ async fn recovery_reaches_over_a_new_month() {
     let (_, recovered) = reopen(&temp, &clock, 2);
     assert_eq!(recovered.closing.len(), 2);
 }
+
+#[tokio::test]
+async fn a_damaged_hash_does_not_stop_the_next_start() {
+    let temp = Temp::new();
+    let clock = FakeClock::at(WALL);
+    let (record, _) = open(&temp, &clock, 1);
+    let damaged = Event::Committed {
+        question: question(1),
+        device: DEVICE,
+        request: request(1),
+        content: "x".repeat(16_000),
+    };
+    record.append_all(vec![wait(1), damaged]).await.unwrap();
+    drop(record);
+    let (record, recovered) = reopen(&temp, &clock, 2);
+    assert!(recovered.decided.is_empty());
+    assert_eq!(recovered.closing.len(), 3);
+    record.append_all(recovered.closing).await.unwrap();
+    drop(record);
+    let (_, recovered) = reopen(&temp, &clock, 3);
+    assert!(recovered.closing.is_empty());
+}
