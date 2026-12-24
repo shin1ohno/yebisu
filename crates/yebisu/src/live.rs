@@ -167,6 +167,8 @@ impl Live {
                             self.clipboard.pop_front();
                         }
                         self.clipboard.push_back(text);
+                    } else if crate::osc52::oversized(&data) {
+                        self.status = "Not copied: the text is over 2 MiB".into();
                     }
                 }
                 ServerMessage::Welcome { .. }

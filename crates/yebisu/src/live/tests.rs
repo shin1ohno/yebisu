@@ -339,3 +339,23 @@ fn rejected_paste_is_visible_without_changing_input_target() {
     assert!(!live.status.is_empty());
     assert_eq!(crate::terminal_input::destination(&live, 1), target);
 }
+
+#[test]
+fn issue_1080_a_copy_too_large_for_the_clipboard_is_said() {
+    let write = |bytes: usize| {
+        let mut live = Live {
+            status: "Connected".into(),
+            ..Live::default()
+        };
+        // "YWFh" is three bytes of text.
+        let data = "YWFh".repeat(bytes.div_ceil(3));
+        live.apply(ClientEvent::Message(ServerMessage::Clipboard { data }));
+        (live.status, live.clipboard.len())
+    };
+    assert_eq!(write(3000), ("Connected".into(), 1));
+    let over = crate::osc52::MAX_TEXT_BYTES + 3;
+    assert_eq!(
+        write(over),
+        ("Not copied: the text is over 2 MiB".into(), 0)
+    );
+}

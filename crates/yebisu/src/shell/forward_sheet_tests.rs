@@ -244,3 +244,21 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn issue_1080_a_shortened_port_list_says_so(cx: &mut TestAppContext) {
+    let many = (1000..1040)
+        .map(|port| format!("L 127.0.0.1:{port}\n"))
+        .collect::<String>();
+    let few: &'static [u8] = b"L 127.0.0.1:3000\n";
+    for (output, said) in [
+        (many.into_bytes().leak() as &'static [u8], true),
+        (few, false),
+    ] {
+        let (view, cx) = sheet_window(cx, output);
+        wait_for_scan(&view, cx);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("forward-chips-hidden").is_some(), said);
+    }
+}

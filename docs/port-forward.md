@@ -15,8 +15,8 @@ its own SSH connection and needs only `sshd`.
   the Shortcuts list's need a selected host (`Select a host first`).
 - The sheet asks for the **Remote port** (digits only, 1 to 65535). While it
   is open it reads the host's listening ports every 5 s and shows them as
-  chips (`:3000`); a chip puts its number in the field. Only port numbers are
-  shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
+  chips (`:3000`), the 32 lowest at most, with a line that counts the rest; a
+  chip puts its number in the field. Only port numbers are shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
   Return) starts the forward and closes the sheet; an input error keeps it
   open: `Port 3000 is already forwarded from this host.`, `At most 32 ports
   can be forwarded at once.`, `Enter a port number from 1 to 65535.`
