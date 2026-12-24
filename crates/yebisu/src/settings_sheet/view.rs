@@ -16,8 +16,12 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod feedback;
+mod feedback_field;
 mod shortcut_style;
 mod zoom;
+
+pub(crate) use feedback::FeedbackState;
 
 /// Hidden by design until a supported installed-font picker is proven.
 const FAMILY_PICKER: bool = false;
@@ -120,6 +124,7 @@ impl Smoke {
                 "How keys, Japanese input and selection reach the terminal. Changes apply at once. “Saved” appears after the write succeeds; if it fails, the reason and Retry appear at the top.",
             ),
             Page::Connection => Some("How the app reconnects when it returns to the foreground."),
+            Page::Feedback => Some(feedback::INTRO),
             _ => None,
         };
         let content = match self.settings_page {
@@ -152,9 +157,15 @@ impl Smoke {
                 .flex_col()
                 .gap(px(metric::SIDE))
                 .child(self.settings_window_report(window))
+                .child(self.feedback_row(cx))
                 .child(Document::Notice.text())
                 .child(Document::License.text())
                 .into_any_element(),
+            Page::Feedback => self.settings_feedback(window, cx),
+        };
+        let title = match self.settings_page {
+            Page::Feedback => Some(feedback::TITLE),
+            _ => section.map(Section::title),
         };
         let body = div()
             .flex()
@@ -188,7 +199,7 @@ impl Smoke {
                     .flex()
                     .flex_col()
                     .gap(px(CONTENT_GAP))
-                    .children(section.map(|section| {
+                    .children(title.map(|title| {
                         div()
                             .flex()
                             .flex_col()
@@ -200,7 +211,7 @@ impl Smoke {
                                     .text_points(text::PAGE_TITLE)
                                     .line_height(px(text::PAGE_TITLE_LINE))
                                     .font_weight(weight::SEMIBOLD)
-                                    .child(section.title()),
+                                    .child(title),
                             )
                             .children(
                                 intro.map(|intro| div().text_color(rgb(color::MUTED)).child(intro)),
@@ -229,7 +240,9 @@ impl Smoke {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
                 crate::p11_observer::callback(&this.observation, "sheet-modal", "down");
-                if this.host_entry_accepts_key(event, window) {
+                if this.host_entry_accepts_key(event, window)
+                    || this.feedback_accepts_key(event, window, cx)
+                {
                     return;
                 }
                 this.actions.consumed.insert(event.keystroke.key.clone());
@@ -530,8 +543,11 @@ impl Smoke {
             b.bg::<Rgba>(tint::SELECTED.into())
                 .font_weight(weight::SEMIBOLD)
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
             this.key_ticket = None;
+            if this.leave_feedback(window, cx) {
+                window.dismiss_virtual_keyboard();
+            }
             if let Some(host) = &mut this.settings {
                 host.keys.view_open();
             }

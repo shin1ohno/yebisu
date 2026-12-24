@@ -53,7 +53,7 @@ pub(crate) fn section_for_page(page: Page) -> Option<Section> {
         // Shortcut priority row (plan v2 7.4).
         Page::Keyboard => Section::Shortcuts,
         Page::DeviceKey => Section::HostsAndKeys,
-        Page::General => Section::About,
+        Page::General | Page::Feedback => Section::About,
         Page::Notifications => Section::Notifications,
         Page::Input => Section::Input,
         Page::Connection => Section::Connection,

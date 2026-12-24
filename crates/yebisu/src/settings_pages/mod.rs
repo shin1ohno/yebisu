@@ -5,6 +5,7 @@
 
 pub(crate) mod choices;
 pub(crate) mod device_key;
+pub(crate) mod feedback;
 pub(crate) mod fonts;
 pub(crate) mod general;
 pub(crate) mod keyboard;
@@ -29,10 +30,12 @@ pub(crate) enum Page {
     // SH1-157 L1: the pages of the Input and Connection sections (q7).
     Input,
     Connection,
+    /// Opened from About; no section button of its own.
+    Feedback,
 }
 
 impl Page {
-    // The sheet walks sections::GROUPS since L1; only tests list every page.
+    // The sheet walks sections::GROUPS since L1; only tests list the sections' pages.
     #[cfg(test)]
     pub(crate) const ALL: [Self; 9] = [
         Self::Fonts,
@@ -57,6 +60,7 @@ impl Page {
             Self::Notifications => "notifications",
             Self::Input => "input",
             Self::Connection => "connection",
+            Self::Feedback => "feedback",
         }
     }
 }

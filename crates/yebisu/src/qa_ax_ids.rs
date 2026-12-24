@@ -183,6 +183,13 @@ pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";
 pub(crate) const SETTINGS_PAGE_ABOUT: &str = "qa.settings.page.about";
+/// About's Send feedback row and that page's controls
+/// (settings_sheet/view/feedback.rs).
+pub(crate) const SETTINGS_FEEDBACK_ROW: &str = "qa.settings.feedback.row";
+pub(crate) const SETTINGS_FEEDBACK_FIELD: &str = "qa.settings.feedback.field";
+pub(crate) const SETTINGS_FEEDBACK_LEAVE_OUT: &str = "qa.settings.feedback.leave-out-details";
+pub(crate) const SETTINGS_FEEDBACK_OPEN: &str = "qa.settings.feedback.open";
+pub(crate) const SETTINGS_FEEDBACK_COPY: &str = "qa.settings.feedback.copy";
 /// The Display page's density buttons (settings_sheet/view.rs,
 /// `settings_fonts`).
 pub(crate) const SETTINGS_DENSITY_REGULAR: &str = "qa.settings.density.regular";
