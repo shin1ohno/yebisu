@@ -1,16 +1,18 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit [mac] [seconds]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac [seconds] [out.json]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
-//! and reports each fault once with a shortest path to it.
+//! and reports each fault once with a shortest path to it. The JSON file has
+//! one record per search, for the public page.
 use std::{
     collections::BTreeMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
+use serde_json::{Value, json};
 use yebisu_input_lab::{
     app::{App, Surface},
-    explore::{Group, Scope, explore},
+    explore::{Found, Group, Scope, explore},
     fresh::Fresh,
     machine::Machine,
     sim::Sim,
@@ -72,6 +74,7 @@ fn main() {
     let queue = Mutex::new(scopes.into_iter());
     let results = Mutex::new((0_usize, 0_usize, 0_usize, 0_usize));
     let faults: Mutex<BTreeMap<(&str, usize, String), String>> = Mutex::default();
+    let records = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scoped| {
         for _ in 0..threads {
@@ -88,6 +91,9 @@ fn main() {
                         results.1 += usize::from(found.closed);
                         results.2 += found.states;
                         results.3 += found.steps;
+                    }
+                    if let Ok(mut records) = records.lock() {
+                        records.push(record(&scope, &found));
                     }
                     for (fault, path) in &found.faults {
                         if let Ok(mut faults) = faults.lock() {
@@ -106,6 +112,12 @@ fn main() {
             results.0, results.1, results.2, results.3
         );
     }
+    if !word(5).is_empty()
+        && let Ok(records) = records.lock()
+        && let Err(error) = std::fs::write(word(5), json!(*records).to_string())
+    {
+        eprintln!("{}: {error}", word(5));
+    }
     if let Ok(faults) = faults.lock() {
         println!("{} faulty paths", faults.len());
         let mut shown: BTreeMap<&str, usize> = BTreeMap::new();
@@ -117,6 +129,24 @@ fn main() {
             }
         }
     }
+}
+
+fn record(scope: &Scope, found: &Found) -> Value {
+    let faults: BTreeMap<_, _> = found
+        .counts
+        .iter()
+        .map(|(fault, count)| (fault.name(), count))
+        .collect();
+    json!({
+        "surface": scope.surfaces.first().map(|surface| surface.name()),
+        "groups": scope.groups.iter().map(|group| format!("{group:?}")).collect::<Vec<_>>(),
+        "states": found.states,
+        "steps": found.steps,
+        "depth": found.depth,
+        "closed": found.closed,
+        "faults": faults,
+        "kinds": found.kinds,
+    })
 }
 
 fn show(scope: &Scope, path: &[Step]) -> String {
