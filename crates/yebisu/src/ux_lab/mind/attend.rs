@@ -1,0 +1,383 @@
+//! Noticing: the eyes are on something else when an agent begins to wait.
+//! What the person learns of it depends on what the change looks like
+//! (`Person::notices`) and on looking the app over now and then.
+use super::{
+    Go, Mind,
+    knows::{self, Does},
+    picture::{Picture, Thing, Who, Words},
+    question,
+};
+use crate::ux_lab::{
+    goal::State,
+    person::{Change, Colour, Hunt, Rect},
+};
+use std::collections::HashMap;
+
+/// How often the person takes in what changed at the edge of sight.
+const TICK: f64 = 0.25;
+/// An answered agent may look unanswered this long: the host reports each
+/// second, and a practised user knows it.
+pub(super) const STALE: f64 = 3.0;
+
+/// Something on the screen that says that somebody waits.
+#[derive(Clone, Debug)]
+pub(super) struct Cue {
+    /// What it says and where it belongs, to know it again.
+    pub(super) key: String,
+    pub(super) who: Option<Who>,
+    at: Rect,
+    contrast: f32,
+    coloured: bool,
+}
+
+fn cue(key: String, who: Option<Who>, words: &Words, at: Rect) -> Cue {
+    Cue {
+        key,
+        who,
+        at,
+        contrast: words.contrast,
+        coloured: words.tint.is_some(),
+    }
+}
+
+/// The words on a thing that call loudest.
+fn loudest(thing: &Thing) -> Option<&Words> {
+    let calling =
+        |w: &&Words| knows::state_word(&w.text) == Some(State::Waiting) || knows::calls(&w.text);
+    let loud = |w: &&Words| (w.filled, w.tint.is_some(), (w.at.w * w.at.h) as i32);
+    let calls = thing.words.iter().filter(calling).max_by_key(loud);
+    calls.or_else(|| thing.words.iter().max_by_key(loud))
+}
+
+fn number(text: &str) -> Option<usize> {
+    let digits: String = text
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+impl Mind<'_> {
+    /// Whether the person answered this one moments ago and takes what the
+    /// screen still says for old.
+    pub(super) fn just_handled(&self, who: &Who) -> bool {
+        let now = self.now();
+        self.handled
+            .iter()
+            .any(|h| h.who.is(who) && now - h.at < STALE)
+    }
+
+    /// Everything on the screen that says that somebody waits, without those
+    /// just answered.
+    pub(super) fn cues(&self, pic: &Picture) -> Vec<Cue> {
+        let recent = self
+            .handled
+            .iter()
+            .filter(|h| self.now() - h.at < STALE)
+            .count();
+        let old_count = |text: &str| number(text).is_some_and(|n| n <= recent);
+        let mut cues = Vec::new();
+        for thing in &pic.things {
+            let Some(words) = loudest(thing) else {
+                continue;
+            };
+            match thing.does {
+                Does::Agent | Does::Card | Does::Space => {
+                    let calls = thing.asks() || thing.words.iter().any(|w| knows::calls(&w.text));
+                    let who = thing.who();
+                    if !calls || self.just_handled(&who) {
+                        continue;
+                    }
+                    let at = if thing.does == Does::Card {
+                        thing.at
+                    } else {
+                        words.at
+                    };
+                    cues.push(cue(format!("{:?} {who}", thing.does), Some(who), words, at));
+                }
+                Does::Next | Does::ShowWaiting | Does::List | Does::Tab | Does::Fold => {
+                    let text = thing.text();
+                    let counts =
+                        thing.does == Does::ShowWaiting && number(&text).is_some_and(|n| n > 0);
+                    let calls = counts || thing.words.iter().any(|w| knows::calls(&w.text));
+                    if !calls || old_count(&text) {
+                        continue;
+                    }
+                    let at = if words.filled { thing.at } else { words.at };
+                    cues.push(cue(format!("{:?} {text}", thing.does), None, words, at));
+                }
+                _ => {}
+            }
+        }
+        for words in &pic.loose {
+            if knows::calls(&words.text) && !old_count(&words.text) {
+                cues.push(cue(words.text.clone(), None, words, words.at));
+            }
+        }
+        cues
+    }
+
+    fn change(&self, cue: &Cue, moving: bool) -> Change {
+        let points_per_mm = self.screen.device.points_per_mm;
+        Change {
+            width: f64::from(cue.at.w / points_per_mm),
+            height: f64::from(cue.at.h / points_per_mm),
+            contrast: f64::from(cue.contrast),
+            coloured: cue.coloured,
+            degrees: self
+                .person
+                .degrees(self.gaze, cue.at.centre(), points_per_mm),
+            moving,
+            others: 0,
+        }
+    }
+
+    /// Reads on until the person knows that somebody waits: because a change
+    /// caught the eye, because it happened where the eyes were, or because
+    /// the person looked the app over.
+    pub(super) fn attend(&mut self, reading: Option<&str>) -> Go {
+        let start = self.now();
+        self.look()?;
+        // Nothing to read: the person watches for it.
+        if reading.is_none() && self.look_over(false)? {
+            return Ok(());
+        }
+        let mut known: HashMap<String, Seen> = HashMap::new();
+        let mut caught: Option<(f64, String)> = None;
+        let mut check = self.now() + self.next_check(reading);
+        let mut checks = 0;
+        let mut lost_place = false;
+        loop {
+            self.move_gaze(self.now() - start);
+            self.wait(TICK)?;
+            let covered = self.pic.terminal.is_some();
+            self.look()?;
+            let now = self.now();
+            if covered && self.pic.terminal.is_none() {
+                lost_place = true;
+            }
+            let mut fresh: Vec<(Cue, bool)> = Vec::new();
+            let cues = self.cues(&self.pic);
+            for cue in cues {
+                let seen = known.entry(cue.key.clone()).or_insert(Seen {
+                    first: now,
+                    at: cue.at,
+                    changes: 0,
+                    told: false,
+                    told_moving: false,
+                });
+                let moved = seen.at != cue.at;
+                seen.changes = if moved { seen.changes + 1 } else { 0 };
+                seen.at = cue.at;
+                let moving = seen.changes >= 3;
+                if !seen.told || (moving && !seen.told_moving) {
+                    seen.told = true;
+                    seen.told_moving |= moving;
+                    fresh.push((cue, moving));
+                }
+            }
+            // Several cues of one moment are one event: the loudest decides.
+            let loudest = fresh
+                .into_iter()
+                .map(|(cue, moving)| (self.change(&cue, moving), cue.key))
+                .min_by(|a, b| {
+                    let missed = |c: &Change| self.person.chance_missed(c);
+                    missed(&a.0).total_cmp(&missed(&b.0))
+                });
+            if let Some((change, key)) = loudest
+                && let Some(delay) = self.person.notices(&change)
+                && caught.as_ref().is_none_or(|(at, _)| now + delay < *at)
+            {
+                caught = Some((now + delay, key));
+            }
+            // The question came up in the very text being read, or something
+            // lay down over it.
+            let asked = question::asked(&self.pic.lines).is_some() && !self.shown_is_handled();
+            if asked || (lost_place && !known.is_empty()) {
+                let seconds = self.person.react();
+                self.wait(seconds)?;
+                let key = known.keys().next().cloned().unwrap_or("terminal".into());
+                return self.noticed(start, now, &known, key, reading);
+            }
+            if caught.as_ref().is_some_and(|(at, _)| *at <= now) {
+                let key = caught.take().map(|(_, key)| key).unwrap_or_default();
+                return self.noticed(start, now, &known, key, reading);
+            }
+            if now >= check {
+                self.note_since(start, "read", reading.unwrap_or_default().into());
+                checks += 1;
+                if self.look_over(checks > 1)? {
+                    let key = self.cues(&self.pic).first().map(|c| c.key.clone());
+                    let now = self.now();
+                    return self.noticed(now, now, &known, key.unwrap_or_default(), None);
+                }
+                check = self.now() + self.next_check(reading);
+            }
+        }
+    }
+
+    fn next_check(&mut self, reading: Option<&str>) -> f64 {
+        // Without anything else to do the eyes stay on the app.
+        if reading.is_some() {
+            self.person.until_check()
+        } else {
+            1.0
+        }
+    }
+
+    /// The eyes go down the page they read.
+    fn move_gaze(&mut self, reading_for: f64) {
+        let (width, height) = (self.screen.device.width, self.screen.device.height);
+        let page = self.pic.terminal.unwrap_or(Rect::new(
+            width * 0.3,
+            height * 0.1,
+            width * 0.6,
+            height * 0.5,
+        ));
+        let part = (reading_for / 40.0).fract() as f32;
+        self.gaze = (page.x + page.w * 0.3, page.y + page.h * (0.1 + 0.8 * part));
+    }
+
+    fn noticed(
+        &mut self,
+        start: f64,
+        now: f64,
+        known: &HashMap<String, Seen>,
+        key: String,
+        reading: Option<&str>,
+    ) -> Go {
+        if let Some(reading) = reading {
+            self.note_since(start, "read", reading.into());
+        }
+        let first = known.get(&key).map_or(now, |seen| seen.first);
+        self.out.noticed.push(self.now() - first);
+        self.note("notice", key);
+        Ok(())
+    }
+
+    /// Looks the app over for somebody who waits. `thorough` goes through the
+    /// whole list, further down and up again.
+    fn look_over(&mut self, thorough: bool) -> Go<bool> {
+        let seconds = self.person.glance();
+        self.spend(seconds, "look", "over the app")?;
+        self.look()?;
+        if self.find_cue()? {
+            return Ok(true);
+        }
+        if !thorough {
+            return Ok(false);
+        }
+        for way in [1.0, -1.0] {
+            while let Some(list) = self.list() {
+                if !self.flick(list, 0.8 * way)? {
+                    break;
+                }
+                if self.find_cue()? {
+                    return Ok(true);
+                }
+            }
+        }
+        self.patrol()
+    }
+
+    /// One look over what is on the screen now.
+    fn find_cue(&mut self) -> Go<bool> {
+        let rows = self
+            .pic
+            .things
+            .iter()
+            .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space))
+            .count();
+        let cues = self.cues(&self.pic);
+        let Some(first) = cues.first() else {
+            let seconds = self.person.absence(rows);
+            self.spend(seconds, "look", "nobody waits here")?;
+            return Ok(false);
+        };
+        let colour = if first.coloured {
+            Colour::Unique
+        } else {
+            Colour::None
+        };
+        let hunt = Hunt {
+            rank: 1,
+            of: rows.max(1),
+            colour,
+            visits: 0,
+        };
+        let seconds = self.person.search(&hunt);
+        self.gaze = first.at.centre();
+        let key = first.key.clone();
+        self.spend(seconds, "search", key)?;
+        Ok(true)
+    }
+
+    /// No list says who waits: the person opens agent after agent and looks
+    /// at their terminals.
+    fn patrol(&mut self) -> Go<bool> {
+        for _ in 0..4 {
+            self.look()?;
+            let next = self
+                .pic
+                .doing(Does::Agent)
+                .find(|t| {
+                    t.state != Some(State::Working)
+                        && !self.visited.contains(&t.who().to_string())
+                        && t.aim.h > 16.0
+                })
+                .cloned();
+            let Some(next) = next else {
+                self.visited.clear();
+                return Ok(false);
+            };
+            self.visited.insert(next.who().to_string());
+            self.open(&next)?;
+            if question::asked(&self.pic.lines).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The list that holds the agents, as far as it is visible.
+    pub(super) fn list(&self) -> Option<Rect> {
+        let rows = |does: Does| self.pic.doing(does).map(|t| t.at).collect::<Vec<_>>();
+        let found = [Does::Card, Does::Agent, Does::Space, Does::Fold]
+            .into_iter()
+            .map(rows)
+            .find(|rows| !rows.is_empty())?;
+        let widest = found.iter().copied().max_by(|a, b| a.w.total_cmp(&b.w))?;
+        let mut area = Rect::new(widest.x, f32::MAX, widest.w, 0.0);
+        let inside = |t: &&Thing| t.at.x >= area.x - 2.0 && t.at.right() <= area.right() + 2.0;
+        let all: Vec<Rect> = self
+            .pic
+            .things
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.does,
+                    Does::Card | Does::Agent | Does::Space | Does::Fold | Does::AnswerCard
+                )
+            })
+            .filter(inside)
+            .map(|t| t.at)
+            .collect();
+        let top = all.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+        let bottom = all.iter().map(Rect::bottom).fold(0.0, f32::max);
+        area.y = top;
+        area.h = bottom - top;
+        (area.h > 80.0).then_some(area)
+    }
+}
+
+/// What the edge of sight knows of a cue.
+struct Seen {
+    /// When it was first drawn while the person read on.
+    first: f64,
+    at: Rect,
+    /// Looks in a row in which it moved.
+    changes: usize,
+    told: bool,
+    told_moving: bool,
+}

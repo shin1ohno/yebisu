@@ -10,6 +10,9 @@ mod fonts;
 mod goal;
 mod hands;
 mod host;
+mod mind;
+#[allow(dead_code)]
+mod person;
 mod screen;
 mod sight;
 

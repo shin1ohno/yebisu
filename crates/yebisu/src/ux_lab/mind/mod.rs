@@ -1,0 +1,167 @@
+//! The simulated user's mind: carries out a goal on the complete app the way
+//! a practised person would. It sees only what `Screen::look` returns, acts
+//! only through `Screen::hands`, and remembers only what it did and read.
+//! It never asks the fleet, the app's model or the design.
+//!
+//! ```text
+//! picture.rs   a look -> things with words, states, the terminal's lines
+//! knows.rs     which control does what, which words mean what
+//! question.rs  options, and what the owner means to answer
+//! act.rs       time, eyes, fingers and keys: every act costs seconds
+//! attend.rs    reading one thing while other things change
+//! answer.rs    the main chain: find who waits, read, answer
+//! find.rs      catching up, finding an agent and going back
+//! ```
+mod act;
+mod answer;
+mod attend;
+mod knows;
+mod picture;
+mod question;
+
+#[cfg(test)]
+mod tests;
+
+use super::{
+    goal::{Goal, Outcome, Step},
+    person::Person,
+    screen::Screen,
+};
+use picture::{Picture, Who};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
+
+/// Why a goal ended before it was reached.
+#[derive(Debug)]
+pub(crate) enum Stop {
+    /// The person gave up at the limit.
+    Limit,
+    Failed(String),
+}
+
+type Go<T = ()> = Result<T, Stop>;
+
+/// Somebody the person has dealt with.
+#[derive(Clone, Debug)]
+struct Handled {
+    who: Who,
+    /// The words of the question, to know a new one.
+    question: String,
+    at: f64,
+}
+
+pub(crate) struct Mind<'a> {
+    screen: &'a mut Screen,
+    person: &'a mut Person,
+    began: Instant,
+    limit: f64,
+    /// Simulated time not yet spent because it was less than a frame.
+    owed: f64,
+    out: Outcome,
+    /// Where the eyes and the finger are, in points.
+    gaze: (f32, f32),
+    finger: (f32, f32),
+    /// The hands lie on the hardware keyboard.
+    on_keys: bool,
+    pic: Picture,
+    /// Where things were found before, and how often at that very place.
+    places: HashMap<String, ((f32, f32), u32)>,
+    /// Who was answered, in order.
+    handled: Vec<Handled>,
+    /// How often a card held the whole question, against how often it was read.
+    cards: (f64, f64),
+    /// Seconds from a tap on an agent to its question, as experienced.
+    opening: f64,
+    /// The software keyboard shows its plane of digits.
+    digits: bool,
+    /// The agent opened last, and when its terminal was there.
+    opened: Who,
+    opened_at: f64,
+    /// Agents that showed no question when opened, and when.
+    fruitless: Vec<(Who, f64)>,
+    /// Agents looked at one by one because nothing says who waits.
+    visited: HashSet<String>,
+    /// Somebody is known to wait, seen but not yet found in the list.
+    alert: bool,
+    /// The list was followed down, and up, to its end without a find.
+    scanned: (bool, bool),
+    /// The list was flicked and may still roll.
+    rolling: bool,
+    /// Flicks it takes to reach the agents, as experienced.
+    flicks: f64,
+}
+
+/// Carries out `goal` for at most `limit` simulated seconds.
+pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limit: f64) -> Outcome {
+    person.hold(screen.device.width, screen.device.height);
+    if person.kind != "careful_newcomer" {
+        for phrase in knows::FAMILIAR {
+            person.knows_well(phrase);
+        }
+    }
+    let (width, height) = (screen.device.width, screen.device.height);
+    let mut mind = Mind {
+        screen,
+        person,
+        began: Instant::now(),
+        limit,
+        owed: 0.0,
+        out: Outcome::default(),
+        gaze: (width * 0.6, height * 0.4),
+        finger: (width * 0.6, height * 0.8),
+        on_keys: false,
+        pic: Picture::default(),
+        places: HashMap::new(),
+        handled: Vec::new(),
+        cards: (2.0, 2.5),
+        opening: 0.6,
+        digits: false,
+        opened: Who::default(),
+        opened_at: 0.0,
+        fruitless: Vec::new(),
+        visited: HashSet::new(),
+        alert: false,
+        scanned: (false, false),
+        rolling: false,
+        flicks: 1.0,
+    };
+    let ended = match goal {
+        Goal::Answer {
+            count,
+            reading,
+            meant,
+        } => mind.answer_all(*count, reading.as_deref(), meant),
+        _ => Err(Stop::Failed("no way to pursue this goal yet".into())),
+    };
+    match ended {
+        Ok(()) => mind.out.belief.done = true,
+        Err(Stop::Limit) => mind.note("gave up", String::new()),
+        Err(Stop::Failed(why)) => mind.note("failed", why),
+    }
+    mind.out
+}
+
+impl Mind<'_> {
+    /// Seconds since the goal was set.
+    fn now(&self) -> f64 {
+        self.began.elapsed().as_secs_f64()
+    }
+
+    /// Writes down something that took no time of its own.
+    fn note(&mut self, what: &'static str, on: String) {
+        self.note_since(self.now(), what, on);
+    }
+
+    /// Writes down what began at `at` and ends now.
+    fn note_since(&mut self, at: f64, what: &'static str, on: String) {
+        let seconds = self.now() - at;
+        self.out.steps.push(Step {
+            at,
+            seconds,
+            what,
+            on,
+        });
+    }
+}
