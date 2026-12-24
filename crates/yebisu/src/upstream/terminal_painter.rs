@@ -5,6 +5,7 @@ mod glyphs;
 mod graphics;
 mod grid;
 mod images;
+mod ink;
 #[path = "../terminal_view/pane_chrome.rs"]
 mod pane_chrome;
 mod slide;
@@ -23,6 +24,7 @@ use self::grid::{background_extent, grid_corners, grid_rect, last_row_has_separa
 use self::images::{ImageCache, ImageGeometry, below_text};
 pub(crate) use self::images::{ImageTarget, PlacedImages};
 pub(crate) use self::images::{fit_bgra, texture};
+use self::ink::Inks;
 pub(crate) use self::slide::{Sliding, SlidingFrame};
 use crate::terminal::*;
 use crate::theme::Theme;
@@ -143,6 +145,9 @@ pub(crate) struct TerminalPainter {
     painted_images: Vec<(i32, Bounds<Pixels>)>,
     #[cfg(test)]
     painted_separators: Vec<(Bounds<Pixels>, Rgba)>,
+    /// The cell index and color of each glyph painted.
+    #[cfg(test)]
+    painted_text: Vec<(usize, Rgba)>,
 }
 
 impl Default for TerminalPainter {
@@ -160,6 +165,8 @@ impl Default for TerminalPainter {
             painted_images: Vec::new(),
             #[cfg(test)]
             painted_separators: Vec::new(),
+            #[cfg(test)]
+            painted_text: Vec::new(),
         }
     }
 }
@@ -502,6 +509,7 @@ impl TerminalPainter {
                 &whole_area
             }
         };
+        let inks = Inks::new(frame, highlights, area, &self.theme);
         let draws = |target| layer.is_none_or(|layer| layer == target);
         // Over a backdrop a hidden cell's background is not painted, so its
         // glyphs, graphics, and decorations, drawn in that color, would show.
@@ -611,6 +619,7 @@ impl TerminalPainter {
                     paint_errors += self.paint_text(
                         frame,
                         area,
+                        &inks,
                         origin,
                         cell_width,
                         font,
@@ -628,6 +637,7 @@ impl TerminalPainter {
                 paint_errors += self.paint_text(
                     frame,
                     area,
+                    &inks,
                     origin,
                     cell_width,
                     font,
@@ -681,7 +691,7 @@ impl TerminalPainter {
                                 point(px(left), px(top)),
                                 point(px(right), px(top + 1.)),
                             ),
-                            rgb(cell_colors(cell, &self.theme).0),
+                            rgb(inks.of(index, cell, &self.theme)),
                         ));
                     }
                 }
@@ -791,6 +801,7 @@ impl TerminalPainter {
         &mut self,
         frame: &FrameData,
         area: &[Span],
+        inks: &Inks,
         origin: Point<Pixels>,
         cell_width: f32,
         font: &Font,
@@ -869,7 +880,9 @@ impl TerminalPainter {
                     px((index % usize::from(frame.width)) as f32 * cell_width),
                     px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
-            let color = rgb(cell_colors(cell, &self.theme).0);
+            let color = rgb(inks.of(index, cell, &self.theme));
+            #[cfg(test)]
+            self.painted_text.push((index, color));
             let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
             paint_errors += u64::from(result.is_err());
         }

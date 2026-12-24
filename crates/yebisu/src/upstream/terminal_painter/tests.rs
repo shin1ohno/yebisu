@@ -9,6 +9,7 @@ mod diagnostics;
 mod font_weight;
 mod glyph_cache;
 mod grid_edges;
+mod ink;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
 mod placed_images;
