@@ -7,7 +7,7 @@ mod support;
 use serde_json::Value;
 use support::{
     Random, Script, approval, host, part,
-    push::{NOW_MS, Phone, activity, alert, card, hosts},
+    push::{NOW_MS, Phone, activity, alert, card, hosts, questions},
 };
 use yebisu_bell_core::{
     card::{Card, Draft, Kind, MAX_BODY, MAX_CHOICES, MAX_NAME, MAX_PARTS, MAX_TEXT},
@@ -60,9 +60,18 @@ fn check_all(phone: &Phone, card: &Card, hosts: &[Host]) -> (Alert, Activity) {
     assert_eq!(brief.host_name, card.host_name);
     assert_eq!((&brief.agent, &brief.place), (&card.agent, &card.place));
     assert!(brief.body.len() <= MAX_BODY);
-    if !card.body.is_empty() {
-        let begins = brief.body.strip_suffix('…').unwrap_or(&brief.body);
-        assert!(card.body.starts_with(begins) || begins.starts_with(&card.body));
+    let asked = card.parts.iter().map(|part| match &part.header[..] {
+        header if card.parts.len() > 1 && !header.is_empty() => {
+            format!("【{header}】{}", part.text)
+        }
+        _ => part.text.clone(),
+    });
+    let texts = asked.chain([card.body.clone()]);
+    let texts: Vec<String> = texts.filter(|text| !text.is_empty()).collect();
+    let words = texts.join("\n");
+    match brief.body.strip_suffix('…') {
+        Some(begins) => assert!(words.starts_with(begins)),
+        None => assert_eq!(brief.body, words),
     }
     (opened, activity(&pushes[3]))
 }
@@ -283,7 +292,10 @@ fn the_documented_table_is_measured() {
                     .map(|_| least + random.below(most - least + 1))
                     .collect();
                 let length = |random: &mut Random, limit| random.below(limit / share + 1);
-                let card = card(&mut random, script, kind, &shape, length);
+                let card = match kind {
+                    Kind::Choice => questions(&mut random, script, &shape, length),
+                    _ => card(&mut random, script, kind, &shape, length),
+                };
                 let whole = Alert {
                     question: card.question,
                     card: Some(card),

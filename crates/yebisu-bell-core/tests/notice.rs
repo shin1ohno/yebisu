@@ -90,7 +90,7 @@ fn the_end_of_a_question_replaces_its_notice_quietly() {
     let push = end(Some(&card));
     assert_eq!(push.collapse_id, asked.collapse_id);
     assert_eq!((push.push_type, push.priority), (PushType::Alert, 10));
-    // Longer than the question, which may have ended by its own expiry.
+    // Longer than this question, which may have ended by its own expiry.
     assert_eq!(push.expiration_s, Some(1_798_104_297 + 86_400));
     let aps = &frame(&push, "/sealed")["aps"];
     assert_eq!(aps["interruption-level"], "passive");
@@ -103,7 +103,7 @@ fn the_end_of_a_question_replaces_its_notice_quietly() {
     let brief = opened.brief.unwrap();
     assert_eq!(
         (&brief.title[..], &brief.body[..]),
-        ("Bash", "git push origin main\nAllow this command?")
+        ("Bash", "Allow this command?\ngit push origin main")
     );
 
     let unknown = alert(&end(None));

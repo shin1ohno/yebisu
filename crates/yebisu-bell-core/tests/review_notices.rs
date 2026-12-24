@@ -1,6 +1,5 @@
-//! An independent review of notices, receipts and the desk. A test marked
-//! `finding` shows something that is wrong today; remove the mark with the fix.
-//! The others passed at once and stay, because nothing else held these rules.
+//! What an independent review of notices, receipts and the desk found: rules
+//! that were broken, or that no other test held.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
@@ -10,7 +9,7 @@ use support::{
     push::{NOW_MS, Phone, activity, alert, hosts},
 };
 use yebisu_bell_core::{
-    Error,
+    Error, MAX_JSON,
     answer::Answer,
     card::{Card, Draft, Effect, Kind, MAX_BODY, MAX_NAME, MAX_TITLE},
     desk::Closed,
@@ -62,7 +61,6 @@ fn four_questions() -> Card {
 }
 
 #[test]
-#[ignore = "finding: the brief of a card with several questions lists options and never says what is asked"]
 fn a_brief_says_what_is_asked() {
     let card = four_questions();
     let push = notice::ask(&Phone::new().to(1), &card, 1, NOW_MS).unwrap();
@@ -81,7 +79,6 @@ fn a_brief_says_what_is_asked() {
 /// of a command on a small screen must not allow it there. Blank lines or
 /// spaces hide the end of a command just as well as a cut does.
 #[test]
-#[ignore = "finding: 800 blank lines hide the end of a command, and one press on the notice allows it"]
 fn an_end_pushed_out_of_sight_raises_what_allowing_needs() {
     for blank in ["\n", " "] {
         let card = Draft {
@@ -115,34 +112,29 @@ fn a_question_is_kept_until_it_expires_and_no_longer() {
     }
 }
 
-/// `policy.lifetime_minutes` may be more than a day. The contract keeps `gone`
-/// for as long as the question; a day less leaves the outdated notice, with its
-/// buttons, on a phone that was off for two days.
+/// `policy.lifetime_minutes` may be more than a day. The news of the end must
+/// last as long, or a phone that was off for two days keeps the outdated notice
+/// with its buttons; and never less than a day, because the question may have
+/// ended by expiring.
 #[test]
-#[ignore = "finding: the news of an end is dropped before the question itself would have expired"]
 fn the_end_is_kept_at_least_as_long_as_the_question() {
-    let week = Draft {
-        expires_ms: NOW_MS + 7 * 86_400_000,
-        ..approval()
-    };
-    let card = week.finish().unwrap();
     let phone = Phone::new();
-    let asked = notice::ask(&phone.to(1), &card, 1, NOW_MS).unwrap();
-    let ended = Closed::AnsweredAtTerminal;
-    let end = notice::gone(&phone.to(2), card.question, ended, Some(&card), 0, NOW_MS);
-    let end = end.unwrap();
-    assert!(
-        end.expiration_s >= asked.expiration_s,
-        "the question {:?}, its end {:?}",
-        asked.expiration_s,
-        end.expiration_s
-    );
+    let now_s = NOW_MS / 1_000;
+    for (minutes, kept_s) in [(5, 86_400), (90, 86_400), (10_080, 7 * 86_400)] {
+        let card = Draft {
+            expires_ms: NOW_MS + minutes * 60_000,
+            ..approval()
+        };
+        let card = card.finish().unwrap();
+        let ended = Closed::AnsweredAtTerminal;
+        let end = notice::gone(&phone.to(2), card.question, ended, Some(&card), 0, NOW_MS);
+        assert_eq!(end.unwrap().expiration_s, Some(now_s + kept_s), "{minutes}");
+    }
 }
 
 /// A stale activity shows no buttons. One that shows a question must therefore
 /// be stale when the question is over, also when no further push arrives.
 #[test]
-#[ignore = "finding: a Live Activity offers a question for up to 15 minutes after it expired"]
 fn an_activity_is_stale_when_its_question_expires() {
     let short = Draft {
         asked_ms: NOW_MS - 60_000,
@@ -167,29 +159,39 @@ fn an_activity_is_stale_when_its_question_expires() {
 }
 
 /// `ReceiptBatch::from_json` stops at 64 KiB. An answer comes over the same
-/// network, and a card over a link, but both are parsed at any size.
+/// network, and a card over a link, so both stop there too.
 #[test]
-#[ignore = "finding: an answer and a card of any size are parsed"]
 fn an_answer_and_a_card_have_a_size_limit_before_they_are_parsed() {
     let phone = Device::new("phone", true);
     let card = approval().finish().unwrap();
     let signed = phone.sign(answer(&phone, &card, Level::Unlocked, &[&["c1"]]));
     let filler = format!(r#"{{"note":"{}","#, "x".repeat(4 * 1024 * 1024));
-    let padded = |json: String| json.replacen('{', &filler, 1);
-    let answer = Answer::from_json(padded(serde_json::to_string(&signed).unwrap()).as_bytes());
-    let card = Card::from_json(padded(serde_json::to_string(&card).unwrap()).as_bytes());
-    assert!(
-        answer.is_err() && card.is_err(),
-        "answer {:?}, card {:?}",
-        answer.map(drop),
-        card.map(drop)
-    );
+    let padded = |json: &str| json.replacen('{', &filler, 1).into_bytes();
+    let sized = |json: &str, size: usize| {
+        let spaces = " ".repeat(size - json.len());
+        format!("{json}{spaces}").into_bytes()
+    };
+    let json = serde_json::to_string(&signed).unwrap();
+    for (long, expected) in [
+        (sized(&json, MAX_JSON), Ok(())),
+        (sized(&json, MAX_JSON + 1), Err(Error::Size("answer"))),
+        (padded(&json), Err(Error::Size("answer"))),
+    ] {
+        assert_eq!(Answer::from_json(&long).map(drop), expected);
+    }
+    let json = serde_json::to_string(&card).unwrap();
+    for (long, expected) in [
+        (sized(&json, MAX_JSON), Ok(())),
+        (sized(&json, MAX_JSON + 1), Err(Error::Size("card"))),
+        (padded(&json), Err(Error::Size("card"))),
+    ] {
+        assert_eq!(Card::from_json(&long).map(drop), expected);
+    }
 }
 
 /// What Swift and the page must reproduce has to contain what is easy to get
 /// wrong there, and only words the contract knows.
 #[test]
-#[ignore = "finding: the vectors use surfaces the contract does not list, and no text that normalising would change"]
 fn vectors_contain_what_other_languages_get_wrong() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/vectors");
     let read = |name: &str| std::fs::read_to_string(format!("{folder}/{name}.json")).unwrap();

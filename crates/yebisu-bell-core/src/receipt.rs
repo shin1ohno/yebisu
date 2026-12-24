@@ -3,7 +3,7 @@
 //! with a clock offset whose error is recorded beside it.
 
 use crate::{
-    Error, Result,
+    Error, MAX_JSON, Result,
     answer::surface,
     framed::{self, Framed, RECEIPT},
     id::{DeviceId, HostId, PushId, QuestionId},
@@ -16,8 +16,8 @@ use serde_json::value::RawValue;
 
 /// Receipts in one batch. A device with more sends another batch.
 pub const MAX_RECEIPTS: usize = 256;
-/// Bytes of one batch: the limit of every JSON body of the phone-facing API.
-pub const MAX_BATCH: usize = 64 * 1024;
+/// Bytes of one batch.
+pub const MAX_BATCH: usize = MAX_JSON;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {

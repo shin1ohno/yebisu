@@ -109,7 +109,7 @@ fn changes() -> Vec<(&'static str, Change)> {
         ("empty reply", |answer| answer.reply = Some(String::new())),
         ("request", |answer| answer.request = request(9)),
         ("sent_ms", |answer| answer.sent_ms += 1),
-        ("surface", |answer| answer.surface = "watch".into()),
+        ("surface", |answer| answer.surface = "app".into()),
     ]
 }
 
@@ -162,7 +162,7 @@ fn the_signature_covers_the_contracts_bytes() {
     field(b"");
     field(made.request.as_bytes());
     field(&1_798_104_301_000_u64.to_be_bytes());
-    field(b"phone");
+    field(b"notice");
     assert_eq!(made.signed_bytes(), bytes);
 }
 

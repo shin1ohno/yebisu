@@ -33,3 +33,7 @@ pub mod text;
 pub mod trust;
 
 pub use error::{Error, Result};
+
+/// Bytes of one JSON body of the phone-facing API. No longer card, answer or
+/// batch of receipts is parsed.
+pub const MAX_JSON: usize = 64 * 1024;

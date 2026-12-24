@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 use support::{
     Device, answer, approval, choice, host, part,
-    push::{NOW_MS, hosts},
+    push::{NOW_MS, hosts, options},
     question, request, secret, signing, two_parts,
 };
 use yebisu_bell_core::{
@@ -103,12 +103,30 @@ fn bare() -> Draft {
     }
 }
 
-fn cards() -> [(&'static str, Card); 4] {
+/// A file as macOS names it, with the sound marks as characters of their own,
+/// and signs that only a variation selector makes emoji. Whoever normalises the
+/// text, or takes the selector for a hidden character, gets another digest. It
+/// also is the one card here that does not live for exactly a day.
+fn as_written() -> Draft {
+    Draft {
+        place: "フ\u{309a}ロシ\u{3099}ェクト".to_owned(),
+        body: "rm \"か\u{3099}そ\u{3099}う ⚠\u{fe0f}.txt\"".to_owned(),
+        parts: vec![part(vec![
+            choice("c1", "許可 ✔\u{fe0f}", Effect::Allow, Level::Unlocked),
+            choice("c2", "拒否", Effect::Deny, Level::Locked),
+        ])],
+        expires_ms: approval().asked_ms + 90 * 60_000,
+        ..approval()
+    }
+}
+
+fn cards() -> [(&'static str, Card); 5] {
     [
         ("approval", approval()),
         ("two parts in Japanese", two_parts()),
         ("plan with a cut body", plan()),
         ("text question with empty fields", bare()),
+        ("text that must not be normalised", as_written()),
     ]
     .map(|(name, draft)| (name, draft.finish().unwrap()))
 }
@@ -178,7 +196,20 @@ fn answer_envelopes() {
     };
     let mut several = answer(&phone, &two, Level::Unlocked, &[&["c1"], &["d1", "d3"]]);
     several.answers[0] = own("MySQL にして 🙏");
-    several.surface = "watch".to_owned();
+    several.surface = "watch_app".to_owned();
+    let presence = Answer {
+        surface: "app".to_owned(),
+        ..answer(&phone, &whole, Level::Presence, &[&["c1"]])
+    };
+    let kept = as_written().finish().unwrap();
+    let mut allowed = answer(&phone, &kept, Level::Unlocked, &[&["c1"]]);
+    allowed.surface = "activity".to_owned();
+    // Texts of a person are composed (NFC) before they are signed, so
+    // decomposed ones stand only in cards.
+    let sign = Answer {
+        reply: Some("⚠\u{fe0f} がぞう.txt は消さないで".to_owned()),
+        ..answer(&phone, &kept, Level::Unlocked, &[])
+    };
     let reply = Answer {
         reply: Some("先に試験を実行して。\nそのあとで push".to_owned()),
         request: request(3),
@@ -189,12 +220,11 @@ fn answer_envelopes() {
             "deny from a locked phone",
             answer(&phone, &whole, Level::Locked, &[&["c2"]]),
         ),
-        (
-            "allow with presence",
-            answer(&phone, &whole, Level::Presence, &[&["c1"]]),
-        ),
+        ("allow with presence", presence),
+        ("allow what must not be normalised", allowed),
         ("two parts, own words and two choices", several),
         ("reply on two lines", reply),
+        ("reply with a sign that a selector makes an emoji", sign),
     ];
     let first = phone.sign(cases[0].1.clone());
     let cases = cases.map(|(name, answer)| {
@@ -451,10 +481,12 @@ fn notice_pushes() {
                 )
             });
             let mut asked = part(choices.collect());
-            asked.text = "とても長い質問です。".repeat(12);
+            asked.header = format!("質問 {}", number + 1);
+            asked.text = "とても長い質問です。".repeat(8);
             asked
         })
         .collect();
+    large.body = options(&large.parts, || "選ぶとどうなるかの説明です。".to_owned());
     let large = large.finish().unwrap();
     let mut fleet = hosts(3, "pro-dev", &[AgentState::Working, AgentState::Finished]);
     fleet[2].name = "自宅".to_owned();
@@ -472,11 +504,16 @@ fn notice_pushes() {
         ..approval()
     };
     let unanswerable = unanswerable.finish().unwrap();
+    let kept = as_written().finish().unwrap();
     let pushes = [
         ("ask with its card", notice::ask(&to, &two, 1, NOW_MS)),
         (
             "ask that only a terminal can answer",
             notice::ask(&to, &unanswerable, 1, NOW_MS),
+        ),
+        (
+            "ask that expires after 90 minutes, with text that must not be normalised",
+            notice::ask(&to, &kept, 1, NOW_MS),
         ),
         (
             "ask whose card does not fit",

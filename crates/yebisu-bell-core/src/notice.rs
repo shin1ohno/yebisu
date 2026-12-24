@@ -28,11 +28,12 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use payload::{Frame, Lifecycle, Numbers, room};
 use serde::Serialize;
 
-/// How long Apple keeps the news that a question ended. Longer than the
-/// question itself, whose own expiry may be what ended it: a phone that comes
-/// back later still shows the outdated notice until this one replaces it.
+/// How long Apple keeps the news that a question ended, at least. The expiry of
+/// the question alone would not do, because it may be what ended it: a phone
+/// that comes back later still shows the outdated notice until this one
+/// replaces it.
 const GONE_KEPT_S: u64 = 24 * 60 * 60;
-/// After this the system shows a Live Activity as outdated.
+/// After this the system shows a Live Activity as outdated, at the latest.
 const STALE_AFTER_S: u64 = 15 * 60;
 /// The system ends every Live Activity after this time.
 const ACTIVITY_LIFE_S: u64 = 8 * 60 * 60;
@@ -91,16 +92,18 @@ pub fn collapse_id(question: &QuestionId) -> String {
 /// by `tests/notice_limits.rs`, which fails when this table is no longer true.
 /// The length of every text is drawn evenly between nothing and the given share
 /// of its limit; "code" is full of quotes, backslashes and line feeds, which
-/// JSON doubles. All other cards arrive as a [`Brief`].
+/// JSON doubles. The body of a question lists its options as the adapters do,
+/// each with a description of up to 240 bytes, which is a guess: no card limits
+/// it. All other cards arrive as a [`Brief`].
 ///
 /// | Card | up to a quarter | up to half | up to the limit |
 /// |---|---|---|---|
 /// | a command, 2 or 3 choices, plain text | 100 % | 100 % | 100 % |
 /// | a command, 2 or 3 choices, code | 100 % | 100 % | 99 % |
 /// | 1 question, 2 to 4 options | 100 % | 100 % | 100 % |
-/// | 2 questions, 2 to 4 options each | 100 % | 100 % | 90 % |
-/// | 3 questions, 2 to 4 options each | 100 % | 100 % | 35 % |
-/// | 4 questions, 2 to 4 options each | 100 % | 91 % | 3 % |
+/// | 2 questions, 2 to 4 options each | 100 % | 100 % | 51 % |
+/// | 3 questions, 2 to 4 options each | 100 % | 60 % | 1 % |
+/// | 4 questions, 2 to 4 options each | 89 % | 2 % | 0 % |
 /// | 4 questions, 8 options each | 0 % | 0 % | 0 % |
 pub fn ask(to: &Recipient<'_>, card: &Card, open: u32, now_ms: u64) -> Result<Push> {
     let alert = |card: Option<Card>, brief: Option<Brief>, question| Alert {
@@ -156,6 +159,10 @@ pub fn gone(
         now_ms,
     };
     let frame = Frame::gone(to.push);
+    // Apple may store the notice to be replaced for longer than a day.
+    let kept_s = (now_ms / 1_000)
+        .saturating_add(GONE_KEPT_S)
+        .max(about.map_or(0, |card| card.expires_ms / 1_000));
     let plaintext = match about {
         Some(card) if card.question != question => return Err(Error::Shape("notice")),
         Some(card) => shorten(card, room(&frame)?, |brief| alert(Some(brief)))?,
@@ -166,7 +173,7 @@ pub fn gone(
         priority: 10,
         topic_suffix: "",
         collapse_id: Some(collapse_id(&question)),
-        expiration_s: Some((now_ms / 1_000).saturating_add(GONE_KEPT_S)),
+        expiration_s: Some(kept_s),
         body: finish(to, &frame, seal::ALERT, &plaintext)?,
     })
 }
@@ -210,12 +217,12 @@ fn activity(
         Lifecycle::Start { .. } | Lifecycle::Update => now_s.saturating_add(STALE_AFTER_S),
         Lifecycle::End { .. } => now_s.saturating_add(ACTIVITY_LIFE_S),
     };
-    let frame = Frame::activity(
-        lifecycle,
-        numbers,
-        now_s,
-        now_s.saturating_add(STALE_AFTER_S),
-    );
+    // A stale activity shows no buttons, so none outlives its question.
+    let stale_s = now_s.saturating_add(STALE_AFTER_S);
+    let stale_s = view
+        .card
+        .map_or(stale_s, |card| stale_s.min(card.expires_ms / 1_000));
+    let frame = Frame::activity(lifecycle, numbers, now_s, stale_s);
     let room = room(&frame)?;
     let rows = HostRow::all(view.hosts);
     let state = |card: Option<Card>, brief: Option<Brief>, listed: usize| {

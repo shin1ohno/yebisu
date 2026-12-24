@@ -2,7 +2,7 @@
 //! answer must repeat.
 
 use crate::{
-    Error, Result,
+    Error, MAX_JSON, Result,
     framed::{self, CARD, Framed},
     id::{Digest, EvidenceHash, HostId, QuestionId},
     text,
@@ -155,29 +155,30 @@ pub struct Card {
 impl Draft {
     /// Cleans and cuts every text, checks the shape and fixes the digest.
     ///
-    /// A choice that would allow something whose text was cut needs presence:
-    /// only the app, which loads the complete evidence, may then allow it. The
-    /// title counts, because it names the tool that would run.
+    /// A choice that would allow something whose text was cut, or whose end can
+    /// be out of sight, needs presence: only the app, which loads the complete
+    /// evidence, may then allow it. The title counts, because it names the tool
+    /// that would run.
     pub fn finish(self) -> Result<Card> {
         let (body, body_cut) = text::cut(&text::clean(&self.body), MAX_BODY);
         let line = |value: &str, limit| text::cut(&text::clean_line(value), limit);
         let (title, title_cut) = line(&self.title, MAX_TITLE);
         let mut parts = self.parts;
-        let mut cut_question = body_cut || title_cut;
+        let mut unseen = body_cut || title_cut || text::hides_its_end(&body);
         for part in &mut parts {
             let (header, cut) = line(&part.header, MAX_HEADER);
             part.header = header;
-            cut_question |= cut;
+            unseen |= cut;
             let (shown, cut) = text::cut(&text::clean(&part.text), MAX_TEXT);
+            unseen |= cut || text::hides_its_end(&shown);
             part.text = shown;
-            cut_question |= cut;
             for choice in &mut part.choices {
                 let (label, cut) = line(&choice.label, MAX_LABEL);
                 choice.label = label;
-                cut_question |= cut;
+                unseen |= cut;
             }
         }
-        if cut_question {
+        if unseen {
             for choice in parts.iter_mut().flat_map(|part| &mut part.choices) {
                 if matches!(choice.effect, Effect::Allow) {
                     choice.need = Level::Presence;
@@ -311,6 +312,9 @@ impl Card {
     }
 
     pub fn from_json(json: &[u8]) -> Result<Self> {
+        if json.len() > MAX_JSON {
+            return Err(Error::Size("card"));
+        }
         let card: Self = serde_json::from_slice(json).map_err(|_| Error::Json)?;
         card.check()?;
         Ok(card)

@@ -4,6 +4,13 @@
 /// Shown in place of a character that could hide or reorder text.
 pub const REPLACEMENT: char = '\u{fffd}';
 const ELLIPSIS: &str = " … ";
+/// Blanks in a row that are still layout: ten levels of indentation.
+const MAX_GAP: usize = 40;
+/// Line feeds within one gap: three empty lines.
+const MAX_GAP_LINES: usize = 4;
+/// Lines a phone shows of one text without scrolling. An estimate, not
+/// measured on a device; a full card body without line feeds takes fewer.
+const MAX_LINES: usize = 30;
 
 /// Characters that are invisible, or that change how others are drawn. The
 /// variation selectors `U+FE00..=U+FE0F` are left alone: common emoji end in
@@ -89,6 +96,30 @@ pub fn cut(text: &str, limit: usize) -> (String, bool) {
         format!("{}{ELLIPSIS}{}", &text[..head], &text[tail..]),
         true,
     )
+}
+
+/// Whether the end of `text` can be out of sight although nothing was cut:
+/// behind a gap that looks like the end, or below too many short lines. What
+/// fills the lines does not matter, because `#` hides as well as nothing does.
+pub fn hides_its_end(text: &str) -> bool {
+    let (mut gap, mut gap_lines, mut lines) = (0, 0, 1);
+    text.chars().any(|character| {
+        let feeds = usize::from(character == '\n');
+        lines += feeds;
+        if is_blank(character) {
+            gap += 1;
+            gap_lines += feeds;
+        } else {
+            (gap, gap_lines) = (0, 0);
+        }
+        gap > MAX_GAP || gap_lines > MAX_GAP_LINES || lines > MAX_LINES
+    })
+}
+
+/// Draws nothing. Unicode does not count the empty Braille pattern as a space,
+/// and a variation selector between two spaces must not split a gap.
+fn is_blank(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '\u{2800}' | '\u{fe00}'..='\u{fe0f}')
 }
 
 /// The start of `text` in at most `limit` bytes, with a mark when more follows.

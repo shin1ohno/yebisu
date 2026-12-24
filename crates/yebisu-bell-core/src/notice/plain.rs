@@ -77,7 +77,8 @@ impl Alert {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Brief {
     pub title: String,
-    /// The start of the card's body and questions; ends in `…` when more follows.
+    /// What is asked, then the start of the card's body; ends in `…` when more
+    /// follows.
     pub body: String,
     pub host_name: String,
     pub agent: String,
@@ -85,14 +86,22 @@ pub struct Brief {
 }
 
 impl Brief {
-    /// Everything of `card` that a brief may quote, in reading order. An agent's
-    /// own question often has no body; its text is in the parts.
+    /// Everything of `card` that a brief may quote, in the order in which a
+    /// phone shows a whole card. The questions come first: the body of a
+    /// `choice` only lists the options, and a long command would push the
+    /// warning in its question out of the brief.
     pub(super) fn words(card: &Card) -> String {
-        let parts = card.parts.iter().map(|part| part.text.as_str());
-        let texts: Vec<&str> = std::iter::once(card.body.as_str())
-            .chain(parts)
-            .filter(|text| !text.is_empty())
-            .collect();
+        let named = card.parts.len() > 1;
+        let mut texts: Vec<String> = Vec::new();
+        for part in &card.parts {
+            texts.push(if named && !part.header.is_empty() {
+                format!("【{}】{}", part.header, part.text)
+            } else {
+                part.text.clone()
+            });
+        }
+        texts.push(card.body.clone());
+        texts.retain(|text| !text.is_empty());
         text::start(&texts.join("\n"), MAX_BODY)
     }
 

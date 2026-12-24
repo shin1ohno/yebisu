@@ -244,7 +244,7 @@ pub fn answer(device: &Device, card: &Card, level: Level, picks: &[&[&str]]) -> 
         reply: None,
         request: request(1),
         sent_ms: 1_798_104_301_000,
-        surface: "phone".to_owned(),
+        surface: "notice".to_owned(),
         signature: String::new(),
     }
 }

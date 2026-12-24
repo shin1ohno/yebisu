@@ -1,7 +1,7 @@
 //! The signed answer envelope, and whether it fits the card it names.
 
 use crate::{
-    Error, Result,
+    Error, MAX_JSON, Result,
     card::{Card, Part},
     framed::{ANSWER, Framed},
     id::{DeviceId, Digest, HostId, QuestionId, RequestId},
@@ -55,6 +55,9 @@ pub enum Misfit {
 
 impl Answer {
     pub fn from_json(json: &[u8]) -> Result<Self> {
+        if json.len() > MAX_JSON {
+            return Err(Error::Size("answer"));
+        }
         let answer: Self = serde_json::from_slice(json).map_err(|_| Error::Json)?;
         answer.check()?;
         Ok(answer)

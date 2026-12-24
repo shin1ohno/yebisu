@@ -4,6 +4,7 @@ use super::{Random, Script, approval, choice, part, public, secret};
 use yebisu_bell_core::{
     card::{
         Card, Draft, Effect, Kind, MAX_BODY, MAX_HEADER, MAX_LABEL, MAX_NAME, MAX_TEXT, MAX_TITLE,
+        Part,
     },
     fleet::{Agent, AgentState, Host},
     id::{Epoch, HostId, PushId},
@@ -77,6 +78,52 @@ pub fn card(
         place: text(MAX_NAME),
         title: text(MAX_TITLE),
         body: text(MAX_BODY),
+        ..approval()
+    }
+    .finish()
+    .unwrap()
+}
+
+/// The longest description of an option in [`questions`]: two sentences. A card
+/// has no limit for it, because it only has to fit into the body.
+const DESCRIPTION: usize = 240;
+
+/// The body of an agent's own questions as the adapters write it: every option
+/// by number, with its label and a description.
+pub fn options(parts: &[Part], mut description: impl FnMut() -> String) -> String {
+    let mut lines = Vec::new();
+    for part in parts {
+        if parts.len() > 1 && !part.header.is_empty() {
+            lines.push(format!("【{}】", part.header));
+        }
+        for (index, choice) in part.choices.iter().enumerate() {
+            let line = format!("{}. {}: {}", index + 1, choice.label, description());
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
+/// [`card`] for an agent's own questions, with [`options`] as its body.
+pub fn questions(
+    random: &mut Random,
+    script: Script,
+    choices: &[usize],
+    mut length: impl FnMut(&mut Random, usize) -> usize,
+) -> Card {
+    let card = card(random, script, Kind::Choice, choices, &mut length);
+    let body = options(&card.parts, || {
+        let length = length(random, DESCRIPTION);
+        random.text(script, length)
+    });
+    Draft {
+        kind: card.kind,
+        title: card.title,
+        body,
+        parts: card.parts,
+        host_name: card.host_name,
+        agent: card.agent,
+        place: card.place,
         ..approval()
     }
     .finish()

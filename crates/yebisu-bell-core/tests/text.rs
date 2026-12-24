@@ -4,7 +4,7 @@
 mod support;
 
 use support::{Random, Script};
-use yebisu_bell_core::text::{REPLACEMENT, clean, clean_line, cut, is_plain, start};
+use yebisu_bell_core::text::{REPLACEMENT, clean, clean_line, cut, hides_its_end, is_plain, start};
 
 /// Unicode's `Default_Ignorable_Code_Point` without the variation selectors
 /// that emoji need, and every format character with a bidirectional or joining
@@ -132,6 +132,36 @@ fn the_end_of_a_long_command_stays() {
     let command = format!("echo {} ; rm -rf ~", "x".repeat(5_000));
     let (shown, was_cut) = cut(&command, 900);
     assert!(was_cut && shown.starts_with("echo xxx") && shown.ends_with("xxx ; rm -rf ~"));
+}
+
+/// Both sides of every edge, and each filler that draws nothing.
+#[test]
+fn a_gap_or_many_lines_can_hide_an_end() {
+    let gap = |filler: &str, count| hides_its_end(&format!("ls{}rm", filler.repeat(count)));
+    for filler in [" ", "\u{a0}", "\u{3000}", "\u{2003}", "\u{2800}"] {
+        assert_eq!([gap(filler, 40), gap(filler, 41)], [false, true]);
+    }
+    assert_eq!([gap("\n", 4), gap("\n", 5)], [false, true]);
+    // Spaces on the empty lines, and selectors that draw nothing themselves.
+    assert!(gap(" \n", 5) && gap("\n\u{3000}", 5));
+    assert!(gap(" \u{fe0f}", 21) && gap("\n\u{fe0e}", 5));
+    // Lines with something on them.
+    for filler in ["\n#", "\n.", "\n:", "\ntrue"] {
+        assert_eq!([gap(filler, 29), gap(filler, 30)], [false, true]);
+    }
+}
+
+#[test]
+fn ordinary_text_hides_nothing() {
+    let script = format!(
+        "cat > a.py <<'EOF'\nimport os\n\n\ndef main():\n{}return 1\n\n\n\nmain()\nEOF\n",
+        "    ".repeat(9)
+    );
+    for text in ["", "ls", " ", "計画\n\n1. 試験 ❤️ ❤️ ❤️\n2. 実装", &script] {
+        assert!(!hides_its_end(text), "{text}");
+    }
+    // A full body without line feeds is as high as a body may be.
+    assert!(!hides_its_end(&"word ".repeat(180)));
 }
 
 #[test]
