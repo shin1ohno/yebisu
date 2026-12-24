@@ -5,7 +5,7 @@ use super::{pointer, table};
 use crate::{
     mod_view::{
         Selection, TextView,
-        markdown::{Block, Body, Document, Look, Piece, Place},
+        markdown::{Block, Body, Document, Look, Piece, Place, Word},
     },
     shell::{
         style::{color, metric, radius, tint, weight},
@@ -248,8 +248,15 @@ fn style(look: Look) -> HighlightStyle {
     let line = px(metric::LINE);
     let color = if look.link.is_some() {
         Some(color::ACCENT)
+    } else if look.image.is_some() {
+        Some(color::MUTED)
     } else {
-        look.image.map(|_| color::MUTED)
+        look.word.map(|word| match word {
+            Word::Keyword => color::ACCENT,
+            Word::Text => color::GREEN,
+            Word::Comment => color::MUTED,
+            Word::Number => color::YELLOW,
+        })
     };
     let background = look.mark.map(rgba);
     HighlightStyle {

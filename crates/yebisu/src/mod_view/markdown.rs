@@ -8,6 +8,7 @@ mod html;
 mod inline;
 mod marks;
 mod rich;
+mod syntax;
 
 use std::sync::Arc;
 use yebisu_mod_wire::TextFormat;
@@ -61,6 +62,8 @@ pub(crate) struct Look {
     pub(crate) link: Option<usize>,
     /// Which of [`Piece::images`] this text stands for.
     pub(crate) image: Option<usize>,
+    /// What a word of code is.
+    pub(crate) word: Option<Word>,
     /// The mod's highlight behind it, 0xRRGGBBAA.
     pub(crate) mark: Option<u32>,
 }
@@ -233,6 +236,7 @@ impl Document {
 }
 
 pub(crate) use marks::Mark;
+pub(crate) use syntax::Word;
 
 /// A document while it is read.
 struct Writer<'a> {
@@ -269,7 +273,14 @@ impl Writer<'_> {
     }
 
     fn code(&mut self, place: Place, language: &str, text: &str) {
-        let piece = self.piece(Piece::plain(text));
+        let mut piece = Piece::plain(text);
+        if let Some(parts) = syntax::parts(language, text)
+            && let Some(left) = self.budget.parts.checked_sub(parts.len())
+        {
+            self.budget.parts = left;
+            piece.parts = parts;
+        }
+        let piece = self.piece(piece);
         let body = Body::Code {
             piece,
             language: language.to_owned(),

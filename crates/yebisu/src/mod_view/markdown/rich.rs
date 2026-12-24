@@ -199,6 +199,7 @@ impl Open {
             code: self.code > 0,
             link: self.link,
             image: self.image,
+            word: None,
             mark: None,
         }
     }
