@@ -248,6 +248,9 @@ impl Engine {
 
     /// Keys sent whose result no screen has shown yet.
     pub fn waiting(&self) -> usize {
+        if self.editor.is_on() {
+            return self.editor.waiting();
+        }
         self.pending.iter().filter(|pending| pending.whole).count()
     }
 

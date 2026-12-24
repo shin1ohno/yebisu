@@ -162,6 +162,11 @@ impl Editor {
             .collect()
     }
 
+    /// Keys sent whose result no screen has shown yet.
+    pub(crate) fn waiting(&self) -> usize {
+        self.pending.iter().filter(|sent| sent.whole).count()
+    }
+
     pub(crate) fn waiting_since(&self) -> Option<Duration> {
         self.pending.front().map(|sent| sent.at)
     }

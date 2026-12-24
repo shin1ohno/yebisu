@@ -168,6 +168,7 @@ fn typing_goes_on_before_the_mode_is_seen() {
     let mut desk = Desk::new("vim", &FILE, 0, 0);
     desk.wait(300).text("A").text("ly");
     assert_eq!(desk.row(0), "   ly");
+    assert_eq!(desk.engine.waiting(), 3);
     assert_eq!(desk.caret(), Some((5, 0)));
 }
 
