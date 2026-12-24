@@ -28,6 +28,9 @@ enum Event {
     },
     #[cfg(test)]
     Missed,
+    /// A terminal's own event: its address, the type and the data.
+    #[cfg(test)]
+    Terminal(String, &'static str, Value),
 }
 
 #[derive(Default)]
@@ -46,6 +49,9 @@ struct State {
     finished: BTreeMap<String, String>,
     /// `terminal.list`s still to fail.
     list_failures: usize,
+    /// `events.subscribe` is refused: no event stream.
+    #[cfg(test)]
+    no_events: bool,
     /// `doc.set`s wait unanswered until `release_sets` (`hold_sets`).
     held: bool,
     /// `doc.set`s waiting now.
@@ -157,6 +163,10 @@ impl Store {
                         |error| error["data"]["kind"].clone(), |_| json!("ok"))}),
                 );
                 Some(answer)
+            }
+            #[cfg(test)]
+            "events.subscribe" if self.lock().no_events => {
+                Some(Err(refusal("unavailable", "no events")))
             }
             "terminal.list" => {
                 let mut state = self.lock();
@@ -283,6 +293,10 @@ impl Store {
                     #[cfg(test)]
                     Event::Missed => json!({"jsonrpc": "2.0", "method": "missed",
                     "params": {"seq": seq, "terminals": []}}),
+                    #[cfg(test)]
+                    Event::Terminal(terminal, kind, data) => json!({"jsonrpc": "2.0",
+                    "method": "event", "params": {"seq": seq, "type": kind,
+                        "terminal": terminal, "data": data}}),
                 };
                 format!("{line}\n").into_bytes()
             });
@@ -439,11 +453,21 @@ impl Store {
         self.lock().sets.clone()
     }
 
-    /// `address` is listed as finished for `reason` from now on.
+    /// `address` is listed as finished for `reason` from now on, and the
+    /// subscribed connections hear it.
     pub(crate) fn finish(&self, address: &str, reason: &str) {
-        self.lock()
-            .finished
-            .insert(address.to_owned(), reason.to_owned());
+        let mut state = self.lock();
+        state.finished.insert(address.to_owned(), reason.to_owned());
+        state.events.push(Event::Terminal(
+            address.to_owned(),
+            "finished",
+            json!({"reason": reason}),
+        ));
+    }
+
+    /// `events.subscribe` is refused from now on.
+    pub(crate) fn refuse_events(&self) {
+        self.lock().no_events = true;
     }
 
     /// The next `count` `terminal.list`s fail.

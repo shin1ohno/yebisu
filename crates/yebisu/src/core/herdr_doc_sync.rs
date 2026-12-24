@@ -3,13 +3,19 @@
 //!
 //! A core call can wait for herdr-core's call timeout (10 s), so neither the
 //! UI thread nor the worker loop reads the document. This thread reads it
-//! once at the start, again on every `doc` event for `herdr-app` newer than
-//! the version it holds and on every `missed`, and at least every
-//! `DOC_POLL` whatever the event stream does; a stream that ended is opened
+//! once at the start and again on every `doc` event for `herdr-app` newer
+//! than the version it holds and on every `missed`. While the event stream
+//! is open that is enough: the document can be 1 MiB, so an unchanged one is
+//! fetched again only every `SAFETY_POLLS` periods (60 s), in case the core
+//! lost an event without saying so (`herdr_doc_pace`). Without a stream, or
+//! while something is unsettled (a failed read, an ended pane that needs its
+//! second read), it is read every `DOC_POLL`; a stream that ended is opened
 //! again at the next poll. With each read it lists the live terminals (a
-//! document block whose terminal is gone is not drawn). The result goes into
-//! a latest-state mailbox the session owns; a change marks the shared `Live`
-//! dirty, and the worker, the only publisher of the session's rows, takes it.
+//! document block whose terminal is gone is not drawn); a terminal's own
+//! event lists them again, at most once per period, without the document.
+//! The result goes into a latest-state mailbox the session owns; a change
+//! marks the shared `Live` dirty, and the worker, the only publisher of the
+//! session's rows, takes it.
 //!
 //! The same thread writes (#144 D4): the worker queues intents, and this
 //! thread applies each to the latest document, checks it (D-4) and sends it
@@ -24,10 +30,15 @@
 use super::{
     ended_spaces::{self, Listing, Tracker},
     herdr_doc::{self, Applied, Intent, View, WriteCheck},
+    herdr_doc_pace::{Look, Pace, lists_again},
 };
 use crate::live::Live;
 use serde_json::Value;
-use sheprd_core_client::{CoreBackend, Error as CoreError, event::Notice, wire::TerminalState};
+use sheprd_core_client::{
+    CoreBackend, Error as CoreError,
+    event::Notice,
+    wire::{Doc, TerminalState},
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -39,7 +50,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longest the document goes unread, events or not (Design B-2, AC3).
+/// The longest the document goes unread without an event stream (Design
+/// B-2, AC3); with one, `herdr_doc_pace::SAFETY_POLLS` times this.
 pub(crate) const DOC_POLL: Duration = Duration::from_secs(5);
 /// How long one wait for events lasts before the stop flag is checked.
 const EVENT_WAIT: Duration = Duration::from_millis(250);
@@ -290,6 +302,7 @@ impl DocSync {
             boot,
             tracker: Tracker::new(plan.period),
             due: Vec::new(),
+            settled: false,
         };
         let mut unsent_taken = writes_ready.load(Ordering::Acquire);
         let mut unsent = if unsent_taken {
@@ -307,32 +320,37 @@ impl DocSync {
                 // Dropped when this thread ends: the guard's bounded wait.
                 let _ended = ended_tx;
                 let mut events = None;
-                let mut last_read: Option<Instant> = None;
+                let mut pace = Pace::new(reader.period);
                 while !stopped() {
-                    let mut due = last_read.is_none_or(|at| at.elapsed() >= reader.period);
+                    let mut due = pace.due(Instant::now(), events.is_some() && reader.settled);
                     if due && events.is_none() {
                         events = reader.backend.core().subscribe().ok();
                     }
                     match events.as_mut() {
                         Some(subscription) => match subscription.next(EVENT_WAIT) {
-                            Ok(notices) => due |= notices.iter().any(|n| reader.news(n)),
+                            Ok(notices) => {
+                                due |= notices.iter().any(|n| reader.news(n));
+                                if notices.iter().any(lists_again) {
+                                    pace.terminals_changed();
+                                }
+                            }
                             // Polled from now on; opened again at the next poll.
                             Err(_) => events = None,
                         },
                         None => wait(EVENT_WAIT, &stopped),
                     }
-                    let read = due && !stopped();
-                    if read {
-                        reader.read(&stopped);
-                        last_read = Some(Instant::now());
+                    let look = pace.look(Instant::now(), due).filter(|_| !stopped());
+                    if let Some(look) = look {
+                        reader.look(look, &stopped);
+                        pace.looked(Instant::now(), look);
                     }
                     #[cfg(test)]
                     crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-before-write");
                     if writes_ready.load(Ordering::Acquire) && !stopped() {
-                        if read {
+                        if look.is_some() {
                             reader.remove_ended(&stopped);
                         }
-                        if last_read.is_some() {
+                        if pace.has_read() {
                             if !unsent_taken {
                                 unsent = self::unsent().remove(&reader.host);
                                 unsent_taken = true;
@@ -403,6 +421,9 @@ struct Reader {
     tracker: Tracker,
     /// The removals the last read made due.
     due: Vec<Intent>,
+    /// The last look was complete and left nothing to look at again: only
+    /// an event can change what it found.
+    settled: bool,
 }
 
 impl Reader {
@@ -421,9 +442,19 @@ impl Reader {
     }
 
     fn read(&mut self, stopped: &impl Fn() -> bool) {
+        self.look(Look::Document, stopped);
+    }
+
+    /// One look: the document (or, for `Look::Terminals`, the one held),
+    /// then the full terminal list.
+    fn look(&mut self, look: Look, stopped: &impl Fn() -> bool) {
         let core = self.backend.core();
-        self.doc = None;
-        let read = match core.doc_get(herdr_doc::NAME) {
+        let held = self.doc.take().filter(|_| look == Look::Terminals);
+        let answer = match held {
+            Some((value, version)) => Ok(Doc { value, version }),
+            None => core.doc_get(herdr_doc::NAME),
+        };
+        let read = match answer {
             Ok(doc) => {
                 self.held = Some(doc.version);
                 match herdr_doc::parse_view(&doc.value) {
@@ -451,6 +482,7 @@ impl Reader {
         // The full list, after the document: every terminal it names was
         // made before it was read. A failed list keeps the last one: a pane
         // is not dropped for it, and no space is removed.
+        let mut asked = true;
         let listing = core.list(true).ok().map(|list| {
             let listing = Listing::new(&list.terminals);
             self.busy = list
@@ -467,10 +499,11 @@ impl Reader {
                 .collect();
             listing
         });
+        let complete = listing.is_some() && !matches!(read, Read::Unavailable(_));
         self.due = match (&self.doc, &read, listing) {
             (Some((value, _)), Read::Readable(view), Some(mut listing)) => {
                 let unlisted = ended_spaces::unlisted(value, view, &listing);
-                confirm_unlisted(core, &mut listing, unlisted, stopped);
+                asked = confirm_unlisted(core, &mut listing, unlisted, stopped);
                 let found = ended_spaces::ended(value, view, &listing);
                 self.tracker.observe(&self.boot, Instant::now(), found)
             }
@@ -479,9 +512,11 @@ impl Reader {
                 Vec::new()
             }
         };
+        let mut named = true;
         if let Read::Readable(view) = &read {
-            self.name_spaces(view, stopped);
+            named = self.name_spaces(view, stopped);
         }
+        self.settled = complete && asked && named && !self.tracker.waiting();
         let snapshot = DocSnapshot {
             version: self.held.unwrap_or_default(),
             read,
@@ -499,13 +534,14 @@ impl Reader {
 
     /// Asks the host for the automatic names when the folders of unnamed
     /// spaces changed, at most once per poll period. Never in tests or in
-    /// the Simulator QA mode, which have no host to ask.
+    /// the Simulator QA mode, which have no host to ask. False when changed
+    /// folders still wait for the period to pass.
     #[cfg_attr(not(all(target_os = "ios", not(test))), allow(unused_variables))]
-    fn name_spaces(&mut self, view: &View, stopped: &impl Fn() -> bool) {
+    fn name_spaces(&mut self, view: &View, stopped: &impl Fn() -> bool) -> bool {
         #[cfg(all(target_os = "ios", not(test)))]
         {
             if cfg!(target_abi = "sim") && std::env::var_os("YEBISU_CORE_QA").is_some() {
-                return;
+                return true;
             }
             let mut folders = view
                 .spaces
@@ -515,12 +551,13 @@ impl Reader {
                 .collect::<Vec<_>>();
             folders.sort();
             folders.dedup();
-            let fresh = self
-                .asked
-                .as_ref()
-                .is_some_and(|(asked, at)| *asked == folders || at.elapsed() < self.period);
-            if folders.is_empty() || fresh {
-                return;
+            if folders.is_empty() {
+                return true;
+            }
+            if let Some((asked, at)) = &self.asked
+                && (*asked == folders || at.elapsed() < self.period)
+            {
+                return *asked == folders;
             }
             self.asked = Some((folders.clone(), Instant::now()));
             if let Some(names) =
@@ -529,6 +566,7 @@ impl Reader {
                 self.names = names;
             }
         }
+        true
     }
 }
 
@@ -634,16 +672,17 @@ impl Reader {
 /// terminal the full list left out, as the official app does before it
 /// removes a pane (`check_closed`): only a `not_found` refusal ends one.
 /// Any other answer keeps it; an error or a timeout keeps it and every
-/// terminal not asked about yet, until a later read (issue 222).
+/// terminal not asked about yet, until a later read (issue 222). False
+/// when that later read has to ask again.
 fn confirm_unlisted(
     core: &sheprd_core_client::Core,
     listing: &mut Listing,
     unlisted: Vec<String>,
     stopped: &impl Fn() -> bool,
-) {
+) -> bool {
     for address in unlisted {
         if stopped() {
-            return;
+            return false;
         }
         match core.get(&address) {
             Err(CoreError::Refused {
@@ -652,10 +691,11 @@ fn confirm_unlisted(
             Ok(_) => {}
             Err(error) => {
                 tracing::info!(%error, "Herdr 2 terminal check; panes kept");
-                return;
+                return false;
             }
         }
     }
+    true
 }
 
 fn wait(period: Duration, stopped: &impl Fn() -> bool) {

@@ -29,6 +29,7 @@ mod start_selection;
 mod herdr_doc;
 #[cfg(test)]
 mod herdr_doc_close_tests;
+mod herdr_doc_pace;
 mod herdr_doc_prune;
 #[cfg(test)]
 mod herdr_doc_prune_tests;

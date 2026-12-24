@@ -11,6 +11,17 @@ The document's shape comes from reading the official app 0.1.15 and herdr-core
 0.1.20. yebisu's developers cannot run either, so the promise below is held by
 fixtures and tests, and checked against a real document whenever one is added.
 
+## When it is read
+
+A read is the whole document, up to 1 MiB, so it follows the core's events
+(`core/herdr_doc_pace.rs`): once per connection, then on a `doc` event with a
+newer version and on `missed`. While the event stream is open and nothing is
+unsettled, an unchanged document is fetched again only every 60 s, in case an
+event was lost without a `missed`. Without a stream, after a failed read or
+list, and while an ended pane waits for its second read, it is read every 5 s.
+A terminal's own event (`finished`, `foreground`, ...) lists the terminals
+again, at most every 5 s, without the document.
+
 ## Compatibility promise
 
 yebisu keeps these, and its fixtures and checks test them:
