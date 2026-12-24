@@ -11,7 +11,7 @@ use crate::{
         TERMINAL_MIN_WIDTH, TerminalFit, TooSmall,
     },
     shell::{
-        ChromeState,
+        ChromeState, design,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
@@ -213,7 +213,6 @@ impl Smoke {
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
             .size_full()
             .pt(px(geometry.top))
             .pl(px(geometry.left))
@@ -227,6 +226,9 @@ impl Smoke {
                     .size_full()
                     .flex()
                     .flex_col()
+                    .when(design::current().remembers_agents(), |frame| {
+                        frame.capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+                    })
                     .child(bar)
                     .child(rule())
                     .children(pager.map(|pager| pager.render(cx)))

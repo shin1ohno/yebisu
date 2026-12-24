@@ -86,6 +86,8 @@ pub(crate) struct DigestState {
     /// The last picture of the shown terminal, for when its link is lost.
     pub(super) picture: Option<(u64, Frame)>,
     sleep: Option<Subscription>,
+    /// When the next frame is drawn although nothing happens.
+    wakes: Option<Instant>,
 }
 
 impl std::fmt::Debug for DigestState {
@@ -217,20 +219,34 @@ impl Smoke {
         // A host that keeps dialing becomes unreachable without an event.
         let state = &self.shell.digest;
         if state.dialing.keys().any(|link| !state.down.contains(link)) {
-            Self::draw_after(DIALING, cx);
+            self.draw_after(DIALING, cx);
         }
     }
 
-    fn draw_after(wait: Duration, cx: &mut Context<Self>) {
+    /// Draws again after `wait`: some things happen because time passes and
+    /// nothing else does. One timer at a time, the earliest one wanted.
+    fn draw_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let at = Instant::now() + wait;
+        let state = &mut self.shell.digest;
+        if state.wakes.is_some_and(|wakes| wakes <= at) {
+            return;
+        }
+        state.wakes = Some(at);
         cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = weak.update(cx, |_, cx| cx.notify());
+            let _ = weak.update(cx, |this, cx| {
+                let state = &mut this.shell.digest;
+                if state.wakes == Some(at) {
+                    state.wakes = None;
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
 
     /// iPadOS puts the app aside: links may end while nothing is drawn.
-    fn digest_sleeps(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+    pub(crate) fn digest_sleeps(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
         let leaves = match phase {
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => true,
             AppLifecyclePhase::Inactive => false,
@@ -336,7 +352,7 @@ impl Smoke {
         let waited = now.saturating_duration_since(since);
         if waited < DWELL {
             if unseen(state) || state.recent.first() != state.shown.0.first() {
-                Self::draw_after(DWELL - waited, cx);
+                self.draw_after(DWELL - waited, cx);
             }
             return;
         }
@@ -369,6 +385,9 @@ impl Smoke {
             state.since = state.ledger.looked;
         }
         if state.absence.is_none() {
+            let looked = state.ledger.looked.unwrap_or(now);
+            let left = (looked + minutes.saturating_mul(60)).saturating_sub(now);
+            self.draw_after(Duration::from_secs(left.max(1)), cx);
             return;
         }
         let news = state.count() > 0 || !state.down.is_empty();

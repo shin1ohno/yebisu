@@ -6,7 +6,7 @@
 //! bar). L0 `layout::compute` decides every size; the frame only places the
 //! slots in that order. The legacy toolbar and bands stay inside the
 //! terminal body until L2b retires them (plan v2 5.1 rule 1).
-use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
+use super::{ChromeState, HerdrKind, design, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
     layout::{self, ControlsReach, Insets, Layout, RULE, Rect, Size},
@@ -442,7 +442,9 @@ impl Smoke {
             .bg(rgb(color::BACKGROUND))
             .text_color(rgb(color::TEXT))
             .relative()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+            .when(design::current().remembers_agents(), |frame| {
+                frame.capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+            })
             .child(columns)
             .children(dock)
             .when_some(layout.key_band, |frame, band| {

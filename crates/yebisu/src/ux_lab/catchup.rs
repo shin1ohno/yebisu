@@ -8,6 +8,7 @@ use super::{
     fleet::{AgentSpec, FleetSpec, HostSpec, Question, SpaceSpec, Step},
     screen::{Device, Look, Screen},
 };
+use gpui::{AppLifecyclePhase, EntityInputHandler as _};
 use serde_json::json;
 use std::time::Duration;
 
@@ -180,7 +181,10 @@ impl Lab {
             return;
         };
         let picture = self.screen.picture().unwrap_or_else(|e| panic!("{e}"));
-        let file = format!("{}-{}.png", self.name, self.shots);
+        let file = format!(
+            "{}-{}-{}.png",
+            self.name, self.screen.device.width, self.shots
+        );
         self.shots += 1;
         let path = std::path::Path::new(&folder).join(file);
         picture.save(path).unwrap_or_else(|e| panic!("{e}"));
@@ -213,6 +217,28 @@ impl Lab {
             .texts
             .iter()
             .any(|text| text.text.contains(words))
+    }
+
+    /// The input method draws its candidates at the bounds the field answers;
+    /// they are those of the letters drawn.
+    fn candidates_stand_under(&mut self, words: &str) {
+        let end = words.encode_utf16().count();
+        let answered = self.screen.app(|this, window, cx| {
+            let field = this.actions.palette.session.as_ref()?.field.clone();
+            field.update(cx, |field, cx| {
+                field.bounds_for_range(0..end, gpui::Bounds::default(), window, cx)
+            })
+        });
+        let answered = answered.unwrap_or_else(|e| panic!("{e}"));
+        let look = self.look();
+        let drawn = look.texts.iter().find(|text| text.text == words);
+        let (Some(at), Some(drawn)) = (answered, drawn) else {
+            panic!("{answered:?} for {:?}", look.texts);
+        };
+        let near = |a: gpui::Pixels, b: gpui::Pixels| f32::from(a - b).abs() < 4.;
+        assert!(near(at.left(), drawn.bounds.left()), "{at:?} {drawn:?}");
+        assert!(near(at.right(), drawn.bounds.right()), "{at:?} {drawn:?}");
+        assert!(at.top() <= drawn.bounds.top() && at.bottom() >= drawn.bounds.bottom());
     }
 
     /// What reached the agents: (host, terminal, what), without their phases.
@@ -338,6 +364,7 @@ fn finder() {
         assert!(lab.screen.hands.mark("てすと"));
         lab.wait(200);
         assert_eq!(rows(&mut lab), ["finder-row-studio-t3"]);
+        lab.candidates_stand_under("てすと");
         lab.picture();
         assert!(lab.screen.hands.mark("テスト"));
         // Return ends the composition; the next one opens.
@@ -358,6 +385,15 @@ fn finder() {
         assert_eq!(received[0].1, "t3");
         // Another host, by a slip of the finger and its space.
         lab.tap("finder-open");
+        // Those that wait, then the one shown before; it is shown now.
+        assert_eq!(
+            rows(&mut lab)[..3],
+            [
+                "finder-row-studio-t4",
+                "finder-row-mini-t1",
+                "finder-row-mini-t2"
+            ]
+        );
         for letter in [
             "i", "n", "f", "r", "a", " ", "t", "e", "r", "a", "f", "o", "r", "m",
         ] {
@@ -371,6 +407,10 @@ fn finder() {
         assert!(lab.reads("state lock held"));
         assert!(!lab.offers("filter-clear"));
         lab.picture();
+        // Going back: right after the waiting agents.
+        lab.tap("finder-open");
+        assert_eq!(rows(&mut lab)[2], "finder-row-studio-t3");
+        lab.tap("finder-close");
     }
 }
 
@@ -424,7 +464,7 @@ fn lost() {
         }
         lab.tap("digest-show");
         assert!(lab.reads("NOT REACHABLE · 2"));
-        assert!(lab.reads("Last live"));
+        assert!(lab.reads("not live since"));
         lab.picture();
         lab.tap("digest-close");
         for host in ["studio", "mini"] {
@@ -457,5 +497,49 @@ fn restart() {
     lab.tap("digest-show");
     assert!(lab.reads("FINISHED · 2") && lab.reads("FAILED · 1"));
     assert!(!lab.reads("夜間バッチの再実行"));
+    lab.picture();
+}
+
+/// The summary comes back after an absence, never into somebody's typing.
+#[test]
+#[ignore = "UX lab"]
+fn away() {
+    let mut design = all_on();
+    design["digest_after_min"] = json!(1);
+    let mut lab = Lab::boot("away", design, Device::default());
+    lab.tap("digest-close");
+    lab.tap("sidebar-core-space-studio-default\0sp000000000000000000000000000001");
+    // Reading and typing for longer than the absence takes.
+    for _ in 0..4 {
+        lab.wait(20_000);
+        assert!(lab.screen.hands.insert("a"));
+        assert!(!lab.offers("digest-close"));
+    }
+    // The iPad lies there with the app on the screen.
+    lab.wait(62_000);
+    assert!(lab.offers("digest-close"));
+    assert!(lab.reads("1 min ago"));
+    lab.picture();
+    lab.tap("digest-close");
+    let phase = |lab: &mut Lab, phase| {
+        let set = lab.screen.app(|this, _, cx| {
+            this.digest_sleeps(phase, cx);
+            this.lifecycle(phase, cx);
+        });
+        set.unwrap_or_else(|e| panic!("{e}"));
+    };
+    // Away for a moment: the links come back, the summary does not.
+    phase(&mut lab, AppLifecyclePhase::Background);
+    lab.wait(5000);
+    phase(&mut lab, AppLifecyclePhase::Active);
+    lab.wait(3000);
+    assert!(!lab.offers("digest-close") && !lab.offers("stale-reconnect"));
+    // Another app for longer than a minute.
+    phase(&mut lab, AppLifecyclePhase::Background);
+    lab.wait(65_000);
+    phase(&mut lab, AppLifecyclePhase::Active);
+    lab.wait(3000);
+    assert!(lab.offers("digest-close"));
+    assert!(lab.reads("WAITING FOR YOU · 3"));
     lab.picture();
 }

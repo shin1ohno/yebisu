@@ -334,3 +334,7 @@ impl Smoke {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "roster_tests.rs"]
+mod checks;

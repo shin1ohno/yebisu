@@ -163,7 +163,8 @@ impl Smoke {
                 .relative()
                 .flex_none()
                 .child(item)
-                .child(mark.absolute().top(px(3.)).left(px(2.)))
+                // Clear of the dot in the item's middle.
+                .child(mark.absolute().top(px(3.)).left_0().px(px(2.)))
                 .into_any_element(),
             None => item,
         }

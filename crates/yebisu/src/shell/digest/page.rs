@@ -4,14 +4,14 @@
 use super::{
     groups::{self, Line},
     ledger::{Link, News},
-    roster::Member,
+    roster::{Member, RosterHost},
     unix_now,
 };
 use crate::{
     app::Smoke,
     core::tail::Tails,
     shell::{
-        HerdrKind,
+        HerdrKind, design,
         herdr2_frame::session::split_pane_identity,
         sidebar::{AgentIdentity, model::HostLink},
         sidebar_status::SidebarStatus,
@@ -27,12 +27,27 @@ use gpui::{
 const COLUMN: f32 = 980.;
 /// From here an agent fits on one line; below it takes two.
 const WIDE: f32 = 700.;
+/// From here questions and results stand side by side, if the design says so.
+const SIDE_BY_SIDE: f32 = 1100.;
 const HEADER: f32 = 64.;
 const NARROW_ROW: f32 = 56.;
 const NAME: f32 = 230.;
 const PLACE: f32 = 180.;
+const HALF_NAME: f32 = 190.;
+const HALF_PLACE: f32 = 150.;
 const STATUS: f32 = 76.;
 const TIME: f32 = 76.;
+
+/// How much of an agent a row tells.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    /// One line with its state and the time, when any row has one.
+    Line { timed: bool },
+    /// One line in half the window: the heading alone tells the state.
+    Half,
+    /// Name and place, the words below them.
+    Two,
+}
 
 /// A text button on a raised ground.
 fn button(id: &'static str, label: &str, ink: u32) -> Stateful<Div> {
@@ -138,11 +153,25 @@ impl Smoke {
         let page = self.shell.digest.page.as_ref()?;
         let (focus, scroll) = (page.focus.clone(), page.scroll.clone());
         let (selected, notice) = (page.selected.clone(), page.notice.clone());
-        let width = f32::from(window.viewport_size().width).min(COLUMN);
-        let wide = width >= WIDE;
         let state = &self.shell.digest;
         let lines = groups::lines(&state.roster, &state.ledger, &page.order);
-        let timed = lines.iter().any(|line| line.since.is_some());
+        let results = lines.iter().any(|line| line.news != News::Waits);
+        let asked = lines.iter().any(|line| line.news == News::Waits);
+        let width = f32::from(window.viewport_size().width);
+        // Two columns only when there is something for each.
+        let halves = design::current().digest_columns
+            && width >= SIDE_BY_SIDE
+            && asked
+            && (results || !state.down.is_empty());
+        let width = if halves { width } else { width.min(COLUMN) };
+        let wide = width >= WIDE;
+        let shape = match (halves, wide) {
+            (true, _) => Shape::Half,
+            (false, true) => Shape::Line {
+                timed: lines.iter().any(|line| line.since.is_some()),
+            },
+            (false, false) => Shape::Two,
+        };
         let mut list = div()
             .id("digest-list")
             .debug_selector(|| "digest-list".into())
@@ -154,6 +183,8 @@ impl Smoke {
             .pb(px(metric::SIDE))
             .overflow_y_scroll()
             .track_scroll(&scroll);
+        let half = || div().flex().flex_col().flex_1().min_w_0();
+        let (mut asks, mut rest) = (half(), half());
         for news in News::ALL {
             let group: Vec<&Line> = lines.iter().filter(|line| line.news == news).collect();
             if group.is_empty() {
@@ -165,13 +196,27 @@ impl Smoke {
                 News::Finished => color::GREEN,
             };
             let label = format!("{} · {}", news.heading(), group.len());
-            list = list.child(heading(label, ink));
+            let mut rows = div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .child(heading(label, ink));
             for line in group {
                 let chosen = selected.as_ref() == Some(&line.id);
-                list = list.child(self.digest_row(line, (wide, timed), chosen, cx));
+                rows = rows.child(self.digest_row(line, shape, chosen, cx));
+            }
+            if news == News::Waits {
+                asks = asks.child(rows);
+            } else {
+                rest = rest.child(rows);
             }
         }
-        let list = self.digest_hosts(list, lines.is_empty(), cx);
+        let rest = self.digest_hosts(rest, lines.is_empty(), cx);
+        list = if halves {
+            list.child(div().flex().flex_none().w_full().child(asks).child(rest))
+        } else {
+            list.child(asks.flex_none()).child(rest.flex_none())
+        };
         let seen = |cx: &mut Context<Self>| {
             button("digest-seen", "Mark all seen", color::ACCENT)
                 .on_click(cx.listener(|this, _, window, cx| this.mark_all_seen(window, cx)))
@@ -207,7 +252,7 @@ impl Smoke {
                             .child(self.digest_summary(&lines)),
                     ),
             )
-            .when(wide && !lines.is_empty(), |header| header.child(seen(cx)))
+            .when(wide && results, |header| header.child(seen(cx)))
             .child(
                 button("digest-close", "Close", color::TEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.close_digest(window, cx))),
@@ -216,11 +261,11 @@ impl Smoke {
             .flex()
             .flex_col()
             .size_full()
-            .max_w(px(COLUMN))
+            .max_w(px(width))
             .child(header)
             .children(notice.map(|why| note(why).text_color(rgb(color::RED))))
             .child(list)
-            .when(!wide && !lines.is_empty(), |column| {
+            .when(!wide && results, |column| {
                 column.child(
                     div()
                         .flex()
@@ -283,7 +328,7 @@ impl Smoke {
     fn digest_row(
         &self,
         line: &Line,
-        (wide, timed): (bool, bool),
+        shape: Shape,
         chosen: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -348,8 +393,9 @@ impl Smoke {
             .rounded(px(radius::CONTROL))
             .when(chosen, |row| row.bg(Hsla::from(tint::SELECTED)))
             .child(dot(status.dot_color()));
-        let row = if wide {
-            row.h(px(metric::TOUCH))
+        let row = match shape {
+            Shape::Line { timed } => row
+                .h(px(metric::TOUCH))
                 .child(name(div().flex_none().w(px(NAME))))
                 .child(word.w(px(STATUS)))
                 .child(words)
@@ -357,9 +403,13 @@ impl Smoke {
                 .when(timed, |row| {
                     let column = quiet(div().flex_none().w(px(TIME)));
                     row.child(column.text_right().children(time))
-                })
-        } else {
-            row.h(px(NARROW_ROW)).child(
+                }),
+            Shape::Half => row
+                .h(px(metric::TOUCH))
+                .child(name(div().flex_none().w(px(HALF_NAME))))
+                .child(words)
+                .child(quiet(div().flex_none().max_w(px(HALF_PLACE))).child(place)),
+            Shape::Two => row.h(px(NARROW_ROW)).child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -376,7 +426,7 @@ impl Smoke {
                             .child(word),
                     )
                     .child(div().flex().child(words)),
-            )
+            ),
         };
         row.on_click(cx.listener(move |this, _, window, cx| {
             this.open_from_digest(&target, window, cx);
@@ -386,18 +436,15 @@ impl Smoke {
 
     /// The hosts that cannot be reached, those still dialing, and how many
     /// agents work on.
-    fn digest_hosts(
-        &self,
-        mut list: Stateful<Div>,
-        quiet: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn digest_hosts(&self, mut list: Div, quiet: bool, cx: &mut Context<Self>) -> Div {
         let state = &self.shell.digest;
         if !state.down.is_empty() {
             let label = format!("NOT REACHABLE · {}", state.down.len());
             list = list.child(heading(label, color::MUTED));
-            for link in &state.down {
-                list = list.child(self.digest_host(link, cx));
+            // In the order of the saved hosts, as everywhere.
+            let hosts = state.roster.hosts.iter().map(RosterHost::key);
+            for link in hosts.filter(|link| state.down.contains(link)) {
+                list = list.child(self.digest_host(&link, cx));
             }
         }
         let live = state.roster.members.iter().filter(|m| m.lost.is_none());
@@ -435,17 +482,18 @@ impl Smoke {
             .filter(|member| super::roster::belongs(member, link))
             .collect();
         let now = unix_now();
-        let mut detail = state.ledger.live.get(link).map_or_else(
-            || "Never connected on this iPad".to_owned(),
-            |at| format!("Last live {}", groups::clock(*at, now)),
+        let since = state.ledger.live.get(link).map_or_else(
+            || "not live yet".to_owned(),
+            |at| format!("not live since {}", groups::clock(*at, now)),
         );
-        if !members.is_empty() {
-            detail = format!("{detail} · {}", groups::last_known(&members));
-        }
         let connecting = state.roster.hosts.iter().find(|h| h.key() == *link);
         let (why, dials) = match connecting.map(|host| host.link) {
             Some(HostLink::Offline(reason)) => (reason.label(), false),
             _ => ("Connecting…", true),
+        };
+        let detail = match members.len() {
+            0 => why.to_owned(),
+            _ => format!("{} · {why}", groups::last_known(&members)),
         };
         let id = format!("digest-reconnect-{host}");
         let selector = id.clone();
@@ -454,7 +502,7 @@ impl Smoke {
             .id(gpui::ElementId::Name(id.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
-            .aria_label(format!("Reconnect {shown}. {why}. {detail}"))
+            .aria_label(format!("Reconnect {shown}, {since}. {detail}"))
             .flex()
             .flex_none()
             .items_center()
@@ -472,7 +520,7 @@ impl Smoke {
                             .truncate()
                             .text_points(text::NAME)
                             .font_weight(weight::SEMIBOLD)
-                            .child(format!("{shown} · {why}")),
+                            .child(format!("{shown} · {since}")),
                     )
                     .child(
                         div()

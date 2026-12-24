@@ -104,9 +104,8 @@ fn a_lost_host_says_what_it_reported_last() {
         member("t4", "d", SidebarStatus::Idle),
     ];
     let all: Vec<&Member> = members.iter().collect();
-    assert_eq!(last_known(&all), "4 agents: 1 needed you, 2 worked");
-    assert_eq!(last_known(&all[3..]), "1 agent");
-    assert_eq!(last_known(&[]), "No agents known");
+    assert_eq!(last_known(&all), "1 needed you, 2 worked");
+    assert_eq!(last_known(&all[3..]), "1 agent was calm");
 }
 
 #[test]

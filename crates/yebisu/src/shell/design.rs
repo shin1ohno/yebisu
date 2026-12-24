@@ -60,6 +60,8 @@ pub(crate) struct Design {
     /// What waits, failed and finished since the last look, on one page.
     pub(crate) digest: Digest,
     pub(crate) digest_after_min: u64,
+    /// Questions beside results in a window wide enough for two columns.
+    pub(crate) digest_columns: bool,
     /// "6 left · Next" while the agents of the summary are gone through.
     pub(crate) digest_walk: bool,
     /// One search for agents, spaces and hosts, drawn here at every width,
@@ -89,6 +91,7 @@ impl Default for Design {
             auto_advance: false,
             digest: Digest::Off,
             digest_after_min: 30,
+            digest_columns: false,
             digest_walk: false,
             finder: false,
             keep_lost: false,

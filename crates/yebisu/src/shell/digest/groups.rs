@@ -75,7 +75,7 @@ pub(crate) fn lines(roster: &Roster, ledger: &Ledger, order: &[AgentIdentity]) -
     lines
 }
 
-/// What a lost host reported last: "10 agents: 2 needed you, 1 failed".
+/// What a lost host reported last: "2 needed you, 1 failed, 7 worked".
 pub(crate) fn last_known(members: &[&Member]) -> String {
     let count = |status| {
         let mut n = 0;
@@ -83,11 +83,6 @@ pub(crate) fn last_known(members: &[&Member]) -> String {
             n += usize::from(member.line.row.status == status);
         }
         n
-    };
-    let agents = match members.len() {
-        0 => return "No agents known".into(),
-        1 => "1 agent".to_owned(),
-        n => format!("{n} agents"),
     };
     let parts: Vec<String> = [
         (count(SidebarStatus::NeedsYou), "needed you"),
@@ -98,10 +93,10 @@ pub(crate) fn last_known(members: &[&Member]) -> String {
     .filter(|(n, _)| *n > 0)
     .map(|(n, what)| format!("{n} {what}"))
     .collect();
-    if parts.is_empty() {
-        agents
-    } else {
-        format!("{agents}: {}", parts.join(", "))
+    match (parts.is_empty(), members.len()) {
+        (false, _) => parts.join(", "),
+        (true, 1) => "1 agent was calm".to_owned(),
+        (true, n) => format!("{n} agents were calm"),
     }
 }
 
