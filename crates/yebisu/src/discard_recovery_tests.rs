@@ -1,6 +1,11 @@
 //! SH1-156 real event adapters; receipts end at a FIFO sentinel, not a sleep.
 //! These fixtures prove app routing, not physical UIKit callback delivery.
-use crate::{app::Smoke, live::Live, mock_peer};
+use crate::{
+    app::Smoke,
+    live::Live,
+    mock_peer,
+    navigation_order_tests::peer::{P1, P2, Say, bench},
+};
 use gpui::{
     Context, Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
     Window,
@@ -259,6 +264,101 @@ fn sh1_156_selection_new_press_resumes_without_discarded_commit(cx: &mut TestApp
             view.update(cx, |this, _| this.terminal.link.pause());
         }
     }
+}
+
+/// d01 (dc-r1r2/r2-4.2, r2-4.3): the focus moves while a key is held. Its
+/// repeats and its release belong to the pane it was pressed in.
+#[gpui::test]
+fn a_held_key_does_not_follow_a_remote_focus_change(cx: &mut TestAppContext) {
+    const PRESS: &str = "Press Char('c')/2";
+    for report in [false, true] {
+        for (name, change, lands) in [
+            (
+                "another client focuses p2",
+                &[Say::Snapshot(P2, 8), Say::Surface(P2, 8)][..],
+                P2,
+            ),
+            ("a popup opens", &[Say::Popup(P1, 7, "popup-1")], "popup-1"),
+        ] {
+            let what = format!("d01 {name}, report={report}");
+            let mut bench = bench(cx, &[]);
+            bench.say(&[Say::ReportAll(report)]);
+            bench.poll();
+            bench.key_down("ctrl-c", false);
+            bench.key_down("ctrl-c", true);
+            bench.say(change);
+            bench.poll();
+            assert_eq!(bench.typing_goes_to().as_deref(), Some(lands), "{what}");
+            for _ in 0..2 {
+                bench.key_down("ctrl-c", true);
+            }
+            bench.key_up("ctrl-c");
+            let mut expected = vec![format!("{P1} {PRESS}"), format!("{P1} Repeat Char('c')/2")];
+            assert_eq!(bench.received(), expected, "{what}: the held key went on");
+            // A new press is meant for the pane that is shown.
+            bench.key_down("ctrl-c", false);
+            bench.key_up("ctrl-c");
+            expected.push(format!("{lands} {PRESS}"));
+            if report {
+                expected.push(format!("{lands} Release Char('c')/2"));
+            }
+            assert_eq!(bench.received(), expected, "{what}: a fresh Ctrl-C");
+        }
+    }
+    // The same pane after a gap in the frames: the key goes on repeating.
+    let mut same = bench(cx, &[]);
+    same.key_down("ctrl-c", false);
+    same.list("w1:p5");
+    same.say(&[Say::Snapshot(P1, 8)]);
+    same.poll();
+    assert_eq!(same.typing_goes_to(), None, "fixture: a gap");
+    same.say(&[Say::Surface(P1, 8)]);
+    same.poll();
+    same.key_down("ctrl-c", true);
+    assert_eq!(
+        same.received(),
+        [format!("{P1} {PRESS}"), format!("{P1} Repeat Char('c')/2")],
+        "a repeat in the pane of its press"
+    );
+}
+
+/// d01: the same when the owner shows another host under a held key.
+#[gpui::test]
+fn a_held_key_does_not_follow_a_host_switch(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (client, first) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, _| install(this, client));
+    wait_frame(&view, cx, has_destination);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            key(this, "ctrl-c", false, window, cx);
+            sentinel(this, "w1:p1");
+        })
+    });
+    let press = |name| expected_key(ClientKeyCode::Char(name), 2, ClientKeyKind::Press, false);
+    assert_eq!(receive(&first, "w1:p1"), [press('c')], "positive control");
+    let (client, second) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, _| {
+        this.select_host("other");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    wait_frame(&view, cx, has_destination);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            key(this, "ctrl-c", true, window, cx);
+            release(this, "ctrl-c", window, cx);
+            key(this, "ctrl-a", false, window, cx);
+            sentinel(this, "w1:p1");
+        })
+    });
+    assert_eq!(
+        receive(&second, "w1:p1"),
+        [press('a')],
+        "d01: a repeat reached the other host"
+    );
 }
 
 #[gpui::test]

@@ -11,17 +11,20 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
+    terminal_input::Destination,
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
 use sheprd_commands::{Command, CommandInfo};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    /// Where each key that is down was pressed, by its GPUI name.
+    pub pressed: BTreeMap<String, Destination>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -62,6 +65,7 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            pressed: BTreeMap::new(),
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),

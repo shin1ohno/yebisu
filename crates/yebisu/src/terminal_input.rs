@@ -16,6 +16,15 @@ pub(crate) struct Destination {
     pub boot: String,
     pub target: InputTarget,
 }
+impl Destination {
+    /// The same pane or popup of the same connection, whatever was published
+    /// in between.
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.generation == other.generation
+            && self.boot == other.boot
+            && self.target == other.target
+    }
+}
 
 pub(crate) fn destination(live: &Live, generation: u64) -> Option<Destination> {
     if !live.connected || live.version_mismatch.get().is_some() {
