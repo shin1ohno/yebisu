@@ -138,7 +138,10 @@ impl Smoke {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .px(px(metric::INSET))
+                    // Inside the card's padding, so the tint never paints
+                    // over a rounded corner, scrolled or not.
+                    .px(px(metric::INSET - metric::MENU_PADDING))
+                    .rounded(px(radius::CONTROL))
                     .when(active, |row| row.bg(gpui::Rgba::from(tint::SELECTED)))
                     .child(div().truncate().child(name))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -174,14 +177,24 @@ impl Smoke {
                     .right_2()
                     .top_0()
                     .max_h_full()
+                    .flex()
+                    .flex_col()
+                    .p(px(metric::MENU_PADDING))
                     .rounded(px(radius::POPOVER))
                     .shadow(vec![shadow::POPOVER.box_shadow()])
                     .bg(rgb(color::RAISED))
                     .occlude()
-                    .overflow_y_scroll()
-                    .track_scroll(self.shell.indicators.compact_tabs.handle())
-                    .children(rows)
-                    .child(self.shell.indicators.compact_tabs.thumb()),
+                    .child(
+                        div()
+                            .id("shell-compact-tabs-list")
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(self.shell.indicators.compact_tabs.handle())
+                            .children(rows)
+                            .child(self.shell.indicators.compact_tabs.thumb()),
+                    ),
             )
             .into_any_element()
     }
