@@ -1,5 +1,6 @@
 //! P7's single catalog view, shared by shortcuts, buttons and the palette.
 //! Keyless native menus and Settings labels also derive from this catalog.
+pub(crate) mod agents;
 pub(crate) mod availability;
 pub(crate) mod herdr_keys;
 pub(crate) mod presentation;
@@ -149,6 +150,8 @@ pub(crate) fn supported(command: Command) -> bool {
             | IncreaseFontSize
             | DecreaseFontSize
             | ResetFontSize
+            | NextAgent
+            | PreviousAgent
     )
 }
 fn rename(command: Command) -> bool {
@@ -158,7 +161,8 @@ fn rename(command: Command) -> bool {
     )
 }
 fn local(command: Command) -> bool {
-    matches!(command, Command::ToggleSidebar | Command::Palette)
+    agents::is_agent_command(command)
+        || matches!(command, Command::ToggleSidebar | Command::Palette)
 }
 // Shared command context, independent of whether a command needs an RPC.
 // Focus/scene and keyboard priority remain entry-point policy, not transport state.
@@ -186,7 +190,10 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: match agents::shortcuts(info.command) {
+                    [] => info.default_shortcuts(),
+                    own => own,
+                },
                 available,
                 reason,
                 unavailable_reason,
@@ -268,6 +275,8 @@ fn core_recognizes(command: Command) -> bool {
             | ResizeMode
             | ToggleSidebar
             | Palette
+            | NextAgent
+            | PreviousAgent
     )
 }
 
@@ -577,7 +586,11 @@ impl Smoke {
             }
             command if rename(command) => return self.run_rename_command(command),
             // `run_command` runs these.
-            Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
+            Command::NextAgent
+            | Command::PreviousAgent
+            | Command::IncreaseFontSize
+            | Command::DecreaseFontSize
+            | Command::ResetFontSize => {
                 return Err(crate::Error::PaletteUiContext);
             }
             // Asks first (`close_ask.rs`); the answer sends it.
@@ -604,7 +617,12 @@ impl Smoke {
                     self.core_tab_action(&host, self.terminal.link.generation, &id, close)?;
                 }
                 // Close Pane asks first; the confirmation sends it.
-                CoreCommand::ClosePane(pane) => self.ask_close_pane(pane),
+                CoreCommand::ClosePane(pane) => {
+                    match self.leave_peek(std::slice::from_ref(&pane)) {
+                        Some(left) => left?,
+                        None => self.ask_close_pane(pane),
+                    }
+                }
                 _ => self.try_core_command(action)?,
             }
             return Ok(());

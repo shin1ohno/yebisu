@@ -50,15 +50,23 @@ def list_terminals(endpoint):
             row["argv"] = terminal.get("argv", [])[:1]
             # Another Herdr client pinned it (herdr-app docs/labels.md).
             labels = terminal.get("labels")
-            if isinstance(labels, dict) and isinstance(labels.get("herdr.pinned"), str) and labels["herdr.pinned"]:
-                row["labels"] = {"herdr.pinned": "1"}
+            labels = labels if isinstance(labels, dict) else {}
+            kept = {k: labels[k] for k in ("badge.count", "badge.tone")
+                    if isinstance(labels.get(k), str) and len(labels[k]) <= 16}
+            if isinstance(labels.get("herdr.pinned"), str) and labels["herdr.pinned"]:
+                kept["herdr.pinned"] = "1"
+            if kept:
+                row["labels"] = kept
             # What runs in it now (Close Space asks for a program, #249).
             foreground = terminal.get("foreground")
             if isinstance(foreground, dict) and "pid" in foreground:
+                argv = foreground.get("argv", [])
+                # Of a script its runner says nothing; other arguments stay there.
+                runner = bool(argv) and os.path.basename(argv[0]) in ("bun", "deno", "node", "python", "python3")
                 row["foreground"] = {
                     "pid": foreground["pid"],
                     "name": foreground.get("name", ""),
-                    "argv": foreground.get("argv", [])[:1],
+                    "argv": argv[: 2 if runner else 1],
                 }
             rows.append(row)
         return [core_id, rows, pid]

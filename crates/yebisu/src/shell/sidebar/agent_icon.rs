@@ -4,7 +4,7 @@
 //! `agent_label` identity. The SVGs are copied unchanged into `assets/icons/`
 //! and embedded in the binary, as the notification sounds are; assets/icons/README.md
 //! and NOTICE carry their sources and licenses.
-use crate::shell::style::color;
+use crate::shell::style::{color, weight};
 use gpui::{Div, div, prelude::*, px, rgb, svg};
 use sheprd_client::protocol::ClientShellAgent;
 
@@ -30,12 +30,16 @@ macro_rules! agent_icons {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub(crate) enum AgentIcon {
             $($variant,)+
+            /// The first letter of a program that has no mark of its own.
+            Letter(char),
             Generic,
         }
 
         impl AgentIcon {
             #[cfg(test)]
             pub(crate) const ALL: &[Self] = &[$(Self::$variant,)+ Self::Generic];
+            /// The agents with a mark of their own.
+            pub(crate) const ALL_KNOWN: &[Self] = &[$(Self::$variant,)+];
 
             /// The icon for a daemon identity, compared without regard to
             /// case. Unknown, empty and missing identities are generic.
@@ -53,6 +57,7 @@ macro_rules! agent_icons {
             pub(crate) const fn label(self) -> &'static str {
                 match self {
                     $(Self::$variant => $label,)+
+                    Self::Letter(_) => "letter",
                     Self::Generic => "generic",
                 }
             }
@@ -62,7 +67,7 @@ macro_rules! agent_icons {
                     $(Self::$variant => include_bytes!(concat!(
                         "../../../../../assets/icons/agent-", $label, ".svg"
                     )),)+
-                    Self::Generic => {
+                    Self::Letter(_) | Self::Generic => {
                         include_bytes!("../../../../../assets/icons/agent-generic.svg")
                     }
                 }
@@ -137,6 +142,15 @@ const ALIASES: &[(&str, &str)] = &[
     ("muse-cli", "muse"),
 ];
 
+/// How an app that sends no title is called, where its own word is not what
+/// people call it.
+pub(crate) fn app_name(app: &str) -> String {
+    match app.to_ascii_lowercase().as_str() {
+        "codebuddy" | "codebuddy-code" => "CodeBuddy".to_owned(),
+        _ => app.to_owned(),
+    }
+}
+
 impl AgentIcon {
     /// A Herdr 1 agent: its canonical identity, then (as the fork's iPad
     /// chrome does for ACP's generic identity) its display name.
@@ -176,24 +190,63 @@ impl AgentIcon {
         if muse_release {
             return Self::Muse;
         }
-        Self::from_identity(Some(label))
+        match Self::from_identity(Some(label)) {
+            // Omo keeps the generic icon (controller decision 2026-11-23).
+            Self::Generic if label != "omo" && !label.starts_with("muse-bin-") => {
+                Self::letter(&app_name(label))
+            }
+            icon => icon,
+        }
+    }
+
+    fn letter(name: &str) -> Self {
+        let first = name.chars().next().filter(|c| c.is_alphanumeric());
+        match first {
+            Some(first) if !crate::core::is_shell(name) => {
+                Self::Letter(first.to_uppercase().next().unwrap_or(first))
+            }
+            _ => Self::Generic,
+        }
+    }
+
+    /// The mark of a program that is known to be an agent, by the name it
+    /// runs under; any other program may be anything.
+    pub(crate) fn of_program(program: &str) -> Option<Self> {
+        let icon = Self::from_app(Some(program));
+        let named = app_name(program) != program;
+        (Self::ALL_KNOWN.contains(&icon) || named).then_some(icon)
     }
 
     /// The mark at `place`'s size in `INK`. `row` names the row for the
     /// debug selector `<row>-agent-icon-<label>`.
     pub(crate) fn draw(self, row: &str, place: Place) -> Div {
+        self.tinted(row, place, INK)
+    }
+
+    pub(crate) fn tinted(self, row: &str, place: Place, ink: u32) -> Div {
         let selector = format!("{row}-agent-icon-{}", self.label());
         div()
             .debug_selector(move || selector)
             .flex_none()
             .size(px(place.size))
-            .child(
-                svg()
-                    .data(self.bytes())
-                    .size(px(place.size))
-                    .flex_none()
-                    .text_color(rgb(INK)),
-            )
+            .map(|mark| match self {
+                Self::Letter(letter) => mark
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(place.size - 2.))
+                    .line_height(px(place.size))
+                    .font_weight(weight::BOLD)
+                    .text_color(rgb(ink))
+                    .child(letter.to_string()),
+                _ => mark.child(
+                    svg()
+                        .data(self.bytes())
+                        .size(px(place.size))
+                        .flex_none()
+                        .text_color(rgb(ink)),
+                ),
+            })
     }
 }
 

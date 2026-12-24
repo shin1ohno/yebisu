@@ -78,6 +78,7 @@ pub(super) fn families(
                     space: terminal.space.clone(),
                     space_id: None,
                     tab_name: None,
+                    notes: Default::default(),
                     row: AgentRow {
                         name: terminal.label().to_owned(),
                         tab: terminal.tab,

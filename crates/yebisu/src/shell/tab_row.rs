@@ -411,6 +411,17 @@ impl Smoke {
         )
     }
 
+    /// The count the terminals of a Herdr 2 tab ask for (herdr-app 214).
+    fn core_tab_count(&self, id: &str) -> Option<crate::core::facts::Count> {
+        let core = self
+            .terminal
+            .core
+            .as_ref()
+            .filter(|_| self.terminal.core_mode)?;
+        let tab = self.core_tabs().into_iter().find(|tab| tab.id == id)?;
+        crate::core::Session::tab_count(&core.own_facts(), &tab.panes)
+    }
+
     fn tab_element(
         &self,
         index: usize,
@@ -432,6 +443,13 @@ impl Smoke {
             .map(|tab| from_agent_status(tab.agent_status).dot_color())
             .unwrap_or(color::SLATE);
         let appearance = tab_appearance(focused);
+        let count = self.core_tab_count(&id);
+        let shown = self.core_tabs().into_iter().find(|tab| tab.id == id);
+        let peeks = shown.is_some_and(|tab| self.peeks_at(&tab.panes));
+        let spoken = count.map_or_else(
+            || label.clone(),
+            |count| format!("{label}, count {}", count.text()),
+        );
         let editing = self.tab_editing(&id);
         let press = menu::TabMenu {
             host: host.clone(),
@@ -489,7 +507,7 @@ impl Smoke {
                 div()
                     .id(("shell-tab-body", index))
                     .role(Role::Tab)
-                    .aria_label(label.clone())
+                    .aria_label(spoken)
                     .flex()
                     .flex_1()
                     .h_full()
@@ -510,6 +528,7 @@ impl Smoke {
                         })
                     })
                     .child(name)
+                    .children(count.map(|count| count.draw(&format!("shell-tab-{index}"))))
                     .child(self.tab_press_layer(press, cx))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -550,7 +569,11 @@ impl Smoke {
                     .id(("shell-tab-close", index))
                     .debug_selector(move || format!("shell-tab-close-{index}"))
                     .role(Role::Button)
-                    .aria_label(format!("Close tab {label}"))
+                    .aria_label(if peeks {
+                        format!("Close view of {label}")
+                    } else {
+                        format!("Close tab {label}")
+                    })
                     .flex_none()
                     .w(px(CLOSE_WIDTH))
                     .h(px(TAB_ROW_HEIGHT))

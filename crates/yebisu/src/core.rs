@@ -31,6 +31,7 @@ mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
 pub(crate) mod escape;
+pub(crate) mod facts;
 pub(crate) mod finished;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
@@ -119,6 +120,7 @@ pub(crate) mod remote;
 pub(crate) mod remote_core;
 mod running;
 pub(crate) mod running_only;
+pub(crate) use running::is_shell;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
@@ -189,6 +191,11 @@ pub(crate) enum Command {
     RunTab(tab_program::TabProgram),
     SelectTab(String),
     CloseTab(String),
+    /// Drops the tab of `address` without ending it and focuses `back`.
+    Leave {
+        address: String,
+        back: String,
+    },
     FocusAddress(String),
     /// Draws a document space of the `default` session, or the iPad-only
     /// tabs for `None` (#144 D2, owner answer D2-1).

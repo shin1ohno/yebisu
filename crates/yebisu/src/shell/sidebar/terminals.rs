@@ -6,8 +6,8 @@ use crate::{
     core::{DocRows, SessionInfo, kin, other_machine},
     shell::{
         herdr2_frame::{
-            CoreStatus, core_status_to_sidebar,
-            session::{one_line, pane_identity, space_identity},
+            CoreStatus,
+            session::{one_line, pane_identity, shown_status, space_identity},
         },
         sidebar_status::{SidebarStatus, from_agent_status},
     },
@@ -200,7 +200,7 @@ pub(crate) fn herdr2(
                     .parent
                     .as_deref()
                     .map(|parent| pane_identity(&session.name, parent)),
-                status: core_status_to_sidebar(Some(entry)),
+                status: shown_status(entry, Some(fact)),
                 name: fact.name.clone(),
                 title,
                 program: fact.program.clone(),

@@ -377,7 +377,9 @@ impl Smoke {
                 return Ok(());
             }
             if let Some(address) = address {
+                let peek = self.peek_at(address);
                 self.try_core_command(crate::core::Command::FocusAddress(address.to_owned()))?;
+                self.shell.peek = peek;
             }
             if let Some(command) = select_space {
                 self.try_core_command(command)?;

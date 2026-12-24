@@ -228,6 +228,7 @@ pub(crate) struct AgentLine {
     pub(crate) space_id: Option<String>,
     /// The name of its tab, for a row that stands for the whole tab.
     pub(crate) tab_name: Option<String>,
+    pub(crate) notes: super::notes::Notes,
 }
 
 impl AgentLine {
@@ -483,6 +484,7 @@ pub(crate) fn snapshot_content(
                 space: Some(name.clone()),
                 space_id: Some(space.workspace_id.clone()),
                 tab_name: tab_name(row.tab, &space.workspace_id),
+                notes: Default::default(),
                 row: row.clone(),
             });
         }
@@ -520,6 +522,7 @@ pub(crate) fn snapshot_content(
             space: None,
             space_id: None,
             tab_name: None,
+            notes: Default::default(),
             row,
         });
     }

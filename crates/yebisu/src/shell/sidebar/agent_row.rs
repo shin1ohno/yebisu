@@ -1,6 +1,6 @@
 //! L3: draws one agent's row, in AGENTS and in the Inbox. Owner: L3.
 use super::{
-    AGENT_ROW_HEIGHT, accessibility_name, agent_icon,
+    AGENT_ROW_HEIGHT, agent_icon,
     agent_menu::AgentMenu,
     icons::{self, Icon},
     long_press::agent_press_layer,
@@ -49,7 +49,7 @@ impl Smoke {
         let pinned = self.shell.sidebar.is_agent_pinned(&id, &host.boot);
         let status = line.row.status;
         let host_name = self.setup.host_name(&id.host);
-        let spoken = accessibility_name(&line.row, &host_name);
+        let spoken = line.spoken(&host_name);
         let epoch = self.agent_epoch(&id);
         let press = AgentMenu {
             epoch: epoch.clone(),
@@ -131,7 +131,11 @@ impl Smoke {
                                     .flex()
                                     .items_center()
                                     .gap(px(agent_icon::AGENTS.gap))
-                                    .child(line.row.icon.draw(&icon_row, agent_icon::AGENTS))
+                                    .child(line.row.icon.tinted(
+                                        &icon_row,
+                                        agent_icon::AGENTS,
+                                        line.notes.ink(),
+                                    ))
                                     .child(
                                         self.renamable(
                                             div()
@@ -146,6 +150,7 @@ impl Smoke {
                                         ),
                                     ),
                             )
+                            .children(line.notes.count.map(|count| count.draw(&icon_row)))
                             .child(
                                 div()
                                     .flex_none()
@@ -156,8 +161,10 @@ impl Smoke {
                             ),
                     )
                     .child(
-                        second_line(mark.detail(line.place(&host_name)))
-                            .line_height(line_height(text::AGENT_LINE)),
+                        second_line(
+                            mark.detail(line.second_line(&host_name, mark.inbox.is_some())),
+                        )
+                        .line_height(line_height(text::AGENT_LINE)),
                     ),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long

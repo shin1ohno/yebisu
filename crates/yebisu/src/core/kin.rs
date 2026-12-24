@@ -4,7 +4,7 @@
 //!
 //! All of it comes from the host, so it is data: one line, bounded, and a
 //! parent only counts when it names a terminal of the same list.
-use super::other_machine;
+use super::{facts::Count, other_machine};
 use crate::shell::{herdr2_frame::session::one_line, sidebar::agent_icon::AgentIcon};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{collections::BTreeMap, sync::Arc};
@@ -23,10 +23,12 @@ pub(crate) struct Fact {
     pub(crate) name: String,
     /// The title its program set, without the symbols an agent puts first.
     pub(crate) title: String,
-    /// What runs in it now, else what it was started with.
+    /// What runs in it now, else what it was started with (`facts.rs`).
     pub(crate) program: String,
     /// The folder that program works in.
     pub(crate) folder: String,
+    /// A count its labels ask to show beside it.
+    pub(crate) count: Option<Count>,
     /// Its size on the host, in cells; 0 when the host does not say.
     pub(crate) cols: u16,
     pub(crate) rows: u16,
@@ -73,11 +75,6 @@ pub(crate) fn facts(terminals: &[Terminal], own: (&str, &str)) -> Facts {
 
 fn fact(terminal: &Terminal, parent: Option<String>) -> Fact {
     let running = terminal.foreground.as_ref();
-    let program = running
-        .map(|running| running.name.as_str())
-        .filter(|name| !name.trim().is_empty())
-        .or_else(|| terminal.argv.first().map(String::as_str))
-        .unwrap_or_default();
     let folder = running
         .map(|running| running.cwd.as_str())
         .filter(|cwd| !cwd.is_empty())
@@ -86,21 +83,12 @@ fn fact(terminal: &Terminal, parent: Option<String>) -> Fact {
         parent,
         name: one_line(terminal.name.as_deref().unwrap_or_default()),
         title: without_symbols(&one_line(terminal.title.as_deref().unwrap_or_default())),
-        program: program_name(&one_line(program)),
+        program: super::facts::program(terminal).unwrap_or_default(),
+        count: super::facts::count(&terminal.labels),
         folder: one_line(folder),
         cols: terminal.cols,
         rows: terminal.rows,
     }
-}
-
-/// `/opt/homebrew/bin/zsh` and a login shell's `-zsh` are both `zsh`.
-fn program_name(program: &str) -> String {
-    program
-        .rsplit('/')
-        .next()
-        .unwrap_or(program)
-        .trim_start_matches('-')
-        .to_owned()
 }
 
 /// A title without the state symbols an agent puts first (`✳ Fix login`).
@@ -125,7 +113,7 @@ impl Fact {
             let plain = |text: &str| text.to_lowercase().replace([' ', '_'], "-");
             !name.is_empty() && plain(title) == plain(name)
         };
-        let known = AgentIcon::from_app(Some(&title.replace(' ', "-"))) != AgentIcon::Generic;
+        let known = AgentIcon::of_program(&title.replace(' ', "-")).is_some();
         let shell = title
             .split_once(':')
             .is_some_and(|(who, _)| who.contains('@') && !who.contains(' '));

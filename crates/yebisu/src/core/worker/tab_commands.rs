@@ -113,6 +113,33 @@ fn runs(info: &ListedTerminal, address: &str) -> bool {
     info.address == address && info.state == TerminalState::Live
 }
 
+/// Why a look at an agent stays (`shell/peek.rs`).
+pub(super) const BACK_ENDED: &str = "The earlier terminal has ended";
+
+/// Drops the drawn tab of `address` alone, whose terminal runs on, and
+/// focuses `back`. Without `back` the tab stays: nothing else to draw.
+pub(super) fn leave(
+    backend: &CoreBackend,
+    (workspace, doc, active): (&mut Workspace, &mut DocTabs, &mut Active),
+    (address, back): (&str, &str),
+    (size, column): (Size, Option<ColumnMetrics>),
+) -> crate::Result<bool> {
+    let drawn = workspace.tabs.get(workspace.active);
+    if !drawn.is_some_and(|tab| matches!(tab.layout.ids.as_slice(), [id] if id.as_str() == address))
+    {
+        return Ok(false);
+    }
+    let tab = workspace.tabs.remove(workspace.active);
+    // No tab is drawn, so the next one is attached whatever its place is.
+    workspace.active = workspace.tabs.len();
+    if focus_address(backend, workspace, doc, active, back, size, column)? {
+        return Ok(true);
+    }
+    workspace.active = workspace.tabs.len();
+    workspace.tabs.push(tab);
+    Ok(false)
+}
+
 pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
     let active = workspace
         .tabs

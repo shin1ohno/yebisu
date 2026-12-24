@@ -151,6 +151,7 @@ fn status_less_terminal_is_not_an_agent() {
             space: Some("Space".into()),
             space_id: Some("s".into()),
             tab_name: None,
+            notes: Default::default(),
             row,
         })
         .collect();

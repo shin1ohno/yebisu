@@ -28,6 +28,8 @@ mod core;
 mod escape;
 #[path = "inbox_tests/pins.rs"]
 mod pins;
+#[path = "inbox_tests/read.rs"]
+mod read;
 #[path = "inbox_tests/screen.rs"]
 mod screen;
 #[path = "inbox_tests/seen.rs"]

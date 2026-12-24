@@ -17,6 +17,8 @@ mod connection;
 mod doc_rows;
 #[path = "herdr2_frame_tests/entry.rs"]
 mod entry;
+#[path = "herdr2_frame_tests/facts.rs"]
+mod facts;
 #[path = "herdr2_frame_tests/kin_rows.rs"]
 mod kin_rows;
 #[path = "herdr2_frame_tests/names.rs"]
@@ -27,6 +29,8 @@ mod offline_doc_rows;
 mod offline_rows;
 #[path = "herdr2_frame_tests/panes.rs"]
 mod panes_tests;
+#[path = "herdr2_frame_tests/peek.rs"]
+mod peek;
 #[path = "herdr2_frame_tests/reconnect_rows.rs"]
 mod reconnect_rows;
 #[path = "herdr2_frame_tests/session.rs"]
@@ -70,6 +74,25 @@ fn connected_host(
     state: &SidebarState,
 ) -> crate::shell::sidebar::model::HostEntry {
     host_entry(host, HostLink::Connected, statuses, state)
+}
+
+/// `connected_host` with everything `mailbox` keeps of its last list.
+fn described_host(
+    host: &str,
+    mailbox: &crate::core::status::StatusMailbox,
+    statuses: &[CoreStatus],
+    state: &SidebarState,
+) -> crate::shell::sidebar::model::HostEntry {
+    let mut entry =
+        crate::shell::sidebar::model::HostEntry::new(host, HerdrKind::Herdr2, HostLink::Connected);
+    entry.generation = 1;
+    let published = rows::Published {
+        current: HERDR2_SESSION,
+        catalog: &rows::bootstrap_catalog(HERDR2_SESSION, statuses),
+        statuses,
+        facts: &[(HERDR2_SESSION.to_owned(), mailbox.facts())].into(),
+    };
+    rows::describe(entry, published, &[], state)
 }
 
 fn host_entry(

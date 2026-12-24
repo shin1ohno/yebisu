@@ -51,6 +51,8 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         IncreaseFontSize => (2, 4),
         DecreaseFontSize => (2, 5),
         ResetFontSize => (2, 6),
+        NextAgent => (2, 7),
+        PreviousAgent => (2, 8),
         _ => return None,
     })
 }

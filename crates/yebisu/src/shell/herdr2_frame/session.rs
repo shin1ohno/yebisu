@@ -13,10 +13,12 @@ use crate::{
         HerdrKind,
         sidebar::{
             AgentIdentity, AgentRow, Observed, SidebarState,
-            agent_icon::AgentIcon,
+            agent_icon::{AgentIcon, app_name},
             model::{AgentLine, HostEntry, HostLink, SpaceEntry, SpaceInput, space_entry},
+            notes::Notes,
             terminals::{self, HostTerminal},
         },
+        sidebar_status::SidebarStatus,
     },
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -55,7 +57,25 @@ pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&
         (Some(tab), Some(title)) if title != tab => format!("{tab} · {title}"),
         (Some(name), _) => name.to_owned(),
         (None, Some(title)) => title,
-        (None, None) => first(&[app]).unwrap_or_else(|| one_line(&status.address)),
+        (None, None) => {
+            let program = fact.map_or("", |fact| fact.program.as_str());
+            first(&[&app_name(app), &app_name(program)])
+                .unwrap_or_else(|| one_line(&status.address))
+        }
+    }
+}
+
+/// The agent whose program runs in a terminal; none for a shell.
+fn program_icon(fact: Option<&Fact>) -> Option<AgentIcon> {
+    AgentIcon::of_program(&fact?.program)
+}
+
+/// An agent that reports nothing still runs: its state is unknown (herdr-app
+/// issues 109, 125, 158 and 538). A shell stays out.
+pub(crate) fn shown_status(entry: &CoreStatus, fact: Option<&Fact>) -> SidebarStatus {
+    match core_status_to_sidebar(Some(entry)) {
+        SidebarStatus::NoStatus if program_icon(fact).is_some() => SidebarStatus::Unknown,
+        status => status,
     }
 }
 
@@ -171,9 +191,9 @@ pub(crate) fn content(
         let placed = terminals::placed_all(session, statuses, facts);
         all.extend(terminals::herdr2(session, statuses, facts, &placed));
         for (entry, place) in statuses.iter().zip(placed) {
-            let status = core_status_to_sidebar(Some(entry));
+            let fact = facts.get(&entry.address);
+            let status = shown_status(entry, fact);
             if status.is_agent() {
-                let fact = facts.get(&entry.address);
                 reported.push((session, entry, status, fact, place));
             }
         }
@@ -215,16 +235,22 @@ pub(crate) fn content(
                 name: agent_name(entry, *fact, named),
                 tab: own.map_or(0, |place| place.tab as u64 + 1),
                 status: *status,
-                icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
+                icon: match &entry.status {
+                    Some(status) => AgentIcon::from_app(Some(&status.app)),
+                    None => program_icon(*fact).unwrap_or(AgentIcon::Generic),
+                },
             }
         })
         .collect::<Vec<_>>();
     let lines = rows
         .iter()
         .zip(&reported)
-        .map(|(row, (_, entry, _, _, place))| {
+        .map(|(row, (_, entry, _, fact, place))| {
             let own = place.as_ref().filter(|(_, own)| *own);
             let tab_name = own.and_then(|(place, _)| place.named.clone());
+            let report = entry.status.as_ref();
+            let (says, app) = report.map_or(("", ""), |s| (&s.msg, &s.app));
+            let notes = Notes::new(&one_line(says), app, *fact);
             let (space_id, space) = match place {
                 Some((place, _)) => (Some(place.space_id.clone()), Some(place.space.clone())),
                 None => (
@@ -237,6 +263,7 @@ pub(crate) fn content(
                 space,
                 space_id,
                 tab_name,
+                notes,
                 row: row.clone(),
             }
         })

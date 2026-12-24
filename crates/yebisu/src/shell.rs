@@ -37,6 +37,7 @@ pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
 pub(crate) mod pane_map;
+pub(crate) mod peek;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
@@ -182,6 +183,8 @@ pub(crate) struct ShellState {
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
+    /// The agent without a tab that is only looked at.
+    pub(crate) peek: Option<peek::Peek>,
     // The official app's features (docs/parity.md), one field per stream.
     /// Settings › Key bar while it is open.
     pub(crate) key_rows: crate::settings_sheet::KeyRowsView,

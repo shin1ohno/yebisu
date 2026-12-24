@@ -37,6 +37,9 @@ const BINDINGS: &[(&str, Command, &str)] = &[
     ("close_pane", Command::ClosePane, "prefix+x"),
     ("zoom", Command::Zoom, "prefix+z"),
     ("toggle_sidebar", Command::ToggleSidebar, "prefix+b"),
+    // Herdr binds these two to nothing until its config does.
+    ("next_agent", Command::NextAgent, ""),
+    ("previous_agent", Command::PreviousAgent, ""),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

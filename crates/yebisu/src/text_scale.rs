@@ -330,6 +330,9 @@ impl Smoke {
         command: Command,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        if crate::actions::agents::is_agent_command(command) {
+            return self.run_agent_command(command, cx);
+        }
         let Some(step) = Step::for_command(command) else {
             return self.run_action(command);
         };

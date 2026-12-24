@@ -32,6 +32,7 @@ fn host(name: &str, terminals: Vec<HostTerminal>) -> (HostEntry, Vec<AgentLine>)
             space: None,
             space_id: None,
             tab_name: None,
+            notes: Default::default(),
             row: AgentRow {
                 identity: AgentIdentity {
                     host: name.into(),

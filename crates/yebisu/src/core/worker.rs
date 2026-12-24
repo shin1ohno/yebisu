@@ -592,6 +592,16 @@ pub(super) fn run(
                         persist = true;
                     }
                 }
+                Command::Leave { address, back } => {
+                    let place = (size, column.latest());
+                    let parts = (&mut workspace, &mut doc, &mut active);
+                    if !tab_commands::leave(&backend, parts, (&address, &back), place)? {
+                        command_error = Some(tab_commands::BACK_ENDED.into());
+                        continue;
+                    }
+                    persist = true;
+                    epoch += 1;
+                }
                 Command::FocusAddress(address) => {
                     if !tab_commands::focus_address(
                         &backend,

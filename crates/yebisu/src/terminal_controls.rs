@@ -643,13 +643,14 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        if !herdr {
+        let agents = crate::actions::agents::is_agent_command(command);
+        if !herdr && !agents {
             return self.run_catalog_command(command, None, window.is_window_active(), window, cx);
         }
         if !window.is_window_active() {
             return Err(crate::Error::NativeMenu("inactive terminal focus"));
         }
-        self.run_action(command)
+        self.run_command(command, cx)
     }
 
     /// The prefix route of `terminal_key_down` for a key without a KeyDown

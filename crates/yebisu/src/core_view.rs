@@ -331,7 +331,11 @@ impl Smoke {
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );
+            let looked = crate::shell::peek::ends(&command);
             let sent = core.send(command);
+            if looked && sent.is_ok() {
+                this.shell.peek = None;
+            }
             if closes && sent.is_ok() {
                 this.shell.inbox.unasked_after_close();
             }

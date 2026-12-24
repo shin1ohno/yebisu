@@ -134,6 +134,7 @@ fn agents_follow_saved_host_order() {
             space: None,
             space_id: None,
             tab_name: None,
+            notes: Default::default(),
         }];
         entry
     };

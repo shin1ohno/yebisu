@@ -171,6 +171,7 @@ fn issue_964_agents_group_by_host_or_name_in_their_own_order() {
                 space: None,
                 space_id: None,
                 tab_name: None,
+                notes: Default::default(),
             })
             .collect();
         entry

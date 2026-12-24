@@ -7,6 +7,8 @@ pub(crate) mod agent_menu;
 mod agent_menu_gates;
 #[path = "sidebar_tests/agent_menu_propagation.rs"]
 mod agent_menu_propagation;
+#[path = "sidebar_tests/agent_step.rs"]
+mod agent_step;
 #[path = "sidebar_tests/family.rs"]
 mod family;
 #[path = "sidebar_tests/forward.rs"]

@@ -227,6 +227,10 @@ impl Smoke {
             return Err(changed());
         }
         let (terminals, runs) = self.tab_terminals(shown.kind, id).ok_or_else(changed)?;
+        // A look at an agent ends without ending the agent (`peek.rs`).
+        if let Some(left) = self.leave_peek(&terminals) {
+            return left;
+        }
         let name = self
             .row_tabs()
             .into_iter()
