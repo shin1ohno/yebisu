@@ -105,7 +105,7 @@ pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
             if let Some(slot) = grid.slot(x, y) {
                 glyph.style = slot.style;
                 if (x, y) == laid.caret {
-                    glyph.style.modifier &= !Style::REVERSED;
+                    glyph.style = under_caret(grid, slot.style);
                 }
             }
         }
@@ -116,6 +116,29 @@ pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
         state.ghost = found.ghost;
     }
     state
+}
+
+/// The look the text under the caret has without the caret.
+pub(crate) fn under_caret(grid: &Grid, style: Style) -> Style {
+    let Some(Caret {
+        x,
+        y,
+        kind: CaretKind::Drawn(look),
+        ..
+    }) = grid.caret
+    else {
+        return style;
+    };
+    if look.reversed() {
+        return Style {
+            modifier: style.modifier & !Style::REVERSED,
+            ..style
+        };
+    }
+    // Colours already swapped by the server: as the text before it.
+    x.checked_sub(1)
+        .and_then(|x| grid.slot(x, y))
+        .map_or_else(Style::default, |slot| slot.style)
 }
 
 pub(crate) struct Echo {
@@ -175,7 +198,10 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
     let base = lock.field.lay(&lock.base.line, grid.rows)?;
     let laid = lock.field.lay(&state.line, grid.rows)?;
     let mut cells = Vec::new();
-    let drawn_caret = lock.caret.kind == CaretKind::Drawn;
+    let look = match lock.caret.kind {
+        CaretKind::Drawn(look) => Some(look),
+        CaretKind::Hardware => None,
+    };
     let mut put = |x: u16, y: u16, symbol: &str, style: Style, width: u8, unconfirmed: bool| {
         let same = grid.slot(x, y).is_some_and(|slot| {
             same_symbol(slot.sym.as_str(), symbol) && slot.style == style && !slot.spacer
@@ -192,8 +218,14 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         }
     };
     let caret_style = |mut style: Style, at: (u16, u16)| {
-        if drawn_caret && at == laid.caret {
-            style.modifier |= Style::REVERSED;
+        if at == laid.caret
+            && let Some(look) = look
+        {
+            if look.reversed() {
+                style.modifier |= Style::REVERSED;
+            } else {
+                style = look;
+            }
         }
         style
     };
@@ -218,7 +250,7 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         );
         x += u16::from(glyph.width);
     }
-    if drawn_caret && laid.caret == laid.end && state.ghost.is_empty() {
+    if look.is_some() && laid.caret == laid.end && state.ghost.is_empty() {
         put(x, y, " ", caret_style(Style::default(), (x, y)), 1, false);
         x += 1;
     }
@@ -246,8 +278,12 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
             break;
         }
         for x in from..to {
-            if !grid.blank(x, row) || grid.slot(x, row).is_some_and(|slot| slot.style.reversed()) {
+            let caret = look.is_some() && (x, row) == (lock.caret.x, lock.caret.y);
+            if caret || !grid.blank(x, row) {
                 let mut style = grid.slot(x, row).map(|slot| slot.style).unwrap_or_default();
+                if caret {
+                    style = under_caret(grid, style);
+                }
                 style.modifier = 0;
                 put(x, row, " ", style, 1, false);
             }

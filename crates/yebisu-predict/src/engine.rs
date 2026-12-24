@@ -34,6 +34,9 @@ pub(crate) struct Pending {
     /// For a submit: how often the submitted line already stood above the
     /// caret when it was sent.
     copies: usize,
+    /// The last piece of its key: a text of several characters is kept as
+    /// one piece each, because Codex shows a commit one by one.
+    whole: bool,
     drawn: bool,
 }
 
@@ -81,33 +84,46 @@ impl Engine {
     pub fn key(&mut self, now: Duration, key: &Key) {
         self.numbered += 1;
         self.counters.keys = self.counters.keys.saturating_add(1);
-        if self.pending.len() >= MAX_PENDING {
+        let pieces = pieces(key);
+        if self.pending.len() + pieces.len() > MAX_PENDING {
             self.unlock();
             self.pending.clear();
         }
-        let (edit, state) = self.after(self.pending.len(), key);
-        let copies = if leaves_line(key) {
+        let first = self.pending.len();
+        let last = pieces.len().saturating_sub(1);
+        for (index, piece) in pieces.into_iter().enumerate() {
+            self.push(now, piece, index == last);
+        }
+        self.draw();
+        let sent = || self.pending.iter().skip(first);
+        let count = if first < self.pending.len() && sent().all(|pending| pending.drawn) {
+            &mut self.counters.drawn
+        } else if sent().all(|pending| pending.state.is_some()) {
+            &mut self.counters.withheld
+        } else {
+            &mut self.counters.silent
+        };
+        *count = count.saturating_add(1);
+    }
+
+    fn push(&mut self, now: Duration, key: Key, whole: bool) {
+        let (edit, state) = self.after(self.pending.len(), &key);
+        let copies = if leaves_line(&key) {
             self.copies(self.pending.len())
         } else {
             0
         };
         self.pending.push_back(Pending {
-            key: key.clone(),
+            key,
             at: now,
             number: self.numbered,
             state,
             edit,
             caret: self.grid.caret,
             copies,
+            whole,
             drawn: false,
         });
-        self.draw();
-        let count = match self.pending.back() {
-            Some(Pending { drawn: true, .. }) => &mut self.counters.drawn,
-            Some(Pending { state: Some(_), .. }) => &mut self.counters.withheld,
-            _ => &mut self.counters.silent,
-        };
-        *count = count.saturating_add(1);
     }
 
     /// The server had received the first `keys` keys (as `Counters::keys`
@@ -309,7 +325,7 @@ impl Engine {
                     self.learned.echoed(id);
                 }
             }
-            if pending.drawn {
+            if pending.drawn && pending.whole {
                 self.counters.confirm(took);
             }
             self.rtt.sample(took);
@@ -425,7 +441,7 @@ impl Engine {
             if let (Some(edit), true) = (pending.edit, pending.state.is_some()) {
                 self.learned.right(id, edit);
             }
-            if pending.drawn {
+            if pending.drawn && pending.whole {
                 self.counters.confirm(now.saturating_sub(pending.at));
             }
         }
@@ -540,6 +556,15 @@ impl Engine {
         if let Some(state) = shown {
             self.overlay = draw::overlay(&self.grid, lock, state);
         }
+    }
+}
+
+/// A key as the pieces a program may show it in.
+fn pieces(key: &Key) -> Vec<Key> {
+    let one = |c: char| Key::Text(c.to_string());
+    match key {
+        Key::Text(text) if text.chars().nth(1).is_some() => text.chars().map(one).collect(),
+        _ => vec![key.clone()],
     }
 }
 
