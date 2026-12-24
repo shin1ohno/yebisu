@@ -12,6 +12,7 @@
 //! - [`desk`]: every question of one origin, and the only place that accepts an answer;
 //! - [`seal`]: bytes only one device can open;
 //! - [`ask`]: what an agent adapter hands over; [`fleet`]: what all agents do;
+//! - [`policy`]: what an answer must prove, by what it allows;
 //! - [`record`]: the lines of the host record.
 
 pub mod answer;
@@ -22,6 +23,7 @@ mod error;
 pub mod fleet;
 pub mod framed;
 pub mod id;
+pub mod policy;
 pub mod record;
 pub mod seal;
 pub mod text;
