@@ -639,7 +639,11 @@ pub(crate) fn run() {
             open_main_window(cx);
         }
     });
+    let links = crate::deep_link::Inbox::default();
+    let arriving = links.clone();
+    application.on_open_urls(move |urls| arriving.put(urls));
     application.run(|cx: &mut App| {
+        cx.set_global(links);
         // Once per process: every call adds a global listener (not in render).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::qa_ax::input::register_global(cx);
@@ -660,8 +664,8 @@ fn open_main_window(cx: &mut App) {
                 this.open_notification(&response.tag, response.action_id.is_some(), cx)
             });
         });
-        let links = entity.read(cx).deep_links.inbox();
-        cx.on_open_urls(move |urls| links.put(urls));
+        let links = cx.try_global::<crate::deep_link::Inbox>().cloned();
+        entity.update(cx, |this, _| this.deep_links.receive(links));
         entity.update(cx, Smoke::follow_lifecycle);
         entity.update(cx, |this, cx| {
             #[cfg(not(target_abi = "sim"))]

@@ -1,6 +1,6 @@
 //! `yebisu://` links (parity #1826) on a view whose private Herdr 2 core runs
 //! `t1` and `t2`: what one may move, and all it may not do.
-use super::{DeepLink, WAIT, parse, written};
+use super::{DeepLink, Inbox, WAIT, parse, written};
 use crate::{
     app::Smoke,
     core::Command,
@@ -78,7 +78,9 @@ fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, url: &str) -> Strin
     let url = url.to_owned();
     view.update(cx, |this, cx| {
         this.notifications.set_status("");
-        this.deep_links.inbox().put(vec![url]);
+        let inbox = Inbox::default();
+        this.deep_links.receive(Some(inbox.clone()));
+        inbox.put(vec!["yebisu://open?machine=x&terminal=y".into(), url]);
         this.poll_deep_link(cx);
         this.notifications.visible_status().to_owned()
     })
@@ -210,7 +212,7 @@ fn issue_1826_a_link_waits_only_while_nothing_can_be_typed_in(cx: &mut TestAppCo
         });
     };
     let hand_over = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.update(cx, |this, _| this.deep_links.inbox().put(vec![url.into()]));
+        view.update(cx, |this, _| this.deep_links.arrived.put(vec![url.into()]));
     };
     // Before the saved hosts are read the link is not looked at.
     view.update(cx, |this, _| this.setup.loaded = false);

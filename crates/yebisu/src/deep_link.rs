@@ -59,6 +59,8 @@ pub(crate) struct DeepLinks {
 #[derive(Clone, Default)]
 pub(crate) struct Inbox(Arc<Mutex<Option<String>>>);
 
+impl gpui::Global for Inbox {}
+
 impl Inbox {
     pub(crate) fn put(&self, urls: Vec<String>) {
         // One past the bound still reads as too long.
@@ -77,9 +79,10 @@ impl Inbox {
 }
 
 impl DeepLinks {
-    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-    pub(crate) fn inbox(&self) -> Inbox {
-        self.arrived.clone()
+    /// Takes links from `inbox`, which the process fills whichever window it
+    /// has (`app.rs`).
+    pub(crate) fn receive(&mut self, inbox: Option<Inbox>) {
+        self.arrived = inbox.unwrap_or_default();
     }
 }
 
