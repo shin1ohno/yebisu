@@ -492,3 +492,41 @@ pub(crate) fn document(
     draw(&view, cx);
     (view, cx, Wire::Core(receipts), host)
 }
+
+/// Issue 1016: a tab with a shell and a working agent names the program;
+/// Cancel leaves both terminals, Close ends both.
+#[gpui::test]
+fn issue_1016_a_tab_with_a_working_agent_asks_before_it_ends(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx, true);
+    view.update(cx, |this, _| {
+        this.run_action(Command::SplitRight)
+            .unwrap_or_else(|e| panic!("split: {e}"));
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    while drawn_terminals(&view, cx).len() < 2 {
+        assert!(Instant::now() < until, "no second pane");
+        draw(&view, cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let both = drawn_terminals(&view, cx);
+    list(&view, cx, &[(&both[0], "shell"), (&both[1], "agent")]);
+    closes(&view, cx, &wire);
+    tap(&view, cx, "shell-tab-close-0");
+    let detail = view.read_with(cx, |this, _| {
+        this.shell.close.ask.as_ref().map(|ask| ask.detail.clone())
+    });
+    assert_eq!(
+        detail.as_deref(),
+        Some("A program is running in it and will end.")
+    );
+    tap(&view, cx, "close-ask-cancel");
+    assert_eq!(closes(&view, cx, &wire), [""; 0], "Cancel ends nothing");
+    assert_eq!(drawn_terminals(&view, cx), both);
+    tap(&view, cx, "shell-tab-close-0");
+    tap(&view, cx, "close-ask-confirm");
+    let sent = closes(&view, cx, &wire);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for id in &both {
+        assert!(sent.iter().any(|kill| kill.contains(&format!("\"{id}\""))));
+    }
+}
