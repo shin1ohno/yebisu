@@ -518,7 +518,11 @@ fn a_file_at_the_limit_loses_nothing() -> Result<()> {
     let pad = "x".repeat(MAX_MARKS_FILE - start.len() - end.len());
     let full = format!("{start}{pad}{end}");
     let file = ReadMarks::decode(full.as_bytes())?;
-    assert_eq!(file.encode()?, full.as_bytes());
+    // The order of the keys depends on a feature that other crates turn on.
+    let written = file.encode()?;
+    assert_eq!(written.len(), full.len());
+    let json = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).ok();
+    assert_eq!(json(&written), json(full.as_bytes()));
     Ok(())
 }
 
