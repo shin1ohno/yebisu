@@ -13,4 +13,5 @@ workspace = true
 [dependencies]
 serde_json.workspace = true
 thiserror.workspace = true
+unicode-segmentation = "1.13"
 unicode-width.workspace = true
