@@ -290,7 +290,7 @@ impl Smoke {
         })
     }
 
-    pub(super) fn tap_row(
+    pub(in crate::shell) fn tap_row(
         &mut self,
         tap: SidebarTap,
         window: &mut gpui::Window,
@@ -425,6 +425,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .w_full()
+            .children(self.render_waiting_cards(cx))
             .child(heading(HOSTS_HEADING))
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::SIDEBAR_LIST,

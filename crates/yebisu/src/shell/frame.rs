@@ -390,11 +390,13 @@ impl Smoke {
                         .children(body.take())
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
-                        .children(self.render_url_card(window, cx)),
+                        .children(self.render_url_card(window, cx))
+                        .children(self.render_waiting_inbox(cx)),
                 ),
                 ColumnSlot::EditBar => column,
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
                 ColumnSlot::StatusBar => column
+                    .children(self.render_next_bar(cx))
                     .child(rule())
                     .children(self.render_status_bar(window, cx)),
             };

@@ -8,6 +8,8 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod attention;
+pub(crate) mod design;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
@@ -149,6 +151,8 @@ pub(crate) struct EntryPoint {
 pub(crate) struct ShellState {
     pub(crate) frame: frame::FrameState,
     pub(crate) sidebar: sidebar::SidebarState,
+    /// The agents that wait for the user, across hosts.
+    pub(crate) attention: attention::AttentionState,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,
