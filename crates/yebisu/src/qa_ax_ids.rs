@@ -196,6 +196,8 @@ pub(crate) const TOO_SMALL_ZOOM_RESET: &str = "qa.too-small.zoom-reset";
 /// The terminal's input area (terminal_view.rs, `terminal-input`): a tap
 /// there gives the terminal the keyboard.
 pub(crate) const TERMINAL_INPUT: &str = "qa.terminal.input";
+/// Reconnect in the empty terminal area (terminal_view/empty_state.rs).
+pub(crate) const TERMINAL_EMPTY_RECONNECT: &str = "qa.terminal.empty-reconnect";
 /// A pane's Jump to bottom button (terminal_jump.rs), shown while it
 /// shows its scrollback (issue #137 PR 5).
 pub(crate) const TERMINAL_JUMP_BOTTOM: &str = "qa.terminal.jump_bottom";

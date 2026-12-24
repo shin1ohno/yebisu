@@ -1223,3 +1223,11 @@ the lookup on iPadOS needs a real device.
 | N2 | Turn Airplane Mode off and touch nothing | It connects again within about 10 seconds, without Reconnect |
 | N3 | On an iPad with cellular: repeat N1 on Wi-Fi, then return with cellular only | As N2 |
 | N4 | Return: Tap reconnect. Repeat N1 and N2 | It stays Disconnected until Reconnect |
+
+## The empty terminal area (App Store review 6708509296, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | Turn the host off, force quit yebisu and open it | The terminal area shows the host, `Not connected`, the reason and Reconnect, not a black area |
+| E2 | Turn the host on and tap that Reconnect | One connection; the card leaves with the first frame and the keyboard types into the terminal |
+| E3 | Repeat E1 in the narrowest Stage Manager window and with the app zoom at its largest | The card stays inside the terminal area |

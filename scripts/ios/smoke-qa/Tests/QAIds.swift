@@ -102,6 +102,7 @@ enum QAIds {
     static let bandImage = "qa.band.image"
     static let bandImageOnly = "qa.band.image-only"
     static let statusReconnect = "qa.status.reconnect"
+    static let terminalEmptyReconnect = "qa.terminal.empty-reconnect"
     static let footerHosts = "qa.footer.hosts"
     static let railHosts = "qa.rail.hosts"
     static let footerSettings = "qa.footer.settings"

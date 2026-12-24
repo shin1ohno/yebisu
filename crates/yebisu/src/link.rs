@@ -11,6 +11,9 @@ use std::thread::JoinHandle;
 /// host, so no two connections of the process share a generation: a key
 /// copy, a navigation or a callback of one never matches another's
 /// (host_settings/authority.rs binds and retires by host and generation).
+/// The status of a link until its first event.
+pub(crate) const CONNECTING: &str = "Connecting…";
+
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 fn next_generation() -> u64 {
@@ -87,7 +90,7 @@ impl Link {
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();
-        live.status = "Connecting…".into();
+        live.status = CONNECTING.into();
         live.dirty = true;
         self.inbox = Arc::new(Mutex::new(live));
         self.drained = Arc::new(AtomicBool::new(false));
