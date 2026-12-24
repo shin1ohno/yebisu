@@ -431,7 +431,7 @@ fn broken_requests_and_floods_are_bounded() -> Outcome {
     }
     let get = json!({"id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}).to_string();
     let flood = encode(0, DATA, get.as_bytes()).repeat(100);
-    let ended = (0..10_000).any(|_| peer.session.feed(&mut herd, &flood).is_err());
+    let ended = (0..300).any(|_| peer.session.feed(&mut herd, &flood).is_err());
     assert!(ended, "output without a reader is bounded");
     Ok(())
 }
