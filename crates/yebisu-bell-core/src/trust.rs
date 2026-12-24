@@ -54,6 +54,12 @@ impl PublicKey {
         self.0.to_sec1_point(false).as_bytes().to_vec()
     }
 
+    /// The same point as a key to seal to; a device's `seal` key has this type
+    /// too, so it is stored and checked like the others.
+    pub fn for_sealing(&self) -> p256::PublicKey {
+        self.0.into()
+    }
+
     pub fn encoded(&self) -> String {
         URL_SAFE_NO_PAD.encode(self.point())
     }
@@ -101,11 +107,16 @@ impl DeviceKeys {
             .ok_or(Error::Shape("device keys"))
     }
 
-    /// The key that must have signed an answer of `level`.
+    /// The key that must have signed an answer of `level`. A presence key that
+    /// repeats the everyday key proves nothing more, so it does not count even
+    /// when nobody called [`Self::check`].
     pub fn key(&self, level: Level) -> Option<&PublicKey> {
         match level {
             Level::Locked | Level::Unlocked => Some(&self.everyday),
-            Level::Presence => self.presence.as_ref(),
+            Level::Presence => self
+                .presence
+                .as_ref()
+                .filter(|presence| *presence != &self.everyday),
         }
     }
 }

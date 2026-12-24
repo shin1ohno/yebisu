@@ -4,13 +4,23 @@
 /// Shown in place of a character that could hide or reorder text.
 pub const REPLACEMENT: char = '\u{fffd}';
 const ELLIPSIS: &str = " … ";
+/// Blanks in a row that are still layout: ten levels of indentation.
+const MAX_GAP: usize = 40;
+/// Line feeds within one gap: three empty lines.
+const MAX_GAP_LINES: usize = 4;
+/// Lines a phone shows of one text without scrolling. An estimate, not
+/// measured on a device; a full card body without line feeds takes fewer.
+const MAX_LINES: usize = 30;
 
-/// Characters that are invisible, or that change how others are drawn.
+/// Characters that are invisible, or that change how others are drawn. The
+/// variation selectors `U+FE00..=U+FE0F` are left alone: common emoji end in
+/// one, and it can neither hide nor reorder a word.
 fn deceptive(character: char) -> bool {
     matches!(character,
         '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
         | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
         | '\u{e0000}'..='\u{e0fff}')
 }
 
@@ -86,4 +96,41 @@ pub fn cut(text: &str, limit: usize) -> (String, bool) {
         format!("{}{ELLIPSIS}{}", &text[..head], &text[tail..]),
         true,
     )
+}
+
+/// Whether the end of `text` can be out of sight although nothing was cut:
+/// behind a gap that looks like the end, or below too many short lines. What
+/// fills the lines does not matter, because `#` hides as well as nothing does.
+pub fn hides_its_end(text: &str) -> bool {
+    let (mut gap, mut gap_lines, mut lines) = (0, 0, 1);
+    text.chars().any(|character| {
+        let feeds = usize::from(character == '\n');
+        lines += feeds;
+        if is_blank(character) {
+            gap += 1;
+            gap_lines += feeds;
+        } else {
+            (gap, gap_lines) = (0, 0);
+        }
+        gap > MAX_GAP || gap_lines > MAX_GAP_LINES || lines > MAX_LINES
+    })
+}
+
+/// Draws nothing. Unicode does not count the empty Braille pattern as a space,
+/// and a variation selector between two spaces must not split a gap.
+fn is_blank(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '\u{2800}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// The start of `text` in at most `limit` bytes, with a mark when more follows.
+/// For a preview only: unlike [`cut`] it does not show how the text ends.
+pub fn start(text: &str, limit: usize) -> String {
+    const MORE: &str = "…";
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    match limit.checked_sub(MORE.len()) {
+        Some(room) => format!("{}{MORE}", &text[..floor(text, room)]),
+        None => String::new(),
+    }
 }

@@ -1,0 +1,453 @@
+{
+  "about": "framed_hex is hashed into digest. A device refuses every card under `refused`; only the first has a wrong digest.",
+  "cases": [
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push origin main",
+        "body_cut": false,
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "Allow once",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 1
+      },
+      "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+      "framed_hex": "7965626973752d62656c6c2d636172642d7631000000001001010101010101010101010101010101000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000000770726f2d64657600000006636c617564650000000679656269737500000008617070726f76616c0000000442617368000000146769742070757368206f726967696e206d61696e000000010000000001010000000000000013416c6c6f77207468697320636f6d6d616e643f0000000100000000010000000001020000000263310000000a416c6c6f77206f6e636500000005616c6c6f7700000008756e6c6f636b65640000000263320000000444656e790000000464656e79000000066c6f636b656400000008756e6c6f636b65640000002016f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a00000008000001a2a75e2e2800000008000001a2ac848a28",
+      "name": "approval"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "",
+        "body_cut": false,
+        "digest": "9d84cfbcd171972eadfac262216fc705033793db40cebcbf97fe4c5876c05695",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "choice",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "pick",
+                "id": "c1",
+                "label": "PostgreSQL",
+                "need": "locked"
+              },
+              {
+                "effect": "pick",
+                "id": "c2",
+                "label": "SQLite",
+                "need": "locked"
+              }
+            ],
+            "custom": true,
+            "header": "保存先",
+            "multi": false,
+            "text": "どのデータベースを使いますか？"
+          },
+          {
+            "choices": [
+              {
+                "effect": "pick",
+                "id": "d1",
+                "label": "単体",
+                "need": "locked"
+              },
+              {
+                "effect": "pick",
+                "id": "d2",
+                "label": "結合",
+                "need": "locked"
+              },
+              {
+                "effect": "pick",
+                "id": "d3",
+                "label": "E2E",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "試験",
+            "multi": true,
+            "text": "どの試験を書きますか？"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "質問",
+        "v": 1
+      },
+      "digest": "9d84cfbcd171972eadfac262216fc705033793db40cebcbf97fe4c5876c05695",
+      "framed_hex": "7965626973752d62656c6c2d636172642d7631000000001001010101010101010101010101010101000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000000770726f2d64657600000006636c61756465000000067965626973750000000663686f69636500000006e8b3aae5958f000000000000000100000000010200000009e4bf9de5ad98e585880000002de381a9e381aee38387e383bce382bfe38399e383bce382b9e38292e4bdbfe38184e381bee38199e3818befbc9f0000000100000000010100000001020000000263310000000a506f737467726553514c000000047069636b000000066c6f636b65640000000263320000000653514c697465000000047069636b000000066c6f636b656400000006e8a9a6e9a89300000021e381a9e381aee8a9a6e9a893e38292e69bb8e3818de381bee38199e3818befbc9f00000001010000000100000000010300000002643100000006e58d98e4bd93000000047069636b000000066c6f636b656400000002643200000006e7b590e59088000000047069636b000000066c6f636b656400000002643300000003453245000000047069636b000000066c6f636b656400000008756e6c6f636b65640000002016f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a00000008000001a2a75e2e2800000008000001a2ac848a28",
+      "name": "two parts in Japanese"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する  … 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n1. 試験を書く\n2. 実装する 🚀\n",
+        "body_cut": true,
+        "digest": "8833f330368c03096780677197d72e7c16fe135f57f36e9897e39315feb5cfc9",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "plan",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "この計画で進める",
+                "need": "presence"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "計画を続ける",
+                "need": "locked"
+              },
+              {
+                "effect": "allow_more",
+                "id": "c3",
+                "label": "今後も許可する",
+                "need": "presence"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "計画の承認 🧪",
+        "v": 1
+      },
+      "digest": "8833f330368c03096780677197d72e7c16fe135f57f36e9897e39315feb5cfc9",
+      "framed_hex": "7965626973752d62656c6c2d636172642d7631000000001001010101010101010101010101010101000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000000770726f2d64657600000006636c617564650000000679656269737500000004706c616e00000014e8a888e794bbe381aee689bfe8aa8d20f09fa7aa00000382312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b2020e280a620e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a312e20e8a9a6e9a893e38292e69bb8e3818f0a322e20e5ae9fe8a385e38199e3828b20f09f9a800a000000010100000001010000000000000013416c6c6f77207468697320636f6d6d616e643f00000001000000000100000000010300000002633100000018e38193e381aee8a888e794bbe381a7e980b2e38281e3828b00000005616c6c6f770000000870726573656e636500000002633200000012e8a888e794bbe38292e7b69ae38191e3828b0000000464656e79000000066c6f636b656400000002633300000015e4bb8ae5be8ce38282e8a8b1e58fafe38199e3828b0000000a616c6c6f775f6d6f72650000000870726573656e636500000008756e6c6f636b65640000002016f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a00000008000001a2a75e2e2800000008000001a2ac848a28",
+      "name": "plan with a cut body"
+    },
+    {
+      "card": {
+        "agent": "",
+        "asked_ms": 1798104297000,
+        "body": "",
+        "body_cut": false,
+        "digest": "a9b1226a0a125d9fc9f9436758017122a60397f428e7f5197655f4133f312057",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "text",
+        "parts": [],
+        "place": "",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "",
+        "v": 1
+      },
+      "digest": "a9b1226a0a125d9fc9f9436758017122a60397f428e7f5197655f4133f312057",
+      "framed_hex": "7965626973752d62656c6c2d636172642d7631000000001001010101010101010101010101010101000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000000770726f2d6465760000000000000000000000047465787400000000000000000000000100000000010000000008756e6c6f636b65640000002016f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a00000008000001a2a75e2e2800000008000001a2ac848a28",
+      "name": "text question with empty fields"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "rm \"がぞう ⚠️.txt\"",
+        "body_cut": false,
+        "digest": "78c9384be72395e01bef543fbb37de0b83ff6f5e8fbc1f44f3ab2b1d19a722f6",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798109697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "許可 ✔️",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "拒否",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "プロジェクト",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 1
+      },
+      "digest": "78c9384be72395e01bef543fbb37de0b83ff6f5e8fbc1f44f3ab2b1d19a722f6",
+      "framed_hex": "7965626973752d62656c6c2d636172642d7631000000001001010101010101010101010101010101000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000000770726f2d64657600000006636c6175646500000018e38395e3829ae383ade382b7e38299e382a7e382afe3838800000008617070726f76616c00000004426173680000001f726d2022e3818be38299e3819de38299e3818620e29aa0efb88f2e74787422000000010000000001010000000000000013416c6c6f77207468697320636f6d6d616e643f0000000100000000010000000001020000000263310000000de8a8b1e58faf20e29c94efb88f00000005616c6c6f7700000008756e6c6f636b656400000002633200000006e68b92e590a60000000464656e79000000066c6f636b656400000008756e6c6f636b65640000002016f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a00000008000001a2a75e2e2800000008000001a2a7b093e8",
+      "name": "text that must not be normalised"
+    }
+  ],
+  "refused": [
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push --force origin main",
+        "body_cut": false,
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "Allow once",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 1
+      },
+      "name": "text changed, digest kept",
+      "why": "the digest does not match the card"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push origin main",
+        "body_cut": false,
+        "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "Allow once",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 2
+      },
+      "name": "other version",
+      "why": "unsupported version"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push origin main",
+        "body_cut": false,
+        "digest": "141f432c2bf2b5a6b63817418f6cf06088d27a722b23f6e7441073ab4cf253f2",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "Allow once",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash‮",
+        "v": 1
+      },
+      "name": "text shown backwards",
+      "why": "title contains characters that are not allowed"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push origin main",
+        "body_cut": false,
+        "digest": "6544076a163916d660b41b7e7dfc9239ee462cd0bc940e11baaa0b510462d013",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow",
+                "id": "c1",
+                "label": "Deny\n2. Allow",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 1
+      },
+      "name": "a label on two lines",
+      "why": "label contains characters that are not allowed"
+    },
+    {
+      "card": {
+        "agent": "claude",
+        "asked_ms": 1798104297000,
+        "body": "git push origin main",
+        "body_cut": false,
+        "digest": "d13d435a3c4b98843b9d5395eec447c02f987fcc32a01c8804ac971ddfe6cd81",
+        "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+        "expires_ms": 1798190697000,
+        "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+        "host_name": "pro-dev",
+        "kind": "approval",
+        "parts": [
+          {
+            "choices": [
+              {
+                "effect": "allow_more",
+                "id": "c1",
+                "label": "Allow once",
+                "need": "unlocked"
+              },
+              {
+                "effect": "deny",
+                "id": "c2",
+                "label": "Deny",
+                "need": "locked"
+              }
+            ],
+            "custom": false,
+            "header": "",
+            "multi": false,
+            "text": "Allow this command?"
+          }
+        ],
+        "place": "yebisu",
+        "question": "01010101010101010101010101010101",
+        "reply": "unlocked",
+        "title": "Bash",
+        "v": 1
+      },
+      "name": "a lasting permission without presence",
+      "why": "need is inconsistent"
+    }
+  ]
+}

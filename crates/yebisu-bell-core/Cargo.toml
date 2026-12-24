@@ -18,6 +18,6 @@ base64.workspace = true
 hkdf = "0.13.0"
 p256 = { version = "0.14.0", default-features = false, features = ["alloc", "ecdh", "ecdsa"] }
 serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11.1"
 thiserror.workspace = true
