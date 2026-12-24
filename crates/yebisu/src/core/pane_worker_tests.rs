@@ -609,22 +609,31 @@ fn issue_503_focusing_a_hidden_pane_of_a_zoomed_tab_shows_it(cx: &mut TestAppCon
             .unwrap_or_else(|| panic!("destination"))
     });
     assert!(rig.saved().zoomed, "the tab is still zoomed");
-    rig.send(
-        cx,
-        Command::Input(destination, ClientPaneInputEvent::TextCommit("503".into())),
-    );
-    // The mock numbers the attachments from 1, in order.
+    // The mock numbers the attachments from 1, in order, and each screen
+    // names its own: the pane's program is drawn, not only its id.
     let attached = rig.host.doc().attachments();
     let channel = attached
         .iter()
         .rposition(|address| *address == hidden)
-        .map(|index| index as u32 + 1);
+        .map_or(0, |index| index as u32 + 1);
+    let own = format!("· pane {channel} ");
+    rig.until(cx, "the tapped agent's screen", |live| {
+        live.surface.as_ref().is_some_and(|surface| {
+            let cells = surface.frame.cells.iter();
+            let text = cells.map(|cell| cell.symbol.as_str()).collect::<String>();
+            text.contains(&own)
+        })
+    });
+    rig.send(
+        cx,
+        Command::Input(destination, ClientPaneInputEvent::TextCommit("503".into())),
+    );
     loop {
         let (to, bytes) = receipts
             .recv_timeout(Duration::from_secs(30))
             .unwrap_or_else(|e| panic!("wire {e}"));
         if bytes == b"503" {
-            assert_eq!(Some(to), channel, "{attached:?}");
+            assert_eq!(to, channel, "{attached:?}");
             break;
         }
     }
