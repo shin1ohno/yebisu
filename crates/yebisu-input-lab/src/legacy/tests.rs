@@ -1,0 +1,135 @@
+//! Cases whose result at 2c5fd08 is known from its own tests or its code.
+use super::{Legacy, trace};
+use crate::{
+    app::App,
+    sim::{Event, Sim},
+    uikit::Timing,
+};
+use yebisu_input::{Item, Phase};
+
+/// Applies `steps` and returns what arrived in terminals, as `pane:what`.
+fn run(steps: &str) -> (Vec<String>, Sim<Legacy>) {
+    let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
+    let mut arrived = Vec::new();
+    for word in steps.split_whitespace() {
+        let Some(step) = trace::step(word) else {
+            panic!("no step {word}");
+        };
+        assert!(sim.steps().contains(&step), "{word} is not offered");
+        for event in sim.apply(step) {
+            if let Event::Arrived(term, item) = event {
+                let what = match item {
+                    Item::Text(text) => text,
+                    Item::Key(stroke, Phase::Press) => format!("<{}>", stroke.key),
+                    Item::Key(stroke, phase) => format!("<{} {phase:?}>", stroke.key),
+                    Item::Paste(_) => "<paste>".into(),
+                };
+                arrived.push(format!("{:?}:{what}", term.name));
+            }
+        }
+    }
+    (arrived, sim)
+}
+
+fn arrived(steps: &str) -> Vec<String> {
+    run(steps).0
+}
+
+#[test]
+fn a_letter_arrives_once() {
+    assert_eq!(arrived("press:letter lift:letter"), ["A:1"]);
+    assert_eq!(arrived("soft-letter soft-return"), ["A:1", "A:<enter>"]);
+}
+
+/// find/regression_tests.rs d2, d5: the closing Escape stays with the UI and
+/// the terminal types again without a tap.
+#[test]
+fn escape_closes_find_and_the_next_letter_reaches_the_terminal() {
+    assert_eq!(
+        arrived(
+            "press:find lift:find press:letter lift:letter press:escape repeat lift:escape press:letter"
+        ),
+        ["A:1"]
+    );
+}
+
+/// O-3 of the field notes: Settings does not know of an open Find bar.
+#[test]
+fn settings_closed_over_find_leaves_the_focus_nowhere() {
+    let (arrived, sim) = run("open:find open:settings close press:letter lift:letter press:escape");
+    assert!(arrived.is_empty());
+    assert_eq!(sim.app.open.len(), 1, "Find is still drawn");
+    let state = trace::state(&sim).join(" ");
+    assert!(state.contains("focus: app"), "{state}");
+}
+
+/// board.rs and terminal_controls.rs:191-215: what is typed while a switch
+/// is on its way reaches no terminal, now or later.
+#[test]
+fn typing_during_a_switch_is_dropped() {
+    assert_eq!(
+        arrived("switch-tab:b press:letter lift:letter answer acquire press:letter"),
+        ["B:1"]
+    );
+}
+
+/// input_hold_tests.rs: a composition a new frame cut off fences the text
+/// until the text view was replaced.
+#[test]
+fn a_cut_composition_fences_until_the_view_is_replaced() {
+    let cut = "switch-source press:letter lift:letter remote-focus:b";
+    let (_, sim) = run(cut);
+    assert!(sim.input.input().requires_gesture());
+    // A refused mark hardens the fence; the release of its key asks for the
+    // new view, and only then does a composition get through.
+    let (arrived, sim) = run(&format!(
+        "{cut} press:letter lift:letter turn press:letter lift:letter accept"
+    ));
+    assert_eq!(arrived, ["B:1"]);
+    assert!(!sim.input.input().requires_gesture());
+}
+
+/// native_retirement.rs:213-219: the SDK refuses while a key is held, and
+/// the closing press of the palette is held.
+#[test]
+fn letters_typed_before_the_palette_key_is_up_are_lost() {
+    assert_eq!(
+        arrived("open:palette press:escape press:letter lift:escape lift:letter turn press:letter"),
+        ["A:1"]
+    );
+}
+
+/// handoff.rs:91-104: a cancelled paste takes what waits behind it along.
+#[test]
+fn input_behind_a_cancelled_paste_is_dropped() {
+    assert_eq!(
+        arrived("press:paste lift:paste press:letter lift:letter paste-ready"),
+        ["A:<paste>", "A:1"]
+    );
+    assert!(
+        arrived("press:paste lift:paste press:letter lift:letter remote-focus:b paste-ready")
+            .is_empty()
+    );
+}
+
+/// rename_tests: a name that could not be sent holds the terminal until it
+/// is tapped (#270).
+#[test]
+fn a_failed_rename_holds_typing_until_a_tap() {
+    let failed = "open:rename turn drop press:return lift:return turn redial frame acquire";
+    assert!(arrived(&format!("{failed} press:letter lift:letter")).is_empty());
+    assert_eq!(
+        arrived(&format!("{failed} tap-terminal press:letter")),
+        ["A:1"]
+    );
+}
+
+/// terminal_input_tests.rs:262: keys typed before the frame of a new size
+/// wait in order.
+#[test]
+fn a_resize_queues() {
+    assert_eq!(
+        arrived("resize press:letter lift:letter press:return lift:return frame"),
+        ["A:1", "A:<enter>"]
+    );
+}

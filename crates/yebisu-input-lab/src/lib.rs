@@ -9,6 +9,7 @@ mod choices;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;
+pub mod legacy;
 pub mod machine;
 mod probe;
 pub mod sim;

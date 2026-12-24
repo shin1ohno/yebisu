@@ -54,6 +54,7 @@ fn main() {
             format!("{group:?}").to_lowercase()
         }),
         surfaces: pick(&surfaces, &Surface::ALL, |surface| surface.name().into()),
+        past_faults: false,
         limit,
     };
     let clock = std::time::Instant::now();

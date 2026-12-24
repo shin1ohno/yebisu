@@ -1,0 +1,119 @@
+[
+ {
+  "name": "タブを切り替えてすぐ打つ",
+  "story": "切り替えを頼み、ホストの応答を待たずに ls と打ちます。打った文字は切り替え先に入るべきです。",
+  "steps": [
+   "switch-tab:B",
+   "press:letter=l",
+   "lift:letter",
+   "press:letter=s",
+   "lift:letter",
+   "press:return",
+   "lift:return",
+   "answer"
+  ]
+ },
+ {
+  "name": "押したままタブが切り替わる",
+  "story": "j を押したままにしている間に、別の端末機の操作で表示中のタブが変わります。続きの j が切り替わった先に入ってはいけません。",
+  "steps": [
+   "press:letter=j",
+   "repeat",
+   "remote-focus:B",
+   "repeat",
+   "repeat",
+   "lift:letter"
+  ]
+ },
+ {
+  "name": "コマンド画面を閉じてすぐ打つ",
+  "story": "⇧⌘P で開いて Escape で閉じ、Escape から指が離れる前に ls と打ちます。",
+  "steps": [
+   "press:open:palette",
+   "lift:open:palette",
+   "press:escape",
+   "press:letter=l",
+   "lift:letter",
+   "lift:escape",
+   "press:letter=s",
+   "lift:letter"
+  ]
+ },
+ {
+  "name": "貼り付けの準備中に端末へ触れる",
+  "story": "⌘V の準備が終わる前に端末をタップして打ちます。貼り付けも文字も、この順で届くべきです。",
+  "steps": [
+   "press:paste",
+   "lift:paste",
+   "tap-terminal",
+   "press:letter=o",
+   "lift:letter",
+   "press:letter=k",
+   "lift:letter",
+   "paste-ready"
+  ]
+ },
+ {
+  "name": "押したまま検索を開く",
+  "story": "k を押したままの指が離れる前に検索を開きます。続きの k が検索欄に流れ込んではいけません。",
+  "steps": [
+   "press:letter=k",
+   "open:find",
+   "repeat",
+   "repeat",
+   "lift:letter",
+   "press:letter=a",
+   "lift:letter"
+  ]
+ },
+ {
+  "name": "変換中に切断してつなぎ直す",
+  "story": "「か」を変換中に接続が切れます。元の接続は消えたので「か」は届きませんが、そのことが知らされ、つなぎ直した後は端末に触れずに「き」と打てるべきです。",
+  "soft": true,
+  "steps": [
+   "switch-source",
+   "soft-letter=k",
+   "soft-letter=a",
+   "drop",
+   "redial",
+   "frame",
+   "soft-letter=k",
+   "soft-letter=i",
+   "accept"
+  ]
+ },
+ {
+  "name": "変換の途中で検索を開く",
+  "story": "「にほ」と変換している途中に ⌘F。今の版は変換中の ⌘F を受け付けません。新しい方は「にほ」を端末に残して検索へ移ります。",
+  "steps": [
+   "switch-source",
+   "press:letter=n",
+   "lift:letter",
+   "press:letter=i",
+   "lift:letter",
+   "press:letter=h",
+   "lift:letter",
+   "press:letter=o",
+   "lift:letter",
+   "press:open:find",
+   "lift:open:find",
+   "press:letter=k",
+   "lift:letter",
+   "press:letter=a",
+   "lift:letter",
+   "accept"
+  ]
+ },
+ {
+  "name": "描画待ちの間に打つ",
+  "story": "画面のサイズが変わり、新しい描画が届くまでの間に ok と打ちます。これは今の版でも届きます。",
+  "steps": [
+   "resize",
+   "press:letter=o",
+   "lift:letter",
+   "press:letter=k",
+   "lift:letter",
+   "frame"
+  ]
+ }
+]

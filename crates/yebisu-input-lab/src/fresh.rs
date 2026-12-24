@@ -248,6 +248,9 @@ impl Machine for Fresh {
     fn accepts(&self, app: &App) -> bool {
         app.hardware || self.core.place().is_text()
     }
+    fn reclaims(&self) -> bool {
+        true
+    }
     fn marked(&self, _: &App) -> String {
         self.core
             .document()

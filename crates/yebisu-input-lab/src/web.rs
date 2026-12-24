@@ -7,6 +7,7 @@ use crate::{
     app::{App, Link, Name, Spot, Surface, Term},
     fresh::Fresh,
     ghost::{State, What},
+    legacy::Legacy,
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Source, Step},
@@ -18,7 +19,9 @@ use crate::{
 pub const COMPOSED: u32 = 0xE000;
 
 fn surface(name: &str) -> Option<Surface> {
-    Surface::ALL.into_iter().find(|surface| surface.name() == name)
+    Surface::ALL
+        .into_iter()
+        .find(|surface| surface.name() == name)
 }
 
 fn key(name: &str) -> Option<Key> {
@@ -377,6 +380,7 @@ fn key_name(stroke: &yebisu_input::Stroke) -> String {
 /// Both versions side by side.
 pub struct Session {
     fresh: Side<Fresh>,
+    legacy: Side<Legacy>,
 }
 
 impl Session {
@@ -391,6 +395,7 @@ impl Session {
         let flows = flag("flows", true);
         Self {
             fresh: Side::new(hardware, timing, flows),
+            legacy: Side::new(hardware, timing, flows),
         }
     }
 
@@ -402,14 +407,21 @@ impl Session {
         }
         if let Some(flows) = request["flows"].as_bool() {
             self.fresh.flows = flows;
+            self.legacy.flows = flows;
         }
         let char = request["char"]
             .as_str()
             .and_then(|text| text.chars().next());
         match request["step"].as_str().map(step) {
-            Some(Some(step)) => json!({"fresh": self.fresh.apply(step, char)}),
+            Some(Some(step)) => json!({
+                "fresh": self.fresh.apply(step, char),
+                "legacy": self.legacy.apply(step, char),
+            }),
             Some(None) => json!({"error": "unknown step"}),
-            None => json!({"fresh": {"log": [], "state": self.fresh.state()}}),
+            None => json!({
+                "fresh": {"log": [], "state": self.fresh.state()},
+                "legacy": {"log": [], "state": self.legacy.state()},
+            }),
         }
     }
 }

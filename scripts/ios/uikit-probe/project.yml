@@ -1,0 +1,41 @@
+name: UIKitProbe
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_DEBUG_DYLIB: NO
+    TARGETED_DEVICE_FAMILY: "2"
+targets:
+  UIKitProbe:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.uikit-probe
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+  UIKitProbeTyper:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests, Shared]
+    dependencies:
+      - target: UIKitProbe
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.uikit-probe.typer
+        TEST_TARGET_NAME: UIKitProbe
+schemes:
+  UIKitProbe:
+    build:
+      targets:
+        UIKitProbe: all
+        UIKitProbeTyper: [test]
+    test:
+      targets: [UIKitProbeTyper]

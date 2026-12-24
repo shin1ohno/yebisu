@@ -26,6 +26,25 @@ pub enum Out {
     Keyboard,
     /// The person is told that something typed did not arrive.
     Refused(&'static str),
+    /// `surface` closed by itself or did not open; it need not be the top
+    /// one. The input code knows already and hears nothing back.
+    Gone(Surface),
+    /// The SDK puts a new text view in place of the old one, which takes the
+    /// composition and the text on its way through the old view with it.
+    /// `Machine::replaced` hears how it went. Only 2c5fd08 does this.
+    Replace {
+        /// It works while a key is held down; otherwise that refuses it.
+        held_keys: bool,
+    },
+}
+
+/// What came of `Out::Replace`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Replaced {
+    /// Refused: a key is down.
+    KeyHeld,
+    /// The new view is there; whether it is first responder.
+    Done { first_responder: bool },
 }
 
 pub trait Machine: Clone + Eq + Hash + Send {
@@ -57,9 +76,23 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn quiet(&mut self, app: &App) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
+    /// The frames after a step were drawn. Called once at the end of every
+    /// step, before UIKit reads `accepts`.
+    fn drawn(&mut self, _: &App) -> Vec<Out> {
+        Vec::new()
+    }
+    /// The answer to `Out::Replace`.
+    fn replaced(&mut self, _: &App, _: Replaced) -> Vec<Out> {
+        Vec::new()
+    }
 
     /// The answer to `accepts_text_input`.
     fn accepts(&self, app: &App) -> bool;
+    /// Whether the app asks for first responder with every frame in which the
+    /// text view should have it and does not.
+    fn reclaims(&self) -> bool {
+        false
+    }
     /// The marked text UIKit reads back.
     fn marked(&self, app: &App) -> String;
     /// The text a field shows, marked text included.

@@ -1,17 +1,20 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit [mac] [seconds]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
-//! and reports each fault once with a shortest path to it.
+//! and reports each fault once with a shortest path to it. The JSON file has
+//! one record per search, for the public page.
 use std::{
     collections::BTreeMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
+use serde_json::{Value, json};
 use yebisu_input_lab::{
     app::{App, Surface},
-    explore::{Group, Scope, explore},
+    explore::{Found, Group, Scope, explore},
     fresh::Fresh,
+    legacy::Legacy,
     machine::Machine,
     sim::Sim,
     step::Step,
@@ -37,6 +40,14 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
 }
 
 fn main() {
+    if std::env::args().nth(7).is_some_and(|word| word == "old") {
+        run::<Legacy>(true);
+    } else {
+        run::<Fresh>(false);
+    }
+}
+
+fn run<M: Machine + Sync>(past_faults: bool) {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let size = word(1).parse().unwrap_or(3);
@@ -57,14 +68,23 @@ fn main() {
             if surface != Surface::Settings {
                 surfaces.push(Surface::Settings);
             }
-            scopes.push(Scope {
-                name: format!("{} {groups:?}", surface.name()),
-                app: App::default(),
-                timing,
-                groups: groups.clone(),
-                surfaces,
-                limit,
-            });
+            // Typing on glass is searched with and without a hardware
+            // keyboard next to it.
+            let soft = groups.contains(&Group::Soft) && timing == Timing::AtOnce;
+            for hardware in if soft { vec![true, false] } else { vec![true] } {
+                scopes.push(Scope {
+                    name: format!("{} {groups:?} hardware {hardware}", surface.name()),
+                    app: App {
+                        hardware,
+                        ..App::default()
+                    },
+                    timing,
+                    groups: groups.clone(),
+                    surfaces: surfaces.clone(),
+                    past_faults,
+                    limit,
+                });
+            }
         }
     }
     let total = scopes.len();
@@ -72,6 +92,7 @@ fn main() {
     let queue = Mutex::new(scopes.into_iter());
     let results = Mutex::new((0_usize, 0_usize, 0_usize, 0_usize));
     let faults: Mutex<BTreeMap<(&str, usize, String), String>> = Mutex::default();
+    let records = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scoped| {
         for _ in 0..threads {
@@ -82,18 +103,21 @@ fn main() {
                     if Instant::now() > deadline {
                         return;
                     }
-                    let found = explore::<Fresh>(&scope, 1);
+                    let found = explore::<M>(&scope, 1);
                     if let Ok(mut results) = results.lock() {
                         results.0 += 1;
                         results.1 += usize::from(found.closed);
                         results.2 += found.states;
                         results.3 += found.steps;
                     }
+                    if let Ok(mut records) = records.lock() {
+                        records.push(record(&scope, &found));
+                    }
                     for (fault, path) in &found.faults {
                         if let Ok(mut faults) = faults.lock() {
                             faults
                                 .entry((fault.name(), path.len(), format!("{path:?}")))
-                                .or_insert_with(|| show(&scope, path));
+                                .or_insert_with(|| show::<M>(&scope, path));
                         }
                     }
                 }
@@ -105,6 +129,12 @@ fn main() {
             "{timing:?}: {} of {total} searches, {} closed, {} states, {} steps",
             results.0, results.1, results.2, results.3
         );
+    }
+    if !word(5).is_empty()
+        && let Ok(records) = records.lock()
+        && let Err(error) = std::fs::write(word(5), json!(*records).to_string())
+    {
+        eprintln!("{}: {error}", word(5));
     }
     if let Ok(faults) = faults.lock() {
         println!("{} faulty paths", faults.len());
@@ -119,8 +149,27 @@ fn main() {
     }
 }
 
-fn show(scope: &Scope, path: &[Step]) -> String {
-    let mut sim = Sim::<Fresh>::new(scope.app.clone(), scope.timing);
+fn record(scope: &Scope, found: &Found) -> Value {
+    let faults: BTreeMap<_, _> = found
+        .counts
+        .iter()
+        .map(|(fault, count)| (fault.name(), count))
+        .collect();
+    json!({
+        "surface": scope.surfaces.first().map(|surface| surface.name()),
+        "hardware": scope.app.hardware,
+        "groups": scope.groups.iter().map(|group| format!("{group:?}")).collect::<Vec<_>>(),
+        "states": found.states,
+        "steps": found.steps,
+        "depth": found.depth,
+        "closed": found.closed,
+        "faults": faults,
+        "kinds": found.kinds,
+    })
+}
+
+fn show<M: Machine>(scope: &Scope, path: &[Step]) -> String {
+    let mut sim = Sim::<M>::new(scope.app.clone(), scope.timing);
     let mut text = format!("  in {}\n", scope.name);
     for step in path {
         let events = sim.apply(*step);
