@@ -207,7 +207,9 @@ impl Smoke {
             );
         }
         if let PressedRow::Host(host) = &menu.row {
-            list = list.children(self.host_menu_forwards(host, cx));
+            list = list
+                .children(self.host_menu_moves(host, cx))
+                .children(self.host_menu_forwards(host, cx));
         }
         list = list.children(self.space_terminals_item(&menu, cx));
         Some(

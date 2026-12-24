@@ -113,6 +113,7 @@ impl Smoke {
         if changed {
             self.redraw_inbox(cx);
         }
+        self.poll_bells(now, &viewed, cx);
         // After the rows: a banner stays only while its row says the same.
         if read {
             self.tell_commands(now, cx);
@@ -310,4 +311,4 @@ impl Smoke {
 
 #[cfg(test)]
 #[path = "inbox_tests.rs"]
-mod tests;
+pub(crate) mod tests;

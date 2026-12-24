@@ -16,7 +16,7 @@ use crate::{
     notifications::{Route, Topic},
     shell::{
         HerdrKind,
-        herdr2_frame::sidebar::CoreRow,
+        herdr2_frame::{session::split_pane_identity, sidebar::CoreRow},
         sidebar::view::SidebarTap,
         style::{color, metric, radius, shadow, text, weight},
         text_size::TextPoints as _,
@@ -24,7 +24,10 @@ use crate::{
 };
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
 use sheprd_client::protocol::SemanticNotificationKind as Kind;
-use std::collections::VecDeque;
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+};
 use yebisu_parity::inbox::{AgentKey, Banner, Group, Herdr, News};
 
 /// How long a banner stays, as the toast does.
@@ -39,6 +42,8 @@ const KEPT: usize = 64;
 struct Shown {
     banner: Banner,
     topic: Topic,
+    /// The agent rang its bell while it works on (`poll_bells`).
+    rang: bool,
     /// The daemon it came from: a tap on another daemon's agent is stale.
     epoch: String,
     /// When a shown one goes, or a held one is told.
@@ -53,6 +58,8 @@ pub(super) struct Banners {
     /// news (herdr-app #999).
     held: VecDeque<Shown>,
     posted: VecDeque<(String, AgentKey, String)>,
+    /// When each agent's bell was told last.
+    rang: BTreeMap<AgentKey, u64>,
 }
 
 impl Banners {
@@ -103,7 +110,79 @@ impl Smoke {
     }
 
     pub(super) fn show_banner(&mut self, banner: Banner, now: u64, cx: &mut Context<Self>) {
+        if banner.news == News::Done && self.is_helper(&banner.key) {
+            return;
+        }
         self.show_banner_at(banner, now, minute(), cx);
+    }
+
+    /// Whether another agent started this one: its finish is told to that
+    /// agent, not to the person (herdr-app issue 1789). One that waits for the
+    /// person still tells the person.
+    fn is_helper(&self, key: &AgentKey) -> bool {
+        let id = feed::identity(key);
+        let (session, address) = split_pane_identity(&id.pane);
+        let facts = self.session_facts(&id.host, session);
+        id.kind == HerdrKind::Herdr2 && facts.get(address).is_some_and(|fact| fact.parent.is_some())
+    }
+
+    /// What a connected host's Herdr 2 session says of its terminals.
+    fn session_facts(&self, host: &str, session: &str) -> Arc<crate::core::kin::Facts> {
+        let mut terminals = self.board.terminals(&self.terminal);
+        let core = terminals
+            .find(|terminal| terminal.core_mode && terminal.reconnect.target == host)
+            .and_then(|terminal| terminal.core.as_ref());
+        core.and_then(|core| core.facts().remove(session))
+            .unwrap_or_default()
+    }
+
+    /// An agent that works on and rings asks for the person without waiting
+    /// (herdr-app issue 1780). Its state stays; one that is in front, waits or
+    /// has finished is told of already. One banner at a time for each agent.
+    pub(super) fn poll_bells(
+        &mut self,
+        now: u64,
+        viewed: &BTreeSet<AgentKey>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut rung = Vec::new();
+        for terminal in self.board.terminals(&self.terminal).filter(|t| t.core_mode) {
+            if let Some(core) = &terminal.core {
+                let host = &terminal.reconnect.target;
+                let bells = core.take_bells().into_iter();
+                rung.extend(bells.map(|address| feed::core_key(host, core.name(), &address)));
+            }
+        }
+        for key in rung.into_iter().filter(|key| !viewed.contains(key)) {
+            let told = self.shell.inbox.banners.rang.get(&key);
+            if told.is_some_and(|at| now.saturating_sub(*at) < SHOWN_MS) {
+                continue;
+            }
+            let row = self.inbox_row(&feed::identity(&key));
+            let Some(row) = row.filter(|row| row.group == Group::Working) else {
+                continue;
+            };
+            let banner = Banner {
+                key: key.clone(),
+                news: News::NeedsYou,
+                turn: None,
+                title: row.title.clone(),
+                place: row.place.clone(),
+                detail: row.detail.clone(),
+            };
+            let news = Shown {
+                banner,
+                topic: Topic::NeedsYou,
+                rang: true,
+                epoch: row.epoch.clone(),
+                until_ms: now,
+            };
+            let rang = &mut self.shell.inbox.banners.rang;
+            rang.retain(|_, at| now.saturating_sub(*at) < SHOWN_MS);
+            rang.insert(key, now);
+            // Told at once: no later look could say whether a bell still waits.
+            self.tell(news, now, minute(), cx);
+        }
     }
 
     pub(super) fn show_banner_at(
@@ -122,6 +201,7 @@ impl Smoke {
         let news = Shown {
             banner,
             topic,
+            rang: false,
             epoch,
             until_ms: now.saturating_add(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)),
         };
@@ -201,6 +281,7 @@ impl Smoke {
             let news = Shown {
                 banner,
                 topic: Topic::Command,
+                rang: false,
                 epoch,
                 until_ms: now,
             };
@@ -212,6 +293,7 @@ impl Smoke {
     /// that said it. A command's end stays true.
     fn still_news(&self, news: &Shown) -> bool {
         let wanted = match news.topic {
+            Topic::NeedsYou if news.rang => Group::Working,
             Topic::NeedsYou => Group::NeedsYou,
             Topic::Finished => Group::Done,
             _ => {
@@ -260,6 +342,14 @@ impl Smoke {
         banners.shown.retain(|shown| other(&shown.banner.key));
         banners.held.retain(|held| other(&held.banner.key));
         banners.posted.retain(|(_, key, _)| other(key));
+    }
+
+    /// The name and second part of each banner, newest first.
+    #[cfg(test)]
+    pub(super) fn banner_texts(&self) -> Vec<(String, String)> {
+        let shown = self.shell.inbox.banners.shown.iter();
+        let text = |shown: &Shown| (shown.banner.title.clone(), shown.banner.place.clone());
+        shown.map(text).collect()
     }
 
     pub(crate) fn has_banners(&self) -> bool {

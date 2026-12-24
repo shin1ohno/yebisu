@@ -554,6 +554,7 @@ impl Session {
             notice: None,
             previews: screens.clone(),
             statuses: statuses.clone(),
+            rung: Default::default(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -740,10 +741,6 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn probe_input_epoch(&self) -> u64 {
         self.input_epoch.load(Ordering::Acquire)
-    }
-    /// The statuses the poll listed last; `None` before the first list.
-    pub(crate) fn statuses(&self) -> Option<Vec<crate::shell::herdr2_frame::CoreStatus>> {
-        self.statuses.latest()
     }
     /// The listed `space-<ms>` space `name` as the discovery poll last saw
     /// it, when its server answered (#249 B).

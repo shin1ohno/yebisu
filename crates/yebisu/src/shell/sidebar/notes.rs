@@ -27,6 +27,8 @@ pub(crate) struct Notes {
     /// The name of the program when it is a variant of the agent it reports
     /// to be: `claude-work` for Claude Code (herdr-app issue 330).
     pub(crate) wrapper: Option<String>,
+    /// The colour of its machine, with more than one (`machine`).
+    pub(crate) machine: Option<u32>,
 }
 
 impl Notes {
@@ -38,6 +40,7 @@ impl Notes {
             wrapper: program
                 .filter(|program| is_wrapper(program, app))
                 .map(str::to_owned),
+            machine: None,
         }
     }
 

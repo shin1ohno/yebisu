@@ -30,6 +30,8 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// The bell rang and nobody was told yet (`facts::ring`).
+    pub bell: bool,
 }
 impl Screen {
     pub fn apply(&mut self, update: SurfaceUpdate) {
@@ -61,7 +63,7 @@ impl Screen {
             SurfaceUpdate::Title(title) => {
                 self.title = (!title.trim().is_empty()).then_some(title);
             }
-            _ => {}
+            SurfaceUpdate::Bell => self.bell = true,
         }
     }
 

@@ -17,6 +17,7 @@ use crate::{
 use gpui::{AnyElement, Context};
 
 mod agents;
+mod hint;
 mod icons;
 mod menu;
 mod model;
@@ -35,6 +36,7 @@ pub(crate) struct RailState {
     /// The sidebar filter text (`filter.rs`).
     pub(super) filter: String,
     menu: Option<menu::RailMenu>,
+    hint: Option<hint::Hint>,
     menu_generation: u64,
 }
 

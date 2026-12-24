@@ -760,6 +760,7 @@ pub(super) fn run(
             }
             // Before a pane whose program just ended leaves the tab.
             copies.deliver(&saved.ids, inbox);
+            super::facts::ring(session_list, &mut active.screens, &saved.ids);
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         if let Some(qa) = &qa

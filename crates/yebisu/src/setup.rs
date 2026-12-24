@@ -78,6 +78,8 @@ pub(crate) enum Job {
     Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
+    /// Move a saved host one place up (`true`) or down.
+    Move(String, bool),
 }
 
 #[cfg(test)]
@@ -91,6 +93,7 @@ impl Job {
             Self::Trust(target, ..) => format!("trust {target}"),
             Self::Authenticate(target, ..) => format!("authenticate {target}"),
             Self::Delete(target) => format!("delete {target}"),
+            Self::Move(target, _) => format!("move {target}"),
         }
     }
 }
@@ -132,6 +135,8 @@ pub(crate) enum Reply {
     SignedIn(SavedHosts, String, Probe),
     /// The saved host (the `String`) is forgotten; what is saved now.
     Deleted(SavedHosts, String),
+    /// The saved hosts in their new order.
+    Moved(SavedHosts),
 }
 
 #[cfg(target_os = "ios")]
@@ -481,6 +486,7 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 facts,
             ))
         }
+        Job::Move(target, up) => Ok(Reply::Moved(store()?.move_host(&target, up)?)),
         Job::Delete(target) => {
             let store = store()?;
             let hosts = store.delete(&target, crate::core::workspace_root().as_deref())?;
@@ -577,6 +583,10 @@ impl Setup {
             Ok(Reply::Authenticated(hosts, message) | Reply::SignedIn(hosts, message, _)) => {
                 self.set_hosts(hosts);
                 self.status = message;
+            }
+            Ok(Reply::Moved(hosts)) => {
+                self.hosts = hosts.targets;
+                self.status.clear();
             }
             Ok(Reply::Deleted(hosts, target)) => {
                 let name = self.host_names.get(&target).cloned().unwrap_or(target);

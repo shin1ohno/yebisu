@@ -18,11 +18,14 @@ use std::{
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
 mod agent_row;
+mod cursor;
 pub(crate) mod family_rows;
 pub(crate) mod forward_row;
 pub(crate) mod grouping;
+mod host_move;
 pub(crate) mod icons;
 pub(crate) mod long_press;
+pub(crate) mod machine;
 pub(crate) mod model;
 pub(crate) mod notes;
 pub(crate) mod pins;
@@ -31,6 +34,7 @@ pub(crate) mod steps;
 pub(crate) mod target;
 pub(crate) mod terminals;
 pub(crate) mod view;
+mod worktrees;
 
 /// AGENTS row height in points (SidebarSpec 5).
 pub(crate) const AGENT_ROW_HEIGHT: f32 = 44.;
@@ -58,6 +62,9 @@ pub(crate) struct SidebarState {
     pub(crate) agent_groups: crate::settings::agent_groups::AgentGroups,
     pub(crate) hosts_folded: bool,
     revealed: Option<section::Shown>,
+    followed: Option<section::Shown>,
+    /// The row the keyboard is on (`cursor`).
+    cursor: Option<String>,
     /// Saved Hosts order (L7's Hosts list); hosts not in it follow by name.
     pub(crate) host_order: Vec<String>,
     /// The open long-press menu of a host or space row (L6, Q8).

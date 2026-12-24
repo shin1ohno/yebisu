@@ -295,7 +295,7 @@ impl DocSync {
             doc: None,
             live: Vec::new(),
             busy: Vec::new(),
-            names: BTreeMap::new(),
+            names: Default::default(),
             asked: names::Asked::default(),
             namer,
             period: plan.period,
@@ -405,7 +405,7 @@ struct Reader {
     doc: Option<(Value, u64)>,
     live: Vec<String>,
     busy: Vec<String>,
-    names: BTreeMap<String, String>,
+    names: crate::shell::herdr2_frame::names::Names,
     asked: names::Asked,
     /// `None` where there is no host to ask.
     namer: Option<names::Namer>,
@@ -513,7 +513,7 @@ impl Reader {
             read,
             live: self.live.clone(),
             busy: self.busy.clone(),
-            names: self.names.clone(),
+            names: self.names.known().clone(),
             stats: self.stats.clone(),
         };
         if self.mailbox.publish(snapshot)
@@ -523,18 +523,19 @@ impl Reader {
         }
     }
 
-    /// Asks the host for the automatic names when `Asked::next` says so. One
-    /// request at a time: it runs on this reader's thread.
+    /// Asks the host for the automatic names of the folders `Asked::next`
+    /// gives, some at each poll. One request at a time: it runs on this
+    /// reader's thread.
     fn name_spaces(&mut self, view: &View, stopped: &impl Fn() -> bool) {
         let Some(namer) = &self.namer else {
             return;
         };
-        let Some(folders) = self.asked.next(view, Instant::now(), self.period) else {
-            return;
-        };
-        if let Some(names) = namer(&self.host, &folders, stopped) {
-            self.names = names;
+        let now = Instant::now();
+        if let Some(folders) = self.asked.next(view, now, self.period) {
+            self.names.want(folders);
         }
+        self.names
+            .step(now, |folders| namer(&self.host, folders, stopped));
     }
 }
 

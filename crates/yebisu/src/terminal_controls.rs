@@ -385,7 +385,10 @@ impl Smoke {
         }
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
-        if self.url_card_key(&event.keystroke.key, cx) {
+        // The keys on a sidebar row are the row's in the same way.
+        if self.url_card_key(&event.keystroke.key, cx)
+            || self.sidebar_cursor_key(&event.keystroke, cx)
+        {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();

@@ -6,11 +6,67 @@
 //! command carries them hex-encoded inside a quoted here-document and the
 //! script decodes them as data (`names.py`); nothing of them reaches the
 //! shell. Until a name arrives, the row shows the folder's last component.
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 /// The longest answer read, like discovery's bound.
 #[cfg(all(target_os = "ios", not(test)))]
 const MAX_OUTPUT: u64 = 16_384;
+
+/// Folders asked about at once: `names.py` runs git for each, and the whole
+/// call has three seconds.
+const CHUNK: usize = 32;
+/// How long the host is left alone after a failed call.
+const RETRY: Duration = Duration::from_secs(30);
+
+/// Asks for the names some folders at a time until the host answered for each.
+/// A failed call keeps every name known and is made again (herdr-app issue
+/// 857); an answer is never asked for twice.
+#[derive(Default)]
+pub(crate) struct Names {
+    known: BTreeMap<String, String>,
+    left: Vec<String>,
+    wait: Option<Instant>,
+}
+
+impl Names {
+    pub(crate) fn known(&self) -> &BTreeMap<String, String> {
+        &self.known
+    }
+
+    /// The folders to name from now on.
+    pub(crate) fn want(&mut self, folders: Vec<String>) {
+        self.known.retain(|folder, _| folders.contains(folder));
+        self.left = folders;
+        self.left.retain(|folder| !self.known.contains_key(folder));
+    }
+
+    /// Takes one step; `ask` calls the host.
+    pub(crate) fn step(
+        &mut self,
+        now: Instant,
+        ask: impl FnOnce(&[String]) -> Option<BTreeMap<String, String>>,
+    ) {
+        if self.left.is_empty() || self.wait.is_some_and(|until| now < until) {
+            return;
+        }
+        let chunk = &self.left[..self.left.len().min(CHUNK)];
+        let Some(answer) = ask(chunk) else {
+            self.wait = Some(now + RETRY);
+            return;
+        };
+        self.wait = None;
+        // An answer cut short names its first folders; the rest is asked next.
+        let last = chunk.iter().rposition(|f| answer.contains_key(f));
+        let done = last.map_or(chunk.len(), |last| last + 1);
+        let asked = self.left.drain(..done);
+        self.known.extend(
+            asked.filter_map(|folder| Some((folder.clone(), answer.get(&folder)?.clone()))),
+        );
+    }
+}
 
 /// The script that names `folders`.
 pub(crate) fn command(folders: &[String]) -> String {

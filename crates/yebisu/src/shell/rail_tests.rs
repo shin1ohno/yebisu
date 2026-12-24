@@ -14,6 +14,8 @@ mod collapse;
 mod document_spaces;
 #[path = "rail_tests/entries.rs"]
 mod entries;
+#[path = "rail_tests/hint.rs"]
+mod hint;
 #[path = "rail_tests/navigation.rs"]
 mod navigation;
 #[path = "rail_tests/new_space.rs"]

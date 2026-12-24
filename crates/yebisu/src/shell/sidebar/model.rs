@@ -131,6 +131,8 @@ pub(crate) struct SpaceInput {
     pub(crate) current: bool,
 }
 
+const NESTED_INDENT: f32 = crate::shell::style::metric::DETAIL_INDENT;
+
 /// One space row (56 pt): dot, name, tab count, Needs you and a single
 /// Error tag; the second line is the lead agent and status, or No agent.
 #[derive(Clone, Debug, PartialEq)]
@@ -143,9 +145,16 @@ pub(crate) struct SpaceEntry {
     pub(crate) error_tag: bool,
     pub(crate) detail: String,
     pub(crate) current: bool,
+    /// A linked worktree under the space of its repository's main checkout.
+    pub(crate) nested: bool,
 }
 
 impl SpaceEntry {
+    /// How far a nested row's content moves in.
+    pub(super) fn nested_indent(&self) -> f32 {
+        if self.nested { NESTED_INDENT } else { 0. }
+    }
+
     pub(super) fn tab_count(&self) -> String {
         let unit = if self.tabs == 1 { "tab" } else { "tabs" };
         format!("{} {unit}", self.tabs)
@@ -212,6 +221,7 @@ fn space_entry_with_reason(
         error_tag: agents.iter().any(|a| a.status == SidebarStatus::Error),
         detail,
         current: input.current,
+        nested: false,
     }
 }
 
@@ -470,7 +480,7 @@ pub(crate) fn snapshot_content(
     };
     let mut spaces = Vec::new();
     let mut lines = Vec::new();
-    for space in &snapshot.workspaces {
+    for (space, nested) in super::worktrees::ordered(&snapshot.workspaces) {
         let name = space_name(space.number, &space.label);
         let rows = snapshot
             .agents
@@ -499,7 +509,7 @@ pub(crate) fn snapshot_content(
             branch: space.branch.clone(),
             current: snapshot.focused_workspace_id.as_ref() == Some(&space.workspace_id),
         };
-        spaces.push(space_entry_with_reason(kind, input, &rows, |lead| {
+        let mut entry = space_entry_with_reason(kind, input, &rows, |lead| {
             snapshot
                 .agents
                 .iter()
@@ -507,7 +517,9 @@ pub(crate) fn snapshot_content(
                     agent.pane_id == lead.identity.pane && agent.workspace_id == space.workspace_id
                 })
                 .and_then(blocked_reason)
-        }));
+        });
+        entry.nested = nested;
+        spaces.push(entry);
     }
     // An agent whose workspace the snapshot omits still reaches AGENTS.
     for agent in snapshot.agents.iter().filter(|a| {

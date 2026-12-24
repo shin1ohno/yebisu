@@ -20,6 +20,8 @@ use std::sync::Arc;
 
 #[path = "inbox_tests/alerts.rs"]
 mod alerts;
+#[path = "inbox_tests/attention.rs"]
+mod attention;
 #[path = "inbox_tests/banner.rs"]
 mod banner;
 #[path = "inbox_tests/core.rs"]
@@ -44,14 +46,14 @@ mod tabs;
 mod trouble;
 
 /// One agent of a test's Herdr 1 daemon.
-pub(super) struct Agent<'a> {
-    pub(super) pane: &'a str,
-    pub(super) title: &'a str,
-    pub(super) status: AgentStatus,
-    pub(super) seq: u64,
+pub(crate) struct Agent<'a> {
+    pub(crate) pane: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) status: AgentStatus,
+    pub(crate) seq: u64,
 }
 
-pub(super) fn agent<'a>(pane: &'a str, title: &'a str, status: AgentStatus, seq: u64) -> Agent<'a> {
+pub(crate) fn agent<'a>(pane: &'a str, title: &'a str, status: AgentStatus, seq: u64) -> Agent<'a> {
     Agent {
         pane,
         title,
@@ -83,7 +85,7 @@ pub(super) fn snapshot(agents: &[Agent<'_>]) -> ClientShellSnapshot {
 }
 
 /// A window with no terminal of its own.
-pub(super) fn window(
+pub(crate) fn window(
     cx: &mut TestAppContext,
     width: f32,
 ) -> (Entity<Smoke>, &mut VisualTestContext) {
@@ -98,7 +100,7 @@ pub(super) fn window(
 }
 
 /// The hidden Herdr 1 host `host` says `agents`; one timer tick follows.
-pub(super) fn says(
+pub(crate) fn says(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     host: &str,

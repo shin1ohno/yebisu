@@ -77,6 +77,8 @@ pub(super) enum Change<'a> {
         name: Option<&'a str>,
         options: Option<&'a SshOptions>,
     },
+    /// One place up or down in the list; nothing else changes.
+    Move { up: bool },
     /// Forget the host and every record of it.
     Delete { layouts: Option<&'a Path> },
 }
@@ -121,6 +123,11 @@ impl Store {
             .hosts)
     }
 
+    /// Moves a saved host one place in the list and returns what is saved.
+    pub(crate) fn move_host(&self, target: &str, up: bool) -> Result<SavedHosts> {
+        Ok(self.commit(target, Change::Move { up }, None, None)?.hosts)
+    }
+
     /// Omitted names keep the existing value; an explicit empty name clears it.
     #[cfg_attr(
         not(all(test, not(target_os = "ios"))),
@@ -151,6 +158,13 @@ impl Store {
         }
         let saved = before.targets.iter().any(|saved| saved == target);
         let delete = matches!(change, Change::Delete { .. });
+        let moved = matches!(change, Change::Move { .. });
+        if moved && !saved {
+            return Ok(Committed {
+                hosts: before,
+                written: false,
+            });
+        }
         if delete {
             if !saved {
                 return Ok(Committed {
@@ -175,7 +189,7 @@ impl Store {
         let after = changed_hosts(&before, target, &change)?;
         routes::validate(&after).map_err(refused)?;
         let known_hosts = KnownHosts::new(self.root.join("ssh/known_hosts"));
-        if !delete {
+        if !delete && !moved {
             let mut checked = routes::changed(&before, &after);
             checked.insert(target.to_owned());
             routes::validate_keys(&after, &checked, &|name: &PinName| known_hosts.pins(name))
@@ -274,6 +288,13 @@ fn changed_hosts(before: &SavedHosts, target: &str, change: &Change<'_>) -> Resu
                 }
             }
             after.selected = target.to_owned();
+        }
+        Change::Move { up } => {
+            let at = after.targets.iter().position(|saved| saved == target);
+            let to = at.and_then(|at| if *up { at.checked_sub(1) } else { Some(at + 1) });
+            if let (Some(at), Some(to)) = (at, to.filter(|to| *to < after.targets.len())) {
+                after.targets.swap(at, to);
+            }
         }
         Change::Delete { .. } => {
             if let Some(index) = after.targets.iter().position(|saved| saved == target) {

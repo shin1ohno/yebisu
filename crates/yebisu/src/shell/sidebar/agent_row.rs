@@ -2,10 +2,12 @@
 use super::{
     AGENT_ROW_HEIGHT, agent_icon,
     agent_menu::AgentMenu,
+    cursor,
     icons::{self, Icon},
-    long_press::agent_press_layer,
+    long_press::{agent_press_layer, control_click},
+    machine,
     model::{AgentLine, HostEntry},
-    view::{Dot, SidebarTap, second_line},
+    view::{Dot, HEADER_GAP, SidebarTap, second_line},
 };
 use crate::shell::text_size::{drawn, line as line_height};
 use crate::{
@@ -49,6 +51,7 @@ impl Smoke {
         let pinned = self.shell.sidebar.is_agent_pinned(&id, &host.boot);
         let status = line.row.status;
         let host_name = self.setup.host_name(&id.host);
+        let detail = mark.detail(line.second_line(&host_name, mark.inbox.is_some()));
         let spoken = line.spoken(&host_name);
         let epoch = self.agent_epoch(&id);
         let press = AgentMenu {
@@ -57,11 +60,8 @@ impl Smoke {
             tap: tap.clone(),
             at: Default::default(),
         };
-        let prefix = match id.kind {
-            HerdrKind::Herdr1 => "sidebar-agent",
-            HerdrKind::Herdr2 => "sidebar-core-agent",
-        };
-        let row_id = format!("{prefix}-{}-{}", id.host, id.pane.escape_default());
+        let row_id = cursor::agent_id(&id);
+        let cursor = self.cursor_mark(&row_id, cx);
         let icon_row = row_id.clone();
         let name_id = format!("{row_id}-name");
         let height = self.shell.sidebar.sidebar_row_height(AGENT_ROW_HEIGHT);
@@ -110,6 +110,7 @@ impl Smoke {
             })
             .h(px(height))
             .children(unread)
+            .children(cursor)
             .child(Dot::filled(status.dot_color()).draw())
             .child(
                 div()
@@ -161,10 +162,13 @@ impl Smoke {
                             ),
                     )
                     .child(
-                        second_line(
-                            mark.detail(line.second_line(&host_name, mark.inbox.is_some())),
-                        )
-                        .line_height(line_height(text::AGENT_LINE)),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(HEADER_GAP))
+                            .min_w_0()
+                            .children(line.notes.machine.map(|ink| machine::draw(ink, &icon_row)))
+                            .child(second_line(detail).line_height(line_height(text::AGENT_LINE))),
                     ),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
@@ -195,14 +199,8 @@ impl Smoke {
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // iPadOS treats a Control-click as a secondary click.
-                if let ClickEvent::Mouse(click) = event
-                    && crate::edit_menu_gestures::secondary_press(
-                        click.down.button,
-                        &click.down.modifiers,
-                    )
-                {
-                    this.secondary_agent_press(press.clone(), click.down.position);
+                if let Some(at) = control_click(event) {
+                    this.secondary_agent_press(press.clone(), at);
                     cx.notify();
                     return;
                 }

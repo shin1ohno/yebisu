@@ -69,6 +69,17 @@ pub(crate) fn count(unread: usize) -> Option<String> {
     }
 }
 
+/// The sidebar's line of an Inbox row; none when its host is gone.
+fn line_of<'a>(agents: &'a [AgentLine], row: &Row) -> Option<&'a AgentLine> {
+    let id = super::feed::identity(&row.key);
+    agents.iter().find(|line| line.row.identity == id)
+}
+
+fn tab_of(agents: &[AgentLine], row: &Row) -> Option<tabs::TabKey> {
+    let line = line_of(agents, row).filter(|line| line.row.tab > 0)?;
+    Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
+}
+
 /// The unread dot at `size`, placed by the caller.
 pub(crate) fn dot(size: f32) -> gpui::Div {
     div()
@@ -175,6 +186,24 @@ impl Smoke {
             .into_any_element()
     }
 
+    /// The agents of the Inbox as it draws them, top to bottom; those folded
+    /// into their tab's row are not there.
+    pub(in crate::shell) fn inbox_order(&self, agents: &[AgentLine]) -> Vec<AgentIdentity> {
+        let mut sections = self.inbox_sections();
+        for (_, rows) in &mut sections {
+            rows.retain(|row| line_of(agents, row).is_some());
+        }
+        let open = &self.shell.inbox.open_tabs;
+        let entries = tabs::entries(&sections, |row| tab_of(agents, row), open);
+        let entries = entries.into_iter().flat_map(|(_, entries)| entries);
+        entries
+            .filter_map(|entry| match entry {
+                Entry::Agent(row) => Some(super::feed::identity(&row.key)),
+                Entry::Tab(_) => None,
+            })
+            .collect()
+    }
+
     /// The Inbox's groups over the agents the filter left. An agent whose
     /// host is gone since the last read has no line and is not drawn.
     pub(in crate::shell) fn inbox_groups(
@@ -183,18 +212,11 @@ impl Smoke {
         agents: &[AgentLine],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let line_of = |row: &Row| {
-            let id = super::feed::identity(&row.key);
-            agents.iter().find(|line| line.row.identity == id)
-        };
         let mut sections = self.inbox_sections();
         for (_, rows) in &mut sections {
-            rows.retain(|row| line_of(row).is_some());
+            rows.retain(|row| line_of(agents, row).is_some());
         }
-        let tab = |row: &Row| {
-            let line = line_of(row).filter(|line| line.row.tab > 0)?;
-            Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
-        };
+        let tab = |row: &Row| tab_of(agents, row);
         let mut drawn = Vec::new();
         for (group, entries) in tabs::entries(&sections, tab, &self.shell.inbox.open_tabs) {
             drawn.push(group_heading(group, entries.len()));

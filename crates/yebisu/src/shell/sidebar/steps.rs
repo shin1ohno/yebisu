@@ -5,13 +5,8 @@ use super::{
     AgentIdentity,
     family_rows::{self, FamilyRow},
     model::{AgentLine, HostEntry},
-    view::SidebarTap,
 };
-use crate::{
-    Error, Result,
-    app::Smoke,
-    shell::{HerdrKind, herdr2_frame::sidebar::CoreRow},
-};
+use crate::{Error, Result, app::Smoke};
 use gpui::Context;
 use sheprd_commands::Command;
 
@@ -38,16 +33,18 @@ pub(crate) fn step<'a>(
 }
 
 impl Smoke {
-    /// The agents of `families` from top to bottom. A plain shell below an
-    /// agent is drawn too, but it is none.
-    fn drawn_agents(&self, families: Vec<FamilyRow>, hosts: &[HostEntry]) -> Vec<AgentLine> {
+    /// The rows of AGENTS from top to bottom.
+    pub(super) fn drawn_lines(
+        &self,
+        families: Vec<FamilyRow>,
+        hosts: &[HostEntry],
+    ) -> Vec<AgentLine> {
         let by = self.shell.sidebar.agent_groups;
         let name = |host: &str| self.setup.host_name(host);
         family_rows::grouped(families, by, hosts, name)
             .into_iter()
             .flat_map(|(_, rows)| rows)
             .map(|row| row.line)
-            .filter(|line| line.row.status.is_agent())
             .collect()
     }
 
@@ -61,8 +58,15 @@ impl Smoke {
         if self.input_modal() || self.new_space_open() {
             return Err(Error::Settings("Close the sheet first".into()));
         }
+        if command == Command::WorkspacePicker {
+            self.toggle_sidebar_cursor()?;
+            cx.notify();
+            return Ok(());
+        }
         let rows = self.sidebar_rows("");
-        let agents = self.drawn_agents(rows.families, &rows.hosts);
+        let mut agents = self.drawn_lines(rows.families, &rows.hosts);
+        // A plain shell below an agent is drawn too, but it is none.
+        agents.retain(|line| line.row.status.is_agent());
         let shown = agents
             .iter()
             .map(|line| &line.row.identity)
@@ -73,21 +77,8 @@ impl Smoke {
             .iter()
             .find(|host| host.host == id.host && host.kind == id.kind)
             .ok_or_else(|| Error::Ssh("The agent's host is gone".into()))?;
-        match id.kind {
-            HerdrKind::Herdr1 => self.sidebar_tap(SidebarTap::Agent {
-                host: id.host,
-                pane: id.pane,
-                boot: host.boot.clone(),
-                generation: host.generation,
-            })?,
-            HerdrKind::Herdr2 => self.open_herdr2_row(
-                &id.host,
-                &host.boot,
-                host.generation,
-                CoreRow::Agent(id.pane),
-                cx,
-            )?,
-        }
+        let (boot, generation) = (host.boot.clone(), host.generation);
+        self.open_agent(&id, &boot, generation, cx)?;
         cx.notify();
         Ok(())
     }

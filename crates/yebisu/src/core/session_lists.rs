@@ -25,6 +25,8 @@ pub(super) struct SessionLists {
     pub(super) previews: preview::PreviewMailbox,
     /// What the status poll listed last: the worker names tabs from it.
     pub(super) statuses: status::StatusMailbox,
+    /// The drawn terminals whose bell rang since the last look (`facts.rs`).
+    pub(super) rung: std::collections::BTreeSet<String>,
 }
 
 impl SessionLists {

@@ -159,3 +159,43 @@ fn issue_227_a_git_outside_the_ssh_path_still_names_the_space() -> std::io::Resu
     assert_eq!((absent.as_str(), broken.as_str()), ("repo", "repo"));
     Ok(())
 }
+
+/// herdr-app issue 857: many folders are asked about in parts, and a call
+/// that failed is made again without losing the names known.
+#[test]
+fn issue_857_names_come_in_parts_and_a_failure_is_retried() {
+    use std::{
+        cell::RefCell,
+        time::{Duration, Instant},
+    };
+    let folders = (0..60).map(|n| format!("/w/{n}")).collect::<Vec<_>>();
+    let start = Instant::now();
+    let asked = RefCell::new(Vec::new());
+    let mut names = super::super::names::Names::default();
+    let answer = |chunk: &[String]| {
+        asked.borrow_mut().push(chunk.len());
+        let named = chunk.iter().map(|f| (f.clone(), format!("n{f}")));
+        Some(named.collect::<BTreeMap<_, _>>())
+    };
+    names.want(folders.clone());
+    names.step(start, answer);
+    assert!(!names.known().is_empty() && names.known().len() < 60);
+    let known = names.known().clone();
+    names.step(start, |_| None);
+    assert_eq!(*names.known(), known, "a failure forgets nothing");
+    names.step(start, answer);
+    assert_eq!(
+        asked.borrow().len(),
+        1,
+        "the host is left alone for a while"
+    );
+    let later = start + Duration::from_secs(60);
+    for _ in 0..5 {
+        names.step(later, answer);
+    }
+    assert_eq!(names.known().len(), 60);
+    assert_eq!(asked.borrow().iter().sum::<usize>(), 60, "each one once");
+    // A space that went takes its name along.
+    names.want(vec!["/w/1".to_owned()]);
+    assert_eq!(names.known().len(), 1);
+}

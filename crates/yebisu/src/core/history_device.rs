@@ -403,6 +403,7 @@ impl PagedCensus {
             title: visible.title.clone(),
             scroll: visible.scroll,
             mouse_reporting: visible.mouse_reporting,
+            bell: false,
         };
         scroll_terminal(terminal, true, u16::MAX)?;
         Ok(Self {

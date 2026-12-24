@@ -61,6 +61,11 @@ pub(crate) mod color {
     /// from the canvas, which has no unread state: the official app's dot is
     /// blue, and this is a blue of the palette the canvas uses (Nord 10).
     pub(crate) const UNREAD: u32 = 0x5e81ac;
+    /// The marks that tell machines apart (herdr-app issue 1224), each at
+    /// least 3:1 on `SURFACE`. They are not the status colours.
+    pub(crate) const MACHINES: [u32; 8] = [
+        0x8fbcbb, 0xd08770, 0xb48ead, 0x81a1c1, 0xd9a7c7, 0xc9b458, 0x7fb685, 0x9d9bd6,
+    ];
     /// A disabled menu item's text (Herdr2.dc.html:129).
     pub(crate) const DISABLED: u32 = 0x6c7480;
 }

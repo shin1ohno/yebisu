@@ -179,6 +179,7 @@ impl Smoke {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.rail.handle())
+            .on_scroll(cx.listener(|this, _, _, cx| this.drop_rail_hint(cx)))
             .children(items.iter().enumerate().flat_map(|(index, item)| {
                 let divider =
                     (index > 0 && item.kind == RailItemKind::Host).then(|| host_divider(index));
@@ -324,6 +325,7 @@ impl Smoke {
                     ),
             )
             .children(self.render_rail_menu(cx))
+            .children(self.render_rail_hint())
             .into_any_element()
     }
 
@@ -431,8 +433,13 @@ fn rail_item(
     };
     let target = item.target.clone();
     let pressed = item.clone();
+    let hinted = item.clone();
     div()
         .id(("rail-item", index))
+        .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+            this.rail_hover(index, &hinted, *over, window, cx);
+        }))
+        .on_any_mouse_down(cx.listener(|this, _, _, cx| this.drop_rail_hint(cx)))
         .debug_selector(move || format!("rail-item-{index}"))
         .role(Role::Button)
         .aria_label(item.accessibility_label())

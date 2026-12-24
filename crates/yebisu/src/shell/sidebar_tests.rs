@@ -13,14 +13,20 @@ mod agent_step;
 mod family;
 #[path = "sidebar_tests/forward.rs"]
 mod forward;
+#[path = "sidebar_tests/host_order.rs"]
+mod host_order;
 #[path = "sidebar_tests/hosts_rows.rs"]
 mod hosts_rows;
 #[path = "sidebar_tests/identity.rs"]
 mod identity;
 #[path = "sidebar_tests/issues.rs"]
 mod issues;
+#[path = "sidebar_tests/keyboard_cursor.rs"]
+mod keyboard_cursor;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
+#[path = "sidebar_tests/machine_color.rs"]
+mod machine_color;
 #[path = "sidebar_tests/menu_regression.rs"]
 mod menu_regression;
 #[path = "sidebar_tests/order.rs"]
@@ -37,6 +43,8 @@ mod tap;
 mod w0i1_compact_open;
 #[path = "sidebar_tests/wave1.rs"]
 mod wave1;
+#[path = "sidebar_tests/worktrees.rs"]
+mod worktrees;
 
 /// A Herdr 1 snapshot fixture with one space, one tab and one agent.
 fn fixture() -> sheprd_client::protocol::ClientShellSnapshot {

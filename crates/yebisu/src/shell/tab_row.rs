@@ -445,6 +445,10 @@ impl Smoke {
         let appearance = tab_appearance(focused);
         let count = self.core_tab_count(&id);
         let shown = self.core_tabs().into_iter().find(|tab| tab.id == id);
+        let shown = shown.filter(|_| self.terminal.core_mode);
+        let machine = shown
+            .as_ref()
+            .and_then(|tab| self.tab_machine_ink(&tab.panes));
         let peeks = shown.is_some_and(|tab| self.peeks_at(&tab.panes));
         let spoken = count.map_or_else(
             || label.clone(),
@@ -527,6 +531,9 @@ impl Smoke {
                             div().flex_none().size(px(metric::SMALL_DOT))
                         })
                     })
+                    .children(machine.map(|ink| {
+                        super::sidebar::machine::draw(ink, &format!("shell-tab-{index}"))
+                    }))
                     .child(name)
                     .children(count.map(|count| count.draw(&format!("shell-tab-{index}"))))
                     .child(self.tab_press_layer(press, cx))

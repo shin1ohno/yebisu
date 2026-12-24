@@ -1,9 +1,9 @@
 //! L3: draws the sidebar list and routes its taps. Owner: L3.
 use super::{
-    HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState,
+    HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, cursor,
     family_rows::{self, FamilyRow},
     icons::Icon,
-    long_press::{PressedRow, long_press_layer},
+    long_press::{PressedRow, control_click, long_press_layer},
     model::{
         AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
         order_hosts, record_live, snapshot_content,
@@ -403,6 +403,7 @@ impl Smoke {
             order_hosts(&mut hosts, &state.host_order);
         }
         let all = agents_list_with_pins(&hosts, &|id, boot| self.shell.sidebar.pin_index(id, boot));
+        let all = self.with_machine_inks(all);
         let agents = filter::filter_lines(all.clone(), &hosts, query);
         let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
         let merged = with_machines(merge(&hosts, &self.setup), &hosts);
@@ -438,6 +439,7 @@ impl Smoke {
     /// The same sidebar serves both daemon types, with the sessions supplied
     /// by Herdr 2 replacing their sessionless connection entries.
     pub(crate) fn render_sidebar_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.check_sidebar_cursor();
         let query = self.sidebar_filter().to_owned();
         let SidebarRows {
             hosts,
@@ -539,6 +541,8 @@ impl Smoke {
         let target = host.name.destination().to_owned();
         let tap = SidebarTap::Host(target.clone());
         let press = PressedRow::Host(target.clone());
+        let clicked = press.clone();
+        let secondary = press.clone();
         let connection = host.link();
         let expanded =
             connection == HostLink::Connected && !self.shell.sidebar.host_collapsed(&target);
@@ -581,7 +585,12 @@ impl Smoke {
                             .child(name),
                     )
                     .child(second_line(host.connection_detail()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if let Some(at) = control_click(event) {
+                            this.secondary_row_press(clicked.clone(), at);
+                            cx.notify();
+                            return;
+                        }
                         this.tap_row(tap.clone(), window, cx);
                         if matches!(connection, HostLink::Offline(_)) {
                             this.start_host_connection(retry_target.clone(), cx);
@@ -615,6 +624,14 @@ impl Smoke {
                     })),
             )
             .child(long_press_layer(press, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.secondary_row_press(secondary.clone(), event.position);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .children(qa)
             .into_any_element()
     }
@@ -639,11 +656,8 @@ impl Smoke {
             id: space.id.clone(),
             name: space.name.clone(),
         };
-        let prefix = match kind {
-            HerdrKind::Herdr1 => "sidebar-space",
-            HerdrKind::Herdr2 => "sidebar-core-space",
-        };
-        let id = format!("{prefix}-{host}-{}", space.id);
+        let id = cursor::space_id(&host, kind, &space.id);
+        let cursor = self.cursor_mark(&id, cx);
         let detail_id = format!("{id}-detail");
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         let fixture_mark = if crate::offline_doc_qa::enabled() && host == "qa-alpha" {
@@ -661,9 +675,7 @@ impl Smoke {
         } else {
             None
         };
-        let probe = space
-            .current
-            .then(|| Self::current_space_probe(id.clone(), cx));
+        let probe = space.current.then(|| Self::row_probe(id.clone(), cx));
         let dot_id = format!("{id}-dot");
         let tabs_id = format!("{id}-tabs");
         div()
@@ -678,7 +690,7 @@ impl Smoke {
             .flex_col()
             .justify_center()
             .h(px(self.shell.sidebar.sidebar_row_height(SPACE_ROW_HEIGHT)))
-            .pl(px(metric::SPACE_INDENT))
+            .pl(px(metric::SPACE_INDENT + space.nested_indent()))
             .pr(px(SPACE_TRAILING))
             .gap(px(SPACE_LINE_GAP))
             .when(space.current, |row| {
@@ -746,6 +758,7 @@ impl Smoke {
                 },
             )
             .children(probe)
+            .children(cursor)
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.
             .child(long_press_layer(press.clone(), cx))
@@ -761,14 +774,8 @@ impl Smoke {
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // iPadOS treats a Control-click as a secondary click.
-                if let ClickEvent::Mouse(click) = event
-                    && crate::edit_menu_gestures::secondary_press(
-                        click.down.button,
-                        &click.down.modifiers,
-                    )
-                {
-                    this.secondary_row_press(press.clone(), click.down.position);
+                if let Some(at) = control_click(event) {
+                    this.secondary_row_press(press.clone(), at);
                     cx.notify();
                     return;
                 }

@@ -489,6 +489,9 @@ pub(crate) fn shortcut_candidate(
     {
         return Some(Command::Keybinds);
     }
+    if let Some(command) = agents::unlisted(key) {
+        return Some(command);
+    }
     catalog(terminal)
         .into_iter()
         .filter(|action| !terminal.core_mode || core_recognizes(action.info.command))

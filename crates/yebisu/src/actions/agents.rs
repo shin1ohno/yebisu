@@ -1,9 +1,16 @@
 //! The keys of Next Agent and Previous Agent
 //! (`shell/sidebar/steps.rs` runs them).
+use gpui::Keystroke;
 use sheprd_commands::Command;
 
 pub(crate) fn is_agent_command(command: Command) -> bool {
-    matches!(command, Command::NextAgent | Command::PreviousAgent)
+    matches!(
+        command,
+        Command::NextAgent
+            | Command::PreviousAgent
+            // The keyboard goes through the sidebar (`sidebar/cursor.rs`).
+            | Command::WorkspacePicker
+    )
 }
 
 /// yebisu's own keys: the shared catalog has none for these. The brackets
@@ -14,4 +21,12 @@ pub(crate) fn shortcuts(command: Command) -> &'static [&'static str] {
         Command::PreviousAgent => &["cmd-["],
         _ => &[],
     }
+}
+
+/// Shift-Command-L. The palette is a list of its own, so the catalog does not have
+/// it.
+pub(super) fn unlisted(key: &Keystroke) -> Option<Command> {
+    let held = key.modifiers;
+    (key.key == "l" && held.platform && held.shift && held.number_of_modifiers() == 2)
+        .then_some(Command::WorkspacePicker)
 }

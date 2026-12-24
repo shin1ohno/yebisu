@@ -10,6 +10,9 @@ use crate::{
 };
 use gpui::{AnyElement, Bounds, Context, Pixels, Role, canvas, div, prelude::*, px, rgb};
 
+/// What the keyboard's row is called here, before its own name.
+pub(super) const CURSOR: &str = "cursor-";
+
 /// The current space's row and the height of the list it was shown in.
 pub(super) type Shown = (String, Pixels);
 
@@ -42,11 +45,8 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// Placed over the current space's row: tells where it was painted.
-    pub(super) fn current_space_probe(
-        row: String,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    /// Placed over the row to keep in view: tells where it was painted.
+    pub(super) fn row_probe(row: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let entity = cx.entity().downgrade();
         canvas(
             |_, _, _| (),
@@ -71,11 +71,21 @@ impl Smoke {
         view: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let shown = Some((row, view.size.height));
-        if self.shell.sidebar.revealed == shown || view.size.height < bounds.size.height {
+        if self.shell.sidebar.cursor.is_some() && !row.starts_with(CURSOR) {
             return;
         }
-        self.shell.sidebar.revealed = shown;
+        let shown = Some((row, view.size.height));
+        // The keyboard's row and the current space are each followed.
+        let state = &mut self.shell.sidebar;
+        let last = if state.cursor.is_some() {
+            &mut state.followed
+        } else {
+            &mut state.revealed
+        };
+        if *last == shown || view.size.height < bounds.size.height {
+            return;
+        }
+        *last = shown;
         let shift = if bounds.bottom() > view.bottom() {
             view.bottom() - bounds.bottom()
         } else if bounds.top() < view.top() {

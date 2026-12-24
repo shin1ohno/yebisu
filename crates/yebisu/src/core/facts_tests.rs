@@ -91,3 +91,20 @@ fn issue_214_other_sessions_have_counts_too() -> crate::Result<()> {
     assert_eq!(count(), None);
     Ok(())
 }
+
+/// herdr-app issue 1780: a bell reaches the session once, for its terminal.
+#[test]
+fn issue_1780_a_bell_is_kept_for_its_terminal_once() -> crate::Result<()> {
+    let list = SessionList::default();
+    let ids = [TerminalId::new("t1")?, TerminalId::new("t2")?];
+    let mut screens = [Screen::default(), Screen::default()];
+    screens[1].apply(sheprd_backend::SurfaceUpdate::Bell);
+    screens[1].apply(sheprd_backend::SurfaceUpdate::Bell);
+    for expected in [vec!["t2".to_owned()], Vec::new()] {
+        ring(&list, &mut screens, &ids);
+        let mut lists = list.lock().unwrap_or_else(PoisonError::into_inner);
+        let rung = std::mem::take(&mut lists.rung);
+        assert_eq!(rung.into_iter().collect::<Vec<_>>(), expected);
+    }
+    Ok(())
+}
