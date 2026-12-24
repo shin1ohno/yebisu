@@ -8,3 +8,7 @@ made-up questions. Identifiers and folders were replaced.
 Written by hand from Claude Code's documentation, because the capture has no such
 request: `Agent`, `Monitor`, `MultiEdit`, `NotebookEdit`, `PowerShell`,
 `WebFetch`, `WebSearch`.
+
+`shell/reached-rm.txt` holds 240 scripts, separated by lines of `%%`. They were
+made at random from a grammar and run by bash 5.2 in an empty folder, with a
+stand-in for `rm` as the only program in its path. Each one started it.
