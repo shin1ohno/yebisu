@@ -3,6 +3,7 @@ pub(crate) mod commit;
 mod delete;
 mod display;
 pub(crate) mod jump_lines;
+pub(crate) mod key_refused;
 pub(crate) mod mutants;
 pub(crate) mod pin_owners;
 pub(crate) mod route_messages;

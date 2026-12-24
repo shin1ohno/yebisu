@@ -33,6 +33,8 @@ pub(crate) mod options_summary;
 mod options_view;
 mod view;
 
+#[cfg(target_os = "ios")]
+pub(crate) use connect_errors::stop_error;
 pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;
 

@@ -131,3 +131,30 @@ fn an_sdk_failure_of_the_destination_names_the_last_jump() {
         "{error:?}"
     );
 }
+
+/// Review 1512010987: the text a direct host's refusal shows can be followed
+/// on an iPad.
+#[test]
+fn review_1512010987_a_direct_host_that_refuses_the_key_says_what_to_do() {
+    use sheprd_client::ssh::{Error as Ssh, SshFailure};
+    const TARGET: &str = "sh1@work-pro.home.local";
+    let refused = || sheprd_client::Error::Ssh(Ssh::Refused(SshFailure::Auth));
+    let text = connect_error(refused(), &[], TARGET).to_string();
+    assert!(
+        text.contains("sh1@work-pro.home.local refused this iPad's key"),
+        "{text}"
+    );
+    assert!(text.contains("authorized_keys"), "{text}");
+    assert!(
+        !text.contains("agent") && !text.contains("ControlMaster"),
+        "{text}"
+    );
+    // Through jumps too: the destination refused, and the way to it is named.
+    let hops = saved_chain(&setup(), T);
+    let text = connect_error(refused(), &hops, T).to_string();
+    assert!(
+        text.contains("alex@box.home.local refused this iPad's key"),
+        "{text}"
+    );
+    assert!(text.contains("(through sh1@pro-dev2.home.local)"), "{text}");
+}

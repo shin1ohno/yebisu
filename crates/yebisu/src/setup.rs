@@ -391,7 +391,12 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let probe = ssh::probe_host_routed("default", &spec)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
-                return Err(Error::Ssh(format!("authentication refused: {failure:?}")));
+                let failure = Error::Ssh(failure.to_string());
+                return Err(crate::shell::hosts_sheet::stop_error(
+                    ScanStop::Other(failure),
+                    &hops,
+                    &target,
+                ));
             }
             let facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps

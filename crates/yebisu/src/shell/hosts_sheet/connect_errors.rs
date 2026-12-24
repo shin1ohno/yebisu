@@ -4,7 +4,12 @@
 //! targets; any other failure keeps today's text, followed by the last jump
 //! the route went through. The Hosts sheet and the sidebar status show the
 //! same `crate::Error`.
-use crate::{Error, hosts::route_messages, setup::ScanStop, setup::Setup};
+use crate::{
+    Error,
+    hosts::{key_refused, route_messages},
+    setup::ScanStop,
+    setup::Setup,
+};
 
 /// `target`'s jumps as saved, first contacted first; empty for a direct
 /// host or a route that does not resolve. Read before the connect starts.
@@ -25,10 +30,14 @@ pub(crate) fn connect_error(error: sheprd_client::Error, hops: &[String], target
 }
 
 /// `stop`'s error: the C1.6 text for a route failure, else today's text
-/// with " (through {last jump})" when the route has jumps.
+/// with " (through {last jump})" when the route has jumps. A refused key says
+/// what to do about it on an iPad.
 pub(crate) fn stop_error(stop: ScanStop, hops: &[String], target: &str) -> Error {
     match stop {
-        ScanStop::Other(Error::Ssh(text)) => Error::Ssh(route_messages::through(&text, hops)),
+        ScanStop::Other(Error::Ssh(text)) => Error::Ssh(route_messages::through(
+            &key_refused::explain(&text, target),
+            hops,
+        )),
         stop => stop.into_error(hops, target),
     }
 }
