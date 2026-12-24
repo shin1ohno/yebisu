@@ -171,6 +171,30 @@ fn the_keys_show_only_while_a_finger_needs_them(cx: &mut TestAppContext) {
     assert!(!shown(cx), "a press could not arrive");
 }
 
+/// Find has the input: a press would go nowhere.
+#[gpui::test]
+fn the_keys_go_while_find_is_open(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    let (client, _replies) =
+        crate::find::peer::connect_quiet(false).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, _| install(app, client));
+    wait_for_terminal(&view, cx);
+    assert!(cx.debug_bounds("shell-status-keys").is_some());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !view.update(cx, |app, cx| {
+        app.poll_terminal(cx);
+        crate::find_view::available(&app.terminal)
+    }) {
+        assert!(std::time::Instant::now() < deadline, "no Find");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update_in(cx, |app, window, cx| app.open_find(window, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |app, _| app.find.is_some()), "fixture");
+    assert!(cx.debug_bounds("shell-status-keys").is_none());
+}
+
 /// A narrow bar keeps Enter, and the connection line keeps some room.
 #[gpui::test]
 fn the_keys_leave_room_for_the_connection(cx: &mut TestAppContext) {
