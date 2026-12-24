@@ -67,7 +67,10 @@ session begins the gesture again under the same attempt, so the record has two
 `gesture` events and only what follows the second one is judged. The same holds
 for whatever happens while a stage's setup page is shown. The app's own checks
 (`auto`) run in the owner's turn, and an option set for one gesture goes back
-before the next.
+before the next. An option that is not set has the owner's value, so a gesture
+that depends on one sets it, also to its default. A practice host that does not
+open within 20 seconds, or an act that cannot be done, ends the attempt as
+something the app could not arrange: it is neither a pass nor a failure.
 
 A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not

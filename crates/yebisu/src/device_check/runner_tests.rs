@@ -245,7 +245,7 @@ fn a_reason_ends_a_gesture_or_the_whole_stage(cx: &mut TestAppContext) {
     first_turn(&view, cx);
     press(&view, cx, Press::Cannot("今日は時間がない"));
     assert_eq!(gesture(&view, cx).0, "look");
-    press(&view, cx, Press::SkipStage("必要な機器が手元にない"));
+    press(&view, cx, Press::Cannot("必要な機器が手元にない"));
     assert_eq!(gesture(&view, cx).0, "restart");
     assert_eq!(phase(&view, cx), Phase::Setup);
     files_written(&view, cx);
@@ -255,6 +255,23 @@ fn a_reason_ends_a_gesture_or_the_whole_stage(cx: &mut TestAppContext) {
         [pair("t/1", "not_possible"), pair("t/2", "not_possible")]
     );
     assert_eq!(results["claims"][0]["why"], "今日は時間がない");
+    bench.log();
+}
+
+#[gpui::test]
+fn a_stage_that_is_skipped_passes_nothing_typed_on_its_page(cx: &mut TestAppContext) {
+    let bench = Bench::new("skip");
+    let (view, cx) = bench.launch(catalog(), cx);
+    press(&view, cx, Press::Begin);
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    press(&view, cx, Press::SkipStage("必要な機器が手元にない"));
+    assert_eq!(gesture(&view, cx).0, "restart");
+    files_written(&view, cx);
+    assert_eq!(
+        statuses(&bench.results()),
+        [pair("t/1", "not_possible"), pair("t/2", "not_possible")]
+    );
     bench.log();
 }
 
@@ -299,6 +316,7 @@ fn a_host_that_does_not_open_proves_nothing(cx: &mut TestAppContext) {
         Press::Cannot(crate::device_check::view_model::BROKEN),
     );
     files_written(&view, cx);
+    assert_eq!(statuses(&bench.results()), [pair("t/1", "not_possible")]);
     let log = bench.log();
     assert!(log.iter().any(|event| matches!(&event.event,
         Event::Auto { name, ok: false, .. } if name == "act open")));

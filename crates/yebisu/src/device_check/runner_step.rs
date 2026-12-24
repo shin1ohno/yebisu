@@ -467,13 +467,27 @@ impl Run {
         self.revision += 1;
     }
 
+    /// Outside the owner's turn nothing is evidence, so an attempt that ends
+    /// there passes no claim. A failure seen before the arranging broke stays.
+    fn drop_unproven(&mut self) {
+        let failed =
+            matches!(self.phase, Phase::Broken(_)) && self.session.standing() == Standing::Failed;
+        if self.phase != Phase::Doing && !failed {
+            self.session.rebegin();
+        }
+    }
+
     pub(super) fn again(&mut self, store: &mut Store, now: Instant) {
+        self.drop_unproven();
+        self.write_new(store);
         self.session.again();
         self.arrive(store, now);
     }
 
     /// Ends the gesture as it stands, or as impossible for `reason`.
     pub(super) fn close(&mut self, store: &mut Store, reason: Option<&str>, now: Instant) {
+        self.drop_unproven();
+        self.write_new(store);
         self.session.close(reason);
         self.arrive(store, now);
     }
@@ -481,6 +495,8 @@ impl Run {
     /// Ends every gesture of the stage as impossible.
     pub(super) fn skip_stage(&mut self, store: &mut Store, reason: &str, now: Instant) {
         let stage = self.stage.clone();
+        self.drop_unproven();
+        self.write_new(store);
         while self.gesture().is_some_and(|gesture| gesture.stage == stage) {
             self.session.close(Some(reason));
             self.write_new(store);

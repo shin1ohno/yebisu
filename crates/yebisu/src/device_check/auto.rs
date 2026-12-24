@@ -7,6 +7,7 @@
 //! and in the file, for example after a relaunch.
 use crate::{Error, Result, app::Smoke, settings::Values};
 use gpui::{App, Context, FontId, FontStyle, FontWeight, px};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -334,8 +335,8 @@ fn settings_file(root: &Path, shown: &Values, saved: bool) -> Result<String> {
 /// screen and in the file.
 fn option_is(root: &Path, shown: &Values, option: &str, wanted: &str) -> Result<String> {
     let is = |values: &Values| match super::acts::get(values, option) {
-        Some(serde_json::Value::String(text)) => text == wanted,
-        Some(value) => value.to_string() == wanted,
+        Some(Value::String(text)) => text == wanted,
+        Some(value) => serde_json::from_str(wanted).is_ok_and(|wanted: Value| wanted == value),
         None => false,
     };
     if !is(shown) {
@@ -389,8 +390,7 @@ fn is_static_code(code: &str) -> bool {
 fn log_lines(path: &Path, own: u32) -> Result<Vec<Line>> {
     let mut lines = Vec::new();
     for (index, text) in std::fs::read_to_string(path)?.lines().enumerate() {
-        let line: serde_json::Value =
-            serde_json::from_str(text).map_err(yebisu_check::Error::from)?;
+        let line: Value = serde_json::from_str(text).map_err(yebisu_check::Error::from)?;
         let documented = line.as_object().is_some_and(|line| {
             line.keys()
                 .all(|field| LOG_FIELDS.contains(&field.as_str()))
