@@ -12,7 +12,7 @@ use crate::{
         sidebar_list::{HostConnection, ListHost},
     },
 };
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, px, size};
 use std::{
     sync::mpsc::{Receiver, sync_channel},
     time::{Duration, Instant},
@@ -110,8 +110,8 @@ fn f27_one_tap_starts_one_space_on_herdr1(cx: &mut TestAppContext) {
     }
 }
 
-/// A second + while the first is on its way starts nothing, and never
-/// reconnects the machine.
+/// The second tap of a double tap starts nothing, and never reconnects the
+/// machine.
 #[gpui::test]
 fn f27_a_double_tap_starts_one_space(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx, false);
@@ -174,4 +174,73 @@ fn f27_one_tap_starts_one_space_on_herdr2(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(spaces(), 3, "one tap, one space");
+}
+
+/// The second tap of a quick double tap is no second space, on Herdr 2 too,
+/// where no command is pending in between.
+#[gpui::test]
+fn f27_a_quick_double_tap_is_one_space_on_herdr2(cx: &mut TestAppContext) {
+    let (view, cx, _wire, peer) = crate::shell::close_ask::tests::document(cx);
+    let spaces = || peer.doc().doc().0["spaces"].as_array().map_or(0, Vec::len);
+    draw(&view, cx);
+    let at = bounds(cx, "sidebar-host-add-pro-dev")
+        .unwrap_or_else(|| panic!("no +"))
+        .center();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    for phase in [TouchPhase::Started, TouchPhase::Ended].repeat(2) {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    let settle = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < settle {
+        draw(&view, cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(spaces(), 3, "a double tap is one tap");
+}
+
+/// A connected machine that cannot start a space now says why; its
+/// connection, and what is on screen, stay.
+#[gpui::test]
+fn f27_a_connected_machine_is_never_dialled_again(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, false);
+    let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
+    // The fixture's Herdr 1 does not offer `workspace.create`.
+    tap(&view, cx, "sidebar-host-add-sandbox");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, generation);
+        assert!(this.terminal.live.connected);
+        assert!(
+            this.terminal.live.status.contains("does not advertise"),
+            "{}",
+            this.terminal.live.status
+        );
+    });
+    // Nor while a command is on its way there.
+    let records = record(&view, cx);
+    offer_workspace(&view, cx);
+    view.update(cx, |this, _| {
+        this.terminal.navigating = Some(crate::board::Navigation {
+            boot: this.close_shown().boot,
+            revision: 0,
+            target: crate::board::Target::Command,
+            request: "on-its-way".into(),
+        });
+    });
+    let at = bounds(cx, "sidebar-host-add-sandbox")
+        .unwrap_or_else(|| panic!("no +"))
+        .center();
+    // Later than a double tap, as GPUI counts taps on the real clock.
+    std::thread::sleep(Duration::from_millis(600));
+    tap_at(cx, at);
+    assert_eq!(created(&records), 0);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, generation);
+        assert!(this.terminal.live.connected);
+    });
 }

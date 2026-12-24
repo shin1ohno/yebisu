@@ -69,13 +69,25 @@ impl Smoke {
         if self.input_modal() {
             return;
         }
-        // A command is already on its way there: its answer moves the focus.
-        if self.terminal.navigating.is_some() && self.terminal.reconnect.target == host {
-            return;
-        }
         if let Err(error) = self.check_space_connection() {
             self.terminal.live.status = error.to_string();
             return;
+        }
+        if kind == HerdrKind::Herdr1 {
+            // `start_space` dials a machine that cannot take the command now
+            // (one is on its way, a popup is open); this one is connected, so
+            // say why instead.
+            self.select_host_kind(host, kind);
+            let reason = crate::actions::catalog(&self.terminal)
+                .into_iter()
+                .find(|action| action.info.command == sheprd_commands::Command::Workspace)
+                .and_then(|action| action.reason);
+            if let Some(reason) = reason
+                && self.terminal.live.connected
+            {
+                self.terminal.live.status = reason;
+                return;
+            }
         }
         self.shell.sidebar.reveal_host(host);
         crate::qa_ax::count("host_add");
