@@ -2,6 +2,8 @@
 mod diagnostics;
 mod error;
 #[cfg(any(target_os = "ios", test))]
+mod host_text;
+#[cfg(any(target_os = "ios", test))]
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;

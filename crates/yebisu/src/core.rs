@@ -23,6 +23,9 @@ mod ended_spaces_tests;
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
 mod initial_selection_tests;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod start_failure;
+pub(crate) use start_failure::StartFailure;
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -944,6 +947,7 @@ pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
         crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
+        crate::Error::CoreStart(_) => "herdr2_start_failed",
         _ if !dialed => "herdr2_dial_failed",
         crate::Error::CoreChanged => CORE_CHANGED,
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",

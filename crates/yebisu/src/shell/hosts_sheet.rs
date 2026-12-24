@@ -35,7 +35,9 @@ pub(crate) mod options_summary;
 mod options_view;
 mod view;
 
-pub(crate) use connect_errors::{connect_error, saved_chain};
+#[cfg(target_os = "ios")]
+pub(crate) use connect_errors::stored_chain;
+pub(crate) use connect_errors::{connect_error, saved_chain, tunnel_error};
 pub(crate) use field_paint::FieldPaint;
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.

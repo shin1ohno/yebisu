@@ -61,6 +61,9 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
     let text = text.to_ascii_lowercase();
     if text.contains("version mismatch") {
         OfflineReason::VersionMismatch
+    } else if text.starts_with("herdr-core on the host ") || text.starts_with("no herdr-core ") {
+        // `core::StartFailure`: its end is the host's own words.
+        OfflineReason::HerdrNotRunning
     } else if text.contains("host key") || text.contains("untrusted") {
         OfflineReason::HostKeyMismatch
     } else if text.contains("authentication")

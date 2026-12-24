@@ -31,6 +31,30 @@ pub(crate) fn connect_error(error: sheprd_client::Error, hops: &[String], target
     stop_error(stop, hops, target)
 }
 
+/// `target`'s jumps as `saved_chain` gives them, read from the file for a
+/// background worker's failure text; none when it cannot be read.
+#[cfg(target_os = "ios")]
+pub(crate) fn stored_chain(target: &str) -> Vec<String> {
+    crate::setup::store()
+        .and_then(|store| store.load_hosts())
+        .ok()
+        .and_then(|saved| crate::hosts::routes::chain(&saved, target).ok())
+        .unwrap_or_default()
+}
+
+/// The error a Herdr 2 dial's own SSH failure shows, from its typed class.
+pub(crate) fn tunnel_error(error: herdr_ssh::Error, hops: &[String], target: &str) -> Error {
+    use herdr_ssh::{Error as Ssh, Failure};
+    let stop = match error {
+        Ssh::Jump { leg, failure } => ScanStop::Jump { leg, failure },
+        Ssh::Failure(Failure::HostKeyChanged | Failure::HostKeyUnknown) => {
+            ScanStop::Other(Error::UntrustedHost)
+        }
+        other => ScanStop::Other(Error::Ssh(other.to_string())),
+    };
+    stop_error(stop, hops, target)
+}
+
 /// `stop`'s error: the C1.6 text for a route failure, else today's text
 /// with " (through {last jump})" when the route has jumps, or with what to
 /// check when a direct host did not answer.

@@ -24,6 +24,9 @@ pub enum Error {
     Core(#[from] sheprd_core_client::Error),
     #[error("terminal backend: {0}")]
     Backend(#[from] sheprd_backend::Error),
+    #[cfg(any(target_os = "ios", test))]
+    #[error(transparent)]
+    CoreStart(#[from] crate::core::StartFailure),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
     #[error("Invalid document space selection")]
