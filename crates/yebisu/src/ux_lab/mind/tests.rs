@@ -42,6 +42,7 @@ fn names_say_what_a_control_does() {
     ));
     assert!(knows::calls("task 5 · Needs you") && knows::calls("WAITING FOR YOU · 3"));
     assert!(!knows::calls("0 waiting") && !knows::calls("Workings"));
+    assert!(!knows::calls("Needs you first"));
 }
 
 #[test]
@@ -79,6 +80,16 @@ fn a_cut_option_is_no_option() {
     assert_eq!(choose("Yes"), Ok(Some(0)));
     assert_eq!(choose("Yes, and don't ask again"), Err(()));
     assert_eq!(choose("No, tell it what to do"), Err(()));
+    // Which key does it too, and an end that says nothing new, may be left out.
+    let short = [
+        "Yes",
+        "Yes, and don't ask again",
+        "No, and tell Claude what to do",
+    ];
+    let choose = |want| question::choose(short.iter().copied(), want);
+    assert_eq!(choose("Yes, and don't ask again for git push"), Ok(Some(1)));
+    assert_eq!(choose("No, and tell Claude what to do (esc)"), Ok(Some(2)));
+    assert_eq!(choose("Allow for this session"), Ok(None));
     assert_eq!(
         question::key_and_words("2 Yes, and"),
         (Some("2"), "Yes, and")

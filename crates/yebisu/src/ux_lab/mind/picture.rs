@@ -130,11 +130,8 @@ impl Thing {
             let text = w.text.to_lowercase();
             !knows::calls(&text) && !text.starts_with("next") && !text.contains(" · ")
         };
-        let names = self.words.iter().filter(other);
-        names
-            .max_by_key(|w| w.text.chars().count())
-            .map(|w| w.text.trim().to_owned())
-            .unwrap_or_default()
+        let name = self.words.iter().find(other);
+        name.map(|w| w.text.trim().to_owned()).unwrap_or_default()
     }
 
     pub(crate) fn text(&self) -> String {
@@ -250,7 +247,9 @@ impl Picture {
             .texts
             .iter()
             .filter_map(|seen| {
-                let ease = person.ease(seen.font_size, seen.contrast, points_per_mm);
+                // Print of which a part is cut away is read more slowly.
+                let ease = person.ease(seen.font_size, seen.contrast, points_per_mm)
+                    * f64::from(seen.visible);
                 let (own, behind) = (tint(seen.fg), tint(seen.bg));
                 (ease > 0.0 && !seen.text.trim().is_empty()).then(|| Words {
                     text: seen.text.clone(),
@@ -282,6 +281,7 @@ impl Picture {
             // Two parts with one effect (a row and the name on it) are one.
             let over: Vec<Rect> = controls[..index]
                 .iter()
+                .filter(|(_, _, does)| *does != Does::Part)
                 .filter(|(inner, other, _)| holds(at, inner) && !knows::same_effect(other, name))
                 .map(|(inner, _, _)| *inner)
                 .collect();
@@ -326,9 +326,10 @@ impl Picture {
             .iter()
             .enumerate()
             .map(|(index, thing)| {
-                things[index + 1..]
-                    .iter()
-                    .any(|o| holds(&o.at, &thing.at) && knows::same_effect(&o.name, &thing.name))
+                things[index + 1..].iter().any(|o| {
+                    holds(&o.at, &thing.at)
+                        && (thing.does == Does::Part || knows::same_effect(&o.name, &thing.name))
+                })
             })
             .collect();
         let mut keep = parts.iter().map(|part| !part);
@@ -373,6 +374,11 @@ impl Picture {
 
     pub(crate) fn first(&self, does: Does) -> Option<Thing> {
         self.doing(does).next().cloned()
+    }
+
+    /// A control of this kind on another one.
+    pub(crate) fn on(&self, outer: &Thing, does: Does) -> Option<Thing> {
+        self.doing(does).find(|t| holds(&outer.at, &t.at)).cloned()
     }
 
     /// What the terminal shows, to tell whether it changed.

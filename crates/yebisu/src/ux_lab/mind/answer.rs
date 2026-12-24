@@ -30,7 +30,9 @@ enum Way {
 enum Decision {
     Option(usize),
     Text(String),
-    /// The words to decide by were not there, or the option was cut.
+    /// The owner knows what to answer, but the option cannot be read here.
+    NoOption,
+    /// The words to decide by were not there.
     Unclear,
 }
 
@@ -132,8 +134,9 @@ impl Mind<'_> {
                 } else if !moved {
                     self.scanned.1 = true;
                 }
-                let rows = self.pic.doing(Does::Agent).count();
-                if !self.pic.doing(Does::Agent).any(Thing::asks) {
+                let list = |t: &&Thing| matches!(t.does, Does::Agent | Does::Card);
+                let rows = self.pic.things.iter().filter(list).count();
+                if !self.pic.things.iter().filter(list).any(Thing::asks) {
                     let seconds = self.person.absence(rows);
                     self.spend(seconds, "look", "not here")?;
                 }
@@ -168,6 +171,12 @@ impl Mind<'_> {
                 ));
             }
             ways.push((find + self.reach(card.aim) + open, Way::Open(card.clone())));
+            let edge = self.list().map_or(0.0, |list| list.bottom());
+            let below = card.at.bottom() > edge - 6.0 && !self.scanned.0;
+            if answers.is_empty() && enough > 0.3 && below && index == 0 {
+                // Its answers lie below the edge.
+                ways.push((find + 1.6 + self.reach(card.aim), Way::Scroll(true)));
+            }
         }
         let rows = pic.doing(Does::Agent).count();
         for (index, row) in pic.doing(Does::Agent).enumerate().filter(|(_, t)| waits(t)) {
@@ -284,19 +293,16 @@ impl Mind<'_> {
     fn answer_card(&mut self, card: &Thing, meant: &[Meant]) -> Go {
         self.search(card)?;
         let answers = self.pic.answers_on(card);
-        let labels: Vec<String> = answers.iter().map(|a| a.text()).collect();
+        let labels: Vec<String> = answers.iter().map(|a| option_of(a).1).collect();
         let read = self.read_card(card, &labels, meant)?;
         self.look()?;
         let Some(card) = self.pic.find(&card.name).cloned() else {
             return Ok(());
         };
         let answers: Vec<Thing> = self.pic.answers_on(&card).into_iter().cloned().collect();
-        let labels: Vec<String> = answers.iter().map(Thing::text).collect();
+        let labels: Vec<String> = answers.iter().map(|a| option_of(a).1).collect();
         self.cards.1 += 1.0;
-        let options: Vec<&str> = labels
-            .iter()
-            .map(|label| question::key_and_words(label).1)
-            .collect();
+        let options: Vec<&str> = labels.iter().map(String::as_str).collect();
         let decision = self.decide(&read, options.iter().copied(), meant);
         let words: Vec<Words> = answers.iter().flat_map(|a| a.words.clone()).collect();
         self.read_options(&words, &options, &decision)?;
@@ -310,9 +316,30 @@ impl Mind<'_> {
                 Ok(())
             }
             // Free text, or not enough to decide: the terminal has it all.
-            _ => {
-                self.note("not enough", card.text());
+            decision => {
                 self.look()?;
+                // The rest of the card may lie below the edge of the list.
+                let edge = self.list().map_or(0.0, |list| list.bottom());
+                let cut = card.at.bottom() > edge - 6.0;
+                if cut
+                    && matches!(decision, Decision::NoOption)
+                    && self.visited.insert(format!("scrolled to {}", card.name))
+                    && let Some(list) = self.list()
+                {
+                    self.cards.1 -= 1.0;
+                    self.flick(list, 0.4)?;
+                    return Ok(());
+                }
+                self.note("not enough", card.text());
+                // The card can show the rest of the question itself.
+                let whole = self.pic.on(&card, Does::Whole);
+                if let Some(whole) = whole
+                    && self.visited.insert(whole.name.clone())
+                {
+                    self.search(&whole)?;
+                    self.tap(&whole)?;
+                    return self.wait(0.2);
+                }
                 match self.pic.find(&card.name).cloned() {
                     Some(card) => self.open(&card),
                     None => Ok(()),
@@ -332,7 +359,7 @@ impl Mind<'_> {
                 text == who.name || Some(text) == who.place.as_deref()
             });
         let mut read = String::new();
-        let options = || labels.iter().map(|l| question::key_and_words(l).1);
+        let options = || labels.iter().map(String::as_str);
         lines.splice(0..0, about);
         for line in lines.iter().rev() {
             self.read(std::slice::from_ref(line), "read")?;
@@ -357,7 +384,7 @@ impl Mind<'_> {
         if let Some(want) = &meant.option {
             return match question::choose(options, want) {
                 Ok(Some(index)) => Decision::Option(index),
-                _ => Decision::Unclear,
+                _ => Decision::NoOption,
             };
         }
         match &meant.text {
@@ -403,7 +430,7 @@ impl Mind<'_> {
                 self.type_text(&text)?;
                 self.press('\n')?;
             }
-            Decision::Unclear => {
+            Decision::NoOption | Decision::Unclear => {
                 self.note("cannot decide", join(lines.iter()));
                 self.fruitless.push((who.clone(), self.now()));
                 self.fruitless.push((who.clone(), self.now()));
@@ -440,11 +467,10 @@ impl Mind<'_> {
         let choice = &asked.options[index];
         self.look()?;
         let pad: Vec<Thing> = self.pic.doing(Does::AnswerShown).cloned().collect();
-        let labels: Vec<String> = pad.iter().map(Thing::text).collect();
-        let on_pad = labels.iter().position(|label| {
-            let (key, words) = question::key_and_words(label);
-            key == Some(choice.key.as_str())
-                || question::fit(words, &choice.words) == question::Fit::Exact
+        let on_pad = pad.iter().position(|button| {
+            let (key, words) = option_of(button);
+            key.as_ref() == Some(&choice.key)
+                || question::fit(&words, &choice.words) == question::Fit::Exact
         });
         if let Some(button) = on_pad.map(|at| &pad[at])
             && self.reach(button.aim) < self.key_cost() + 0.3
@@ -490,4 +516,19 @@ impl Mind<'_> {
         self.handled.push(Handled { who, question, at });
         self.scanned = (false, false);
     }
+}
+
+/// The key and the words of an answer button; the key stands beside them.
+fn option_of(button: &Thing) -> (Option<String>, String) {
+    let key = |w: &&Words| {
+        let text = w.text.trim();
+        text.len() <= 2 && text.chars().all(|c| c.is_ascii_digit())
+    };
+    if let Some(found) = button.words.iter().find(key) {
+        let rest = button.words.iter().filter(|w| !key(w));
+        return (Some(found.text.trim().to_owned()), join(rest));
+    }
+    let text = button.text();
+    let (key, words) = question::key_and_words(&text);
+    (key.map(str::to_owned), words.to_owned())
 }

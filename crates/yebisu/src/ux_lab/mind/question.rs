@@ -162,29 +162,41 @@ pub(crate) enum Fit {
     No,
     /// What can be read agrees, but the end is cut off.
     Cut,
+    /// The beginning of it, given as a whole.
+    Shorter,
     Longer,
     Exact,
 }
 
-pub(crate) fn fit(label: &str, want: &str) -> Fit {
-    let cut = label.trim_end().ends_with(['…']) || label.trim_end().ends_with("...");
-    let (label, want) = (
-        plain(label.trim_end().trim_end_matches(['…', '.'])),
-        plain(want),
-    );
-    let want = want.trim_end_matches('.');
-    if cut {
-        let agrees = want.starts_with(&label) || label.starts_with(want);
-        return if agrees && !label.is_empty() {
-            Fit::Cut
-        } else {
-            Fit::No
-        };
+/// Without the key a program names behind an option: "No (esc)" -> "No".
+fn bare(text: &str) -> &str {
+    let text = text.trim_end();
+    let start = text.ends_with([')', '）']).then(|| text.rfind(['(', '（']));
+    match start.flatten() {
+        Some(at) if at > 0 => text[..at].trim_end(),
+        _ => text,
     }
+}
+
+pub(crate) fn fit(label: &str, want: &str) -> Fit {
+    let cut = label.trim_end().ends_with('…') || label.trim_end().ends_with("...");
+    let clean = |text: &str| plain(bare(text).trim_end_matches(['…', '.']));
+    let (label, want) = (clean(label), clean(want));
+    if label.is_empty() || want.is_empty() {
+        return Fit::No;
+    }
+    if cut {
+        let agrees = want.starts_with(&label) || label.starts_with(&want);
+        return if agrees { Fit::Cut } else { Fit::No };
+    }
+    // "Yes" alone is not "Yes, and don't ask again".
+    let telling = label.chars().count() >= 10;
     if label == want {
         Fit::Exact
-    } else if !want.is_empty() && label.contains(want) {
+    } else if label.contains(&want) {
         Fit::Longer
+    } else if telling && want.starts_with(&label) {
+        Fit::Shorter
     } else {
         Fit::No
     }

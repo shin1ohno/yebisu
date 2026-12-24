@@ -111,13 +111,14 @@ impl Mind<'_> {
             }
             None => Colour::None,
         };
+        let crowding = crowding(&alike);
         let hunt = Hunt {
             rank,
             of: alike.len(),
             colour,
             visits: self.visits(thing),
         };
-        let seconds = self.person.search(&hunt);
+        let seconds = self.person.search(&hunt) * crowding;
         self.gaze = thing.aim.centre();
         self.spend(seconds, "search", describe(thing))
     }
@@ -256,6 +257,7 @@ impl Mind<'_> {
         self.out.taps += 1;
         match &hit {
             Some(hit) if knows::same_effect(hit, &thing.name) => {}
+            Some(hit) if knows::does(hit).0 == Does::Part && thing.at.holds(landing) => {}
             Some(hit) => {
                 self.out.wrong_taps += 1;
                 let label = self.pic.find(hit).map(|t| t.label().to_owned());
@@ -533,6 +535,24 @@ impl Mind<'_> {
         self.note_since(start, "type", text.into());
         Ok(())
     }
+}
+
+/// How much longer the eye needs in rows that stand close: none when a row is
+/// 1.4 times its print or higher, half as long again at 0.93 (judgement).
+pub(super) fn crowding(rows: &[&Thing]) -> f64 {
+    let first = |t: &&Thing| t.words.first().map(|w| (w.at.centre().1, w.size));
+    let mut at: Vec<(f32, f32)> = rows.iter().filter_map(first).collect();
+    at.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let tight = at.windows(2).map(|pair| {
+        let pitch = (pair[1].0 - pair[0].0).max(1.0);
+        // Neighbours on one line do not crowd each other.
+        if pitch < 4.0 {
+            1.0
+        } else {
+            pair[1].1 * 1.4 / pitch
+        }
+    });
+    f64::from(tight.fold(1.0, f32::max).min(2.0))
 }
 
 fn name(key: char) -> String {

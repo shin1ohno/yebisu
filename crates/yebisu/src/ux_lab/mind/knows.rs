@@ -67,6 +67,10 @@ pub(crate) enum Does {
     Edit,
     /// Closes, ends or deletes something: never tapped on the way.
     Harm,
+    /// Shows the whole question of the card around it.
+    Whole,
+    /// A part of the control around it that does the same.
+    Part,
     /// Known, and of no use for any goal here.
     Other,
 }
@@ -78,8 +82,12 @@ const CONTROLS: &[(&str, Does)] = &[
     ("attention-answer-", Does::AnswerCard),
     ("attention-card-", Does::Card),
     ("attention-close", Does::PutAside),
+    ("attention-later", Does::Other),
+    ("attention-more-", Does::Whole),
     ("attention-next", Does::Next),
-    ("attention-reply-", Does::Reply),
+    ("attention-reply-", Does::Other),
+    ("attention-undo-", Does::Other),
+    ("attention-words", Does::Part),
     ("digest-close", Does::PutAside),
     ("digest-next", Does::Next),
     ("digest-open-", Does::Agent),
@@ -134,7 +142,9 @@ const CONTROLS: &[(&str, Does)] = &[
     ("sidebar-core-agent-", Does::Agent),
     ("sidebar-core-space-", Does::Space),
     ("sidebar-host-", Does::Host),
+    ("sidebar-hosts-line", Does::Fold),
     ("sidebar-lost-", Does::Other),
+    ("sidebar-need-", Does::Fold),
     ("sidebar-search", Does::Search),
     ("sidebar-space-", Does::Space),
     ("sidebar-space-name-", Does::Space),
@@ -208,8 +218,11 @@ pub(crate) fn state_in(text: &str) -> Option<State> {
 }
 
 /// Whether a text says that somebody waits for the user, and does not say
-/// that nobody does.
+/// that nobody does. "Needs you first" names the order of a list.
 pub(crate) fn calls(text: &str) -> bool {
+    if text.trim().eq_ignore_ascii_case("needs you first") {
+        return false;
+    }
     let none = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| word == "0" || word.eq_ignore_ascii_case("no"));
