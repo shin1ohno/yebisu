@@ -1,0 +1,385 @@
+//! The message's text, with UTF-16 offsets as UIKit and browsers count them.
+use super::{MAX_TEXT_BYTES, clean, joiner};
+use crate::{Error, Result};
+use std::ops::Range;
+use unicode_segmentation::GraphemeCursor;
+
+/// A key that edits or moves, and is not text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKey {
+    /// Removes the selection or the character before the caret.
+    Backspace,
+    /// Removes the selection or the character after the caret.
+    Delete,
+    /// Moves one visible character back.
+    Left,
+    /// Moves one visible character forward.
+    Right,
+    /// Moves to the start of the line.
+    Home,
+    /// Moves to the end of the line.
+    End,
+}
+
+/// A text buffer with a selection, marked text of an IME and dictated text.
+///
+/// Every offset is in UTF-16 units and is never inside a character. Marked
+/// text and dictated text never exist together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Editor {
+    text: String,
+    marked: Option<Range<usize>>,
+    selected: Range<usize>,
+    reversed: bool,
+    /// Can be empty while the recognizer takes back its first words.
+    provisional: Option<Range<usize>>,
+}
+
+/// One replacement, in UTF-16 units.
+struct Change {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+}
+
+impl Change {
+    /// Where an offset is after this change.
+    fn moved(&self, at: usize) -> usize {
+        if at <= self.start {
+            at
+        } else if at >= self.old_end {
+            at - self.old_end + self.new_end
+        } else {
+            at.min(self.new_end)
+        }
+    }
+
+    /// Marked text after this change, or `None` when the change ends it.
+    fn moved_mark(&self, mark: &Range<usize>) -> Option<Range<usize>> {
+        let kept = if *mark == (self.start..self.old_end) {
+            return None;
+        } else if mark.start <= self.start && self.old_end <= mark.end {
+            mark.start..mark.end - self.old_end + self.new_end
+        } else if self.start >= mark.end {
+            mark.clone()
+        } else if self.old_end <= mark.start {
+            self.moved(mark.start)..self.moved(mark.end)
+        } else {
+            return None;
+        };
+        (!kept.is_empty()).then_some(kept)
+    }
+}
+
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// Cleans text from outside, and refuses it first when it is much too long.
+fn admit(text: &str) -> Result<String> {
+    // CR LF is two bytes for one, so clean text can be half as long.
+    if text.len() / 2 > MAX_TEXT_BYTES {
+        return Err(too_large());
+    }
+    Ok(clean(text))
+}
+
+fn too_large() -> Error {
+    Error::TooLarge {
+        what: "the text",
+        limit: MAX_TEXT_BYTES,
+    }
+}
+
+impl Editor {
+    /// The whole text, with marked and dictated text in it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The length of the text in UTF-16 units.
+    pub fn len_utf16(&self) -> usize {
+        units(&self.text)
+    }
+
+    /// The text the IME still composes.
+    pub fn marked(&self) -> Option<Range<usize>> {
+        self.marked.clone()
+    }
+
+    /// The selection; an empty range is the caret.
+    pub fn selected(&self) -> Range<usize> {
+        self.selected.clone()
+    }
+
+    /// True when the moving end of the selection is its start.
+    pub fn reversed(&self) -> bool {
+        self.reversed
+    }
+
+    /// The dictated text that the next result replaces.
+    pub fn provisional(&self) -> Option<Range<usize>> {
+        self.provisional.clone().filter(|span| !span.is_empty())
+    }
+
+    /// The selected text, for Copy and Cut.
+    pub fn selected_text(&self) -> &str {
+        &self.text[self.bytes(&self.selected)]
+    }
+
+    /// The text in `range`, and the range after it is put on characters.
+    pub fn text_in(&self, range: &Range<usize>) -> (Range<usize>, &str) {
+        let bytes = self.bytes(range);
+        (
+            self.offset(bytes.start)..self.offset(bytes.end),
+            &self.text[bytes],
+        )
+    }
+
+    /// Puts plain text in `range`, or in place of the marked text or the
+    /// selection. This is typing and the commit of an IME.
+    pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Result<()> {
+        let new = admit(text)?;
+        let change = self.apply(self.bytes(&self.place(range)), &new)?;
+        self.marked = self.marked.take().and_then(|mark| change.moved_mark(&mark));
+        self.provisional = None;
+        self.caret(change.new_end);
+        Ok(())
+    }
+
+    /// Puts text that the IME still composes in `range`, or in place of the
+    /// marked text or the selection. `selected` is relative to `text`.
+    pub fn mark(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+    ) -> Result<()> {
+        let new = admit(text)?;
+        let change = self.apply(self.bytes(&self.place(range)), &new)?;
+        self.marked = (change.start < change.new_end).then_some(change.start..change.new_end);
+        self.provisional = None;
+        self.caret(change.new_end);
+        if let Some(selected) = selected {
+            let inside = |at: usize| (change.start + cleaned_offset(text, at)).min(change.new_end);
+            self.selected = inside(selected.start)..inside(selected.end.max(selected.start));
+        }
+        Ok(())
+    }
+
+    /// Makes the marked text plain text.
+    pub fn unmark(&mut self) {
+        self.marked = None;
+    }
+
+    /// Puts pasted text in place of the selection, or after the marked text,
+    /// which becomes plain text.
+    pub fn paste(&mut self, text: &str) -> Result<()> {
+        let range = match &self.marked {
+            Some(mark) => mark.end..mark.end,
+            None => self.selected.clone(),
+        };
+        self.replace(Some(range), text)?;
+        self.marked = None;
+        Ok(())
+    }
+
+    /// True when text for `range` would change the text.
+    pub fn changes(&self, range: Option<&Range<usize>>, text: &str) -> bool {
+        !text.is_empty() || !self.bytes(&self.place(range.cloned())).is_empty()
+    }
+
+    /// Selects `range`. Marked text that the selection leaves becomes plain
+    /// text, so the next key cannot replace it.
+    pub fn select(&mut self, range: Range<usize>, reversed: bool) {
+        self.select_bytes(self.bytes(&range), reversed);
+    }
+
+    /// Selects the whole text.
+    pub fn select_all(&mut self) {
+        self.select_bytes(0..self.text.len(), false);
+    }
+
+    /// Does one key; `extend` (Shift) moves only one end of the selection.
+    pub fn key(&mut self, key: EditKey, extend: bool) {
+        let selected = self.bytes(&self.selected);
+        let caret = selected.is_empty();
+        let (head, anchor) = if self.reversed {
+            (selected.start, selected.end)
+        } else {
+            (selected.end, selected.start)
+        };
+        let to = match key {
+            EditKey::Backspace if caret => return self.remove(self.before(head)..head),
+            EditKey::Delete if caret => return self.remove(head..self.after(head)),
+            EditKey::Backspace | EditKey::Delete => return self.remove(selected),
+            EditKey::Left if !caret && !extend => selected.start,
+            EditKey::Right if !caret && !extend => selected.end,
+            EditKey::Left => self.before(head),
+            EditKey::Right => self.after(head),
+            EditKey::Home => self.text[..head].rfind('\n').map_or(0, |at| at + 1),
+            EditKey::End => self.text[head..]
+                .find('\n')
+                .map_or(self.text.len(), |at| head + at),
+        };
+        if extend {
+            self.select_bytes(to.min(anchor)..to.max(anchor), to < anchor);
+        } else {
+            self.select_bytes(to..to, false);
+        }
+    }
+
+    /// Shows what the recognizer heard, in place of its last result.
+    ///
+    /// The first result goes after the selection or the marked text, so
+    /// dictation never replaces what the person typed.
+    pub fn set_provisional(&mut self, text: &str) -> Result<()> {
+        let words = admit(text)?;
+        let first = match &self.marked {
+            Some(mark) => mark.end,
+            None => self.selected.end,
+        };
+        let span = self.provisional.clone().unwrap_or(first..first);
+        let follows = self.provisional.is_none() || self.selected == (span.end..span.end);
+        let bytes = self.bytes(&span);
+        let new = if words.is_empty() {
+            words
+        } else {
+            let before = self.text[..bytes.start].chars().next_back();
+            let after = self.text[bytes.end..].chars().next();
+            format!(
+                "{}{words}{}",
+                joiner(before, words.chars().next()),
+                joiner(words.chars().next_back(), after)
+            )
+        };
+        let change = self.apply(bytes, &new)?;
+        self.marked = None;
+        self.provisional = Some(change.start..change.new_end);
+        if follows {
+            self.caret(change.new_end);
+        } else {
+            self.selected = change.moved(self.selected.start)..change.moved(self.selected.end);
+            self.reversed &= !self.selected.is_empty();
+        }
+        Ok(())
+    }
+
+    /// Makes the dictated text plain text.
+    pub fn settle_provisional(&mut self) {
+        self.provisional = None;
+    }
+
+    /// Where text without a range goes.
+    fn place(&self, range: Option<Range<usize>>) -> Range<usize> {
+        range
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| self.selected.clone())
+    }
+
+    /// Replaces bytes of the text, or changes nothing when it gets too long.
+    fn apply(&mut self, bytes: Range<usize>, new: &str) -> Result<Change> {
+        if self.text.len() - bytes.len() + new.len() > MAX_TEXT_BYTES {
+            return Err(too_large());
+        }
+        let start = self.offset(bytes.start);
+        let old_end = start + units(&self.text[bytes.clone()]);
+        self.text.replace_range(bytes, new);
+        Ok(Change {
+            start,
+            old_end,
+            new_end: start + units(new),
+        })
+    }
+
+    fn remove(&mut self, bytes: Range<usize>) {
+        if bytes.is_empty() {
+            return;
+        }
+        // Text that gets shorter is never refused.
+        if let Ok(change) = self.apply(bytes, "") {
+            self.marked = self.marked.take().and_then(|mark| change.moved_mark(&mark));
+            self.provisional = None;
+            self.caret(change.start);
+        }
+    }
+
+    fn caret(&mut self, at: usize) {
+        self.selected = at..at;
+        self.reversed = false;
+    }
+
+    fn select_bytes(&mut self, bytes: Range<usize>, reversed: bool) {
+        self.reversed = reversed && !bytes.is_empty();
+        self.selected = self.offset(bytes.start)..self.offset(bytes.end);
+        let selected = &self.selected;
+        self.marked = self
+            .marked
+            .take()
+            .filter(|mark| mark.start <= selected.start && selected.end <= mark.end);
+    }
+
+    /// The UTF-16 offset of a byte offset.
+    fn offset(&self, byte: usize) -> usize {
+        units(&self.text[..byte])
+    }
+
+    /// The bytes of a UTF-16 range, clamped to the text. Half a character
+    /// counts as all of it; a caret inside one goes after it.
+    fn bytes(&self, range: &Range<usize>) -> Range<usize> {
+        let end = self.byte(range.end.max(range.start), true);
+        if range.start >= range.end {
+            end..end
+        } else {
+            self.byte(range.start, false)..end
+        }
+    }
+
+    fn byte(&self, offset: usize, after: bool) -> usize {
+        let mut count = 0;
+        for (index, c) in self.text.char_indices() {
+            if count >= offset {
+                return index;
+            }
+            count += c.len_utf16();
+            if count > offset {
+                return if after { index + c.len_utf8() } else { index };
+            }
+        }
+        self.text.len()
+    }
+
+    /// The start of the visible character before a byte offset.
+    fn before(&self, at: usize) -> usize {
+        match GraphemeCursor::new(at, self.text.len(), true).prev_boundary(&self.text, 0) {
+            Ok(Some(start)) => start,
+            _ => self.text[..at]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(start, _)| start),
+        }
+    }
+
+    /// The end of the visible character after a byte offset.
+    fn after(&self, at: usize) -> usize {
+        match GraphemeCursor::new(at, self.text.len(), true).next_boundary(&self.text, 0) {
+            Ok(Some(end)) => end,
+            _ => self.text[at..]
+                .chars()
+                .next()
+                .map_or(at, |c| at + c.len_utf8()),
+        }
+    }
+}
+
+/// Where a UTF-16 offset of raw `text` is after `clean`.
+fn cleaned_offset(text: &str, offset: usize) -> usize {
+    let mut count = 0;
+    for (index, c) in text.char_indices() {
+        if count >= offset {
+            return units(&clean(&text[..index]));
+        }
+        count += c.len_utf16();
+    }
+    units(&clean(text))
+}
