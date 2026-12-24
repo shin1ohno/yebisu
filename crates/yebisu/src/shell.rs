@@ -35,6 +35,7 @@ pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
 pub(crate) mod rename;
+pub(crate) mod resume_offer;
 pub(crate) mod scroll_indicator;
 pub(crate) mod search;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
@@ -166,6 +167,7 @@ pub(crate) struct ShellState {
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
     pub(crate) changes: changes::ChangesState,
+    pub(crate) resume_offer: resume_offer::ResumeOfferState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.

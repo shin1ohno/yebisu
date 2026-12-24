@@ -79,6 +79,7 @@ mod poll;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
+pub(crate) mod resume;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
@@ -583,6 +584,13 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    mailbox.watch_agents(resume::Place {
+                        root: root.clone(),
+                        host: target.host.clone(),
+                        session: target.name.clone(),
+                        core: backend.core().hello().core.id.clone(),
+                        stop: stopped.clone(),
+                    });
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -724,6 +732,9 @@ impl Session {
     /// `None` before the first list (Close Space asks from it, #249).
     pub(crate) fn busy(&self) -> Option<Vec<String>> {
         self.statuses.busy()
+    }
+    pub(crate) fn resume_offers(&self) -> &resume::Offers {
+        self.statuses.resume_offers()
     }
     /// The process of each terminal the poll listed last.
     pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {

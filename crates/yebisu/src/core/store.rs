@@ -482,7 +482,9 @@ pub(super) fn remove_workspace(
     let Some(root) = root else {
         return Ok(());
     };
-    match std::fs::remove_file(path(root, host, session)) {
+    let layout = path(root, host, session);
+    let _ = std::fs::remove_file(layout.with_extension(RESUME));
+    match std::fs::remove_file(layout) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
@@ -526,6 +528,47 @@ pub(super) fn forget_host(root: Option<&Path>, host: &str) -> crate::Result<()> 
     Ok(())
 }
 
+/// The extension of the record of running agents (`resume.rs`), beside the
+/// layout: the host's prefix forgets both, and it is no session's layout.
+const RESUME: &str = "resume";
+
+/// The record of running agents, or `None` without a readable one.
+pub(super) fn load_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+) -> Option<serde_json::Value> {
+    let file = path(root?, host, session).with_extension(RESUME);
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take((MAX_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_STATE_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes that record; the caller holds `LOCK`.
+pub(super) fn save_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+    value: &serde_json::Value,
+) -> crate::Result<()> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let bytes = serde_json::to_vec(value).map_err(|_| crate::Error::CoreState)?;
+    write_whole(
+        root,
+        &path(root, host, session).with_extension(RESUME),
+        &bytes,
+    )
+}
+
 fn save_value(
     root: Option<&Path>,
     host: &str,
@@ -539,14 +582,20 @@ fn save_value(
     if bytes.len() > MAX_STATE_BYTES {
         return Err(crate::Error::CoreState);
     }
+    write_whole(root, &path(root, host, session), &bytes)
+}
+
+/// Replaces `path` with `bytes`, or leaves it as it was.
+fn write_whole(root: &Path, path: &Path, bytes: &[u8]) -> crate::Result<()> {
     std::fs::create_dir_all(root)?;
-    let path = path(root, host, session);
-    let pending = path.with_extension("pending");
+    let mut pending = path.as_os_str().to_owned();
+    pending.push(".pending");
+    let pending = PathBuf::from(pending);
     let result = (|| {
         let mut file = std::fs::File::create(&pending)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&pending, &path)?;
+        std::fs::rename(&pending, path)?;
         std::fs::File::open(root)?.sync_all()?;
         Ok(())
     })();

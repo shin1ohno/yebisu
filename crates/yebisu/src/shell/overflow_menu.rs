@@ -49,6 +49,8 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// Continue the agent a host restart ended; drawn only with an offer.
+    Resume,
 }
 
 impl OverflowItem {
@@ -72,6 +74,7 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::Resume => "Resume agent",
         }
     }
 }
@@ -100,6 +103,7 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::Resume => None,
         }
     }
 }
@@ -225,6 +229,11 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
+        if let Some((_, agent)) = self.resume_offer() {
+            let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
+            rows.push(overflow_row(0, offer, agent.label(), None, None, cx));
+            rows.push(menu_divider().into_any_element());
+        }
         for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
@@ -433,6 +442,10 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::Resume => {
+                self.accept_resume_offer();
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();

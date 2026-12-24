@@ -116,6 +116,10 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// The agents these lists showed (`resume.rs`): only the poll's thread
+    /// takes this lock, which it may hold over a file.
+    agents: Arc<Mutex<Option<super::resume::Watch>>>,
+    offers: super::resume::Offers,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -130,6 +134,18 @@ struct Listing {
 }
 
 impl StatusMailbox {
+    /// Remembers the agents of the lists to come at `place`. Before the poll
+    /// starts, on the connection's own thread: it reads the last record.
+    pub(super) fn watch_agents(&self, place: super::resume::Place) {
+        let watch = super::resume::Watch::open(place, self.offers.clone());
+        *self.agents.lock().unwrap_or_else(PoisonError::into_inner) = Some(watch);
+    }
+
+    /// The agents a host restart ended, by terminal.
+    pub(crate) fn resume_offers(&self) -> &super::resume::Offers {
+        &self.offers
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -167,6 +183,11 @@ impl StatusMailbox {
     /// process of each and the terminal each viewer shows. Returns their
     /// statuses.
     fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+        let mut agents = self.agents.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(watch) = agents.as_mut() {
+            watch.observe(terminals);
+        }
+        drop(agents);
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
