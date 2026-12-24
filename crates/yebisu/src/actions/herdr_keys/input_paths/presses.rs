@@ -3,14 +3,13 @@
 use super::*;
 use gpui::PlatformInput;
 
+/// What the mock core received: channel and bytes.
+type Receipts = Receiver<(u32, Vec<u8>)>;
+
 fn herdr2(
     cx: &mut TestAppContext,
     report_all: bool,
-) -> (
-    Entity<Smoke>,
-    &mut VisualTestContext,
-    Receiver<(u32, Vec<u8>)>,
-) {
+) -> (Entity<Smoke>, &mut VisualTestContext, Receipts) {
     let (view, cx) = window(cx);
     let (backend, receipts) =
         crate::core_mock::recorded(report_all).unwrap_or_else(|error| panic!("peer: {error}"));
