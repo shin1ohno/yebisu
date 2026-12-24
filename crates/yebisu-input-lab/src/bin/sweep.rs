@@ -41,13 +41,13 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
 
 fn main() {
     if std::env::args().nth(7).is_some_and(|word| word == "old") {
-        run::<Legacy>();
+        run::<Legacy>(true);
     } else {
-        run::<Fresh>();
+        run::<Fresh>(false);
     }
 }
 
-fn run<M: Machine + Sync>() {
+fn run<M: Machine + Sync>(past_faults: bool) {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let size = word(1).parse().unwrap_or(3);
@@ -68,14 +68,23 @@ fn run<M: Machine + Sync>() {
             if surface != Surface::Settings {
                 surfaces.push(Surface::Settings);
             }
-            scopes.push(Scope {
-                name: format!("{} {groups:?}", surface.name()),
-                app: App::default(),
-                timing,
-                groups: groups.clone(),
-                surfaces,
-                limit,
-            });
+            // Typing on glass is searched with and without a hardware
+            // keyboard next to it.
+            let soft = groups.contains(&Group::Soft) && timing == Timing::AtOnce;
+            for hardware in if soft { vec![true, false] } else { vec![true] } {
+                scopes.push(Scope {
+                    name: format!("{} {groups:?} hardware {hardware}", surface.name()),
+                    app: App {
+                        hardware,
+                        ..App::default()
+                    },
+                    timing,
+                    groups: groups.clone(),
+                    surfaces: surfaces.clone(),
+                    past_faults,
+                    limit,
+                });
+            }
         }
     }
     let total = scopes.len();
@@ -148,6 +157,7 @@ fn record(scope: &Scope, found: &Found) -> Value {
         .collect();
     json!({
         "surface": scope.surfaces.first().map(|surface| surface.name()),
+        "hardware": scope.app.hardware,
         "groups": scope.groups.iter().map(|group| format!("{group:?}")).collect::<Vec<_>>(),
         "states": found.states,
         "steps": found.steps,

@@ -98,6 +98,8 @@ pub struct Scope {
     pub groups: Vec<Group>,
     /// The surfaces it opens.
     pub surfaces: Vec<Surface>,
+    /// Go on after a fault, to find states that typing cannot leave.
+    pub past_faults: bool,
     /// Stop after this many states; a search that hits it has not closed.
     pub limit: usize,
 }
@@ -176,7 +178,7 @@ fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[HashSet<u64>], scope: &S
                 }
             }
             // What follows a fault proves nothing.
-            if faulty {
+            if faulty && !scope.past_faults {
                 continue;
             }
             let key = hash(&sim);

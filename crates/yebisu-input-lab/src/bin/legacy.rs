@@ -37,6 +37,7 @@ fn search(mut args: impl Iterator<Item = String>) {
             timing: Timing::AtOnce,
             groups: Group::ALL.to_vec(),
             surfaces: vec![surface],
+            past_faults: false,
             limit,
         };
         let found = explore::<Legacy>(&scope, threads.max(1));
