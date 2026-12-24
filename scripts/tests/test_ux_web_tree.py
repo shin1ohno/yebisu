@@ -69,14 +69,16 @@ class Files(unittest.TestCase):
     def test_only_reached_lab_modules_are_built(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
-            (folder / "mod.rs").write_text("mod fleet;\nmod hands;\nmod host;\nmod plan;\nmod screen;\n"
+            (folder / "mod.rs").write_text("mod fleet;\nmod hands;\nmod host;\nmod pager;\nmod plan;\nmod screen;\n"
                                            "#[cfg(ux_web)]\npub(crate) mod web;\nmod tests;\n"
                                            "static WORLD: Option<host::World> = None;\n")
             (folder / "host.rs").write_text("use super::{WORLD, fleet::{Agent, screen}};\n")
-            (folder / "fleet.rs").write_text("use super::plan::Step;\n")
+            (folder / "fleet.rs").write_text("use super::plan::Step;\npub struct Agent;\nmod fleet_tests;\n")
+            (folder / "pager.rs").write_text("impl Agent {\n}\n")
             for name in ("hands", "plan", "screen", "web", "tests"):
                 (folder / f"{name}.rs").write_text("")
-            self.assertEqual(tree.lab_modules(folder), {"fleet", "host", "plan", "web"})
+            self.assertEqual(tree.lab_modules(folder), {"fleet", "host", "pager", "plan", "web"})
+            self.assertIn("#[cfg(not(ux_web))]\nmod fleet_tests;\n", (folder / "fleet.rs").read_text())
             text = (folder / "mod.rs").read_text()
             for name in ("hands", "screen", "tests"):
                 self.assertIn(f"#[cfg(not(ux_web))]\nmod {name};\n", text)

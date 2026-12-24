@@ -113,7 +113,10 @@ def main():
     arguments = parser.parse_args()
     if not arguments.out and not arguments.check:
         parser.error('--out is required')
-    build(arguments)
+    try:
+        build(arguments)
+    except rules.Misfit as misfit:
+        sys.exit(f'the app no longer fits tree.py: {misfit}')
 
 
 if __name__ == '__main__':

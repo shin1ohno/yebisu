@@ -231,16 +231,26 @@ def lab_modules(folder):
         raise Misfit('ux_lab/mod.rs no longer declares the browser entry `web`')
     body = re.sub(r'^.*\bmod \w+;$', '', text, flags=re.M)
     reached, waiting = set(), {'web'} | (declared & set(re.findall(r'\b(\w+)::', body)))
+    sources = {name: ''.join(path.read_text() for path in
+                             (folder / f'{name}.rs', *sorted((folder / name).rglob('*.rs')))
+                             if path.exists() and not TEST_MODULE.search(path.stem))
+               for name in declared}
+    types = set()
     while waiting:
         name = waiting.pop()
         reached.add(name)
-        files = [folder / f'{name}.rs', *(folder / name).rglob('*.rs')]
-        for path in files:
-            if path.exists() and not TEST_MODULE.search(path.stem):
-                waiting |= (named(path.read_text()) & declared) - reached
+        types |= set(re.findall(r'\b(?:struct|enum) (\w+)', sources[name]))
+        waiting |= named(sources[name]) & declared
+        # A type's methods may stand in a module that nothing names.
+        waiting |= {other for other in declared if types & set(re.findall(r'^impl (\w+) \{', sources[other], re.M))}
+        waiting -= reached
     for name in declared - reached:
         text = re.sub(rf'^((?:pub(?:\([^)]*\))? )?mod {name};)', r'#[cfg(not(ux_web))]\n\1', text, flags=re.M)
     entry.write_text(text)
+    # The whole lab is test code, so its own tests carry no cfg.
+    for path in folder.rglob('*.rs'):
+        text = path.read_text()
+        path.write_text(re.sub(r'^( *)(mod \w*tests\w*;)', r'\1#[cfg(not(ux_web))]\n\1\2', text, flags=re.M))
     return reached
 
 
