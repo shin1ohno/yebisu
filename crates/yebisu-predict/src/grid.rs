@@ -1,0 +1,127 @@
+//! The engine's own copy of the last confirmed screen.
+
+use crate::{Cursor, Screen, Style, sym::Sym};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Slot {
+    pub(crate) sym: Sym,
+    pub(crate) style: Style,
+    pub(crate) spacer: bool,
+}
+
+/// How the program shows its caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CaretKind {
+    /// The terminal's own cursor.
+    Hardware,
+    /// A reverse-video cell the program draws while it hides the cursor.
+    Drawn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Caret {
+    pub(crate) x: u16,
+    pub(crate) y: u16,
+    pub(crate) kind: CaretKind,
+    pub(crate) shape: u8,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Grid {
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
+    slots: Vec<Slot>,
+    pub(crate) caret: Option<Caret>,
+}
+
+impl Grid {
+    pub(crate) fn read(&mut self, screen: &dyn Screen) {
+        (self.cols, self.rows) = screen.size();
+        self.slots.clear();
+        self.slots
+            .reserve(usize::from(self.cols) * usize::from(self.rows));
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                let slot = screen.cell(x, y).map_or_else(
+                    || Slot {
+                        sym: Sym::new(" "),
+                        style: Style::default(),
+                        spacer: false,
+                    },
+                    |cell| Slot {
+                        sym: Sym::new(cell.symbol),
+                        style: cell.style,
+                        spacer: cell.spacer,
+                    },
+                );
+                self.slots.push(slot);
+            }
+        }
+        self.caret = self.find_caret(screen.cursor());
+    }
+
+    pub(crate) fn slot(&self, x: u16, y: u16) -> Option<&Slot> {
+        if x >= self.cols {
+            return None;
+        }
+        self.slots
+            .get(usize::from(y) * usize::from(self.cols) + usize::from(x))
+    }
+
+    pub(crate) fn blank(&self, x: u16, y: u16) -> bool {
+        self.slot(x, y)
+            .is_none_or(|slot| !slot.spacer && slot.sym.blank())
+    }
+
+    /// One row's text without trailing blanks, for markers such as a mode
+    /// line.
+    pub(crate) fn row_text(&self, y: u16) -> String {
+        let mut text = String::new();
+        for x in 0..self.cols {
+            if let Some(slot) = self.slot(x, y)
+                && !slot.spacer
+            {
+                text.push_str(slot.sym.as_str());
+            }
+        }
+        text.truncate(text.trim_end().len());
+        text
+    }
+
+    /// The hardware cursor while it shows; else the one lone reverse-video
+    /// cell, which programs that hide the cursor draw as their caret. More
+    /// than one candidate is a selection or a menu: no caret.
+    fn find_caret(&self, cursor: Option<Cursor>) -> Option<Caret> {
+        if let Some(cursor) = cursor.filter(|cursor| cursor.visible) {
+            return Some(Caret {
+                x: cursor.x,
+                y: cursor.y,
+                kind: CaretKind::Hardware,
+                shape: cursor.shape,
+            });
+        }
+        let reversed = |x: Option<u16>, y: u16| {
+            x.and_then(|x| self.slot(x, y))
+                .is_some_and(|slot| slot.style.reversed())
+        };
+        let mut found = None;
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                if !reversed(Some(x), y) || reversed(x.checked_sub(1), y) {
+                    continue;
+                }
+                let wide = self.slot(x + 1, y).is_some_and(|slot| slot.spacer);
+                if reversed(Some(x + if wide { 2 } else { 1 }), y) || found.is_some() {
+                    return None;
+                }
+                found = Some(Caret {
+                    x,
+                    y,
+                    kind: CaretKind::Drawn,
+                    shape: 0,
+                });
+            }
+        }
+        found
+    }
+}

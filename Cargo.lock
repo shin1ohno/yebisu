@@ -7425,6 +7425,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-predict"
+version = "0.1.1"
+dependencies = [
+ "sheprd-backend",
+ "thiserror 2.0.21",
+ "unicode-width",
+]
+
+[[package]]
+name = "yebisu-typing-lab"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-core-client",
+ "sheprd-terminal",
+ "thiserror 2.0.21",
+ "yebisu-predict",
+]
+
+[[package]]
 name = "yeslogic-fontconfig-sys"
 version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

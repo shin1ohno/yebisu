@@ -1,0 +1,483 @@
+//! The engine's public face: pending keys, the lock on the input line, and
+//! the guess drawn from them.
+
+use crate::{
+    Counters, Hint, Key, Overlay, Result, Screen, Style,
+    apply::{State, apply},
+    draw,
+    field::{Field, find},
+    grid::{Caret, Grid},
+    learn::{Edit, Learned, Prompt, leaves_line, prompt},
+    rtt::Rtt,
+};
+use std::{collections::VecDeque, time::Duration};
+
+/// How long a screen that fits no guess may be a half-drawn one.
+const HALF_DRAWN: Duration = Duration::from_millis(80);
+/// How long a program that has a key may take to show it.
+const REDRAW: Duration = Duration::from_millis(150);
+/// Keys kept while the server is silent; more are sent but not guessed.
+const MAX_PENDING: usize = 512;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Pending {
+    pub(crate) key: Key,
+    pub(crate) at: Duration,
+    /// This key's number since the engine was made, from 1.
+    number: u64,
+    /// The line after this key; `None` from the first unknowable key on.
+    pub(crate) state: Option<State>,
+    pub(crate) edit: Option<Edit>,
+    /// The caret on the confirmed screen when the key was sent.
+    caret: Option<Caret>,
+    drawn: bool,
+}
+
+/// The input line the guesses are made on.
+#[derive(Clone, Debug)]
+pub(crate) struct Lock {
+    pub(crate) field: Field,
+    pub(crate) base: State,
+    pub(crate) caret: Caret,
+    prompt: Prompt,
+    /// Typing was seen to show on this very line.
+    proven: bool,
+    /// Since when the screen fits none of the guesses.
+    missed: Option<Duration>,
+}
+
+/// Predicted echo for one terminal of one connection. Make a new one (or
+/// `reset`) when the destination, boot or size changes: a guess never
+/// outlives the screen it was made for.
+#[derive(Debug, Default)]
+pub struct Engine {
+    counters: Counters,
+    grid: Grid,
+    learned: Learned,
+    lock: Option<Lock>,
+    overlay: Option<Overlay>,
+    pending: VecDeque<Pending>,
+    program: Option<String>,
+    /// Keys the server is known to have had, and since when.
+    received: (u64, Duration),
+    rtt: Rtt,
+    /// The last time any screen arrived.
+    heard: Duration,
+    numbered: u64,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `key` was sent to the program at `now`.
+    pub fn key(&mut self, now: Duration, key: &Key) {
+        self.numbered += 1;
+        self.counters.keys = self.counters.keys.saturating_add(1);
+        if self.pending.len() >= MAX_PENDING {
+            self.unlock();
+            self.pending.clear();
+        }
+        let (edit, state) = self.after(self.pending.len(), key);
+        self.pending.push_back(Pending {
+            key: key.clone(),
+            at: now,
+            number: self.numbered,
+            state,
+            edit,
+            caret: self.grid.caret,
+            drawn: false,
+        });
+        self.draw();
+        let count = match self.pending.back() {
+            Some(Pending { drawn: true, .. }) => &mut self.counters.drawn,
+            Some(Pending { state: Some(_), .. }) => &mut self.counters.withheld,
+            _ => &mut self.counters.silent,
+        };
+        *count = count.saturating_add(1);
+    }
+
+    /// The server had received the first `keys` keys (as `Counters::keys`
+    /// counts them) by `now`, whether or not the screen shows them. Optional:
+    /// it lets the engine tell a slow network from a key that was ignored.
+    pub fn received(&mut self, now: Duration, keys: u64) {
+        if keys > self.received.0 {
+            self.received = (keys, now);
+        }
+    }
+
+    /// The server's screen as of `now`. Withdraws or confirms guesses.
+    pub fn frame(&mut self, now: Duration, screen: &dyn Screen, hint: Hint<'_>) -> Result<()> {
+        let (cols, rows) = screen.size();
+        if cols == 0 || rows == 0 {
+            return Err(crate::Error::EmptyScreen { cols, rows });
+        }
+        if (cols, rows) != (self.grid.cols, self.grid.rows) {
+            self.unlock();
+        }
+        self.heard = now;
+        self.grid.read(screen);
+        if self.program.as_deref() != hint.program {
+            self.program = hint.program.map(str::to_owned);
+        }
+        match self.fit() {
+            Some(count) => self.confirm(now, count),
+            None => self.miss(now),
+        }
+        self.draw();
+        Ok(())
+    }
+
+    /// Time passed without a key or a frame. Returns true when the overlay
+    /// changed.
+    pub fn tick(&mut self, now: Duration) -> bool {
+        if self.deadline().is_none_or(|deadline| now < deadline) {
+            return false;
+        }
+        let before = self.overlay.clone();
+        if self.expired(now) {
+            self.swallowed(now);
+        } else {
+            self.relock(now, false);
+        }
+        self.draw();
+        before != self.overlay
+    }
+
+    /// When `tick` next has something to do, if it does.
+    pub fn deadline(&self) -> Option<Duration> {
+        let missed = self
+            .lock
+            .as_ref()
+            .and_then(|lock| lock.missed)
+            .map(|since| since + HALF_DRAWN);
+        [missed, self.expiry()].into_iter().flatten().min()
+    }
+
+    /// What to draw over the confirmed screen; `None` draws it as it is.
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
+    }
+
+    /// Since when the oldest key that is still unanswered waits.
+    pub fn waiting_since(&self) -> Option<Duration> {
+        self.pending.front().map(|pending| pending.at)
+    }
+
+    /// Forgets every pending key and guess, keeping what was learned about
+    /// prompts only when `same_program`.
+    pub fn reset(&mut self, same_program: bool) {
+        self.unlock();
+        self.pending.clear();
+        self.overlay = None;
+        if !same_program {
+            self.learned = Learned::default();
+            self.rtt = Rtt::default();
+        }
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.counters
+    }
+
+    fn unlock(&mut self) {
+        self.lock = None;
+        for pending in &mut self.pending {
+            pending.state = None;
+        }
+    }
+
+    /// The line after `key` typed behind the first `count` pending keys.
+    fn after(&self, count: usize, key: &Key) -> (Option<Edit>, Option<State>) {
+        let Some(lock) = &self.lock else {
+            return (None, None);
+        };
+        let state = match count.checked_sub(1) {
+            None => Some(&lock.base),
+            Some(last) => self.pending.get(last).and_then(|p| p.state.as_ref()),
+        };
+        let Some(state) = state else {
+            return (None, None);
+        };
+        let (edit, next) = apply(state, key, typed_style(state));
+        // A line that leaves its known rows cannot be placed.
+        match next {
+            Some(next) if lock.field.lay(&next.line, self.grid.rows).is_none() => {
+                (Some(Edit::Wrap), None)
+            }
+            next => (edit, next),
+        }
+    }
+
+    /// Recomputes every pending key's result from the locked line.
+    fn replay(&mut self) {
+        for index in 0..self.pending.len() {
+            let Some(key) = self.pending.get(index).map(|p| p.key.clone()) else {
+                return;
+            };
+            let (edit, state) = self.after(index, &key);
+            if let Some(pending) = self.pending.get_mut(index) {
+                pending.edit = edit;
+                pending.state = state;
+            }
+        }
+    }
+
+    /// How many pending keys the screen contains, if it fits a guess. Of
+    /// several that fit, the fewest: the keys after it are drawn anyway.
+    fn fit(&self) -> Option<usize> {
+        let lock = self.lock.as_ref()?;
+        let caret = self.grid.caret?;
+        let states = std::iter::once(Some(&lock.base))
+            .chain(self.pending.iter().map(|pending| pending.state.as_ref()))
+            .map_while(|state| state);
+        let states: Vec<&State> = states.collect();
+        draw::fit(&self.grid, caret, lock, &states)
+    }
+
+    /// The screen shows the first `count` pending keys.
+    fn confirm(&mut self, now: Duration, count: usize) {
+        let Some(caret) = self.grid.caret else {
+            return;
+        };
+        let state = match count.checked_sub(1) {
+            None => self.lock.as_ref().map(|lock| lock.base.clone()),
+            Some(last) => self.pending.get(last).and_then(|p| p.state.clone()),
+        };
+        let (Some(state), Some(lock)) = (state, self.lock.as_mut()) else {
+            return;
+        };
+        let rows = caret.y;
+        let Some(laid) = lock.field.lay(&state.line, self.grid.rows) else {
+            return;
+        };
+        let top =
+            (u32::from(lock.field.top) + u32::from(rows)).saturating_sub(u32::from(laid.caret.1));
+        lock.field.top = u16::try_from(top).unwrap_or(lock.field.top);
+        lock.caret = caret;
+        lock.missed = None;
+        lock.base = draw::confirmed(&self.grid, lock.field, state);
+        let id = lock.prompt.id;
+        for pending in self.pending.drain(..count) {
+            let took = now.saturating_sub(pending.at);
+            if let Some(edit) = pending.edit {
+                self.learned.right(id, edit);
+                if matches!(pending.key, Key::Text(_)) {
+                    lock.proven = true;
+                    self.learned.echoed(id);
+                }
+            }
+            if pending.drawn {
+                self.counters.confirm(took);
+            }
+            self.rtt.sample(took);
+        }
+        self.replay();
+    }
+
+    /// The screen fits no guess: half drawn, or guessed wrong, or changed by
+    /// something else than the keys.
+    fn miss(&mut self, now: Duration) {
+        if let Some(lock) = &mut self.lock {
+            lock.missed.get_or_insert(now);
+        }
+        self.relock(now, true);
+    }
+
+    /// Finds the input line again on the current screen, and how many of the
+    /// pending keys it already contains. `strict` accepts only an echo.
+    fn relock(&mut self, now: Duration, strict: bool) {
+        let Some(caret) = self.grid.caret else {
+            return;
+        };
+        let Some(mut found) = find(&self.grid, caret) else {
+            return;
+        };
+        let newest = self.newest_contained(now);
+        let oldest = self.surely_contained(now);
+        let echo = draw::echoed(&self.pending_keys(), caret, &found.line, oldest..=newest);
+        let (count, echoed) = match echo {
+            Some(echo) => (echo.count, echo.glyphs),
+            None if oldest == self.pending.len() && (!strict || self.pending.is_empty()) => {
+                (oldest, 0)
+            }
+            None => return,
+        };
+        let fresh = self
+            .pending
+            .iter()
+            .take(count)
+            .any(|pending| leaves_line(&pending.key));
+        // The same prompt as before: what was editable still is.
+        let known = self.lock.as_ref().and_then(|lock| {
+            let floor = lock.base.line.floor;
+            let same = !fresh
+                && floor <= found.line.caret
+                && lock.base.line.glyphs.get(..floor).map(texts)
+                    == found.line.glyphs.get(..floor).map(texts);
+            same.then_some((floor, lock.proven))
+        });
+        found.line.floor = known.map_or(found.line.caret - echoed.min(found.line.caret), |k| k.0);
+        let prompt = prompt(
+            &self.grid,
+            &found.line,
+            self.program.as_deref(),
+            caret.shape,
+        );
+        self.blame(count);
+        self.pending.drain(..count);
+        let proven = echoed > 0 || known.is_some_and(|known| known.1);
+        if echoed > 0 {
+            self.learned.echoed(prompt.id);
+        }
+        self.lock = Some(Lock {
+            field: found.field,
+            base: State {
+                line: found.line,
+                ghost: found.ghost,
+            },
+            caret,
+            prompt,
+            proven,
+            missed: None,
+        });
+        self.replay();
+    }
+
+    fn pending_keys(&self) -> Vec<(&Key, Option<Caret>)> {
+        self.pending
+            .iter()
+            .map(|pending| (&pending.key, pending.caret))
+            .collect()
+    }
+
+    /// Counts a drawn guess that did not come true, once per withdrawal.
+    fn blame(&mut self, count: usize) {
+        let Some(lock) = &self.lock else {
+            return;
+        };
+        if let Some(pending) = self.pending.front()
+            && count > 0
+            && pending.state.is_some()
+        {
+            if let Some(edit) = pending.edit {
+                self.learned.wrong(lock.prompt.id, edit);
+            }
+            if pending.drawn {
+                self.counters.repaired = self.counters.repaired.saturating_add(1);
+            }
+        }
+    }
+
+    /// Keys sent early enough that the screen may show them.
+    fn newest_contained(&self, now: Duration) -> usize {
+        let trip = self.rtt.least() * 3 / 4;
+        self.pending
+            .iter()
+            .take_while(|pending| pending.at + trip <= now)
+            .count()
+    }
+
+    /// Keys whose effect must be on the screen by now, if they have one.
+    fn surely_contained(&self, now: Duration) -> usize {
+        self.pending
+            .iter()
+            .take_while(|pending| self.settled(pending).is_some_and(|at| at <= now))
+            .count()
+    }
+
+    /// When `pending` can no longer be on its way.
+    fn settled(&self, pending: &Pending) -> Option<Duration> {
+        let (keys, at) = self.received;
+        if pending.number <= keys {
+            return Some(at + REDRAW);
+        }
+        // Without a receipt, only a server that was heard since can have
+        // ignored the key; otherwise the network is slow.
+        (self.heard > pending.at + self.rtt.least()).then(|| pending.at + self.rtt.overdue())
+    }
+
+    fn expiry(&self) -> Option<Duration> {
+        self.settled(self.pending.front()?)
+    }
+
+    fn expired(&self, now: Duration) -> bool {
+        self.expiry().is_some_and(|at| at <= now)
+    }
+
+    /// The oldest key was received and changed nothing.
+    fn swallowed(&mut self, now: Duration) {
+        let count = self.surely_contained(now);
+        if let Some(lock) = &mut self.lock
+            && self
+                .pending
+                .front()
+                .is_some_and(|pending| matches!(pending.key, Key::Text(_)))
+        {
+            // Typing does not show here (a password, a command mode).
+            lock.proven = false;
+            self.learned.silent(lock.prompt.id);
+        }
+        if count == self.pending.len() {
+            self.relock(now, false);
+            return;
+        }
+        self.blame(count);
+        self.pending.drain(..count);
+        self.relock(now, true);
+        if self.lock.is_some() {
+            self.replay();
+        }
+    }
+
+    /// Rebuilds the overlay from the last guess that may be shown.
+    fn draw(&mut self) {
+        self.overlay = None;
+        for pending in &mut self.pending {
+            pending.drawn &= pending.state.is_some();
+        }
+        let Some(lock) = &self.lock else {
+            return;
+        };
+        if lock.missed.is_some()
+            || !(lock.proven || lock.prompt.trusted && self.learned.echoes(lock.prompt.id))
+        {
+            return;
+        }
+        let id = lock.prompt.id;
+        let learned = &self.learned;
+        let mut shown = None;
+        for pending in &mut self.pending {
+            let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
+                break;
+            };
+            if !learned.reliable(id, edit) {
+                break;
+            }
+            pending.drawn = true;
+            shown = Some(state);
+        }
+        if let Some(state) = shown {
+            self.overlay = draw::overlay(&self.grid, lock, state);
+        }
+    }
+}
+
+fn texts(glyphs: &[crate::line::Glyph]) -> Vec<&str> {
+    glyphs.iter().map(|glyph| glyph.sym.as_str()).collect()
+}
+
+/// The look a typed character gets: that of the text it continues.
+fn typed_style(state: &State) -> Style {
+    let line = &state.line;
+    line.caret
+        .checked_sub(1)
+        .filter(|&at| at >= line.floor)
+        .and_then(|at| line.glyphs.get(at))
+        .map_or_else(Style::default, |glyph| glyph.style)
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

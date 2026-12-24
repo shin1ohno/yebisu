@@ -1,0 +1,21 @@
+[package]
+name = "yebisu-predict"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Predicted local echo for a terminal view: guesses what a key does, confirms or repairs it from the server's screen (no GPUI, no I/O, no clock)"
+
+[features]
+default = []
+# Reads Herdr's frame and input types directly (`herdr.rs`).
+herdr = ["dep:sheprd-backend"]
+
+[lints]
+workspace = true
+
+[dependencies]
+sheprd-backend = { workspace = true, optional = true }
+thiserror.workspace = true
+unicode-width.workspace = true
