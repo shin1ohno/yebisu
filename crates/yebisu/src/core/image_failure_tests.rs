@@ -49,6 +49,7 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
         }
         let old = view.update(cx, |this, _| {
             this.terminal.core.replace(Session {
+                worker: Default::default(),
                 queue,
                 input_epoch: Arc::new(AtomicU64::new(0)),
                 stop: Arc::new(AtomicBool::new(false)),

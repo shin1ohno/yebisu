@@ -20,7 +20,7 @@ pub(crate) struct TerminalView {
     pub core: Option<crate::core::Session>,
     pub core_mode: bool,
     #[cfg(test)]
-    pub core_test_backend: Option<sheprd_core_client::CoreBackend>,
+    pub core_test_backend: Option<crate::core::Backend>,
     #[cfg(test)]
     pub test_client: Option<sheprd_client::Client>,
     pub reconnect: crate::reconnect::Reconnect,

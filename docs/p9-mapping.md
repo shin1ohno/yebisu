@@ -24,7 +24,9 @@ running services. Physical input/IME, split, detach/reattach remain owner QA.
 - `crates/yebisu/src/core.rs`: bounded command queue, cancellation and Arc-held SSH tunnel.
 - `crates/yebisu/src/core/store.rs`: validated per-host/default-session persistence.
 - `crates/yebisu/src/core/worker.rs`: serialized save/reattach, two-pane workspace,
-  semantic input destination fencing and terminal emulation through CoreBackend.
+  semantic input destination fencing. The client is reached through
+  `core/backend.rs` and terminals are emulated in `core/terminal.rs`
+  (`docs/typing-latency.md`).
 - `crates/yebisu/src/core/screen.rs`: split compositor feeding the existing painter.
 - `crates/yebisu/src/core/tests.rs`: all 32 input switch/reporting combinations,
   late tunnel completion, split, stale input and persisted reattachment.
@@ -38,8 +40,8 @@ The two-pane workspace below was P9's scope; N panes replaced it with a tree
 of any number of panes (`docs/panes.md`), still without `sheprd-session`, whose
 own tree is capped at sixteen panes.
 
-Only `sheprd-core-client` and `sheprd-backend` are new direct dependencies;
-`sheprd-terminal` is transitive. The bounded two-pane layout does not need
+Only `sheprd-core-client` and `sheprd-backend` were new direct dependencies;
+`sheprd-terminal`, transitive then, became one on 2026-12-24. The bounded two-pane layout does not need
 `sheprd-session` or the old browser's tab model. No existing package version is
 upgraded. The existing UIKit pin prerequisite is a separate commit.
 

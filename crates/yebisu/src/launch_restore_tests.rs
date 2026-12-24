@@ -65,7 +65,7 @@ fn herdr1_peer() -> TerminalView {
 }
 
 fn core_peer() -> (
-    sheprd_core_client::CoreBackend,
+    crate::core::Backend,
     std::sync::mpsc::Receiver<(u32, Vec<u8>)>,
 ) {
     crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("core peer: {e}"))

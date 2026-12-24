@@ -9,6 +9,7 @@ use super::{
     seam::Link,
     test_support::{FakeLink, FakeRevisions},
 };
+use crate::core::Backend;
 use crate::{
     app::Smoke,
     core::{Command, liveness::DEADLINE},
@@ -17,7 +18,6 @@ use crate::{
     hosts::mutants::{self, Mutant},
 };
 use gpui::{AppLifecyclePhase, Entity, TestAppContext};
-use sheprd_core_client::CoreBackend;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -30,7 +30,7 @@ const STEP: Duration = Duration::from_millis(50);
 /// How long the app stays away in the survival row.
 const AWAY: Duration = Duration::from_secs(600);
 
-fn backend() -> Result<CoreBackend, String> {
+fn backend() -> Result<Backend, String> {
     core_mock::recorded(false)
         .map(|(backend, _)| backend)
         .map_err(|e| format!("peer: {e}"))

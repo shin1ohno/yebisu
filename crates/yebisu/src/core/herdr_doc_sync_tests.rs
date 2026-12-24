@@ -127,7 +127,6 @@ fn doc_event_triggers_reread() {
         .recorded(false)
         .unwrap_or_else(|e| panic!("writer: {e}"));
     writer
-        .core()
         .doc_set(herdr_doc::NAME, &two_spaces(), 0)
         .unwrap_or_else(|e| panic!("write: {e}"));
     let snapshot = running.next(Duration::from_secs(5), version(1));
@@ -163,9 +162,9 @@ fn silent_change_is_seen_within_poll() {
 
 #[test]
 fn doc_poll_is_at_most_five_seconds() {
-    // AC3: without events the document is followed within five seconds.
+    // AC3: without events the document is followed within five seconds
+    // (`silent_change_is_seen_within_poll` for a shorter one).
     assert!(DOC_POLL <= Duration::from_secs(5));
-    assert!(EVENT_WAIT < DOC_POLL);
 }
 
 #[test]

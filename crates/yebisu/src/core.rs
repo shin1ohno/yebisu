@@ -2,6 +2,8 @@
 mod attach;
 #[cfg(test)]
 mod attach_tests;
+mod backend;
+mod catalog;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -10,6 +12,7 @@ use discovery::DISCOVER;
 use discovery::start_discovery;
 #[cfg(test)]
 mod discovery_tests;
+mod doc_events;
 mod doc_tabs;
 #[cfg(test)]
 mod doc_tabs_tests;
@@ -19,6 +22,10 @@ mod ended;
 mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
+#[cfg(all(test, unix))]
+mod event_driven_tests;
+#[cfg(all(test, unix))]
+mod fake_core;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -76,12 +83,15 @@ pub(crate) mod paste_test_support;
 mod poll;
 #[cfg(test)]
 pub(crate) mod publication_probe;
+mod receipt;
+mod records;
 #[cfg(test)]
 mod regression_tests;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
+mod signal;
 #[cfg(all(test, unix))]
 mod space_fleet;
 #[cfg(target_os = "ios")]
@@ -90,6 +100,8 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+mod stream;
+mod terminal;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -97,6 +109,8 @@ mod tests;
 mod transport;
 #[cfg(target_os = "ios")]
 pub(crate) use transport::connect;
+#[cfg(all(test, unix))]
+mod typing_latency_tests;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
@@ -105,12 +119,18 @@ mod wake_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
+pub(crate) use backend::Backend;
+pub(crate) use catalog::{
+    Discovery, DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo, other_machine,
+};
+use catalog::{ExternalObservation, Observations, SessionLists, merged_sessions, sort_sessions};
 pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
 };
 use sheprd_backend::{ClientPaneInputEvent, Size};
+use signal::Signal;
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -207,100 +227,6 @@ pub(crate) struct PasteOutcome {
     pub result: Result<crate::handoff_ticket::Queued, String>,
 }
 
-/// The terminal panes and title that C2's tab row can draw for one tab.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TabInfo {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) panes: Vec<String>,
-    pub(crate) active: bool,
-    pub(crate) focused_pane: usize,
-    pub(crate) vertical: bool,
-    /// A document tab without a name: `label` is its position (#144).
-    pub(crate) auto_name: bool,
-    /// The rows and columns of `panes` (N panes); `None` for a flat row or
-    /// column of them, as `vertical` says.
-    pub(crate) tree: Option<pane_tree::Node>,
-    pub(crate) zoomed: bool,
-    /// A document layout yebisu cannot edit: no split, close or resize.
-    pub(crate) protected: bool,
-}
-
-impl TabInfo {
-    /// The tab's tree: `tree`, or the flat row (column) of `panes`.
-    pub(crate) fn layout(&self) -> Option<pane_tree::Node> {
-        let panes = self.panes.iter().map(String::as_str).collect::<Vec<_>>();
-        if panes.is_empty() {
-            return None;
-        }
-        match &self.tree {
-            Some(tree) if tree.terminals() == panes => Some(tree.clone()),
-            _ => Some(pane_tree::Node::flat(&panes, self.vertical)),
-        }
-    }
-}
-
-/// What the `herdr-app` document adds to the `default` session's row
-/// (#144 D2). `None` on `SessionInfo` until the first read answered, and
-/// for every other session.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DocCatalog {
-    pub(crate) state: DocRows,
-    /// The document space drawn; `None` while the iPad-only tabs are.
-    pub(crate) selected: Option<String>,
-    /// The terminals of each iPad-only tab: they are in no document block.
-    pub(crate) local: Vec<Vec<String>>,
-    /// The version of the document read: a rename's name counts as shown
-    /// once a later version is read (#144 D3, the optimistic label).
-    pub(crate) version: u64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum DocRows {
-    /// The document's spaces in its order.
-    Readable(Vec<DocSpace>),
-    Unreadable,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DocSpace {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    /// No name of its own: `name` is the folder's checkout (decision 9).
-    pub(crate) auto_name: bool,
-    pub(crate) folder: String,
-    /// Every tab of the space; `panes` are all its terminals in order.
-    pub(crate) tabs: Vec<TabInfo>,
-    /// Its live terminals that run a program or an agent: Close Space
-    /// asks first when there is one (#231).
-    pub(crate) busy: Vec<String>,
-}
-
-/// The machine and its own terminal address, for a terminal of another
-/// machine this core added (`box/t7`); `None` for this core's own.
-pub(crate) fn other_machine(address: &str) -> Option<(&str, &str)> {
-    address.split_once('/')
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SessionInfo {
-    pub(crate) name: String,
-    pub(crate) tabs: Vec<TabInfo>,
-    pub(crate) confirmed: bool,
-    pub(crate) core_id: Option<String>,
-    pub(crate) statuses: Vec<crate::shell::herdr2_frame::CoreStatus>,
-    pub(crate) created: u64,
-    pub(crate) doc: Option<DocCatalog>,
-}
-
-impl SessionInfo {
-    fn mark_unconfirmed(&mut self) {
-        self.confirmed = false;
-        self.core_id = None;
-        self.statuses.clear();
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InitialDocSelection {
     Space(String),
@@ -317,77 +243,10 @@ pub(crate) struct SessionTarget {
 
 type SessionList = Arc<Mutex<SessionLists>>;
 
-/// Publications a view may still be drawing. The worker publishes the catalog
-/// with the Live of the same epoch, but the view keeps drawing the Live it
-/// took last until its next pass (event_loop.rs), a few milliseconds behind
-/// a flood and longer behind a slow frame. Each publication is one epoch
-/// change (a command or an ended pane), so 64 covers far more than that.
-const PUBLICATION_BOUND: usize = 64;
-
-#[derive(Default)]
-struct SessionLists {
-    /// Oldest first; epochs only increase within one session.
-    published: std::collections::VecDeque<(u64, Vec<SessionInfo>)>,
-    discovery: Discovery,
-    /// The session the worker serves: its layout and row are the worker's own.
-    current: String,
-    /// A failed stop, shown until the space is removed or the user acts: the
-    /// worker puts it over every screen it publishes (`worker.rs`).
-    notice: Option<String>,
-}
-
-impl SessionLists {
-    fn latest(&self) -> Option<&[SessionInfo]> {
-        self.published.back().map(|(_, rows)| rows.as_slice())
-    }
-
-    /// Rows for a new epoch, or new rows for the epoch already published:
-    /// a document read that changes no drawn pane keeps its epoch (#144), so
-    /// input aimed at that surface is not dropped as stale.
-    fn publish(&mut self, epoch: u64, rows: Vec<SessionInfo>) {
-        if let Some((latest, current)) = self.published.back_mut()
-            && *latest == epoch
-        {
-            *current = rows;
-            return;
-        }
-        if self.published.len() == PUBLICATION_BOUND {
-            self.published.pop_front();
-        }
-        self.published.push_back((epoch, rows));
-    }
-
-    /// The rows published with `viewed_epoch`. A view only takes a newer Live
-    /// after drawing this one, so older publications are dropped.
-    fn viewed(&mut self, viewed_epoch: u64) -> Option<&[SessionInfo]> {
-        let index = self
-            .published
-            .iter()
-            .position(|(epoch, _)| *epoch == viewed_epoch)?;
-        self.published.drain(..index);
-        self.published.front().map(|(_, rows)| rows.as_slice())
-    }
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct Discovery {
-    rows: Option<Vec<SessionInfo>>,
-    failed: bool,
-    /// Spaces the poll found vacant, to stop once they stay so (`vacate.rs`).
-    vacancies: vacate::Vacancies,
-    /// Spaces stopped here, with the pid of the server stopped: kept off the
-    /// rows while their server does not answer (or is that same server), and
-    /// back once another client has started it again and it runs a terminal.
-    removed: std::collections::BTreeMap<String, Option<u64>>,
-    /// Spaces the last successful poll found absent (no socket, nothing
-    /// listening) though their state remains: two in a row delete the layout.
-    unanswered: std::collections::BTreeSet<String>,
-    /// The answering `space-<ms>` spaces, for Close Space (#249 B).
-    listed: std::collections::BTreeMap<String, Listed>,
-}
-
 pub(crate) struct Session {
     queue: SyncSender<Queued>,
+    /// Wakes the worker, after a command is queued and after `stop` is set.
+    worker: Signal,
     input_epoch: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
@@ -410,6 +269,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         // The worker retires the connection's key copy when it stops.
         self.stop.store(true, Ordering::Release);
+        self.worker.raise();
     }
 }
 impl Session {
@@ -418,7 +278,7 @@ impl Session {
         host: String,
         generation: u64,
         inbox: Arc<Mutex<Live>>,
-        connect: impl FnOnce() -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce() -> crate::Result<Backend> + Send + 'static,
         root: Option<std::path::PathBuf>,
         column: crate::shell::single_pane::Mailbox,
     ) -> crate::Result<Self> {
@@ -440,7 +300,7 @@ impl Session {
         host: String,
         generation: u64,
         inbox: Arc<Mutex<Live>>,
-        connect: impl FnOnce() -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce() -> crate::Result<Backend> + Send + 'static,
         root: Option<std::path::PathBuf>,
         column: crate::shell::single_pane::Mailbox,
         poll: status::PollPlan,
@@ -457,7 +317,7 @@ impl Session {
             connect,
             root,
             column,
-            (poll, herdr_doc_sync::DocPlan::default()),
+            (poll, herdr_doc_sync::DocPlan::default(), Default::default()),
             Discovery::default(),
         )
     }
@@ -468,7 +328,7 @@ impl Session {
         host: String,
         generation: u64,
         inbox: Arc<Mutex<Live>>,
-        connect: impl FnOnce() -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce() -> crate::Result<Backend> + Send + 'static,
         root: Option<std::path::PathBuf>,
         column: crate::shell::single_pane::Mailbox,
         doc: herdr_doc_sync::DocPlan,
@@ -485,7 +345,7 @@ impl Session {
             connect,
             root,
             column,
-            (status::PollPlan::default(), doc),
+            (status::PollPlan::default(), doc, Default::default()),
             Discovery::default(),
         )
     }
@@ -494,7 +354,7 @@ impl Session {
         target: SessionTarget,
         generation: u64,
         inbox: Arc<Mutex<Live>>,
-        connect: impl FnOnce() -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce() -> crate::Result<Backend> + Send + 'static,
         root: Option<std::path::PathBuf>,
         column: crate::shell::single_pane::Mailbox,
         discovery: Discovery,
@@ -509,7 +369,7 @@ impl Session {
             connect,
             root,
             column,
-            (status::PollPlan::default(), doc),
+            (status::PollPlan::default(), doc, Default::default()),
             discovery,
         )
     }
@@ -517,10 +377,14 @@ impl Session {
     fn start_worker(
         target: SessionTarget,
         (generation, inbox): (u64, Arc<Mutex<Live>>),
-        connect: impl FnOnce() -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce() -> crate::Result<Backend> + Send + 'static,
         root: Option<std::path::PathBuf>,
         column: crate::shell::single_pane::Mailbox,
-        (poll, doc): (status::PollPlan, herdr_doc_sync::DocPlan),
+        (poll, doc, plan): (
+            status::PollPlan,
+            herdr_doc_sync::DocPlan,
+            worker::WorkerPlan,
+        ),
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let host = target.host.clone();
@@ -535,6 +399,8 @@ impl Session {
         let removal = Arc::new(Mutex::new(None));
         let worker_removal = removal.clone();
         let (queue, receive) = mpsc::sync_channel(256);
+        let signal = Signal::default();
+        let worker_signal = signal.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let input_epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = input_epoch.clone();
@@ -563,15 +429,15 @@ impl Session {
                     // Hello may finish after this connection was retired. Never spawn,
                     // attach or persist a terminal for that obsolete completion.
                     if stopped.load(Ordering::Acquire) {
-                        backend.core().disconnect();
+                        backend.disconnect();
                         return Ok(());
                     }
                     if target
                         .expected_core_id
                         .as_ref()
-                        .is_some_and(|id| id != &backend.core().hello().core.id)
+                        .is_some_and(|id| id != &backend.hello().core.id)
                     {
-                        backend.core().disconnect();
+                        backend.disconnect();
                         return Err(crate::Error::Ssh(
                             "Herdr 2 session changed; tap its refreshed row".into(),
                         ));
@@ -584,6 +450,8 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    mailbox.watch(worker_signal.clone());
+                    let programs = mailbox.clone();
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -603,16 +471,19 @@ impl Session {
                     let use_doc = use_doc && crate::history_device::active().is_none();
                     let doc_mailbox = use_doc.then(herdr_doc_sync::DocMailbox::default);
                     let reader = match &doc_mailbox {
-                        Some(mailbox) => herdr_doc_sync::DocSync::start(
-                            doc,
-                            (&backend, &target.host),
-                            mailbox.clone(),
-                            shared.clone(),
-                            (stopped.clone(), writes_ready.clone()),
-                        )
-                        .inspect_err(|error| tracing::warn!(%error, "Herdr 2 document reader"))
-                        .ok()
-                        .flatten(),
+                        Some(mailbox) => {
+                            mailbox.watch(worker_signal.clone());
+                            herdr_doc_sync::DocSync::start(
+                                doc,
+                                (&backend, &target.host),
+                                mailbox.clone(),
+                                shared.clone(),
+                                (stopped.clone(), writes_ready.clone()),
+                            )
+                            .inspect_err(|error| tracing::warn!(%error, "Herdr 2 document reader"))
+                            .ok()
+                            .flatten()
+                        }
                         None => None,
                     };
                     // Without a reader nothing is ever published to wait for.
@@ -646,7 +517,14 @@ impl Session {
                         (&shared, &worker_sessions, &worker_removal),
                         (&stopped, &worker_epoch, &column, &writes_ready),
                         (receive, doc),
-                        root,
+                        (
+                            root,
+                            worker::Hooks {
+                                signal: worker_signal.clone(),
+                                programs,
+                                plan,
+                            },
+                        ),
                     )
                 })();
                 stopped.store(true, Ordering::Release);
@@ -676,6 +554,7 @@ impl Session {
             }))?;
         Ok(Self {
             queue,
+            worker: signal,
             input_epoch,
             stop,
             statuses,
@@ -812,13 +691,17 @@ impl Session {
         Ok(())
     }
 
+    /// Queues `command` and wakes the worker. Never waits. `Live::received`
+    /// counts each `Command::Input` accepted here.
     pub fn send(&self, command: Command) -> crate::Result<()> {
         self.queue
             .try_send(Queued {
                 command,
                 input_epoch: self.input_epoch.load(Ordering::Acquire),
             })
-            .map_err(|_| crate::Error::CoreQueue)
+            .map_err(|_| crate::Error::CoreQueue)?;
+        self.worker.raise();
+        Ok(())
     }
 }
 
@@ -914,25 +797,16 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
-    stream: S,
-    enabled: bool,
-) -> crate::Result<sheprd_core_client::CoreBackend> {
+fn connect_history_stream<S>(stream: S, enabled: bool) -> crate::Result<Backend>
+where
+    S: std::io::Read + std::io::Write + std::os::fd::AsFd + Send + 'static,
+{
     if enabled {
         let (stream, accounting, lost) = history_transport::Observed::new(stream);
         history_transport::register(accounting, lost)?;
-        return Ok(history::backend(sheprd_core_client::Core::over(stream)?));
+        return Backend::over(stream);
     }
-    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
-}
-
-type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;
-
-struct ExternalObservation {
-    core_id: String,
-    terminals: Vec<sheprd_core_client::wire::Terminal>,
-    /// The server's pid, to tell a restarted server from the one seen.
-    pid: Option<u64>,
+    Backend::over(stream)
 }
 
 #[cfg(test)]
@@ -940,8 +814,6 @@ use poll::record_discovery_at;
 #[cfg(any(target_os = "ios", test))]
 use poll::{due_vacancies, record_discovery, retire_vacant};
 
-/// The session itself, then the other spaces its host last showed, in the
-/// sidebar's order.
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
@@ -950,28 +822,4 @@ fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }
-}
-
-fn merged_sessions(lists: &SessionLists, own: &str, rows: &[SessionInfo]) -> Vec<SessionInfo> {
-    let Some(external) = &lists.discovery.rows else {
-        return rows.to_vec();
-    };
-    let mut merged = rows
-        .iter()
-        .filter(|row| row.name == own)
-        .chain(external.iter().filter(|row| row.name != own))
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_sessions(&mut merged);
-    merged
-}
-
-fn sort_sessions(rows: &mut [SessionInfo]) {
-    rows.sort_by(|left, right| {
-        (left.created == 0, left.created, &left.name).cmp(&(
-            right.created == 0,
-            right.created,
-            &right.name,
-        ))
-    });
 }

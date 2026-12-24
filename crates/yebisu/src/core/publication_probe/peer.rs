@@ -3,9 +3,10 @@ use super::{
     Control, Journal, TOTAL, WAIT,
     transport::{Observed, ShortWrites},
 };
+use crate::core::Backend;
 use serde_json::{Value, json};
 use sheprd_core_client::{
-    Core, CoreBackend, Method,
+    Method,
     frame::{Decoder, Frame, Kind, MAX_PAYLOAD, encode},
 };
 use std::{
@@ -27,9 +28,8 @@ pub(crate) struct Peer {
     worker: JoinHandle<()>,
 }
 impl Peer {
-    pub fn connect(journal: Journal, control: Control) -> crate::Result<(CoreBackend, Self)> {
+    pub fn connect(journal: Journal, control: Control) -> crate::Result<(Backend, Self)> {
         let (client, server) = UnixStream::pair()?;
-        client.set_read_timeout(Some(std::time::Duration::from_millis(10)))?;
         client.set_write_timeout(Some(WAIT))?;
         server.set_read_timeout(Some(std::time::Duration::from_millis(20)))?;
         server.set_write_timeout(Some(WAIT))?;
@@ -43,15 +43,12 @@ impl Peer {
             }
             let _ = done.send(result);
         });
-        let transport = Observed::new(
-            ShortWrites {
-                inner: client,
-                calls: 0,
-            },
-            journal,
-            control,
-        );
-        let backend = CoreBackend::new(Core::over(transport)?, 10000);
+        let backend = Backend::layered(
+            client,
+            std::time::Duration::from_millis(10),
+            (10000, 0),
+            |inner| Observed::new(ShortWrites { inner, calls: 0 }, journal, control),
+        )?;
         Ok((
             backend,
             Self {

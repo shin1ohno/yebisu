@@ -4,6 +4,7 @@
 //! them: scrolled to the top and paged down.
 use super::live_core_tests::{command, panes, tabs, wait, wait_tab};
 use super::{Command, screen::Screen};
+use crate::core::{Backend, terminal::CoreTerminal};
 use crate::{
     app::Smoke,
     core_mock::{
@@ -13,10 +14,9 @@ use crate::{
 };
 use gpui::{AppContext as _, TestAppContext};
 use sheprd_backend::{
-    Backend as _, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, FrameData, Role,
-    Size, Terminal as _, TerminalId,
+    ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, FrameData, Size, Terminal as _,
+    TerminalId,
 };
-use sheprd_core_client::{CoreBackend, CoreTerminal};
 use std::{
     ops::Range,
     time::{Duration, Instant},
@@ -32,7 +32,7 @@ fn host() -> Host {
     host
 }
 
-fn connect(host: &Host) -> crate::Result<CoreBackend> {
+fn connect(host: &Host) -> crate::Result<Backend> {
     Ok(host.recorded(false)?.0)
 }
 
@@ -49,9 +49,8 @@ struct View {
 }
 
 impl View {
-    fn attach(backend: &CoreBackend, id: &str, cols: u16) -> crate::Result<Self> {
-        let terminal =
-            backend.attach(&TerminalId::new(id)?, Size::new(cols, ROWS)?, Role::Active)?;
+    fn attach(backend: &Backend, id: &str, cols: u16) -> crate::Result<Self> {
+        let terminal = backend.attach(&TerminalId::new(id)?, Size::new(cols, ROWS)?)?;
         Ok(Self {
             screen: Screen::default(),
             terminal,
@@ -280,27 +279,6 @@ fn attach_asks_for_the_history_the_width_allows() -> crate::Result<()> {
         );
     }
     assert_eq!(host.history().attaches("t1").len(), widths.len());
-    Ok(())
-}
-
-#[test]
-fn an_observer_asks_for_history_by_the_wider_of_its_view_and_the_terminal() -> crate::Result<()> {
-    let host = host();
-    let backend = connect(&host)?;
-    // The peer's terminals are 80 columns wide, so a narrower observer
-    // clamps by 80 and a wider one by its own width; it never types.
-    for (cols, history) in [(40, 10_000), (201, 9_950)] {
-        let _terminal = backend.attach(
-            &TerminalId::new("t1")?,
-            Size::new(cols, ROWS)?,
-            Role::Observer,
-        )?;
-        let asked = host.history().attaches("t1");
-        assert_eq!(
-            asked.last().map(|a| (a.history, a.observe)),
-            Some((history, true))
-        );
-    }
     Ok(())
 }
 

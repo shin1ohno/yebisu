@@ -101,6 +101,18 @@ fn index(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) -> usize 
     })
 }
 
+/// Waits until `pane`'s emulator has read the echo that turned mouse
+/// reporting on: written is not yet echoed.
+fn reads_mouse(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
+    pump(view, cx, |this| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| {
+            let mut panes = surface.panes.iter();
+            panes.any(|shown| shown.pane_id == pane && shown.mouse_reporting)
+        })
+    });
+}
+
 fn focus(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
     let index = index(view, cx, pane);
     command(view, cx, Command::Focus(index));
@@ -154,7 +166,7 @@ fn a_swipe_over_a_herdr2_pane_reaches_its_terminal(cx: &mut TestAppContext) {
         focused(this).unwrap_or_else(|| panic!("focus"))
     });
     let (channel, _) = typed(&view, cx, &wire, REPORT_MOUSE);
-    typed(&view, cx, &wire, "settled");
+    reads_mouse(&view, cx, &pane);
     wheel(&view, cx, &pane, 2.);
     let (_, writes) = typed(&view, cx, &wire, "after-wheel");
     assert_eq!(reports(&writes, channel), 2, "{writes:?}");
@@ -193,7 +205,8 @@ fn the_core_writes_the_wheel_to_the_named_pane_in_a_split(cx: &mut TestAppContex
     focus(&view, cx, &ids[0]);
     let (first_channel, _) = typed(&view, cx, &wire, REPORT_MOUSE);
     assert_ne!(first_channel, second_channel);
-    typed(&view, cx, &wire, "settled");
+    reads_mouse(&view, cx, &ids[0]);
+    reads_mouse(&view, cx, &second);
     let wheel = |view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str| {
         let destination = view.update(cx, |this, _| {
             crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)

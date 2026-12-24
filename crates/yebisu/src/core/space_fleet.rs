@@ -4,9 +4,12 @@
 //! the protocol over a socket pair. Nothing here touches another user's or the
 //! owner's cores: every server is started here and ended only here
 //! (`server stop` on its own private session, then the exact child reaped).
-use super::vacate::{Stopper, stop_command, stop_result};
+use super::{
+    Backend,
+    vacate::{Stopper, stop_command, stop_result},
+};
 use sheprd_core_client::{
-    CoreBackend, Endpoint,
+    Endpoint,
     wire::{Run, Terminal, TerminalState},
 };
 use std::{
@@ -112,7 +115,23 @@ impl Fleet {
     }
 
     /// `hc connect --session <space>` on a socket pair, as SSH carries it.
-    pub(super) fn bridge(&mut self, space: &str) -> CoreBackend {
+    pub(super) fn bridge(&mut self, space: &str) -> Backend {
+        Backend::over(self.pipe(space)).unwrap_or_else(|e| panic!("hello: {e}"))
+    }
+
+    /// `bridge` whose reads fall back after `idle`.
+    pub(super) fn bridge_with(&mut self, space: &str, idle: Duration) -> Backend {
+        let policy = (50_000, 10_000);
+        Backend::layered(self.pipe(space), idle, policy, |stream| stream)
+            .unwrap_or_else(|e| panic!("hello: {e}"))
+    }
+
+    /// The private home of every program started here.
+    pub(super) fn home(&self) -> PathBuf {
+        self.dir.join("home")
+    }
+
+    fn pipe(&mut self, space: &str) -> UnixStream {
         let (ours, theirs) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
         let input = theirs.try_clone().unwrap_or_else(|e| panic!("clone: {e}"));
         let child = self
@@ -124,12 +143,9 @@ impl Fleet {
             .spawn()
             .unwrap_or_else(|e| panic!("hc connect {space}: {e}"));
         self.bridges.push(child);
-        ours.set_read_timeout(Some(Duration::from_millis(10)))
-            .unwrap_or_else(|e| panic!("read timeout: {e}"));
         ours.set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap_or_else(|e| panic!("write timeout: {e}"));
-        let core = sheprd_core_client::Core::over(ours).unwrap_or_else(|e| panic!("hello: {e}"));
-        CoreBackend::new(core, 10000)
+        ours
     }
 
     fn connect(&self, space: &str) -> crate::Result<sheprd_core_client::Core> {

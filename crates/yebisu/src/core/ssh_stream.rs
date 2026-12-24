@@ -19,6 +19,12 @@ impl Drop for SshStream {
     }
 }
 #[cfg(target_os = "ios")]
+impl std::os::fd::AsFd for SshStream {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.stream.as_fd()
+    }
+}
+#[cfg(target_os = "ios")]
 impl std::io::Read for SshStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         std::io::Read::read(&mut self.stream, bytes)

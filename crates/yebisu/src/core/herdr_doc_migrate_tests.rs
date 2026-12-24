@@ -141,7 +141,6 @@ fn second_connect_does_not_migrate() {
     // if the document had been unreadable): only `migrated` keeps it here.
     let (other, _) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
     let third = other
-        .core()
         .run(&sheprd_core_client::wire::Run {
             keep: true,
             ..Default::default()
