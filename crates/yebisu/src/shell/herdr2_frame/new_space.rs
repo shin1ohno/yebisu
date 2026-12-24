@@ -305,6 +305,7 @@ impl Smoke {
             return;
         }
         self.close_new_space(window, cx);
+        self.expect_grouped_space(&host, kind);
         self.start_space(host, kind, cx);
         cx.notify();
     }

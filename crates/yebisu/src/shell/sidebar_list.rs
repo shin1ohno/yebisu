@@ -133,6 +133,8 @@ pub(crate) enum ListRow {
     Space(ListSpace),
     Forward(ListForward),
     Machine(MachineTerminal),
+    /// A named group of the host's spaces (#1136), its members after it.
+    Group(super::space_groups::ListGroup),
 }
 
 /// A port forward of a host (issue 140): drawn under its host row, before

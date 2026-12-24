@@ -32,7 +32,9 @@ fn build_row() -> RenameObject {
 }
 
 /// A `default` core on `pro-dev` reading the two-space fixture (#144 D2).
-fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
+pub(crate) fn documented(
+    cx: &mut TestAppContext,
+) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("yebisu-rename-doc-{}-{n}", std::process::id()));
@@ -74,7 +76,7 @@ fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestC
     (view, host, cx, root)
 }
 
-fn wait_until(
+pub(crate) fn wait_until(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     description: &str,
@@ -90,7 +92,7 @@ fn wait_until(
     }
 }
 
-fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
+pub(crate) fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });

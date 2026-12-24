@@ -95,6 +95,9 @@ pub(crate) fn herdr2_hosts(
                 }
                 _ => catalog,
             };
+            if link == HostLink::Connected {
+                state.groups.settle_herdr2(host, &catalog);
+            }
             let offline = link != HostLink::Connected && !terminal.listed.rows.is_empty();
             if catalog.is_empty() && !offline {
                 return None;

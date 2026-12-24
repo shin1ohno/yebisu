@@ -99,6 +99,7 @@ pub(crate) fn record_live(state: &SidebarState, host: &str, kind: HerdrKind, liv
         (HostLink::Connected, HerdrKind::Herdr1, Some(snap)) => {
             state.observe(host, kind, &snap.boot_id, &observed(snap));
             state.pins.borrow_mut().reconcile(host, snap);
+            state.groups.settle_herdr1(host, snap);
         }
         (HostLink::Connected, _, _) => {}
         _ => state.forget(host, kind),

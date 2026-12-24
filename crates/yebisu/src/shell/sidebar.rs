@@ -61,6 +61,8 @@ pub(crate) struct SidebarState {
     pub(crate) long_press: Option<long_press::LongPressMenu>,
     /// The open Close Space confirmation (#231).
     pub(crate) close_confirm: Option<super::space_close::CloseConfirm>,
+    /// The named groups of spaces (#1136).
+    pub(crate) groups: super::space_groups::SpaceGroups,
     order: RefCell<ReceiveOrder>,
     collapsed_hosts: BTreeSet<String>,
     selected_host: String,
@@ -101,6 +103,7 @@ impl SidebarState {
         self.long_press = None;
         self.agent_menu = None;
         self.close_confirm = None;
+        self.groups.close_menu();
     }
 
     pub(super) fn host_collapsed(&self, host: &str) -> bool {
@@ -122,6 +125,7 @@ impl SidebarState {
     pub(crate) fn forget_host(&mut self, host: &str) {
         self.forget(host, HerdrKind::Herdr1);
         self.forget(host, HerdrKind::Herdr2);
+        self.groups.forget_host(host);
         self.collapsed_hosts.remove(host);
         self.host_order.retain(|saved| saved != host);
         self.folded.retain(|id| id.host != host);

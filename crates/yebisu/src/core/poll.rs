@@ -460,6 +460,17 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
     }
 }
 
+impl super::Session {
+    /// The last poll listed the host's sessions: one it lacks has ended.
+    pub(crate) fn discovered(&self) -> bool {
+        let lists = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        lists.discovery.rows.is_some() && !lists.discovery.failed
+    }
+}
+
 /// `[core id, terminals, pid?]`.
 fn observation(server: &[serde_json::Value]) -> Option<ExternalObservation> {
     let core_id = server.first()?.as_str().filter(|id| !id.is_empty())?;
