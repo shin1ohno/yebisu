@@ -475,3 +475,92 @@ fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppConte
         this.terminal.core.take();
     });
 }
+
+/// herdr-app #386: moving to a neighbour while zoomed shows the neighbour
+/// alone at once; the split is never drawn between, and an edge changes
+/// nothing.
+#[gpui::test]
+fn issue_386_moving_while_zoomed_never_shows_the_split(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zoom-move"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    let all = ids(&rig.saved())
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    let tree = rig.saved().tree;
+    rig.send(cx, Command::ToggleZoom);
+    rig.until(cx, "zoomed", |live| {
+        live.status.contains("Zoomed") && panes(live) == 1
+    });
+    let drawn = |live: &crate::live::Live| {
+        let panes = live.surface.iter().flat_map(|surface| &surface.panes);
+        panes.map(|pane| pane.pane_id.clone()).collect::<Vec<_>>()
+    };
+    // `[ 0 | 1 / 2 | 3 ]`, from the lower middle pane.
+    use sheprd_commands::Command as Action;
+    for (action, to) in [
+        (Action::FocusRight, 3),
+        (Action::FocusLeft, 1),
+        (Action::FocusDown, 2),
+        (Action::FocusUp, 1),
+        (Action::FocusLeft, 0),
+    ] {
+        view.update(cx, |this, _| {
+            this.run_action(action)
+                .unwrap_or_else(|e| panic!("{action:?}: {e}"));
+        });
+        let seen = std::cell::RefCell::new(Vec::new());
+        rig.until(cx, "the neighbour", |live| {
+            seen.borrow_mut().push(drawn(live));
+            drawn(live) == [all[to].clone()]
+        });
+        for shown in seen.into_inner() {
+            assert_eq!(shown.len(), 1, "{action:?} drew {shown:?}");
+        }
+        let saved = rig.saved();
+        assert!(saved.zoomed, "{action:?} ended Zoom");
+        assert_eq!((saved.active, &saved.tree), (to, &tree), "{action:?}");
+    }
+    // The first pane has nothing to its left.
+    view.update(cx, |this, _| {
+        assert!(this.run_action(Action::FocusLeft).is_err(), "an edge moved");
+        assert_eq!(drawn(&this.terminal.live), [all[0].clone()]);
+    });
+    assert!(rig.saved().zoomed);
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// herdr-app #2135: a power loss left the layout file full of zeros. The
+/// host still opens; the file is set aside, and a later save is read back.
+#[gpui::test]
+fn issue_2135_a_zero_filled_layout_file_does_not_block_the_host(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zeros"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let hex = "core-panes".bytes().map(|b| format!("{b:02x}"));
+    let file = rig
+        .root
+        .join(format!("core-{}-default.json", hex.collect::<String>()));
+    std::fs::create_dir_all(&rig.root).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&file, [0; 700]).unwrap_or_else(|e| panic!("{e}"));
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.until(cx, "the host", |live| live.status.contains("1 pane(s)"));
+    assert_eq!(rig.saved().ids.len(), 1);
+    let aside = std::fs::read(file.with_extension("damaged"));
+    let aside = aside.unwrap_or_else(|e| panic!("set aside: {e}"));
+    assert_eq!(aside, [0; 700]);
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}

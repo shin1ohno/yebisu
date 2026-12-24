@@ -92,14 +92,14 @@ pub(super) fn run(
         active::prepare_fixture(qa, &backend, &host, generation)?
     } else {
         (
-            store::load_workspace(root.as_deref(), &host, &name)?,
+            store::open_workspace(root.as_deref(), &host, &name)?,
             None,
             false,
             None,
         )
     };
     #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
-    let mut workspace = store::load_workspace(root.as_deref(), &host, &name)?;
+    let mut workspace = store::open_workspace(root.as_deref(), &host, &name)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let mut gate = active::make_gate(&workspace, &qa, resumed)?;
     if workspace.created == 0 {
