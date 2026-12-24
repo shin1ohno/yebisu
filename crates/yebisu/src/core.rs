@@ -824,7 +824,10 @@ impl Session {
                 command,
                 input_epoch: self.input_epoch.load(Ordering::Acquire),
             })
-            .map_err(|_| crate::Error::CoreQueue)
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => crate::Error::InputQueueFull,
+                mpsc::TrySendError::Disconnected(_) => crate::Error::CoreQueue,
+            })
     }
 }
 

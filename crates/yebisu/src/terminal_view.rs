@@ -306,6 +306,8 @@ impl Smoke {
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
             self.flush_terminal();
             cx.notify();
+        } else if self.terminal.input.stalled() {
+            self.flush_terminal();
         }
     }
     pub(crate) fn terminal_paint_callback(
