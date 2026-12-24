@@ -73,11 +73,12 @@ impl<M: Machine> Sim<M> {
             }
             steps.push(Step::Drop);
         } else {
-            steps.push(if app.link == Link::Down {
-                Step::Redial
+            if app.link == Link::Down {
+                steps.push(Step::Redial);
             } else {
-                Step::Frame
-            });
+                // The new connection can fail before its first frame.
+                steps.extend([Step::Frame, Step::Drop]);
+            }
         }
         steps.push(if app.background {
             Step::Return
@@ -124,6 +125,10 @@ impl<M: Machine> Sim<M> {
             let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
             if room && free(Key::Letter) {
                 steps.push(Step::Press(Key::Letter));
+            } else if room && free(Key::Second) {
+                steps.push(Step::Press(Key::Second));
+            }
+            if room && free(Key::Letter) {
                 if self.uikit.source == Source::Plain
                     && self.uikit.accent.is_none()
                     && !self.accent_used()
@@ -192,9 +197,11 @@ impl<M: Machine> Sim<M> {
         }
         if composing {
             steps.extend([Step::Accept, Step::AcceptTwice, Step::Abandon]);
-        } else {
-            steps.push(Step::SwitchSource);
+            if self.uikit.marked.chars().nth(1).is_some() {
+                steps.push(Step::AcceptPart);
+            }
         }
+        steps.push(Step::SwitchSource);
     }
 
     pub(crate) fn repeating(&self) -> Option<Down> {
@@ -222,7 +229,7 @@ impl<M: Machine> Sim<M> {
             return false;
         }
         match down.key {
-            Key::Letter => {
+            Key::Letter | Key::Second => {
                 waiting(What::Char(down.char)) <= 1
                     && self.uikit.queue.len() < AHEAD
                     && self.uikit.marked.chars().count() < FIELD

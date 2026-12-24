@@ -38,6 +38,8 @@ pub(crate) struct Awaited<T> {
     pub place: Place<T>,
     /// What the key types if the layout does not hold it back as an accent.
     pub accent: Option<String>,
+    /// Control went down after it: a Control chord comes later than its text.
+    pub before_control: bool,
     pub age: Age,
 }
 
@@ -105,9 +107,6 @@ pub struct Core<T> {
     pub(crate) fields: Vec<(FieldId, Document)>,
     /// Marked text at the terminal; committed text leaves at once.
     pub(crate) terminal: Document,
-    /// The composition began with a hardware key, so a press can be ahead
-    /// of its callback.
-    pub(crate) by_hardware: bool,
     /// Text of an ended composition that UIKit still puts in front of this
     /// one: a key came before UIKit heard of the end.
     pub(crate) prefix: String,
@@ -141,7 +140,6 @@ impl<T> Default for Core<T> {
             focus: Vec::new(),
             fields: Vec::new(),
             terminal: Document::default(),
-            by_hardware: false,
             prefix: String::new(),
             held: Vec::new(),
             awaited: VecDeque::new(),
@@ -304,11 +302,10 @@ impl<T: Clone + PartialEq> Core<T> {
                 text,
                 age: Age::Fresh,
             });
-            if !(self.by_hardware && self.world.options.text_is_late) {
+            if !self.world.options.text_is_late {
                 self.settle(None, out);
             }
         }
-        self.by_hardware = false;
         self.muted = self.typing.take().or(self.muted.take());
         self.latch = Mods::NONE;
         keys.disarm();

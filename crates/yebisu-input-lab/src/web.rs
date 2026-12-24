@@ -27,6 +27,7 @@ fn surface(name: &str) -> Option<Surface> {
 fn key(name: &str) -> Option<Key> {
     Some(match name {
         "letter" => Key::Letter,
+        "second" => Key::Second,
         "accent" => Key::Accent,
         "return" => Key::Return,
         "escape" => Key::Escape,
@@ -55,6 +56,7 @@ pub fn step(name: &str) -> Option<Step> {
         "hide-keyboard" => Step::HideKeyboard,
         "switch-source" => Step::SwitchSource,
         "accept" => Step::Accept,
+        "accept-part" => Step::AcceptPart,
         "accept-twice" => Step::AcceptTwice,
         "abandon" => Step::Abandon,
         "turn" => Step::Turn,
@@ -94,6 +96,7 @@ pub fn step(name: &str) -> Option<Step> {
 pub fn step_name(step: Step) -> String {
     let key = |key: Key| match key {
         Key::Letter => "letter".to_owned(),
+        Key::Second => "second".into(),
         Key::Accent => "accent".into(),
         Key::Return => "return".into(),
         Key::Escape => "escape".into(),
@@ -118,6 +121,7 @@ pub fn step_name(step: Step) -> String {
         Step::HideKeyboard => "hide-keyboard".into(),
         Step::SwitchSource => "switch-source".into(),
         Step::Accept => "accept".into(),
+        Step::AcceptPart => "accept-part".into(),
         Step::AcceptTwice => "accept-twice".into(),
         Step::Abandon => "abandon".into(),
         Step::Turn => "turn".into(),
@@ -235,6 +239,7 @@ impl<M: Machine> Side<M> {
             | Step::Dictate
             | Step::HideKeyboard => soft && !app.background,
             Step::Accept | Step::AcceptTwice | Step::Abandon => !sim.uikit.marked.is_empty(),
+            Step::AcceptPart => sim.uikit.marked.chars().nth(1).is_some(),
             Step::Turn => !sim.uikit.queue.is_empty(),
             Step::Told(_) => sim.uikit.tell || sim.untold(),
             Step::Acquire => !sim.uikit.responder && sim.uikit.wanted,

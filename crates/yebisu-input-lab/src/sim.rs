@@ -35,7 +35,9 @@ pub struct Sim<M> {
 
 pub fn stroke(key: Key, char: char) -> Stroke {
     match key {
-        Key::Letter | Key::Accent => Stroke::typing(&char.to_string(), &char.to_string()),
+        Key::Letter | Key::Second | Key::Accent => {
+            Stroke::typing(&char.to_string(), &char.to_string())
+        }
         Key::Return => Stroke::new("enter", Mods::NONE),
         Key::Escape => Stroke::new("escape", Mods::NONE),
         Key::Delete => Stroke::new("backspace", Mods::NONE),
@@ -73,7 +75,9 @@ impl<M: Machine> Sim<M> {
         if self.next.is_some() {
             return self.next;
         }
-        let held = self.input.holds() + &self.uikit.holds();
+        let mut held = self.input.holds() + &self.uikit.holds();
+        // A key has one name while it is down.
+        held.extend(self.uikit.down.iter().map(|down| down.char));
         self.ghost.letter(&held)
     }
 
@@ -224,6 +228,10 @@ impl<M: Machine> Sim<M> {
                 self.commit_on_resign(events, faults);
             }
             Step::SwitchSource => {
+                if !self.uikit.marked.is_empty() {
+                    // The system ends the composition with the text it has.
+                    self.accept(false, events, faults);
+                }
                 self.uikit.accent = None;
                 self.uikit.source = match self.uikit.source {
                     Source::Plain => Source::Composing,
@@ -232,6 +240,14 @@ impl<M: Machine> Sim<M> {
             }
             Step::Accept => self.accept(false, events, faults),
             Step::AcceptTwice => self.accept(true, events, faults),
+            Step::AcceptPart => {
+                let first: String = self.uikit.marked.chars().take(1).collect();
+                self.uikit.marked.drain(..first.len());
+                let out = self.input.insert(&self.app, false, &first);
+                self.take(out, events, faults);
+                let out = self.input.mark(&self.app, &self.uikit.marked);
+                self.take(out, events, faults);
+            }
             Step::Abandon => self.run(Job::Escape, deleted, events, faults),
             Step::Turn => {
                 if let Some(job) = self.uikit.queue.pop_front() {
@@ -444,7 +460,7 @@ impl<M: Machine> Sim<M> {
                     .uikit
                     .down
                     .last()
-                    .is_some_and(|down| down.key == Key::Letter)
+                    .is_some_and(|down| down.key.is_letter())
             {
                 self.ghost.tokens.swap(letter, at);
             }
@@ -470,7 +486,7 @@ impl<M: Machine> Sim<M> {
     ) {
         let cursor = self.app.cursor();
         let char = match key {
-            Key::Letter => match self.letter() {
+            Key::Letter | Key::Second => match self.letter() {
                 Some(char) => char,
                 None => return,
             },
@@ -481,7 +497,7 @@ impl<M: Machine> Sim<M> {
         let app_marked = !self.input.marked(&self.app).is_empty();
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         match key {
-            Key::Letter => self.ghost.typed(What::Char(char), cursor),
+            Key::Letter | Key::Second => self.ghost.typed(What::Char(char), cursor),
             // With a latched modifier it is a key like any other.
             Key::Accent if self.latched || !self.uikit.responder => {
                 self.ghost.typed(What::Char(char), takes_accent(cursor));
@@ -516,7 +532,7 @@ impl<M: Machine> Sim<M> {
         // herdr-uikit's routing (key_routing.rs).
         let mut route = Route::UiKit;
         let mut out = Vec::new();
-        let printable = matches!(key, Key::Letter | Key::Accent);
+        let printable = key.is_letter() || key == Key::Accent;
         let uikit_first = !chord
             && (app_marked
                 || (printable && self.uikit.source == Source::Composing && {
@@ -535,6 +551,25 @@ impl<M: Machine> Sim<M> {
         self.observe(events, faults);
         let waits =
             self.uikit.timing == Timing::Queued && matches!(key, Key::Interrupt | Key::Control);
+        if self.uikit.timing == Timing::Queued && !waits {
+            // Any other press makes the chords that wait run first.
+            let chords: Vec<Job> = self
+                .uikit
+                .queue
+                .iter()
+                .copied()
+                .filter(|job| matches!(job, Job::Chord(_) | Job::ChordUp(_)))
+                .collect();
+            self.uikit
+                .queue
+                .retain(|job| !matches!(job, Job::Chord(_) | Job::ChordUp(_)));
+            for chord in chords {
+                self.run(chord, deleted, events, faults);
+            }
+        }
+        if chord && stroke.mods.has(Mods::CONTROL) {
+            self.input.control_down();
+        }
         if waits {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
@@ -549,7 +584,7 @@ impl<M: Machine> Sim<M> {
             down.route = route;
         }
         if route == Route::UiKit && self.uikit.responder {
-            if key == Key::Letter {
+            if key.is_letter() {
                 self.typed_accent(cursor);
             }
             self.type_key(key, char, deleted, events, faults);
@@ -569,7 +604,7 @@ impl<M: Machine> Sim<M> {
         faults: &mut Vec<Fault>,
     ) {
         let job = match key {
-            Key::Letter => Job::Letter(char),
+            Key::Letter | Key::Second => Job::Letter(char),
             Key::Accent => Job::Accent(char),
             // A key the app declined comes back as text only to end a
             // composition; it is not offered twice (herdr-uikit editing.rs).
@@ -598,7 +633,7 @@ impl<M: Machine> Sim<M> {
             Route::App => {
                 // A repeat may not pass text that is still being composed.
                 let expected = expected && self.input.marked(&self.app).is_empty();
-                if expected && down.key == Key::Letter {
+                if expected && down.key.is_letter() {
                     self.ghost.typed(What::Char(down.char), cursor);
                 } else if expected && self.key_repeats(down.key) {
                     self.expect_key(crate::ghost::name(&stroke.key), cursor);
@@ -607,7 +642,7 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Route::UiKit if self.uikit.responder => {
-                if down.key == Key::Letter {
+                if down.key.is_letter() {
                     self.ghost
                         .typed(What::Char(down.char), cursor.filter(|_| expected));
                 }

@@ -63,7 +63,7 @@ impl<T: Clone + PartialEq> Core<T> {
         } else {
             // A second press without a release: the release was lost.
             self.release(&stroke.key, &mut out);
-            if self.must_wait() {
+            if self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
                     place: self.place.clone(),
                     stroke: stroke.clone(),
@@ -139,14 +139,27 @@ impl<T: Clone + PartialEq> Core<T> {
         self.awaited.push_back(Awaited {
             place: self.place.clone(),
             accent,
+            before_control: false,
             age: Age::Fresh,
         });
     }
 
-    /// A press must not overtake text typed before it for the same place.
-    fn must_wait(&self) -> bool {
+    /// The Control key went down.
+    pub fn control_down(&mut self) {
+        for awaited in &mut self.awaited {
+            awaited.before_control = true;
+        }
+    }
+
+    /// A press must not overtake text typed before it. On a Mac herdr-uikit
+    /// holds Control chords back itself, so one can come after a later letter
+    /// was pressed; when Control went down tells which came first.
+    fn must_wait(&self, control: bool) -> bool {
         !self.late.is_empty()
-            || self.awaited.iter().any(|awaited| awaited.accent.is_none())
+            || self
+                .awaited
+                .iter()
+                .any(|awaited| awaited.accent.is_none() && (awaited.before_control || !control))
             || self.leaving.is_some()
     }
 
@@ -154,7 +167,7 @@ impl<T: Clone + PartialEq> Core<T> {
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
         while let Some(late) = self.late.pop_front() {
             let rest = std::mem::take(&mut self.late);
-            let blocked = self.must_wait();
+            let blocked = self.must_wait(late.stroke.mods.has(Mods::CONTROL));
             self.late = rest;
             if blocked {
                 self.late.push_front(late);
@@ -164,9 +177,15 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.press_elsewhere(late.place, late.stroke, out);
                 continue;
             }
+            let before = out.len();
             self.press(&late.stroke, false, keys, out);
             if late.lifted {
                 self.release(&late.stroke.key, out);
+            }
+            if out[before..].iter().any(Effect::may_move) {
+                // The next press is for what this one opens or closes; the
+                // app has to say what that is first.
+                return;
             }
         }
     }
