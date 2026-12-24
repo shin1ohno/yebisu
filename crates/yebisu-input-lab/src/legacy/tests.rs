@@ -116,7 +116,14 @@ fn input_behind_a_cancelled_paste_is_dropped() {
 /// is tapped (#270).
 #[test]
 fn a_failed_rename_holds_typing_until_a_tap() {
-    let failed = "open:rename turn drop press:return lift:return turn redial frame acquire";
+    // A name nobody changed sends nothing, so nothing is held.
+    assert_eq!(
+        arrived(
+            "open:rename turn drop press:return lift:return turn redial frame acquire press:letter"
+        ),
+        ["A:a"]
+    );
+    let failed = "open:rename turn press:letter lift:letter drop press:return lift:return turn redial frame acquire";
     assert!(arrived(&format!("{failed} press:letter lift:letter")).is_empty());
     assert_eq!(
         arrived(&format!("{failed} tap-terminal press:letter")),
@@ -132,4 +139,21 @@ fn a_resize_queues() {
         arrived("resize press:letter lift:letter press:return lift:return frame"),
         ["A:a", "A:<enter>"]
     );
+}
+
+#[test]
+fn every_offered_step_has_a_word() {
+    let mut sims = vec![Sim::<Legacy>::new(App::default(), Timing::AtOnce)];
+    for _ in 0..2 {
+        let mut next = Vec::new();
+        for sim in &sims {
+            for step in sim.steps() {
+                assert_eq!(trace::step(&trace::word(step)), Some(step));
+                let mut sim = sim.clone();
+                sim.apply(step);
+                next.push(sim);
+            }
+        }
+        sims = next;
+    }
 }

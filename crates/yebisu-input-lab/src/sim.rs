@@ -204,8 +204,10 @@ impl<M: Machine> Sim<M> {
                 }
             }
             if !keys_waiting {
-                steps.extend([Step::SoftReturn, Step::SoftDelete, Step::BandEscape]);
-                steps.push(Step::BandControl);
+                steps.extend([Step::SoftReturn, Step::SoftDelete]);
+                if self.input.has_band(app) {
+                    steps.extend([Step::BandEscape, Step::BandControl]);
+                }
             }
             steps.push(Step::HideKeyboard);
         }
@@ -366,7 +368,7 @@ impl<M: Machine> Sim<M> {
                 self.take(out, step, events, faults);
             }
             Step::BandEscape => {
-                if self.uikit.marked.is_empty() {
+                if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     self.expect_key("escape", cursor);
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, step, events, faults);
@@ -558,6 +560,10 @@ impl<M: Machine> Sim<M> {
                         open.remove(at);
                     }
                 }
+                Out::EndComposition => {
+                    self.uikit.marked.clear();
+                    self.uikit.accent = None;
+                }
                 Out::Replace { held_keys } => {
                     let went = self.replace_view(held_keys);
                     let out = self.input.replaced(&self.app, went);
@@ -707,7 +713,8 @@ impl<M: Machine> Sim<M> {
                 // A repeat may be dropped once its place changed; what does
                 // arrive must be for the place the key went down in.
                 let sends = out.iter().any(|out| matches!(out, Out::Send(..)))
-                    || self.input.holds().contains(down.char);
+                    || self.input.holds().contains(down.char)
+                    || self.input.holds_repeat();
                 if down.key == Key::Letter {
                     if sends || cursor.is_some_and(|spot| matches!(spot, Spot::Field(..))) {
                         self.ghost = expected;

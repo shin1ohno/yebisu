@@ -344,7 +344,9 @@ impl Legacy {
     /// shell/key_band/mod.rs:464-568 for the two keys of the lab: Control,
     /// a latch, and a key that is sent. `None` is Control.
     pub(super) fn press_key_band(&mut self, key: Option<&Stroke>, w: &mut World<'_>) {
-        if self.native_field_open()
+        // Nobody can press a band that is not on the screen.
+        if !self.band_shown(w.app)
+            || self.native_field_open()
             || self.input_modal()
             || self.find.is_some()
             || self.find_handoff.paused

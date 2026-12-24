@@ -2,11 +2,15 @@
 //!
 //! - `explore [surface] [limit]`: the faults of 2c5fd08 with a shortest path
 //!   to each;
-//! - `show <step> ...`: one run, step by step.
+//! - `calm hardware|fast|glass [limit]`: the same at the pace of a person who
+//!   types key by key, rolls from key to key or types on the glass;
+//! - `show <step> ...`: one run, step by step;
+//! - `walks <count> <seed> <longest>` and `outcomes <limit>`: runs for the
+//!   comparison with the real application, one JSON line each.
 use yebisu_input_lab::{
     app::{App, Surface},
     explore::{Scope, explore},
-    legacy::{Legacy, trace},
+    legacy::{Legacy, trace, walks},
     sim::Sim,
     step::{Key, Step},
     uikit::Timing,
@@ -24,7 +28,40 @@ fn main() {
     match args.next().as_deref() {
         Some("explore") => search(args),
         Some("show") => show(args),
-        _ => eprintln!("legacy explore [surface] [limit] | legacy show <step> ..."),
+        Some("walks") => {
+            let mut number = || args.next().and_then(|word| word.parse::<u64>().ok());
+            let (count, seed, longest) = (number(), number(), number());
+            print(walks::random(
+                usize::try_from(count.unwrap_or(100)).unwrap_or(100),
+                seed.unwrap_or(1),
+                usize::try_from(longest.unwrap_or(16)).unwrap_or(16),
+            ));
+        }
+        Some("calm") => {
+            let hands = args.next().unwrap_or_default();
+            let limit = args.next().and_then(|word| word.parse().ok());
+            let typist = walks::Typist {
+                hardware: hands != "glass",
+                one_by_one: hands != "fast",
+            };
+            for (what, steps) in walks::calm_faults(limit.unwrap_or(20_000), typist) {
+                let steps: Vec<_> = steps.into_iter().map(trace::word).collect();
+                println!("{what}\n    {}", steps.join(" "));
+            }
+        }
+        Some("outcomes") => {
+            let limit = args.next().and_then(|word| word.parse().ok());
+            let limit = limit.unwrap_or(20_000);
+            print(walks::calm_lines(limit));
+            print(walks::outcomes(limit));
+        }
+        _ => eprintln!("legacy explore | show | walks | outcomes, see the source"),
+    }
+}
+
+fn print(lines: Vec<String>) {
+    for line in lines {
+        println!("{line}");
     }
 }
 

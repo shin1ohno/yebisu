@@ -27,11 +27,13 @@ mod frame;
 mod gate;
 mod keys;
 mod native;
+pub mod record;
 mod retirement;
 mod surfaces;
 mod terminal;
 mod text;
 pub mod trace;
+pub mod walks;
 
 use connection::Handoff;
 use native::Native;
@@ -407,6 +409,13 @@ impl Machine for Legacy {
         }
         self.handoff.holds(&mut all);
         all
+    }
+
+    fn holds_repeat(&self) -> bool {
+        self.views.iter().any(|view| view.input.holds_repeat()) || self.handoff.holds_repeat()
+    }
+    fn has_band(&self, app: &App) -> bool {
+        self.band_shown(app)
     }
 
     fn describe(&self, app: &App) -> Vec<(&'static str, String)> {

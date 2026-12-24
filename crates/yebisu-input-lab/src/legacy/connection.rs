@@ -2,7 +2,7 @@
 //! paste barrier, the way from a generated input to the wire.
 use std::collections::VecDeque;
 
-use yebisu_input::Item;
+use yebisu_input::{Item, Phase};
 
 use super::{
     Focus, Legacy, World, host,
@@ -63,6 +63,13 @@ impl Handoff {
         }
         self.held.push_back(event);
         true
+    }
+    pub fn holds_repeat(&self) -> bool {
+        let mut events = self.held.iter();
+        events.any(|held| matches!(held.event, Item::Key(_, Phase::Repeat)))
+    }
+    pub fn preparing(&self) -> bool {
+        self.preparing
     }
     pub fn holds(&self, all: &mut String) {
         for event in &self.held {

@@ -90,6 +90,77 @@ pub fn step(word: &str) -> Option<Step> {
     })
 }
 
+/// The word for a step; `step` reads it back.
+pub fn word(step: Step) -> String {
+    let key = |key: Key| match key {
+        Key::Letter => "letter",
+        Key::Accent => "accent",
+        Key::Return => "return",
+        Key::Escape => "escape",
+        Key::Delete => "delete",
+        Key::Arrow => "arrow",
+        Key::Interrupt => "interrupt",
+        Key::Control => "control",
+        Key::Paste => "paste",
+        Key::Open(surface) => surface.name(),
+    };
+    let terminal = |name: Name| match name {
+        Name::A => "a",
+        Name::B => "b",
+        Name::Popup => "popup",
+        Name::Other => "other",
+    };
+    match step {
+        Step::Press(of) => format!("press:{}", key(of)),
+        Step::Lift(of) => format!("lift:{}", key(of)),
+        Step::Told(reset) => format!(
+            "told:{}",
+            match reset {
+                Reset::Forgets => "forgets",
+                Reset::Commits => "commits",
+                Reset::Keeps => "keeps",
+            }
+        ),
+        Step::TapOpen(surface) => format!("open:{}", surface.name()),
+        Step::TapField(field) => format!("tap-field:{field}"),
+        Step::SwitchTab(name) => format!("switch-tab:{}", terminal(name)),
+        Step::RemoteFocus(name) => format!("remote-focus:{}", terminal(name)),
+        Step::Repeat => "repeat".into(),
+        Step::SoftLetter => "soft-letter".into(),
+        Step::SoftReturn => "soft-return".into(),
+        Step::SoftDelete => "soft-delete".into(),
+        Step::BandControl => "band-control".into(),
+        Step::BandEscape => "band-escape".into(),
+        Step::Dictate => "dictate".into(),
+        Step::HideKeyboard => "hide-keyboard".into(),
+        Step::SwitchSource => "switch-source".into(),
+        Step::Accept => "accept".into(),
+        Step::AcceptTwice => "accept-twice".into(),
+        Step::Abandon => "abandon".into(),
+        Step::Turn => "turn".into(),
+        Step::Acquire => "acquire".into(),
+        Step::Resign => "resign".into(),
+        Step::TapClose => "close".into(),
+        Step::TapTerminal => "tap-terminal".into(),
+        Step::Menu => "menu".into(),
+        Step::MenuGone => "menu-gone".into(),
+        Step::PasteReady => "paste-ready".into(),
+        Step::PasteFailed => "paste-failed".into(),
+        Step::Answer => "answer".into(),
+        Step::AnswerFailed => "answer-failed".into(),
+        Step::Popup => "popup".into(),
+        Step::PopupGone => "popup-gone".into(),
+        Step::Resize => "resize".into(),
+        Step::Frame => "frame".into(),
+        Step::ReportAll => "report-all".into(),
+        Step::Drop => "drop".into(),
+        Step::Redial => "redial".into(),
+        Step::Background => "background".into(),
+        Step::Return => "return".into(),
+        Step::SwitchHost => "switch-host".into(),
+    }
+}
+
 /// What a run has come to, one line per fact.
 pub fn state<M: Machine>(sim: &Sim<M>) -> Vec<String> {
     let mut lines = vec![format!(

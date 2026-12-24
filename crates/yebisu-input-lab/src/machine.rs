@@ -29,6 +29,9 @@ pub enum Out {
     /// `surface` closed by itself or did not open; it need not be the top
     /// one. The input code knows already and hears nothing back.
     Gone(Surface),
+    /// Another responder takes the keyboard: the composition UIKit has ends
+    /// and reaches nobody. Only 2c5fd08 does this, for UIKit's own fields.
+    EndComposition,
     /// The SDK puts a new text view in place of the old one, which takes the
     /// composition and the text on its way through the old view with it.
     /// `Machine::replaced` hears how it went. Only 2c5fd08 does this.
@@ -88,6 +91,15 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.
     fn holds(&self) -> String;
+    /// Whether it still means to send a repeat of a key without text, so that
+    /// its later arrival is not one nobody asked for.
+    fn holds_repeat(&self) -> bool {
+        false
+    }
+    /// Whether the key band is on the screen; nobody can press it otherwise.
+    fn has_band(&self, _: &App) -> bool {
+        true
+    }
     /// Its state in words, for the page.
     fn describe(&self, app: &App) -> Vec<(&'static str, String)>;
 }

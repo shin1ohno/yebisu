@@ -57,11 +57,14 @@ impl Legacy {
         })
     }
 
+    /// What the lab asks. While UIKit's own field is up that one is first
+    /// responder, whatever the app's text view would answer.
     pub(super) fn accepts_text_input(&self, app: &App) -> bool {
-        // UIKit's own field is first responder, not the app's text view.
-        if self.native.is_some() {
-            return true;
-        }
+        self.native.is_some() || self.gate_takes_text(app)
+    }
+
+    /// `accepts_text_input` of the installed handler.
+    pub(super) fn gate_takes_text(&self, app: &App) -> bool {
         match self.handler {
             Handler::None => false,
             Handler::Smoke => self.text_gate(app).takes_text(),
@@ -77,6 +80,13 @@ impl Legacy {
                 None => self.inherits_retired_palette(app) && self.text_gate(app).takes_text(),
             },
         }
+    }
+
+    /// `key_surface_now` (shell/key_band/sync.rs:45, bar.rs:39-54): a hardware
+    /// keyboard or a native field takes the key band away, and without the
+    /// software keyboard there is none.
+    pub(super) fn band_shown(&self, app: &App) -> bool {
+        !app.hardware && !self.native_field_open() && self.gate_takes_text(app)
     }
 
     /// The text the handler edits, as `marked_text_range` and
@@ -202,7 +212,7 @@ impl Legacy {
         };
         // `route_typed` (key_band/mod.rs:408-447) takes nothing: the Herdr
         // prefix style is off by default and the lab latches Control only.
-        if composing || !self.band.control {
+        if composing || !self.band.control || !self.band_shown(w.app) {
             self.send_terminal(event, w);
             return;
         }

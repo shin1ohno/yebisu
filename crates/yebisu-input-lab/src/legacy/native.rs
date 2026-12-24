@@ -29,6 +29,9 @@ pub(super) struct Native {
     pub text: Input,
     /// The fence's revision when it opened.
     pub revision_at_open: u16,
+    /// The person changed the text. The rename field opens with the old name
+    /// selected; the lab shows only what was typed.
+    edited: bool,
     /// Rename: the app closed it or its commit could not be sent, so typing
     /// waits for a tap (#270).
     held: Option<&'static str>,
@@ -43,11 +46,13 @@ impl Native {
     }
     pub fn insert(&mut self, text: &str) {
         if self.open() {
+            self.edited = true;
             self.text.replace(None, text, false, None);
         }
     }
     pub fn mark(&mut self, text: &str) {
         if self.open() {
+            self.edited = true;
             self.text.replace(None, text, true, None);
         }
     }
@@ -74,10 +79,14 @@ impl Legacy {
             phase: Phase::Presenting,
             text: Input::default(),
             revision_at_open: self.input().retirement_revision(),
+            edited: false,
             held: None,
         });
         self.handoff.sync(None);
         self.handoff.cancel();
+        // The gate shuts first, so what the resigning text view commits is
+        // dropped (herdr-uikit window/native_modal.rs:278-290).
+        w.out.push(Out::EndComposition);
         self.tasks.push_back(Task::FieldOpened);
         w.out.push(Out::AskQuiet);
     }
@@ -93,6 +102,9 @@ impl Legacy {
         if commit && native.surface == Surface::Rename && refused.is_some() {
             native.held = refused;
         }
+        if native.text.marked.is_some() {
+            w.out.push(Out::EndComposition);
+        }
         native.phase = Phase::Restoring;
         native.text = Input::default();
         self.tasks.push_back(Task::InputRestored);
@@ -106,7 +118,7 @@ impl Legacy {
         };
         // `Restored::Text`: the app's text view took first responder, which
         // it does while the last draw's gate takes text.
-        if self.accepts_text_input(w.app) {
+        if self.gate_takes_text(w.app) {
             self.input_mut()
                 .acknowledge_retirement(native.revision_at_open);
         }
@@ -132,11 +144,20 @@ impl Legacy {
         let surface = native.surface;
         match stroke.key.as_str() {
             "enter" | "escape" if !repeat => {
-                self.close_native(stroke.key == "enter", w);
+                // herdr-uikit native_inline_field/policy.rs:23-37: an
+                // unchanged name closes and sends nothing, an empty one is
+                // refused with a hint.
+                let enter = stroke.key == "enter";
+                let commit = enter && native.edited;
+                if commit && surface == Surface::Rename && native.text.text.trim().is_empty() {
+                    return true;
+                }
+                self.close_native(commit, w);
                 w.out.push(Out::Gone(surface));
                 true
             }
             "backspace" => {
+                native.edited = true;
                 let range = native.text.before_caret();
                 native.text.replace(Some(range), "", false, None);
                 true
