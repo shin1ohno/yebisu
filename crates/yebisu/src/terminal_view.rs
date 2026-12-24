@@ -62,6 +62,8 @@ pub(crate) struct TerminalView {
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
+    /// The link was over at the last poll (`note_ended_link`).
+    pub(crate) link_over: bool,
     /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
     /// user selects it: it is dialed only while its server answers and is
     /// not written to the launch record.
@@ -98,6 +100,17 @@ impl TerminalView {
                 Err(e) => self.live.status = e.to_string(),
             }
         }
+    }
+    /// Whether the link ended since the last call. Its thread says so only
+    /// after it left the reason in the mailbox, and that reason may be drawn
+    /// by then, as a link still connecting (shell/frame.rs).
+    pub(crate) fn note_ended_link(&mut self) -> bool {
+        let over = match &self.core {
+            Some(core) => core.finished(),
+            None => self.link.drained.load(std::sync::atomic::Ordering::Acquire),
+        };
+        let before = std::mem::replace(&mut self.link_over, over);
+        over && !before
     }
     pub(crate) fn restore_stop_reason(&mut self) {
         self.live.version_mismatch = self.link.stop_reason.clone();
@@ -267,6 +280,9 @@ impl Smoke {
         for host in pending {
             self.start_herdr1_connection(host, cx);
         }
+        if self.terminal.note_ended_link() {
+            cx.notify();
+        }
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
@@ -307,6 +323,13 @@ impl Smoke {
             self.flush_terminal();
             cx.notify();
         }
+    }
+    /// When `poll_terminal` has something to do that nothing raises.
+    pub(crate) fn terminal_deadline(&self) -> Option<std::time::Instant> {
+        self.link_resolve_deadline()
+            .into_iter()
+            .chain(self.core_redial_deadline())
+            .min()
     }
     pub(crate) fn terminal_paint_callback(
         &self,

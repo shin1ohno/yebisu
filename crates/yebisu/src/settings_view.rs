@@ -181,6 +181,16 @@ impl Smoke {
         let error = self.settings.as_ref().and_then(|host| host.error.clone());
         self.update_settings_error(error, cx);
     }
+    /// When `poll_settings` has something to do that nothing raises.
+    pub(crate) fn settings_deadline(&self) -> Option<std::time::Instant> {
+        let device_key = self.settings.as_ref().and_then(|host| host.keys.deadline());
+        self.actions
+            .host_keys
+            .deadline()
+            .into_iter()
+            .chain(device_key)
+            .min()
+    }
     fn update_settings_error(&mut self, error: Option<String>, cx: &mut gpui::Context<Self>) {
         if self.settings_error != error {
             self.settings_error = error;

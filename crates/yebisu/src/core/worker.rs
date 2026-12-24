@@ -756,11 +756,14 @@ pub(super) fn run(
                 }
                 *inbox = live;
             }
+            crate::wake::raise();
         } else if let Some(error) = command_error
             && let Ok(mut inbox) = inbox.lock()
         {
             inbox.status = error;
             inbox.dirty = true;
+            drop(inbox);
+            crate::wake::raise();
         }
         // New rows for the epoch already published (see `rows_changed`).
         if rows_changed
@@ -769,6 +772,8 @@ pub(super) fn run(
         {
             publish_sessions(session_list, epoch, &sessions);
             inbox.dirty = true;
+            drop(inbox);
+            crate::wake::raise();
         }
     }
     Ok(())
@@ -884,6 +889,7 @@ fn forget_space(
         publish_sessions(session_list, epoch, sessions);
         *inbox = live;
     }
+    crate::wake::raise();
 }
 
 /// Saves the layout and refreshes the session's catalog row. False when the

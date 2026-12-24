@@ -1,6 +1,6 @@
 //! P15 content mounted inside P11's production modal. Remote reads fail closed.
 pub(crate) mod editor;
-mod editor_view;
+pub(crate) mod editor_view;
 pub(crate) mod field;
 pub(crate) mod publication;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]

@@ -199,7 +199,7 @@ pub(super) fn spawn_close_listed(
     {
         std::thread::Builder::new()
             .name("yebisu-core-close".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 let result = close_listed(&lists, root.as_deref(), &host, &space, &stop);
                 if let Err(error) = &result {
                     tracing::warn!(%error, space = %space.0, "Herdr 2 Close Space");
@@ -215,7 +215,7 @@ pub(super) fn spawn_close_listed(
                     }
                     live.dirty = true;
                 }
-            })
+            }))
             .map(drop)
             .map_err(|error| crate::Error::Ssh(format!("Close Space: {error}")))
     }

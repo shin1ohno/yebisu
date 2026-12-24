@@ -6,7 +6,7 @@ use gpui::{
 };
 #[cfg(target_os = "ios")]
 use gpui::{App, WindowOptions};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 const TITLE: &str = "yebisu · GPUI 0.3.12 · P0";
 /// The P0 tap control's text, also its QA accessibility label.
@@ -56,6 +56,9 @@ pub(crate) struct Smoke {
     pub(crate) host_entry_diagnostic: Option<crate::host_settings::Error>,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_read_count: u64,
+    /// What `poll_host_entry` last saw the open page show.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) host_entry_shown: Option<crate::p15_settings_view::editor_view::Shown>,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
@@ -90,7 +93,8 @@ pub(crate) struct Smoke {
     // SH1-157 per-stream state; the streams read it from Wave 1 on.
     #[allow(dead_code)]
     pub(crate) shell: crate::shell::ShellState,
-    ticks: u64,
+    /// Seconds counted (`event_loop.rs`, `start_ticks`).
+    pub(crate) ticks: u64,
     pub(crate) taps: u64,
     image: Arc<RenderImage>,
     pub(crate) observation: Observation,
@@ -100,6 +104,8 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// Runs every poller; ends with the view.
+    pub(crate) events: crate::event_loop::EventLoop,
     /// `follow_lifecycle`; ends with the view.
     _lifecycle_events: Option<gpui::Subscription>,
 }
@@ -135,67 +141,6 @@ impl Smoke {
         for pixel in pixels.pixels_mut() {
             pixel.0.swap(0, 2);
         }
-        cx.spawn(async |weak, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                if weak
-                    .update(cx, |this, cx| {
-                        this.ticks += 1;
-                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        crate::animation_qa::sample(&this.observation);
-                        // Simulator QA: a stalled main thread leaves a gap.
-                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        crate::qa_ax::input::heartbeat(&this.observation, this.ticks);
-                        // Simulator QA (#277): split the keyboard on request.
-                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        crate::split_keyboard_qa::tick(
-                            &this.observation,
-                            this.shell.fit.keyboard_placement,
-                        );
-                        if this.smoke_mode {
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.spawn(async |weak, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
-                if weak
-                    .update(cx, |this, cx| {
-                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        crate::animation_qa::sample_transitions(
-                            &this.observation,
-                            this.actions.palette.is_open(),
-                        );
-                        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                        if this.p12_qa.deadline.is_some() {
-                            cx.notify();
-                        }
-                        this.poll_settings(cx);
-                        this.poll_find(cx);
-                        #[cfg(any(target_os = "ios", test))]
-                        this.poll_host_entry(cx);
-                        this.poll_terminal(cx);
-                        this.poll_forwards(cx);
-                        this.collect_notifications(cx);
-                        // After the polls, so it sees each host's latest status.
-                        this.sync_keep_awake(cx);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
         Self {
             find: None,
             find_handoff: Default::default(),
@@ -233,6 +178,8 @@ impl Smoke {
             host_entry_diagnostic: None,
             #[cfg(any(target_os = "ios", test))]
             host_entry_read_count: 0,
+            #[cfg(any(target_os = "ios", test))]
+            host_entry_shown: None,
             settings_focus: cx.focus_handle(),
             settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
@@ -275,6 +222,7 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             redial: Default::default(),
+            events: crate::event_loop::EventLoop::start(cx),
             _lifecycle_events: None,
         }
     }
@@ -299,7 +247,9 @@ impl Smoke {
                 } else {
                     this.host_entry_suspended = false;
                 }
-                this.lifecycle(phase, cx)
+                this.lifecycle(phase, cx);
+                // A return counts every deadline again.
+                crate::wake::raise();
             });
         }));
     }
@@ -438,6 +388,7 @@ impl Smoke {
                 .render_first_run(window, cx)
                 .unwrap_or_else(|| div().into_any_element());
         }
+        self.start_ticks(cx);
         let entity = cx.entity();
         let input_entity = entity.clone();
         div()

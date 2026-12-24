@@ -100,6 +100,8 @@ pub(crate) use transport::connect;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
+#[cfg(test)]
+mod wake_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
@@ -317,9 +319,9 @@ type SessionList = Arc<Mutex<SessionLists>>;
 
 /// Publications a view may still be drawing. The worker publishes the catalog
 /// with the Live of the same epoch, but the view keeps drawing the Live it
-/// took last until its next poll (every 33 ms, app.rs), so it can be several
-/// publications behind. Each publication is one epoch change (a command or an
-/// ended pane), so 64 covers far more than any view lags between two polls.
+/// took last until its next pass (event_loop.rs), a few milliseconds behind
+/// a flood and longer behind a slow frame. Each publication is one epoch
+/// change (a command or an ended pane), so 64 covers far more than that.
 const PUBLICATION_BOUND: usize = 64;
 
 #[derive(Default)]
@@ -549,7 +551,7 @@ impl Session {
         let retire_host = host.clone();
         std::thread::Builder::new()
             .name("yebisu-core".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 // Retires the key copy this thread's dial bound, on a panic too.
                 let authority =
                     crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);
@@ -671,7 +673,7 @@ impl Session {
                     }
                 }
                 completed.store(true, Ordering::Release);
-            })?;
+            }))?;
         Ok(Self {
             queue,
             input_epoch,
