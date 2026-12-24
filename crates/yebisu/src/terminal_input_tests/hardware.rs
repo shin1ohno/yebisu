@@ -7,12 +7,16 @@ use super::*;
 mod command_chords;
 #[path = "hardware/composed_text.rs"]
 mod composed_text;
+#[path = "hardware/control_v.rs"]
+mod control_v;
 #[path = "hardware/hangul.rs"]
 mod hangul;
 #[path = "hardware/held_backspace.rs"]
 mod held_backspace;
 #[path = "hardware/middle_click.rs"]
 mod middle_click;
+#[path = "hardware/paste_behind_resize.rs"]
+mod paste_behind_resize;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
 #[path = "hardware/window.rs"]

@@ -84,7 +84,11 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.start_paste_inner(image_only, cx))
+        self.input_transition(|this| {
+            if !this.paste_behind_resize(image_only, cx) {
+                this.start_paste_inner(image_only, cx);
+            }
+        })
     }
     fn start_paste_inner(&mut self, image_only: bool, cx: &mut Context<Self>) {
         self.refresh_terminal_input();
@@ -104,7 +108,7 @@ impl Smoke {
                 .cancellation
                 .as_ref()
                 .is_some_and(|c| !c.is_finished())
-            || !self.terminal.input.ready
+            || self.terminal.input.holds_back()
         {
             self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
             self.handoff.refused_tail = self.handoff.preparing;
@@ -150,7 +154,7 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        let payload = crate::handoff_clipboard::read(image_only, cx);
+        let payload = crate::terminal_controls::clipboard::read(image_only, cx);
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
         let work = cx.background_executor().spawn(async move {

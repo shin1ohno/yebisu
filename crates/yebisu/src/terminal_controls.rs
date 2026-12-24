@@ -12,6 +12,9 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
 }
 
+#[path = "terminal_controls/clipboard.rs"]
+pub(crate) mod clipboard;
+
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
@@ -61,8 +64,10 @@ impl Smoke {
                 copy,
                 // Preserve D3: Cut copies terminal cells without deleting them.
                 cut: copy,
+                // A paste during a resize waits in line (`clipboard.rs`).
                 paste: focused
-                    && self.terminal.input.ready
+                    && self.terminal.input.destination.is_some()
+                    && !self.terminal.input.holds_size()
                     && self.handoff.workers == 0
                     && self
                         .handoff
@@ -505,6 +510,15 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        if !event.is_held
+            && !matches!(route, Route::Replay)
+            && self.paste_for_control_v(&event.keystroke, cx)
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         self.refresh_terminal_input();
         self.sync_handoff();
         // An old held key cannot end a new selection.
@@ -654,7 +668,8 @@ impl Smoke {
                 self.run_key_command(command, true, false, window, cx);
                 true
             }
-            Route::Native | Route::Terminal | Route::Replay => false,
+            Route::Native | Route::Terminal => self.paste_for_control_v(&event.keystroke, cx),
+            Route::Replay => false,
         }
     }
 
