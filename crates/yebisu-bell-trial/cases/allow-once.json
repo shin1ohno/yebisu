@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "name": "allow-once",
+  "about": "The plain way: an agent asks, the phone allows, the agent goes on.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "receipts", "device": "phone", "how": "send"}
+  ]
+}

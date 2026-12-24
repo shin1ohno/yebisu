@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "name": "replaced-question",
+  "about": "The person at the terminal answers and a new question appears just before the old answer arrives.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "old", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "terminal", "question": "q1", "how": "kill", "settle": false},
+    {"do": "together", "steps": [{"do": "ask", "question": "q2", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}}, {"do": "send", "press": "old"}]},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p2"}
+  ]
+}

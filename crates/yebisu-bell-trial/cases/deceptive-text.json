@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "name": "deceptive-text",
+  "about": "Characters that hide or turn text are visible on the card.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark} ‮gnp.exe‬ ​hidden\u0007 ⁦x⁩"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"}
+  ]
+}

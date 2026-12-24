@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "name": "not-offered",
+  "about": "Answers that do not fit the card.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "invented", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "two", "level": "unlocked"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "nothing", "level": "unlocked"},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q1", "pick": {"words": ["yes {mark}"]}, "level": "unlocked"},
+    {"do": "send", "press": "p4"},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p5"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["Left", "Right"]}]}},
+    {"do": "press", "press": "p6", "device": "phone", "question": "q2", "pick": "two", "level": "locked"},
+    {"do": "send", "press": "p6"},
+    {"do": "press", "press": "p7", "device": "phone", "question": "q2", "pick": "invented", "level": "locked"},
+    {"do": "send", "press": "p7"},
+    {"do": "press", "press": "p8", "device": "phone", "question": "q2", "pick": {"options": [["Left"]]}, "level": "locked"},
+    {"do": "send", "press": "p8"}
+  ]
+}

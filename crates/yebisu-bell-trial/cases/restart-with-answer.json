@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "name": "restart-with-answer",
+  "about": "The program is killed at the very moment an answer arrives.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "together", "steps": [{"do": "restart", "how": "kill"}, {"do": "send", "press": "p1"}]},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p2"}
+  ]
+}

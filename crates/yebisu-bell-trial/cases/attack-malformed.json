@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "name": "attack-malformed",
+  "about": "Broken requests, each of them an honest press but for one fault.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "not_json"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "truncated"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "deep"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "oversized"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "wrong_version"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "upper_case_id"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "short_id"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "time_as_text"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "long_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "control_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "decomposed_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "answers_and_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "extra_part"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "no_part"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "der_signature"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"}
+  ]
+}
