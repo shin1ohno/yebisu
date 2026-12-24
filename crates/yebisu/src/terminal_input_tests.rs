@@ -15,6 +15,8 @@ use std::sync::Arc;
 mod hardware;
 #[path = "terminal_input_tests/key_drop.rs"]
 mod key_drop;
+#[path = "terminal_input_tests/w0i1_typing.rs"]
+mod w0i1_typing;
 
 fn live() -> Live {
     let mut live = Live::default();

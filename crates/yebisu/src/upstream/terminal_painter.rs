@@ -1,5 +1,7 @@
 // Modified from shin1ohno/herdr-gpui crates/sheprd-gpui/src/terminal_painter.rs at 398c132a06723a0cc1494842a34666d173ec0200
 mod area;
+#[path = "../terminal_view/composition_text.rs"]
+mod composition;
 mod decorations;
 mod glyphs;
 mod graphics;
@@ -909,7 +911,7 @@ impl TerminalPainter {
         if text.is_empty() {
             return;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor, line.width, grid);
         let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
         let color = rgb(self.theme.foreground);
@@ -946,7 +948,7 @@ impl TerminalPainter {
         if text.is_empty() || !grid.contains(&point) {
             return None;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         if point.y < origin.y || point.y >= origin.y + cursor.size.height {
             return None;
@@ -970,7 +972,7 @@ impl TerminalPainter {
         if text.is_empty() {
             return cursor;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         let start = line.x_for_index(byte_index(text, range.start));
         let end = line.x_for_index(byte_index(text, range.end));
