@@ -90,7 +90,7 @@ impl<M: Machine> Sim<M> {
                 !step.is_by_hand() || matches!(step, Step::Press(_) | Step::Lift(_))
             });
         }
-        if self.uikit.overdue {
+        if self.uikit.overdue && (self.uikit.tell || self.untold()) {
             steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
         }
         steps

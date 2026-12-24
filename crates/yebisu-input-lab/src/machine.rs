@@ -88,6 +88,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
 
     /// The answer to `accepts_text_input`.
     fn accepts(&self, app: &App) -> bool;
+    /// Whether the app asks for first responder with every frame in which the
+    /// text view should have it and does not.
+    fn reclaims(&self) -> bool {
+        false
+    }
     /// The marked text UIKit reads back.
     fn marked(&self, app: &App) -> String;
     /// The text a field shows, marked text included.

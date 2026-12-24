@@ -52,12 +52,12 @@ const place = (spot) => {
 };
 const same = (a, b) => a && b && (a.field ? a.field === b.field && a.index === b.index : a.terminal === b.terminal);
 
-const blank = (state) => ({state, typed: [], text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: []});
+const blank = (state) => ({state, typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: []});
 
 /** What a step types, and at which place, before it is done. */
 const typing = (step, char, state) => {
   const [verb, object] = step.split(':');
-  const letter = object === 'letter' || verb === 'soft-letter' || verb === 'dictate';
+  const letter = step === 'press:letter' || verb === 'soft-letter' || verb === 'dictate';
   if (letter) return {label: plain(char), char, spot: state.cursor};
   if (state.uikit.marked || state.marked) return null;
   const key = verb === 'press' ? object : {'soft-return': 'return', 'soft-delete': 'delete', 'band-escape': 'escape'}[verb];
@@ -66,29 +66,40 @@ const typing = (step, char, state) => {
   return null;
 };
 
+const inFields = (state, char) => state.open.flatMap((open) => open.fields).join('').split(char).length - 1;
 /** Follows one answer of the lab: what arrived, and what is missing. */
-const follow = (side, answer, typed) => {
+const follow = (side, step, answer, typed) => {
   const before = side.state;
+  const repeat = step === 'repeat' && side.down;
+  if (repeat && side.down.here) typed = {label: plain(side.down.char), char: side.down.char, spot: before.cursor};
+  if (step === 'press:letter' && typed) side.down = {char: typed.char, spot: typed.spot, here: true};
+  if (step === 'lift:letter') side.down = null;
   if (typed) side.typed.push({...typed, state: 'wait'});
+  // The lab judges; the list only puts its verdict beside the right key.
+  const faults = new Set(answer.log.flatMap(({events}) => events.map((event) => event.fault)));
+  const extra = repeat || faults.has('misrouted') ? 'wrong' : faults.has('doubled') ? 'twice' : null;
   for (const {events} of answer.log) {
     for (const event of events) {
       if (event.arrived && event.kind !== 'release' && event.kind !== 'repeat') {
         const items = event.kind === 'text' ? [...event.text].map((char) => ({char})) : event.kind === 'paste' ? [{paste: true}] : [{key: event.text}];
         for (const item of items) {
           side.text[event.arrived] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
-          const match = side.typed.find((one) => one.state === 'wait' && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key));
+          const match = side.typed.find((one) => one.state === 'wait' && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key || (one.char && item.key.endsWith(`-${plain(one.char)}`))));
           if (match) {
             match.state = same(match.spot, {terminal: event.arrived}) ? 'ok' : 'wrong';
             match.at = event.arrived;
-          } else side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: 'twice', at: event.arrived});
+          } else if (extra) side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: extra, at: event.arrived});
         }
       }
       if (event.arrived && event.kind === 'repeat') side.text[event.arrived] += KEYS[event.text] ?? event.text;
       if (event.refused) side.notes.push(event.refused);
+      if (event.fault) side.faults.add(event.fault);
     }
   }
   side.state = answer.state;
   const state = side.state;
+  if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
+  if (repeat && !typed && inFields(state, side.down.char) > inFields(before, side.down.char)) side.typed.push({label: plain(side.down.char), state: 'wrong', at: state.cursor?.field});
   const holds = state.held + state.uikit.marked + state.marked;
   for (const one of side.typed) {
     if (one.state === 'field') {
@@ -109,8 +120,9 @@ const follow = (side, answer, typed) => {
         continue;
       }
       if (holds.includes(one.char)) continue;
-    } else if (state.paste || state.asked || state.waiting || (one.key && state.typed.some((token) => token.kind === 'key' && token.state === 'open'))) continue;
-    one.state = !one.spot ? 'none' : alive(one.spot, before, state) ? 'lost' : 'gone';
+    } else if (state.paste || state.asked || state.waiting) continue;
+    const lost = faults.has('lost') || (!one.char && state.stuck.includes('lost'));
+    one.state = !one.spot ? 'none' : lost && alive(one.spot, before, state) ? 'lost' : 'gone';
   }
 };
 /** Whether the place still exists after the step. */
@@ -124,7 +136,7 @@ const alive = (spot, before, state) => {
 const SAYS = {
   wait: () => '届く途中', ok: (one) => `${TERMINALS[one.at]}に届いた`, field: (one) => `${SURFACES[one.at]}に入った`,
   lost: () => '消えた', wrong: (one) => `${TERMINALS[one.at] ?? SURFACES[one.at]}へ誤配送`, twice: () => '二重に届いた',
-  none: () => '行き先なし(カーソル非表示)', gone: () => '行き先が閉じた',
+  none: () => '行き先なし(カーソル非表示)', gone: (one) => (one.char && one.spot?.terminal ? '取り消したか、行き先が閉じた' : '行き先が閉じた'),
 };
 const BAD = ['lost', 'wrong', 'twice'];
 
@@ -185,6 +197,7 @@ const judge = (side) => {
   if (count('wrong')) parts.push(`${count('wrong')} 文字が別の場所へ`);
   if (count('twice')) parts.push(`${count('twice')} 文字が二重`);
   if (side.state.stuck.includes('dead')) parts.push('端末をタップするまで打てない');
+  if (!parts.length && side.faults.size) parts.push('検査が違反を見つけた');
   return parts;
 };
 
@@ -194,7 +207,9 @@ const draw = () => {
     const parts = judge(side);
     const verdict = $(`verdict-${name}`);
     verdict.className = parts.length ? 'verdict bad' : 'verdict';
-    verdict.textContent = parts.length ? parts.join('、') : side.typed.length ? '打ったものは全部、カーソルのあった場所にあります' : 'まだ何も打っていません';
+    verdict.textContent = parts.length ? parts.join('、') : !side.typed.length ? 'まだ何も打っていません'
+      : side.typed.some((one) => one.state === 'gone') ? `取り消した文字と届け先が閉じた文字のほかは、全部カーソルのあった場所にあります${side.notes.length ? '。届かなかったことは画面で知らせます' : ''}`
+      : '打ったものは全部、カーソルのあった場所にあります';
     const list = $(`keys-${name}`);
     list.replaceChildren();
     for (const one of side.typed.slice(-14)) {
@@ -229,7 +244,7 @@ const send = (step, char) => {
   if (answer.error) return;
   for (const [name, key] of Object.entries(SIDES)) {
     const side = sides[name];
-    if (answer[key]) follow(side, answer[key], answer[key].log.length ? typing(step, char, side.state) : null);
+    if (answer[key]) follow(side, step, answer[key], answer[key].log.length ? typing(step, char, side.state) : null);
   }
   steps.push(char ? [step, char] : [step]);
 };
@@ -363,6 +378,7 @@ const play = (preset) => {
   $('soft').checked = !!preset.soft;
   held = [];
   start();
+  if (preset.exact) call({flows: false});
   $('story').textContent = preset.story;
   draw();
   const rest = [...preset.steps];
@@ -373,7 +389,7 @@ const play = (preset) => {
     if (name === 'switch-source') $('kana').checked = !$('kana').checked;
     send(name, char && letter(char));
     draw();
-    timer = setTimeout(next, 420);
+    timer = setTimeout(next, window.FAST || 420);
   };
   timer = setTimeout(next, 500);
 };
@@ -425,6 +441,16 @@ const drawFixes = () => {
     const what = element('td', '', fix.title);
     const sha = element('code', '', ` ${fix.sha}`);
     what.append(sha);
+    if (fix.scenario) {
+      const button = element('button', 'replay', '再生');
+      button.type = 'button';
+      button.setAttribute('aria-label', `${fix.id} の順番を再生`);
+      button.onclick = () => {
+        play({story: `${fix.id}：${fix.title}`, steps: fix.scenario, soft: fix.soft, exact: fix.exact});
+        $('try').scrollIntoView();
+      };
+      what.append(' ', button);
+    }
     row.append(element('td', '', fix.id), what, element('td', '', DATA.fixes.symptoms[fix.symptom]), element('td', fix.done ? 'good' : 'todo', fix.now));
     [...row.cells].forEach((cell, at) => { cell.dataset.l = ['番号', '直した内容', '症状', '新しいコアでは'][at]; });
     body.append(row);
