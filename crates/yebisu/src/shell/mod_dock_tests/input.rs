@@ -5,7 +5,7 @@ use sheprd_client::protocol::ClientPaneInputEvent;
 
 /// Waits until the terminal has a destination for input. The focus is not
 /// touched.
-fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |this, cx| {
         this.poll_terminal(cx);

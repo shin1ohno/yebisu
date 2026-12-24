@@ -26,8 +26,10 @@ pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
 pub(crate) mod key_band;
 pub(crate) mod mod_dock;
+pub(crate) mod mod_panels;
 pub(crate) mod mod_windows;
 pub(crate) mod mods;
+pub(crate) mod mods_list;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
@@ -176,6 +178,8 @@ pub(crate) struct ShellState {
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     pub(crate) mod_windows: mod_windows::ModWindows,
+    /// Which mod the dock shows, for each space.
+    pub(crate) mod_panels: mod_panels::Panels,
     // The official app's features (docs/parity.md), one field per stream.
     pub(crate) inbox: inbox::InboxState,
     pub(crate) swipe: swipe::SwipeState,

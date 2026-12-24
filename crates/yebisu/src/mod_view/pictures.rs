@@ -189,6 +189,19 @@ impl Pictures {
         }
     }
 
+    /// Lets go of every picture: nothing draws them now. The next frame with
+    /// a scene starts anew.
+    pub(crate) fn release(&self, window: &mut Window) {
+        let mut store = self.0.borrow_mut();
+        store.scene = Weak::new();
+        store.nodes.clear();
+        store.sweep();
+        for image in store.gone.drain(..) {
+            // The only failure is a texture that was never uploaded.
+            let _ = window.drop_image(image);
+        }
+    }
+
     pub(crate) fn shown(&self, node: usize) -> Shown {
         let store = self.0.borrow();
         let Some(held) = store.nodes.get(&node) else {

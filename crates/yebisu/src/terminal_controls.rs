@@ -477,6 +477,17 @@ impl Smoke {
             }
             Route::Native | Route::Terminal | Route::Replay => None,
         };
+        // A mod's own keys come after every binding of the host and the app.
+        if command.is_none()
+            && !event.is_held
+            && matches!(route, Route::Native | Route::Terminal)
+            && self.run_mod_key(&event.keystroke)
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if !matches!(route, Route::Consume(_) | Route::Replay)
             && event.keystroke.modifiers.platform
             && (!self.actions.herdr_prefix || event.keystroke.modifiers.number_of_modifiers() == 1)

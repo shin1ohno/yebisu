@@ -16,10 +16,18 @@ use std::time::{Duration, Instant};
 mod gallery;
 #[path = "mod_dock_tests/input.rs"]
 mod input;
+#[path = "mod_dock_tests/loading.rs"]
+mod loading;
 #[path = "mod_dock_tests/look.rs"]
 mod look;
+#[path = "mod_dock_tests/panels.rs"]
+mod panels;
 #[path = "mod_dock_tests/refusal.rs"]
 mod refusal;
+#[path = "mod_dock_tests/reports.rs"]
+mod reports;
+#[path = "mod_dock_tests/spaces.rs"]
+mod spaces;
 #[path = "mod_dock_tests/text.rs"]
 mod text;
 

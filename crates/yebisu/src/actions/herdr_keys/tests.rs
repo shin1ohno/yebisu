@@ -177,3 +177,31 @@ fn hint_command_aliases_do_not_become_host_actions() {
         );
     }
 }
+
+#[test]
+fn issue_1806_a_mods_default_keys_come_below_the_hosts_bindings() {
+    use crate::mod_view::ModKey;
+    let declared = [
+        ("chat", "ctrl+shift+a"),
+        ("inspector", "ctrl+t"),
+        ("bare", "x"),
+    ];
+    let declared = declared.map(|(action, chord)| ModKey {
+        action: action.into(),
+        chord: chord.into(),
+    });
+    let action =
+        |profile: &Profile, chord: &str| profile.mod_action(&key(chord), "agents", &declared);
+    let profile = parse("[keys]\nnew_tab = 'ctrl+t'");
+    assert_eq!(action(&profile, "ctrl+shift+a").as_deref(), Some("chat"));
+    assert_eq!(profile.command(&key("ctrl+t"), false), Some(Command::Tab));
+    assert_eq!(action(&profile, "ctrl+t"), None);
+    assert_eq!(profile.command(&key("n"), true), Some(Command::NextTab));
+    assert_eq!(action(&profile, "ctrl+b"), None, "the prefix is the host's");
+    assert_eq!(action(&profile, "x"), None, "typing stays in the terminal");
+    let profile =
+        parse("[keys]\n'mod:agents.chat' = 'none'\n'mod:agents.inspector' = ['ctrl+alt+i']");
+    assert_eq!(action(&profile, "ctrl+shift+a"), None);
+    assert_eq!(action(&profile, "ctrl+t"), None);
+    assert_eq!(action(&profile, "ctrl+alt+i").as_deref(), Some("inspector"));
+}

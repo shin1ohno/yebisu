@@ -5,6 +5,7 @@ use crate::{
     mod_view::{
         EventKind, Session,
         fixtures::{callback, dim, overlay_window, publication, with},
+        load_guard::LoadGuard,
     },
 };
 use gpui::{
@@ -179,4 +180,155 @@ fn issue_849_a_finger_resizes_the_window_and_the_terminal_keeps_out(cx: &mut Tes
     publish(&view, cx, 3, false);
     publish(&view, cx, 4, true);
     assert_eq!(rect(drawn(cx, window)), [550., 350., 340., 240.]);
+}
+
+/// Publishes the window `notes` for the copy `copy` of the mod "Notes".
+fn publish_copy(view: &Entity<Smoke>, cx: &mut VisualTestContext, copy: &str, pub_rev: u64) {
+    let docked = vec![with(Component::Text, Some("docked"), &[], vec![])];
+    let nodes = vec![with(Component::Text, Some("in it"), &[], vec![])];
+    let mut publish = publication(pub_rev, pub_rev * 10, docked)
+        .and_then(|publish| overlay_window(publish, ("notes", "", true), nodes))
+        .unwrap();
+    publish.overlays_full[0].copy = copy.into();
+    let scene = Session::of_copy(copy, "Notes")
+        .unwrap()
+        .adopt(publish)
+        .unwrap();
+    view.update(cx, |this, cx| {
+        this.install_mod_scene(Ok(scene));
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn go(view: &Entity<Smoke>, cx: &mut VisualTestContext, space: &str) {
+    view.update(cx, |this, cx| {
+        let snapshot = this.terminal.live.snapshot.as_mut().unwrap();
+        Arc::make_mut(snapshot).focused_workspace_id = Some(space.into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn visible(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<EventKind> {
+    let events = view.update(cx, |this, _| this.shell.mod_view.events.drain());
+    events.iter().map(|event| event.kind).collect()
+}
+
+#[gpui::test]
+fn a_mod_that_is_turned_off_has_no_windows(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    publish(&view, cx, 1, true);
+    let window = "mod-window-notes";
+    drag(cx, "mod-window-notes-title", (-50., 0.));
+    let place = rect(drawn(cx, window));
+    let switch = |off: bool, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| this.switch_mod("fixture", off, cx));
+        cx.run_until_parked();
+    };
+    switch(true, cx);
+    assert!(cx.debug_bounds(window).is_none());
+    publish(&view, cx, 2, true);
+    assert!(cx.debug_bounds(window).is_none(), "a publication opened it");
+    assert_eq!(visible(&view, cx), [EventKind::Visible(false)]);
+    switch(false, cx);
+    assert_eq!(rect(drawn(cx, window)), place);
+}
+
+#[gpui::test]
+fn a_window_stays_with_the_space_it_was_opened_in(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    go(&view, cx, "w1");
+    publish(&view, cx, 1, true);
+    let window = "mod-window-notes";
+    // The keys are in the window when the person leaves.
+    cx.update(|gpui, cx| {
+        let focus = view.read(cx).shell.mod_windows.open[0].state.focus.clone();
+        focus.unwrap().focus(gpui, cx);
+    });
+    go(&view, cx, "w2");
+    assert!(cx.debug_bounds(window).is_none(), "in another space");
+    assert!(cx.debug_bounds("shell-mod-dock").is_some());
+    let terminal = cx.update(|gpui, cx| view.read(cx).terminal_focus.is_focused(gpui));
+    assert!(terminal, "the keys went with the window");
+    go(&view, cx, "w1");
+    assert!(cx.debug_bounds(window).is_some());
+    // Closed here, it stays closed here.
+    let close = drawn(cx, "mod-window-notes-close").center();
+    cx.simulate_click(close, Modifiers::none());
+    cx.run_until_parked();
+    for space in ["w2", "w1"] {
+        go(&view, cx, space);
+        assert!(cx.debug_bounds(window).is_none(), "{space}");
+    }
+}
+
+#[gpui::test]
+fn a_mod_with_a_window_is_seen_without_its_panel(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    publish(&view, cx, 1, true);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| this.toggle_mod_panel("fixture", window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shell-mod-dock").is_none());
+    assert!(cx.debug_bounds("mod-window-notes").is_some());
+    assert_eq!(visible(&view, cx), []);
+    let close = drawn(cx, "mod-window-notes-close").center();
+    cx.simulate_click(close, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(visible(&view, cx), [EventKind::Visible(false)]);
+}
+
+#[gpui::test]
+fn two_copies_of_one_mod_have_a_window_each(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    publish_copy(&view, cx, "notes-1", 1);
+    publish_copy(&view, cx, "notes-2", 1);
+    let open = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            let open = this.shell.mod_windows.open.iter();
+            open.map(|open| (open.key.0.clone(), open.name.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let named = |copy: &str| (copy.to_owned(), "Notes".to_owned());
+    assert_eq!(open(&view, cx), [named("notes-1"), named("notes-2")]);
+    view.update(cx, |this, cx| this.switch_mod("notes-1", true, cx));
+    cx.run_until_parked();
+    assert_eq!(open(&view, cx), [named("notes-2")]);
+}
+
+#[gpui::test]
+fn issue_2093_the_marker_stands_until_a_window_is_drawn(cx: &mut TestAppContext) {
+    let name = format!("yebisu-mod-window-loading-{}", std::process::id());
+    let root = std::env::temp_dir().join(name);
+    std::fs::remove_dir_all(&root).ok();
+    let marks = || std::fs::read_dir(&root).map_or(0, Iterator::count);
+    let (view, cx) = terminal(cx);
+    publish(&view, cx, 1, true);
+    // The panel is closed: only the window is on the screen.
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| this.toggle_mod_panel("fixture", window, cx));
+    });
+    cx.run_until_parked();
+    let guard = LoadGuard::new(root.clone(), "fixture");
+    let docked = vec![with(Component::Text, Some("docked"), &[], vec![])];
+    guard
+        .begin(&publication(2, 20, docked).unwrap(), false)
+        .unwrap();
+    // The end of a frame's building is before its painting.
+    let waits = cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let loading = &mut this.shell.mod_panels.loading;
+            loading.waiting.push(("fixture".into(), guard));
+            this.settle_mod_region(window, cx);
+            cx.notify();
+            this.shell.mod_panels.loading.waiting.len()
+        })
+    });
+    assert_eq!((waits, marks()), (1, 1), "safe before it was painted");
+    cx.run_until_parked();
+    assert_eq!(marks(), 0);
+    std::fs::remove_dir_all(&root).ok();
 }

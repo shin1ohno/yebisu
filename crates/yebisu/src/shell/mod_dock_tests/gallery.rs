@@ -58,3 +58,34 @@ fn the_gallery_draws_every_picture_and_says_what_it_cannot_draw(cx: &mut TestApp
     });
     assert!(cx.debug_bounds("mod-unknown-14").is_some());
 }
+
+#[gpui::test]
+fn only_the_mod_on_the_screen_holds_pictures(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let held = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        redraw(view, cx);
+        view.read_with(cx, |this, _| this.shell.mod_view.pictures.held().0)
+    };
+    // A fixture's overlays are of the copy "fixture".
+    let gallery = Fixture::Gallery.adopt();
+    view.update(cx, |this, _| this.install_mod_scene(gallery));
+    let all = held(&view, cx);
+    assert!(all > 0);
+    let pictures = view.read_with(cx, |this, _| this.shell.mod_view.pictures.clone());
+    view.update(cx, |this, _| {
+        this.install_mod_scene(Fixture::Counter.adopt_as("other"));
+    });
+    let toggle = |id: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| this.toggle_mod_panel(id, window, cx));
+        });
+    };
+    toggle("other", cx);
+    assert_eq!(held(&view, cx), 0);
+    assert_eq!(pictures.held(), (0, 0), "kept for a mod nobody sees");
+    toggle("fixture", cx);
+    assert_eq!(held(&view, cx), all, "they did not come back");
+    toggle("fixture", cx);
+    assert_eq!(held(&view, cx), 0, "kept for a closed panel");
+}

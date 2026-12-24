@@ -357,6 +357,7 @@ impl Render for Smoke {
         // after the screen; a selection it ended there left the bar drawn
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
+        self.sync_mod_panels(window);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()

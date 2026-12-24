@@ -1,6 +1,7 @@
 //! Herdr [keys] bindings resolved to the existing iPad action catalog.
 mod host;
 mod ime;
+mod mods;
 use gpui::{Keystroke, Modifiers};
 use sheprd_commands::Command;
 use std::sync::LazyLock;
@@ -89,6 +90,7 @@ struct Profile {
     prefixes: Vec<(Keystroke, String)>,
     bindings: Vec<Binding>,
     fallback: Option<Fallback>,
+    mods: mods::Overrides,
 }
 
 static DEFAULTS: LazyLock<Profile> = LazyLock::new(|| Profile::from_keys(None));
@@ -168,6 +170,7 @@ impl Profile {
             prefixes,
             bindings: configured,
             fallback,
+            mods: mods::Overrides::read(keys),
         }
     }
 

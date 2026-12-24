@@ -1,6 +1,9 @@
 //! The windows mods open over the terminal. Each has a title bar to move it,
 //! Close, and a corner to resize it when the mod allows that. Where the person
 //! put a window is kept under its overlay's ID, so it opens there again.
+//!
+//! A window belongs to the space its mod published it for: it goes with the
+//! space and comes back with it, and a mod that is turned off has none.
 mod place;
 
 use super::{
@@ -11,7 +14,7 @@ use super::{
 use crate::{
     app::Smoke,
     layout::Rect,
-    mod_view::{self, ModViewState, ModWindow, Scene},
+    mod_view::{self, ModViewState, ModWindow, Place as Space, Scene},
 };
 use gpui::{
     AnyElement, Context, DispatchPhase, Div, HitboxBehavior, MouseButton, MouseDownEvent,
@@ -30,7 +33,10 @@ const PLACES: usize = 64;
 /// The corner a finger resizes with.
 const CORNER: f32 = 28.;
 
-/// A mod's name and the ID of its overlay.
+/// The spaces whose windows are kept while the person is elsewhere.
+const SPACES: usize = 8;
+
+/// The copy of a mod, as two can have one name, and the ID of its overlay.
 type Key = (String, String);
 
 #[derive(Debug, Default)]
@@ -42,31 +48,143 @@ pub(crate) struct ModWindows {
     /// publication and publishing it anew.
     closed: Vec<Key>,
     drag: Option<(Key, Drag)>,
-    /// The scene `open` is of.
-    scene: Weak<Scene>,
+    /// The scenes `open` is of, by copy.
+    scenes: BTreeMap<String, Weak<Scene>>,
+    space: Option<Space>,
+    /// The windows of other spaces, the last left last.
+    away: Vec<Away>,
+    /// Windows that went, for their textures and keys (`settle`).
+    gone: Vec<ModViewState>,
+}
+
+/// A space's windows while another one is on the screen.
+#[derive(Debug)]
+struct Away {
+    space: Space,
+    open: Vec<Open>,
+    closed: Vec<Key>,
+}
+
+/// One mod whose windows can show.
+pub(in crate::shell) struct Showing {
+    pub(in crate::shell) copy: String,
+    pub(in crate::shell) scene: Arc<Scene>,
+    /// Its latest publication was refused, so the scene takes no input.
+    pub(in crate::shell) refused: bool,
 }
 
 #[derive(Debug)]
 struct Open {
     key: Key,
+    /// The mod's name, for a window without a title.
+    name: String,
     window: ModWindow,
     state: ModViewState,
+    refused: bool,
 }
 
 impl ModWindows {
-    /// Takes the windows of `scene`, the latest of its mod.
-    fn follow(&mut self, scene: &Arc<Scene>) {
-        if self.scene.ptr_eq(&Arc::downgrade(scene)) {
+    /// The person went to `space`: its own windows come back.
+    pub(in crate::shell) fn enter(&mut self, space: &Space) {
+        let Some(before) = self.space.replace(space.clone()) else {
+            return;
+        };
+        if before == *space {
             return;
         }
-        self.scene = Arc::downgrade(scene);
-        let name = scene.source.name().unwrap_or_default();
+        let mut open = std::mem::take(&mut self.open);
+        for open in &mut open {
+            open.state.show(false);
+            // Only what is on the screen holds pictures.
+            self.gone.push(open.state.hand_over());
+        }
+        let closed = std::mem::take(&mut self.closed);
+        if !(open.is_empty() && closed.is_empty()) {
+            self.away.push(Away {
+                space: before,
+                open,
+                closed,
+            });
+        }
+        let back = self.away.iter().position(|away| away.space == *space);
+        if let Some(back) = back.map(|at| self.away.remove(at)) {
+            (self.open, self.closed) = (back.open, back.closed);
+        }
+        if self.away.len() > SPACES {
+            self.away.remove(0);
+        }
+        for open in &mut self.open {
+            open.state.show(true);
+        }
+        self.scenes.clear();
+        self.drag = None;
+    }
+
+    /// The space on the screen has this name now.
+    pub(in crate::shell) fn locate(&mut self, space: &Space) {
+        self.space = Some(space.clone());
+    }
+
+    /// The app came to the front, or left it.
+    pub(in crate::shell) fn show(&mut self, visible: bool) {
+        for open in &mut self.open {
+            open.state.show(visible);
+        }
+    }
+
+    pub(in crate::shell) fn any(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    /// Whether the person sees a window of `copy`.
+    pub(in crate::shell) fn shows(&self, copy: &str) -> bool {
+        self.open.iter().any(|open| open.key.0 == copy)
+    }
+
+    /// Takes the windows that went since the last frame.
+    pub(in crate::shell) fn take_gone(&mut self) -> Vec<ModViewState> {
+        std::mem::take(&mut self.gone)
+    }
+
+    /// Keeps the open windows `keep` says.
+    fn keep(&mut self, keep: impl Fn(&Key) -> bool) {
+        let open = std::mem::take(&mut self.open).into_iter();
+        let (open, gone): (Vec<_>, Vec<_>) = open.partition(|open| keep(&open.key));
+        self.open = open;
+        self.gone.extend(gone.into_iter().map(|open| open.state));
+        let dragged = self.drag.as_ref().map(|(key, _)| key);
+        if dragged.is_some_and(|key| !keep(key)) {
+            self.drag = None;
+        }
+    }
+
+    /// Takes the windows of `mods`, each with its latest scene. The windows
+    /// of any other mod go.
+    fn follow(&mut self, mods: &[Showing]) {
+        let here = |copy: &String| mods.iter().any(|shown| shown.copy == *copy);
+        self.scenes.retain(|copy, _| here(copy));
+        self.keep(|key| here(&key.0));
+        for shown in mods {
+            self.follow_one(shown);
+            for open in &mut self.open {
+                if open.key.0 == shown.copy {
+                    open.refused = shown.refused;
+                }
+            }
+        }
+    }
+
+    fn follow_one(&mut self, Showing { copy, scene, .. }: &Showing) {
+        let latest = Arc::downgrade(scene);
+        let before = self.scenes.insert(copy.clone(), latest.clone());
+        if before.is_some_and(|before| before.ptr_eq(&latest)) {
+            return;
+        }
         let named = |key: &Key| scene.windows.iter().any(|window| window.id == key.1);
-        self.closed.retain(|key| key.0 != name || named(key));
-        self.open
-            .retain(|open| open.key.0 != name || named(&open.key));
+        self.closed.retain(|key| key.0 != *copy || named(key));
+        self.keep(|key| key.0 != *copy || named(key));
         for window in &scene.windows {
-            let key = (name.to_owned(), window.id.clone());
+            let key = (copy.clone(), window.id.clone());
             if self.closed.contains(&key) {
                 continue;
             }
@@ -74,8 +192,10 @@ impl ModWindows {
             let mut open = at.map_or_else(
                 || Open {
                     key: key.clone(),
+                    name: mod_view::plain_name(scene.source.name().unwrap_or_default()),
                     window: window.clone(),
                     state: ModViewState::default(),
+                    refused: false,
                 },
                 |at| self.open.remove(at),
             );
@@ -84,14 +204,10 @@ impl ModWindows {
             let at = at.unwrap_or(self.open.len());
             self.open.insert(at, open);
         }
-        let dragged = self.drag.as_ref().map(|(key, _)| key);
-        if dragged.is_some_and(|key| !self.open.iter().any(|open| open.key == *key)) {
-            self.drag = None;
-        }
     }
 
     fn close(&mut self, key: &Key) {
-        self.open.retain(|open| open.key != *key);
+        self.keep(|open| open != key);
         self.closed.push(key.clone());
         self.drag = None;
     }
@@ -141,9 +257,8 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if let Some(scene) = &self.shell.mod_view.scene {
-            self.shell.mod_windows.follow(scene);
-        }
+        let mods = self.mods_with_windows();
+        self.shell.mod_windows.follow(&mods);
         if self.shell.mod_windows.open.is_empty() {
             return Vec::new();
         }
@@ -156,13 +271,15 @@ impl Smoke {
         for open in &mut windows.open {
             let place = windows.places.get(&open.key).copied().unwrap_or_default();
             let rect = place.drawn(&open.window, safe);
-            open.state.faded = faded;
+            open.state.faded = faded || open.refused;
             open.state.copy_on_select = copies;
             drawn.push(draw(open, rect, front_layers.clone(), cx));
         }
         if windows.drag.is_some() {
             drawn.push(follow_pointer(cx));
         }
+        // The last element: what the windows show did no harm.
+        drawn.extend(self.mod_load_mark(cx));
         drawn
     }
 
@@ -188,10 +305,16 @@ impl Smoke {
             cx.notify();
             return;
         }
+        let origin = matches!(hit, mod_view::Hit::Tap(_) | mod_view::Hit::Key(_))
+            .then(|| self.viewed_origin());
         let mut open = self.shell.mod_windows.open.iter_mut();
-        if let Some(open) = open.find(|open| open.key == *key)
-            && mod_view::deliver(&mut open.state, hit, cx)
-        {
+        let Some(open) = open.find(|open| open.key == *key) else {
+            return;
+        };
+        if let Some(origin) = origin {
+            open.state.seen_from(origin);
+        }
+        if mod_view::deliver(&mut open.state, hit, cx) {
             cx.notify();
         }
     }
@@ -208,15 +331,14 @@ fn draw(
         let name = format!("mod-window-{id}{part}");
         move || name
     };
-    let focus = open.state.focus.get_or_insert_with(|| cx.focus_handle());
-    let focus = focus.clone();
+    let focus = open.state.focus_handle(cx);
     let (weak, key) = (cx.entity().downgrade(), open.key.clone());
     let route: mod_view::Route = Rc::new(move |hit, _, cx| {
         // The view may be gone; nothing to route then.
         let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, cx));
     });
     let title = if open.window.title.is_empty() {
-        open.key.0.clone()
+        open.name.clone()
     } else {
         open.window.title.clone()
     };

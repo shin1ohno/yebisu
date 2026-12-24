@@ -5,7 +5,7 @@ use super::events::EVENT_CAPACITY;
 use super::fixtures::{Session, callback, dim, method, publication, style, with, with_field};
 use super::*;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
-use yebisu_mod_wire::{Component, EntityConfig, Node, Op};
+use yebisu_mod_wire::{Argument, Component, EntityConfig, Node, Op};
 
 fn adopt(nodes: Vec<Node>) -> Scene {
     ok(ok(Session::new()).adopt(ok(publication(1, 1, nodes))))
@@ -58,7 +58,7 @@ fn issue_597_a_mod_learns_whether_its_text_is_cut(cx: &mut TestAppContext) {
     let text = |words: &str| {
         let clamp = Op::ParamStyle {
             name: "line_clamp".into(),
-            args: vec![yebisu_mod_wire::Argument::Number(3.)],
+            args: vec![Argument::Number(3.)],
         };
         let ops = vec![
             ok(style("w_full")),
@@ -262,4 +262,31 @@ fn a_new_publication_tells_the_size_of_a_new_node_only() {
     assert_eq!(publish(1, Component::Div), 1);
     assert_eq!(publish(2, Component::Div), 0);
     assert_eq!(publish(3, Component::VFlex), 1);
+}
+
+#[test]
+fn a_shape_that_is_reported_stays_a_node_of_its_own() {
+    let shape = |ops: Vec<Op>| {
+        let mut all = vec![
+            method("move_to", vec![Argument::Number(0.), Argument::Number(0.)]),
+            method("line_to", vec![Argument::Number(9.), Argument::Number(9.)]),
+        ];
+        all.extend(ops);
+        with(Component::Path, None, &[], all)
+    };
+    for (name, count) in [
+        (None, 1),
+        (Some(tables::ON_HOVER), 3),
+        (Some(tables::ON_SIZE_CHANGE), 3),
+        (Some(tables::ON_TEXT_LAYOUT), 3),
+    ] {
+        let reported = name.map(|name| callback(name, 4));
+        let scene = adopt(vec![
+            with(Component::Div, None, &[1, 2, 3], vec![]),
+            shape(vec![]),
+            shape(reported.into_iter().collect()),
+            shape(vec![]),
+        ]);
+        assert_eq!(scene.nodes[0].children.len(), count, "{name:?}");
+    }
 }

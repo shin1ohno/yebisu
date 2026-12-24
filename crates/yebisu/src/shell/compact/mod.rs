@@ -192,7 +192,8 @@ impl Smoke {
             controls.tab_row_trailing.max(HEADER_SPACING),
             cx,
         );
-        let status = self.render_compact_status(cx);
+        let withdrawn = self.withdrawn_mod_regions(window);
+        let status = self.render_compact_status(&withdrawn, cx);
         let panel = match self.shell.single_pane.compact.panel {
             Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
             Some(Panel::Tabs) => Some(self.render_compact_tabs(cx)),
@@ -361,7 +362,11 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn render_compact_status(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_compact_status(
+        &mut self,
+        withdrawn: &[layout::Region],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let state = self.chrome_state();
         self.observe_disconnect(state.connected, cx);
         let (line, accessibility_label) = self.compact_status_labels(&state);
@@ -380,7 +385,8 @@ impl Smoke {
             } else {
                 color::RED
             }))
-            .child(div().min_w_0().truncate().child(line))
+            .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(self.render_mods_status(withdrawn, cx))
             .into_any_element()
     }
 

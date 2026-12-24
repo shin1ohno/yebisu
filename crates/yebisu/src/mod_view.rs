@@ -121,6 +121,8 @@ pub(crate) struct ModViewState {
     /// The space the drawn view belongs to, and the views of others.
     place: Option<Place>,
     kept: Vec<keep::View>,
+    /// The drawn view came along from another space.
+    carried: bool,
     /// The newest publication of the runner, in whichever space. A runner
     /// never reuses a generation, so an older one is an older publication.
     newest: Option<(scene::Source, u64, u64)>,
@@ -145,6 +147,16 @@ impl ModViewState {
         self.focus.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
+    /// Takes what this state holds of the window: its pictures and its focus.
+    /// It goes on without them when it is drawn again.
+    pub(crate) fn hand_over(&mut self) -> Self {
+        Self {
+            pictures: std::mem::take(&mut self.pictures),
+            focus: self.focus.take(),
+            ..Self::default()
+        }
+    }
+
     /// Takes over the region from the mod that was in it.
     pub(crate) fn take_region(&mut self, before: &mut Self) {
         self.requested = before.requested;
@@ -152,6 +164,10 @@ impl ModViewState {
         self.faded = before.faded;
         self.copy_on_select = before.copy_on_select;
         self.origin.clone_from(&before.origin);
+        self.pointer = before.pointer;
+        // The store goes over to the next scene and gives back its textures;
+        // a mod that is not drawn holds none.
+        std::mem::swap(&mut self.pictures, &mut before.pictures);
     }
 
     /// Takes the result of a background decode. Decodes can finish in any
@@ -210,6 +226,7 @@ impl ModViewState {
         self.lists.keep(&scene);
         self.newest = Some((scene.source.clone(), scene.generation, scene.pub_rev));
         self.scene = Some(Arc::new(scene));
+        self.carried = false;
         self.error = None;
     }
 

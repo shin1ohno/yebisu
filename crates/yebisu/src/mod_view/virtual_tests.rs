@@ -1,9 +1,13 @@
 //! Lists of many rows: only what shows is laid out, the runner's scroll
 //! request is carried out exactly, and the offset is told.
 use super::draw_tests::{Host, SLOT_H, SLOT_W, SLOT_X, SLOT_Y, bounds, frame, host_scene, ok};
-use super::fixtures::{Session, dim, publication, style, with, with_list};
+use super::fixtures::{
+    Session, callback, dim, manifest, picture, publication, style, with, with_list,
+};
 use super::*;
-use gpui::{Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
 use yebisu_mod_wire::{
     Component, Counter, EntityState, ListKind, ListSizes, Node, Point, Publish, ScrollRequest,
     SubscriptionEvent,
@@ -243,7 +247,8 @@ fn issue_1743_ten_thousand_rows_cost_only_what_shows(cx: &mut TestAppContext) {
     let said = vcx
         .debug_bounds("mod-list-unsent-1")
         .unwrap_or_else(|| panic!("blank rows say nothing"));
-    assert_eq!(f32::from(said.top()), SLOT_Y);
+    // The words are 8 points inside their line.
+    assert_eq!(f32::from(said.top()), SLOT_Y + 8.);
     // One row more is refused by the pinned wire; the notice names why.
     let refused = ok(Session::new()).adopt(list(10_001));
     let words = "a list has 10001 rows; 10000 is the most";
@@ -291,4 +296,108 @@ fn a_kept_list_starts_where_the_runner_has_it() {
     };
     lists.view(&list).handle.set_offset(point(px(0.), px(-10.)));
     assert_eq!(fork.view(&list).handle.offset().y, px(-300.));
+}
+
+/// A virtual list of 60 rows 40 points high, whose second row is `row`, node
+/// 3 of the view, with the nodes `inside` it from node 62 on.
+fn list_with(row: Node, inside: Vec<Node>) -> Publish {
+    let rows: Vec<usize> = (2..62).collect();
+    let mut nodes = vec![column(), with(Component::VirtualList, None, &rows, vec![])];
+    let text = || with(Component::Text, Some("row"), &[], vec![]);
+    nodes.extend((0..60).map(|_| text()));
+    nodes[3] = row;
+    nodes.extend(inside);
+    let publish = ok(publication(1, 1, nodes));
+    let sizes = ListSizes::Sizes(vec![40.; 60]);
+    ok(with_list(publish, 1, ListKind::Virtual, 60, sizes))
+}
+
+#[gpui::test]
+fn a_picture_in_a_row_is_drawn_and_comes_back_with_its_row(cx: &mut TestAppContext) {
+    let row = with(Component::HFlex, None, &[62], vec![dim("h", 40.)]);
+    let ops = vec![dim("w", 40.), dim("h", 40.)];
+    let image = ok(picture(Component::Image, "grid", ops));
+    let mut publish = list_with(row, vec![image]);
+    publish.asset_manifests = vec![ok(manifest("grid"))];
+    let (view, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+    for _ in 0..3 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    // Shrunk to its place: only drawing it makes a rendition.
+    let made = |view: &Entity<Host>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |host, _| host.state.pictures.variants(62).len())
+    };
+    assert_eq!(frame(cx, 62), (0., 40., 40., 40.));
+    assert_eq!(made(&view, cx), 1);
+    scroll(cx, -1_000.);
+    assert!(!painted(cx, 62));
+    scroll(cx, 1_000.);
+    assert!(painted(cx, 62));
+    assert_eq!(made(&view, cx), 1);
+}
+
+#[gpui::test]
+fn issue_5_a_row_tells_when_the_pointer_comes_and_goes(cx: &mut TestAppContext) {
+    let ops = vec![dim("h", 40.), callback(tables::ON_HOVER, 9)];
+    let row = with(Component::Text, Some("row"), &[], ops);
+    let scene = ok(ok(Session::new()).adopt(list_with(row, vec![])));
+    let (view, cx) = host_scene(cx, scene);
+    let over = bounds(cx, 3).center();
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.simulate_mouse_move(over + point(px(0.), px(200.)), None, Modifiers::none());
+    cx.run_until_parked();
+    let events = view.update(cx, |host, _| host.state.events.drain());
+    let hovers: Vec<_> = events
+        .iter()
+        .map(|e| (e.target, e.callback, e.kind))
+        .collect();
+    let hover = |over| (3, 9, EventKind::Hover(over));
+    assert_eq!(hovers, [hover(true), hover(false)]);
+}
+
+#[gpui::test]
+fn issue_1984_a_placeholder_in_a_row_stands_for_all_in_it(cx: &mut TestAppContext) {
+    let row = with(Component::Table, None, &[62], vec![]);
+    let inside = with(Component::Text, Some("cell"), &[], vec![]);
+    let scene = ok(ok(Session::new()).adopt(list_with(row, vec![inside])));
+    let (_, cx) = host_scene(cx, scene);
+    assert!(cx.debug_bounds("mod-unknown-3").is_some());
+    assert!(!painted(cx, 62));
+}
+
+#[gpui::test]
+fn a_row_draws_only_what_the_frame_has_left(cx: &mut TestAppContext) {
+    // One text of nearly all the blocks a view may have. Drawn twice above
+    // the list, it is all that a frame draws.
+    let clipped = vec![dim("h", 10.), ok(style("overflow_hidden"))];
+    for (above, spent) in [(vec![3], false), (vec![3, 3], true)] {
+        let nodes = vec![
+            with(
+                Component::VFlex,
+                None,
+                &[1, 2],
+                vec![ok(style("size_full"))],
+            ),
+            with(Component::Div, None, &above, clipped.clone()),
+            with(Component::VirtualList, None, &[3], vec![]),
+            Node {
+                text_format: Some(yebisu_mod_wire::TextFormat::Markdown),
+                ..with(
+                    Component::TextView,
+                    Some(&"- a\n".repeat(2_990)),
+                    &[],
+                    vec![],
+                )
+            },
+        ];
+        let publish = ok(publication(1, 1, nodes));
+        let sizes = ListSizes::Sizes(vec![40.]);
+        let publish = ok(with_list(publish, 2, ListKind::Virtual, 1, sizes));
+        let (_, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+        // Painted last: the text in the row.
+        let row = frame(cx, 3);
+        assert_eq!(row.1, 10.);
+        assert_eq!(row.3 < 1_000., spent, "{row:?}");
+    }
 }

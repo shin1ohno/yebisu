@@ -242,11 +242,16 @@ impl Session {
 
     /// The session of the one copy of mod `name`.
     pub(crate) fn named(name: &str) -> Result<Self> {
+        Self::of_copy(name, name)
+    }
+
+    /// The session of the copy `copy_id` of mod `name`.
+    pub(crate) fn of_copy(copy_id: &str, name: &str) -> Result<Self> {
         let tables = tables();
         let limits = wire::NegotiatedLimits::default();
         let nonce = id(9)?;
         let copy = wire::CopyInfo {
-            id: name.into(),
+            id: copy_id.into(),
             incarnation: id(3)?,
             r#mod: wire::ModIdentity {
                 location: wire::ModLocation::HerdrApp,

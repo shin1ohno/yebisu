@@ -22,12 +22,19 @@ pub(super) struct View {
     selection: Option<Selection>,
     lists: Lists,
     reports: Reports,
+    carried: bool,
 }
 
 impl ModViewState {
     /// The place it is in has this name now.
     pub(crate) fn locate(&mut self, place: &Place) {
         self.place = Some(place.clone());
+    }
+
+    /// Whether the mod published the drawn view for the space it is in, and
+    /// not for one the person was in before.
+    pub(crate) fn is_of_here(&self) -> bool {
+        !self.carried
     }
 
     /// Goes to `place`. Its own view comes back; a place that has none yet
@@ -52,11 +59,13 @@ impl ModViewState {
                 selection: self.selection.take(),
                 lists: std::mem::replace(&mut self.lists, lists),
                 reports: self.reports.clone(),
+                carried: self.carried,
             });
             if self.kept.len() > KEPT {
                 self.kept.remove(0);
             }
         }
+        self.carried = true;
         if let Some(view) = back {
             self.scene = Some(view.scene);
             self.error = view.error;
@@ -64,6 +73,7 @@ impl ModViewState {
             self.selection = view.selection;
             self.lists = view.lists;
             self.reports = view.reports;
+            self.carried = view.carried;
         }
     }
 }
