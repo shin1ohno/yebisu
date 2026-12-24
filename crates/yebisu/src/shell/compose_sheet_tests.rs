@@ -8,6 +8,8 @@ use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration, point, px
 mod field;
 #[path = "compose_sheet_tests/fixture.rs"]
 mod fixture;
+#[path = "compose_sheet_tests/media.rs"]
+mod media;
 #[path = "compose_sheet_tests/photos.rs"]
 mod photos;
 #[path = "compose_sheet_tests/send.rs"]

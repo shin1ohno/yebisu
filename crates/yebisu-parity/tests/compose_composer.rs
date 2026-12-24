@@ -101,10 +101,17 @@ fn photos_load_show_and_leave() -> Result<()> {
         sheet.update(Msg::PickPhotos),
         [Effect::PresentPhotos {
             screenshots: false,
-            limit: 8
+            limit: 1
         }]
     );
     sheet.update(loading(1, "IMG_1.HEIC"));
+    assert_eq!(
+        sheet.update(Msg::PickPhotos),
+        [Effect::PresentPhotos {
+            screenshots: false,
+            limit: 7
+        }]
+    );
     sheet.update(loading(2, "a\n\u{202e}b\u{1b}"));
     assert_eq!(sheet.can_send(), Err(Error::NotReady("a photo")));
     sheet.update(ready(1, 2_000));

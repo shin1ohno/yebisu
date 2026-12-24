@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, Context, Div, MouseButton, Rgba, Role, Stateful, Toggled, Window, div, prelude::*,
     px, rgb,
 };
-use yebisu_parity::compose::{Attachment, AttachmentState, Msg, Phase};
+use yebisu_parity::compose::{Attachment, AttachmentState, Dictating, Msg, Phase};
 
 pub(super) const WIDTH: f32 = 720.;
 pub(super) const SIDE_MARGIN: f32 = 32.;
@@ -61,6 +61,11 @@ impl Smoke {
         self.install_compose_key(window, cx);
         self.open_wanted_compose(window, cx);
         let field = self.compose_field()?;
+        if std::mem::take(&mut self.shell.compose.refocus) {
+            let focus = field.read(cx).focus_handle();
+            focus.focus(window, cx);
+            window.request_virtual_keyboard();
+        }
         let available = window.fully_visible_bounds();
         let notice = self.compose_notice(cx);
         let below = if notice.is_some() { NOTICE } else { 0. };
@@ -293,6 +298,11 @@ impl Smoke {
             .as_ref()
             .map(|open| open.field.read(cx).composer().view());
         let press_return = view.as_ref().is_some_and(|view| view.press_return);
+        let (dictate, listens) = match view.as_ref().map(|view| view.dictating) {
+            Some(Dictating::Listening(_)) => ("Stop dictation", true),
+            Some(Dictating::Finishing(_)) => ("Finishing…", true),
+            _ => ("Dictate", false),
+        };
         let can_send = view
             .as_ref()
             .is_some_and(|view| view.can_send || view.send_again);
@@ -308,9 +318,35 @@ impl Smoke {
             .items_center()
             .gap(px(metric::INLINE_GAP))
             .child(
+                tool("compose-photo", "Photo")
+                    .children(qa_ax::mark(ids::COMPOSE_PHOTO, "Photo"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.tell_compose(Msg::PickPhotos, window, cx);
+                    })),
+            )
+            .child(
+                tool("compose-screenshot", "Screenshot")
+                    .children(qa_ax::mark(ids::COMPOSE_SCREENSHOT, "Screenshot"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.tell_compose(Msg::PickScreenshot, window, cx);
+                    })),
+            )
+            .child(
                 tool("compose-paste", "Paste")
                     .children(qa_ax::mark(ids::COMPOSE_PASTE, "Paste"))
                     .on_click(cx.listener(|this, _, window, cx| this.paste_in_compose(window, cx))),
+            )
+            .child(
+                tool("compose-dictate", dictate)
+                    .when(listens, |button| {
+                        button
+                            .bg(rgb(color::RED))
+                            .text_color(rgb(color::BACKGROUND))
+                    })
+                    .children(qa_ax::mark(ids::COMPOSE_DICTATE, dictate))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.tell_compose(Msg::DictateToggle, window, cx);
+                    })),
             )
             .child(div().flex_1())
             .child(

@@ -1,0 +1,59 @@
+[package]
+name = "yebisu-native"
+description = "yebisu's photo picker and dictation: the iPadOS services that need UIKit objects of their own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+# The versions that herdr-uikit and rodio already build. PhotosUI and Speech
+# have no crate here: the few classes that are used are in src/bindings.rs.
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["block2", "objc2", "std"] }
+objc2 = "0.6.4"
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+    "AVAudioApplication",
+    "AVAudioBuffer",
+    "AVAudioEngine",
+    "AVAudioFormat",
+    "AVAudioIONode",
+    "AVAudioNode",
+    "AVAudioSession",
+    "AVAudioSessionTypes",
+    "AVAudioTime",
+    "AVAudioTypes",
+    "block2",
+    "std",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "NSArray",
+    "NSData",
+    "NSEnumerator",
+    "NSError",
+    "NSItemProvider",
+    "NSLocale",
+    "NSObject",
+    "NSOperation",
+    "NSProgress",
+    "NSSet",
+    "NSString",
+    "block2",
+    "std",
+] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
+    "UIImage",
+    "UIPresentationController",
+    "UIResponder",
+    "UIViewController",
+    "objc2-core-foundation",
+    "block2",
+    "std",
+] }
+raw-window-handle = "0.6.2"

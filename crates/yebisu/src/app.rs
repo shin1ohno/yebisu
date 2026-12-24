@@ -299,6 +299,11 @@ impl Smoke {
                 ) {
                     this.host_entry_suspended = true;
                     this.retire_host_entry(cx);
+                    // Not when only inactive: the question for the microphone
+                    // makes the app inactive too.
+                    if phase != gpui::AppLifecyclePhase::Inactive {
+                        this.pause_compose(cx);
+                    }
                 } else {
                     this.host_entry_suspended = false;
                 }

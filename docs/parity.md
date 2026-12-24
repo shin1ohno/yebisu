@@ -27,3 +27,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
 
 `crates/yebisu-parity` holds the rules with no GPUI, UIKit, clock, thread, file or network, so the iPad app and the
 browser demo run the same code. The app side is under `crates/yebisu/src/shell/`.
+
+Compose is `shell/compose_sheet.rs` and its folder. Apple's photo picker and recognizer are in `crates/yebisu-native`,
+the one new place with `unsafe` code; its crate has no GPUI and is empty on other systems. The app reads both through
+the traits of `compose_sheet/services.rs`, which the host tests replace. Dictation uses Apple's recognizer, on the iPad
+where it can; a speech model to download is not part of yebisu. `docs/device-check.md` has the owner's steps.

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/yebisu", "crates/yebisu-et", "crates/yebisu-parity"]
+members = ["crates/yebisu", "crates/yebisu-et", "crates/yebisu-native", "crates/yebisu-parity"]
 resolver = "2"
 
 [workspace.package]

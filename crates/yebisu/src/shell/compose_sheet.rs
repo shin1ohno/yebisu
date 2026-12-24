@@ -8,8 +8,10 @@
 mod field;
 mod host_files;
 mod lines;
+mod media;
 mod photos;
 mod send;
+pub(crate) mod services;
 mod view;
 
 pub(crate) use field::ComposeField;
@@ -26,7 +28,7 @@ use gpui::{AppContext as _, Context, Entity, Keystroke, Subscription, Window};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_core_client::wire::StatusState;
 use std::time::Instant;
-use yebisu_parity::compose::{Desk, DraftKey, Effect, Msg, Reader, Target, clean};
+use yebisu_parity::compose::{Desk, DictationId, DraftKey, Effect, Msg, Reader, Target, clean};
 
 pub(crate) const LABEL: &str = "Compose";
 /// The hardware key that opens the sheet, and closes it again.
@@ -42,6 +44,13 @@ pub(crate) struct ComposeState {
     open: Option<OpenSheet>,
     sending: Option<send::Sending>,
     photos: photos::Photos,
+    pub(crate) services: services::Services,
+    /// The photo picker, or the photos of it that still load.
+    picking: Option<media::Picking>,
+    /// The dictation whose words the sheet takes.
+    dictating: Option<DictationId>,
+    /// The picker closed: the next frame gives the field the keyboard.
+    refocus: bool,
     /// How a photo gets to a Herdr 1 host; `None` is over SSH.
     pub(crate) host_files: Option<host_files::Put>,
     /// Where the times that the desk gets begin.
@@ -281,8 +290,7 @@ impl Smoke {
             FieldEvent::Paste => self.paste_in_compose(window, cx),
             FieldEvent::Effect(Effect::Send) => self.send_compose(window, cx),
             FieldEvent::Effect(Effect::Close) => self.keep_compose(window, cx),
-            // The buttons for these come with their services.
-            FieldEvent::Effect(_) => {}
+            FieldEvent::Effect(effect) => self.run_media(effect, window, cx),
         }
     }
 
@@ -291,21 +299,30 @@ impl Smoke {
         let Some(field) = self.compose_field() else {
             return;
         };
-        let notice = match crate::handoff_clipboard::read(false, cx) {
+        match crate::handoff_clipboard::read(false, cx) {
             Ok(Payload::Text(text)) => {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
-                None
             }
-            Ok(Payload::Image(bytes)) => {
-                self.attach_photo("Pasted image", bytes, cx);
-                None
+            Ok(Payload::Image(bytes)) => self.attach_photo("Pasted image", bytes, cx),
+            Err(error) => {
+                self.tell_compose_notice(crate::core_paste_view::paste_error(error), cx);
             }
-            Err(error) => Some(crate::core_paste_view::paste_error(error)),
-        };
-        if let Some(open) = &mut self.shell.compose.open {
-            open.notice = notice;
         }
         cx.notify();
+    }
+
+    /// Shows `reason` in the sheet until the message changes. The change that
+    /// led here is still being told, so the text comes after it.
+    fn tell_compose_notice(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        let (this, reason) = (cx.entity(), reason.into());
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                if let Some(open) = &mut this.shell.compose.open {
+                    open.notice = Some(reason);
+                }
+                cx.notify();
+            });
+        });
     }
 
     /// The sheet closed: its text stays as the draft of its pane.
@@ -318,6 +335,7 @@ impl Smoke {
             self.notifications.set_status(format!("Compose: {error}"));
         }
         let composed = field.composed();
+        self.leave_media();
         self.leave_compose(composed, window, cx);
     }
 

@@ -69,6 +69,7 @@ type NamedFile = (String, Arc<Vec<u8>>);
 impl Smoke {
     /// Runs on the 33 ms app timer.
     pub(crate) fn poll_compose(&mut self, cx: &mut Context<Self>) {
+        self.poll_media(cx);
         self.step_compose(cx);
         if crate::qa_ax::enabled() {
             let state = self.compose_qa(cx);
@@ -107,6 +108,7 @@ impl Smoke {
             return;
         };
         self.shell.compose.open = None;
+        self.leave_media();
         self.shell.compose.sending = Some(Sending {
             id,
             target,

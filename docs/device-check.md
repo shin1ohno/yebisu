@@ -825,6 +825,33 @@ trackpad, hardware keyboard, native-menu, suspension, or network behavior.
 The app does not chmod or delete uploads. It uses the existing core connection,
 keeps text priority, and preserves Herdr 1's 16 MiB image limit.
 
+## Compose (owner, physical iPad)
+
+The host tests send real touches and check what a private peer receives, on Herdr 1 and Herdr 2. They cannot show
+UIKit, a Japanese IME, the photo library or a microphone. Use a disposable terminal; `cat -v` shows what arrives.
+
+- [ ] **Japanese, software keyboard.** Tap Compose in the status bar. With the kana and the romaji keyboard type
+  `にほんごのながいぶん` over three rows and convert it. The candidates stay next to the underlined text on every row,
+  and nothing appears in the terminal behind the sheet.
+- [ ] **Japanese, hardware keyboard.** The same with Control-Space to switch. Return confirms the candidate and adds no
+  line; the next Return adds one line. Tap Send while text is still underlined: it arrives once.
+- [ ] **Spelling.** Type `teh cat`: iPadOS corrects it and starts sentences with a capital. In the terminal it does
+  neither.
+- [ ] **One paste.** In `cat -v` send two lines with Return on: one paste, then one new line. In Claude Code and in
+  Codex the message is submitted, not left in the input. Also send `2` while Claude Code asks for a permission.
+- [ ] **Keyboard.** Command-E opens and closes the sheet. Command-Return sends. Shift-Return and Return make one line.
+  Option with the arrows moves by word.
+- [ ] **Photo.** Tap Photo, type in the picker's own search field, choose a portrait photo from the camera and a HEIC
+  photo, and send. On the host both files are upright, and the agent reads both paths. Repeat on Herdr 1 and Herdr 2.
+  Swipe the picker down: nothing is added and the keyboard comes back.
+- [ ] **Screenshot.** Tap Screenshot: only screenshots show, and one tap chooses. Then copy a screenshot and tap Paste.
+- [ ] **Dictation.** Tap Dictate and allow both questions. Speak Japanese, wait two seconds, speak again: the first
+  words stay. Edit a word by keyboard: the microphone stops (the orange dot goes). A notification sound still plays
+  after dictation. Repeat after refusing in Settings: the sheet says what to allow.
+- [ ] **Keyboard dictation.** The microphone key of the software keyboard writes into the sheet, too.
+- [ ] **Away.** With text and a photo in the sheet, switch to another app for a minute and come back: both are there,
+  and the message goes to the same pane.
+
 ## SH1-152
 
 以下は owner が実機 iPad（M5）で行う14項目です。Simulator の成功では完了にしません。

@@ -1,0 +1,278 @@
+//! The photo picker and the microphone, with services that the test drives.
+use super::*;
+use crate::shell::compose_sheet::services::{Heard, PhotoPicker, Picked, Speech};
+use gpui::{VisualTestContext, Window};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use yebisu_parity::compose::{AttachFailure, DictateFailure};
+
+#[derive(Default)]
+struct Script {
+    calls: Vec<String>,
+    picked: VecDeque<Picked>,
+    heard: Vec<Heard>,
+    refuse: bool,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Rc<RefCell<Script>>);
+
+impl Fake {
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.borrow_mut().calls)
+    }
+    fn call(&self, name: &str) {
+        self.0.borrow_mut().calls.push(name.into());
+    }
+}
+
+impl PhotoPicker for Fake {
+    fn present(
+        &mut self,
+        _: &Window,
+        screenshots: bool,
+        photos: usize,
+    ) -> Result<(), &'static str> {
+        self.call(&format!("present {screenshots} {photos}"));
+        if self.0.borrow().refuse {
+            return Err("Close the other panel first.");
+        }
+        Ok(())
+    }
+    fn next_event(&mut self) -> Option<Picked> {
+        self.0.borrow_mut().picked.pop_front()
+    }
+    fn close(&mut self) {
+        self.call("close");
+    }
+}
+
+impl Speech for Fake {
+    fn start(&mut self) -> Result<(), DictateFailure> {
+        self.call("start");
+        if self.0.borrow().refuse {
+            return Err(DictateFailure::Unavailable);
+        }
+        Ok(())
+    }
+    fn heard(&mut self) -> Vec<Heard> {
+        std::mem::take(&mut self.0.borrow_mut().heard)
+    }
+    fn stop(&mut self) {
+        self.call("stop");
+    }
+    fn cancel(&mut self) {
+        self.call("cancel");
+    }
+}
+
+fn faked(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Fake {
+    let fake = Fake::default();
+    view.update(cx, |this, _| {
+        this.shell.compose.services.photos = Box::new(fake.clone());
+        this.shell.compose.services.speech = Box::new(fake.clone());
+    });
+    fake
+}
+
+fn png() -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap_or_else(|error| panic!("{error}"));
+    out.into_inner()
+}
+
+fn hear(view: &Entity<Smoke>, cx: &mut VisualTestContext, fake: &Fake, heard: Heard) {
+    fake.0.borrow_mut().heard.push(heard);
+    tick(view, cx);
+    cx.run_until_parked();
+}
+
+fn words(text: &str, end: bool) -> Heard {
+    Heard::Words {
+        text: text.into(),
+        end,
+    }
+}
+
+#[gpui::test]
+fn picked_photos_load_in_order_and_go_with_the_message(cx: &mut TestAppContext) {
+    let probe = crate::core_mock::paste::Probe {
+        bracketed: true,
+        ..Default::default()
+    };
+    let (view, cx, peer) = connected_to(cx, true, probe);
+    let fake = faked(&view, cx);
+    let field = open(&view, cx);
+    type_text(&view, cx, "look");
+    // The first photo takes one tap in the picker; then several can follow.
+    tap(cx, "compose-photo");
+    assert_eq!(fake.calls(), ["present false 1"]);
+    let focused = |cx: &mut VisualTestContext| {
+        let focus = field.read_with(cx, |field, _| field.focus_handle());
+        cx.update(|window, _| focus.is_focused(window))
+    };
+    assert!(!focused(cx), "the picker has the keyboard");
+    fake.0.borrow_mut().picked.extend([
+        Picked::Closed { photos: 3 },
+        Picked::Loaded {
+            index: 1,
+            bytes: png(),
+        },
+        Picked::Failed {
+            index: 2,
+            failure: AttachFailure::Unreadable,
+        },
+    ]);
+    tick(&view, cx);
+    cx.run_until_parked();
+    assert!(focused(cx), "the message has it again");
+    let can_send = |cx: &mut VisualTestContext| {
+        field.read_with(cx, |field, _| field.composer().view().can_send)
+    };
+    // One photo still loads and one failed.
+    assert!(!can_send(cx));
+    tap(cx, "compose-remove-2");
+    assert!(!can_send(cx));
+    fake.0.borrow_mut().picked.push_back(Picked::Loaded {
+        index: 0,
+        bytes: png(),
+    });
+    until(&view, cx, |this| this.shell.compose.picking.is_none());
+    cx.run_until_parked();
+    assert!(can_send(cx));
+    press_return(&view, cx, false);
+    tap(cx, "compose-send");
+    assert_eq!(
+        peer.wait(&view, cx, 1),
+        ["paste:look /state\\ with\\ space/paste-0.png \
+             /state\\ with\\ space/paste-1.png"]
+    );
+}
+
+#[gpui::test]
+fn the_screenshot_button_asks_for_one_and_a_closed_picker_adds_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    let field = open(&view, cx);
+    tap(cx, "compose-screenshot");
+    assert_eq!(fake.calls(), ["present true 1"]);
+    fake.0
+        .borrow_mut()
+        .picked
+        .push_back(Picked::Closed { photos: 0 });
+    tick(&view, cx);
+    cx.run_until_parked();
+    field.read_with(cx, |field, _| {
+        assert!(field.composer().view().photos.is_empty());
+    });
+    fake.0.borrow_mut().refuse = true;
+    tap(cx, "compose-photo");
+    assert!(cx.debug_bounds("compose-notice").is_some());
+    // A sheet that closes under the picker takes it away.
+    fake.0.borrow_mut().refuse = false;
+    tap(cx, "compose-photo");
+    fake.calls();
+    cx.simulate_keystrokes("cmd-e");
+    assert_eq!(fake.calls(), ["close"]);
+}
+
+#[gpui::test]
+fn a_photo_that_loads_after_the_sheet_closed_is_in_the_draft(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    type_text(&view, cx, "later");
+    tap(cx, "compose-photo");
+    fake.0
+        .borrow_mut()
+        .picked
+        .push_back(Picked::Closed { photos: 1 });
+    tick(&view, cx);
+    tap(cx, "compose-close");
+    fake.0.borrow_mut().picked.push_back(Picked::Loaded {
+        index: 0,
+        bytes: png(),
+    });
+    until(&view, cx, |this| this.shell.compose.picking.is_none());
+    cx.run_until_parked();
+    let field = open(&view, cx);
+    field.read_with(cx, |field, _| assert!(field.composer().view().can_send));
+}
+
+/// App Store review 14604746690 asks for this button.
+#[gpui::test]
+fn dictated_words_replace_each_other_and_go_after_the_typed_text(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    let field = open(&view, cx);
+    type_text(&view, cx, "fix ");
+    tap(cx, "compose-dictate");
+    assert_eq!(fake.calls(), ["start"]);
+    for part in ["the", "the test"] {
+        hear(&view, cx, &fake, words(part, false));
+        assert_eq!(text(&view, cx), format!("fix {part}"));
+        // The cursor stays with the words.
+        let end = 4 + part.len();
+        field.read_with(cx, |field, _| {
+            assert_eq!(field.composer().editor().selected(), end..end);
+        });
+    }
+    tap(cx, "compose-dictate");
+    assert_eq!(fake.calls(), ["stop"]);
+    hear(&view, cx, &fake, words("the test", true));
+    hear(&view, cx, &fake, Heard::Done);
+    assert_eq!(text(&view, cx), "fix the test");
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    press_return(&view, cx, true);
+    tap(cx, "compose-send");
+    assert_eq!(peer.wait(&view, cx, 2), ["paste:fix the test", "key:enter"]);
+}
+
+#[gpui::test]
+fn typing_sending_and_the_background_turn_the_microphone_off(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    let start = |cx: &mut VisualTestContext| {
+        tap(cx, "compose-dictate");
+        fake.calls();
+        fake.0.borrow_mut().heard.push(words("one", false));
+        tick(&view, cx);
+        cx.run_until_parked();
+    };
+    start(cx);
+    type_text(&view, cx, "!");
+    assert_eq!(fake.calls(), ["cancel"]);
+    hear(&view, cx, &fake, words("one two", false));
+    assert_eq!(text(&view, cx), "one!", "late words change nothing");
+    start(cx);
+    view.update(cx, |this, cx| this.pause_compose(cx));
+    cx.run_until_parked();
+    assert_eq!(fake.calls(), ["cancel"]);
+    assert_eq!(text(&view, cx), "one! one");
+    start(cx);
+    press_return(&view, cx, false);
+    tap(cx, "compose-send");
+    assert_eq!(fake.calls(), ["cancel"]);
+    assert_eq!(peer.wait(&view, cx, 1), ["paste:one! one one"]);
+}
+
+#[gpui::test]
+fn a_refused_microphone_says_why_and_keeps_the_text(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    let field = open(&view, cx);
+    type_text(&view, cx, "typed");
+    tap(cx, "compose-dictate");
+    hear(&view, cx, &fake, Heard::Failed(DictateFailure::Denied));
+    assert_eq!(text(&view, cx), "typed");
+    let notice = field.read_with(cx, |field, _| {
+        field.composer().view().notice.map(ToString::to_string)
+    });
+    assert!(notice.is_some_and(|notice| notice.contains("Settings")));
+    fake.0.borrow_mut().refuse = true;
+    tap(cx, "compose-dictate");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("compose-notice").is_some());
+}
