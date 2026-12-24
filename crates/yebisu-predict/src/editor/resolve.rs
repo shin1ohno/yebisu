@@ -468,6 +468,22 @@ impl Editor {
             let Some(view) = self.view(count).cloned() else {
                 continue;
             };
+            if view.mode == Mode::Unknown && matches!(sign, None | Some(Mode::Insert)) {
+                // Which of the letters were commands only the text can tell.
+                let least = if sign.is_some() { 3 } else { 4 };
+                if self.tail_stands(count, least, grid, caret) {
+                    self.adopt(
+                        count,
+                        View {
+                            mode: Mode::Insert,
+                            ..view
+                        },
+                        grid,
+                    );
+                    return self.base.as_ref().is_some_and(View::clear);
+                }
+                continue;
+            }
             if !agree(sign, view.mode) || view.mode == Mode::Unknown {
                 continue;
             }
@@ -513,6 +529,32 @@ impl Editor {
             }
         }
         false
+    }
+
+    /// The `least` letters sent last of `count` keys stand before the caret,
+    /// on a row that was not there before.
+    fn tail_stands(&self, count: usize, least: usize, grid: &Grid, caret: Caret) -> bool {
+        let mut tail: Vec<char> = self
+            .pending
+            .iter()
+            .take(count)
+            .rev()
+            .map_while(|sent| match &sent.key {
+                Key::Text(text) => text.chars().next(),
+                _ => None,
+            })
+            .take(least)
+            .collect();
+        tail.reverse();
+        let now = grid.row_text(caret.y);
+        // On the last row a command would be typed.
+        self.area
+            .is_some_and(|area| area.contains(caret.x, caret.y))
+            && tail.len() == least
+            && usize::from(caret.x) >= least
+            && (0..self.earlier.rows).all(|y| self.earlier.row_text(y) != now)
+            && tail.iter().any(|c| Some(c) != tail.first())
+            && before_caret(&tail, grid, caret).is_some()
     }
 
     /// The characters typed last of the first `count` pending keys.
@@ -717,7 +759,7 @@ impl Editor {
         let Some(mut view) = self.view(count).cloned() else {
             return;
         };
-        if newest > count && view.mode != Mode::Unknown {
+        if newest > count {
             // Which of the keys behind them it shows cannot be told: the
             // text is known again when they too have surely arrived.
             self.count_repair(count);
@@ -728,7 +770,7 @@ impl Editor {
             // The screen says that letters are typed, and no key accounts
             // for that: one of them does what it does not usually do.
             let typing = sign.is_some_and(|sign| sign.banner == Banner::Insert)
-                && !view.mode.types()
+                && view.mode == Mode::Normal
                 && !self
                     .pending
                     .iter()
@@ -790,6 +832,7 @@ impl Editor {
             // its first one.
             (Mode::Unknown | Mode::Entry(_), None) if inside && modern => Mode::Normal,
             (_, _) if kind == Some(Kind::Less) => Mode::Normal,
+            (Mode::Insert, _) if kind == Some(Kind::Nano) => Mode::Insert,
             (mode, _) if inside => mode,
             _ => Mode::Unknown,
         };

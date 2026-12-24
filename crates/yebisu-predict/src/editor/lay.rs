@@ -387,7 +387,12 @@ fn place(line: &Text, spans: &[Span], at: usize, width: u16, skip: usize) -> (u1
     let Some(span) = spans.get(row) else {
         return (0, 0);
     };
-    let x = line.column(at) - line.column(span.from);
+    let before = if span.from == 0 {
+        0
+    } else {
+        line.column(span.from)
+    };
+    let x = line.column(at) - before;
     let x = u16::try_from(x.saturating_sub(skip)).unwrap_or(u16::MAX);
     let x = x.saturating_add(span.indent);
     let row = u16::try_from(row).unwrap_or(0);
