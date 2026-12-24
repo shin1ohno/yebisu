@@ -332,6 +332,7 @@ impl Smoke {
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         self.follow_shown(window, cx);
+        self.sync_inbox(window, cx);
         if self.compact_window_at(window) {
             return self.render_compact_frame(body, window, cx);
         }
@@ -395,7 +396,7 @@ impl Smoke {
                         .children(self.render_pane_controls(window, cx))
                         .children(self.render_url_card(window, cx))
                         .children(self.render_stale_notice(cx))
-                        .children(self.render_waiting_inbox(cx))
+                        .children(self.render_waiting_inbox(geometry.tab_row.width, cx))
                         .children(self.render_waiting_list(geometry.tab_row.width, cx)),
                 ),
                 ColumnSlot::EditBar => {
@@ -404,6 +405,7 @@ impl Smoke {
                 }
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
                 ColumnSlot::StatusBar => column
+                    .children(self.render_waiting_dock(geometry.tab_row.width, cx))
                     .children(self.render_next_bar(cx))
                     .children(self.render_digest_next(cx))
                     .child(rule())

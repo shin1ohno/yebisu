@@ -452,6 +452,11 @@ impl World {
         self.with(host, |machine, now| machine.input(address, bytes, now));
     }
 
+    /// Keys from another device, straight into a terminal.
+    pub(crate) fn type_at(&self, host: &str, address: &str, keys: &str) {
+        self.type_to(host, address, keys.as_bytes());
+    }
+
     /// Ends a terminal at its own machine, past the app.
     pub(crate) fn close(&self, host: &str, address: &str) {
         self.with(host, |machine, now| {

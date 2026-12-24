@@ -11,7 +11,9 @@ use crate::{
         TERMINAL_MIN_WIDTH, TerminalFit, TooSmall,
     },
     shell::{
-        ChromeState, design,
+        ChromeState,
+        attention::counted,
+        design,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
@@ -107,10 +109,6 @@ impl Smoke {
     /// The drawer or the tab list covers the terminal.
     pub(in crate::shell) fn compact_panel_open(&self) -> bool {
         self.shell.single_pane.compact.panel.is_some()
-    }
-
-    pub(in crate::shell) fn close_compact_panel(&mut self) {
-        self.shell.single_pane.compact.panel = None;
     }
 
     pub(super) fn sync_compact_panels(&mut self, window: &Window) {
@@ -254,11 +252,14 @@ impl Smoke {
                             .children(pane_controls)
                             .children(self.render_stale_notice(cx))
                             .children(self.render_url_card(window, cx))
+                            .children(self.render_waiting_inbox(geometry.width, cx))
                             .children(waiting),
                     )
                     .children(pad)
                     .children(self.render_qa_strip(cx))
                     .children(self.render_digest_next(cx))
+                    .children(self.render_waiting_dock(geometry.width, cx))
+                    .children(self.render_next_bar(cx))
                     .child(rule())
                     .child(status)
                     .child(self.render_compact_keys(cx))
@@ -271,7 +272,7 @@ impl Smoke {
     }
 
     fn render_compact_header(
-        &self,
+        &mut self,
         leading: f32,
         trailing: f32,
         cx: &mut Context<Self>,
@@ -292,6 +293,9 @@ impl Smoke {
                 crate::shell::sidebar_status::from_agent_status(tab.agent_status).dot_color()
             });
         let sidebar_open = self.shell.single_pane.compact.panel == Some(Panel::Sidebar);
+        let waiting = design::current().counts.then(|| self.waiting_number());
+        let menu = if sidebar_open { "Close menu" } else { "Menu" };
+        let badge = self.render_menu_badge();
         let tabs_open = self.shell.single_pane.compact.panel == Some(Panel::Tabs);
         div()
             .id("shell-compact-top-bar")
@@ -307,11 +311,7 @@ impl Smoke {
             .bg(rgb(color::SURFACE))
             .child(
                 Icon::Collapse
-                    .button(
-                        "shell-compact-menu",
-                        if sidebar_open { "Close menu" } else { "Menu" },
-                        true,
-                    )
+                    .button("shell-compact-menu", counted(menu, waiting), true)
                     .aria_expanded(sidebar_open)
                     .relative()
                     .children(crate::qa_ax::mark(
@@ -319,8 +319,13 @@ impl Smoke {
                         "Compact menu",
                     ))
                     .when(sidebar_open, |button| button.bg(rgb(color::RAISED)))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .children(badge)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_compact_panel(Panel::Sidebar);
+                        if this.sidebar_has_cards() {
+                            // The cards need the room more than the keys.
+                            window.dismiss_virtual_keyboard();
+                        }
                         cx.notify();
                     })),
             )
@@ -429,8 +434,16 @@ impl Smoke {
 
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
+        if self.inbox_covers_terminal() {
+            self.shell.attention.dismiss();
+        }
         let state = &mut self.shell.single_pane.compact;
         state.panel = (state.panel != Some(panel)).then_some(panel);
+    }
+
+    /// The drawer and the tab list make room for what a tap in them opened.
+    pub(in crate::shell) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
     }
 
     fn dismiss_compact_panel(

@@ -168,6 +168,7 @@ impl Face<'_> {
             "" => self.shell(),
             "codex" => self.codex(),
             "gemini" => self.gemini(),
+            "cli" => self.line(),
             _ => self.claude(),
         }
     }
@@ -330,6 +331,16 @@ impl Face<'_> {
         let cursor = (rows.len() + 1 + row, column + 2);
         rows.extend(boxed(line));
         rows.push(format!("{DIM} {}{OFF}", self.folder));
+        Block {
+            rows,
+            cursor: Some(cursor),
+        }
+    }
+
+    /// A plain program that asks on a line of its own.
+    fn line(&self) -> Block {
+        let mut rows = Vec::new();
+        let cursor = input(&mut rows, "›", self.typed, "", self.cols);
         Block {
             rows,
             cursor: Some(cursor),

@@ -1,11 +1,9 @@
 //! The question on the shown terminal, read from the cells it draws.
 //!
 //! Terminal text is untrusted (`core/ask.rs`): a choice is only ever sent as
-//! the digit its own line names. A numbered list in an agent's prose is not a
-//! question, so a block of choices counts only when one of them carries the
-//! program's own mark and little follows it on the screen.
+//! the digit its own line names.
 use crate::{
-    core::ask::{self, Choice},
+    core::ask::{self, Choice, Press},
     terminal_links::SOFT_WRAP,
 };
 use sheprd_client::{
@@ -18,8 +16,6 @@ const COLUMNS: usize = 400;
 const LONGEST: usize = 1200;
 /// The lines above the choices that tell one question from the next.
 const NEAR: usize = 3;
-/// Lines with text a program may draw under its choices: hints, a border.
-const BELOW: usize = 5;
 /// What programs put before the choice Return would take.
 const MARKS: &str = "❯›▶▸●→>";
 const BORDERS: &str = "│┃║|";
@@ -38,7 +34,8 @@ pub(crate) struct Question {
 pub(super) fn question(surface: &PaneSurfaceFrame, pane: &str) -> Option<(Question, bool)> {
     let pane = surface.panes.iter().find(|p| p.pane_id == pane)?;
     let scrolled = pane.scroll.is_some_and(|s| s.offset_from_bottom > 0);
-    Some((of(rows(&surface.frame, pane.inner_rect)), scrolled))
+    let rows = rows(&surface.frame, pane.inner_rect);
+    Some((of(&rows, pane.inner_rect.width.into()), scrolled))
 }
 
 /// The lines in `rect` as text; the second half of a wide cell is skipped.
@@ -67,7 +64,7 @@ fn rows(frame: &FrameData, rect: SurfaceRect) -> Vec<String> {
             .collect();
         let text = safe_text(&text, COLUMNS);
         let starts = |c: char| !c.is_whitespace() && !BORDERS.contains(c);
-        let goes_on = wrapped && (marked || (text.starts_with(starts) && line(&text).is_none()));
+        let goes_on = wrapped && (marked || (text.starts_with(starts) && !numbered(&text)));
         wrapped = match cells.last() {
             Some(cell) if marked => cell.modifier & SOFT_WRAP != 0,
             Some(cell) => cell.skip || cell.symbol.chars().any(starts),
@@ -87,77 +84,22 @@ fn rows(frame: &FrameData, rect: SurfaceRect) -> Vec<String> {
     lines
 }
 
-/// A line without a box's sides, and the column its text starts at.
-fn inside(row: &str) -> (usize, &str) {
-    let blank = |c: char| c.is_whitespace() || BORDERS.contains(c);
-    let text = row.trim_start_matches(blank);
-    let column = row.chars().count() - text.chars().count();
-    (column, text.trim_end_matches(blank))
+/// Whether a row begins with an option's number, behind a box's side and the
+/// program's mark.
+fn numbered(row: &str) -> bool {
+    let before = |c: char| c.is_whitespace() || BORDERS.contains(c) || MARKS.contains(c);
+    let mut text = row.trim_start_matches(before).chars();
+    text.next().is_some_and(|c| c.is_ascii_digit()) && matches!(text.next(), Some('.' | ')'))
 }
 
-struct Line<'a> {
-    marked: bool,
-    key: &'a str,
-    /// The column of the words, where a wrapped line goes on.
-    column: usize,
-    label: &'a str,
-}
-
-/// `❯ 1. Yes`, `│   2) No  │`.
-fn line(row: &str) -> Option<Line<'_>> {
-    let (start, text) = inside(row);
-    let rest = text.trim_start_matches(|c: char| MARKS.contains(c));
-    let marked = rest.len() < text.len();
-    let rest = rest.trim_start();
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    let (key, after) = rest.split_at_checked(digits).filter(|_| digits == 1)?;
-    let label = after
-        .strip_prefix(". ")
-        .or_else(|| after.strip_prefix(") "))?;
-    let label = label.trim_start();
-    let column = start + text.chars().count() - label.chars().count();
-    (!label.is_empty()).then_some(Line {
-        marked,
-        key,
-        column,
-        label,
-    })
-}
-
-pub(super) fn of(rows: Vec<String>) -> Question {
-    // A choice that goes on below its words is one line for the parser.
-    let mut joined: Vec<String> = Vec::with_capacity(rows.len());
-    let mut marked = false;
-    let mut last = None;
-    let mut open = None;
-    for row in &rows {
-        if let Some(line) = line(row) {
-            marked = line.marked || (marked && line.key != "1");
-            open = Some(line.column);
-            last = Some(joined.len());
-            joined.push(format!("{}. {}", line.key, line.label));
-            continue;
-        }
-        let (column, text) = inside(row);
-        if let (Some(words), Some(choice)) = (open, joined.last_mut())
-            && !text.is_empty()
-            && column >= words
-        {
-            choice.push(' ');
-            choice.push_str(text);
-            continue;
-        }
-        open = None;
-        joined.push(text.to_owned());
-    }
-    let below = last.map_or(0, |last| {
-        let after = joined.iter().skip(last + 1);
-        after.filter(|row| !row.is_empty()).count()
-    });
-    let mut ask = ask::parse(&joined);
-    if !marked || below > BELOW {
+/// The cards' reader decides what is a question (`core/ask/parse.rs`), so
+/// that a card and the pad never offer different answers. The pad has words
+/// only for a menu that takes a digit; for any other prompt it shows the
+/// plain keys.
+pub(super) fn of(rows: &[String], columns: usize) -> Question {
+    let mut ask = ask::parse_screen(rows, columns);
+    if ask.choices.iter().any(|choice| choice.press != Press::Key) {
         ask.choices.clear();
-        ask.lines = joined.into_iter().filter(|row| !row.is_empty()).collect();
     }
     let skip = ask.lines.len().saturating_sub(NEAR);
     Question {

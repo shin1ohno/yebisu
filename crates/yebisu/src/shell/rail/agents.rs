@@ -35,6 +35,28 @@ impl Smoke {
             .count()
     }
 
+    /// How many agents wait and failed on each host row, from the agents'
+    /// own rows, so that one in no space counts too. A waiting agent's row
+    /// gets the mark that tells it from a failed one.
+    pub(super) fn count_rail_needs(items: &mut [RailItem], agents: &mut [RailItem]) {
+        for item in items.iter_mut() {
+            let RailTarget::Host(host) = &item.target else {
+                continue;
+            };
+            let of = |status: SidebarStatus| {
+                let on = |agent: &&RailItem| {
+                    let here = agent.agent().is_some_and(|id| id.host == *host);
+                    here && agent.status == Some(status)
+                };
+                agents.iter().filter(on).count()
+            };
+            (item.needs, item.error) = (of(SidebarStatus::NeedsYou), of(SidebarStatus::Error));
+        }
+        for agent in agents {
+            agent.needs = usize::from(agent.status == Some(SidebarStatus::NeedsYou));
+        }
+    }
+
     pub(super) fn rail_agent_items(&self) -> Vec<RailItem> {
         let state = &self.shell.sidebar;
         let mut hosts = sources(

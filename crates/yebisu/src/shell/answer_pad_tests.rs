@@ -4,7 +4,8 @@ use crate::shell::HerdrKind;
 const GUARD: Duration = Duration::from_millis(350);
 
 fn screen(text: &str) -> Question {
-    of(text.lines().map(str::to_owned).collect())
+    let rows: Vec<String> = text.lines().map(str::to_owned).collect();
+    of(&rows, 60)
 }
 
 fn keys(question: &Question) -> Vec<(&str, &str)> {

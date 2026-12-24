@@ -5,6 +5,7 @@
 //! at run time, so that a thousand whole-app designs need one build. A
 //! design never changes what is sent to a host, only what is drawn, where,
 //! and which checked action a control starts.
+use gpui::{div, prelude::*, px};
 use std::sync::{Mutex, PoisonError};
 
 /// Where the waiting agents' questions are shown.
@@ -19,6 +20,61 @@ pub(crate) enum Inbox {
     Sidebar,
     /// Cards over the terminal column while agents wait.
     Main,
+    /// One card under the terminal, always at the same place.
+    Dock,
+}
+
+/// How much of a question a card shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum Card {
+    /// Name, `question_lines` of the question, place, buttons.
+    #[default]
+    Full,
+    /// Name and place on one line, the question's subject on the next.
+    TwoLines,
+    /// Name and subject beside the buttons.
+    OneLine,
+}
+
+/// The words on an answer button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum Labels {
+    /// The option as the terminal writes it, wrapped.
+    #[default]
+    Whole,
+    /// Its first clause, unless what is left out matters.
+    Clause,
+}
+
+/// The card of the agent whose terminal is on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum OnScreen {
+    /// As every other card, with an accent border.
+    #[default]
+    Mark,
+    /// One line: its question is read in the terminal.
+    Slim,
+    Hide,
+}
+
+/// What the sidebar shows of the hosts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum HostList {
+    /// Every host with its spaces.
+    #[default]
+    Full,
+    /// A line for each host; its spaces open under it.
+    Rows,
+    /// One line for all hosts; the list opens under it.
+    Line,
 }
 
 /// The summary of what happened since the owner last looked (`digest`).
@@ -41,13 +97,14 @@ pub(crate) struct Design {
     pub(crate) inbox: Inbox,
     /// Answer buttons on the cards.
     pub(crate) answer_on_card: bool,
-    /// Lines of the question a card shows.
+    /// Lines of the question a card shows; 0 shows all of it.
     pub(crate) question_lines: usize,
     pub(crate) question_size: f32,
     pub(crate) button_height: f32,
     /// Buttons below each other, each with its whole label.
     pub(crate) stacked_buttons: bool,
-    /// The longest-waiting agent first, and no row moves while others arrive.
+    /// The longest-waiting agent first: no row moves while others arrive, nor
+    /// while a finger is on the list.
     pub(crate) oldest_first: bool,
     /// AGENTS above HOSTS.
     pub(crate) agents_first: bool,
@@ -101,7 +158,48 @@ pub(crate) struct Design {
     pub(crate) stale_notice: bool,
     /// "New" on agents that finished or failed since they were last shown.
     pub(crate) new_marks: bool,
+
+    // The cards (`attention/`).
+    pub(crate) card: Card,
+    pub(crate) labels: Labels,
+    /// The first option gets the larger button.
+    pub(crate) first_wider: bool,
+    pub(crate) on_screen: OnScreen,
+    /// A card leaves at the tap and comes back when the answer failed;
+    /// otherwise it leaves once the key was typed.
+    pub(crate) leave_at_once: bool,
+    /// An answered card keeps its place this long, so that nothing moves, ms.
+    pub(crate) linger_ms: u64,
+    /// An answer waits this long for an Undo before it is typed, ms.
+    pub(crate) undo_ms: u64,
+    /// Answer buttons also beside a question the card shows only in part.
+    /// Off, such a card offers to show all of it first.
+    pub(crate) cut_answers: bool,
+    /// Two columns of cards over a wide terminal column.
+    pub(crate) two_columns: bool,
+
+    // The sidebar, the rail and the compact window.
+    /// Waiting, Failed, Finished, Working and Idle as sections with counts.
+    pub(crate) by_need: bool,
+    pub(crate) host_list: HostList,
+    /// The question under the name of a waiting agent's row.
+    pub(crate) ask_on_row: bool,
+    pub(crate) row_height: f32,
+    pub(crate) row_text: f32,
+    /// How many wait: on the rail, its hosts and the compact Menu button.
+    pub(crate) counts: bool,
+    /// The compact drawer closes when a row opened an agent of the same host.
+    pub(crate) drawer_closes: bool,
+
+    // Designs that must lose (docs/ux-lab.md); never for a user.
+    /// Waiting agents look like working ones.
+    pub(crate) hidden_waiting: bool,
+    /// Only the middle 14 points of rows and buttons take a finger.
+    pub(crate) tiny_targets: bool,
 }
+
+/// The part of a row or button that `tiny_targets` leaves to the finger.
+const TINY: f32 = 14.;
 
 impl Default for Design {
     fn default() -> Self {
@@ -138,6 +236,24 @@ impl Default for Design {
             keep_lost: false,
             stale_notice: false,
             new_marks: false,
+            card: Card::Full,
+            labels: Labels::Whole,
+            first_wider: false,
+            on_screen: OnScreen::Mark,
+            leave_at_once: false,
+            linger_ms: 0,
+            undo_ms: 0,
+            cut_answers: false,
+            two_columns: false,
+            by_need: false,
+            host_list: HostList::Full,
+            ask_on_row: false,
+            row_height: super::sidebar::AGENT_ROW_HEIGHT,
+            row_text: super::style::text::BASE,
+            counts: false,
+            drawer_closes: false,
+            hidden_waiting: false,
+            tiny_targets: false,
         }
     }
 }
@@ -145,7 +261,23 @@ impl Default for Design {
 impl Design {
     /// Whether waiting terminals are read before they are opened.
     pub(crate) fn reads_questions(&self) -> bool {
-        self.inbox != Inbox::None
+        !self.hidden_waiting
+            && (self.inbox != Inbox::None || self.next_bar || self.ask_on_row || self.counts)
+    }
+
+    /// Strips that take a finger and do nothing, over all but the middle of a
+    /// row or button `points` high: `tiny_targets` looks like any other
+    /// design and is hard to hit. The parent is `relative`.
+    pub(crate) fn dead_edges(&self, points: f32) -> Vec<gpui::AnyElement> {
+        if !self.tiny_targets {
+            return Vec::new();
+        }
+        let strip = || div().absolute().left_0().right_0().occlude();
+        let edge = px(((points - TINY) / 2.).max(0.));
+        vec![
+            strip().top_0().h(edge).into_any_element(),
+            strip().bottom_0().h(edge).into_any_element(),
+        ]
     }
 
     /// The line above the terminal; whatever changes the shown agent by

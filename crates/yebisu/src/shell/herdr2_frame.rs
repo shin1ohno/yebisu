@@ -99,6 +99,9 @@ pub(crate) use sheprd_core_client::CoreStatus;
 pub(crate) fn core_status_to_sidebar(status: Option<&CoreStatus>) -> SidebarStatus {
     match status.and_then(|s| s.status.as_ref()).map(|s| s.state) {
         None => SidebarStatus::NoStatus,
+        Some(StatusState::Blocked) if super::design::current().hidden_waiting => {
+            SidebarStatus::Working
+        }
         Some(StatusState::Blocked) => SidebarStatus::NeedsYou,
         Some(StatusState::Error) => SidebarStatus::Error,
         Some(StatusState::Working) => SidebarStatus::Working,

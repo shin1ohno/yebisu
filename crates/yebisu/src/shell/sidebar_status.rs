@@ -131,6 +131,7 @@ impl AgentGroup {
 /// Herdr 1 maps to five values; Error and NoStatus come from L8.
 pub(crate) fn from_agent_status(status: AgentStatus) -> SidebarStatus {
     match status {
+        AgentStatus::Blocked if super::design::current().hidden_waiting => SidebarStatus::Working,
         AgentStatus::Blocked => SidebarStatus::NeedsYou,
         AgentStatus::Working => SidebarStatus::Working,
         AgentStatus::Done => SidebarStatus::Done,

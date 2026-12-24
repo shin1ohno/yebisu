@@ -5,6 +5,7 @@
 //! `scripts/ux-lab/lab.py` with the virtual clock loaded. Ordinary tests
 //! never enter it: `on()` stays false for them.
 mod agent;
+mod cards;
 mod catchup;
 mod face;
 mod fleet;

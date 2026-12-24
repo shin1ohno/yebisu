@@ -152,3 +152,26 @@ back times and mistakes. Until then every report says "public timing data".
 - `mind/` pursues a `Goal` through `Screen` alone:
   `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
 - `person/` knows how long acts take and how they fail; it knows no goal.
+
+## Designs of the waiting list
+
+`shell/attention/` draws the agents that wait. A design chooses with these
+fields of `shell/design.rs`; the others are described there.
+
+| Field | Choice |
+|---|---|
+| `inbox` | `none`, `sidebar` (top of the list), `main` (over the terminal), `dock` (one at a time under it) |
+| `card` | `full`, `two_lines`, `one_line` |
+| `labels`, `stacked_buttons`, `first_wider` | the words and places of the answers |
+| `guard_ms`, `undo_ms`, `linger_ms`, `leave_at_once` | when a tap counts, when it is typed, when its card goes |
+| `agents_first`, `oldest_first`, `by_need`, `host_list`, `ask_on_row` | the sidebar and the rail |
+| `next_bar`, `counts` | who is next, and how many, at every width |
+
+These hold for every design, so no score can buy them away: an answer is typed
+only into the question it was read with; a card that has just moved or changed
+takes no tap; nothing moves under a finger; an answer that outlives its question
+says so on its button. `cut_answers` alone switches a rule off, to measure what
+it costs: answers stand only beside a question the card shows whole.
+
+`lab.py build --tests` keeps the app's own tests in the lab's program; run it
+without the virtual clock. `ux_lab/cards.rs` tests the cards against hosts.
