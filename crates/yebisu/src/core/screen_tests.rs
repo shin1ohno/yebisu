@@ -12,12 +12,18 @@ mod links;
 mod minimum;
 #[path = "screen_tests/narrow.rs"]
 mod narrow;
+#[path = "screen_tests/recolour.rs"]
+mod recolour;
+#[path = "screen_tests/rows.rs"]
+mod rows;
 #[path = "screen_tests/scroll.rs"]
 mod scroll;
 #[path = "screen_tests/support.rs"]
 mod support;
 #[path = "screen_tests/tree.rs"]
 mod tree;
+#[path = "screen_tests/tui_exit.rs"]
+mod tui_exit;
 #[path = "screen_tests/worker_hidden.rs"]
 mod worker_hidden;
 #[path = "screen_tests/wrap.rs"]

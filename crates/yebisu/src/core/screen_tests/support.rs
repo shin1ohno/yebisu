@@ -1,7 +1,7 @@
 //! Fixtures: pane screens with one letter per pane, saved state for two
 //! panes, and a measured terminal column.
 use crate::{core::screen::Screen, core::store::Saved, shell::single_pane::ColumnMetrics};
-use sheprd_backend::{FrameData, Size, TerminalId};
+use sheprd_backend::{FrameData, Size, SurfaceUpdate, TerminalId};
 use sheprd_client::protocol::{CellData, CursorState};
 
 pub(super) fn cell(symbol: &str) -> CellData {
@@ -68,5 +68,26 @@ pub(super) fn column(width: f32, height: f32, cell: (f32, f32)) -> ColumnMetrics
         cell_width: cell.0,
         cell_height: cell.1,
         focus_only: false,
+    }
+}
+
+/// Runs `bytes` through the pinned emulator and applies what changed to
+/// `screen`, as sheprd-core-client's reader does. Whether it replaced the
+/// whole frame.
+pub(super) fn feed(
+    screen: &mut Screen,
+    emulator: &mut sheprd_terminal::Emulator,
+    bytes: &str,
+) -> bool {
+    emulator.feed(bytes.as_bytes());
+    match emulator.take_damage() {
+        sheprd_terminal::Damage::Full(frame) => {
+            screen.apply(SurfaceUpdate::Frame(frame));
+            true
+        }
+        sheprd_terminal::Damage::Rows { rows, cursor } => {
+            screen.apply(SurfaceUpdate::Rows { cursor, rows });
+            false
+        }
     }
 }

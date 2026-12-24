@@ -416,6 +416,9 @@ mod selection_tests;
 mod font_tests;
 
 #[cfg(test)]
+mod font_faces_tests;
+
+#[cfg(test)]
 mod family_tests;
 
 #[cfg(test)]
