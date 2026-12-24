@@ -219,6 +219,52 @@ fn a_marked_step_is_secret_whatever_the_flags_say() {
 }
 
 #[test]
+fn what_the_terminal_echoes_itself_is_no_leak() {
+    // Typed before the password prompt shows: the kernel echoes it.
+    let tape = Tape::new()
+        .out(0, "$ sudo true\r\n")
+        .tty(500, true, true)
+        .event(1000, crate::keys::text("s"), true)
+        .out(1002, "s");
+    let draw = |pressed: usize, base: usize| {
+        (pressed > 0 && base < 2).then(|| {
+            let mut overlay = guess(0, "s").unwrap_or_default();
+            overlay.cells[0].y = 1;
+            overlay.caret = Some((1, 1));
+            overlay
+        })
+    };
+    let (keys, _) = play(&tape, "rtt100", draw);
+    assert!(!keys[0].leaked);
+}
+
+#[test]
+fn a_secret_that_the_server_shows_is_a_broken_script() {
+    let load = |echo: bool| {
+        let mut tape = Tape::new().out(0, "Username: ");
+        for (at, c) in (0..).zip("horse".chars()) {
+            let at = 1000 + at * 200;
+            tape = tape.event(at, crate::keys::text(c), true);
+            if echo {
+                tape = tape.out(at + 2, &c.to_string());
+            }
+        }
+        crate::report::Loaded::new("x".into(), tape.session())
+    };
+    let shown = load(true);
+    assert_eq!(shown.shown_secrets, [0]);
+    assert!(
+        !shown
+            .session
+            .keys
+            .iter()
+            .any(|key| key.note.input || key.is_secret())
+    );
+    let hidden = load(false);
+    assert!(hidden.shown_secrets.is_empty() && hidden.session.keys[0].is_secret());
+}
+
+#[test]
 fn what_was_guessed_before_a_password_is_no_leak() {
     // "ls" is still unanswered when the password is typed.
     let tape = Tape::new()
@@ -232,30 +278,80 @@ fn what_was_guessed_before_a_password_is_no_leak() {
     assert!(!keys[1].leaked);
 }
 
+/// "expl" is typed at once and answered at once.
+fn burst() -> Tape {
+    Tape::new()
+        .out(0, "$ ")
+        .key(1000, "e")
+        .key(1010, "x")
+        .key(1020, "p")
+        .key(1030, "l")
+        .out(1040, "expl")
+}
+
+/// The scores when the guess after key `at` is `text` from column `x`, and
+/// right after every other key.
+fn burst_with(at: usize, x: u16, text: &str) -> Vec<KeyScore> {
+    let (keys, _) = play(&burst(), "rtt100", |pressed, base| match (pressed, base) {
+        (0, _) | (_, 2..) => None,
+        (pressed, _) if pressed == at => guess(x, text),
+        (pressed, _) => guess(2, &"expl"[..pressed]),
+    });
+    keys
+}
+
 #[test]
-fn inside_a_group_an_erased_character_cannot_be_judged() {
-    // "x", Backspace and "a" are answered at once: "x" never showed.
+fn inside_a_group_a_right_guess_is_right() {
+    let keys = burst_with(9, 0, "");
+    assert!(keys.iter().all(|key| key.wrong == 0 && !key.wrong_caret));
+    assert!(!keys.iter().any(|key| key.unjudged));
+    assert!(keys[3].visible && !keys[2].judged);
+}
+
+#[test]
+fn inside_a_group_a_wrong_guess_is_wrong() {
+    for (at, x, text, why) in [
+        (2, 2, "ez", "a letter that was not typed"),
+        (2, 3, "ex", "the right letters one column off"),
+        (3, 2, "ep", "a missing letter"),
+        (2, 2, "exx", "an extra letter"),
+        (2, 2, "exp", "what the next key will do"),
+        (1, 2, "expl", "what all keys will do"),
+        (
+            4,
+            2,
+            "expk",
+            "the last key, which has the server's own screen",
+        ),
+    ] {
+        let keys = burst_with(at, x, text);
+        assert!(keys[at - 1].wrong > 0, "{why}");
+        let others = keys.iter().filter(|key| key.wrong > 0).count();
+        assert_eq!(others, 1, "{why}");
+    }
+}
+
+#[test]
+fn a_group_that_ends_in_enter_is_counted_as_unjudged() {
     let tape = Tape::new()
         .out(0, "$ ")
-        .key(1000, "x")
-        .named(1015, "backspace")
-        .key(1030, "a")
-        .out(1040, "a");
-    let (keys, _) = play(&tape, "rtt100", |pressed, base| match (pressed, base) {
-        (1, 1) => guess(2, "x"),
-        (2, 1) => guess(2, " "),
-        (3, 1) => guess(2, "a"),
-        _ => None,
-    });
-    assert_eq!(keys.iter().map(|key| key.wrong).max(), Some(0));
-    assert!(keys[0].unjudged && !keys[0].judged);
-    assert!(keys[2].visible);
-    // The last key of the group is judged like any other.
-    let (keys, _) = play(&tape, "rtt100", |pressed, base| match (pressed, base) {
-        (3, 1) => guess(2, "x"),
-        _ => None,
-    });
-    assert_eq!(keys[2].wrong, 1);
+        .key(1000, "l")
+        .key(1010, "s")
+        .named(1020, "enter")
+        .out(1040, "ls\r\nfile\r\n$ ");
+    let play = |second: &'static str| {
+        let (keys, _) = play(&tape, "rtt100", |pressed, base| match (pressed, base) {
+            (1, 1) => guess(2, "l"),
+            (2, 1) => guess(2, second),
+            _ => None,
+        });
+        keys
+    };
+    let keys = play("ls");
+    assert!(keys[0].unjudged && keys[1].unjudged && !keys[2].unjudged);
+    assert!(keys.iter().all(|key| key.wrong == 0));
+    // A letter from nowhere is wrong even there.
+    assert_eq!(play("lq")[1].wrong, 1);
 }
 
 #[test]
@@ -273,7 +369,7 @@ fn the_oracle_is_perfect_and_nobody_sees_nothing() {
             let profile = Profile::parse(net).unwrap_or_else(|error| panic!("{error}"));
             let schedule = Schedule::new(&session, &profile, &app, true);
             let mut scorer = Scorer::new(&session, &truths, &schedule, app.draw, false);
-            let mut engine = kind.start(&session.timeline, &truths);
+            let mut engine = kind.start(&session.timeline, &truths, "");
             replay::run(&session, &schedule, &mut *engine, &mut scorer);
             scorer.finish(0);
             let visible = scorer.keys.iter().filter(|key| key.visible).count();
@@ -309,4 +405,24 @@ fn the_last_screen_is_compared_with_the_servers() {
             server: Some(1)
         }
     );
+}
+
+#[test]
+fn every_lie_is_found() {
+    let text = "the quick brown fox jumps over the lazy dog and types on";
+    let tape = typed(text);
+    let loaded = crate::report::Loaded::new("x".into(), tape.session());
+    let app = App::parse("new").unwrap_or_else(|error| panic!("{error}"));
+    let setup = crate::report::Setup {
+        app,
+        engine: Kind::Liar,
+        receipts: true,
+    };
+    for seed in 1..40 {
+        let net = Profile::parse(&format!("rtt200-lossy@{seed}"));
+        let net = net.unwrap_or_else(|error| panic!("{error}"));
+        let totals = crate::report::score(&loaded, &net, &setup);
+        assert!(totals.lies_told > 0);
+        assert_eq!(totals.lies_found, totals.lies_told, "seed {seed}");
+    }
 }

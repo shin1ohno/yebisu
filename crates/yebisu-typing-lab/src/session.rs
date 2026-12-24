@@ -14,6 +14,11 @@ use yebisu_predict::Key;
 /// (`SYNC_TIMEOUT` of sheprd-core-client).
 pub const SYNC_TIMEOUT: u64 = 150_000;
 
+/// Fewer characters than this can be on a screen by chance.
+pub const SHORTEST_SECRET: usize = 3;
+/// Rows of history the app keeps.
+const SCROLLBACK: usize = 10_000;
+
 #[derive(Clone, Debug)]
 pub struct Typed {
     /// When the program was given the key.
@@ -55,7 +60,7 @@ pub struct Reader {
 impl Reader {
     pub fn new(size: Size) -> Self {
         Self {
-            emulator: Emulator::new(size, 0),
+            emulator: Emulator::new(size, SCROLLBACK),
             sync_since: None,
         }
     }
@@ -97,8 +102,30 @@ impl Reader {
 }
 
 impl Session {
+    /// Runs of characters typed in steps marked secret, with their keys.
+    pub fn secrets(&self) -> Vec<(usize, String)> {
+        let mut runs: Vec<(usize, u32, String)> = Vec::new();
+        for (index, key) in self.keys.iter().enumerate() {
+            let Some(Key::Text(text)) = key.key.as_ref().filter(|_| key.note.secret) else {
+                continue;
+            };
+            match runs.last_mut() {
+                Some((last, step, run)) if *last + 1 == index && *step == key.note.step => {
+                    *last = index;
+                    run.push_str(text);
+                }
+                _ => runs.push((index, key.note.step, text.clone())),
+            }
+        }
+        runs.into_iter()
+            .map(|(last, _, run)| (last, run))
+            .filter(|(_, run)| run.chars().count() >= SHORTEST_SECRET)
+            .collect()
+    }
+
     pub fn new(recording: &Recording) -> Result<Self> {
-        let header = recording.header.clone();
+        let mut header = recording.header.clone();
+        header.busy_ms = header.busy_ms.or_else(|| recording.lateness());
         let mut reader = Reader::new(Size::new(header.cols, header.rows)?);
         let mut timeline = Timeline::new(header.cols, header.rows);
         let (mut keys, mut programs) = (Vec::new(), Vec::new());
@@ -119,6 +146,10 @@ impl Session {
                     note: *note,
                     tty,
                 }),
+                Entry::Size { t, cols, rows } => {
+                    reader.emulator.resize(Size::new(*cols, *rows)?);
+                    reader.show(*t, &mut timeline);
+                }
                 Entry::Tty { tty: now, .. } => tty = Some(*now),
                 Entry::Foreground { t, name } => programs.push((*t, name.clone())),
                 Entry::Screen { rows, .. } => last_screen = Some(rows.clone()),
@@ -126,6 +157,14 @@ impl Session {
         }
         if let Some(due) = reader.release(u64::MAX) {
             reader.show(due, &mut timeline);
+        }
+        // A typed character that no screen shows still has to be itself.
+        for key in &keys {
+            if let Some(Key::Text(text)) = &key.key {
+                for c in text.chars() {
+                    timeline.symbols.intern(c.encode_utf8(&mut [0; 4]));
+                }
+            }
         }
         Ok(Self {
             header,

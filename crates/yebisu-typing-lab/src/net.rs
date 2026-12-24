@@ -56,6 +56,12 @@ impl Random {
         (self.bits() >> 11) as f64 / (1_u64 << 53) as f64
     }
 
+    /// Normal with mean 0 and deviation 1 (Box-Muller).
+    pub fn normal(&mut self) -> f64 {
+        let radius = (-2.0 * (1.0 - self.unit()).ln()).sqrt();
+        radius * (std::f64::consts::TAU * self.unit()).cos()
+    }
+
     /// Uniform in [low, high].
     pub fn between(&mut self, low: u64, high: u64) -> u64 {
         low + (self.unit() * (high.saturating_sub(low) + 1) as f64) as u64
