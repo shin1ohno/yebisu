@@ -136,8 +136,13 @@ pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     (fg, bg)
 }
 
+/// The fewest columns asked for: one column holds no wide character.
+pub(crate) const LEAST_COLUMNS: u16 = 2;
+
 pub fn viewport(width: f32, height: f32, cell_width: f32, cell_height: f32) -> ClientSurfaceSize {
-    let cols = (width / cell_width.max(1.)).floor().clamp(1., 4096.) as u16;
+    let cols = (width / cell_width.max(1.))
+        .floor()
+        .clamp(f32::from(LEAST_COLUMNS), 4096.) as u16;
     let rows = (height / cell_height.max(1.)).floor().clamp(1., 4096.) as u16;
     ClientSurfaceSize {
         cols,
