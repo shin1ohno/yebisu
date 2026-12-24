@@ -337,3 +337,128 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
         "{writes:?}"
     );
 }
+
+fn notch(cx: &mut VisualTestContext, at: Point<Pixels>, turns: f32) {
+    let lines = f32::from(crate::upstream::wheel::PLATFORM_NOTCH_LINES) * turns;
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0., lines)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    });
+}
+
+/// herdr-app #1381: one notch of a mouse wheel over a remote pane hung the
+/// app. A notch is three lines there and back, and three reports for a
+/// program that reads the mouse, with nothing after them.
+#[gpui::test]
+fn issue_1381_one_wheel_notch_moves_a_herdr2_pane_three_lines(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let wire = start(&view, cx, "issue-1381-notch");
+    pump(&view, cx, |this| this.terminal.input.ready);
+    let pane = view.read_with(cx, |this, _| {
+        focused(this).unwrap_or_else(|| panic!("focus"))
+    });
+    let (channel, _) = typed(&view, cx, &wire, &"history\r\n".repeat(90));
+    pump(&view, cx, |this| {
+        offset(this) == Some(0) && lines(this).is_some_and(|lines| lines > 90)
+    });
+    let at = over(&view, cx, &pane);
+    for (turn, rows) in [(1., 3), (-1., 0)] {
+        notch(cx, at, turn);
+        pump(&view, cx, |this| offset(this) == Some(rows));
+        // And it rests there.
+        let rested = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < rested {
+            pump(&view, cx, |_| true);
+            assert_eq!(view.read_with(cx, |this, _| offset(this)), Some(rows));
+        }
+    }
+    typed(&view, cx, &wire, REPORT_MOUSE);
+    pump(&view, cx, |this| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| surface.panes[0].mouse_reporting)
+    });
+    typed(&view, cx, &wire, "settled");
+    notch(cx, at, 1.);
+    let (_, writes) = typed(&view, cx, &wire, "after-notch");
+    assert_eq!(reports(&writes, channel), 3, "{writes:?}");
+    let others = writes
+        .iter()
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+        .flat_map(|text| {
+            let parts = text.split_inclusive('M').map(str::to_owned);
+            parts.collect::<Vec<_>>()
+        })
+        .filter(|part| !part.starts_with("\x1b[<64;"))
+        .collect::<Vec<_>>();
+    assert_eq!(others, ["after-notch"], "{writes:?}");
+}
+
+/// Moves a pointer with no button down over 100 cells of `pane`.
+fn hover(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    pane: &str,
+    before: impl Fn(&mut VisualTestContext),
+) {
+    let start = over(view, cx, pane);
+    let (width, height) = view.read_with(cx, |this, _| {
+        let geometry = this.terminal.geometry;
+        (geometry.cell_width, geometry.cell_height)
+    });
+    for step in 0..100 {
+        let (column, row) = (step % 20, step / 20);
+        let by = point(px(column as f32 * width), px(row as f32 * height));
+        before(cx);
+        cx.simulate_mouse_move(start + by, None, Modifiers::none());
+    }
+    cx.run_until_parked();
+}
+
+/// herdr-app #1582: moving the pointer over a pane whose program tracks the
+/// mouse took the terminal's size from another window. Here a hover sends
+/// the host nothing at all.
+#[gpui::test]
+fn issue_1582_a_hover_sends_a_herdr2_pane_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let host = crate::core_mock::Host::default();
+    let (backend, wire) = host
+        .recorded(false)
+        .unwrap_or_else(|e| panic!("mock core: {e}"));
+    view.update(cx, |this, cx| {
+        this.select_host("issue-1582-hover");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    pump(&view, cx, |this| this.terminal.input.ready);
+    let pane = view.read_with(cx, |this, _| {
+        focused(this).unwrap_or_else(|| panic!("focus"))
+    });
+    typed(&view, cx, &wire, "\x1b[?1003h\x1b[?1006h");
+    pump(&view, cx, |this| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| surface.panes[0].mouse_reporting)
+    });
+    typed(&view, cx, &wire, "settled");
+    host.sizes().clear();
+    hover(&view, cx, &pane, |_| {});
+    let (_, writes) = typed(&view, cx, &wire, "after-hover");
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(host.sizes().sent(&pane), [], "no attach and no resize");
+}
+
+/// The same on Herdr 1, whose server encodes the reports.
+#[gpui::test]
+fn issue_1582_a_hover_sends_a_herdr1_pane_nothing(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx);
+    install(&view, cx, single(|pane| pane.mouse_reporting = true));
+    messages(&view, cx, &wire);
+    // `ready` lets input through, and has the paint send the size again.
+    hover(&view, cx, FOCUSED, |cx| ready(&view, cx));
+    let mut sent = messages(&view, cx, &wire);
+    sent.retain(|message| matches!(message, ClientMessage::ClientShellPaneInput { .. }));
+    assert!(sent.is_empty(), "{sent:?}");
+}
