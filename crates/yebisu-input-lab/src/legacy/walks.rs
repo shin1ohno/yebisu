@@ -44,7 +44,8 @@ impl Start {
     }
 }
 
-const DEFAULT: Start = Start {
+/// A hardware keyboard on an iPad, and a program that wants no releases.
+pub const DEFAULT: Start = Start {
     report_all: false,
     hardware: true,
     timing: Timing::AtOnce,

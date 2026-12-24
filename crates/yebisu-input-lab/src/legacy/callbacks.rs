@@ -86,7 +86,7 @@ impl Legacy {
     /// keyboard or a native field takes the key band away, and without the
     /// software keyboard there is none.
     pub(super) fn band_shown(&self, app: &App) -> bool {
-        !app.hardware && !self.native_field_open() && self.gate_takes_text(app)
+        !app.hardware && !self.native_field_open() && self.keyboard
     }
 
     /// The text the handler edits, as `marked_text_range` and

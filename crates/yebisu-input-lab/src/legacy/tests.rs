@@ -132,6 +132,24 @@ fn a_failed_rename_holds_typing_until_a_tap() {
     );
 }
 
+/// shell/key_band/mod.rs:43-98: the latch belongs to its destination, which a
+/// tap only leaves for a moment.
+#[test]
+fn a_latch_outlives_a_tap_on_the_terminal() {
+    let glass = App {
+        hardware: false,
+        ..App::default()
+    };
+    let mut sim = Sim::<Legacy>::new(glass, Timing::AtOnce);
+    for word in ["band-control", "tap-terminal"] {
+        let Some(step) = step(word) else {
+            panic!("no step {word}");
+        };
+        sim.apply(step);
+    }
+    assert!(sim.input.band.control);
+}
+
 /// terminal_input_tests.rs:262: keys typed before the frame of a new size
 /// wait in order.
 #[test]

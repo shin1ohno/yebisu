@@ -160,6 +160,9 @@ pub struct Legacy {
     /// GPUI's `pending_keyboard_down` of the focused field: Return went down
     /// on it, and its release is a click (gpui elements/div.rs:3081-3150).
     clicking: Option<Focus>,
+    /// The last finished draw took text, so the software keyboard is up. A
+    /// keyboard the person put away is not known here.
+    keyboard: bool,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -304,6 +307,7 @@ impl Machine for Legacy {
             native: None,
             consumed: BTreeSet::new(),
             clicking: None,
+            keyboard: true,
             band: Band::default(),
             tasks: VecDeque::new(),
         };

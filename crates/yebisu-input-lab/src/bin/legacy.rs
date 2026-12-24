@@ -5,6 +5,8 @@
 //! - `calm hardware|fast|glass [limit]`: the same at the pace of a person who
 //!   types key by key, rolls from key to key or types on the glass;
 //! - `show <step> ...`: one run, step by step;
+//! - `record <step> ...`: one run for the comparison, as the next two print
+//!   them; `glass` and `report-all` before the steps change how it starts;
 //! - `walks <count> <seed> <longest>` and `outcomes <limit>`: runs for the
 //!   comparison with the real application, one JSON line each.
 use yebisu_input_lab::{
@@ -21,6 +23,22 @@ fn main() {
     match args.next().as_deref() {
         Some("explore") => search(args),
         Some("show") => show(args),
+        Some("record") => {
+            let mut start = walks::DEFAULT;
+            let mut steps = Vec::new();
+            for word in args {
+                match (word.as_str(), step(&word)) {
+                    ("glass", _) => start.hardware = false,
+                    ("report-all", _) => start.report_all = true,
+                    (_, Some(step)) => steps.push(step),
+                    (_, None) => {
+                        eprintln!("no step {word:?}");
+                        return;
+                    }
+                }
+            }
+            print(vec![walks::line("one", start, &steps)]);
+        }
         Some("walks") => {
             let mut number = || args.next().and_then(|word| word.parse::<u64>().ok());
             let (count, seed, longest) = (number(), number(), number());

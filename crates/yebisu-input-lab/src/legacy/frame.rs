@@ -60,6 +60,7 @@ impl Legacy {
         self.sync_handoff(w.app);
         self.paint_sync(w.app);
         self.handler = self.focused_handler();
+        self.keyboard = self.gate_takes_text(w.app);
         // A reopened palette asks after two more frames.
         if std::mem::take(&mut self.retirement.local_wanted) {
             self.request_text_retirement(w);
