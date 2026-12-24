@@ -35,6 +35,14 @@ pub enum Error {
     /// Git could not tell what changed.
     #[error(transparent)]
     Changes(#[from] crate::changes::Error),
+    /// The owner's push key, its settings or a device token are not usable.
+    #[error("the push credentials cannot be used: {0}")]
+    PushKey(#[from] sheprd_apns::Error),
+    #[error("could not set up TLS")]
+    Tls(#[source] rustls::Error),
+    /// Anything but a server on this machine would see tokens in the clear.
+    #[error("a trial endpoint must be http://127.0.0.1:PORT")]
+    TrialEndpoint,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

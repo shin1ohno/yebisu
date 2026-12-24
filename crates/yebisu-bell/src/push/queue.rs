@@ -1,0 +1,291 @@
+//! The notices of one device, one entry per question. Pure state: the planner
+//! starts what [`Queue::next`] returns and reports with [`Queue::finish`].
+//!
+//! A question is in line, on its way, waiting for another round, or at rest.
+//! It is on its way at most once, so whatever comes next about it, waits.
+//!
+//! The idea of one ordered outbox per device follows the pinned fork's
+//! `sheprd-remote-control/src/server/notifier.rs` (see PROVENANCE.tsv).
+
+use super::{Pace, stop::Stop};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+use tokio::{sync::watch, time::Instant};
+use yebisu_bell_core::{card::Card, desk::Closed, id::QuestionId};
+
+/// Questions one device is told about at once. All hosts together stay far
+/// below; beyond it the planner records what it does not tell.
+pub(super) const MAX_NOTICES: usize = 1_024;
+/// How often the end of a question is tried again before it is given up, about
+/// an hour. The old notice then stays, and its answer is refused by the origin.
+const GONE_ROUNDS: usize = 60;
+
+/// What to send next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Notice {
+    Ask(Arc<Card>),
+    Gone(Arc<Card>, Closed),
+}
+
+/// A notice on its way.
+#[derive(Debug)]
+pub(super) struct Next {
+    pub(super) question: QuestionId,
+    pub(super) notice: Notice,
+    /// All attempts of an earlier push about the same thing failed.
+    pub(super) repeated: bool,
+    /// Requested when the question closes.
+    pub(super) stop: Stop,
+}
+
+/// How sending ended, as far as the line is concerned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct End {
+    /// The device may have it.
+    pub(super) reached: bool,
+    pub(super) again: Again,
+}
+
+/// Whether another round may succeed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Again {
+    Never,
+    /// After a pause.
+    Later {
+        /// The way to Apple was the trouble and not this device, so another
+        /// push that gets through ends the pause.
+        outage: bool,
+    },
+    /// At once and from the start: the device has another token by now.
+    Anew,
+}
+
+/// What became of a question that closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Closing {
+    /// Nothing to add: an end notice is in line, or none is needed.
+    Settled,
+    /// No attempt was ever made. This is to be recorded.
+    NeverSent(Arc<Card>),
+}
+
+#[derive(Debug)]
+enum Phase {
+    InLine,
+    OnItsWay {
+        gone: bool,
+        /// Tells the sender that the question closed.
+        stop: watch::Sender<bool>,
+    },
+    Later {
+        due: Instant,
+        outage: bool,
+    },
+    /// Sent, or refused in a way that a repetition cannot change.
+    AtRest,
+}
+
+#[derive(Debug)]
+struct Entry {
+    card: Arc<Card>,
+    closed: Option<Closed>,
+    phase: Phase,
+    tried: bool,
+    reached: bool,
+    round: usize,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Queue {
+    entries: HashMap<QuestionId, Entry>,
+    line: VecDeque<QuestionId>,
+    on_their_way: usize,
+}
+
+impl Queue {
+    /// Puts a new question in line. False when there is no room.
+    pub(super) fn ask(&mut self, card: Arc<Card>) -> bool {
+        if self.entries.contains_key(&card.question) {
+            return true;
+        }
+        if self.entries.len() >= MAX_NOTICES {
+            return false;
+        }
+        self.line.push_back(card.question);
+        self.entries.insert(
+            card.question,
+            Entry {
+                card,
+                closed: None,
+                phase: Phase::InLine,
+                tried: false,
+                reached: false,
+                round: 0,
+            },
+        );
+        true
+    }
+
+    pub(super) fn close(&mut self, question: &QuestionId, reason: Closed) -> Closing {
+        let Some(entry) = self.entries.get_mut(question) else {
+            return Closing::Settled;
+        };
+        if entry.closed.is_some() {
+            return Closing::Settled;
+        }
+        entry.closed = Some(reason);
+        entry.round = 0;
+        if let Phase::OnItsWay { stop, .. } = &entry.phase {
+            stop.send_replace(true);
+            return Closing::Settled;
+        }
+        if entry.reached {
+            if !matches!(entry.phase, Phase::InLine) {
+                entry.phase = Phase::InLine;
+                self.line.push_back(*question);
+            }
+            return Closing::Settled;
+        }
+        // The device never had it, so there is nothing to replace.
+        let tried = entry.tried;
+        self.line.retain(|waiting| waiting != question);
+        match self.entries.remove(question) {
+            Some(entry) if !tried => Closing::NeverSent(entry.card),
+            _ => Closing::Settled,
+        }
+    }
+
+    /// The next notice to send, when one is due and fewer than `together` are on
+    /// their way.
+    pub(super) fn next(&mut self, together: usize) -> Option<Next> {
+        if self.on_their_way >= together {
+            return None;
+        }
+        while let Some(question) = self.line.pop_front() {
+            let Some(entry) = self.entries.get_mut(&question) else {
+                continue;
+            };
+            let card = entry.card.clone();
+            let (notice, gone) = match entry.closed {
+                Some(reason) => (Notice::Gone(card, reason), true),
+                None => (Notice::Ask(card), false),
+            };
+            let (sender, stop) = Stop::new();
+            entry.phase = Phase::OnItsWay { gone, stop: sender };
+            entry.tried = true;
+            self.on_their_way += 1;
+            return Some(Next {
+                question,
+                notice,
+                repeated: entry.round > 0,
+                stop,
+            });
+        }
+        None
+    }
+
+    pub(super) fn finish(&mut self, question: &QuestionId, end: End, now: Instant, pace: &Pace) {
+        let Some(entry) = self.entries.get_mut(question) else {
+            return;
+        };
+        let Phase::OnItsWay { gone, .. } = entry.phase else {
+            return;
+        };
+        self.on_their_way = self.on_their_way.saturating_sub(1);
+        entry.reached |= end.reached;
+        let settled = match (gone, entry.closed) {
+            // Closed while the question itself was on its way.
+            (false, Some(_)) if entry.reached => {
+                entry.phase = Phase::InLine;
+                self.line.push_back(*question);
+                return;
+            }
+            (false, Some(_)) => true,
+            (false, None) => false,
+            (true, _) => end.again == Again::Never || entry.round >= GONE_ROUNDS,
+        };
+        if settled {
+            self.entries.remove(question);
+            return;
+        }
+        if end.again == Again::Anew {
+            entry.round = 0;
+            entry.phase = Phase::InLine;
+            self.line.push_back(*question);
+            return;
+        }
+        let pause = pace.again.get(entry.round).or(pace.again.last());
+        entry.phase = match (end.again, pause) {
+            (Again::Later { outage }, Some(pause)) => Phase::Later {
+                due: now + *pause,
+                outage,
+            },
+            _ => Phase::AtRest,
+        };
+        entry.round += 1;
+    }
+
+    /// Puts back in line what waited until `now`.
+    pub(super) fn wake(&mut self, now: Instant) {
+        self.requeue(|entry| matches!(entry.phase, Phase::Later { due, .. } if due <= now));
+    }
+
+    /// Apple takes pushes again, so what an outage held back need not wait.
+    pub(super) fn outage_over(&mut self) {
+        self.requeue(|entry| matches!(entry.phase, Phase::Later { outage: true, .. }));
+    }
+
+    /// The device has another alert token, so what never reached it may now.
+    /// What is on its way to the old one comes back as [`Again::Anew`].
+    pub(super) fn token_changed(&mut self) {
+        self.requeue(|entry| {
+            !entry.reached && matches!(entry.phase, Phase::Later { .. } | Phase::AtRest)
+        });
+    }
+
+    fn requeue(&mut self, due: impl Fn(&Entry) -> bool) {
+        let mut ready: Vec<_> = self
+            .entries
+            .iter_mut()
+            .filter(|(_, entry)| due(entry))
+            .map(|(question, entry)| {
+                entry.phase = Phase::InLine;
+                (entry.card.asked_ms, *question)
+            })
+            .collect();
+        ready.sort_unstable();
+        self.line
+            .extend(ready.into_iter().map(|(_, question)| question));
+    }
+
+    /// Stops what is under way, because the device is gone.
+    pub(super) fn stop(&self) {
+        for entry in self.entries.values() {
+            if let Phase::OnItsWay { stop, .. } = &entry.phase {
+                stop.send_replace(true);
+            }
+        }
+    }
+
+    /// When [`Self::wake`] has something to do.
+    pub(super) fn next_wake(&self) -> Option<Instant> {
+        self.entries
+            .values()
+            .filter_map(|entry| match entry.phase {
+                Phase::Later { due, .. } => Some(due),
+                _ => None,
+            })
+            .min()
+    }
+
+    /// Nothing in line and nothing on its way.
+    pub(super) fn is_idle(&self) -> bool {
+        self.line.is_empty() && self.on_their_way == 0
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

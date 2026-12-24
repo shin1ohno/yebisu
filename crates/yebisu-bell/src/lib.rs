@@ -14,6 +14,8 @@
 //! - [`origin`]: owns the desk of this host's questions and its record;
 //! - [`herdr`]: the terminal servers of this host; [`terminals`]: an agent's
 //!   screen and keys; [`changes`]: what an agent changed in its folder;
+//! - [`push`]: decides what each device is told, in which order, and records it;
+//!   [`apns`] carries it to Apple;
 //! - `hub`: devices, pushes and the phone-facing server;
 //! - `link`: the same origin interface over the network, for other hosts;
 //! - [`record`]: the host record, written by one thread for every task;
@@ -21,6 +23,7 @@
 //!   directory and this host's identity, and fresh identifiers.
 
 pub mod changes;
+pub mod apns;
 pub mod clock;
 pub mod config;
 mod error;
@@ -29,6 +32,7 @@ pub mod origin;
 pub mod paths;
 pub mod random;
 pub mod record;
+pub mod push;
 pub mod source;
 pub mod terminals;
 
