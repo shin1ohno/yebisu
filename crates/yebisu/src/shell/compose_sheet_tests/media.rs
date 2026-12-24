@@ -8,9 +8,10 @@ use yebisu_parity::compose::{AttachFailure, DictateFailure};
 #[derive(Default)]
 struct Script {
     calls: Vec<String>,
-    picked: VecDeque<Picked>,
+    picked: VecDeque<(u64, Picked)>,
     heard: Vec<Heard>,
     refuse: bool,
+    pickers: u64,
 }
 
 #[derive(Clone, Default)]
@@ -19,6 +20,10 @@ struct Fake(Rc<RefCell<Script>>);
 impl Fake {
     fn calls(&self) -> Vec<String> {
         std::mem::take(&mut self.0.borrow_mut().calls)
+    }
+    /// The picker with this number says `event`.
+    fn pick(&self, picker: u64, event: Picked) {
+        self.0.borrow_mut().picked.push_back((picker, event));
     }
     fn call(&self, name: &str) {
         self.0.borrow_mut().calls.push(name.into());
@@ -31,18 +36,19 @@ impl PhotoPicker for Fake {
         _: &Window,
         screenshots: bool,
         photos: usize,
-    ) -> Result<(), &'static str> {
+    ) -> Result<u64, &'static str> {
         self.call(&format!("present {screenshots} {photos}"));
         if self.0.borrow().refuse {
             return Err("Close the other panel first.");
         }
-        Ok(())
+        self.0.borrow_mut().pickers += 1;
+        Ok(self.0.borrow().pickers)
     }
-    fn next_event(&mut self) -> Option<Picked> {
+    fn next_event(&mut self) -> Option<(u64, Picked)> {
         self.0.borrow_mut().picked.pop_front()
     }
-    fn close(&mut self) {
-        self.call("close");
+    fn close(&mut self, picker: u64) {
+        self.call(&format!("close {picker}"));
     }
 }
 
@@ -113,7 +119,7 @@ fn picked_photos_load_in_order_and_go_with_the_message(cx: &mut TestAppContext) 
         cx.update(|window, _| focus.is_focused(window))
     };
     assert!(!focused(cx), "the picker has the keyboard");
-    fake.0.borrow_mut().picked.extend([
+    for event in [
         Picked::Closed { photos: 3 },
         Picked::Loaded {
             index: 1,
@@ -123,7 +129,9 @@ fn picked_photos_load_in_order_and_go_with_the_message(cx: &mut TestAppContext) 
             index: 2,
             failure: AttachFailure::Unreadable,
         },
-    ]);
+    ] {
+        fake.pick(1, event);
+    }
     tick(&view, cx);
     cx.run_until_parked();
     assert!(focused(cx), "the message has it again");
@@ -134,11 +142,14 @@ fn picked_photos_load_in_order_and_go_with_the_message(cx: &mut TestAppContext) 
     assert!(!can_send(cx));
     tap(cx, "compose-remove-2");
     assert!(!can_send(cx));
-    fake.0.borrow_mut().picked.push_back(Picked::Loaded {
-        index: 0,
-        bytes: png(),
-    });
-    until(&view, cx, |this| this.shell.compose.picking.is_none());
+    fake.pick(
+        1,
+        Picked::Loaded {
+            index: 0,
+            bytes: png(),
+        },
+    );
+    until(&view, cx, |this| this.shell.compose.pickings.is_empty());
     cx.run_until_parked();
     assert!(can_send(cx));
     press_return(&view, cx, false);
@@ -157,10 +168,7 @@ fn the_screenshot_button_asks_for_one_and_a_closed_picker_adds_nothing(cx: &mut 
     let field = open(&view, cx);
     tap(cx, "compose-screenshot");
     assert_eq!(fake.calls(), ["present true 1"]);
-    fake.0
-        .borrow_mut()
-        .picked
-        .push_back(Picked::Closed { photos: 0 });
+    fake.pick(1, Picked::Closed { photos: 0 });
     tick(&view, cx);
     cx.run_until_parked();
     field.read_with(cx, |field, _| {
@@ -174,7 +182,39 @@ fn the_screenshot_button_asks_for_one_and_a_closed_picker_adds_nothing(cx: &mut 
     tap(cx, "compose-photo");
     fake.calls();
     cx.simulate_keystrokes("cmd-e");
-    assert_eq!(fake.calls(), ["close"]);
+    assert_eq!(fake.calls(), ["close 2"]);
+}
+
+/// A photo can load slowly, from iCloud, while the person picks the next one.
+#[gpui::test]
+fn a_new_picker_does_not_stop_the_photos_of_the_one_before(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    let field = open(&view, cx);
+    tap(cx, "compose-photo");
+    fake.pick(1, Picked::Closed { photos: 1 });
+    tick(&view, cx);
+    cx.run_until_parked();
+    tap(cx, "compose-photo");
+    // The message has a photo now, so the next picker takes several.
+    assert_eq!(fake.calls(), ["present false 1", "present false 7"]);
+    fake.pick(2, Picked::Closed { photos: 1 });
+    for picker in [2, 1] {
+        fake.pick(
+            picker,
+            Picked::Loaded {
+                index: 0,
+                bytes: png(),
+            },
+        );
+    }
+    until(&view, cx, |this| this.shell.compose.pickings.is_empty());
+    cx.run_until_parked();
+    assert_eq!(fake.calls(), ["close 2", "close 1"], "each ends by itself");
+    field.read_with(cx, |field, _| {
+        assert_eq!(field.composer().view().photos.len(), 2);
+        assert!(field.composer().view().can_send);
+    });
 }
 
 #[gpui::test]
@@ -184,17 +224,17 @@ fn a_photo_that_loads_after_the_sheet_closed_is_in_the_draft(cx: &mut TestAppCon
     open(&view, cx);
     type_text(&view, cx, "later");
     tap(cx, "compose-photo");
-    fake.0
-        .borrow_mut()
-        .picked
-        .push_back(Picked::Closed { photos: 1 });
+    fake.pick(1, Picked::Closed { photos: 1 });
     tick(&view, cx);
     tap(cx, "compose-close");
-    fake.0.borrow_mut().picked.push_back(Picked::Loaded {
-        index: 0,
-        bytes: png(),
-    });
-    until(&view, cx, |this| this.shell.compose.picking.is_none());
+    fake.pick(
+        1,
+        Picked::Loaded {
+            index: 0,
+            bytes: png(),
+        },
+    );
+    until(&view, cx, |this| this.shell.compose.pickings.is_empty());
     cx.run_until_parked();
     let field = open(&view, cx);
     field.read_with(cx, |field, _| assert!(field.composer().view().can_send));

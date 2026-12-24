@@ -1,6 +1,6 @@
 //! The photo picker and the microphone of the sheet. Their events come from
 //! bounded mailboxes that the app timer reads, never from a UIKit callback.
-use super::services::{Heard, Picked};
+use super::services::{Heard, Picked, PickerId};
 use crate::app::Smoke;
 use gpui::{Context, Window};
 use yebisu_parity::compose::{AttachmentId, DictationId, Effect, Msg};
@@ -25,8 +25,11 @@ impl Smoke {
             Effect::PresentPhotos { screenshots, limit } => {
                 let photos = &mut self.shell.compose.services.photos;
                 match photos.present(window, screenshots, limit) {
-                    Ok(()) => {
-                        self.shell.compose.picking = Some(Picking::default());
+                    Ok(picker) => {
+                        self.shell
+                            .compose
+                            .pickings
+                            .insert(picker, Picking::default());
                         // The picker has a search field of its own: GPUI must
                         // not take the keyboard back while it is up.
                         window.blur(cx);
@@ -53,11 +56,11 @@ impl Smoke {
 
     /// Runs on the app timer.
     pub(super) fn poll_media(&mut self, cx: &mut Context<Self>) {
-        while self.shell.compose.picking.is_some() {
-            let Some(event) = self.shell.compose.services.photos.next_event() else {
+        while !self.shell.compose.pickings.is_empty() {
+            let Some((picker, event)) = self.shell.compose.services.photos.next_event() else {
                 break;
             };
-            self.picked(event, cx);
+            self.picked(picker, event, cx);
         }
         if let Some(session) = self.shell.compose.dictating {
             for heard in self.shell.compose.services.speech.heard() {
@@ -66,27 +69,31 @@ impl Smoke {
         }
     }
 
-    fn picked(&mut self, event: Picked, cx: &mut Context<Self>) {
+    fn picked(&mut self, picker: PickerId, event: Picked, cx: &mut Context<Self>) {
         match event {
             Picked::Closed { photos } => {
                 let ids = (0..photos)
                     .map(|index| self.begin_photo(&format!("Photo {}", index + 1), cx))
                     .collect();
-                self.shell.compose.picking = (photos > 0).then_some(Picking {
+                let picking = Picking {
                     photos: Some(ids),
                     left: photos,
-                });
+                };
+                self.shell.compose.pickings.insert(picker, picking);
+                if photos == 0 {
+                    self.end_picker(picker);
+                }
                 // The field takes the keyboard again when the sheet is drawn.
                 self.shell.compose.refocus = true;
                 cx.notify();
             }
             Picked::Loaded { index, bytes } => {
-                if let Some(id) = self.arrived(index) {
+                if let Some(id) = self.arrived(picker, index) {
                     self.read_photo(id, bytes, cx);
                 }
             }
             Picked::Failed { index, failure } => {
-                if let Some(id) = self.arrived(index) {
+                if let Some(id) = self.arrived(picker, index) {
                     self.end_photo(id, Err(failure), cx);
                 }
             }
@@ -94,14 +101,19 @@ impl Smoke {
     }
 
     /// The photo with this number in the picker, one time.
-    fn arrived(&mut self, index: usize) -> Option<AttachmentId> {
-        let picking = self.shell.compose.picking.as_mut()?;
+    fn arrived(&mut self, picker: PickerId, index: usize) -> Option<AttachmentId> {
+        let picking = self.shell.compose.pickings.get_mut(&picker)?;
         let id = picking.photos.as_mut()?.get_mut(index)?.take();
         picking.left = picking.left.saturating_sub(1);
         if picking.left == 0 {
-            self.shell.compose.picking = None;
+            self.end_picker(picker);
         }
         id
+    }
+
+    fn end_picker(&mut self, picker: PickerId) {
+        self.shell.compose.pickings.remove(&picker);
+        self.shell.compose.services.photos.close(picker);
     }
 
     fn heard(&mut self, session: DictationId, heard: Heard, cx: &mut Context<Self>) {
@@ -138,12 +150,17 @@ impl Smoke {
     /// The sheet closed: a picker that is still up goes too. Photos that load
     /// already belong to the draft.
     pub(super) fn leave_media(&mut self) {
-        let compose = &mut self.shell.compose;
-        compose.refocus = false;
-        let choosing = |picking: &Picking| picking.photos.is_none();
-        if compose.picking.as_ref().is_some_and(choosing) {
-            compose.picking = None;
-            compose.services.photos.close();
+        self.shell.compose.refocus = false;
+        let choosing: Vec<_> = self
+            .shell
+            .compose
+            .pickings
+            .iter()
+            .filter(|(_, picking)| picking.photos.is_none())
+            .map(|(picker, _)| *picker)
+            .collect();
+        for picker in choosing {
+            self.end_picker(picker);
         }
     }
 }

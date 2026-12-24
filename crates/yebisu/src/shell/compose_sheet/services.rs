@@ -19,17 +19,21 @@ pub(crate) enum Picked {
     },
 }
 
+/// The number of one picker. The photos of an older one can still load, for
+/// example from iCloud, while a newer one is up.
+pub(crate) type PickerId = u64;
+
 pub(crate) trait PhotoPicker {
-    /// Shows the picker over `window`; an error is a text for the person.
+    /// Shows a picker over `window`; an error is a text for the person.
     fn present(
         &mut self,
         window: &Window,
         screenshots: bool,
         photos: usize,
-    ) -> Result<(), &'static str>;
-    fn next_event(&mut self) -> Option<Picked>;
-    /// Takes the picker away and stops what still loads.
-    fn close(&mut self);
+    ) -> Result<PickerId, &'static str>;
+    fn next_event(&mut self) -> Option<(PickerId, Picked)>;
+    /// Takes a picker away and stops what still loads.
+    fn close(&mut self, picker: PickerId);
 }
 
 /// What was heard, in order.
@@ -82,13 +86,13 @@ struct Missing;
 
 #[cfg(not(target_os = "ios"))]
 impl PhotoPicker for Missing {
-    fn present(&mut self, _: &Window, _: bool, _: usize) -> Result<(), &'static str> {
+    fn present(&mut self, _: &Window, _: bool, _: usize) -> Result<PickerId, &'static str> {
         Err("There is no photo library here.")
     }
-    fn next_event(&mut self) -> Option<Picked> {
+    fn next_event(&mut self) -> Option<(PickerId, Picked)> {
         None
     }
-    fn close(&mut self) {}
+    fn close(&mut self, _: PickerId) {}
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -115,7 +119,12 @@ mod native {
     use yebisu_parity::compose::choose_locale;
 
     #[derive(Default)]
-    pub(super) struct Photos(Option<Picker>);
+    pub(super) struct Photos {
+        /// Each is there until all its photos came: at most one photo for
+        /// each place in the drafts.
+        pickers: Vec<(PickerId, Picker)>,
+        last: PickerId,
+    }
 
     impl PhotoPicker for Photos {
         fn present(
@@ -123,19 +132,23 @@ mod native {
             window: &Window,
             screenshots: bool,
             photos: usize,
-        ) -> Result<(), &'static str> {
-            // The one before it stops first.
-            self.0 = None;
+        ) -> Result<PickerId, &'static str> {
             let picker = photos::present(window, screenshots, photos, IMAGE_LIMIT);
-            self.0 = Some(picker.map_err(|error| match error {
+            let picker = picker.map_err(|error| match error {
                 Error::Busy => "Close the other panel first.",
                 Error::NoWindow | Error::Thread => "The photo library did not open.",
-            })?);
-            Ok(())
+            })?;
+            self.last += 1;
+            self.pickers.push((self.last, picker));
+            Ok(self.last)
         }
 
-        fn next_event(&mut self) -> Option<Picked> {
-            Some(match self.0.as_ref()?.next_event()? {
+        fn next_event(&mut self) -> Option<(PickerId, Picked)> {
+            let (id, event) = self
+                .pickers
+                .iter()
+                .find_map(|(id, picker)| Some((*id, picker.next_event()?)))?;
+            let event = match event {
                 PickEvent::Closed { count } => Picked::Closed { photos: count },
                 PickEvent::Loaded { index, bytes } => Picked::Loaded { index, bytes },
                 PickEvent::Failed { index, reason } => Picked::Failed {
@@ -146,11 +159,12 @@ mod native {
                         PhotoFailure::TooLarge => AttachFailure::TooLarge,
                     },
                 },
-            })
+            };
+            Some((id, event))
         }
 
-        fn close(&mut self) {
-            self.0 = None;
+        fn close(&mut self, picker: PickerId) {
+            self.pickers.retain(|(id, _)| *id != picker);
         }
     }
 
