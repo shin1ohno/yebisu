@@ -17,6 +17,8 @@ pub(crate) use preferences::Edits;
 pub(crate) mod sound;
 
 pub(crate) const LIMIT: usize = 32;
+/// How long one pane stays silent after it chimed for the same reason.
+const CHIME_AGAIN: Duration = Duration::from_secs(30);
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -69,6 +71,8 @@ pub(crate) struct Policy {
     pub volume: u8,
     pub muted: bool,
     pub quiet: Option<(u16, u16)>,
+    /// Tell of a finished agent too, not only of one that needs the person.
+    pub finished: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -78,6 +82,7 @@ impl Default for Policy {
             volume: 50,
             muted: false,
             quiet: None,
+            finished: true,
         }
     }
 }
@@ -174,12 +179,14 @@ impl Event {
         }
     }
     fn same(&self, other: &Self) -> bool {
+        self.same_news(other) && self.sound == other.sound
+    }
+    fn same_news(&self, other: &Self) -> bool {
         self.boot == other.boot
             && self.pane == other.pane
             && self.tab == other.tab
             && self.workspace == other.workspace
             && self.kind == other.kind
-            && self.sound == other.sound
     }
 }
 fn connected_snapshot(
@@ -290,6 +297,8 @@ impl Validity {
 pub(crate) struct Inbox {
     pub pending: VecDeque<Event>,
     recent: VecDeque<Event>,
+    /// The last chime of each pane and kind.
+    chimes: VecDeque<Event>,
     pub failure: Option<Failure>,
 }
 impl Inbox {
@@ -315,12 +324,33 @@ impl Inbox {
             self.recent.pop_front();
         }
         self.recent.push_back(event.clone());
+        let event = self.chime_once(event);
         self.pending.push_back(event);
+    }
+    /// Takes the sound from an event whose pane chimed for the same reason a
+    /// moment ago: a repeated sound says nothing new.
+    fn chime_once(&mut self, mut event: Event) -> Event {
+        if event.sound.is_none() {
+            return event;
+        }
+        self.chimes
+            .retain(|old| event.received.saturating_duration_since(old.received) < CHIME_AGAIN);
+        if self.chimes.iter().any(|old| old.same_news(&event)) {
+            event.sound = None;
+        } else {
+            if self.chimes.len() >= LIMIT {
+                self.chimes.pop_front();
+            }
+            self.chimes.push_back(event.clone());
+        }
+        event
     }
     pub fn clear(&mut self) {
         self.pending.clear();
         self.recent.clear();
     }
 }
+#[cfg(test)]
+mod issue_tests;
 #[cfg(test)]
 mod tests;

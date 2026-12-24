@@ -3,10 +3,12 @@ import XCTest
 // P14 connected notifications.
 extension SmokeQA {
     /// P14's state in qa.state (notification_view/qa.rs): `step`, the shown toast's title (nil
-    /// without one) and the status line the panel draws ("" once it expired).
-    private func p14(_ state: QAState) -> (step: Int, toast: String?, status: String)? {
+    /// without one), the status line the panel draws ("" once it expired) and the text the
+    /// notification settings page keeps.
+    private func p14(_ state: QAState) -> (step: Int, toast: String?, status: String, recorded: String)? {
         guard let field = state.raw["p14"] as? [String: Any], let step = field["step"] as? Int else { return nil }
-        return (step, field["toast"] as? String, field["status"] as? String ?? "")
+        return (step, field["toast"] as? String, field["status"] as? String ?? "",
+                field["recorded"] as? String ?? "")
     }
 
     /// Presses "P14 next" and waits until the app took step `step` (before S6: OCR found the
@@ -52,22 +54,25 @@ extension SmokeQA {
         print("P14 keyboard top=\(keyboardTop) toast frame=\(frame)")
         XCTAssertLessThanOrEqual(frame.maxY, keyboardTop + 2, "toast is covered by the software keyboard")
         save("p14-focus")
-        // Step 2: a quiet interval suppresses the notification; its status line lives five
-        // seconds like the toast (STATUS_TTL).
+        // Step 2: a quiet interval suppresses the notification, and nothing is drawn about it
+        // (herdr-app #430); the settings page keeps the reason.
         try p14Next(qa, step: 2)
-        let shown = Date()
-        try qa.waitState("the QuietHours status line is shown", timeout: 5) { self.p14($0)?.status.contains("QuietHours") == true }
+        try qa.waitState("QuietHours is recorded and not drawn", timeout: 5) {
+            self.p14($0).map { $0.recorded.contains("QuietHours") && $0.status.isEmpty } == true
+        }
         save("p14-quiet")
-        try qa.waitState("the status line expired", timeout: 10) { self.p14($0)?.status.isEmpty == true }
-        let lived = Date().timeIntervalSince(shown)
-        save("p14-status-expired")
-        print(String(format: "P14 status line gone %.2f s after step 2 was confirmed", lived))
-        XCTAssertGreaterThanOrEqual(lived, 3.5, "the status line must stay for its lifetime (5 s), not vanish at once")
         // Steps 3-5: a missing pane, a disconnect and a stale tap after it; each waits for the
         // app's own outcome (before S6: sleep(3) each).
         try p14Next(qa, step: 3)
         try qa.waitState("InvalidTarget for the missing pane", timeout: 10) { self.p14($0)?.status.contains("InvalidTarget") == true }
         save("p14-invalid")
+        // The status line lives five seconds like the toast (STATUS_TTL).
+        let shown = Date()
+        try qa.waitState("the status line expired", timeout: 10) { self.p14($0)?.status.isEmpty == true }
+        let lived = Date().timeIntervalSince(shown)
+        save("p14-status-expired")
+        print(String(format: "P14 status line gone %.2f s after it was seen", lived))
+        XCTAssertGreaterThanOrEqual(lived, 3.0, "the status line must stay for its lifetime (5 s), not vanish at once")
         try p14Next(qa, step: 4)
         try qa.waitState("the peer disconnected", timeout: 10) { $0.bool("connected") == false }
         save("p14-disconnect")

@@ -198,3 +198,11 @@ diagnostics and documented limits, not behaviour defects.
 - F2: the verification paragraphs above and in docs/p14-native-qa.md now list what ran at which
   head and what stays UNRUN. The overlay can still cover the right end of the bottom row while a
   toast or a fresh status is shown (five seconds at most).
+
+## Reports of the official app (2026-12-24)
+
+- Delivery Off, Mute and Quiet hours draw nothing over the terminal, whatever became of the event; the settings page
+  keeps the reason. The same holds for the permission query and for submissions that went well.
+- "Tell me: needs you only" turns finished agents off alone.
+- A pane chimes for the same reason once in 30 seconds. One worker plays, one sound waits, the rest are refused.
+- A toast's edge tells its kind and has at least 3:1 against the terminal's background (`notification_view/style.rs`).

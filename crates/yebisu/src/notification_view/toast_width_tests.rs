@@ -7,6 +7,7 @@ use crate::{
     layout::{OVERLAY_MARGIN, TOAST_SIZE},
 };
 use gpui::{TestAppContext, px, size};
+use sheprd_client::protocol::SemanticNotificationKind as Kind;
 use std::time::{Duration, Instant};
 
 /// Long enough that the band wraps at its width limit, not at its text.
@@ -20,6 +21,7 @@ fn band_width(cx: &mut TestAppContext, window_width: f32) -> f32 {
         this.notifications.toast = Some(Toast {
             tag: "toast-width".into(),
             title: TITLE,
+            kind: Kind::NeedsAttention,
             expires: Instant::now() + Duration::from_secs(60),
         });
         cx.notify();

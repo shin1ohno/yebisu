@@ -5,7 +5,7 @@ use sheprd_client::{
     protocol::{ClientShellSnapshot, ServerMessage},
 };
 use std::sync::{Arc, Mutex, mpsc};
-fn ready() -> Live {
+pub(super) fn ready() -> Live {
     let snapshot: ClientShellSnapshot =
         serde_json::from_str(mock_peer::SNAPSHOT).unwrap_or_else(|e| panic!("fixture: {e}"));
     let mut live = Live::default();
@@ -27,7 +27,7 @@ fn event() -> SemanticNotification {
         position: None,
     }
 }
-fn valid_event(live: &Live) -> SemanticNotification {
+pub(super) fn valid_event(live: &Live) -> SemanticNotification {
     let mut event = event();
     event.pane_id = live
         .snapshot

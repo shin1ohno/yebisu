@@ -18,6 +18,7 @@ impl Smoke {
                 "step": state.qa_step,
                 "toast": state.toast.as_ref().map(|toast| toast.title),
                 "status": state.visible_status(),
+                "recorded": state.status,
             })
         });
         Some(

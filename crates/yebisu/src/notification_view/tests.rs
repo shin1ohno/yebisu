@@ -69,6 +69,7 @@ fn inactive_removes_foreground_effects_but_background_invalidates_taps() {
     state.toast = Some(Toast {
         tag: "current".into(),
         title: "Agent finished",
+        kind: Kind::Finished,
         expires: Instant::now() + Duration::from_secs(5),
     });
     state.pause_foreground();
@@ -113,9 +114,9 @@ fn modal_response_is_consumed_without_focus_command_or_key_owner_change(cx: &mut
     });
 }
 
-const HOST: &str = "fixture@private-peer";
+pub(super) const HOST: &str = "fixture@private-peer";
 
-fn ready_live() -> crate::live::Live {
+pub(super) fn ready_live() -> crate::live::Live {
     let snapshot: sheprd_client::protocol::ClientShellSnapshot =
         serde_json::from_str(crate::mock_peer::SNAPSHOT).unwrap_or_else(|e| panic!("fixture: {e}"));
     let mut live = crate::live::Live::default();
@@ -129,7 +130,7 @@ fn ready_live() -> crate::live::Live {
     live
 }
 
-fn semantic(live: &crate::live::Live) -> sheprd_client::protocol::SemanticNotification {
+pub(super) fn semantic(live: &crate::live::Live) -> sheprd_client::protocol::SemanticNotification {
     use sheprd_client::protocol::{SemanticNotification, SemanticNotificationKind as Kind};
     SemanticNotification {
         kind: Kind::Finished,
@@ -148,7 +149,7 @@ fn semantic(live: &crate::live::Live) -> sheprd_client::protocol::SemanticNotifi
 }
 
 /// Installs a coherent reader state for HOST and returns a target bound to it.
-fn current_target(this: &mut Smoke) -> TargetContext {
+pub(super) fn current_target(this: &mut Smoke) -> TargetContext {
     this.terminal.reconnect.target = HOST.into();
     let live = ready_live();
     let target = Event::capture(&live, semantic(&live), Instant::now())
@@ -329,6 +330,7 @@ fn lifecycle_phases_gate_foreground_effects_and_background_clears_pending(cx: &m
         this.notifications.toast = Some(Toast {
             tag: "current".into(),
             title: "Agent finished",
+            kind: Kind::Finished,
             expires: Instant::now() + Duration::from_secs(5),
         });
         this.notification_lifecycle(Phase::Inactive);
@@ -531,13 +533,13 @@ fn toast_clears_the_software_keyboard() {
 #[test]
 fn status_line_expires_like_the_toast_but_the_settings_text_stays() {
     let mut state = State::default();
-    state.fail(Failure::Disabled);
+    state.fail(Failure::Overflow);
     let now = Instant::now();
-    assert_eq!(state.visible_status_at(now), "Notifications: Disabled");
+    assert_eq!(state.visible_status_at(now), "Notifications: Overflow");
     let later = now + STATUS_TTL + Duration::from_millis(1);
     assert_eq!(state.visible_status_at(later), "");
     assert_eq!(
-        state.status, "Notifications: Disabled",
+        state.status, "Notifications: Overflow",
         "the notification settings page keeps showing the same text"
     );
     state.status_until = Instant::now().checked_sub(Duration::from_secs(1));

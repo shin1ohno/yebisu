@@ -313,3 +313,40 @@ fn offline_local_palette_is_visible_on_both_hosts(cx: &mut TestAppContext) {
         assert!(!wire.observed_contains("palette-only-query"));
     }
 }
+
+/// The palette's own chord closes it: repeating it never stacks a second
+/// palette that would need an Escape of its own.
+#[gpui::test]
+fn issue_151_repeating_the_chord_never_stacks_palettes(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        for chord in ["cmd-shift-p", "cmd-/"] {
+            let (view, cx, wire) = super::support::connected(cx, core);
+            for (turn, shown) in [true, false, true].into_iter().enumerate() {
+                cx.simulate_keystrokes(chord);
+                cx.run_until_parked();
+                let painted = cx.debug_bounds("action-palette").is_some();
+                assert_eq!(painted, shown, "{chord} {core} press {turn}");
+                if !shown {
+                    // What UIKit does when the field is gone.
+                    view.update(cx, |this, _| this.controlled_text_retirement());
+                    for _ in 0..3 {
+                        view.update(cx, |this, cx| {
+                            this.poll_terminal(cx);
+                            cx.notify();
+                        });
+                        cx.run_until_parked();
+                    }
+                    cx.update(|window, cx| {
+                        let focus = &view.read(cx).terminal_focus;
+                        assert!(focus.is_focused(window), "{chord} {core}");
+                    });
+                }
+            }
+            cx.simulate_input("palette-only-query");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("action-palette").is_none(), "{chord}");
+            super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
+        }
+    }
+}

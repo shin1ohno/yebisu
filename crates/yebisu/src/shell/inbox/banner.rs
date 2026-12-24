@@ -11,6 +11,7 @@ use crate::{
     Error, Result,
     app::Smoke,
     board::snapshot,
+    notification_view::minute,
     notifications::Route,
     shell::{
         HerdrKind,
@@ -20,8 +21,8 @@ use crate::{
         text_size::TextPoints as _,
     },
 };
-use chrono::Timelike as _;
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
+use sheprd_client::protocol::SemanticNotificationKind as Kind;
 use std::collections::VecDeque;
 use yebisu_parity::inbox::{AgentKey, Banner, Group, Herdr, News};
 
@@ -47,16 +48,18 @@ pub(super) struct Banners {
     posted: VecDeque<(String, AgentKey, String)>,
 }
 
+fn kind(news: News) -> Kind {
+    match news {
+        News::NeedsYou => Kind::NeedsAttention,
+        News::Done => Kind::Finished,
+    }
+}
+
 fn title(news: News) -> &'static str {
     match news {
         News::NeedsYou => "Agent needs attention",
         News::Done => "Agent finished",
     }
-}
-
-fn minute() -> u16 {
-    let now = chrono::Local::now();
-    (now.hour() * 60 + now.minute()) as u16
 }
 
 impl Smoke {
@@ -83,7 +86,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         let policy = &self.notifications.policy;
-        if policy.suppression(minute).is_some() {
+        if policy.suppression(minute).is_some() || (banner.news == News::Done && !policy.finished) {
             return;
         }
         let list = (banner.key.host.clone(), banner.key.herdr);
@@ -126,6 +129,7 @@ impl Smoke {
         let allowed = self.notifications.active
             && self.notifications.policy.route == Route::Toast
             && self.notifications.policy.suppression(minute()).is_none();
+        let finished = self.notifications.policy.finished;
         banners.retain(|shown| {
             let row = self.inbox_row(&feed::identity(&shown.banner.key));
             let wanted = match shown.banner.news {
@@ -133,6 +137,7 @@ impl Smoke {
                 News::Done => Group::Done,
             };
             allowed
+                && (finished || shown.banner.news != News::Done)
                 && now < shown.until_ms
                 && row.is_some_and(|row| row.group == wanted && row.epoch == shown.epoch)
         });
@@ -246,6 +251,7 @@ impl Smoke {
                     None => place.clone(),
                 };
                 let (key, epoch) = (key.clone(), shown.epoch.clone());
+                let style = self.toast_style(Some(kind(*news)));
                 div()
                     .id(("inbox-banner", index))
                     .debug_selector(move || format!("inbox-banner-{index}"))
@@ -259,7 +265,9 @@ impl Smoke {
                     .px(px(metric::INSET))
                     .py(px(metric::SMALL_INSET))
                     .rounded(radius::of(radius::POPOVER))
-                    .bg(rgb(color::RAISED))
+                    .bg(rgb(style.fill))
+                    .border_1()
+                    .border_color(rgb(style.edge))
                     .text_color(rgb(color::TEXT))
                     .shadow(vec![shadow::EDIT_BAR.box_shadow()])
                     .child(

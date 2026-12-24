@@ -7,6 +7,7 @@ pub(crate) struct Edits {
     volume: bool,
     muted: bool,
     quiet: bool,
+    finished: bool,
 }
 impl Edits {
     pub fn track(&mut self, old: &Policy, new: &Policy) {
@@ -15,6 +16,7 @@ impl Edits {
         self.volume |= old.volume != new.volume;
         self.muted |= old.muted != new.muted;
         self.quiet |= old.quiet != new.quiet;
+        self.finished |= old.finished != new.finished;
     }
     pub fn merge(&self, draft: &mut Policy, loaded: Policy) {
         if !self.route {
@@ -32,11 +34,20 @@ impl Edits {
         if !self.quiet {
             draft.quiet = loaded.quiet;
         }
+        if !self.finished {
+            draft.finished = loaded.finished;
+        }
     }
 }
 impl Policy {
     pub fn encode(&self) -> serde_json::Value {
-        serde_json::json!({"route": match self.route { Route::Off => "off", Route::Toast => "toast", Route::System => "system" }, "sound":self.sound,"volume":self.volume,"muted":self.muted,"quiet":self.quiet})
+        let mut value = serde_json::json!({"route": match self.route { Route::Off => "off", Route::Toast => "toast", Route::System => "system" }, "sound":self.sound,"volume":self.volume,"muted":self.muted,"quiet":self.quiet});
+        // Later choices are written only when they are not the default, so a
+        // file of an older build stays as it is.
+        if !self.finished {
+            value["finished"] = false.into();
+        }
+        value
     }
     pub fn decode(value: Option<&serde_json::Value>) -> Result<Self> {
         let Some(value) = value else {
@@ -64,12 +75,17 @@ impl Policy {
             }
             _ => return Err(invalid()),
         };
+        let finished = match value.get("finished") {
+            None => true,
+            Some(value) => value.as_bool().ok_or_else(invalid)?,
+        };
         Ok(Self {
             route,
             sound,
             volume,
             muted,
             quiet,
+            finished,
         })
     }
 }

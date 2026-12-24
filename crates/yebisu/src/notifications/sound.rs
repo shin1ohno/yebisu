@@ -9,9 +9,12 @@ use std::sync::{
 struct Job {
     current: Arc<dyn Fn() -> bool + Send + Sync>,
     sound: Sound,
-    volume: u8,
+    /// The player's gain, from the Volume setting.
+    gain: f32,
     epoch: u64,
 }
+/// Plays one sound to its end, or until the predicate says it is not wanted.
+type Play = Box<dyn FnMut(Sound, f32, &dyn Fn() -> bool) -> Result<(), Failure> + Send>;
 pub(crate) struct Service {
     sender: SyncSender<Job>,
     epoch: Arc<AtomicU64>,
@@ -19,6 +22,10 @@ pub(crate) struct Service {
 }
 impl Service {
     pub fn start() -> Result<Self, Failure> {
+        Self::with_player(Box::new(play))
+    }
+    /// The same worker with `player` in place of the audio output.
+    pub(super) fn with_player(mut player: Play) -> Result<Self, Failure> {
         let (sender, jobs) = mpsc::sync_channel::<Job>(1);
         let (results, receiver) = mpsc::sync_channel(1);
         let epoch = Arc::new(AtomicU64::new(0));
@@ -27,11 +34,13 @@ impl Service {
             .name("yebisu-notification-sound".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
-                    if worker_epoch.load(Ordering::Acquire) != job.epoch || !(job.current)() {
-                        let _ = results.try_send(Err(Failure::Stale));
-                        continue;
-                    }
-                    let result = play(&job, &worker_epoch);
+                    let wanted =
+                        || worker_epoch.load(Ordering::Acquire) == job.epoch && (job.current)();
+                    let result = if wanted() {
+                        player(job.sound, job.gain, &wanted)
+                    } else {
+                        Err(Failure::Stale)
+                    };
                     let _ = results.try_send(result);
                 }
             })
@@ -54,11 +63,12 @@ impl Service {
         if volume == 0 {
             return Err(Failure::Muted);
         }
+        let volume = f32::from(volume.min(100)) / 100.;
         self.sender
             .try_send(Job {
                 current,
                 sound,
-                volume: volume.min(100),
+                gain: volume * volume,
                 epoch: self.epoch.load(Ordering::Acquire),
             })
             .map_err(|_| Failure::Busy)
@@ -73,13 +83,13 @@ impl Drop for Service {
     }
 }
 #[cfg(target_os = "ios")]
-fn play(job: &Job, epoch: &AtomicU64) -> Result<(), Failure> {
+fn play(sound: Sound, gain: f32, wanted: &dyn Fn() -> bool) -> Result<(), Failure> {
     use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
     use std::{
         io::Cursor,
         time::{Duration, Instant},
     };
-    let bytes: &'static [u8] = match job.sound {
+    let bytes: &'static [u8] = match sound {
         Sound::Done => include_bytes!("../../../../assets/sounds/done.mp3"),
         Sound::Request => include_bytes!("../../../../assets/sounds/request.mp3"),
     };
@@ -93,15 +103,14 @@ fn play(job: &Job, epoch: &AtomicU64) -> Result<(), Failure> {
         .open_sink_or_fallback()
         .map_err(|_| Failure::Native)?;
     let player = Player::connect_new(output.mixer());
-    let volume = f32::from(job.volume) / 100.;
-    player.set_volume(volume * volume);
-    if epoch.load(Ordering::Acquire) != job.epoch || !(job.current)() {
+    player.set_volume(gain);
+    if !wanted() {
         return Err(Failure::Stale);
     }
     player.append(decoder.take_duration(Duration::from_secs(15)));
     let start = Instant::now();
     let result = loop {
-        if epoch.load(Ordering::Acquire) != job.epoch || !(job.current)() {
+        if !wanted() {
             break Err(Failure::Stale);
         }
         if errors.try_recv().is_ok() || start.elapsed() > Duration::from_secs(15) {
@@ -116,8 +125,7 @@ fn play(job: &Job, epoch: &AtomicU64) -> Result<(), Failure> {
     result
 }
 #[cfg(not(target_os = "ios"))]
-fn play(job: &Job, _epoch: &AtomicU64) -> Result<(), Failure> {
-    let _ = (job.sound, job.volume);
+fn play(_: Sound, _: f32, _: &dyn Fn() -> bool) -> Result<(), Failure> {
     // Host models must never pretend to emit native audio.
     Err(Failure::Native)
 }

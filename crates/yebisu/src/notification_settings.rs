@@ -9,6 +9,7 @@ enum Preference {
     Volume,
     Mute,
     Quiet,
+    Finished,
 }
 impl Smoke {
     pub(crate) fn query_notification_permission(&mut self) {
@@ -54,6 +55,7 @@ impl Smoke {
                     (policy.volume + 25).min(100)
                 }
             }
+            Preference::Finished => policy.finished = !policy.finished,
             Preference::Mute => policy.muted = !policy.muted,
             Preference::Quiet => {
                 policy.quiet = if policy.quiet.is_some() {
@@ -74,6 +76,18 @@ impl Smoke {
                 "notification-route",
                 format!("Delivery: {:?} (change)", policy.route),
                 Preference::Route,
+            ),
+            (
+                "notification-finished",
+                format!(
+                    "Tell me: {} (change)",
+                    if policy.finished {
+                        "needs you and finished"
+                    } else {
+                        "needs you only"
+                    }
+                ),
+                Preference::Finished,
             ),
             (
                 "notification-sound",

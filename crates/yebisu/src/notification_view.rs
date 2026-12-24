@@ -7,9 +7,8 @@ use crate::{
     terminal_view::TerminalView,
 };
 use chrono::Timelike;
-use gpui::{
-    AnyElement, Context, Pixels, SystemNotification, Window, WindowInsets, div, prelude::*, px, rgb,
-};
+use gpui::{Context, Pixels, SystemNotification, WindowInsets, px};
+use sheprd_client::protocol::SemanticNotificationKind as Kind;
 use std::{
     collections::VecDeque,
     sync::mpsc,
@@ -27,6 +26,7 @@ struct Posted {
 pub(crate) struct Toast {
     tag: String,
     title: &'static str,
+    kind: Kind,
     expires: Instant,
 }
 pub(crate) struct State {
@@ -53,6 +53,12 @@ pub(crate) struct State {
     results: mpsc::Receiver<(u64, Result<(), Failure>)>,
     sender: mpsc::SyncSender<(u64, Result<(), Failure>)>,
 }
+/// The local time as minutes after midnight, for Quiet hours.
+pub(crate) fn minute() -> u16 {
+    let now = chrono::Local::now();
+    (now.hour() * 60 + now.minute()) as u16
+}
+
 /// Distance from the window's bottom edge for the toast and its status text: the
 /// software keyboard's height while it is up, so the overlay is never covered.
 pub(crate) fn overlay_bottom(insets: &WindowInsets) -> Pixels {
@@ -78,11 +84,8 @@ pub(crate) fn display_predicate(
 ) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
     let validity = Validity::default();
     std::sync::Arc::new(move || {
-        let local = chrono::Local::now();
         active.load(std::sync::atomic::Ordering::Acquire)
-            && policy
-                .suppression((local.hour() * 60 + local.minute()) as u16)
-                .is_none()
+            && policy.suppression(minute()).is_none()
             && received.elapsed() < notifications::MAX_AGE
             && validity.observe(target.verdict(&inbox, &target.host, target.generation))
     })
@@ -203,8 +206,28 @@ impl State {
     pub fn visible_status(&self) -> &str {
         self.visible_status_at(Instant::now())
     }
+    /// Records what is for the notification settings page only.
+    fn note(&mut self, text: impl Into<String>) {
+        self.status = text.into();
+        self.status_until = None;
+    }
+    /// Shows why something the person did, or wants to be told of, failed. A
+    /// notification they turned off is no failure (herdr-app #74, #430).
     fn fail(&mut self, error: Failure) {
-        self.set_status(format!("Notifications: {error:?}"));
+        let text = format!("Notifications: {error:?}");
+        match error {
+            Failure::Disabled | Failure::Muted | Failure::QuietHours => self.note(text),
+            _ => self.set_status(text),
+        }
+    }
+    /// What became of a host's event: with Delivery Off, Mute or Quiet hours
+    /// nothing about it is drawn, whatever went wrong.
+    fn fail_event(&mut self, error: Failure) {
+        if self.policy.route == Route::Off || self.policy.suppression(minute()).is_some() {
+            self.note(format!("Notifications: {error:?}"));
+        } else {
+            self.fail(error);
+        }
     }
     fn submit(
         &mut self,
@@ -216,13 +239,15 @@ impl State {
     ) {
         let now = Instant::now();
         if now.saturating_duration_since(event.received) >= notifications::MAX_AGE {
-            self.fail(Failure::Stale);
+            self.fail_event(Failure::Stale);
             return;
         }
-        let local = chrono::Local::now();
-        let minute = (local.hour() * 60 + local.minute()) as u16;
-        if let Some(error) = self.policy.suppression(minute) {
+        if let Some(error) = self.policy.suppression(minute()) {
             self.fail(error);
+            return;
+        }
+        if event.kind == Kind::Finished && !self.policy.finished {
+            self.fail(Failure::Disabled);
             return;
         }
         let current = display_predicate(
@@ -239,13 +264,13 @@ impl State {
             if self.sound.is_none() {
                 match notifications::sound::Service::start() {
                     Ok(service) => self.sound = Some(service),
-                    Err(error) => self.fail(error),
+                    Err(error) => self.fail_event(error),
                 }
             }
             if let Some(service) = &self.sound
                 && let Err(error) = service.submit(sound, self.policy.volume, current.clone())
             {
-                self.fail(error);
+                self.fail_event(error);
             }
             self.sound_context = Some(target.clone());
         }
@@ -285,9 +310,10 @@ impl State {
             self.toast = Some(Toast {
                 tag,
                 title: event.title(),
+                kind: event.kind,
                 expires: now + Duration::from_secs(5),
             });
-            self.set_status("Notifications: foreground toast");
+            self.note("Notifications: foreground toast");
         } else {
             let notification = SystemNotification {
                 tag: tag.into(),
@@ -319,7 +345,7 @@ impl State {
                 let _ = current;
                 let _ = sender.try_send((epoch, Err(Failure::Native)));
             }
-            self.set_status("Notifications: OS submission pending");
+            self.note("Notifications: OS submission pending");
         }
     }
     /// Posts `title` to the system without any host text; returns its tag.
@@ -355,9 +381,10 @@ impl State {
             match result {
                 Ok(state) => {
                     self.authorization = state;
-                    self.set_status(format!("Notification permission: {state:?}"));
+                    self.note(format!("Notification permission: {state:?}"));
                 }
-                Err(error) => self.fail(error),
+                // Asked on every activation: only the settings page tells.
+                Err(error) => self.note(format!("Notifications: {error:?}")),
             }
         }
         while let Ok((epoch, result)) = self.results.try_recv() {
@@ -366,16 +393,14 @@ impl State {
             }
             changed = true;
             match result {
-                Ok(()) => {
-                    self.set_status("Notifications: OS accepted request; display not confirmed")
-                }
+                Ok(()) => self.note("Notifications: OS accepted request; display not confirmed"),
                 Err(error) => self.fail(error),
             }
         }
         if let Some(sound) = &self.sound
             && let Some(Err(error)) = sound.result()
         {
-            self.fail(error);
+            self.fail_event(error);
             changed = true;
         }
         if self
@@ -410,11 +435,7 @@ impl Smoke {
     }
 
     pub(crate) fn collect_notifications(&mut self, cx: &mut Context<Self>) {
-        let local = chrono::Local::now();
-        if let Some(error) = self
-            .notifications
-            .policy
-            .suppression((local.hour() * 60 + local.minute()) as u16)
+        if let Some(error) = self.notifications.policy.suppression(minute())
             && (self.notifications.sound_context.is_some()
                 || !self.notifications.posted.is_empty()
                 || !self.notifications.waiting.is_empty())
@@ -446,13 +467,13 @@ impl Smoke {
             });
         if invalidated {
             self.notifications.invalidate();
-            self.notifications.fail(Failure::Stale);
+            self.notifications.fail_event(Failure::Stale);
             cx.notify();
         }
         let mut events = Vec::new();
         for terminal in self.board.terminals_mut(&mut self.terminal) {
             if let Some(error) = terminal.live.notifications.failure.take() {
-                self.notifications.fail(error);
+                self.notifications.fail_event(error);
             }
             let host = terminal.reconnect.target.clone();
             let herdr = terminal.herdr_kind();
@@ -466,7 +487,7 @@ impl Smoke {
         for pair in events {
             if self.notifications.waiting.len() >= notifications::LIMIT {
                 self.notifications.waiting.pop_front();
-                self.notifications.fail(Failure::Overflow);
+                self.notifications.fail_event(Failure::Overflow);
             }
             self.notifications.waiting.push_back(pair);
         }
@@ -500,7 +521,6 @@ impl Smoke {
             changed = true;
             match valid {
                 Ok((active, inbox)) => {
-                    use sheprd_client::protocol::SemanticNotificationKind as Kind;
                     let told = matches!(event.kind, Kind::NeedsAttention | Kind::Finished)
                         && target.herdr == crate::shell::HerdrKind::Herdr1
                         && (target.pane.as_deref())
@@ -508,7 +528,7 @@ impl Smoke {
                     self.notifications
                         .submit(event, target, active, inbox, told);
                 }
-                Err(error) => self.notifications.fail(error),
+                Err(error) => self.notifications.fail_event(error),
             }
         }
         self.notifications.waiting = kept;
@@ -521,14 +541,7 @@ impl Smoke {
         if !action && self.open_posted_banner(tag, cx) {
             return;
         }
-        let local = chrono::Local::now();
-        self.open_notification_at(
-            tag,
-            action,
-            Instant::now(),
-            (local.hour() * 60 + local.minute()) as u16,
-            cx,
-        );
+        self.open_notification_at(tag, action, Instant::now(), minute(), cx);
     }
     fn open_notification_at(
         &mut self,
@@ -617,66 +630,13 @@ impl Smoke {
         }
         cx.notify();
     }
-    pub(crate) fn render_notification(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let status = self.notifications.visible_status();
-        #[cfg(all(target_os = "ios", target_abi = "sim"))]
-        let controls: Vec<AnyElement> = [self.p14_controls(cx), self.p14_paint(cx)]
-            .into_iter()
-            .flatten()
-            .collect();
-        #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-        let controls: Vec<AnyElement> = Vec::new();
-        // Nothing to show: draw nothing, so no filled box sits over the terminal.
-        if !overlay_needed(
-            self.notifications.toast.is_some() || self.has_banners(),
-            status,
-            !controls.is_empty(),
-        ) {
-            return div().absolute().size_0().into_any_element();
-        }
-        let plain =
-            self.notifications.toast.is_some() || !status.is_empty() || !controls.is_empty();
-        let mut panel = div()
-            .debug_selector(|| "notification-panel".into())
-            .absolute()
-            .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
-            .right_0()
-            // L9: overlay O's toast width, 340 shrunk to the window width − 32.
-            .max_w(self.toast_max_width(window))
-            .p_2()
-            .when(plain, |panel| panel.bg(rgb(0x3b4252)))
-            .text_color(rgb(0xeceff4))
-            .when(self.has_banners(), |panel| {
-                panel
-                    .w(self.toast_max_width(window))
-                    .children(self.render_banners(cx))
-            });
-        if let Some(toast) = &self.notifications.toast {
-            let tag = toast.tag.clone();
-            panel = panel.child(
-                div()
-                    .id("notification-toast")
-                    .child(toast.title)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.open_notification(&tag, false, cx)),
-                    )
-                    .children(crate::qa_ax::mark(
-                        crate::qa_ax::ids::NOTIFICATION_TOAST,
-                        toast.title,
-                    )),
-            );
-        }
-        if !status.is_empty() {
-            panel = panel.child(status.to_owned());
-        }
-        if !controls.is_empty() {
-            // QA builds only: a fixed width keeps the P14 control from moving when the
-            // status line appears or expires between recognizing it and tapping it.
-            panel = panel.w(px(384.)).max_w(px(384.));
-        }
-        panel.children(controls).into_any_element()
-    }
 }
+
+mod panel;
+pub(crate) mod style;
+
+#[cfg(test)]
+mod issue_tests;
 
 #[cfg(test)]
 mod tests;
