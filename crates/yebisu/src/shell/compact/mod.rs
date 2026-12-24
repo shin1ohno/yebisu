@@ -14,6 +14,7 @@ use crate::{
         ChromeState,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
+        pane_map::mini::mini,
         sidebar::icons::Icon,
         status_bar::status_line,
         style::{color, metric, radius, text, weight},
@@ -255,6 +256,7 @@ impl Smoke {
         let name = selected.map_or_else(|| "Tabs".to_owned(), |index| tabs[index].1.clone());
         let index = selected.map_or(0, |index| index + 1);
         let count = tabs.len();
+        let map = selected.and_then(|index| self.tab_maps().into_iter().nth(index));
         let status = selected
             .and_then(|index| {
                 crate::board::snapshot(&self.terminal.live)?
@@ -314,6 +316,7 @@ impl Smoke {
                     .px(px(HEADER_SPACING))
                     .rounded(px(radius::CONTROL))
                     .child(dot(status))
+                    .children(map.map(|map| mini(&map, true)))
                     .child(
                         div()
                             .min_w_0()

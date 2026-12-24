@@ -20,6 +20,7 @@ use crate::{
     shell::{
         HerdrKind, filter,
         herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
+        pane_map::{mini::space_maps, model::SpaceMaps},
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
         style::{color, metric, radius, text, tint, weight},
@@ -400,7 +401,10 @@ impl Smoke {
                 ListRow::Forward(forward) => {
                     filter::matches(query, &format!("{} {}", forward.remote, forward.host))
                 }
-                ListRow::Space(space) => list = list.child(self.space_row(&space, cx)),
+                ListRow::Space(space) => {
+                    !self.shell.sidebar.host_collapsed(&space.host)
+                        && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
+                }
             })
             .collect();
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
@@ -440,6 +444,7 @@ impl Smoke {
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
         let mut first_forward = true;
+        let maps = self.space_maps();
         for row in rows {
             match row {
                 ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
@@ -557,7 +562,12 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn space_row(&self, row: &ListSpace, cx: &mut Context<Self>) -> AnyElement {
+    fn space_row(
+        &self,
+        row: &ListSpace,
+        maps: Option<&SpaceMaps>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tap = row.tap();
         let (host, kind, boot, generation) =
             (row.host.clone(), row.kind, row.boot.clone(), row.generation);
@@ -650,7 +660,9 @@ impl Smoke {
                     .items_center()
                     .min_w_0()
                     .pl(px(metric::DETAIL_INDENT))
-                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id)),
+                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id))
+                    .child(div().flex_1().min_w(px(metric::TIGHT_GAP)))
+                    .children(maps.map(space_maps)),
             )
             .when(
                 cfg!(all(
