@@ -1,0 +1,69 @@
+name: Input search
+# Tries every order of key, composition, paste, surface and connection events against the input core
+# (crates/yebisu-input) until no new state appears, one job for each surface. A job fails on a fault, and on a
+# search that stopped at the limit.
+on:
+  push:
+    branches: [claude/bold-franklin-h02sqp]
+    paths:
+      - 'crates/yebisu-input/src/**'
+      - 'crates/yebisu-input-lab/src/**'
+      - '.github/workflows/input-search.yml'
+  workflow_dispatch:
+    inputs:
+      size:
+        description: How many groups of events one search combines
+        default: '2'
+permissions:
+  contents: read
+concurrency:
+  group: input-search-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  search:
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [find, palette, search, hosts, forward, new-space, rename, settings]
+        timing: [ipad, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SURFACE: ${{ matrix.surface }}
+      TIMING: ${{ matrix.timing }}
+      SIZE: ${{ inputs.size || '2' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      - name: Build
+        run: python3 scripts/guarded.py cargo build --locked --release -p yebisu-input-lab --bin sweep
+      - name: Search
+        run: |
+          mkdir -p target/input-search
+          out="target/input-search/$TIMING-$SURFACE"
+          target/release/sweep "$SURFACE" "$SIZE" 2000000 "$TIMING" 2700 "$out.json" | tee "$out.log"
+          python3 - "$out.json" "$out.log" <<'PYTHON'
+          import json
+          import re
+          import sys
+
+          records = json.load(open(sys.argv[1]))
+          done, total = re.search(r"(\d+) of (\d+) searches", open(sys.argv[2]).read()).groups()
+          if done != total or len(records) != int(total):
+              sys.exit(f"::error::{done} of {total} searches ran, {len(records)} recorded")
+          faulty = [one for one in records if one["faults"]]
+          open_ = [one for one in records if not one["closed"]]
+          for one in faulty + open_:
+              print(f"::error::{one['surface']} {'+'.join(one['groups'])}: {one['states']} states, "
+                    f"faults {one['faults']}, closed {one['closed']}")
+          sys.exit(bool(faulty or open_ or not records))
+          PYTHON
+      - name: Upload the records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: input-search-${{ matrix.timing }}-${{ matrix.surface }}
+          path: target/input-search/

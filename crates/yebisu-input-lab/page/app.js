@@ -430,6 +430,14 @@ for (const [name, count] of DATA.map.kinds) {
   item.append(element('b', '', count.toLocaleString('ja-JP')));
   $('kinds').append(item);
 }
+$('sealed-lead').textContent = DATA.sealed.lead;
+$('sealed-note').textContent = DATA.sealed.note;
+for (const row of DATA.sealed.rows) {
+  const line = element('tr');
+  line.append(element('th', 'name', row.name), element('td', '', row.all), element('td', row.old < row.all ? 'bad' : 'good', row.old), element('td', row.new < row.all ? 'bad' : 'good', row.new));
+  $('sealed-table').tBodies[0].append(line);
+}
+
 $('fixes-lead').textContent = DATA.fixes.lead;
 let filter = 'all';
 const drawFixes = () => {

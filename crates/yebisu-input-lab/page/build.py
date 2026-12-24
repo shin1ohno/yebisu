@@ -73,6 +73,13 @@ def fix(record):
     return row
 
 
+def sealed(status):
+    rows = json.loads((HERE / 'sealed.json').read_text())['rows']
+    count = {name: sum(row[name] for row in rows) for name in ('all', 'new', 'old')}
+    total = {'name': '合計', **count}
+    return {'lead': status['sealed_lead'].format(**count), 'note': status['sealed_note'], 'rows': [*rows, total]}
+
+
 def main(wasm, new, old, status):
     data = base64.b64encode(Path(wasm).read_bytes()).decode()
     (HERE / 'lab.js').write_text(f"const LAB_WASM = '{data}';\n")
@@ -106,6 +113,7 @@ def main(wasm, new, old, status):
             'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
         },
         'fixes': {'lead': status['fixes_lead'].format(caught=caught, partly=partly), 'symptoms': SYMPTOMS, 'list': listed},
+        'sealed': sealed(status),
         'progress': status['progress'],
         'stamp': status['stamp'],
     }
