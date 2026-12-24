@@ -270,6 +270,81 @@ fn option_command_c_copies_as_one_line(cx: &mut TestAppContext) {
     );
 }
 
+/// A program's coloured cells end at its own pane's frame, whatever corners
+/// that frame has, and inside the terminal area.
+#[gpui::test]
+fn issue_107_coloured_cells_stay_inside_their_panes_frame(cx: &mut TestAppContext) {
+    const LEFT: u32 = 0x123456;
+    const RIGHT: u32 = 0x654321;
+    let (view, cx) = terminal(cx);
+    view.update(cx, |this, cx| {
+        let surface = this.terminal.live.surface.as_mut();
+        let surface = Arc::make_mut(surface.unwrap_or_else(|| panic!("surface")));
+        surface.panes = split_surface().panes;
+        let width = usize::from(surface.frame.width);
+        let first = usize::from(surface.panes[1].rect.x);
+        for (index, cell) in surface.frame.cells.iter_mut().enumerate() {
+            let color = if index % width < first { LEFT } else { RIGHT };
+            cell.symbol = " ".into();
+            cell.skip = false;
+            cell.bg = (2 << 24) | color;
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let outlines = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_deref();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        let panes = this.terminal.geometry.framed_panes(surface);
+        panes.iter().map(|pane| pane.outline).collect::<Vec<_>>()
+    });
+    let [left, right] = outlines[..] else {
+        panic!("expected two framed panes, not {outlines:?}");
+    };
+    let area = cx
+        .debug_bounds("terminal-input")
+        .unwrap_or_else(|| panic!("terminal input"));
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let device = |bounds: Bounds<gpui::Pixels>| {
+            let snap = |at: gpui::Point<gpui::Pixels>| {
+                at.map(|value| window.pixel_snap(value).scale(scale))
+            };
+            Bounds::from_corners(snap(bounds.origin), snap(bounds.bottom_right()))
+        };
+        let quads = window.painted_quads();
+        for (outline, color) in [(left, LEFT), (right, RIGHT)] {
+            let inner = device(outline.inset(px(1.)));
+            let outline = device(outline);
+            let frame = quads
+                .iter()
+                .find(|quad| quad.bounds == outline)
+                .unwrap_or_else(|| panic!("no frame at {outline:?}"));
+            let cells = quads
+                .iter()
+                .filter(|quad| quad.background == rgb(color).into())
+                .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+                .filter(|shown| !shown.is_empty())
+                .collect::<Vec<_>>();
+            assert!(!cells.is_empty(), "no cells of {color:06x}");
+            for shown in cells {
+                assert!(shown.is_contained_within(&inner), "{shown:?}, {inner:?}");
+                assert!(shown.is_contained_within(&device(area)), "{shown:?}");
+                let radius = frame.corner_radii.top_left;
+                for corner in [
+                    outline.origin,
+                    outline.top_right() - point(radius, px(0.).scale(1.)),
+                    outline.bottom_left() - point(px(0.).scale(1.), radius),
+                    outline.bottom_right() - point(radius, radius),
+                ] {
+                    let corner = Bounds::new(corner, size(radius, radius));
+                    assert!(shown.intersect(&corner).is_empty(), "{shown:?} at a corner");
+                }
+            }
+        }
+    });
+}
+
 fn terminal(cx: &mut TestAppContext) -> (gpui::Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
