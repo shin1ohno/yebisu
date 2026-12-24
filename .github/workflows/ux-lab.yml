@@ -22,7 +22,7 @@ on:
       minutes:
         description: 'Minutes a shard may run; what was not run is reported'
         type: number
-        default: 60
+        default: 90
   pull_request:
     paths:
       - 'crates/yebisu/src/shell/**'
@@ -230,7 +230,7 @@ jobs:
       - name: Run the shard
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          MINUTES: ${{ inputs.minutes || 60 }}
+          MINUTES: ${{ inputs.minutes || 90 }}
         run: |
           python3 scripts/ux-lab/tournament.py run --lab programs/after --baseline-lab programs/before \
             --folder night --round "$ROUND" --shard "$SHARD" --minutes "$MINUTES"
