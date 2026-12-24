@@ -22,7 +22,10 @@ start, on the server's side of the network.
     ["t", t, {"echo":bool,"canon":bool}]   the terminal's own ECHO/ICANON flags,
                                    read from its tty at every key and change
     ["f", t, "name"]               foreground process name, as the server reports
-    ["z", t, "<sha256>", ["row", ...]]     the server's own final screen (`hc read`)
+    ["s", t, cols, rows]           the terminal was resized
+    ["z", t, "<sha256>", ["row", ...]]     the server's own final screen, as
+                                   `hc read` prints it: rows the terminal wrapped
+                                   are joined, empty rows at the end left out
 
 ## Replay
 
@@ -44,6 +47,15 @@ between two keys is shorter than the program needs to redraw, the keys form a
 group with one truth, `E` at the end of the group. Inside a group only the last
 key is judged for visibility; every key is still judged for wrong characters.
 The report states how many keys were grouped.
+
+What the user should have seen between the keys of a group is derived from the
+server's last screen of that group and the key log, never from the engine: when
+every later key is plain text and exactly those characters stand before the
+final caret on one row, the earlier state is that screen without them. A guess
+must equal such a state in every cell. Where nothing can be derived (Enter at
+the end of a burst, text after the caret) the key is **unjudged**: its count is
+printed beside the wrong number. A guess that still shows an earlier key's
+state is late, not wrong.
 
 Screens are compared relative to the caret's row, because an input box moves up
 or down when output arrives. The caret is the hardware cursor, or the
@@ -81,6 +93,15 @@ times that people typed (Dhakal et al., "Observations on Typing from 136
 Million Keystrokes", CHI 2018; research and non-commercial use, never committed
 here) and real programs. Japanese commits are real sentences cut at the points
 where a converter commits, with commit intervals drawn from the same typists.
+
+## Is the scorer right?
+
+`--engine oracle` knows every screen: it must reach 100 % visible and 0 wrong on
+every recording and network. `--engine none` must reach about 0 %. `--engine
+liar` shows a wrong letter now and then: every lie outside unjudged keys must
+be found. A step marked secret whose characters the server itself showed is not
+scored and is named on stderr; the terminal's own flags decide which keys are
+secret.
 
 ## The sealed set
 
