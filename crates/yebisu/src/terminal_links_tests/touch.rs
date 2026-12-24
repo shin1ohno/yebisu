@@ -37,7 +37,7 @@ pub(super) fn connected(
 /// release. A free peer may answer before the finger lifts: the app's own
 /// poll runs while the press is held, so the waiting card would be seen or
 /// not by chance.
-fn connected_held(
+pub(super) fn connected_held(
     cx: &mut TestAppContext,
 ) -> (
     Entity<Smoke>,
