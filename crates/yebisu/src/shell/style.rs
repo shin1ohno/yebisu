@@ -57,6 +57,10 @@ pub(crate) mod color {
     /// No agent and no status, an unfocused pane's border, the Mods count
     /// badge (SidebarSpec.dc.html:38; Herdr2.dc.html:96; ModsMax.dc.html:192).
     pub(crate) const SLATE: u32 = 0x4c566a;
+    /// The dot of an agent that finished unseen, and the unread count. Not
+    /// from the canvas, which has no unread state: the official app's dot is
+    /// blue, and this is a blue of the palette the canvas uses (Nord 10).
+    pub(crate) const UNREAD: u32 = 0x5e81ac;
     /// A disabled menu item's text (Herdr2.dc.html:129).
     pub(crate) const DISABLED: u32 = 0x6c7480;
 }

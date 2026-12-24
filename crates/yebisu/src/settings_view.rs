@@ -105,6 +105,7 @@ impl Smoke {
             caret_anchor,
             reconnect_automatic,
             sidebar_density: self.shell.sidebar.density,
+            sidebar_view: self.shell.sidebar.view,
             text_scale: self.text_scale.chosen,
         }
     }
@@ -174,6 +175,7 @@ impl Smoke {
             self.handoff.drag_select = host.draft.drag_select;
             self.handoff.copy_on_select = host.draft.copy_on_select;
             self.shell.sidebar.density = host.draft.sidebar_density;
+            self.shell.sidebar.view = host.draft.sidebar_view;
             self.text_scale.chosen = host.draft.text_scale;
             self.adopt_input_settings(&values);
             cx.notify();
@@ -324,6 +326,7 @@ impl Smoke {
         self.handoff.drag_select = values.drag_select;
         self.handoff.copy_on_select = values.copy_on_select;
         self.shell.sidebar.density = values.sidebar_density;
+        self.shell.sidebar.view = values.sidebar_view;
         self.text_scale.chosen = values.text_scale;
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {

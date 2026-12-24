@@ -332,6 +332,7 @@ impl Render for Smoke {
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
                 Some(cx.observe_window_activation(window, |this, window, _| {
+                    this.shell.inbox.note_window(window.is_window_active());
                     if !window.is_window_active() {
                         this.drop_closing_press();
                         this.dismiss_edit_menu(window);

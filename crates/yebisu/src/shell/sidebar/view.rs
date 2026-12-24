@@ -15,9 +15,11 @@ use crate::{
     app::Smoke,
     board::{Target, snapshot},
     layout::{SIDEBAR_HEADER_HEIGHT, SIDEBAR_HEADER_PADDING},
+    settings::sidebar_view::SidebarView,
     shell::{
         HerdrKind, filter,
         herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
+        inbox::view::{RowMark, row_dot},
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
         style::{color, metric, radius, text, tint, weight},
@@ -381,9 +383,8 @@ impl Smoke {
         } else {
             order_hosts(&mut hosts, &state.host_order);
         }
-        let agents = agents_list_with_pins(&hosts, &|id, boot| {
-            self.shell.sidebar.pins.borrow().index(id, boot)
-        });
+        let agents =
+            agents_list_with_pins(&hosts, &|id, boot| self.shell.sidebar.pin_index(id, boot));
         let agents = filter::filter_lines(agents, query);
         let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
             .into_iter()
@@ -424,15 +425,42 @@ impl Smoke {
             .debug_selector(|| "sidebar-list".into())
             .flex()
             .flex_col()
-            .w_full()
-            .child(heading(HOSTS_HEADING))
-            .children(crate::qa_ax::mark(
-                crate::qa_ax::ids::SIDEBAR_LIST,
-                HOSTS_HEADING,
-            ));
+            .w_full();
+        let inbox = self.shell.sidebar.view == SidebarView::Inbox;
+        if !inbox {
+            list = list
+                .child(heading(HOSTS_HEADING))
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::SIDEBAR_LIST,
+                    HOSTS_HEADING,
+                ));
+        }
         // While a filter is set (also with results), the list says so and
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
+        list = if inbox {
+            list.children(self.inbox_groups(&hosts, &agents, cx))
+        } else {
+            self.hosts_and_agents(list, rows, &hosts, &agents, cx)
+        };
+        let menu = self.render_long_press_menu(cx);
+        let agent_menu = self.render_agent_menu(cx);
+        let close = self.render_space_close_confirm(cx);
+        list.children(menu)
+            .children(agent_menu)
+            .children(close)
+            .into_any_element()
+    }
+
+    /// The Hosts view: hosts, spaces and forwards, then AGENTS.
+    fn hosts_and_agents(
+        &self,
+        mut list: gpui::Stateful<gpui::Div>,
+        rows: Vec<ListRow>,
+        hosts: &[HostEntry],
+        agents: &[AgentLine],
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let mut first_forward = true;
         for row in rows {
             match row {
@@ -446,22 +474,21 @@ impl Smoke {
         }
         if !agents.is_empty() {
             list = list.child(heading(AGENTS_HEADING));
-            for line in &agents {
+            let unread = self.unread_agents();
+            for line in agents {
                 if let Some(host) = hosts
                     .iter()
                     .find(|h| h.host == line.row.identity.host && h.kind == line.row.identity.kind)
                 {
-                    list = list.child(self.agent_row(line, host, cx));
+                    let mark = RowMark {
+                        unread: unread.contains(&line.row.identity),
+                        inbox: None,
+                    };
+                    list = list.child(self.agent_row(line, host, mark, cx));
                 }
             }
         }
-        let menu = self.render_long_press_menu(cx);
-        let agent_menu = self.render_agent_menu(cx);
-        let close = self.render_space_close_confirm(cx);
-        list.children(menu)
-            .children(agent_menu)
-            .children(close)
-            .into_any_element()
+        list
     }
 
     fn host_row(&self, host: &ListHost, cx: &mut Context<Self>) -> AnyElement {
@@ -700,7 +727,14 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn agent_row(&self, line: &AgentLine, host: &HostEntry, cx: &mut Context<Self>) -> AnyElement {
+    /// An agent's row, in AGENTS and in the Inbox.
+    pub(in crate::shell) fn agent_row(
+        &self,
+        line: &AgentLine,
+        host: &HostEntry,
+        mark: RowMark<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = line.row.identity.clone();
         let tap = SidebarTap::Agent {
             host: id.host.clone(),
@@ -724,6 +758,8 @@ impl Smoke {
         let row_id = format!("{prefix}-{}-{}", id.host, id.pane.escape_default());
         let icon_row = row_id.clone();
         let name_id = format!("{row_id}-name");
+        let height = self.shell.sidebar.sidebar_row_height(AGENT_ROW_HEIGHT);
+        let unread = mark.unread.then(|| row_dot(&row_id, height));
         let boot = host.boot.clone();
         let generation = host.generation;
         // The rename QA's agent row (S7): the focused pane's, on Herdr 1.
@@ -735,10 +771,11 @@ impl Smoke {
             .id(gpui::ElementId::Name(row_id.clone().into()))
             .debug_selector(move || row_id.clone())
             .role(Role::Button)
-            .aria_label(if pinned {
-                format!("Pinned: {spoken}")
-            } else {
-                spoken
+            .aria_label(match (pinned, mark.unread) {
+                (true, true) => format!("Pinned: {spoken}, unread"),
+                (true, false) => format!("Pinned: {spoken}"),
+                (false, true) => format!("{spoken}, unread"),
+                (false, false) => spoken,
             })
             .relative()
             .flex()
@@ -751,16 +788,12 @@ impl Smoke {
                     div()
                         .absolute()
                         .right(px(metric::SIDE))
-                        .top(px((self
-                            .shell
-                            .sidebar
-                            .sidebar_row_height(AGENT_ROW_HEIGHT)
-                            - icons::PIN)
-                            / 2.))
+                        .top(px((height - icons::PIN) / 2.))
                         .child(Icon::Pin.draw(color::TEXT)),
                 )
             })
-            .h(px(self.shell.sidebar.sidebar_row_height(AGENT_ROW_HEIGHT)))
+            .h(px(height))
+            .children(unread)
             .child(Dot::filled(status.dot_color()).draw())
             .child(
                 div()
@@ -803,10 +836,13 @@ impl Smoke {
                                     .text_size(drawn(text::SECONDARY))
                                     .font_weight(status.label_weight())
                                     .text_color(rgb(status.label_color()))
-                                    .child(status.label()),
+                                    .child(mark.word(status.label())),
                             ),
                     )
-                    .child(second_line(line.place(&host_name)).line_height(px(text::AGENT_LINE))),
+                    .child(
+                        second_line(mark.detail(line.place(&host_name)))
+                            .line_height(px(text::AGENT_LINE)),
+                    ),
             )
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
             // press, a secondary click or a Control-click.
@@ -872,8 +908,9 @@ impl Smoke {
         target: CoreRow,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = self.open_herdr2_row(host, boot, generation, target, cx) {
-            self.terminal.live.status = error.to_string();
+        match self.open_herdr2_row(host, boot, generation, target, cx) {
+            Ok(()) => self.close_list_over_terminal(),
+            Err(error) => self.terminal.live.status = error.to_string(),
         }
         cx.notify();
     }

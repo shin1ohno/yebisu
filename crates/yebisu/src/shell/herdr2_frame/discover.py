@@ -48,6 +48,13 @@ def list_terminals(endpoint):
         for terminal in terminals:
             row = {k: terminal[k] for k in ("address", "state", "name", "title", "status", "pid") if k in terminal}
             row["argv"] = terminal.get("argv", [])[:1]
+            # What Herdr's clients share about an agent (herdr-app docs/labels.md).
+            if type(terminal.get("turn")) is int:
+                row["turn"] = terminal["turn"]
+            labels = terminal.get("labels")
+            if isinstance(labels, dict):
+                shared = {k: labels.get(k) for k in ("herdr.seen", "herdr.pinned")}
+                row["labels"] = {k: v[:32] for k, v in shared.items() if isinstance(v, str)}
             # What runs in it now (Close Space asks for a program, #249).
             foreground = terminal.get("foreground")
             if isinstance(foreground, dict) and "pid" in foreground:

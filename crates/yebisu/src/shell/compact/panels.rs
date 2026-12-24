@@ -56,6 +56,7 @@ impl Smoke {
                         .blur_radius(px(SIDEBAR_SHADOW_BLUR)),
                     ])
                     .child(self.compact_sidebar_header(cx))
+                    .child(self.render_sidebar_switch(cx))
                     .child(
                         div()
                             .id("shell-compact-sidebar-list")

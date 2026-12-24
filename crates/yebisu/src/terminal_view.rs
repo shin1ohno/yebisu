@@ -326,6 +326,7 @@ impl Smoke {
             let bounds = bounds.intersect(&window.content_mask().bounds);
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
+                    this.shell.inbox.note_window(window.is_window_active());
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = font(this.terminal.font.family.clone());
                     let search_highlights = this.find_highlights();

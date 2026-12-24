@@ -1,4 +1,5 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+pub(crate) mod agent_labels;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
@@ -382,6 +383,8 @@ pub(crate) struct Discovery {
     unanswered: std::collections::BTreeSet<String>,
     /// The answering `space-<ms>` spaces, for Close Space (#249 B).
     listed: std::collections::BTreeMap<String, Listed>,
+    /// The shared labels of the answering sessions' terminals.
+    labels: std::collections::BTreeMap<String, agent_labels::Labelled>,
 }
 
 pub(crate) struct Session {
@@ -929,6 +932,7 @@ type Observations = std::collections::BTreeMap<String, Option<ExternalObservatio
 struct ExternalObservation {
     core_id: String,
     terminals: Vec<sheprd_core_client::wire::Terminal>,
+    turns: std::collections::BTreeMap<String, u64>,
     /// The server's pid, to tell a restarted server from the one seen.
     pid: Option<u64>,
 }

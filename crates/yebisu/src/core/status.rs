@@ -127,6 +127,8 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// The labels Herdr's clients share (`agent_labels`).
+    labels: super::agent_labels::Labelled,
 }
 
 impl StatusMailbox {
@@ -162,6 +164,14 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn labels(&self) -> super::agent_labels::Labelled {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .labels
+            .clone()
+    }
+
     /// Keeps what `terminals`, one list, says beside the statuses: which
     /// live terminals run a program or an agent (Close Space, #249), the
     /// process of each and the terminal each viewer shows. Returns their
@@ -175,6 +185,7 @@ impl StatusMailbox {
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
+            labels: super::agent_labels::read(terminals, &BTreeMap::new()),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }
