@@ -1,6 +1,11 @@
 //! SH1-156 D1: ordinary text is not a discarded composition.
 //! Call the real key and text adapters without a tap or fresh_gesture reset.
-use crate::{app::Smoke, discard_recovery_tests::*, mock_peer};
+use crate::{
+    app::Smoke,
+    discard_recovery_tests::*,
+    mock_peer,
+    navigation_order_tests::peer::{Say, bench},
+};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::time::Duration;
@@ -411,4 +416,31 @@ fn sh1_156_send_failure_drops_key_but_preserves_real_discard(cx: &mut TestAppCon
         );
         view.update(cx, |this, _| this.terminal.link.pause());
     }
+}
+
+/// s156/hw-7.30: the program ends report-all; a key let go after that is not
+/// reported, not even one that was pressed before it.
+#[gpui::test]
+fn sh1_156_no_release_is_sent_after_report_all_ends(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, &[]);
+    bench.say(&[Say::ReportAll(true)]);
+    bench.poll();
+    bench.key_down("left", false);
+    bench.key_up("left");
+    bench.key_down("right", false);
+    bench.say(&[Say::ReportAll(false)]);
+    bench.poll();
+    bench.key_up("right");
+    bench.key_down("left", false);
+    bench.key_up("left");
+    assert_eq!(
+        bench.received(),
+        [
+            "w1:p1 Press Left/0",
+            "w1:p1 Release Left/0",
+            "w1:p1 Press Right/0",
+            "w1:p1 Press Left/0",
+        ],
+        "s156/hw-7.30: a release was reported with report-all off"
+    );
 }

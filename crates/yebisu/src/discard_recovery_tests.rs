@@ -4,11 +4,10 @@ use crate::{
     app::Smoke,
     live::Live,
     mock_peer,
-    navigation_order_tests::peer::{P1, P2, Say, bench},
+    navigation_order_tests::peer::{self, Bench, P1, P2, Say, bench},
 };
 use gpui::{
-    Context, Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
-    Window,
+    Context, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window,
 };
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::{
@@ -194,74 +193,132 @@ pub(crate) fn expected_key(
     }
 }
 
+/// How a selection starts: Select alone, Select with a range, or a plain drag
+/// with Start: Drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Start {
+    Select,
+    Range,
+    Drag,
+}
+impl Start {
+    pub(crate) fn begin(self, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+        view.update(cx, |this, _| {
+            assert!(
+                !this.handoff.keep_highlight_on_key,
+                "Typing: Clear highlight"
+            );
+            this.handoff.drag_select = self == Self::Drag;
+            if self != Self::Drag {
+                this.toggle_selection();
+            }
+        });
+        if self != Self::Select {
+            peer::drag(cx);
+        }
+        view.update(cx, |this, _| {
+            assert_eq!(this.handoff.selection.is_some(), self != Self::Select);
+            assert!(this.handoff.blocks_input());
+        });
+    }
+    /// The selection as it was begun, still in the way of typing.
+    fn assert_kept(self, bench: &mut Bench, what: &str) {
+        bench.with(|this, _, _| {
+            assert_eq!(this.handoff.select_mode, self != Self::Drag, "{what}");
+            assert_eq!(
+                this.handoff.selection.is_some(),
+                self != Self::Select,
+                "{what}"
+            );
+            assert!(this.handoff.blocks_input(), "{what}");
+        });
+        assert_eq!(bench.highlights() > 0, self != Self::Select, "{what}");
+    }
+}
+
 #[gpui::test]
 fn sh1_156_selection_new_press_resumes_without_discarded_commit(cx: &mut TestAppContext) {
-    for report in [false, true] {
-        for range in [false, true] {
-            let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-            let (client, wire) =
-                mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-            view.update(cx, |this, _| install(this, client));
-            wait_frame(&view, cx, |this| this.terminal.live.surface.is_some());
-            cx.update(|window, cx| {
-                view.update(cx, |this, cx| {
-                    prepare(this, window, cx);
-                    this.terminal
-                        .link
-                        .inbox
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .keyboard_report_all = report;
-                    this.terminal.input.fresh_gesture();
-                    this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
-                    select(this, range, window, cx);
-                    this.replace_text_in_range(None, "discarded", window, cx);
-                    // A repeat from an earlier press must neither exit selection nor leak.
-                    key(this, "ctrl-a", true, window, cx);
-                    assert!(this.handoff.select_mode, "repeat exited selection");
-                    if range {
-                        key(this, "cmd-c", false, window, cx);
-                        release(this, "cmd-c", window, cx);
-                        assert!(this.handoff.select_mode, "Copy exited selection");
-                        assert_eq!(this.handoff.clipboard_writes, 1);
-                    }
-                    key(this, "ctrl-a", false, window, cx);
-                    assert!(!this.handoff.select_mode, "fresh key retained Select mode");
-                    assert!(this.handoff.selection.is_none(), "default clears highlight");
-                    this.replace_text_in_range(None, "discarded", window, cx);
-                    release(this, "ctrl-a", window, cx);
-                    key(this, "left", false, window, cx);
-                    release(this, "left", window, cx);
-                    assert!(
-                        this.terminal.input.requires_gesture(),
-                        "key retired no native IME session"
-                    );
-                    sentinel(this, "w1:p1");
-                })
+    for (items, start) in [
+        ("s156/hw-7.1 hw-7.2", Start::Select),
+        ("s156/hw-7.3 hw-7.4 hw-7.13", Start::Range),
+        ("s156/hw-7.5 hw-7.6 hw-7.15", Start::Drag),
+    ] {
+        for (first, report) in [("ctrl-a", false), ("ctrl-a", true), ("left", false)] {
+            let what = format!("{items} {start:?}, first key {first}, report={report}");
+            let mut bench = bench(cx, &[]);
+            bench.say(&[Say::ReportAll(report)]);
+            bench.poll();
+            bench.mark("discarded");
+            start.begin(&bench.view, bench.cx);
+            bench.commit("discarded");
+            // A repeat from an earlier press must neither exit selection nor leak.
+            bench.key_down("ctrl-a", true);
+            start.assert_kept(&mut bench, &what);
+            if start != Start::Select {
+                bench.key_down("cmd-c", false);
+                bench.key_up("cmd-c");
+                start.assert_kept(&mut bench, &format!("s156/hw-7.18 {what}"));
+                bench.with(|this, _, _| {
+                    assert_eq!(this.handoff.clipboard_writes, 1, "s156/hw-7.18 {what}");
+                });
+            }
+            bench.key_down(first, false);
+            bench.with(|this, _, _| {
+                assert!(!this.handoff.select_mode, "{what}: Select stayed on");
+                assert!(this.handoff.selection.is_none(), "{what}: a range is left");
+                assert!(!this.handoff.blocks_input(), "{what}: typing is blocked");
             });
+            assert_eq!(bench.highlights(), 0, "{what}: a highlight is painted");
+            bench.commit("discarded");
+            bench.key_up(first);
+            bench.key_down("ctrl-e", false);
+            bench.key_up("ctrl-e");
+            bench.with(|this, _, _| {
+                assert!(
+                    this.terminal.input.requires_gesture(),
+                    "{what}: key retired no native IME session"
+                );
+            });
+            let first = if first == "left" {
+                "Left/0"
+            } else {
+                "Char('a')/2"
+            };
             let mut expected = Vec::new();
-            for (code, modifiers) in [(ClientKeyCode::Char('a'), 2), (ClientKeyCode::Left, 0)] {
-                expected.push(expected_key(
-                    code.clone(),
-                    modifiers,
-                    ClientKeyKind::Press,
-                    report,
-                ));
+            for key in [first, "Char('e')/2"] {
+                expected.push(format!("{P1} Press {key}"));
                 if report {
-                    expected.push(expected_key(
-                        code,
-                        modifiers,
-                        ClientKeyKind::Release,
-                        report,
-                    ));
+                    expected.push(format!("{P1} Release {key}"));
                 }
             }
-            assert_eq!(
-                receive(&wire, "w1:p1"),
-                expected,
-                "selection range={range}, report={report}"
-            );
-            view.update(cx, |this, _| this.terminal.link.pause());
+            assert_eq!(bench.received(), expected, "{what}: each key once");
+        }
+    }
+}
+
+/// s156/hw-7.17: the key is down before the selection starts, so only its
+/// repeats and its release arrive after it. Nothing was composed, so no
+/// discard fence takes them either.
+#[gpui::test]
+fn sh1_156_repeats_of_a_held_key_keep_the_selection(cx: &mut TestAppContext) {
+    for start in [Start::Select, Start::Range, Start::Drag] {
+        for (key, arrives) in [
+            ("ctrl-a", "Press Char('a')/2"),
+            ("left", "Press Left/0"),
+            ("k", "k"),
+        ] {
+            let what = format!("s156/hw-7.17 {start:?} with {key} held");
+            let mut bench = bench(cx, &[]);
+            bench.type_key(key);
+            start.begin(&bench.view, bench.cx);
+            bench.with(|this, _, _| assert!(!this.terminal.input.requires_gesture(), "{what}"));
+            for _ in 0..3 {
+                assert!(bench.key_down(key, true), "{what}: left for UIKit to type");
+                start.assert_kept(&mut bench, &what);
+            }
+            bench.key_up(key);
+            start.assert_kept(&mut bench, &what);
+            assert_eq!(bench.received(), [format!("{P1} {arrives}")], "{what}");
         }
     }
 }
