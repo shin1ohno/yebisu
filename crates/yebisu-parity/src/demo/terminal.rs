@@ -205,7 +205,10 @@ impl Terminal {
                 let agent = Agent::idle(app, self.record.turn);
                 self.program = Program::Agent(Box::new(agent));
             }
-            Next::Shell => self.program = Program::Shell(Shell::new(self.record.machine())),
+            Next::Shell => {
+                let shell = Shell::new(self.record.machine(), &self.record.cwd);
+                self.program = Program::Shell(shell);
+            }
         }
         self.report(now_ms);
         self.print(&reply);
