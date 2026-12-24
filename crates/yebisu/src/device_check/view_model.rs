@@ -231,7 +231,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
     let turn = match &run.phase {
         Phase::Preparing | Phase::Setup => Turn::Preparing,
         Phase::Broken(why) => Turn::Broken(why.clone()),
-        Phase::Doing => match run.standing() {
+        Phase::Doing => match *run.standing() {
             Standing::Failed => Turn::Failed,
             Standing::Settled => Turn::Settled,
             Standing::Open | Standing::Finished => Turn::Open,

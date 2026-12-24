@@ -37,7 +37,7 @@ fn standing(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Standing {
     view.update(cx, |this, _| {
         this.device_check
             .run()
-            .map(Run::standing)
+            .map(|run| run.standing().clone())
             .unwrap_or_else(|| panic!("no session"))
     })
 }
@@ -137,7 +137,7 @@ fn only_what_happens_in_the_owners_turn_is_evidence(cx: &mut TestAppContext) {
     wait(&view, cx, "the claim", |this| {
         this.device_check
             .run()
-            .is_some_and(|run| run.standing() == Standing::Settled)
+            .is_some_and(|run| *run.standing() == Standing::Settled)
     });
     assert_eq!(gesture(&view, cx).0, "type", "the quiet time is not over");
     poll_ahead(&view, cx, QUIET);
@@ -320,6 +320,7 @@ fn a_pause_gives_everything_back_and_goes_on_from_the_gesture(cx: &mut TestAppCo
     });
     assert!(!option_key(&view, cx), "the owner's option is back");
     assert_eq!(bench.settings().get("option_key"), None);
+    files_written(&view, cx);
     assert!(!bench.session().join(OWNER).exists());
     view.update(cx, |this, _| {
         assert_eq!(this.setup.hosts, ["owner@own-host"]);
@@ -430,14 +431,14 @@ fn a_check_of_the_app_alone_closes_its_gesture(cx: &mut TestAppContext) {
     wait(&view, cx, "the check", |this| {
         this.device_check
             .run()
-            .is_some_and(|run| run.standing() == Standing::Settled)
+            .is_some_and(|run| *run.standing() == Standing::Settled)
     });
     poll_ahead(&view, cx, QUIET);
     assert_eq!(gesture(&view, cx).0, "build");
     wait(&view, cx, "the second check", |this| {
         this.device_check
             .run()
-            .is_some_and(|run| run.standing() == Standing::Failed)
+            .is_some_and(|run| *run.standing() == Standing::Failed)
     });
     view.update(cx, |this, _| {
         let Some(Card::Step(step)) = &this.device_check.card else {
@@ -674,6 +675,43 @@ fn a_screen_fact_is_recorded_when_it_changes(cx: &mut TestAppContext) {
         .filter(|event| matches!(event.event, Event::Screen { .. } | Event::Link { .. }))
         .count();
     assert_eq!(recorded, 5);
+}
+
+#[gpui::test]
+fn a_long_record_is_judged_less_often_and_still_closes(cx: &mut TestAppContext) {
+    let bench = Bench::new("long");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    first_turn(&view, cx);
+    let screen = |value: usize| {
+        tap::record(|| Event::Screen {
+            key: "tick".into(),
+            value: value.into(),
+        });
+    };
+    for value in 0..3500 {
+        screen(value);
+    }
+    poll_ahead(&view, cx, Duration::ZERO);
+    let revision = |cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.device_check.run().map(Run::revision))
+    };
+    let mut judged = 0;
+    for value in 0..12 {
+        let before = revision(cx);
+        screen(value);
+        poll_ahead(&view, cx, Duration::ZERO);
+        judged += usize::from(revision(cx) != before);
+    }
+    assert_eq!(judged, 3, "every fourth poll");
+    received("abc");
+    for _ in 0..4 {
+        poll_ahead(&view, cx, Duration::ZERO);
+    }
+    assert_eq!(standing(&view, cx), Standing::Settled);
+    poll_ahead(&view, cx, QUIET);
+    view.update(cx, |this, _| {
+        assert!(matches!(this.device_check.card, Some(Card::Summary(_))));
+    });
 }
 
 #[test]

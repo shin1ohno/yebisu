@@ -108,8 +108,10 @@ pub(crate) struct DeviceCheck {
     /// Time to finish writing after the app left the screen.
     #[cfg(target_os = "ios")]
     background: Option<herdr_uikit::BackgroundTask>,
-    /// What the card shows; made here, drawn by `view`.
+    /// What the card shows; made here, drawn by `view`. A running session's
+    /// belongs to this revision of it.
     pub(super) card: Option<Card>,
+    revision: Option<u64>,
     pub(super) look: super::view::Look,
 }
 
@@ -431,17 +433,24 @@ impl DeviceCheck {
     ) {
         cx.notify();
         let result = match press {
-            Press::Begin if self.can_begin(app) => self.begin(app, None, now, cx),
-            Press::GoOn if self.can_begin(app) => {
-                match std::mem::replace(&mut self.mode, Mode::Start(None)) {
-                    Mode::Start(found) => self.begin(app, found.map(|found| *found), now, cx),
+            Press::Begin | Press::GoOn => {
+                match std::mem::take(&mut self.mode) {
+                    Mode::Start(found) if self.can_begin(app) => {
+                        let found = found.filter(|_| press == Press::GoOn);
+                        let begun = self.begin(app, found.map(|found| *found), now, cx);
+                        if let (Err(_), Some(store)) = (&begun, &mut self.store) {
+                            // The start page again, with what is on the disk.
+                            store.find();
+                            self.mode = Mode::Loading { launch: false };
+                        }
+                        begun
+                    }
                     other => {
                         self.mode = other;
                         Ok(())
                     }
                 }
             }
-            Press::Begin | Press::GoOn => Ok(()),
             Press::Normal | Press::Close => {
                 self.mode = Mode::Off;
                 self.tape = None;
@@ -496,6 +505,7 @@ impl DeviceCheck {
     /// still in place of the owner's.
     fn can_begin(&self, app: &Smoke) -> bool {
         matches!(self.owner, Owner::InPlace)
+            && self.store.is_some()
             && app.setup.loaded
             && app.settings.as_ref().is_some_and(|host| host.loaded())
             && self
@@ -520,6 +530,14 @@ impl DeviceCheck {
     }
 
     fn redraw(&mut self, app: &Smoke, cx: &mut Context<Smoke>) {
+        let revision = match &self.mode {
+            Mode::Running(run) => Some(run.revision()),
+            _ => None,
+        };
+        if revision.is_some() && revision == self.revision {
+            return;
+        }
+        self.revision = revision;
         let card = self.make_card(app);
         if self.card != card {
             self.card = card;

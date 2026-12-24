@@ -13,7 +13,7 @@ use std::{
 };
 use yebisu_check::{
     catalog::{Act, Catalog, Gesture},
-    event::{Event, Rect},
+    event::{Event, Rect, Stamped},
     result::Build,
     session::{Session, Standing},
 };
@@ -26,6 +26,10 @@ const SETTLE: Duration = Duration::from_millis(400);
 /// A screen that never rests (a program that prints) does not hold the
 /// gesture back longer than this.
 const SETTLE_LIMIT: Duration = Duration::from_secs(3);
+
+/// Judging reads the gesture's whole record. A longer one is judged less
+/// often, one poll later for each of these, so its cost stays the same.
+const JUDGED_AT_ONCE: usize = 1000;
 
 /// What does the acts of a practice host. `false` means the act is the
 /// app's own ([`acts::perform`]).
@@ -99,6 +103,16 @@ pub(super) struct Run {
     pub(super) answers: BTreeMap<String, String>,
     /// Where marked text was last drawn, while it is open.
     pub(super) composing: Option<Rect>,
+    /// The claims' standing when they were last judged.
+    standing: Standing,
+    /// Events of the gesture so far, and polls with new ones that were not
+    /// judged yet.
+    events: usize,
+    unjudged: usize,
+    /// When the last event was recorded, on the session's clock.
+    last_ms: u64,
+    /// Grows when the card has something new to say.
+    revision: u64,
 }
 
 impl Run {
@@ -122,6 +136,11 @@ impl Run {
             since: SystemTime::now(),
             answers: BTreeMap::new(),
             composing: None,
+            standing: Standing::Open,
+            events: 0,
+            unjudged: 1,
+            last_ms: 0,
+            revision: 0,
         };
         // The log gets the beginning of the first gesture before anything else.
         run.write_new(store);
@@ -171,6 +190,11 @@ impl Run {
             stirred: now,
             since: SystemTime::now(),
             composing: None,
+            standing: Standing::Open,
+            events: 0,
+            unjudged: 1,
+            last_ms: 0,
+            revision: 0,
         }
     }
 
@@ -193,7 +217,14 @@ impl Run {
     pub(super) fn record(&mut self, store: &mut Store, event: Event, at: Instant) {
         self.note(&event, at);
         let stamped = self.session.push(event, self.kit.clock.ms(at));
+        self.recorded(store, stamped);
+    }
+
+    fn recorded(&mut self, store: &mut Store, stamped: Stamped) {
         self.written = stamped.seq;
+        self.last_ms = stamped.ms;
+        self.events += 1;
+        self.unjudged = self.unjudged.max(1);
         store.event(stamped);
     }
 
@@ -243,19 +274,52 @@ impl Run {
             },
             Phase::Doing => {
                 let ms = self.kit.clock.ms(now);
-                self.acts.extend(self.session.due(ms));
-                match self.arrange(app, store, owner_safe, now, cx) {
-                    Some(true) => {}
-                    Some(false) => return false,
-                    None => return true,
+                if self.unjudged > 0 || ms <= self.last_ms.saturating_add(self.slowest_cue()) {
+                    self.acts.extend(self.session.due(ms));
                 }
-                if !self.session.tick(ms) {
+                let arranged = self.arrange(app, store, owner_safe, now, cx);
+                if arranged.is_none() {
+                    return true;
+                }
+                self.judge_in_turn();
+                if arranged != Some(true)
+                    || self.standing != Standing::Settled
+                    || !self.session.tick(ms)
+                {
                     return false;
                 }
                 self.arrive(store, now);
                 true
             }
         }
+    }
+
+    /// The longest a cue of the gesture waits after its reason.
+    fn slowest_cue(&self) -> u64 {
+        let cues = self.gesture().map(|gesture| gesture.cues.iter());
+        cues.into_iter()
+            .flatten()
+            .map(|cue| cue.after_ms + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Judges the claims when something new was recorded.
+    fn judge_in_turn(&mut self) {
+        if self.unjudged == 0 {
+            return;
+        }
+        if self.unjudged <= self.events / JUDGED_AT_ONCE {
+            self.unjudged += 1;
+            return;
+        }
+        self.judge();
+    }
+
+    fn judge(&mut self) {
+        self.unjudged = 0;
+        self.standing = self.session.standing();
+        self.revision += 1;
     }
 
     fn at_rest(&mut self, now: Instant) -> bool {
@@ -331,6 +395,7 @@ impl Run {
         self.acts.clear();
         self.opening = None;
         self.phase = Phase::Broken(format!("{name}: {error}"));
+        self.revision += 1;
     }
 
     /// The owner's turn begins: only what happens from here on is evidence.
@@ -341,6 +406,8 @@ impl Run {
         self.stirred = now;
         self.answers.clear();
         self.acts.extend(std::mem::take(&mut self.autos));
+        self.events = 0;
+        self.judge();
         self.save(store);
     }
 
@@ -352,7 +419,10 @@ impl Run {
         self.revert.append(&mut self.touched);
         self.since = SystemTime::now();
         let new_stage = match self.session.gesture() {
-            None => return self.finish(store),
+            None => {
+                self.revision += 1;
+                return self.finish(store);
+            }
             Some(gesture) => gesture.stage != self.stage,
         };
         if new_stage {
@@ -361,6 +431,8 @@ impl Run {
         } else {
             self.prepare(now);
         }
+        self.events = 0;
+        self.judge();
         self.save(store);
     }
 
@@ -392,6 +464,7 @@ impl Run {
             // Whatever happened while the owner connected things is over.
             self.start(store, now);
         }
+        self.revision += 1;
     }
 
     pub(super) fn again(&mut self, store: &mut Store, now: Instant) {
@@ -428,14 +501,19 @@ impl Run {
         }
         let ms = self.kit.clock.ms(now);
         let stamped = self.session.answer(question, choice, ms)?;
-        self.written = stamped.seq;
-        store.event(stamped);
+        self.recorded(store, stamped);
         self.answers.insert(question.to_owned(), choice.to_owned());
+        self.judge();
         Ok(())
     }
 
-    pub(super) fn standing(&self) -> Standing {
-        self.session.standing()
+    /// The claims' standing as the card shows it.
+    pub(super) fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The state and the results so far, for a relaunch.
