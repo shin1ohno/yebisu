@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds lab.js and data.js of the public page.
 
-usage: build.py WASM NEW.json OLD.json FIXES.json STATUS.json
+usage: build.py WASM NEW.json OLD.json STATUS.json
 """
 import base64
 import json
@@ -44,13 +44,35 @@ def grid(records):
     return rows
 
 
-def main(wasm, new, old, fixes, status):
+LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '製品の不具合ではない'}
+STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査'}
+
+
+def fix(record):
+    """One row: done only when the fault was put back and a check caught it."""
+    parts = [record, *record.get('more', [])]
+    layer = record['layer']
+    done = layer == 'none' or all(part['status'].startswith('caught') for part in parts)
+    if layer == 'none':
+        now = '対象外(製品の不具合ではない)'
+    elif done:
+        now = '戻すと検査が気づく'
+    else:
+        now = STATUS.get(next(part['status'] for part in parts if not part['status'].startswith('caught')), '検査を準備中')
+    row = {'id': record['id'], 'sha': record['sha'], 'title': record['ja'], 'symptom': record['symptom'], 'done': done,
+           'now': f'{LAYERS[layer]}：{now}' if layer != 'none' else now}
+    for name in ('scenario', 'soft', 'exact'):
+        if record.get(name):
+            row[name] = record[name]
+    return row
+
+
+def main(wasm, new, old, status):
     data = base64.b64encode(Path(wasm).read_bytes()).decode()
     (HERE / 'lab.js').write_text(f"const LAB_WASM = '{data}';\n")
     new = json.loads(Path(new).read_text())
     old = json.loads(Path(old).read_text())
     status = json.loads(Path(status).read_text())
-    titles = json.loads((HERE / 'titles.json').read_text())
     kinds = {}
     for record in new:
         for kind, count in record['kinds'].items():
@@ -60,11 +82,8 @@ def main(wasm, new, old, fixes, status):
     closed = sum(one['closed'] for one in new)
     faults = sum(sum(one['faults'].values()) for one in new)
     old_searches = sum(1 for one in old if one['faults'])
-    known = status['fixes']
-    listed = []
-    for fix in json.loads(Path(fixes).read_text()):
-        done, now = known.get(fix['id'], [False, status['fix_default']])
-        listed.append({'id': fix['id'], 'sha': fix['sha'], 'title': titles[fix['id']], 'symptom': fix['symptom'], 'done': done, 'now': now})
+    listed = [fix(record) for record in json.loads((HERE.parent / 'past-faults.json').read_text())]
+    caught = sum(row['done'] and 'scenario' in row for row in listed)
     page = {
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
@@ -79,7 +98,7 @@ def main(wasm, new, old, fixes, status):
             'rows': grid(new),
             'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
         },
-        'fixes': {'lead': status['fixes_lead'], 'symptoms': SYMPTOMS, 'list': listed},
+        'fixes': {'lead': status['fixes_lead'].format(caught=caught), 'symptoms': SYMPTOMS, 'list': listed},
         'progress': status['progress'],
         'stamp': status['stamp'],
     }

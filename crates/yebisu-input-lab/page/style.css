@@ -75,6 +75,7 @@ th,td{padding:6px 8px;text-align:left;vertical-align:top;border-bottom:1px solid
 .kinds b{font-variant-numeric:tabular-nums;font-weight:400;color:var(--soft)}
 #fix-table td:first-child{white-space:nowrap}
 #fix-table code{font-size:13px}
+.replay{min-height:32px;padding:2px 12px;font-size:13px;margin-left:6px}
 .good{color:var(--new)}
 .todo{color:var(--soft)}
 .steps{padding-left:1.4em;max-width:52em}
