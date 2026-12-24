@@ -8,6 +8,7 @@ mod attach;
 mod attach_size_tests;
 #[cfg(test)]
 mod attach_tests;
+mod clear_order;
 pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;

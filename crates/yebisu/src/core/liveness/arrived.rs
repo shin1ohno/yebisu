@@ -2,7 +2,7 @@
 //! arrive, though the answer to a question waits behind a large frame
 //! already on its way (issue 2057).
 use crate::core::history;
-use sheprd_core_client::{Core, CoreBackend};
+use sheprd_core_client::CoreBackend;
 use std::{
     io::{self, Read, Write},
     sync::{
@@ -61,7 +61,7 @@ pub(crate) fn over(stream: impl Read + Write + Send + 'static) -> crate::Result<
         stream,
         arrived: arrived.clone(),
     };
-    let backend = history::backend(Core::over(counted)?);
+    let backend = history::over(counted)?;
     let address = address(&backend);
     let mut links = LINKS.lock().unwrap_or_else(PoisonError::into_inner);
     links.retain(|(link, count)| *link != address && count.strong_count() > 0);
