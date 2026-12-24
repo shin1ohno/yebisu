@@ -176,8 +176,8 @@ const STATES: &[(&str, State)] = &[
     ("needs you", State::Waiting),
     ("waiting", State::Waiting),
     ("working", State::Working),
-    ("完了", State::Finished),
     ("失敗", State::Failed),
+    ("完了", State::Finished),
     ("待っています", State::Waiting),
     ("返事待ち", State::Waiting),
     // keep-sorted end
@@ -229,6 +229,7 @@ pub(crate) const FAMILIAR: &[&str] = &[
     "No",
     "No, and tell Claude what to do differently",
     "No, tell it what to do",
+    "now",
     "Ready to code?",
     "Would you like to make the following edits?",
     "Would you like to proceed?",
@@ -236,7 +237,6 @@ pub(crate) const FAMILIAR: &[&str] = &[
     "Yes",
     "Yes, allow all edits during this session",
     "Yes, and don't ask again",
-    "now",
     "続けますか？",
     // keep-sorted end
 ];
