@@ -24,7 +24,7 @@ use std::{
     ptr::NonNull,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
     },
     time::{Duration, Instant},
 };
@@ -40,6 +40,9 @@ const QUESTION: Duration = Duration::from_secs(120);
 /// The ended utterances that wait for the app; more are joined to the last.
 const UTTERANCES: usize = 64;
 const TAP_FRAMES: u32 = 1024;
+
+/// One dictation at a time uses the microphone and the app's audio session.
+static TURN: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpeechFailure {
@@ -215,6 +218,12 @@ fn listen(
     request.setAddsPunctuation(true);
     request.setRequiresOnDeviceRecognition(recognizer.supportsOnDeviceRecognition());
 
+    // The dictation before this one can still turn its microphone off. It puts
+    // the app's sounds back first, or it would undo what follows here.
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    if shared.closed() {
+        return Ok(());
+    }
     let _session = Session::record()?;
     let microphone = Microphone::open(&request)?;
     let heard = shared.clone();
@@ -259,9 +268,15 @@ fn listen(
     if order == Order::Cancel || shared.closed() {
         return Ok(());
     }
-    // The words of the last second can still change.
+    // The words of the last second can still change. A cancelled dictation
+    // does not wait for them.
     request.endAudio();
-    let _ = end.recv_timeout(LAST_WORDS);
+    let until = Instant::now() + LAST_WORDS;
+    while Instant::now() < until && end.recv_timeout(TICK).is_err() {
+        if !matches!(orders.try_recv(), Err(TryRecvError::Empty)) {
+            break;
+        }
+    }
     drop(task);
     Ok(())
 }
@@ -280,7 +295,7 @@ fn allowed(
             Err(RecvTimeoutError::Timeout) if Instant::now() < end => {}
             Err(_) => return Err(SpeechFailure::Unavailable),
         }
-        if !matches!(orders.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+        if !matches!(orders.try_recv(), Err(TryRecvError::Empty)) {
             return Err(SpeechFailure::Interrupted);
         }
     }
