@@ -435,6 +435,9 @@ mod family_tests;
 mod face_tests;
 
 #[cfg(test)]
+mod together_tests;
+
+#[cfg(test)]
 mod notification_tests;
 
 #[cfg(test)]
