@@ -2,7 +2,7 @@
 //! or the popup's, in their own coordinates.
 use crate::{handoff::cells::continuations, terminal::InputTarget};
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
-use yebisu_predict::{Cell, Cursor, Screen, Style, herdr::Pane};
+use yebisu_predict::{Cell, Cursor, Screen, herdr::Pane};
 
 /// Where the input target's cells are in a surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,16 +81,12 @@ impl Region {
 
 /// The region as the engine's screen.
 ///
-/// Herdr 1 sends two things in its own way, which are read here as Herdr 2
-/// sends them. The second column of a wide character is an empty or a blank
-/// cell without `skip`. And reverse video arrives as exchanged colours
-/// without `REVERSED`, so a program that hides the cursor and draws its own
-/// caret shows it only as a lone cell of another ground at the hidden cursor.
+/// Herdr 1 sends the second column of a wide character as an empty or a blank
+/// cell without `skip`; it is read here as the spacer Herdr 2 sends.
 pub(super) struct Reader<'a> {
     pane: Pane<'a>,
     /// Herdr 1: per cell of the region, whether it continues the one before.
     spacers: Vec<bool>,
-    caret: Option<(u16, u16, Style)>,
 }
 
 impl<'a> Reader<'a> {
@@ -108,14 +104,12 @@ impl<'a> Reader<'a> {
                 rows: region.rows,
             },
             spacers: Vec::new(),
-            caret: None,
         };
         if herdr1 {
             let (_, rows) = reader.size();
             for y in 0..rows {
                 reader.spacers.extend(continuations(reader.row(y)));
             }
-            reader.caret = reader.exchanged_caret();
         }
         Some(reader)
     }
@@ -136,37 +130,6 @@ impl<'a> Reader<'a> {
         let at = usize::from(y) * usize::from(cols) + usize::from(x);
         self.spacers.get(at).copied().unwrap_or(false)
     }
-
-    /// The caret the program drew by exchanging colours: its cell, and its
-    /// look as `REVERSED` over the ground around it.
-    pub(super) fn drawn_caret(&self) -> Option<(u16, u16, Style)> {
-        self.caret
-    }
-
-    /// The hidden cursor's cell, if its ground differs from both neighbours':
-    /// its look as `REVERSED` over the ground of the text around it.
-    fn exchanged_caret(&self) -> Option<(u16, u16, Style)> {
-        let cursor = self.pane.cursor().filter(|cursor| !cursor.visible)?;
-        let (x, y) = (cursor.x, cursor.y);
-        let ground = |x: u16| self.pane.cell(x, y).map(|cell| cell.style.bg);
-        let own = self.pane.cell(x, y)?.style;
-        let after = x + if self.spacer(x + 1, y) { 2 } else { 1 };
-        let (before, after) = (x.checked_sub(1).and_then(ground), ground(after));
-        let around = before.or(after)?;
-        let lone = [before, after]
-            .into_iter()
-            .flatten()
-            .all(|beside| beside == around);
-        (lone && own.bg != around && !own.reversed()).then_some((
-            x,
-            y,
-            Style {
-                fg: own.bg,
-                bg: around,
-                modifier: own.modifier | Style::REVERSED,
-            },
-        ))
-    }
 }
 
 impl Screen for Reader<'_> {
@@ -179,11 +142,6 @@ impl Screen for Reader<'_> {
         if self.spacer(x, y) {
             cell.symbol = "";
             cell.spacer = true;
-        }
-        if let Some((at, row, style)) = self.caret
-            && (at, row) == (x, y)
-        {
-            cell.style = style;
         }
         Some(cell)
     }

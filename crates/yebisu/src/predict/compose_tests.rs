@@ -44,7 +44,6 @@ impl Desk {
         let guess = Guess {
             region: &self.region,
             overlay: &overlay,
-            caret: None,
         };
         compose(&mut self.cache, &self.base, guess)
     }
@@ -102,6 +101,25 @@ fn an_unstyled_character_keeps_the_ground_it_stands_on() {
     desk.base = Arc::new(base);
     let drawn = desk.compose(vec![typed(2, "a", 1)], (3, 0));
     assert_eq!(drawn.frame.cells[2].bg, 0x0233_3333);
+}
+
+/// Claude Code's empty line on Herdr 1: the caret cell's own ground is the
+/// text colour, which a character typed there must not take.
+#[test]
+fn a_character_over_an_exchanged_caret_takes_the_ground_beside_it() {
+    for (modifier, ground) in [(0, 0x0211_1111), (crate::terminal::REVERSED, 0x02ff_ffff)] {
+        let mut desk = Desk::new("> ");
+        let mut base = PaneSurfaceFrame::clone(&desk.base);
+        base.frame.cells[1].bg = 0x0211_1111;
+        base.frame.cells[2].bg = 0x02ff_ffff;
+        base.frame.cells[2].modifier = modifier;
+        if let Some(cursor) = &mut base.frame.cursor {
+            (cursor.x, cursor.visible) = (2, false);
+        }
+        desk.base = Arc::new(base);
+        let drawn = desk.compose(vec![typed(2, "a", 1)], (3, 0));
+        assert_eq!(drawn.frame.cells[2].bg, ground, "modifier {modifier}");
+    }
 }
 
 #[test]

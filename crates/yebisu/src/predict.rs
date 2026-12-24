@@ -32,15 +32,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use yebisu_predict::{Engine, Hint, Key, Style};
+use yebisu_predict::{Engine, Hint, Key};
 
 /// How long the oldest guess waits before the unconfirmed characters are
 /// drawn apart. A fast network confirms sooner and shows no mark at all.
 const MARK_AFTER: Duration = Duration::from_millis(80);
 /// How long the oldest key waits before the status bar says so.
 const STALE_AFTER: Duration = Duration::from_millis(1500);
-/// When to ask the engine again if its own deadline has passed for nothing.
-const RETRY: Duration = Duration::from_millis(150);
 /// A longer paste is never guessed, so its text is not copied to the engine.
 const MAX_PASTE_BYTES: usize = 1024;
 /// Sent keys whose input command the server has not reported yet.
@@ -157,8 +155,6 @@ pub(crate) struct Predictor {
     /// every guess even if the destination comes back equal.
     retirement: u64,
     composed: Option<Composed>,
-    /// `Reader::drawn_caret` of the frame the engine has.
-    drawn_caret: Option<(u16, u16, Style)>,
     /// Barriers given to the engine as keys, and keys it was not given.
     barriers: u64,
     unfollowed: u64,
@@ -268,7 +264,6 @@ impl Predictor {
         let arrived = *arrived;
         // A screen without cells leaves nothing to guess on, and draws nothing.
         let _ = self.engine.frame(arrived, &reader, hint);
-        self.drawn_caret = reader.drawn_caret();
         self.fed = true;
         self.stale();
         if let Some(commands) = received {
@@ -407,7 +402,6 @@ impl Predictor {
         let guess = Guess {
             region: &bound.region,
             overlay,
-            caret: self.drawn_caret,
         };
         Some(compose::compose(&mut self.composed, live, guess))
     }
@@ -460,10 +454,7 @@ impl Predictor {
     pub(crate) fn next_change(&mut self, now: Instant) -> Option<Duration> {
         let waited = self.waited(now)?;
         let at = self.at(now);
-        let engine = self.engine.deadline().map(|due| {
-            let left = due.saturating_sub(at);
-            if left.is_zero() { RETRY } else { left }
-        });
+        let engine = self.engine.deadline().map(|due| due.saturating_sub(at));
         let shown = self.engine.overlay().is_some() || self.receipts;
         let look = shown.then(|| {
             if waited < MARK_AFTER {

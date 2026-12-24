@@ -19,8 +19,6 @@ pub(super) struct Composed {
 pub(super) struct Guess<'a> {
     pub(super) region: &'a Region,
     pub(super) overlay: &'a Overlay,
-    /// `Reader::drawn_caret` of the confirmed frame.
-    pub(super) caret: Option<(u16, u16, Style)>,
 }
 
 /// `base` with the guess in it. A key typed on an unchanged frame rewrites
@@ -126,7 +124,7 @@ fn put(
     {
         blank(frame, last + 1, touched);
     }
-    let style = look(base, guess, cell, at);
+    let style = look(base, cell, at);
     let glyph = CellData {
         symbol: cell.symbol.clone(),
         fg: style.fg,
@@ -149,28 +147,25 @@ fn put(
     }
 }
 
-/// The look the engine asked for, completed where it could not know it: a
-/// character typed on an empty line has none to copy yet, so it stands on the
-/// ground of the cell it covers, and a caret behind the text looks like the
-/// program's own.
-fn look(base: &FrameData, guess: Guess<'_>, cell: &OverlayCell, at: usize) -> Style {
+/// The look the engine asked for. A character typed on an empty line has none
+/// to copy yet: it stands on the ground of the cell it covers. Under a caret
+/// Herdr 1 sends as exchanged colours, that is the ground beside it.
+fn look(base: &FrameData, cell: &OverlayCell, at: usize) -> Style {
     let mut style = cell.style;
-    if style.bg != 0 {
-        return style;
+    if style.bg == 0 {
+        let hidden = base.cursor.as_ref().filter(|cursor| !cursor.visible);
+        let caret = hidden
+            .map(|cursor| usize::from(cursor.y) * usize::from(base.width) + usize::from(cursor.x));
+        let ground = |at: usize| base.cells.get(at).map(|cell| (cell.bg, cell.modifier));
+        style.bg = match ground(at) {
+            Some((_, modifier))
+                if caret == Some(at) && cell.x > 0 && modifier & Style::REVERSED == 0 =>
+            {
+                ground(at - 1).map_or(0, |beside| beside.0)
+            }
+            covered => covered.map_or(0, |covered| covered.0),
+        };
     }
-    if let Some((x, y, caret)) = guess.caret {
-        if style.fg == 0 && style.reversed() {
-            return Style {
-                modifier: style.modifier,
-                ..caret
-            };
-        }
-        if (x, y) == (cell.x, cell.y) {
-            style.bg = caret.bg;
-            return style;
-        }
-    }
-    style.bg = base.cells.get(at).map_or(0, |cell| cell.bg);
     style
 }
 
