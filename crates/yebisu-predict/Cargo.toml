@@ -18,4 +18,12 @@ workspace = true
 [dependencies]
 sheprd-backend = { workspace = true, optional = true }
 thiserror.workspace = true
+# Where an input box may break a row and what its word keys call a word.
+unicode-linebreak = "0.1.5"
+unicode-segmentation = "1"
 unicode-width.workspace = true
+
+# The box lab replays recordings of real programs through the app's emulator.
+[dev-dependencies]
+sheprd-backend.workspace = true
+sheprd-terminal.workspace = true
