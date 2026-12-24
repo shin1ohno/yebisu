@@ -64,7 +64,10 @@ fn a_command_is_accepted_or_declined() {
     );
     assert_eq!(card.title, "コマンドの実行");
     // The shell around it is left out of the body, not of the evidence.
-    assert_eq!(card.body, "touch same.txt && echo base");
+    assert_eq!(
+        card.body,
+        "エージェントの説明: Create a file?\ntouch same.txt && echo base"
+    );
     assert_eq!(
         prepared.ask.evidence,
         "エージェントの説明: Create a file?\nフォルダ: /home/user/project\n\n\
@@ -180,8 +183,15 @@ fn a_file_change_shows_the_changes_of_its_item() {
         assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Presence);
     }
     let root = made(FILE_CHANGE, json!({ "grantRoot": "/home/user" }));
-    let (_, card) = ready(&root, Some(changes));
-    assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Presence);
+    let (prepared, card) = ready(&root, Some(changes));
+    assert_eq!(
+        choice(&card, Effect::AllowMore),
+        Some(("c1".into(), Level::Presence))
+    );
+    assert_eq!(
+        result(&prepared, &card, "c1"),
+        json!({ "decision": "accept" })
+    );
 
     // Without the changes nobody can know what would be allowed.
     let broken = [json!([]), json!("x"), json!([{ "path": 1 }]), Value::Null];

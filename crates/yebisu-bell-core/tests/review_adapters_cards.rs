@@ -61,7 +61,6 @@ fn allow_need(card: &Card) -> Level {
 }
 
 #[test]
-#[ignore = "finding: a Codex retry without the sandbox looks like the first request"]
 fn a_codex_retry_without_the_sandbox_says_so() {
     let method = "item/commandExecution/requestApproval";
     let first = json!({ "kind": "command", "command": "/bin/zsh -lc 'make install'" });
@@ -78,7 +77,6 @@ fn a_codex_retry_without_the_sandbox_says_so() {
 }
 
 #[test]
-#[ignore = "finding: arguments that decide what happens are only in the evidence"]
 fn an_easy_allow_shows_everything_it_allows() {
     let mut hidden = Vec::new();
     let mut check = |name: &str, card: &Card, words: &str| {
@@ -105,7 +103,6 @@ fn an_easy_allow_shows_everything_it_allows() {
 }
 
 #[test]
-#[ignore = "finding: allowing a Codex folder for the session is offered as a single allow"]
 fn a_lasting_permission_is_named_as_one() {
     let changes =
         json!([{ "path": "/home/user/project/a", "kind": { "type": "add" }, "diff": "x\n" }]);
@@ -118,7 +115,6 @@ fn a_lasting_permission_is_named_as_one() {
 }
 
 #[test]
-#[ignore = "finding: runs of spaces in a path are shown as one, also in the evidence"]
 fn two_files_never_look_the_same() {
     let of = |path: &str| {
         let input = json!({ "file_path": path, "old_string": "a", "new_string": "b" });
@@ -134,7 +130,6 @@ fn two_files_never_look_the_same() {
 }
 
 #[test]
-#[ignore = "finding: half an emoji anywhere in the input means nobody is told"]
 fn half_a_surrogate_pair_does_not_lose_the_question() {
     // JavaScript writes a string cut inside an emoji as `\ud83d`.
     let mut json = String::from_utf8(payload("Bash", &json!({ "command": "ls" }))).unwrap();
@@ -146,7 +141,6 @@ fn half_a_surrogate_pair_does_not_lose_the_question() {
 }
 
 #[test]
-#[ignore = "finding: a question that only cleaning makes too long is not repeated in the body"]
 fn a_question_that_grows_when_cleaned_is_still_complete() {
     let question = format!("{}{}?", "\u{7}".repeat(120), "word ".repeat(40));
     assert!(question.len() <= 360);
@@ -159,7 +153,6 @@ fn a_question_that_grows_when_cleaned_is_still_complete() {
 }
 
 #[test]
-#[ignore = "finding: printing a Prepared for debugging prints the question"]
 fn a_prepared_question_is_not_printed() {
     let input = json!({ "command": "echo hunter2" });
     let (prepared, _) = from_claude("Bash", &input);

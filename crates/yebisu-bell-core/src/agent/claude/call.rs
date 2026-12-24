@@ -3,12 +3,13 @@
 use super::{AGENT, PLAN_TOOL, Payload};
 use crate::{
     agent::{
-        Facts, Permission, compact,
+        Arguments, EXPLANATION, FOLDER, Facts, Permission, compact,
         diff::{self, Scope},
         pretty, shown_path,
     },
-    card::Kind,
+    card::{Effect, Kind},
     policy::{Policy, Risk},
+    text,
 };
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -18,6 +19,9 @@ use std::borrow::Cow;
 const MAX_FILE: usize = 4 * 1024 * 1024;
 /// Edits of one `MultiEdit` call that are shown.
 const MAX_EDITS: usize = 256;
+/// How much text the edits of one call may be carried out on, in bytes. Each
+/// edit reads the whole file again.
+const MAX_EDITED: usize = 32 * 1024 * 1024;
 
 pub(super) fn describe<'a>(
     payload: &'a Payload,
@@ -72,8 +76,13 @@ impl<'a> Call<'a, '_> {
         self.input.get(name).and_then(Value::as_str).unwrap_or("")
     }
 
+    /// Whether a switch is on. A value of another type counts as on, so that it
+    /// is never passed over.
     fn is_set(&self, name: &str) -> bool {
-        self.input.get(name).and_then(Value::as_bool) == Some(true)
+        !matches!(
+            self.input.get(name),
+            None | Some(Value::Null | Value::Bool(false))
+        )
     }
 
     fn permission(
@@ -93,7 +102,9 @@ impl<'a> Call<'a, '_> {
             allow: "許可",
             deny: "拒否",
             evidence,
-            risk,
+            // Half a character was replaced: this is not quite what would run.
+            risk: risk.or_else(|| self.payload.mended.then_some(Risk::Unreadable)),
+            effect: Effect::Allow,
             can_allow: true,
             reply: self.policy.reply(),
         }
@@ -102,29 +113,31 @@ impl<'a> Call<'a, '_> {
     fn command(&self, command: &str) -> Permission<'a> {
         let unguarded = self.is_set("dangerouslyDisableSandbox");
         let mut facts = Facts::default();
-        facts.add("フォルダ", &self.payload.folder);
-        facts.add("エージェントの説明", self.text("description"));
+        facts.path(FOLDER, &self.payload.folder);
+        facts.add(EXPLANATION, self.text("description"));
         if self.is_set("run_in_background") {
             facts.note("バックグラウンドで実行します");
         }
         if unguarded {
             facts.note("サンドボックスの外で実行します");
         }
-        facts.rest(
-            self.input,
-            &[
+        let arguments = Arguments {
+            shown: &[
                 "command",
                 "description",
                 "dangerouslyDisableSandbox",
                 "run_in_background",
             ],
-        );
+            minor: &["persistent", "timeout", "timeout_ms"],
+        };
+        let unknown = facts.rest(self.input, arguments);
         let risk = unguarded
             .then_some(Risk::Unguarded)
-            .or_else(|| self.policy.command_risk(command));
+            .or_else(|| self.policy.command_risk(command))
+            .or_else(|| unfamiliar(&unknown));
         self.permission(
             "このコマンドを実行してよいですか",
-            command.to_owned(),
+            unknown.unwrap_or_default() + command,
             facts.before(command),
             risk,
         )
@@ -147,30 +160,33 @@ impl<'a> Call<'a, '_> {
         let Some(change) = change else {
             return self.other();
         };
-        if current.is_some() && !change.matches {
-            facts.note("今のファイルとは一致しません。行番号は分かりません");
+        match change.basis {
+            Basis::Alone if current.is_some() => {
+                facts.note("今のファイルとは一致しません。行番号は分かりません");
+            }
+            Basis::TooMuch => facts.note("変更が大きいため、今のファイルとは比べていません"),
+            Basis::Alone | Basis::File => {}
         }
         let mut risk = self.policy.write_risk(path, &self.payload.folder);
         if !change.complete {
             facts.note("変更が多いため、一部だけを表示しています");
             risk = risk.or(Some(Risk::Unreadable));
         }
-        let known: &[&str] = if writes {
-            &["file_path", "content"]
-        } else {
-            &[
-                "file_path",
-                "old_string",
-                "new_string",
-                "replace_all",
-                "edits",
-            ]
+        let shown_arguments: &[&str] = match self.payload.tool.as_str() {
+            "Write" => &["file_path", "content"],
+            "MultiEdit" => &["file_path", "edits"],
+            _ => EDIT_ARGUMENTS,
         };
-        facts.rest(self.input, known);
+        let arguments = Arguments {
+            shown: shown_arguments,
+            minor: &[],
+        };
+        let unknown = facts.rest(self.input, arguments);
+        risk = risk.or_else(|| unfamiliar(&unknown));
         let evidence = if change.is_diff {
             format!("--- {shown}\n+++ {shown}\n{}", change.wide)
         } else {
-            facts.add("ファイル", &shown);
+            facts.path("ファイル", &shown);
             change.wide
         };
         self.permission(
@@ -179,7 +195,7 @@ impl<'a> Call<'a, '_> {
             } else {
                 "このファイルを変更してよいですか"
             },
-            format!("{shown}\n{}", change.narrow),
+            format!("{shown}\n{}{}", unknown.unwrap_or_default(), change.narrow),
             facts.before(&evidence),
             risk,
         )
@@ -194,7 +210,11 @@ impl<'a> Call<'a, '_> {
         let edits = self.input.get("edits")?.as_array()?;
         let edits: Option<Vec<Edit<'_>>> = edits
             .iter()
-            .map(|edit| edit.as_object().and_then(Edit::new))
+            .map(|edit| {
+                let known = |name: &String| EDIT_ARGUMENTS.contains(&name.as_str());
+                let edit = edit.as_object().filter(|edit| edit.keys().all(known))?;
+                Edit::new(edit)
+            })
             .collect();
         edits.filter(|edits| !edits.is_empty())
     }
@@ -202,20 +222,34 @@ impl<'a> Call<'a, '_> {
     fn notebook(&self, path: &str) -> Permission<'a> {
         let shown = shown_path(path, &self.payload.folder);
         let source = self.text("new_source");
-        let action = match self.text("edit_mode") {
-            "insert" => "セルを追加します",
-            "delete" => "セルを削除します",
-            _ => "セルを置き換えます",
-        };
+        let mut action = match self.input.get("edit_mode").map(Value::as_str) {
+            Some(Some("insert")) => "セルを追加します",
+            Some(Some("delete")) => "セルを削除します",
+            None | Some(Some("replace")) => "セルを置き換えます",
+            Some(_) => return self.other(),
+        }
+        .to_owned();
+        let cell = text::clean_line(self.text("cell_id"));
+        if !cell.is_empty() {
+            action = format!("{action}: {cell}");
+        }
         let mut facts = Facts::default();
-        facts.add("ファイル", &shown);
-        facts.note(action);
-        facts.rest(self.input, &["notebook_path", "new_source", "edit_mode"]);
+        facts.path("ファイル", &shown);
+        facts.note(&action);
+        let arguments = Arguments {
+            shown: &["notebook_path", "new_source", "edit_mode", "cell_id"],
+            minor: &["cell_type"],
+        };
+        let unknown = facts.rest(self.input, arguments);
+        let risk = self.policy.write_risk(path, &self.payload.folder);
         self.permission(
             "このファイルを変更してよいですか",
-            format!("{shown}\n{action}\n{source}"),
+            format!(
+                "{shown}\n{action}\n{}{source}",
+                unknown.as_deref().unwrap_or_default()
+            ),
             facts.before(source),
-            self.policy.write_risk(path, &self.payload.folder),
+            risk.or_else(|| unfamiliar(&unknown)),
         )
     }
 
@@ -227,51 +261,92 @@ impl<'a> Call<'a, '_> {
             "" => shown,
             pattern => format!("{shown}\n{pattern}"),
         };
+        // They choose what is shown of files that are read anyway.
+        let arguments = Arguments {
+            shown: &["file_path", "path", "pattern"],
+            minor: &[
+                "-A",
+                "-B",
+                "-C",
+                "-i",
+                "-n",
+                "-o",
+                "context",
+                "glob",
+                "head_limit",
+                "limit",
+                "multiline",
+                "offset",
+                "output_mode",
+                "pages",
+                "type",
+            ],
+        };
+        let unknown = Facts::default().rest(self.input, arguments);
+        let risk = self.policy.read_risk(path);
         self.permission(
             "このファイルを読んでよいですか",
-            body,
+            unknown.clone().unwrap_or_default() + &body,
             evidence,
-            self.policy.read_risk(path),
+            risk.or_else(|| unfamiliar(&unknown)),
         )
     }
 
     fn fetch(&self, url: &str, prompt: &str) -> Permission<'a> {
         let mut facts = Facts::default();
         facts.add("URL", url);
-        facts.rest(self.input, &["url", "prompt"]);
+        let arguments = Arguments {
+            shown: &["url", "prompt"],
+            minor: &["offset"],
+        };
+        let unknown = facts.rest(self.input, arguments);
+        let risk = self.policy.owner_rule(url);
         self.permission(
             "このURLを読み込んでよいですか",
-            format!("{url}\n{prompt}"),
+            format!("{url}\n{}{prompt}", unknown.as_deref().unwrap_or_default()),
             facts.before(prompt),
-            self.policy.owner_rule(url),
+            risk.or_else(|| unfamiliar(&unknown)),
         )
     }
 
     fn search(&self, query: &str) -> Permission<'a> {
         let mut facts = Facts::default();
-        facts.rest(self.input, &["query"]);
+        let arguments = Arguments {
+            shown: &["query"],
+            minor: &["allowed_domains", "blocked_domains", "mode"],
+        };
+        let unknown = facts.rest(self.input, arguments);
+        let risk = self.policy.owner_rule(query);
         self.permission(
             "この検索をしてよいですか",
-            query.to_owned(),
+            unknown.clone().unwrap_or_default() + query,
             facts.before(query),
-            self.policy.owner_rule(query),
+            risk.or_else(|| unfamiliar(&unknown)),
         )
     }
 
     fn plan(&self, plan: Option<&str>) -> Permission<'a> {
         let plan = plan.filter(|plan| !plan.trim().is_empty());
         let body = plan.unwrap_or("計画の内容を受け取れませんでした。端末で確認してください。");
+        let mut facts = Facts::default();
+        // An approval repeats all of them to Claude.
+        let arguments = Arguments {
+            shown: &["plan", "planFilePath"],
+            // Claude accepts this one and ignores it.
+            minor: &["allowedPrompts"],
+        };
+        let unknown = facts.rest(self.input, arguments);
         Permission {
             kind: Kind::Plan,
             title: "計画".to_owned(),
             allow: "計画どおり進める",
             deny: "計画を練り直す",
-            can_allow: plan.is_some(),
+            can_allow: plan.is_some() && !self.payload.mended,
             ..self.permission(
                 "この計画で進めてよいですか",
-                body.to_owned(),
-                body.to_owned(),
-                None,
+                unknown.clone().unwrap_or_default() + body,
+                facts.before(body),
+                unfamiliar(&unknown),
             )
         }
     }
@@ -322,6 +397,14 @@ impl<'a> Call<'a, '_> {
     }
 }
 
+/// Every argument of one edit; `MultiEdit` has them once per edit.
+const EDIT_ARGUMENTS: &[&str] = &["file_path", "old_string", "new_string", "replace_all"];
+
+/// The risk of arguments this program does not know, by their line for the body.
+fn unfamiliar(unknown: &Option<String>) -> Option<Risk> {
+    unknown.as_ref().map(|_| Risk::Unfamiliar)
+}
+
 struct Edit<'a> {
     old: &'a str,
     new: &'a str,
@@ -359,13 +442,23 @@ impl<'a> Edit<'a> {
     }
 }
 
+/// What a shown change was made from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Basis {
+    /// The file as it is now.
+    File,
+    /// Only the call, because the file is not known or does not fit it.
+    Alone,
+    /// Only the call, because carrying it out would take too long.
+    TooMuch,
+}
+
 /// A change of one file, for the evidence and shorter for the body.
 struct Change {
     wide: String,
     narrow: String,
     is_diff: bool,
-    /// Whether it was made from the file as it is now.
-    matches: bool,
+    basis: Basis,
     /// Whether everything is shown.
     complete: bool,
 }
@@ -376,7 +469,7 @@ impl Change {
             wide: diff::hunks(old, new, 3, Scope::File),
             narrow: diff::hunks(old, new, 0, Scope::File),
             is_diff: true,
-            matches: true,
+            basis: Basis::File,
             complete: true,
         };
         if change.wide.is_empty() {
@@ -393,7 +486,7 @@ impl Change {
                 wide: content.to_owned(),
                 narrow: content.to_owned(),
                 is_diff: false,
-                matches: false,
+                basis: Basis::Alone,
                 complete: true,
             },
         }
@@ -402,8 +495,15 @@ impl Change {
     fn edited(edits: &[Edit<'_>], current: Option<&str>) -> Self {
         let shown = &edits[..edits.len().min(MAX_EDITS)];
         let complete = shown.len() == edits.len();
+        let mut basis = Basis::Alone;
         if let Some(current) = current.filter(|_| complete) {
+            let mut left = MAX_EDITED;
             let after = edits.iter().try_fold(Cow::Borrowed(current), |text, edit| {
+                let Some(rest) = left.checked_sub(text.len()) else {
+                    basis = Basis::TooMuch;
+                    return None;
+                };
+                left = rest;
                 edit.apply(&text).map(Cow::Owned)
             });
             if let Some(after) = after {
@@ -427,7 +527,7 @@ impl Change {
             wide: fragments(3),
             narrow: fragments(0),
             is_diff: true,
-            matches: false,
+            basis,
             complete,
         }
     }

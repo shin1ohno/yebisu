@@ -21,17 +21,32 @@ use crate::{
     trust::Level,
 };
 use serde_json::{Map, Value};
+use std::fmt;
 
 /// Larger requests are refused before they are parsed.
 pub const MAX_PAYLOAD: usize = 4 * 1024 * 1024;
 /// More of a body is not prepared; a card holds far less and says it was cut.
 const MAX_SHOWN: usize = 8 * 1024;
+/// More of an agent's own words is not put in front of a body: they must not
+/// push out what they are about. The evidence has all of them.
+const MAX_REASON: usize = 240;
 
 /// A question for the devices, and the way back.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Prepared<R> {
     pub ask: Ask,
     pub responder: R,
+}
+
+/// Names no content, so a log line can never carry a question.
+impl<R: fmt::Debug> fmt::Debug for Prepared<R> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Prepared")
+            .field("kind", &self.ask.kind)
+            .field("responder", &self.responder)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The identifier of the choice with this number, counted over all parts.
@@ -55,13 +70,27 @@ fn evidence(value: &str) -> (String, bool) {
     text::cut(&text::clean(value), MAX_EVIDENCE)
 }
 
+/// A path on one line in which every character can be told, also two blanks.
+fn exact_path(path: &str) -> String {
+    text::clean(path).replace('\n', "␊")
+}
+
 /// The path as seen from the agent's folder.
 fn shown_path(path: &str, folder: &str) -> String {
     let inside = path
         .strip_prefix(folder.trim_end_matches('/'))
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| !folder.is_empty() && !rest.is_empty());
-    text::clean_line(inside.unwrap_or(path))
+    exact_path(inside.unwrap_or(path))
+}
+
+/// `body` behind the agent's own words about it, if there are any.
+fn explained(reason: &str, body: &str) -> String {
+    let (reason, _) = text::cut(&text::clean_line(reason), MAX_REASON);
+    if reason.is_empty() {
+        return body.to_owned();
+    }
+    format!("{EXPLANATION}: {reason}\n{body}")
 }
 
 fn compact(value: &Value) -> String {
@@ -70,6 +99,18 @@ fn compact(value: &Value) -> String {
 
 fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
+}
+
+const EXPLANATION: &str = "エージェントの説明";
+const FOLDER: &str = "フォルダ";
+
+/// The arguments of a tool, by where a person finds them.
+#[derive(Clone, Copy)]
+struct Arguments<'a> {
+    /// Shown by their own means.
+    shown: &'a [&'a str],
+    /// Known not to change what is allowed; the evidence lists them.
+    minor: &'a [&'a str],
 }
 
 /// Facts about a call, one per line, in front of its evidence. A value never
@@ -85,21 +126,33 @@ impl Facts {
         }
     }
 
+    fn path(&mut self, name: &str, path: &str) {
+        if !path.is_empty() {
+            self.note(&format!("{name}: {}", exact_path(path)));
+        }
+    }
+
     fn note(&mut self, sentence: &str) {
         self.0.push_str(sentence);
         self.0.push('\n');
     }
 
-    /// Every argument that was not shown elsewhere.
-    fn rest(&mut self, input: &Map<String, Value>, known: &[&str]) {
-        let rest: Map<String, Value> = input
-            .iter()
-            .filter(|(name, _)| !known.contains(&name.as_str()))
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
-        if !rest.is_empty() {
-            self.add("その他の引数", &compact(&Value::Object(rest)));
-        }
+    /// Every argument that was not shown elsewhere. Returns a line for the body
+    /// with those this program does not know: they may change what is allowed.
+    fn rest(&mut self, input: &Map<String, Value>, arguments: Arguments<'_>) -> Option<String> {
+        const NAME: &str = "その他の引数";
+        let without = |known: &[&[&str]]| -> Option<String> {
+            let rest: Map<String, Value> = input
+                .iter()
+                .filter(|(name, _)| !known.iter().any(|known| known.contains(&name.as_str())))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            (!rest.is_empty()).then(|| compact(&Value::Object(rest)))
+        };
+        self.add(NAME, &without(&[arguments.shown])?);
+        let unknown = without(&[arguments.shown, arguments.minor])?;
+        let line = text::clean_line(&unknown);
+        Some(format!("{NAME}: {}\n", trimmed(&line)))
     }
 
     /// The facts, a blank line, and `content` to the very end.
@@ -124,6 +177,8 @@ struct Permission<'a> {
     deny: &'a str,
     evidence: String,
     risk: Option<Risk>,
+    /// What allowing does: this one call, or more than that.
+    effect: Effect,
     /// False when the devices could not show what would be allowed.
     can_allow: bool,
     reply: Reply,
@@ -134,11 +189,11 @@ impl Permission<'_> {
         let (evidence, cut) = evidence(&self.evidence);
         let mut choices = Vec::new();
         if self.can_allow {
-            let need = policy.need_for(Effect::Allow, self.risk);
+            let need = policy.need_for(self.effect, self.risk);
             choices.push(Choice {
                 id: id(0),
                 label: self.allow.to_owned(),
-                effect: Effect::Allow,
+                effect: self.effect,
                 need: if cut { Level::Presence } else { need },
             });
         }

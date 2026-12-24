@@ -124,7 +124,6 @@ fn an_ordinary_command_passes_this_harness() {
 }
 
 #[test]
-#[ignore = "finding: a nested command of 22 KB overflows the stack and aborts the daemon"]
 fn nested_text_does_not_end_the_program() {
     for case in ["wrappers", "parameters", "arithmetic"] {
         assert_eq!(end_of(case), End::Finished, "{case}");
@@ -132,13 +131,11 @@ fn nested_text_does_not_end_the_program() {
 }
 
 #[test]
-#[ignore = "finding: every nested find -exec doubles the time, 40 of them never end"]
 fn a_nested_find_does_not_take_for_ever() {
     assert_eq!(end_of("find"), End::Finished);
 }
 
 #[test]
-#[ignore = "finding: options, edits and pipelines cost the square of their size"]
 fn large_requests_cost_what_their_size_costs() {
     let ends: Vec<_> = ["options", "edits", "pipeline"]
         .into_iter()

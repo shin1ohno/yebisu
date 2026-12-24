@@ -6,15 +6,16 @@
 //! owner's terminal.
 
 use super::{
-    Facts, Permission, Verdict, compact, diff, place,
+    EXPLANATION, FOLDER, Facts, Permission, Verdict, compact, diff, exact_path, explained, place,
     questions::{self, Answer, Question},
     shown_path, verdict,
 };
 use crate::{
     Error, Result,
-    card::{Kind, Reply},
+    card::{Effect, Kind, Reply},
     desk::Commit,
     policy::{self, Policy, Risk},
+    text,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -26,6 +27,13 @@ const USER_INPUT: &str = "item/tool/requestUserInput";
 const AGENT: &str = "codex";
 /// How the terminal client marks words that are not one of the options.
 const OWN_WORDS: &str = "user_note: ";
+/// How the callback begins with which Codex asks to run a command once more
+/// without its sandbox. Everything else is as in the first request.
+const RETRY: &str = "sandbox-retry:";
+/// What Codex says then. For a file change these words are the only sign.
+const RETRY_WORDS: &str = "without sandbox";
+/// Where commands run unless Codex names another place.
+const LOCAL: &str = "local";
 
 /// One request of the server, with only what is needed here.
 #[derive(Clone)]
@@ -38,7 +46,7 @@ pub struct Request {
 
 #[derive(Clone)]
 enum Kinds {
-    Command(Command),
+    Command(Box<Command>),
     FileChange(FileChange),
     UserInput(UserInput),
 }
@@ -67,6 +75,10 @@ struct Origin {
 struct Command {
     #[serde(default)]
     kind: Option<String>,
+    #[serde(default)]
+    approval_id: Option<String>,
+    #[serde(default)]
+    environment_id: Option<String>,
     #[serde(default)]
     reason: Option<String>,
     #[serde(default)]
@@ -135,7 +147,7 @@ impl Request {
             T::deserialize(params).map_err(|_| Error::Json)
         }
         let ask = match method {
-            COMMAND => Kinds::Command(read(params)?),
+            COMMAND => Kinds::Command(Box::new(read(params)?)),
             FILE_CHANGE => Kinds::FileChange(read(params)?),
             USER_INPUT => Kinds::UserInput(read(params)?),
             _ => return Ok(None),
@@ -199,10 +211,15 @@ fn permission<'a>(folder: &'a str, title: &str, question: &'a str) -> Permission
         deny: "拒否",
         evidence: String::new(),
         risk: None,
+        effect: Effect::Allow,
         can_allow: true,
         // Codex takes a decision here, not words.
         reply: Reply::None,
     }
+}
+
+fn leaves_sandbox(reason: &str) -> bool {
+    reason.to_lowercase().contains(RETRY_WORDS)
 }
 
 fn approval(permission: Permission<'_>, policy: &Policy) -> Prepared {
@@ -216,11 +233,9 @@ fn approval(permission: Permission<'_>, policy: &Policy) -> Prepared {
 impl Command {
     fn prepare(&self, policy: &Policy, context: Context<'_>) -> Prepared {
         let folder = self.cwd.as_deref().unwrap_or(context.folder);
+        let reason = self.reason.as_deref().unwrap_or_default();
         let mut facts = Facts::default();
-        facts.add(
-            "エージェントの説明",
-            self.reason.as_deref().unwrap_or_default(),
-        );
+        facts.add(EXPLANATION, reason);
         let offered = self.available_decisions.as_ref().is_none_or(|decisions| {
             decisions
                 .iter()
@@ -232,7 +247,7 @@ impl Command {
             facts.add("接続先", &target);
             return approval(
                 Permission {
-                    body: target.clone(),
+                    body: explained(reason, &target),
                     evidence: facts.before(""),
                     risk: policy.owner_rule(&target),
                     can_allow: offered && !network.host.trim().is_empty(),
@@ -246,8 +261,19 @@ impl Command {
             );
         }
         let command = self.command.as_deref().unwrap_or_default();
-        facts.add("フォルダ", folder);
+        facts.path(FOLDER, folder);
         let mut risk = policy.command_risk(command);
+        let mut body = policy::inner_script(command).unwrap_or_else(|| command.to_owned());
+        let elsewhere = self.environment_id.as_deref().filter(|name| *name != LOCAL);
+        if let Some(name) = elsewhere {
+            facts.add("実行先", name);
+            body = format!("実行先: {}\n{body}", text::clean_line(name));
+        }
+        let retry = self.approval_id.as_deref().unwrap_or_default();
+        if retry.starts_with(RETRY) || leaves_sandbox(reason) {
+            facts.note("サンドボックスの外で実行します");
+            risk = Some(Risk::Unguarded);
+        }
         if !self.additional_permissions.is_null() {
             facts.add("追加の権限", &compact(&self.additional_permissions));
             risk = Some(Risk::Unguarded);
@@ -269,7 +295,7 @@ impl Command {
                 body: if empty {
                     "コマンドの内容を受け取れませんでした。端末で確認してください。".to_owned()
                 } else {
-                    policy::inner_script(command).unwrap_or_else(|| command.to_owned())
+                    explained(reason, &body)
                 },
                 evidence: facts.before(command),
                 risk,
@@ -292,21 +318,25 @@ struct Changed {
 impl FileChange {
     fn prepare(&self, policy: &Policy, context: Context<'_>) -> Prepared {
         let folder = context.folder;
+        let reason = self.reason.as_deref().unwrap_or_default();
         let changes = context
             .changes
             .and_then(|changes| Vec::<Changed>::deserialize(changes).ok())
             .filter(|changes| !changes.is_empty());
         let mut facts = Facts::default();
-        facts.add(
-            "エージェントの説明",
-            self.reason.as_deref().unwrap_or_default(),
-        );
+        facts.add(EXPLANATION, reason);
         let mut risk = None;
-        if let Some(root) = &self.grant_root {
-            facts.add("このフォルダへの書き込みも以後許可します", root);
+        let mut body = String::new();
+        if leaves_sandbox(reason) {
+            facts.note("サンドボックスの外で変更します");
             risk = Some(Risk::Unguarded);
         }
-        let mut body = String::new();
+        if let Some(root) = &self.grant_root {
+            let grant = "以後このフォルダへの書き込みも許可します";
+            facts.path(grant, root);
+            body = format!("{grant}: {}\n", exact_path(root));
+            risk = Some(Risk::Unguarded);
+        }
         let mut evidence = String::new();
         for change in changes.iter().flatten() {
             let shown = shown_path(&change.path, folder);
@@ -319,22 +349,35 @@ impl FileChange {
             let moved = change.kind.get("move_path").and_then(Value::as_str);
             let target = moved.map_or_else(|| shown.clone(), |path| shown_path(path, folder));
             let ending = if lines.ends_with('\n') { "" } else { "\n" };
-            body.push_str(&format!("{label}: {target}\n{lines}{ending}"));
+            let head = if moved.is_some() {
+                format!("移動: {shown} → {target}")
+            } else {
+                format!("{label}: {target}")
+            };
+            body.push_str(&format!("{head}\n{lines}{ending}"));
             evidence.push_str(&format!("--- {shown}\n+++ {target}\n{lines}{ending}"));
             risk = risk
                 .or_else(|| policy.write_risk(&change.path, folder))
                 .or_else(|| policy.write_risk(moved?, folder));
         }
         let known = changes.is_some();
+        // Codex remembers the folder until its session ends.
+        let (allow, effect) = if self.grant_root.is_some() {
+            ("フォルダごと以後も許可", Effect::AllowMore)
+        } else {
+            ("許可", Effect::Allow)
+        };
         approval(
             Permission {
                 body: if known {
-                    body
+                    explained(reason, &body)
                 } else {
                     "変更の内容を受け取れませんでした。端末で確認してください。".to_owned()
                 },
+                allow,
                 evidence: facts.before(&evidence),
                 risk,
+                effect,
                 can_allow: known,
                 ..permission(folder, "ファイルの変更", "このファイルを変更してよいですか")
             },

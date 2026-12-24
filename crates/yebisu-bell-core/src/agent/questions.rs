@@ -44,6 +44,10 @@ pub(super) struct Picked {
 pub(super) fn is_clear(questions: &[Question]) -> bool {
     !questions.is_empty()
         && questions.len() <= MAX_PARTS
+        // First of all, because labels are then compared with each other.
+        && questions
+            .iter()
+            .all(|question| question.options.len() <= MAX_CHOICES)
         && questions.iter().all(|question| {
             let shown: Vec<String> = question
                 .options
@@ -55,7 +59,6 @@ pub(super) fn is_clear(questions: &[Question]) -> bool {
                 .enumerate()
                 .all(|(at, label)| !label.is_empty() && !shown[..at].contains(label));
             distinct
-                && shown.len() <= MAX_CHOICES
                 && (question.own || !shown.is_empty())
                 && !text::clean_line(&question.text).is_empty()
         })
@@ -136,8 +139,10 @@ fn body(questions: &[Question]) -> String {
         if questions.len() > 1 && !question.header.is_empty() {
             lines.push(format!("【{}】", text::clean_line(&question.header)));
         }
-        if question.text.len() > MAX_TEXT || questions.len() > MAX_PARTS {
-            lines.push(trimmed(&question.text));
+        // Cleaned text can be longer than what was asked.
+        let text = trimmed(&question.text);
+        if text.len() > MAX_TEXT || questions.len() > MAX_PARTS {
+            lines.push(text);
         }
         for (at, option) in question.options.iter().take(MAX_LISTED).enumerate() {
             let label = text::clean_line(&option.label);
