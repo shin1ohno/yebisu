@@ -241,3 +241,34 @@ fn a_ninth_photo_is_refused(cx: &mut TestAppContext) {
         assert!(field.composer().view().notice.is_some());
     });
 }
+
+/// The button in the status bar stops an upload that takes too long.
+#[gpui::test]
+fn a_cancelled_upload_pastes_nothing_and_keeps_the_draft(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    view.update(cx, |this, _| {
+        this.shell.compose.host_files = Some(Arc::new(
+            |_: HostFile<'_>, stop: &std::sync::atomic::AtomicBool| {
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(SendFailure::Upload)
+            },
+        ));
+    });
+    open(&view, cx);
+    type_text(&view, cx, "look");
+    paste_picture(cx, 10, 10);
+    tap(cx, "compose-send");
+    until(&view, cx, |this| this.compose_label() == "Cancel sending");
+    tap(cx, "shell-status-compose");
+    settle(&view, cx);
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    let field = open(&view, cx);
+    field.read_with(cx, |field, _| {
+        let view = field.composer().view();
+        assert_eq!((view.text, view.photos.len()), ("look", 1));
+        assert_eq!(view.failure, Some(SendFailure::Cancelled));
+        assert!(view.can_send);
+    });
+}

@@ -208,3 +208,19 @@ fn a_tap_puts_the_caret_and_a_double_tap_selects_a_word(cx: &mut TestAppContext)
     assert_eq!(click(cx, 2), 4..7);
     assert_eq!(click(cx, 3), 0..11);
 }
+
+/// With the terminal's own policy, UIKit would refuse Paste in the field.
+#[gpui::test]
+fn no_terminal_edit_policy_covers_the_message_field(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let policy = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, _| {
+                this.native_edit_availability(window).map(|edit| edit.paste)
+            })
+        })
+    };
+    assert_eq!(policy(cx), Some(true), "the terminal says what it can do");
+    open(&view, cx);
+    assert_eq!(policy(cx), None, "UIKit asks the message field");
+}

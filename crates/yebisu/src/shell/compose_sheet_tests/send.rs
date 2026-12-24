@@ -29,7 +29,9 @@ fn issue_2090_a_japanese_message_is_never_typed_a_second_time(cx: &mut TestAppCo
         mark(&view, cx, "にほん");
         press_return(&view, cx, true);
         tap(cx, "compose-send");
-        // UIKit commits the composition late, to the terminal's text client.
+        // UIKit commits the composition late, to the terminal's text client,
+        // even after another key: that key does not prove that it is over.
+        cx.simulate_keystrokes("shift-a");
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.replace_text_in_range(None, "日本", window, cx)

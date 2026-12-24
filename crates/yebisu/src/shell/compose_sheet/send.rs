@@ -235,7 +235,10 @@ impl Smoke {
             .and_then(|()| {
                 let limit = Duration::from_millis(limit);
                 let watched = ticket.clone();
-                spawn(tell, move || core_end(&receive, &watched, limit))?;
+                // Without a thread that waits for it, nothing may be pasted.
+                spawn(tell, move || core_end(&receive, &watched, limit)).inspect_err(|_| {
+                    ticket.cancel();
+                })?;
                 self.handoff.core_ticket = Some(ticket.clone());
                 Ok(Stop::Core(ticket))
             })
@@ -316,7 +319,7 @@ impl Smoke {
                 Ok(paths) => Report::Uploaded(paths),
                 _ if seen.load(Ordering::Acquire) => Report::Failed(SendFailure::Cancelled),
                 Err(SendFailure::Upload) => {
-                    pieces.store(true, Ordering::Release);
+                    pieces.store(true, Ordering::SeqCst);
                     bridge.photos(files, text, &seen)
                 }
                 Err(failure) => Report::Failed(failure),
@@ -410,10 +413,17 @@ impl Smoke {
                 paste.cancel();
                 Some(Report::Failed(SendFailure::MaybeSent))
             }
-            // Its thread stops by itself, and says so if photos went out.
+            // An upload pastes nothing. Only the bridge does, and it looks at
+            // `stop` after it said that it takes over (`pieces`).
             Some(Stop::Files(stop)) => {
-                stop.store(true, Ordering::Release);
-                None
+                stop.store(true, Ordering::SeqCst);
+                let bridge = self
+                    .shell
+                    .compose
+                    .sending
+                    .as_ref()
+                    .is_some_and(|sending| sending.pieces.load(Ordering::SeqCst));
+                (!bridge).then_some(Report::Failed(SendFailure::Cancelled))
             }
             None => Some(Report::Failed(SendFailure::Cancelled)),
         };
@@ -563,7 +573,7 @@ impl Bridge {
     fn photos(&self, files: Vec<NamedFile>, text: String, stop: &AtomicBool) -> Report {
         let mut sent = false;
         let mut send = |publish: &dyn Fn(ClipboardImageUpload) -> sheprd_client::Result<()>| {
-            if stop.load(Ordering::Acquire) {
+            if stop.load(Ordering::SeqCst) {
                 return Err(SendFailure::Cancelled);
             }
             self.put(self.slot()?, publish)?;
