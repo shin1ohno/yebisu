@@ -233,6 +233,7 @@ impl Smoke {
         let hardware_keyboard =
             self.shell.fit.hardware_keyboard && !details.contains(&StatusItem::HardwareKeyboard);
         let selection = self.selection_status(usize::MAX);
+        let typing = self.typing_status();
         let detail = status_detail(&model, &self.terminal_status());
         let scope = StatusDetailScope {
             selection: self.board.selection,
@@ -316,6 +317,16 @@ impl Smoke {
                             .text_color(rgb(color::MUTED))
                             .debug_selector(|| "shell-selection-status".into())
                             .child(selection),
+                    )
+                })
+                .when_some(typing, |bar, typing| {
+                    bar.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(color::YELLOW))
+                            .debug_selector(|| "shell-typing-status".into())
+                            .child(typing),
                     )
                 })
                 .when_some(detail.filter(|_| show_details), |bar, detail| {

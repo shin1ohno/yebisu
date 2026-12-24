@@ -112,6 +112,31 @@ fn highlight_tints_share_the_background_edges(cx: &mut TestAppContext) {
     });
 }
 
+/// An unconfirmed character keeps its cell and gets one thin line, where a
+/// marked character has its own.
+#[gpui::test]
+fn an_unconfirmed_character_is_underlined_not_filled(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let mark = Highlight {
+        row: 0,
+        columns: 1..3,
+        tint: Tint::Unconfirmed,
+    };
+    let quads = paint_row(cx, row(&[0; 4], 0), vec![mark], (0., 8.));
+    let muted = rgb(Theme::default().muted);
+    let lines: Vec<_> = quads
+        .iter()
+        .filter(|quad| quad.background == muted.into())
+        .collect();
+    assert_eq!(lines.len(), 1);
+    cx.update(|window, _| {
+        let at = |x, y| point(px(x), px(y)).scale(window.scale_factor());
+        // The row is 40 px high and starts at 8.
+        assert_eq!(lines[0].bounds.origin, at(8., 8. + 38.));
+        assert_eq!(lines[0].bounds.bottom_right(), at(24., 8. + 39.));
+    });
+}
+
 #[gpui::test]
 fn underline_runs_have_no_seams(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| Empty);

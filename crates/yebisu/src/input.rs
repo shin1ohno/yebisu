@@ -202,6 +202,7 @@ impl EntityInputHandler for Smoke {
             }
             // Typing ends an earlier key binding's failure reason (L57).
             self.actions.key_status = None;
+            self.typing.text_arrived();
             self.refresh_terminal_input();
             let composing = self.terminal.input.composition.marked.is_some();
             if let Some(event) = self.terminal.input.replace(range, text) {
@@ -309,6 +310,7 @@ impl EntityInputHandler for Smoke {
         }
         self.refresh_terminal_input();
         self.terminal.input.destination.as_ref()?;
+        let surface = self.terminal.drawn_surface();
         let t = &self.terminal;
         let range = if t.input.options.caret_anchor {
             range.start..range.start
@@ -318,8 +320,8 @@ impl EntityInputHandler for Smoke {
         Some(t.painter.composition_bounds(
             &t.input.composition.text,
             range,
-            t.geometry.cursor(t.live.surface.as_deref()),
-            t.geometry.area(t.live.surface.as_deref()),
+            t.geometry.cursor(surface.as_deref()),
+            t.geometry.area(surface.as_deref()),
             &gpui::font(t.font.family.clone()),
             window,
         ))
@@ -339,12 +341,13 @@ impl EntityInputHandler for Smoke {
         if !self.terminal.geometry.contains(point) {
             return None;
         }
+        let surface = self.terminal.drawn_surface();
         let t = &self.terminal;
         t.painter.composition_index(
             &t.input.composition.text,
             point,
-            t.geometry.cursor(t.live.surface.as_deref()),
-            t.geometry.area(t.live.surface.as_deref()),
+            t.geometry.cursor(surface.as_deref()),
+            t.geometry.area(surface.as_deref()),
             &gpui::font(t.font.family.clone()),
             window,
         )

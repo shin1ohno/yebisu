@@ -254,20 +254,23 @@ impl Smoke {
             self.terminal.input.detach();
             return;
         }
+        self.sync_prediction();
         while let Some(event) = self.terminal.input.next() {
-            let Some(target) = &self.terminal.input.destination else {
+            let Some(target) = self.terminal.input.destination.clone() else {
                 break;
             };
+            let key = crate::predict::key(&event);
             let result = if let Some(core) = &self.terminal.core {
                 core.send(crate::core::Command::Input(target.clone(), event))
             } else {
-                self.terminal.link.send_verified(target, event)
+                self.terminal.link.send_verified(&target, event)
             };
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
                 break;
             }
+            self.input_sent(&target, key.as_ref());
         }
     }
     pub(crate) fn open_settings_from_shortcut(
@@ -284,6 +287,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.typing.pressed();
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         crate::p11_observer::callback(
             &self.observation,
@@ -680,6 +684,7 @@ impl Smoke {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.typing.released();
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         crate::p11_observer::callback(
             &self.observation,
