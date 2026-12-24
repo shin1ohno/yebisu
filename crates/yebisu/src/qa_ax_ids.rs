@@ -78,6 +78,7 @@ pub(crate) const PAGER_PANE_1: &str = "qa.pager.pane.1";
 pub(crate) const PAGER_PANE_2: &str = "qa.pager.pane.2";
 /// The overflow menu's items (shell/overflow_menu.rs, `OverflowItem`), one
 /// per item in `OverflowItem` order.
+pub(crate) const MENU_COMPOSE: &str = "qa.menu.compose";
 pub(crate) const MENU_PASTE: &str = "qa.menu.paste";
 pub(crate) const MENU_PASTE_IMAGE: &str = "qa.menu.paste-image";
 pub(crate) const MENU_SELECT_TEXT: &str = "qa.menu.select-text";
@@ -653,6 +654,15 @@ pub(crate) const FORWARD_FIELD: &str = "qa.forward.field";
 pub(crate) const FORWARD_SUBMIT: &str = "qa.forward.submit";
 pub(crate) const FORWARD_CLOSE: &str = "qa.forward.close";
 pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
+/// The compose sheet (shell/compose_sheet/view.rs) and the button in the
+/// status bar that opens it.
+pub(crate) const COMPOSE_OPEN: &str = "qa.compose.open";
+pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
+pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
+pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";
+pub(crate) const COMPOSE_SEND: &str = "qa.compose.send";
+pub(crate) const COMPOSE_CLOSE: &str = "qa.compose.close";
+pub(crate) const COMPOSE_DISCARD: &str = "qa.compose.discard";
 /// The sidebar's first forward row (shell/sidebar/forward_row.rs): a tap
 /// opens a listening forward's page in Safari.
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";

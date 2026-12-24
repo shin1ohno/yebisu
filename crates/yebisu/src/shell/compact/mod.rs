@@ -379,6 +379,8 @@ impl Smoke {
                 color::RED
             }))
             .child(div().min_w_0().truncate().child(line))
+            .child(div().flex_1())
+            .children(state.connected.then(|| self.compose_button(cx)))
             .into_any_element()
     }
 

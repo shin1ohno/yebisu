@@ -59,9 +59,16 @@ pub enum DictateFailure {
 }
 
 /// The words of one dictation.
+///
+/// Apple's recognizer has two habits. On the device it can start again from
+/// nothing after a pause, without a word about it; and after it said that an
+/// utterance is over, its next text can still have that utterance in it. Both
+/// would lose or repeat words, so `partial` looks for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcript {
     settled: String,
+    /// Where the utterance that ended last starts in `settled`, and its text.
+    ended: Option<(usize, String)>,
     live: String,
 }
 
@@ -77,10 +84,21 @@ impl Transcript {
                 limit: MAX_TEXT_BYTES,
             });
         }
-        self.live = clean(text).trim().to_owned();
+        let new = clean(text).trim().to_owned();
+        if restarted(&self.live, &new) {
+            self.settle();
+        }
+        if self.live.is_empty()
+            && let Some((start, ended)) = &self.ended
+            && new.starts_with(ended.as_str())
+        {
+            // The same utterance goes on.
+            self.settled.truncate(*start);
+            self.ended = None;
+        }
+        self.live = new;
         if segment_end {
-            self.settled = self.text();
-            self.live.clear();
+            self.settle();
         }
         Ok(())
     }
@@ -90,6 +108,29 @@ impl Transcript {
         let join = joiner(self.settled.chars().next_back(), self.live.chars().next());
         format!("{}{join}{}", self.settled, self.live)
     }
+
+    /// Keeps the live words: what comes next is after them.
+    fn settle(&mut self) {
+        if self.live.is_empty() {
+            return;
+        }
+        let start = self.settled.len();
+        self.settled = self.text();
+        self.ended = Some((start, std::mem::take(&mut self.live)));
+    }
+}
+
+/// True when `new` is no later form of `old`: a recognizer changes words, but
+/// it does not drop half of what it heard and begin with other words.
+fn restarted(old: &str, new: &str) -> bool {
+    let shared = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
+        .count();
+    let (before, after) = (old.chars().count(), new.chars().count());
+    // A short text can turn into anything.
+    before >= 8 && after > 0 && after * 2 <= before && shared * 2 < after.max(2)
 }
 
 /// What goes between dictated text and the characters beside it: one space

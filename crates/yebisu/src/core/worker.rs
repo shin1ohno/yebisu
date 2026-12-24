@@ -349,7 +349,7 @@ pub(super) fn run(
                 Command::PutImage {
                     destination,
                     ticket,
-                    bytes,
+                    upload,
                     reply,
                 } => {
                     let Some(saved) = active_layout(&workspace) else {
@@ -374,7 +374,7 @@ pub(super) fn run(
                             &backend,
                             destination,
                             saved.ids[saved.active].as_str().to_owned(),
-                            bytes,
+                            upload,
                             ticket,
                             reply,
                         );

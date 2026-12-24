@@ -31,7 +31,9 @@ impl Smoke {
         // the terminal's explicit Edit policy (Cut only with a terminal
         // selection) would otherwise refuse the field's own Cut, Copy and
         // Paste, and the SDK's default text-input rules apply instead.
+        // The message field of the compose sheet has the same rights.
         if !self.terminal.open
+            || self.compose_open()
             || self
                 .find
                 .as_ref()
@@ -214,17 +216,21 @@ impl Smoke {
         }
     }
     pub(crate) fn send_terminal(&mut self, event: GeneratedInput) {
+        self.try_send_terminal(event);
+    }
+    /// `send_terminal` that says whether the connection took the event, or
+    /// holds it behind a paste.
+    pub(crate) fn try_send_terminal(&mut self, event: GeneratedInput) -> bool {
         if self.find.is_some() || self.find_handoff.paused {
-            return;
+            return false;
         }
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.handoff.blocks_input() {
-            return;
+            return false;
         }
         if self.handoff.preparing {
-            self.hold_for_paste(event);
-            return;
+            return self.hold_for_paste(event);
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = serde_json::json!({"kind":"terminal-input", "variant":match &event.event {
@@ -237,22 +243,23 @@ impl Smoke {
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
         if !self.terminal.input.queue(event) {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
-            return;
+            return false;
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
-        self.flush_terminal();
+        self.flush_terminal()
     }
-    pub(crate) fn flush_terminal(&mut self) {
+    /// Sends what is queued; false when the connection refused some of it.
+    pub(crate) fn flush_terminal(&mut self) -> bool {
         if self.find.is_some() || self.find_handoff.paused {
-            return;
+            return true;
         }
         if self.input_modal()
             || self.terminal.navigating.is_some()
             || self.actions.palette.is_open()
         {
             self.terminal.input.detach();
-            return;
+            return false;
         }
         while let Some(event) = self.terminal.input.next() {
             let Some(target) = &self.terminal.input.destination else {
@@ -266,9 +273,10 @@ impl Smoke {
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
-                break;
+                return false;
             }
         }
+        true
     }
     pub(crate) fn open_settings_from_shortcut(
         &mut self,

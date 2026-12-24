@@ -69,6 +69,7 @@ mod pane_tree_tests;
 #[cfg(test)]
 mod pane_worker_tests;
 mod paste;
+pub(crate) use paste::{Render, Upload};
 mod paste_path;
 #[cfg(test)]
 pub(crate) mod paste_test_support;
@@ -127,7 +128,7 @@ pub(crate) enum Command {
     PutImage {
         destination: Destination,
         ticket: crate::handoff_ticket::PasteTicket,
-        bytes: Vec<u8>,
+        upload: Upload,
         reply: SyncSender<PasteOutcome>,
     },
     Resize(Size),
@@ -202,7 +203,7 @@ pub(super) struct Queued {
 
 pub(crate) struct PasteOutcome {
     pub serial: u64,
-    pub result: Result<crate::handoff_ticket::Queued, String>,
+    pub result: Result<crate::handoff_ticket::Queued, crate::handoff_ticket::PasteError>,
 }
 
 /// The terminal panes and title that C2's tab row can draw for one tab.

@@ -5,8 +5,8 @@
 //!
 //! One line: "connection · Herdr 1/2 · state" (Connected, Connecting while a
 //! Herdr 2 session dials, or Disconnected), then Reconnect (disconnected
-//! only), "Expand sidebar ⌘B" (sidebar hidden only), and Shortcuts at the
-//! right. A long connection name is cut with an ellipsis on screen and kept
+//! only), "Expand sidebar ⌘B" (sidebar hidden only), and Compose (connected
+//! only) and Shortcuts at the right. A long connection name is cut with an ellipsis on screen and kept
 //! whole in the accessibility label (S-8).
 use super::{
     ChromeState, HerdrKind,
@@ -56,6 +56,8 @@ pub(crate) struct StatusBarModel {
     pub(crate) state: String,
     pub(crate) show_reconnect: bool,
     pub(crate) show_sidebar_hint: bool,
+    /// The Compose button, while a terminal can take a message.
+    pub(crate) show_compose: bool,
     pub(crate) sidebar_label: String,
     pub(crate) accessibility_label: String,
 }
@@ -96,6 +98,7 @@ fn status_bar_model_for_host(state: &ChromeState, connection: &HostName) -> Stat
         kind: state.kind,
         state: status.to_owned(),
         show_reconnect: state.offers_reconnect(),
+        show_compose: state.connected,
         // While the width forces the rail, "Show sidebar" could not show it.
         show_sidebar_hint: state.sidebar_hidden && !state.sidebar_forced,
         sidebar_label: format!("{SHOW_SIDEBAR} ⌘B"),
@@ -117,7 +120,7 @@ fn chip_width(label: &str) -> f32 {
 /// Items the bar moves to the details at `bar_width` (L9 order,
 /// `fit::status_bar_overflow_with`): the room left beside the items that
 /// always stay (status dot, the connection line at its shortest, Reconnect,
-/// Mods, Show sidebar, Shortcuts) goes to the optional items, Hardware
+/// Mods, Show sidebar, Compose, Shortcuts) goes to the optional items, Hardware
 /// keyboard first, then the M5 sections (`m5_width`, 0 with no section).
 pub(crate) fn status_bar_details(
     bar_width: f32,
@@ -127,6 +130,7 @@ pub(crate) fn status_bar_details(
 ) -> Vec<StatusItem> {
     let chips = [
         Some(SHORTCUTS),
+        model.show_compose.then_some(super::compose_sheet::LABEL),
         model.show_reconnect.then_some(RECONNECT),
         model
             .show_sidebar_hint
@@ -220,7 +224,12 @@ impl Smoke {
             } else {
                 SHORTCUTS_WIDTH
             }
-            - mods.as_deref().map_or(0., chip_width);
+            - mods.as_deref().map_or(0., chip_width)
+            - if model.show_compose {
+                chip_width(self.compose_label()) + STATUS_GAP
+            } else {
+                0.
+            };
         if self.actions.herdr_prefix && chip_width(&model.sidebar_label) > available_for_sidebar {
             model.sidebar_label = SHOW_SIDEBAR.into();
         }
@@ -378,6 +387,7 @@ impl Smoke {
                         })),
                     )
                 })
+                .children(model.show_compose.then(|| self.compose_button(cx)))
                 .when(!software_keyboard, |view| {
                     view.child(
                         chip("shell-status-shortcuts", SHORTCUTS, Some(Icon::Keyboard))

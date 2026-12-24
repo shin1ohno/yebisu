@@ -23,6 +23,7 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    ComposeSheet,
 }
 
 impl Smoke {
@@ -33,6 +34,8 @@ impl Smoke {
             KeyOwner::HostsSheet
         } else if self.forward_sheet_open() {
             KeyOwner::ForwardSheet
+        } else if self.compose_open() {
+            KeyOwner::ComposeSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
         } else {
@@ -46,12 +49,13 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, Compose nor New
+    /// space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
+            && !self.compose_open()
             && !self.new_space_open()
     }
 
@@ -74,7 +78,27 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.key_owner() != KeyOwner::ForwardSheet || self.terminal_owns_text_input() {
+        self.hand_keys_to_field(KeyOwner::ForwardSheet, field, window, cx);
+    }
+
+    /// The compose sheet opened: its message field takes the keys, the same.
+    pub(crate) fn hand_keys_to_compose(
+        &mut self,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hand_keys_to_field(KeyOwner::ComposeSheet, field, window, cx);
+    }
+
+    fn hand_keys_to_field(
+        &mut self,
+        sheet: KeyOwner,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != sheet || self.terminal_owns_text_input() {
             return;
         }
         self.take_terminal_input();

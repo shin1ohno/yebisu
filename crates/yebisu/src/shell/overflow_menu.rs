@@ -28,6 +28,8 @@ const HERDR2_TAB_COMMANDS: [(OverflowItem, Command, &str, &str); 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OverflowItem {
+    /// The compose sheet: write a longer message, then send it as one paste.
+    Compose,
     Paste,
     PasteImage,
     SelectText,
@@ -54,6 +56,7 @@ pub(crate) enum OverflowItem {
 impl OverflowItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Compose => super::compose_sheet::LABEL,
             Self::Paste => "Paste",
             Self::PasteImage => "Paste image",
             Self::SelectText => "Select text",
@@ -82,6 +85,7 @@ impl OverflowItem {
     fn qa_mark(self, label: &'static str) -> Option<AnyElement> {
         use crate::qa_ax::ids;
         match self {
+            Self::Compose => crate::qa_ax::mark(ids::MENU_COMPOSE, label),
             Self::Paste => crate::qa_ax::mark(ids::MENU_PASTE, label),
             Self::PasteImage => crate::qa_ax::mark(ids::MENU_PASTE_IMAGE, label),
             Self::SelectText => crate::qa_ax::mark(ids::MENU_SELECT_TEXT, label),
@@ -128,6 +132,7 @@ fn entry(item: OverflowItem, enabled: bool, reason: &'static str) -> OverflowEnt
 pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
     let online = state.connected;
     let paste = [
+        entry(OverflowItem::Compose, online, NOT_CONNECTED),
         entry(OverflowItem::Paste, online, NOT_CONNECTED),
         entry(OverflowItem::PasteImage, online, NOT_CONNECTED),
     ];
@@ -266,7 +271,7 @@ impl Smoke {
             if let Some(catalog) = &catalog {
                 if matches!(
                     item,
-                    OverflowItem::Paste | OverflowItem::Reconnect | OverflowItem::SelectText
+                    OverflowItem::Compose | OverflowItem::Reconnect | OverflowItem::SelectText
                 ) {
                     rows.push(menu_divider().into_any_element());
                 }
@@ -299,6 +304,8 @@ impl Smoke {
                     continue;
                 }
             }
+            let shortcut =
+                (item == OverflowItem::Compose).then(|| super::compose_sheet::SHORTCUT.to_owned());
             let label = if item == OverflowItem::Detach {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
@@ -306,7 +313,14 @@ impl Smoke {
             } else {
                 item.label()
             };
-            rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+            rows.push(overflow_row(
+                rows.len(),
+                menu_entry,
+                label,
+                None,
+                shortcut,
+                cx,
+            ));
         }
         Some(
             div()
@@ -383,6 +397,10 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         let result = match item {
+            OverflowItem::Compose => {
+                self.open_compose(window, cx);
+                Ok(())
+            }
             OverflowItem::Paste => {
                 self.start_paste(false, cx);
                 Ok(())

@@ -1,7 +1,7 @@
 //! UI reservation and completion for Herdr 2 image pastes.
 use crate::{
     app::Smoke,
-    core::{Command, PasteOutcome},
+    core::{Command, PasteOutcome, Upload},
     handoff::{CORE_IMAGE_LIMIT, Payload, Prepared},
     handoff_ticket::{Cancellation, PasteTicket, Queued},
 };
@@ -20,7 +20,9 @@ pub(crate) fn await_outcome(
     timeout: Duration,
 ) -> Result<Queued, String> {
     match receive.recv_timeout(timeout) {
-        Ok(outcome) if outcome.serial == ticket.serial => outcome.result,
+        Ok(outcome) if outcome.serial == ticket.serial => {
+            outcome.result.map_err(|error| error.text)
+        }
         Ok(_) => {
             ticket.cancel();
             Err("Paste failed: unexpected host answer".into())
@@ -110,7 +112,7 @@ impl Smoke {
                         .send(Command::PutImage {
                             destination: stamp.destination,
                             ticket: ticket.clone(),
-                            bytes,
+                            upload: Upload::image(bytes),
                             reply,
                         })
                         .map_err(|_| "Paste failed: connection busy".to_owned())

@@ -113,6 +113,7 @@ pub(crate) enum EntryAction {
     Shortcuts,
     ToggleSidebar,
     ForwardPort,
+    Compose,
 }
 
 /// Where an entry point lives (plan v2 5.2 legend).
