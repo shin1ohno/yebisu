@@ -33,10 +33,9 @@ struct Press {
 /// received on its own thread, which may be a moment before the key handler
 /// notes what it did with the key.
 pub(super) fn causal<'a>(seen: &Seen<'a>) -> Vec<&'a Stamped> {
-    const RACE_MS: u64 = 20;
     let mut events: Vec<&Stamped> = seen.events.iter().collect();
     events.sort_by_key(|event| match event.event {
-        Event::Received { .. } => event.ms + RACE_MS,
+        Event::Received { .. } => event.ms + stream::RACE_MS,
         _ => event.ms,
     });
     events

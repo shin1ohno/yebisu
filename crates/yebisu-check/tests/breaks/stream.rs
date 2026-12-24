@@ -347,8 +347,52 @@ pub fn tables() -> Vec<Table> {
                         .got_key("backspace", KeyPhase::Down)
                         .confirm("かな"),
                 ),
+                (
+                    "unconfirmed text got out and nothing is confirmed",
+                    Fail,
+                    start().reading("かな").got_text("か").wait(200),
+                ),
+                (
+                    "all of it a moment before the hand confirms",
+                    Fail,
+                    start()
+                        .reading("かな")
+                        .got_text("かな")
+                        .wait(60)
+                        .commit("かな", true, true),
+                ),
+                (
+                    "the host notes the confirmed text before the app does",
+                    Pass,
+                    start()
+                        .reading("かな")
+                        .got_text("かな")
+                        .commit("かな", true, true),
+                ),
+                (
+                    "a text without its confirmation yet",
+                    Pending,
+                    start().reading("かな").got_text("かな"),
+                ),
                 ("never marked", Pending, start().types("abc")),
                 ("not confirmed yet", Pending, start().reading("かな")),
+            ],
+        ),
+        table(
+            json!({"check":"receives_nothing", "given":{"is":"host", "did":"popup"}}),
+            vec![
+                ("silent since then", Pass, start().types("a").host("popup")),
+                (
+                    "a letter after it",
+                    Fail,
+                    start().host("popup").wait(3000).types("a"),
+                ),
+                (
+                    "a release after it",
+                    Fail,
+                    start().host("popup").got_key("up", KeyPhase::Up),
+                ),
+                ("it never came", Pending, start().types("a")),
             ],
         ),
         table(

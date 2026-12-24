@@ -17,8 +17,11 @@ use super::{LOST_MS, Pattern, Seen, Verdict};
 use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
 use std::collections::BTreeSet;
 
-/// A host may note its input this long before the app notes what it did.
+/// A host may note its input a moment before the app notes what it did, so
+/// input without a cause is judged after this time.
 pub(super) const JUST_NOW_MS: u64 = 100;
+/// The two notes of one input are this close.
+pub(super) const RACE_MS: u64 = 20;
 
 /// The character a key types by itself, without Control, Option or Command.
 /// Shift with a symbol key types what the layout says, which its name does not.
@@ -329,9 +332,22 @@ pub(super) fn receives_nothing(
         return Verdict::Pending;
     };
     let end = until.and_then(|until| seen.hits(until).into_iter().find(|index| *index > from));
-    let events = &seen.events[from..end.unwrap_or(seen.events.len())];
+    let mut events = &seen.events[from..end.unwrap_or(seen.events.len())];
+    // What the end itself caused (the confirmation) may be noted before it.
+    let after_end = end.map(|end| seen.events[end].ms.saturating_sub(RACE_MS));
+    while let [rest @ .., last] = events
+        && after_end.is_some_and(|ms| last.ms >= ms)
+    {
+        events = rest;
+    }
     let leaked = received_seqs(events);
     if !leaked.is_empty() {
+        let just_now = received(events)
+            .next()
+            .is_some_and(|(event, _, _)| seen.now < event.ms + JUST_NOW_MS);
+        if until.is_some() && end.is_none() && just_now {
+            return Verdict::Pending;
+        }
         return Verdict::fail(format!("received {:?}", line(events, true)), leaked);
     }
     if until.is_some() && end.is_none() {
