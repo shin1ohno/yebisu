@@ -10,6 +10,11 @@ const IN_FLIGHT_MS: u64 = 250;
 /// iPadOS repeats a held letter by itself after its repeat delay, without
 /// another press; a doubled letter follows its press at once.
 const LETTER_REPEAT_MS: u64 = 250;
+/// Repeats come every 33 ms. A held key that gave none for this long stopped
+/// repeating, whatever a slow frame does.
+const REPEAT_GAP_MS: u64 = 400;
+/// The first repeat comes 500 ms after the press.
+const FIRST_REPEAT_MS: u64 = 1200;
 
 /// A press or repeat of a hardware key that should reach the terminal.
 struct Press {
@@ -17,6 +22,9 @@ struct Press {
     ms: u64,
     chord: String,
     repeat: bool,
+    /// Only the layout knows what this key types: Option with a key, or a key
+    /// that is not on every keyboard (`¥`). A dead key types nothing by itself.
+    free: bool,
     /// The key went up again.
     released: bool,
 }
@@ -35,24 +43,34 @@ pub(super) fn causal<'a>(seen: &Seen<'a>) -> Vec<&'a Stamped> {
 }
 
 /// Whether the terminal gets this chord as a character or a key, and not the
-/// app or the system.
-fn for_terminal(chord: &str) -> bool {
-    chord
-        .strip_suffix(base(chord))
-        .is_some_and(|held| !["alt-", "cmd-", "fn-"].iter().any(|m| held.contains(m)))
-        && chord.is_ascii()
+/// app or the system; `Some(true)` when only the layout knows the character.
+fn for_terminal(chord: &str, outcome: &Outcome) -> Option<bool> {
+    let held = chord.strip_suffix(base(chord))?;
+    if held.contains("cmd-") || held.contains("fn-") {
+        return None;
+    }
+    if held.contains("alt-") || !chord.is_ascii() {
+        return match outcome {
+            Outcome::InputMethod => Some(true),
+            Outcome::Terminal => Some(false),
+            _ => None,
+        };
+    }
+    Some(false)
+}
+
+/// The character `unit` stands for, unless it is a key.
+fn character(unit: &str) -> Option<char> {
+    if unit == "<lt>" {
+        return Some('<');
+    }
+    let mut chars = unit.chars();
+    chars.next().filter(|_| chars.next().is_none())
 }
 
 /// Whether `unit` is what this press gives.
 fn gives(press: &Press, unit: &str) -> bool {
-    let char = match unit {
-        "<lt>" => Some('<'),
-        unit => {
-            let mut chars = unit.chars();
-            chars.next().filter(|_| chars.next().is_none())
-        }
-    };
-    match (stream::typed(&press.chord), char) {
+    match (stream::typed(&press.chord), character(unit)) {
         // Caps Lock is not part of the name.
         (Some(typed), Some(char)) => typed.eq_ignore_ascii_case(&char),
         // A shifted symbol key is named by its unshifted character on some
@@ -103,9 +121,9 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                     }
                     continue;
                 }
-                if !for_terminal(&name) {
+                let Some(free) = for_terminal(&name, outcome) else {
                     continue;
-                }
+                };
                 let elsewhere = match outcome {
                     Outcome::Command(ran) => format!("ran {ran}"),
                     Outcome::Field => "went into a field of yebisu".to_owned(),
@@ -116,12 +134,13 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                 if !elsewhere.is_empty() {
                     return Verdict::fail(format!("the press of {name} {elsewhere}"), [event.seq]);
                 }
-                count += 1;
+                count += usize::from(!free);
                 waiting.push_back(Press {
                     seq: event.seq,
                     ms: event.ms,
                     chord: name,
                     repeat: *phase == KeyPhase::Repeat,
+                    free,
                     released: false,
                 });
             }
@@ -130,15 +149,21 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                 ..
             } => {
                 for unit in stream::units(what, false) {
-                    // Text no key types: an emoji from the picker.
-                    if !unit.is_ascii() {
+                    let next = waiting.iter().position(|press| !press.free);
+                    if let Some(next) = next
+                        && gives(&waiting[next], &unit)
+                        && !lost(&waiting[next], event.ms)
+                    {
+                        // A dead key before it typed nothing.
+                        last = waiting.drain(..=next).next_back();
                         continue;
                     }
-                    if waiting
-                        .front()
-                        .is_some_and(|press| gives(press, &unit) && !lost(press, event.ms))
-                    {
+                    if character(&unit).is_some() && next != Some(0) && !waiting.is_empty() {
                         last = waiting.pop_front();
+                        continue;
+                    }
+                    // Text no key types: an emoji from the picker.
+                    if !unit.is_ascii() {
                         continue;
                     }
                     let repeated = last.as_ref().is_some_and(|last| {
@@ -150,7 +175,7 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                     if repeated {
                         continue;
                     }
-                    return match waiting.front() {
+                    return match next.and_then(|next| waiting.get(next)) {
                         // This input is a later press of the same key.
                         Some(press) if lost(press, event.ms) => gave_nothing(press),
                         Some(press) => Verdict::fail(
@@ -166,7 +191,7 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
             _ => {}
         }
     }
-    match waiting.front() {
+    match waiting.iter().find(|press| !press.free) {
         Some(press) if lost(press, seen.now) => gave_nothing(press),
         None if min > 0 && count >= min => Verdict::Pass,
         _ => Verdict::Pending,
@@ -179,9 +204,14 @@ struct Hold {
     pressed: u64,
     repeats: usize,
     released: Option<u64>,
-    /// Presses and repeats that reached a host.
+    /// Presses, repeats and releases that reached a host.
     presses_in: usize,
     repeats_in: usize,
+    releases_in: usize,
+    /// When the press and the last repeat reached a host.
+    last_in: u64,
+    /// The key was held this long without a repeat.
+    silent: Option<u64>,
 }
 
 impl Hold {
@@ -189,10 +219,23 @@ impl Hold {
     fn complete(&self) -> bool {
         self.presses_in == 1 && self.repeats_in == self.repeats
     }
+
+    /// The key was still held at `ms`; notes a pause that was too long.
+    fn held_until(&mut self, ms: u64) {
+        let pause = ms.saturating_sub(self.last_in);
+        let longest = match self.repeats_in {
+            0 => FIRST_REPEAT_MS,
+            _ => REPEAT_GAP_MS,
+        };
+        if self.presses_in > 0 && pause > longest {
+            self.silent = Some(self.silent.unwrap_or(0).max(pause));
+        }
+    }
 }
 
-/// The key gave one press, then repeats while it was held, each of which
-/// reached a host once, and nothing after it was let go.
+/// The key gave one press, then repeats for as long as it was held, each of
+/// which reached a host once, and nothing after it was let go. A host that
+/// wants releases gets one.
 pub(super) fn repeats_until_release(
     seen: &Seen<'_>,
     name: &str,
@@ -225,17 +268,37 @@ pub(super) fn repeats_until_release(
                         hold.repeats += usize::from(!matches!(outcome, Outcome::Dropped(_)));
                     }
                     KeyPhase::Up if base(&name) == base(&wanted) => {
-                        if let Some(hold) = holds.last_mut() {
-                            hold.released.get_or_insert(event.ms);
+                        if let Some(hold) = holds.last_mut()
+                            && hold.released.is_none()
+                        {
+                            hold.released = Some(event.ms);
+                            hold.held_until(event.ms);
                         }
                     }
                     _ => {}
                 }
             }
             Event::Received {
+                what:
+                    Received::Key {
+                        chord: name,
+                        phase: KeyPhase::Up,
+                    },
+                ..
+            } if base(&chord(name)) == base(&wanted) => {
+                let hold = holds.last_mut().filter(|hold| hold.released.is_some());
+                let Some(hold) = hold.filter(|hold| hold.releases_in == 0) else {
+                    return Verdict::fail(
+                        format!("a release of {wanted} came without one"),
+                        [event.seq],
+                    );
+                };
+                hold.releases_in += 1;
+            }
+            Event::Received {
                 what: Received::Key { chord: name, phase },
                 ..
-            } if chord(name) == wanted && *phase != KeyPhase::Up => {
+            } if chord(name) == wanted => {
                 let Some(hold) = holds.last_mut() else {
                     return Verdict::fail(format!("{wanted} came without a press"), [event.seq]);
                 };
@@ -250,8 +313,12 @@ pub(super) fn repeats_until_release(
                 if *phase == KeyPhase::Down {
                     hold.presses_in += 1;
                 } else {
+                    if hold.released.is_none() {
+                        hold.held_until(event.ms);
+                    }
                     hold.repeats_in += 1;
                 }
+                hold.last_in = event.ms;
                 if hold.presses_in > 1 || hold.repeats_in > hold.repeats {
                     return Verdict::fail(
                         format!(
@@ -266,6 +333,12 @@ pub(super) fn repeats_until_release(
         }
     }
     for hold in &holds {
+        if let Some(ms) = hold.silent {
+            return Verdict::fail(
+                format!("{wanted} was held for {ms} ms without a repeat"),
+                [hold.pressed],
+            );
+        }
         if let Some(up) = hold.released
             && !hold.complete()
             && seen.now > up + LOST_MS

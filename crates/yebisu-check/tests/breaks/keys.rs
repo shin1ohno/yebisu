@@ -13,9 +13,37 @@ fn from(origin: Origin, mut tape: Tape) -> Tape {
     tape
 }
 
+/// Option with the key next to Backspace on a Japanese keyboard.
+fn option(tape: Tape, types: Option<&str>) -> Tape {
+    let tape = tape
+        .wait(100)
+        .key_event("alt-¥", KeyPhase::Down, Outcome::InputMethod);
+    let tape = match types {
+        Some(text) => tape.commit(text, false, true).got_text(text),
+        None => tape,
+    };
+    tape.up("alt-¥")
+}
+
 pub fn tables() -> Vec<Table> {
     let start = || tape().wait(300);
     let received = |event: &Event| matches!(event, Event::Received { .. });
+    // The app and the host both see it.
+    let release = |event: &Event| {
+        matches!(
+            event,
+            Event::Key {
+                phase: KeyPhase::Up,
+                ..
+            } | Event::Received {
+                what: Received::Key {
+                    phase: KeyPhase::Up,
+                    ..
+                },
+                ..
+            }
+        )
+    };
     let key_in = |phase| move |event: &Event| matches!(event, Event::Received { what: Received::Key { phase: at, .. }, .. } if *at == phase);
     vec![
         table(
@@ -64,6 +92,35 @@ pub fn tables() -> Vec<Table> {
                         .types("cd"),
                 ),
                 ("a key of another layout", Pass, start().types("ab¥cd")),
+                (
+                    "a backslash of a Japanese keyboard",
+                    Pass,
+                    option(start().types("ab"), Some("\\")).types("cd"),
+                ),
+                (
+                    "a dead key types nothing by itself",
+                    Pass,
+                    option(start().types("ab"), None).types("cd"),
+                ),
+                (
+                    "Option gives its character twice",
+                    Fail,
+                    option(start().types("abcd"), Some("\\")).got_text("\\"),
+                ),
+                (
+                    "Option with a letter that ran nothing of ours",
+                    Pass,
+                    start().types("abcd").key_event(
+                        "alt-p",
+                        KeyPhase::Down,
+                        Outcome::Command("zoom".into()),
+                    ),
+                ),
+                (
+                    "only characters of another layout",
+                    Pending,
+                    (0..5).fold(start(), |tape, _| option(tape, Some("\\"))),
+                ),
                 (
                     "a shifted symbol named by its key",
                     Pass,
@@ -217,18 +274,62 @@ pub fn tables() -> Vec<Table> {
                     Pass,
                     start()
                         .holds("up", 20)
-                        .without(|event| {
-                            matches!(
-                                event,
-                                Event::Key {
-                                    phase: KeyPhase::Up,
-                                    ..
-                                }
-                            )
-                        })
+                        .without(release)
                         .repeat("up")
                         .up("up")
-                        .got_key("up", KeyPhase::Repeat),
+                        .got_key("up", KeyPhase::Repeat)
+                        .got_key("up", KeyPhase::Up),
+                ),
+                (
+                    "a program that did not ask for releases",
+                    Pass,
+                    start().holds("up", 20).without(key_in(KeyPhase::Up)),
+                ),
+                (
+                    "the repeats stop while the key is held",
+                    Fail,
+                    start()
+                        .holds("up", 20)
+                        .without(release)
+                        .wait(900)
+                        .up("up")
+                        .got_key("up", KeyPhase::Up),
+                ),
+                (
+                    "the repeats pause while the key is held",
+                    Fail,
+                    start()
+                        .holds("up", 20)
+                        .without(release)
+                        .wait(900)
+                        .repeat("up")
+                        .got_key("up", KeyPhase::Repeat)
+                        .up("up")
+                        .got_key("up", KeyPhase::Up),
+                ),
+                (
+                    "held, and it never repeats",
+                    Fail,
+                    start()
+                        .down("up")
+                        .got_key("up", KeyPhase::Down)
+                        .wait(2000)
+                        .up("up")
+                        .got_key("up", KeyPhase::Up),
+                ),
+                (
+                    "released twice",
+                    Fail,
+                    start().holds("up", 45).got_key("up", KeyPhase::Up),
+                ),
+                (
+                    "released while it is held",
+                    Fail,
+                    start()
+                        .down("up")
+                        .got_key("up", KeyPhase::Down)
+                        .wait(100)
+                        .got_key("up", KeyPhase::Up),
                 ),
                 (
                     "repeats after the release",
@@ -286,15 +387,7 @@ pub fn tables() -> Vec<Table> {
                 (
                     "still held",
                     Pending,
-                    start().holds("up", 45).without(|event| {
-                        matches!(
-                            event,
-                            Event::Key {
-                                phase: KeyPhase::Up,
-                                ..
-                            }
-                        )
-                    }),
+                    start().holds("up", 45).without(release),
                 ),
                 ("another key", Pending, start().holds("down", 45)),
                 (

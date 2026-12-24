@@ -364,7 +364,8 @@ pub(super) fn survives(seen: &Seen<'_>, across: &Pattern, times: usize) -> Verdi
     }
 }
 
-/// Whether the hand did something around `ms`.
+/// Whether the hand typed around `ms`. A touch is no reason for marked text to
+/// change: a hand that turns the iPad touches the glass.
 fn by_hand(seen: &Seen<'_>, ms: u64) -> bool {
     seen.events.iter().any(|event| {
         event.ms.abs_diff(ms) <= TAP_MS
@@ -373,7 +374,7 @@ fn by_hand(seen: &Seen<'_>, ms: u64) -> bool {
                 Event::Key {
                     origin: Origin::Hardware,
                     ..
-                } | Event::Touch { .. }
+                }
             )
     })
 }
@@ -587,8 +588,8 @@ pub(super) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict {
             last = event.ms;
         }
     }
-    if got.len() > wanted.len() && got.starts_with(&wanted) && seen.now < last + 100 {
-        // A host may note its input a moment before the app does.
+    if got.len() > wanted.len() && got.starts_with(&wanted) && seen.now < last + stream::JUST_NOW_MS
+    {
         return Verdict::Pending;
     }
     let lost = confirmed

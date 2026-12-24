@@ -5,7 +5,8 @@
 //! `<image>`, anything else `<raw:HEX>`. A literal `<` is written `<lt>`, and
 //! inside a paste a `>` is `<gt>`. A key that only types a character is that
 //! character, because a host that asked for every key gets letters as keys and
-//! any other host gets them as text; it has no release here.
+//! any other host gets them as text; its own release is not written, but a
+//! release without such a press is.
 //!
 //! An expected line may also hold
 //! - `{commit}`: the next text that the input method confirmed, because the
@@ -15,6 +16,9 @@
 use super::{LOST_MS, Pattern, Seen, Verdict};
 use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
 use std::collections::BTreeSet;
+
+/// A host may note its input this long before the app notes what it did.
+pub(super) const JUST_NOW_MS: u64 = 100;
 
 /// The character a key types by itself, without Control, Option or Command.
 /// Shift with a symbol key types what the layout says, which its name does not.
@@ -41,7 +45,8 @@ pub(super) fn typed(chord: &str) -> Option<char> {
 
 /// Whether a received key only typed a character.
 pub(super) fn types(what: &Received) -> bool {
-    matches!(what, Received::Key { chord: name, .. } if typed(&chord(name)).is_some())
+    matches!(what, Received::Key { chord: name, phase }
+        if *phase != KeyPhase::Up && typed(&chord(name)).is_some())
 }
 
 fn character(char: char) -> String {
@@ -76,19 +81,40 @@ pub(crate) fn units(what: &Received, releases: bool) -> Vec<String> {
         Received::Image { .. } => vec!["<image>".to_owned()],
         Received::Raw(hex) => vec![format!("<raw:{hex}>")],
         Received::Key { chord: name, phase } => match (typed(&chord(name)), phase) {
-            (Some(_), KeyPhase::Up) => Vec::new(),
+            (_, KeyPhase::Up) if !releases => Vec::new(),
+            (_, KeyPhase::Up) | (None, _) => vec![key_token(name, *phase)],
             (Some(char), _) => vec![character(char)],
-            (None, KeyPhase::Up) if !releases => Vec::new(),
-            (None, phase) => vec![key_token(name, *phase)],
         },
     }
 }
 
+/// Everything the practice hosts received as characters and tokens. The
+/// release of a key that typed a character belongs to that character.
+fn all_units(events: &[Stamped], releases: bool) -> Vec<String> {
+    let mut typing: Vec<String> = Vec::new();
+    let mut all = Vec::new();
+    for (_, _, what) in received(events) {
+        if let Received::Key { chord: name, phase } = what {
+            let name = chord(name);
+            let key = base(&name);
+            let held = typing.iter().position(|held| held == key);
+            match (phase, held) {
+                (KeyPhase::Up, Some(held)) => {
+                    typing.remove(held);
+                    continue;
+                }
+                (KeyPhase::Down, None) if typed(&name).is_some() => typing.push(key.to_owned()),
+                _ => {}
+            }
+        }
+        all.extend(units(what, releases));
+    }
+    all
+}
+
 /// What the practice hosts received, as one line.
 pub fn line(events: &[Stamped], releases: bool) -> String {
-    received(events)
-        .flat_map(|(_, _, what)| units(what, releases))
-        .collect()
+    all_units(events, releases).concat()
 }
 
 pub(super) fn received(events: &[Stamped]) -> impl Iterator<Item = (&Stamped, &At, &Received)> {
@@ -256,9 +282,7 @@ pub(super) fn receives(
         }
         pane = Some(place);
     }
-    let got: Vec<String> = received(seen.events)
-        .flat_map(|(_, _, what)| units(what, releases))
-        .collect();
+    let got = all_units(seen.events, releases);
     if got.is_empty() {
         return Verdict::Pending;
     }
@@ -266,11 +290,12 @@ pub(super) fn receives(
         .events
         .iter()
         .filter_map(|event| match &event.event {
+            // What another field took is not for a host.
             Event::Commit {
+                field: Field::Terminal,
                 text,
                 composing: true,
                 accepted: true,
-                ..
             } if !text.is_empty() => Some(text.as_str()),
             _ => None,
         })
@@ -280,10 +305,9 @@ pub(super) fn receives(
     if places.contains(&wanted.len()) {
         return Verdict::Pass;
     }
-    // A host may note its input a moment before the app notes the confirmation.
     let just_now = received(seen.events)
         .last()
-        .is_some_and(|(event, _, _)| seen.now < event.ms + 100);
+        .is_some_and(|(event, _, _)| seen.now < event.ms + JUST_NOW_MS);
     if !places.is_empty() || (wanted.contains(&Want::Missing) && just_now) {
         return Verdict::Pending;
     }
@@ -377,15 +401,15 @@ pub(super) fn line_once(seen: &Seen<'_>, line: &str) -> Verdict {
     }
 }
 
-/// The text reached the hosts once, however the wire split it, and as often as
-/// the input method handed it over. Without `text` it is the one text that no
-/// key types: an emoji from the picker.
+/// The text reached the hosts once, and the hosts received all the typed text
+/// as the input method handed it over, however the wire split it: a piece too
+/// much is wrong too. Without `text` it is the one text that no key types: an
+/// emoji from the picker.
 pub(super) fn text_once(seen: &Seen<'_>, text: Option<&str>) -> Verdict {
     let mut arrived = String::new();
     let mut handed = String::new();
-    let mut pieces = 0;
+    let mut picked = Vec::new();
     let mut last = None;
-    let mut first_piece = None;
     for event in seen.events {
         match &event.event {
             Event::Received {
@@ -400,31 +424,45 @@ pub(super) fn text_once(seen: &Seen<'_>, text: Option<&str>) -> Verdict {
             } => {
                 handed.push_str(text);
                 if !text.is_ascii() {
-                    pieces += 1;
-                    first_piece.get_or_insert(text.as_str());
+                    picked.push(text.as_str());
                 }
             }
             _ => continue,
         }
         last = Some(event);
     }
-    let (Some(last), Some(text)) = (last, text.or(first_piece)) else {
+    let Some(last) = last else {
         return Verdict::Pending;
     };
-    let kept = edited(seen.events).matches(text).count();
-    let count = |all: &str| all.matches(text).count();
-    let (arrived, mut handed) = (count(&arrived), count(&handed));
-    if first_piece == Some(text) {
-        handed = handed.max(pieces);
+    if arrived.len() > handed.len()
+        && arrived.starts_with(&handed)
+        && seen.now < last.ms + JUST_NOW_MS
+    {
+        return Verdict::Pending;
     }
-    let lost = arrived < handed && seen.now > last.ms + LOST_MS;
-    if arrived > 1 || handed > 1 || lost {
+    let lost = arrived != handed && seen.now > last.ms + LOST_MS;
+    if !handed.starts_with(&arrived) || lost {
         return Verdict::fail(
-            format!("{text:?} was handed over {handed} times and arrived {arrived} times"),
+            format!("{handed:?} was handed over and {arrived:?} arrived"),
             [last.seq],
         );
     }
-    if kept == 1 && !text.is_empty() {
+    // Counted before Backspace: a hand that takes a second one back hides it.
+    let times = match text {
+        Some(text) => handed.matches(text).count(),
+        None => picked.len(),
+    };
+    if times > 1 {
+        return Verdict::fail(
+            format!("the text was handed over {times} times"),
+            [last.seq],
+        );
+    }
+    let kept = text
+        .or(picked.first().copied())
+        .filter(|text| !text.is_empty())
+        .map(|text| edited(seen.events).matches(text).count());
+    if arrived == handed && kept == Some(1) {
         Verdict::Pass
     } else {
         Verdict::Pending

@@ -5,7 +5,7 @@
 //! The catalog names checks with their arguments (`{"check":"receives", ...}`);
 //! every check here has a test that passes on a good record and deliberate
 //! breaks of that record that fail it (tests/breaks_*.rs).
-use crate::event::{self, Event, Field, Origin, Received, Stamped, base};
+use crate::event::{self, Event, Field, KeyPhase, Origin, Received, Stamped, base};
 use serde::{Deserialize, Serialize};
 
 mod composition;
@@ -187,15 +187,17 @@ pub enum Check {
     },
     /// At least `min` hardware presses outside a composition, and each gave the
     /// hosts exactly one character or key, in the same order. It compares the
-    /// hand with the host, so a mistyped letter does not fail it.
+    /// app with the host, so a mistyped letter does not fail it. A press that
+    /// UIKit never delivered is not in the record: only the owner knows of it.
     EachPressOnce { min: usize },
     /// At least `min` keys of the hardware keyboard were let go. While marked
     /// text is open nothing else shows that a hand typed it there.
     HardwareTyping { min: usize },
     /// The hand let go of the modifier of `chord` before its key.
     ModifierFirst { chord: String },
-    /// This text reached the hosts once. Without `text` it is the one text
-    /// that no key types: an emoji from the picker.
+    /// This text reached the hosts once, and nothing but the text the app was
+    /// handed did. Without `text` it is the one text that no key types: an
+    /// emoji from the picker.
     TextOnce {
         #[serde(default)]
         text: Option<String>,
@@ -205,8 +207,8 @@ pub enum Check {
     LineOnce { line: String },
     /// Every input went to this pane (`h1/p2`).
     LandsIn { at: String },
-    /// The key gave one press and at least `min` repeats while it was held;
-    /// each reached a host once, and none came after the release.
+    /// The key gave one press and then at least `min` repeats, without a pause,
+    /// until it was let go; each reached a host once, and none came later.
     RepeatsUntilRelease {
         chord: String,
         min: usize,
@@ -332,27 +334,33 @@ impl Check {
     }
 
     /// Whether this check would have failed if this input were wrong. What no
-    /// check of a gesture covers is stray.
+    /// check of a gesture covers is stray. A release counts too: a program that
+    /// did not ask for releases must not get one.
     pub(crate) fn covers(&self, what: &Received) -> bool {
+        let release = matches!(
+            what,
+            Received::Key {
+                phase: KeyPhase::Up,
+                ..
+            }
+        );
         match self {
-            Self::Receives { .. } => true,
+            Self::Receives { releases, .. } => *releases || !release,
             Self::CommitsArriveOnce { .. } => {
                 matches!(what, Received::Text(_)) || stream::types(what)
             }
             Self::EachPressOnce { .. } => match what {
                 Received::Text(text) => text.is_ascii(),
-                Received::Key { .. } => true,
+                Received::Key { .. } => !release,
                 _ => false,
             },
-            Self::TextOnce { text: Some(text) } => {
-                matches!(what, Received::Text(got) if text.contains(got))
-            }
-            Self::TextOnce { text: None } => {
-                matches!(what, Received::Text(got) if !got.is_ascii())
-            }
+            Self::TextOnce { .. } => matches!(what, Received::Text(_)),
             Self::RepeatsUntilRelease { chord, .. } => {
-                matches!(what, Received::Key { chord: got, .. }
-                    if base(&event::chord(got)) == base(&event::chord(chord)))
+                let wanted = event::chord(chord);
+                matches!(what, Received::Key { chord: got, .. } if {
+                    let got = event::chord(got);
+                    got == wanted || (release && base(&got) == base(&wanted))
+                })
             }
             _ => false,
         }

@@ -399,6 +399,16 @@ pub fn tables() -> Vec<Table> {
                         .wait(1500),
                 ),
                 (
+                    "another clause by itself while the hand touches the glass",
+                    Fail,
+                    from_portrait()
+                        .landscape()
+                        .wait(1500)
+                        .tap()
+                        .mark(TEXT, (0, 3))
+                        .wait(1500),
+                ),
+                (
                     "another clause just now, perhaps by a key still held",
                     Pending,
                     from_portrait()

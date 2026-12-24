@@ -318,6 +318,43 @@ fn stray_input_next_to_a_check_that_reads_other_input_is_found() {
     assert_eq!(session.standing(), Standing::Failed);
 }
 
+/// A program that did not ask for key releases must not get one, whichever
+/// check judges the rest of the input.
+#[test]
+fn a_release_nobody_asked_for_spoils_the_gesture() {
+    let release = |chord: &str| Event::Received {
+        at: at("h1/p1"),
+        what: Received::Key {
+            chord: chord.into(),
+            phase: KeyPhase::Up,
+        },
+    };
+    let checks = [
+        json!({"check": "receives", "stream": "a", "at": "h1/p1"}),
+        json!({"check": "each_press_once", "min": 1}),
+        json!({"check": "text_once", "text": "a"}),
+    ];
+    for check in checks {
+        for key in ["a", "enter", "ctrl-c"] {
+            let mut session = Session::new(catalog(json!([gesture("one", json!([check]))])), 0);
+            session.push(press("a"), 100);
+            session.push(
+                Event::Commit {
+                    field: Field::Terminal,
+                    text: "a".into(),
+                    composing: false,
+                    accepted: true,
+                },
+                101,
+            );
+            session.push(got("a"), 105);
+            assert_eq!(session.standing(), Standing::Settled, "{check}");
+            session.push(release(key), 200);
+            assert_eq!(session.standing(), Standing::Failed, "{check}: {key}");
+        }
+    }
+}
+
 /// A host that asked for every key gets letters as keys: they count as the
 /// text that the checks compare, and other keys do not.
 #[test]

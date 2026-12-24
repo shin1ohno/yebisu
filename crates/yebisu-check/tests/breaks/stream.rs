@@ -1,7 +1,7 @@
 //! What the hosts received.
 use crate::support::{Table, Want::*, table, tape};
 use serde_json::json;
-use yebisu_check::event::{KeyPhase, Received};
+use yebisu_check::event::{Event, Field, KeyPhase, Received};
 
 pub fn tables() -> Vec<Table> {
     let start = || tape().wait(300);
@@ -172,6 +172,18 @@ pub fn tables() -> Vec<Table> {
                         .got_text("は"),
                 ),
                 (
+                    "what a field of yebisu took",
+                    Pending,
+                    start()
+                        .add(Event::Commit {
+                            field: Field::Find,
+                            text: "今日".into(),
+                            composing: true,
+                            accepted: true,
+                        })
+                        .got_text("今日"),
+                ),
+                (
                     "nothing was confirmed",
                     Pending,
                     start().mark("今日", (0, 2)),
@@ -201,6 +213,19 @@ pub fn tables() -> Vec<Table> {
                         .types("k"),
                 ),
                 (
+                    "a letter that comes as a key and its release",
+                    Pass,
+                    start()
+                        .holds("up", 9)
+                        .presses("k")
+                        .got_key("k", KeyPhase::Up),
+                ),
+                (
+                    "a letter released that was not pressed",
+                    Fail,
+                    start().holds("up", 9).types("k").got_key("k", KeyPhase::Up),
+                ),
+                (
                     "pressed again instead of repeated",
                     Fail,
                     start()
@@ -227,7 +252,7 @@ pub fn tables() -> Vec<Table> {
                         .without(|event| {
                             matches!(
                                 event,
-                                yebisu_check::event::Event::Received {
+                                Event::Received {
                                     what: Received::Key {
                                         phase: KeyPhase::Up,
                                         ..
@@ -341,12 +366,18 @@ pub fn tables() -> Vec<Table> {
                         .commit("🍊", false, true)
                         .got_text("🍊")
                         .wait(700)
-                        .got_text("🍊"),
+                        .got_text("🍊")
+                        .wait(200),
                 ),
                 (
                     "arrived twice in one piece",
                     Fail,
-                    start().commit("🍊", false, true).got_text("🍊🍊"),
+                    start().commit("🍊", false, true).got_text("🍊🍊").wait(200),
+                ),
+                (
+                    "arrived just before the app noted it",
+                    Pending,
+                    start().got_text("🍊"),
                 ),
                 (
                     "lost, then picked again",
@@ -387,7 +418,25 @@ pub fn tables() -> Vec<Table> {
                     start()
                         .commit("👩‍🌾", false, true)
                         .got_text("👩‍🌾")
-                        .got_text("👩‍🌾"),
+                        .got_text("👩‍🌾")
+                        .wait(200),
+                ),
+                (
+                    "its last part arrived twice",
+                    Fail,
+                    start()
+                        .commit("👩‍🌾", false, true)
+                        .got_text("👩‍🌾")
+                        .got_text("🌾")
+                        .wait(200),
+                ),
+                (
+                    "something else came with it",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .got_text("\u{fe0f}🍊")
+                        .wait(200),
                 ),
                 (
                     "handed over twice",
@@ -425,6 +474,16 @@ pub fn tables() -> Vec<Table> {
                     start().types("okk").presses("backspace").types("-1"),
                 ),
                 ("twice", Fail, start().types("ok-1 ok-1")),
+                (
+                    "one letter of it arrived twice",
+                    Fail,
+                    start().types("ok-1").got_text("1").wait(200),
+                ),
+                (
+                    "a letter after it is lost",
+                    Fail,
+                    start().types("ok-1").letter_down('x').wait(2000),
+                ),
                 ("another text", Pending, start().types("ok-2")),
             ],
         ),
