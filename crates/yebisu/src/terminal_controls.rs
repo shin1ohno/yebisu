@@ -111,7 +111,11 @@ impl Smoke {
         self.refresh_terminal_input();
         if self.terminal.open && self.terminal.input.destination.is_some() {
             self.terminal_focus.focus(window, cx);
-            self.request_terminal_keyboard(window, reason);
+            if self.opens_quietly() {
+                self.keep_keyboard_down(window);
+            } else {
+                self.request_terminal_keyboard(window, reason);
+            }
             self.terminal.restore_keys = false;
             self.request_text_retirement();
         }
@@ -214,9 +218,10 @@ impl Smoke {
         }
     }
     pub(crate) fn send_terminal(&mut self, event: GeneratedInput) {
-        if self.find.is_some() || self.find_handoff.paused {
+        if self.find.is_some() || self.find_handoff.paused || self.drops_typing(&event.event) {
             return;
         }
+        self.owner_acts();
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.handoff.blocks_input() {
@@ -226,6 +231,7 @@ impl Smoke {
             self.hold_for_paste(event);
             return;
         }
+        let typed = event.event.clone();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = serde_json::json!({"kind":"terminal-input", "variant":match &event.event {
             sheprd_client::protocol::ClientPaneInputEvent::Paste(_) => "Paste",
@@ -242,6 +248,7 @@ impl Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
         self.flush_terminal();
+        self.note_typing(&typed);
     }
     pub(crate) fn flush_terminal(&mut self) {
         if self.find.is_some() || self.find_handoff.paused {

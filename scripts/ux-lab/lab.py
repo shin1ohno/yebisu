@@ -30,7 +30,8 @@ PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', 
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
 KEEP = ('/ux_lab/', '/shell/search.rs', '/shell/rename.rs',  # the lab uses their stand-ins
-        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs')  # their code names them
+        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs',  # their code names them
+        '/shell/advance', '/shell/answer_pad')  # their tests need no peer
 PROFILE = '''
 # The lab: dependencies fast, the app quick to build again; the debug
 # selectors that name controls need debug assertions.
@@ -95,7 +96,8 @@ def seams(tree):
         return
     sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
     if not (app / 'src/shell/design.rs').exists():
-        replace(app / 'src/ux_lab/mod.rs', '#[cfg(not(ux_lab_plain))]', '#[cfg(any())]')
+        module = app / 'src/ux_lab/mod.rs'
+        module.write_text(module.read_text().replace('#[cfg(not(ux_lab_plain))]', '#[cfg(any())]'))
     main = app / 'src/main.rs'
     main.write_text(main.read_text() + '\n#[cfg(all(test, ux_lab))]\nmod ux_lab;\n')
     ours = (ROOT / APP / 'Cargo.toml').read_text()

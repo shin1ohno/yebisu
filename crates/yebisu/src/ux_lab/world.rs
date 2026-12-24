@@ -447,6 +447,28 @@ impl World {
         self.lock().said.clone()
     }
 
+    /// Types to an agent at its own machine, past the app.
+    pub(crate) fn type_to(&self, host: &str, address: &str, bytes: &[u8]) {
+        self.with(host, |machine, now| machine.input(address, bytes, now));
+    }
+
+    /// Ends a terminal at its own machine, past the app.
+    pub(crate) fn close(&self, host: &str, address: &str) {
+        self.with(host, |machine, now| {
+            machine.call("terminal.kill", &json!({"terminal": address}), now)
+        });
+    }
+
+    /// Takes `host` off the network now, or brings it back.
+    pub(crate) fn set_down(&self, host: &str, down: bool) {
+        self.with(host, |machine, now| {
+            machine.down.retain(|(_, until)| *until <= now);
+            if down {
+                machine.down.push((now, f64::MAX));
+            }
+        });
+    }
+
     /// Whether `host` refuses connections now; an unknown one always does.
     pub(super) fn is_down(&self, host: &str) -> bool {
         self.with(host, |machine, now| machine.is_down(now))

@@ -1,5 +1,10 @@
 //! Snapshot-only board. Hidden hosts retain their sole event reader and mailbox.
-use crate::{app::Smoke, live::Live, shell::HerdrKind, terminal_view::TerminalView};
+use crate::{
+    app::Smoke,
+    live::Live,
+    shell::{HerdrKind, sidebar::AgentIdentity},
+    terminal_view::TerminalView,
+};
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
 use std::collections::BTreeMap;
@@ -384,6 +389,14 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+        self.shell.advance.asks_for(match &target {
+            Target::Agent(pane) => Some(AgentIdentity {
+                host: host.to_owned(),
+                kind: HerdrKind::Herdr1,
+                pane: pane.clone(),
+            }),
+            Target::Space(_) | Target::Command => None,
+        });
         let request = match &target {
             Target::Space(id) => handle.focus_workspace(&s.boot_id, id),
             Target::Agent(id) => handle.focus_pane(&s.boot_id, id),

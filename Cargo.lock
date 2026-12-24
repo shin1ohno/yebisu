@@ -8029,6 +8029,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-ui-kit",
  "p256",
+ "parking_lot",
  "raw-window-handle",
  "rodio",
  "serde",

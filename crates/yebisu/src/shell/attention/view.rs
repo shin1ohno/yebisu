@@ -25,7 +25,7 @@ const BAR_HEIGHT: f32 = 52.;
 /// The widest card over the terminal column.
 const CARD_WIDTH: f32 = 720.;
 
-fn waited(since: Duration) -> String {
+pub(in crate::shell) fn waited(since: Duration) -> String {
     match since.as_secs() {
         0..60 => "now".into(),
         s @ 60..3600 => format!("{} min", s / 60),

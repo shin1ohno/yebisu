@@ -251,6 +251,7 @@ impl Smoke {
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
         self.poll_url_card(cx);
+        self.poll_advance(cx);
         let mut pending = self
             .board
             .hidden
@@ -408,6 +409,9 @@ impl Smoke {
         if self.terminal.needs_focus && self.find.is_none() && !self.input_modal() {
             self.terminal_focus.focus(window, cx);
             self.terminal.needs_focus = false;
+            if self.opens_quietly() {
+                self.keep_keyboard_down(window);
+            }
         }
         self.restore_pending_terminal_keys(window, cx);
         // Submit once when an invalidated search hands focus back, again after

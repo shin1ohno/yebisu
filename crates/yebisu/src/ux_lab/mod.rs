@@ -5,6 +5,7 @@
 //! `scripts/ux-lab/lab.py` with the virtual clock loaded. Ordinary tests
 //! never enter it: `on()` stays false for them.
 mod agent;
+mod catchup;
 mod face;
 mod fleet;
 mod fonts;
@@ -13,6 +14,8 @@ mod goal;
 mod hands;
 mod host;
 mod mind;
+#[cfg(not(ux_lab_plain))]
+mod pane_tests;
 #[allow(dead_code)]
 mod person;
 mod screen;

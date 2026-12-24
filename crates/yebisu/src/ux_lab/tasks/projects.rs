@@ -59,7 +59,7 @@ pub(crate) const PROJECTS: &[Project] = &[
             "internal/login/limit.go",
             "cmd/authd/main.go",
         ],
-        test: ("go test ./...", "ok  	internal/session	0.412s"),
+        test: ("go test ./...", "ok  internal/session  0.412s"),
         titles: &[
             "Fix logout redirect",
             "Session ends after sleep",
