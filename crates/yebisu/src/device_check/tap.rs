@@ -1,0 +1,87 @@
+//! Where the app hands events to a running session.
+//!
+//! Taps sit in input callbacks and in the practice hosts' threads, so recording
+//! never blocks: a full queue drops the event and counts it, and the session
+//! writes the count as `lost`, over which no claim passes.
+use std::{
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+    },
+    time::Instant,
+};
+use yebisu_check::event::Event;
+
+/// Events waiting for the next poll (33 ms). Holding an arrow key while output
+/// scrolls makes fewer than 100.
+const QUEUE: usize = 4096;
+
+struct Open {
+    sender: SyncSender<(Instant, Event)>,
+    id: u64,
+}
+
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+static LOST: AtomicU64 = AtomicU64::new(0);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
+    OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The session's end of the queue. Dropping it stops the recording.
+pub(crate) struct Tape {
+    events: Receiver<(Instant, Event)>,
+    id: u64,
+}
+
+impl Tape {
+    /// Starts recording; an older tape gets nothing more.
+    pub(crate) fn start() -> Self {
+        let (sender, events) = sync_channel(QUEUE);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        LOST.store(0, Ordering::Release);
+        *open() = Some(Open { sender, id });
+        Self { events, id }
+    }
+
+    /// What was recorded since the last call, in order, with a `lost` event
+    /// last when some did not fit.
+    pub(crate) fn take(&self) -> Vec<(Instant, Event)> {
+        let mut events: Vec<_> = self.events.try_iter().collect();
+        let count = LOST.swap(0, Ordering::AcqRel);
+        if count > 0 {
+            events.push((Instant::now(), Event::Lost { count }));
+        }
+        events
+    }
+}
+
+impl Drop for Tape {
+    fn drop(&mut self) {
+        let mut open = open();
+        if open.as_ref().is_some_and(|open| open.id == self.id) {
+            *open = None;
+        }
+    }
+}
+
+/// Records what `event` returns while a session runs. Any thread; never blocks
+/// on a full queue.
+pub(crate) fn record(event: impl FnOnce() -> Event) {
+    let open = open();
+    let Some(open) = open.as_ref() else {
+        return;
+    };
+    match open.sender.try_send((Instant::now(), event())) {
+        Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+        Err(TrySendError::Full(_)) => {
+            LOST.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tap_tests.rs"]
+mod tests;

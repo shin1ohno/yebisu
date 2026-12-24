@@ -9,6 +9,9 @@ rust-version.workspace = true
 default = []
 test-support = ["herdr-uikit/test-support", "dep:dispatch2", "dep:libc"]
 p13-native-probe = ["herdr-uikit/test-support"]
+# The guided device session (docs/device-session.md): recorder, practice hosts
+# and its card. Only `just ipad-session` and its Simulator check turn it on.
+device-check = ["dep:yebisu-check"]
 
 [lints]
 workspace = true
@@ -37,6 +40,7 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+yebisu-check = { path = "../yebisu-check", optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
@@ -59,6 +63,7 @@ dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", 
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+yebisu-check = { path = "../yebisu-check" }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

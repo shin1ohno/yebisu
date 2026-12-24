@@ -7388,9 +7388,19 @@ dependencies = [
  "toml 1.1.6+spec-1.1.0",
  "tracing",
  "unicode-width",
+ "yebisu-check",
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+]
+
+[[package]]
+name = "yebisu-check"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

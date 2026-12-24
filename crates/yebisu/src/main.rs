@@ -1,3 +1,14 @@
+/// Records an event of the guided device session (`device_check`). Without the
+/// `device-check` feature the event expression is not even compiled.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_tap {
+    ($event:expr) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::tap::record(|| $event);
+    }};
+}
+#[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+mod device_check;
 #[cfg(any(target_os = "ios", test))]
 mod diagnostics;
 mod error;

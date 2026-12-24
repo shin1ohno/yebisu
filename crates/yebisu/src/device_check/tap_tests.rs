@@ -1,0 +1,51 @@
+use super::*;
+use std::sync::MutexGuard;
+
+/// The queue is one per process: tests that record take turns.
+pub(crate) fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn launch(pid: u32) -> Event {
+    Event::Launch { pid }
+}
+
+#[test]
+fn records_only_while_a_tape_runs_and_in_order() {
+    let _turn = turn();
+    record(|| panic!("no session runs, so no event may be built"));
+    let tape = Tape::start();
+    record(|| launch(1));
+    record(|| launch(2));
+    let events: Vec<Event> = tape.take().into_iter().map(|(_, event)| event).collect();
+    assert_eq!(events, [launch(1), launch(2)]);
+    drop(tape);
+    record(|| panic!("the session ended"));
+}
+
+#[test]
+fn a_full_queue_reports_what_it_lost() {
+    let _turn = turn();
+    let tape = Tape::start();
+    for pid in 0..(QUEUE as u32 + 3) {
+        record(|| launch(pid));
+    }
+    let events = tape.take();
+    assert_eq!(events.len(), QUEUE + 1);
+    assert_eq!(
+        events.last().map(|(_, event)| event),
+        Some(&Event::Lost { count: 3 })
+    );
+    assert!(tape.take().is_empty());
+}
+
+#[test]
+fn a_new_tape_takes_over_and_the_old_ones_end_does_not_stop_it() {
+    let _turn = turn();
+    let old = Tape::start();
+    let new = Tape::start();
+    drop(old);
+    record(|| launch(7));
+    assert_eq!(new.take().len(), 1);
+}
