@@ -46,8 +46,7 @@ pub(super) fn drain(
             if matches!(update, SurfaceUpdate::Ended(_)) {
                 *epoch += 1;
             }
-            screen.apply(update);
-            changed = true;
+            changed |= screen.apply(update);
         }
         changed |= screen.hide_held_cursor(Instant::now());
     }

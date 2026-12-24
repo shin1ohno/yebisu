@@ -68,6 +68,10 @@ fn print(terminal: &TerminalView) -> u64 {
         .cloned()
         .unwrap_or_else(|| panic!("surface"));
     surface.surface_revision += 1;
+    let turn = usize::try_from(surface.surface_revision).unwrap_or_default();
+    if let Some(spinner) = surface.frame.cells.first_mut() {
+        spinner.symbol = ["|", "/", "-", "\\"][turn % 4].into();
+    }
     let revision = surface.surface_revision;
     live.apply(ClientEvent::Surface(Arc::new(surface)));
     revision
@@ -347,4 +351,145 @@ fn what_a_list_says_of_a_hidden_hosts_terminals_is_drawn(cx: &mut TestAppContext
         settle(&view, cx);
     }
     view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
+/// The first agent of `terminal` is `status` from now on.
+fn report(terminal: &TerminalView, status: AgentStatus) {
+    let mut live = terminal
+        .link
+        .inbox
+        .lock()
+        .unwrap_or_else(|e| panic!("inbox: {e}"));
+    let latest = live.pending_snapshot.as_ref().or(live.snapshot.as_ref());
+    let mut newer = latest
+        .map(|snapshot| (**snapshot).clone())
+        .unwrap_or_else(|| panic!("snapshot"));
+    newer.agents[0].agent_status = status;
+    newer.revision += 1;
+    live.apply(ClientEvent::Snapshot(Arc::new(newer)));
+}
+
+#[gpui::test]
+fn issue_604_a_hidden_spinner_draws_nothing_and_a_blocked_agent_one_frame(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    let _a = connect(&view, cx, "A");
+    let _b = connect(&view, cx, "B");
+    settle(&view, cx);
+    view.read_with(cx, |this, _| {
+        print(&this.board.hidden["A"]);
+    });
+    settle(&view, cx);
+    let quiet = frames(&view, cx);
+    let mut last = 0;
+    for _ in 0..100 {
+        last = view.read_with(cx, |this, _| print(&this.board.hidden["A"]));
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        cx.run_until_parked();
+    }
+    view.read_with(cx, |this, _| {
+        assert_eq!(shown_revision(&this.board.hidden["A"]), Some(last));
+    });
+    assert_eq!(frames(&view, cx), quiet, "100 turns of a hidden spinner");
+    for (drawn, status) in [(1, AgentStatus::Working), (2, AgentStatus::Blocked)] {
+        view.read_with(cx, |this, _| {
+            report(&this.board.hidden["A"], status);
+        });
+        polls(cx, 5);
+        assert_eq!(frames(&view, cx), quiet + drawn, "{status:?} is drawn once");
+    }
+}
+
+#[gpui::test]
+fn issue_273_many_busy_hidden_hosts_leave_an_idle_window_at_rest(cx: &mut TestAppContext) {
+    const HIDDEN: [&str; 4] = ["A", "C", "D", "E"];
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    let _hidden = HIDDEN.map(|host| connect(&view, cx, host));
+    let _b = connect(&view, cx, "B");
+    settle(&view, cx);
+    let push = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        for host in HIDDEN {
+            view.read_with(cx, |this, _| print(&this.board.hidden[host]));
+        }
+        polls(cx, 1);
+    };
+    push(&view, cx);
+    settle(&view, cx);
+    let quiet = frames(&view, cx);
+    for _ in 0..45 {
+        push(&view, cx);
+    }
+    assert_eq!(frames(&view, cx), quiet, "180 updates of hidden hosts");
+    view.read_with(cx, |this, _| {
+        report(&this.board.hidden["D"], AgentStatus::Done);
+    });
+    push(&view, cx);
+    assert!(frames(&view, cx) > quiet, "an agent finished");
+}
+
+/// The other half of issue 604: a program on screen that writes the same
+/// cells over and over (a full-screen program's idle repaint) changes
+/// nothing, and the Herdr 2 worker publishes nothing for it.
+#[gpui::test]
+fn issue_604_a_shown_program_that_repaints_the_same_cells_draws_no_frame(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (backend, _wire) = peer.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    view.update(cx, |this, cx| {
+        this.select_host("issue-604");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let shows = |view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str| {
+        view.read_with(cx, |this, _| {
+            let surface = this.terminal.live.surface.as_ref();
+            surface.is_some_and(|surface| {
+                let cells = surface.frame.cells.iter();
+                let cells = cells.map(|cell| cell.symbol.as_str());
+                cells.collect::<String>().contains(text)
+            })
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.read_with(cx, |this, _| this.terminal.live.surface.is_some()) {
+        assert!(Instant::now() < deadline, "the core has no surface");
+        polls(cx, 1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let address = view.read_with(cx, |this, _| {
+        let terminal = &this.terminal;
+        let core = terminal.core.as_ref().unwrap_or_else(|| panic!("core"));
+        core.sessions(terminal.live.input_epoch)[0].tabs[0].panes[0].clone()
+    });
+    let print = |view: &Entity<Smoke>, cx: &mut VisualTestContext, bytes: &str, text: &str| {
+        peer.history().deliver_fixture(&address, bytes.as_bytes());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !shows(view, cx, text) {
+            assert!(Instant::now() < deadline, "{text} never arrived");
+            polls(cx, 1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(&view, cx);
+    let repaint = "\x1b[5;1Hidle 0%\x1b[6;1H";
+    print(&view, cx, repaint, "idle 0%");
+    settle(&view, cx);
+    let revision = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| shown_revision(&this.terminal))
+    };
+    let (quiet, before) = (frames(&view, cx), revision(&view, cx));
+    for _ in 0..20 {
+        peer.history().deliver_fixture(&address, repaint.as_bytes());
+        std::thread::sleep(Duration::from_millis(15));
+        polls(cx, 1);
+    }
+    assert_eq!(frames(&view, cx), quiet, "20 repaints of the same cells");
+    // One more, of other cells: it is the very next state published.
+    print(&view, cx, "\x1b[5;1Hidle 9%\x1b[6;1H", "idle 9%");
+    assert_eq!(
+        revision(&view, cx),
+        before.map(|revision| revision + 1),
+        "the repaints were published"
+    );
 }

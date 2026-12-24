@@ -13,13 +13,14 @@ struct Pane {
 }
 
 impl Pane {
-    fn print(&mut self, bytes: &str, now: Instant) {
+    /// True when the worker would publish for it.
+    fn print(&mut self, bytes: &str, now: Instant) -> bool {
         self.emulator.feed(bytes.as_bytes());
         let update = match self.emulator.take_damage() {
             Damage::Full(frame) => SurfaceUpdate::Frame(frame),
             Damage::Rows { rows, cursor } => SurfaceUpdate::Rows { cursor, rows },
         };
-        self.screen.apply_at(update, now);
+        self.screen.apply_at(update, now)
     }
 
     /// The cursor of the surface published now.
@@ -83,5 +84,31 @@ fn issue_8_a_resized_frame_does_not_keep_the_old_cursor() -> crate::Result<()> {
     pane.print("\x1b[?25l", now);
     let cursor = pane.screen.frame.and_then(|frame| frame.cursor);
     assert!(cursor.is_some_and(|cursor| !cursor.visible));
+    Ok(())
+}
+
+/// Issue 604 beside #8: a repaint under a held cursor draws what is drawn
+/// already, so it is no change; the cursor's end and a new cell are.
+#[test]
+fn issue_604_a_repaint_that_hides_the_cursor_for_a_moment_is_no_change() -> crate::Result<()> {
+    let mut pane = Pane {
+        screen: Screen::default(),
+        emulator: Emulator::new(size(10, 2)?, 0),
+    };
+    let start = Instant::now();
+    assert!(pane.print("idle\x1b[2;3H", start));
+    for frame in 1..40 {
+        let at = start + Duration::from_millis(33) * frame;
+        assert!(!pane.print("\x1b[?25l\x1b[1;1Hidle", at), "hidden, {frame}");
+        let at = at + Duration::from_millis(8);
+        assert!(!pane.print("\x1b[2;3H\x1b[?25h", at), "back, {frame}");
+    }
+    let at = start + Duration::from_secs(2);
+    assert!(pane.print("\x1b[1;1Hbusy\x1b[2;3H", at), "new cells");
+    assert!(!pane.print("\x1b[?25l", at));
+    assert!(
+        pane.print("\x1b[?25l\x1b[1;1Hbusy", at + HOLD),
+        "hidden for good"
+    );
     Ok(())
 }

@@ -34,49 +34,63 @@ pub(super) struct Screen {
     pub cursor: CursorHold,
 }
 impl Screen {
-    pub fn apply(&mut self, update: SurfaceUpdate) {
-        self.apply_at(update, Instant::now());
+    /// Takes `update`; true when it changed what is drawn or how input is
+    /// written. A program may repaint the same cells for hours (issue 604).
+    pub fn apply(&mut self, update: SurfaceUpdate) -> bool {
+        self.apply_at(update, Instant::now())
     }
 
-    pub(super) fn apply_at(&mut self, update: SurfaceUpdate, now: Instant) {
+    pub(super) fn apply_at(&mut self, update: SurfaceUpdate, now: Instant) -> bool {
+        fn set<T: PartialEq>(slot: &mut T, next: T) -> bool {
+            let changed = *slot != next;
+            *slot = next;
+            changed
+        }
         match update {
             SurfaceUpdate::Frame(mut frame) => {
                 // A frame of another size has no place for the old cursor.
                 let drawn = self
                     .frame
-                    .take()
+                    .as_ref()
                     .filter(|old| (old.width, old.height) == (frame.width, frame.height))
-                    .and_then(|old| old.cursor);
+                    .and_then(|old| old.cursor.clone());
+                // Compared as drawn: a cursor held over a repaint is no change.
                 frame.cursor = self.cursor.next(drawn, frame.cursor.take(), now);
-                self.frame = Some(frame);
+                set(&mut self.frame, Some(frame))
             }
             SurfaceUpdate::Rows { cursor, rows } => {
                 let Some(frame) = &mut self.frame else {
-                    return;
+                    return false;
                 };
+                let mut changed = false;
                 for row in rows {
                     if row.x >= frame.width || row.y >= frame.height {
                         continue;
                     }
                     let start = usize::from(row.y) * usize::from(frame.width) + usize::from(row.x);
                     let count = usize::from(frame.width - row.x).min(row.cells.len());
-                    if let Some(slots) = frame.cells.get_mut(start..start + count) {
+                    if let Some(slots) = frame.cells.get_mut(start..start + count)
+                        && *slots != row.cells[..count]
+                    {
                         slots.clone_from_slice(&row.cells[..count]);
+                        changed = true;
                     }
                 }
-                frame.cursor = self.cursor.next(frame.cursor.take(), cursor, now);
+                let cursor = self.cursor.next(frame.cursor.clone(), cursor, now);
+                set(&mut frame.cursor, cursor) | changed
             }
-            SurfaceUpdate::KeyReporting(keys) => self.keys = keys,
-            SurfaceUpdate::MouseReporting(on) => self.mouse_reporting = on,
-            SurfaceUpdate::Scroll(position) => self.scroll = Some(position),
+            SurfaceUpdate::KeyReporting(keys) => set(&mut self.keys, keys),
+            SurfaceUpdate::MouseReporting(on) => set(&mut self.mouse_reporting, on),
+            SurfaceUpdate::Scroll(position) => set(&mut self.scroll, Some(position)),
             SurfaceUpdate::Ended(exit) => {
                 self.ended = true;
                 self.exit_code = exit.code;
+                true
             }
             SurfaceUpdate::Title(title) => {
-                self.title = (!title.trim().is_empty()).then_some(title);
+                set(&mut self.title, (!title.trim().is_empty()).then_some(title))
             }
-            _ => {}
+            _ => false,
         }
     }
 
