@@ -8,7 +8,7 @@ use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
     core::{
-        Command as CoreCommand, SessionInfo, TabInfo,
+        Command as CoreCommand, DocRows, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
     terminal_view::TerminalView,
@@ -292,6 +292,15 @@ fn core_action(
             .ok_or(R::MissingTarget)
     };
     match command {
+        // With nothing open and a shared layout that can be read, a new tab
+        // is a new shared space, not a tab only the iPad has.
+        Tab if session.tabs.is_empty()
+            && session.doc.as_ref().is_some_and(
+                |doc| matches!(&doc.state, DocRows::Readable(spaces) if spaces.is_empty()),
+            ) =>
+        {
+            Ok(CoreCommand::NewDocSpace)
+        }
         Tab => Ok(CoreCommand::NewTab),
         CloseTab => current
             .map(|tab| CoreCommand::CloseTab(tab.id.clone()))
@@ -614,7 +623,7 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh("Focus changed; try again".into()));
         }
-        let (method, params) = sheprd_commands::request(command, current)
+        let (method, params) = availability::request(command, current)
             .ok_or_else(|| crate::Error::Ssh("Target unavailable".into()))?;
         if !live
             .methods

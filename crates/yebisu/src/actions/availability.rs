@@ -1,5 +1,7 @@
 use super::{catalog_context_available, core_action, local, rename};
 use crate::{board::snapshot, core::SessionInfo, terminal_view::TerminalView, text_scale::Step};
+use serde_json::Value;
+use sheprd_client::{Method, protocol::ClientShellSnapshot};
 use sheprd_commands::Command;
 use std::fmt;
 
@@ -51,6 +53,15 @@ impl fmt::Display for UnavailableReason {
     }
 }
 
+/// The Herdr 1 request a command becomes against `shown`. With no space
+/// open there is none to put a tab in: New tab then starts a space.
+pub(super) fn request(command: Command, shown: &ClientShellSnapshot) -> Option<(Method, Value)> {
+    if command == Command::Tab && shown.workspaces.is_empty() {
+        return Some((Method::WorkspaceCreate, serde_json::json!({"focus": true})));
+    }
+    sheprd_commands::request(command, shown)
+}
+
 pub(super) fn evaluate(
     terminal: &TerminalView,
     command: Command,
@@ -95,16 +106,10 @@ pub(super) fn evaluate(
     if rename(command) {
         let shown = snapshot(&terminal.live).ok_or(R::MissingSnapshot)?;
         let (method, target) = match command {
-            Command::RenamePane => (
-                sheprd_client::Method::PaneRename,
-                shown.focused_pane_id.is_some(),
-            ),
-            Command::RenameTab => (
-                sheprd_client::Method::TabRename,
-                shown.focused_tab_id.is_some(),
-            ),
+            Command::RenamePane => (Method::PaneRename, shown.focused_pane_id.is_some()),
+            Command::RenameTab => (Method::TabRename, shown.focused_tab_id.is_some()),
             Command::RenameWorkspace => (
-                sheprd_client::Method::WorkspaceRename,
+                Method::WorkspaceRename,
                 shown.focused_workspace_id.is_some(),
             ),
             _ => return Err(R::Unsupported),
@@ -136,7 +141,7 @@ pub(super) fn evaluate(
         return Err(R::Pending);
     }
     let shown = snapshot(&terminal.live).ok_or(R::MissingSnapshot)?;
-    let request = sheprd_commands::request(command, shown);
+    let request = request(command, shown);
     if request.is_none()
         && let Command::TabNumber(number @ 1..=9) = command
     {
