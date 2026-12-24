@@ -770,6 +770,10 @@ impl Session {
     pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.views()
     }
+    /// What live terminal `address` says it is, from the same list.
+    pub(crate) fn terminal_title(&self, address: &str) -> Option<String> {
+        self.statuses.title(address)
+    }
     /// The folder of the program in terminal `address`, from the same list.
     pub(crate) fn folder(&self, address: &str) -> Option<String> {
         self.statuses.folder(address)

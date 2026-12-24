@@ -727,6 +727,7 @@ pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
 /// Cancel buttons.
 pub(crate) const URL_CARD: &str = "qa.url-card";
 pub(crate) const URL_CARD_OPEN: &str = "qa.url-card.open";
+pub(crate) const URL_CARD_GO: &str = "qa.url-card.go";
 pub(crate) const URL_CARD_COPY: &str = "qa.url-card.copy";
 pub(crate) const URL_CARD_COPY_PASTE: &str = "qa.url-card.copy-paste";
 pub(crate) const URL_CARD_CANCEL: &str = "qa.url-card.cancel";

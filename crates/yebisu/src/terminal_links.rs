@@ -25,6 +25,7 @@ mod preview;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
 pub(crate) mod resolve;
+mod terminal;
 pub(crate) mod touch;
 mod wrap;
 
@@ -52,6 +53,9 @@ pub(crate) const UNMARKED: u16 = 1 << 15;
 pub(crate) enum Target {
     /// An `http` or `https` address with a host, exactly as shown or named.
     Web(String),
+    /// The address of another live Herdr 2 terminal of this host
+    /// (`terminal.rs`); reading a frame alone never gives it.
+    Terminal(String),
     /// A link that opens nothing here, and why.
     Refused(Refusal),
 }

@@ -5,6 +5,7 @@
 //! a front layer: presses and scrolls on it never reach the terminal.
 use super::{
     copy::Copies,
+    terminal::GO_LABEL,
     touch::{Card, Phase, Proof},
 };
 use crate::shell::text_size::TextPoints as _;
@@ -89,6 +90,8 @@ pub(crate) fn drawn(target: &str) -> String {
 /// The card's heading for its phase.
 pub(crate) fn heading(card: &Card) -> String {
     match (&card.proof, card.phase()) {
+        (Proof::Terminal(_), Phase::Holding) => "Lift your finger, then tap Go to Terminal".into(),
+        (Proof::Terminal(_), _) => "Go to this terminal?".into(),
         (Proof::Resolving, _) => "Checking where the address ends…".into(),
         (Proof::Refused(refusal), _) => refusal.reason(),
         (Proof::Proven(_), Phase::Holding) => "Lift your finger, then tap Open in Browser".into(),
@@ -121,7 +124,14 @@ impl Smoke {
         });
         let token = card.token;
         let ready = card.ready_target().is_some();
-        let target = card.shown_target().map(drawn);
+        let target = match &card.proof {
+            Proof::Terminal(address) => Some(drawn(&self.terminal.terminal_line(address))),
+            _ => card.shown_target().map(drawn),
+        };
+        let (act, ready) = match &card.proof {
+            Proof::Terminal(_) => (CardButton::Go, card.ready_terminal().is_some()),
+            _ => (CardButton::Open, ready),
+        };
         let copy = match card.copies() {
             Some(Copies::Path(_)) => CardButton::CopyPath,
             Some(Copies::Link(_)) => CardButton::CopyLink,
@@ -178,7 +188,7 @@ impl Smoke {
             .child(
                 card_row()
                     .child(card_button(copy, token, copies, cx))
-                    .child(card_button(CardButton::Open, token, ready, cx)),
+                    .child(card_button(act, token, ready, cx)),
             )
             .child(
                 card_row()
@@ -209,6 +219,7 @@ fn card_row() -> gpui::Div {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CardButton {
     Open,
+    Go,
     CopyLink,
     CopyPath,
     CopyPaste,
@@ -218,6 +229,7 @@ enum CardButton {
 fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smoke>) -> AnyElement {
     let (id, label) = match kind {
         CardButton::Open => ("url-card-open", OPEN_LABEL),
+        CardButton::Go => ("url-card-go", GO_LABEL),
         CardButton::CopyLink => ("url-card-copy-link", COPY_LINK_LABEL),
         CardButton::CopyPath => ("url-card-copy-path", COPY_PATH_LABEL),
         CardButton::CopyPaste => ("url-card-copy-paste", COPY_PASTE_LABEL),
@@ -226,6 +238,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
     // One `qa_ax::mark` call per identifier, as qa-ax-ids-check.py reads them.
     let mark = match kind {
         CardButton::Open => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_OPEN, OPEN_LABEL),
+        CardButton::Go => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_GO, GO_LABEL),
         CardButton::CopyLink | CardButton::CopyPath => {
             crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY, label)
         }
@@ -249,20 +262,23 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         .justify_center()
         .rounded(radius::of(radius::CONTROL))
         .font_weight(weight::MEDIUM)
-        .bg(rgb(if kind == CardButton::Open && enabled {
-            color::SLATE
-        } else {
-            color::SURFACE
-        }))
+        .bg(rgb(
+            if matches!(kind, CardButton::Open | CardButton::Go) && enabled {
+                color::SLATE
+            } else {
+                color::SURFACE
+            },
+        ))
         .text_color(rgb(match (kind, enabled) {
             (_, false) => color::DISABLED,
-            (CardButton::Open, true) => color::ACCENT,
+            (CardButton::Open | CardButton::Go, true) => color::ACCENT,
             _ => color::TEXT,
         }))
         .child(label)
         .when(enabled, |button| {
             button.on_click(cx.listener(move |this, _, window, cx| match kind {
                 CardButton::Open => this.url_card_open(token, window, cx),
+                CardButton::Go => this.url_card_go(token, window, cx),
                 CardButton::CopyLink | CardButton::CopyPath => {
                     this.url_card_copy(token, window, cx)
                 }

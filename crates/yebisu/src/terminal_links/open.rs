@@ -6,9 +6,7 @@
 //! A press it takes reaches nothing else: no focus change, no selection, no
 //! keyboard request and no byte for the terminal. A press it does not take
 //! (no Command, or no link under it) goes on as before.
-use super::{
-    Link, Refusal, Target, pane_hyperlink_at, pane_link_at, plain, preview::hidden_target,
-};
+use super::{Link, Refusal, Target, pane_hyperlink_at, plain, preview::hidden_target};
 use crate::{actions::KeyStatus, app::Smoke};
 use gpui::{Context, MouseDownEvent, Pixels, Point, Window};
 use sha2::{Digest, Sha256};
@@ -59,6 +57,11 @@ impl Smoke {
             {
                 return self.url_card_show(event.position, false, window, cx);
             }
+            // The card names the terminal first: its address says little.
+            Some(Link {
+                target: Target::Terminal(_),
+                ..
+            }) => return self.url_card_show(event.position, false, window, cx),
             // Read across rows and not unproven: a wrap Herdr 2's soft-wrap
             // marks proved, which no row shows whole.
             Some(Link {
@@ -102,7 +105,7 @@ impl Smoke {
                     .collect::<String>(),
             })
         });
-        let link = pane_link_at(&surface, column, row, self.terminal.core_mode);
+        let link = self.terminal.read_link(&surface, column, row);
         Some((surface, (column, row), link))
     }
 

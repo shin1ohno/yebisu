@@ -4,7 +4,7 @@
 //! cell's text colour, on every row of the address, where an explicit
 //! hyperlink's dashes are drawn at rest, so it replaces them. A finger has no
 //! hover, so only a pointer shows it; links that open nothing show none.
-use super::{Link, Target, pane_link_at};
+use super::{Link, Target};
 use crate::{
     app::Smoke, input_geometry::PanePlacement, terminal::in_rect, terminal_view::TerminalView,
 };
@@ -84,13 +84,13 @@ impl TerminalView {
         let position = self.link_hover.position.filter(|_| command)?;
         let (_, surface) = self.coherent_frame()?;
         let (column, row) = self.geometry.cell_at(&surface, position, None)?;
-        match pane_link_at(&surface, column, row, self.core_mode) {
+        match self.read_link(&surface, column, row) {
             // Only an address that opens as read: a candidate Herdr must
             // still resolve, or one Herdr 2's marks cannot settle, shows no
             // line, as its extent is not known.
             Some(
                 link @ Link {
-                    target: Target::Web(_),
+                    target: Target::Web(_) | Target::Terminal(_),
                     unproven: false,
                     ..
                 },

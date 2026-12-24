@@ -51,7 +51,7 @@ impl Card {
                 .as_deref()
                 .filter(|text| plain::copyable(text))
                 .map(Copies::Link),
-            Proof::Refused(_) | Proof::Resolving => None,
+            Proof::Refused(_) | Proof::Resolving | Proof::Terminal(_) => None,
         }
     }
 

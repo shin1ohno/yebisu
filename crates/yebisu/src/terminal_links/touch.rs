@@ -68,6 +68,8 @@ pub(crate) enum Proof {
     /// Herdr 1 is asked where an address at a row edge ends (`resolve.rs`,
     /// `Purpose::CardPreview`).
     Resolving,
+    /// A live terminal of this host (`terminal.rs`).
+    Terminal(String),
     Refused(Refusal),
 }
 
@@ -85,7 +87,7 @@ impl Card {
     pub(crate) fn phase(&self) -> Phase {
         match (&self.proof, self.held) {
             (_, true) => Phase::Holding,
-            (Proof::Proven(_), false) => Phase::Ready,
+            (Proof::Proven(_) | Proof::Terminal(_), false) => Phase::Ready,
             (Proof::Resolving, false) => Phase::Resolving,
             (Proof::Refused(_), false) => Phase::Refused,
         }
@@ -196,7 +198,7 @@ impl Smoke {
         let terminal = &self.terminal;
         let (_, surface) = terminal.coherent_frame()?;
         let (column, row) = terminal.geometry.cell_at(&surface, point, None)?;
-        let link = super::pane_link_at(&surface, column, row, terminal.core_mode);
+        let link = terminal.read_link(&surface, column, row);
         let geometry = terminal.geometry;
         let grid = geometry.grid;
         Some(CardContext {
@@ -307,6 +309,10 @@ impl Smoke {
                 target: Target::Refused(refusal),
                 ..
             }) => (Proof::Refused(refusal.clone()), None),
+            Some(Link {
+                target: Target::Terminal(address),
+                ..
+            }) => (Proof::Terminal(address.clone()), None),
             // An explicit hyperlink whose target is not in the frame's table.
             None if context.hyperlink => (Proof::Refused(Refusal::Malformed), None),
             None => return false,

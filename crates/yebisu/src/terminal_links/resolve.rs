@@ -263,6 +263,7 @@ impl Smoke {
         let url = match plain::target(url) {
             super::Target::Web(url) => url,
             super::Target::Refused(refusal) => return Err(refusal),
+            super::Target::Terminal(_) => return Err(Refusal::NoAddress),
         };
         Ok(Resolved {
             url,

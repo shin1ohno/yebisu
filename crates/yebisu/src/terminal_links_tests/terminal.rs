@@ -1,0 +1,142 @@
+//! A terminal's address in a pane's text (parity #15), on a view whose
+//! private Herdr 2 core runs `t1` and `t2`.
+use super::{
+    core_open::at,
+    tap::{command, press},
+    touch::{card, hold, lift, tap_button},
+};
+use crate::{app::Smoke, palette::tests::support::connected, terminal_links::Target};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+fn focused(this: &Smoke) -> Option<String> {
+    let snapshot = this.terminal.live.snapshot.as_ref()?;
+    snapshot.focused_pane_id.clone()
+}
+
+/// Polls as the app does until `t1` is in front.
+fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let now = view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            focused(this)
+        });
+        if now.as_deref() == Some(address) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{address}: still {now:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Puts `t1` in front, tells the view what the core runs, and shows `text`
+/// on row 2 from column 1.
+fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str, live: &[(&str, &str)]) {
+    view.update(cx, |this, _| {
+        this.try_core_command(crate::core::Command::FocusAddress("t1".into()))
+            .unwrap_or_else(|error| panic!("{error}"));
+    });
+    wait_focused(view, cx, "t1");
+    let listed: Vec<_> = live
+        .iter()
+        .map(|(address, title)| {
+            serde_json::json!({"address": address, "state": "live", "title": title})
+        })
+        .chain([serde_json::json!({"address": "t9", "state": "finished"})])
+        .map(|terminal| {
+            serde_json::from_value(terminal).unwrap_or_else(|error| panic!("{error}"))
+        })
+        .collect();
+    view.update(cx, |this, cx| {
+        let Some(core) = this.terminal.core.as_ref() else {
+            panic!("no core");
+        };
+        core.statuses_mailbox().publish_list(&listed);
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("no surface");
+        };
+        let mut surface = (**shown).clone();
+        let row = usize::from(surface.frame.width) * 2;
+        for (index, ch) in text.chars().enumerate() {
+            surface.frame.cells[row + 1 + index].symbol = ch.to_string();
+        }
+        this.terminal.live.surface = Some(Arc::new(surface));
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+const TEXT: &str = "sent to t2, not t9 or at2, t1.";
+
+fn cell_of(word: &str) -> (u16, u16) {
+    let at = TEXT.find(word).unwrap_or_else(|| panic!("{word}"));
+    (u16::try_from(at).unwrap_or(0) + 2, 2)
+}
+
+#[gpui::test]
+fn issue_15_a_terminals_address_goes_to_that_terminal(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx, true);
+    let live = [("t1", "shell"), ("t2", "Codex - Revamp")];
+    show(&view, cx, TEXT, &live);
+    // An ended one, one inside a word, and the pane the text stands in.
+    for word in ["t9", "at2", "t1."] {
+        let point = at(&view, cx, cell_of(word));
+        press(cx, point, command());
+        assert!(card(&view, cx).is_none(), "{word}: a card");
+        view.update(cx, |this, _| this.end_selection());
+    }
+    let point = at(&view, cx, cell_of("t2"));
+    press(cx, point, command());
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.ready_terminal(), Some("t2"));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.terminal_line("t2"), "t2 · Codex - Revamp");
+        assert_eq!(focused(this).as_deref(), Some("t1"), "moved unasked");
+    });
+    tap_button(cx, "url-card-go");
+    wait_focused(&view, cx, "t2");
+    assert_eq!(cx.opened_url(), None);
+    let mut typed = String::new();
+    wire.drain_text(&mut typed);
+    assert_eq!(typed, "", "the terminal got input");
+}
+
+/// The finger's way, a terminal of an added machine, and one that ended
+/// while the card was open.
+#[gpui::test]
+fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, true);
+    let live = [("t1", ""), ("box/t2", "remote")];
+    show(&view, cx, "see box/t2 there", &live);
+    let point = at(&view, cx, (6, 2));
+    hold(cx, point);
+    let held = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(held.ready_terminal(), None, "ready while held");
+    assert!(
+        matches!(&held.context.link, Some(link)
+            if link.target == Target::Terminal("box/t2".into()) && link.columns == (5..11)),
+        "{:?}",
+        held.context.link
+    );
+    lift(cx, point);
+    let token = held.token;
+    view.update(cx, |this, _| {
+        if let Some(core) = this.terminal.core.as_ref() {
+            core.statuses_mailbox().publish_list(&[]);
+        }
+    });
+    cx.update(|window, cx| view.update(cx, |this, cx| this.url_card_go(token, window, cx)));
+    assert!(card(&view, cx).is_none());
+    view.read_with(cx, |this, _| {
+        assert_eq!(focused(this).as_deref(), Some("t1"));
+        assert_eq!(
+            this.terminal_status(),
+            crate::terminal_links::touch::CHANGED
+        );
+    });
+}

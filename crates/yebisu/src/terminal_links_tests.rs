@@ -29,6 +29,8 @@ mod resolve_end;
 mod shapes;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
+#[path = "terminal_links_tests/terminal.rs"]
+mod terminal;
 #[path = "terminal_links_tests/touch.rs"]
 mod touch;
 #[path = "terminal_links_tests/touch_select.rs"]
