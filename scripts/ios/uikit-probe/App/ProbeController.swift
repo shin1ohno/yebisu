@@ -152,8 +152,21 @@ final class ProbeController: UIViewController {
             case "replace": told(current, how) { current.document.reset(to: "XYZ") }
             case "unmark": told(current, how) { current.document.marked = nil }
             case "nothing": told(current, how) {}
-            case "drain": drain(current)
+            case "drain": drain(current, how)
             case "place": told(current, how) { self.nextPlace(current) }
+            case "leave":
+                // The core's own order: drain, hand everything over, change the place and tell.
+                drain(current)
+                telling(current) {
+                    current.finish()
+                    self.nextPlace(current)
+                }
+            case "terminal":
+                // From a field to a terminal: an empty document that keeps the open syllable only.
+                told(current, how) {
+                    self.nextPlace(current, text: "")
+                    current.keep = .syllable
+                }
             case "resign": _ = current.resignFirstResponder()
             case "become": _ = current.becomeFirstResponder()
             case "reload": current.reloadInputViews()
@@ -231,9 +244,18 @@ final class ProbeController: UIViewController {
     }
 
     /// Tells UIKit of a change that did not happen: it hands over the text of all keys it still holds.
-    private func drain(_ view: ProbeTextView) {
-        view.inputDelegate?.textWillChange(view)
-        view.inputDelegate?.textDidChange(view)
+    private func drain(_ view: ProbeTextView, _ how: String = "text") {
+        let delegate = view.inputDelegate
+        switch how {
+        case "willText": delegate?.textWillChange(view)
+        case "willSelection": delegate?.selectionWillChange(view)
+        case "selection":
+            delegate?.selectionWillChange(view)
+            delegate?.selectionDidChange(view)
+        default:
+            delegate?.textWillChange(view)
+            delegate?.textDidChange(view)
+        }
         recorder.write("act.drained")
     }
 
@@ -253,9 +275,9 @@ final class ProbeController: UIViewController {
     }
 
     /// The same view answers from another document, which has other text and no marked range.
-    private func nextPlace(_ view: ProbeTextView) {
+    private func nextPlace(_ view: ProbeTextView, text: String? = nil) {
         let next = ProbeDocument(id: documents.count + 1)
-        next.reset(to: "p\(next.id):")
+        next.reset(to: text ?? "p\(next.id):")
         documents.append(next)
         view.document = next
     }

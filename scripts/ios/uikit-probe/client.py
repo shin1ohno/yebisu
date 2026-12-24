@@ -143,7 +143,12 @@ class HidTyper:
 
     def fast(self, names):
         """The keys one after the other, as fast as the Simulator takes them."""
-        self._send(*(f"{half} {usage(name)}" for name in names for half in ("down", "up")))
+        lines = []
+        for name in names:
+            held = [f" {MODIFIERS['command']}"] if name.startswith("!") else []
+            code = f" {usage(name.lstrip('!'))}"
+            lines += ["down" + key for key in [*held, code]] + ["up" + key for key in [code, *held]]
+        self._send(*lines)
 
     def down(self, name):
         self._send(f"down {MODIFIERS.get(name) or usage(name)}")

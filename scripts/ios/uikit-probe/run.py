@@ -345,7 +345,7 @@ class Play:
         self.app.ask(cmd="note", text="fast " + text)
         parts = text.split(",")
         # "gksrm,return,fk": a part that names a key is that key, any other part is letters.
-        self.typer.fast([key for part in parts for key in ([part] if part in NAMED else part)])
+        self.typer.fast([key for part in parts for key in ([part] if part in NAMED or part[0] == "!" else part)])
 
     def do_stall(self, milliseconds):
         self.app.ask(cmd="stall", ms=float(milliseconds))
@@ -396,7 +396,11 @@ def carry_out(bench, phase, touch_minutes):
         bench.launch()
         bench.keyboards()
     elif what == "touch":
-        bench.phase("touch", "touch", scenarios.touches(), minutes=touch_minutes)
+        parts = rest[0].split(",") if rest else [""]
+        wanted = [item for item in scenarios.touches() if any(part in item[0] for part in parts)]
+        bench.phase("touch", "touch", wanted, minutes=touch_minutes)
+    elif what == "touch-syllable":
+        bench.phase("touch-syllable", "touch", scenarios.TOUCH_SYLLABLE, minutes=touch_minutes)
     elif what == "touch-hangul":
         bench.phase("touch-hangul", "touch", scenarios.TOUCH_HANGUL, minutes=touch_minutes)
     elif what == "typekey":
@@ -421,8 +425,8 @@ def main():
     parser.add_argument("--minutes", type=float, default=36, help="stop starting scenarios after this long")
     parser.add_argument("--touch-minutes", type=float, default=9, help="the same for the software keyboard phase")
     parser.add_argument("--phases", default="keyboards touch hid typekey",
-                        help="in this order: keyboards, touch, touch-hangul, typekey, hid[:GROUP,...], "
-                             "switched:SOURCE:GROUP,... (the groups are scenarios.GROUPS)")
+                        help="in this order: keyboards, touch[:PART OF A NAME,...], touch-hangul, touch-syllable, "
+                             "typekey, hid[:GROUP,...], switched:SOURCE:GROUP,... (the groups are scenarios.GROUPS)")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists():

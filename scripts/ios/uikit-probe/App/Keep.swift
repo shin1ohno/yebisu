@@ -9,10 +9,12 @@ enum Keep: Equatable {
     case nothing(told: Bool)
     /// The last `count` characters; older ones leave from the front.
     case tail(count: Int, told: Bool)
+    /// The last character if it is Hangul, which UIKit may still rewrite; anything else leaves. UIKit is not told.
+    case syllable
     /// Everything until text without Hangul comes; then nothing, and UIKit is told.
     case word
 
-    /// `all`, `nothing`, `nothingTold`, `tail.2`, `tailTold.2`, `word`.
+    /// `all`, `nothing`, `nothingTold`, `tail.2`, `tailTold.2`, `syllable`, `word`.
     init(_ name: String) {
         let parts = name.split(separator: ".").map(String.init)
         let count = parts.count > 1 ? Int(parts[1]) ?? 2 : 2
@@ -21,6 +23,7 @@ enum Keep: Equatable {
         case "nothingTold": self = .nothing(told: true)
         case "tail": self = .tail(count: count, told: false)
         case "tailTold": self = .tail(count: count, told: true)
+        case "syllable": self = .syllable
         case "word": self = .word
         default: self = .all
         }
@@ -37,6 +40,11 @@ enum Keep: Equatable {
                 start = text.rangeOfComposedCharacterSequence(at: start - 1).location
             }
             return (start, told)
+        case .syllable:
+            guard text.length > 0 else { return (0, false) }
+            let last = text.rangeOfComposedCharacterSequence(at: text.length - 1)
+            let open = text.substring(with: last).unicodeScalars.contains(where: Self.hangul)
+            return (open ? last.location : text.length, false)
         case .word:
             guard let inserted, !inserted.unicodeScalars.contains(where: Self.hangul) else { return (0, false) }
             return (text.length, true)

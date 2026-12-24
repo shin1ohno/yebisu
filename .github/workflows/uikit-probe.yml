@@ -44,7 +44,7 @@ jobs:
         env:
           # One job does not hold every group (scenarios.GROUPS): a push records what the input core needs next.
           PHASES: >-
-            ${{ inputs.phases || 'touch-hangul hid:hangul hid:cures-ja,cures-pinyin,cures-zhuyin hid:drains,keys,repeat,commands hid:terminal,swaps-en' }}
+            ${{ inputs.phases || 'touch-syllable touch:zhuyin,E8 hid:syllable,long,soft-drains switched:ja_JP-Romaji:swaps-ja,language-ja switched:ko_KR:swaps-ko,language-ko switched:zh_Hans-Pinyin:swaps-pinyin,language-pinyin hid:changes-ko,places-ko typekey hid:changes-pinyin,places-pinyin' }}
         run: python3 -u scripts/guarded.py python3 -u scripts/ios/uikit-probe/run.py --minutes 39 --phases "$PHASES"
       - name: Upload the recordings
         if: always()

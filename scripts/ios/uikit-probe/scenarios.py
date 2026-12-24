@@ -72,6 +72,11 @@ def commits(mode):
     ]
 
 
+# 私の名前は花子です and more: longer than UIKit keeps marked at once.
+LONG = [("E2.ja.long", JA, " ".join("watashinonamaehahanakodesukonnichiha") + " space return return"),
+        ("E2.pinyin.long", PINYIN, " ".join("womenmingtianqubeijing") + " space space return")]
+
+
 def changes(mode):
     """E4: the app changes the text under a composition."""
     compose, more = COMPOSE[mode]
@@ -124,6 +129,25 @@ def drains(mode):
         (f"E14.{name}.no-drain", mode, f"@stall:500 @fast:{fast} @wait:900 {more} return")]
 
 
+def soft_drains(mode):
+    """A drain that UIKit might not take for the end of the composition: with nothing pending, and with keys."""
+    compose, more = COMPOSE[mode]
+    name = SHORT[mode]
+    keys = compose.split()
+    fast = "".join(keys)
+    found = []
+    for how in ("text", "selection", "willText", "willSelection"):
+        found += [
+            (f"E15.{name}.{how}.idle", mode, f"{compose} @act:drain.{how} {more} @wait:500 return"),
+            (f"E15.{name}.{how}.mid", mode, f"{' '.join(keys[:-1])} @act:drain.{how} {keys[-1]} {more} return"),
+            (f"E15.{name}.{how}.pending", mode,
+             f"@arm:pressBegan.after#2:drain.{how}:async @stall:500 @fast:{fast} @wait:900 {more} return"),
+            (f"E15.{name}.{how}.then-place", mode,
+             f"{compose} @act:drain.{how} @act:place.twice {more} @wait:500 return"),
+        ]
+    return found
+
+
 # Korean, typed into a document that a terminal could offer (docs/uikit-facts.md, F14).
 KEEPS = ("all", "nothing", "nothingTold", "tail.1", "tail.2", "tail.3", "tailTold.1", "tailTold.2", "word")
 # 한글 안녕하세요 값이 갑시 닭 달기
@@ -161,6 +185,46 @@ TERMINAL = [(f"E11.{SHORT[mode]}.{keep}", mode, f"@keep:{keep} {typed}")
                                 (PINYIN, "n i h a o space m a space delete"), (ZHUYIN, "s u 3 c l 3 return delete"),
                                 (EN, "a b delete delete c space return"), (FR, "[ e [ x delete"))
             for keep in ("nothing", "nothingTold")]
+
+
+# The core's design for a terminal: the document keeps the open syllable only, UIKit is not told of what leaves,
+# and whatever ends a syllable is drain, hand over, tell. 한글 안녕하세요 값이 닭
+SYLLABLE_WORDS = ("gksrmf", "dkssudgktpdy", "rkqtdl", "ekfr")
+SYLLABLE_ENDS = {"space": "space", "return": "return", "delete": "delete", "escape": "escape", "left": "left",
+                 "command": "!k"}
+
+
+def syllable(end, fast):
+    """The four words, each followed by `end`; fast ones come while the main thread sleeps, `end` with them."""
+    step = SYLLABLE_ENDS[end]
+    if fast:
+        words = [f"@stall:400 @fast:{word},{step} @wait:700" for word in SYLLABLE_WORDS]
+    else:
+        words = [" ".join(word) + " " + step for word in SYLLABLE_WORDS]
+    if end == "delete":
+        words = [word + " space" for word in words]
+    return "@keep:syllable @consume:ends " + " ".join(words)
+
+
+SYLLABLE = [(f"E16.ko.{end}.{'fast' if fast else 'slow'}", KO, syllable(end, fast))
+            for end in SYLLABLE_ENDS for fast in (False, True)]
+for _action in ("leave", "place.twice"):
+    SYLLABLE += [
+        (f"E16.ko.{_action}.slow", KO, "@keep:syllable @consume:ends " + " ".join(
+            " ".join(_word) + f" @act:{_action}" for _word in SYLLABLE_WORDS) + " f k space"),
+        (f"E16.ko.{_action}.pending", KO, "@keep:syllable @consume:ends " + " ".join(
+            f"@arm:pressBegan.after#{len(_word)}:{_action}:async @stall:400 @fast:{_word} @wait:700"
+            for _word in SYLLABLE_WORDS) + " f k space"),
+        (f"E16.ko.{_action}.next-key", KO, "@keep:syllable @consume:ends "
+         f"@arm:pressBegan.after#5:{_action}:async @stall:400 @fast:gksrmfkrk @wait:700 space"),
+    ]
+# From a field, which keeps all its text, into such a terminal: what is UIKit's first call for the next jamo?
+SYLLABLE += [(f"E17.ko.{action}.{when}", KO,
+              ("g k s r m @act:" + action if when == "idle" else f"g k s r @arm:pressBegan.after:{action}:async m")
+              + " @wait:300 f k space r k return")
+             for action in ("terminal.text", "terminal.twice", "terminal.silent") for when in ("idle", "pending")]
+TOUCH_SYLLABLE = [(f"E16.ko.{end}", KO, syllable(end, False)) for end in ("space", "return", "delete")]
+TOUCH_SYLLABLE.append(("E17.ko.terminal.text", KO, "g k s r m @act:terminal.text @wait:300 f k space r k return"))
 
 
 def swaps(mode):
@@ -239,7 +303,10 @@ GROUPS = {
     "keys": E1,
     "repeat": REPEAT,
     "hangul": [*HANGUL_TYPED, *HANGUL_ENDED],
+    "syllable": SYLLABLE,
+    "long": LONG,
     "drains": [scenario for mode in (JA, KO, EN, PINYIN) for scenario in drains(mode)],
+    "soft-drains": [scenario for mode in (KO, JA, PINYIN) for scenario in soft_drains(mode)],
     "terminal": TERMINAL,
     "commits": [scenario for mode in LANGUAGES for scenario in commits(mode)] + KANA_KEYS,
     "dead": [*DEAD, *LAYOUT],

@@ -11,8 +11,9 @@ final class ProbeTextView: UIView, UITextInput {
         case all
         /// As `all`, but only while the input language has no composition (not ja, ko, zh).
         case latin
-        /// Return, Escape and arrows end what UIKit is composing: the view drains UIKit, hands all text over,
-        /// tells UIKit and keeps the key.
+        /// Return, Escape, arrows and Command keys end what UIKit is composing: the view drains UIKit, hands all
+        /// text over, tells UIKit and keeps the key. The software Return is `insertText("\n")`; UIKit is told of
+        /// that one in the next main queue turn.
         case ends
     }
 
@@ -92,10 +93,15 @@ final class ProbeTextView: UIView, UITextInput {
     /// `Consume.ends`: whatever UIKit still holds comes first, then the text is final, then the key is spent.
     private func end(_ key: UIKey) {
         tell("act.drain")
-        document.marked = nil
-        if document.text.length > 0 { leave(document.text.length, after: "end") }
+        finish()
         tell("act.told")
         host += "<\(key.keyCode.rawValue)>"
+    }
+
+    /// The text of the document is final and leaves it.
+    func finish() {
+        document.marked = nil
+        if document.text.length > 0 { leave(document.text.length, after: "end") }
     }
 
     // MARK: Responder
@@ -182,7 +188,11 @@ final class ProbeTextView: UIView, UITextInput {
     private static let endKeys: Set<Int> = [40, 41, 79, 80, 81, 82]
 
     private func keeps(_ press: UIPress) -> Bool {
-        if consume == .ends { return Self.endKeys.contains(press.key?.keyCode.rawValue ?? 0) }
+        if consume == .ends {
+            guard let key = press.key else { return false }
+            let modifier = (224...231).contains(key.keyCode.rawValue)
+            return Self.endKeys.contains(key.keyCode.rawValue) || (key.modifierFlags.contains(.command) && !modifier)
+        }
         guard consume != .off, let key = press.key, !key.characters.isEmpty,
               key.modifierFlags.isDisjoint(with: [.command, .control]),
               key.characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && $0.value < 0xF700 }),
@@ -213,6 +223,12 @@ final class ProbeTextView: UIView, UITextInput {
             }
         }
         perform(#selector(delayed(_:)), with: label as NSString, afterDelay: 0)
+        // UIKit's keyboard tasks run by the same means.
+        performSelector(onMainThread: #selector(performed(_:)), with: label as NSString, waitUntilDone: false)
+    }
+
+    @objc private func performed(_ label: NSString) {
+        recorder.write("marker", ["kind": "performed", "of": label as String], quiet: true)
     }
 
     @objc private func delayed(_ label: NSString) {
@@ -238,6 +254,13 @@ final class ProbeTextView: UIView, UITextInput {
     }
 
     func insertText(_ text: String) {
+        if consume == .ends, text == "\n" {
+            recorder.write("insertText.kept", ["string": text, "on": number], calls: true)
+            finish()
+            host += "<40>"
+            DispatchQueue.main.async { [weak self] in self?.tell("act.told") }
+            return
+        }
         mutation("insertText", ["string": text, "on": number]) { document.insert(text) }
     }
 
