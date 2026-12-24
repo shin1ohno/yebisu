@@ -488,11 +488,11 @@ impl Smoke {
             OverflowItem::NewTab => self.run_action(Command::Tab),
             OverflowItem::Split => self.run_action(split_direction.unwrap_or(Command::SplitRight)),
             OverflowItem::Pane1 => {
-                self.core_command(crate::core::Command::Focus(0));
+                self.focus_core_pane(0);
                 Ok(())
             }
             OverflowItem::Pane2 => {
-                self.core_command(crate::core::Command::Focus(1));
+                self.focus_core_pane(1);
                 Ok(())
             }
             OverflowItem::SplitDirection => {
@@ -515,6 +515,15 @@ impl Smoke {
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();
+        }
+    }
+
+    /// Focuses pane `index` of the drawn tab by its terminal, so a pane that
+    /// closed meanwhile never passes the focus to the one in its place.
+    fn focus_core_pane(&mut self, index: usize) {
+        let tab = self.core_tabs().into_iter().find(|tab| tab.active);
+        if let Some(pane) = tab.and_then(|tab| tab.panes.into_iter().nth(index)) {
+            self.core_command(crate::core::Command::FocusAddress(pane));
         }
     }
 
@@ -586,7 +595,7 @@ fn pane_row(
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
-                this.core_command(crate::core::Command::Focus(index));
+                this.focus_core_pane(index);
                 cx.notify();
             }))
         })

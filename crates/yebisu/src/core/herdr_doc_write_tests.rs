@@ -737,3 +737,7 @@ mod reports;
 /// A layout that others rearrange or fill.
 #[path = "herdr_doc_write_tests/others.rs"]
 mod others;
+
+/// A core that refuses to start a terminal.
+#[path = "herdr_doc_write_tests/spawn_refused.rs"]
+mod spawn_refused;

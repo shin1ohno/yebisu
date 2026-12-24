@@ -20,6 +20,7 @@ use discovery::start_discovery;
 pub(crate) use discovery::{probe_running_spaces, probe_spaces};
 #[cfg(test)]
 mod discovery_tests;
+mod doc_panes;
 mod doc_recent;
 mod doc_tabs;
 #[cfg(test)]
@@ -156,6 +157,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
+pub(crate) use worker::{ONE_SHOWN, aimed};
 
 pub(crate) enum Command {
     Input(Destination, ClientPaneInputEvent),
@@ -241,6 +243,12 @@ pub(crate) enum Command {
         path: Vec<usize>,
         index: usize,
         at: u16,
+    },
+    /// `command`, pressed while `pane` was the one in use: refused when it
+    /// is not any more (`worker/aim.rs`).
+    At {
+        pane: String,
+        command: Box<Command>,
     },
     #[cfg(test)]
     PauseInput(crate::handoff::PublicationGate),

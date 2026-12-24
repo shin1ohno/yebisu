@@ -23,6 +23,7 @@ use std::{
 };
 
 pub(super) mod active;
+mod aim;
 mod failure;
 mod panes;
 #[cfg(test)]
@@ -38,6 +39,8 @@ pub(super) use tab_names::label;
 use tab_names::{new_tab, spawn_tab};
 
 pub(super) use active::Active;
+pub(crate) use aim::aimed;
+pub(crate) use panes::ONE_SHOWN;
 use panes::{Done, Panes};
 use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
 
@@ -226,6 +229,7 @@ pub(super) fn run(
     let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
+    let mut aim = aim::Aim::default();
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
     while !stop.load(Ordering::Acquire) {
@@ -289,6 +293,7 @@ pub(super) fn run(
                         | Command::Resize(_)
                         | Command::SelectTab(_)
                         | Command::Focus(_)
+                        | Command::FocusAddress(_)
                 )
             {
                 return Err(crate::Error::HistoryObservation(
@@ -299,7 +304,11 @@ pub(super) fn run(
             if let Some(gate) = &mut gate
                 && !gate.progress.finished()
                 && (matches!(&command.command, Command::Input(..) | Command::Wheel { .. })
-                    || (gate.started() && matches!(&command.command, Command::Focus(_)))
+                    || (gate.started()
+                        && matches!(
+                            &command.command,
+                            Command::Focus(_) | Command::FocusAddress(_)
+                        ))
                     || matches!(&command.command, Command::Resize(next) if gate.started() && *next != size))
             {
                 if gate.cancel(&mut active)? {
@@ -310,11 +319,18 @@ pub(super) fn run(
                 ));
             }
             let queued_epoch = command.input_epoch;
+            let command = match aim.take(command.command, focused(&workspace)) {
+                Ok(command) => command,
+                Err(changed) => {
+                    command_error = Some(changed.into());
+                    continue;
+                }
+            };
             // The user acts: a failed stop's notice has been seen.
-            if !matches!(command.command, Command::Resize(_)) {
+            if !matches!(command, Command::Resize(_)) {
                 clear_notice(session_list);
             }
-            match command.command {
+            match command {
                 Command::Input(destination, event) => {
                     let Some(saved) = active_layout(&workspace) else {
                         continue;
@@ -453,7 +469,7 @@ pub(super) fn run(
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
                 Command::NewTab | Command::RunTab(_) if doc.drawing_space() => {
-                    let program = tab_commands::program(&command.command);
+                    let program = tab_commands::program(&command);
                     let writer = doc_writer.as_ref();
                     if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &program) {
                         command_error = Some(error.to_string());
@@ -507,7 +523,7 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab | Command::RunTab(_) => {
-                    let program = tab_commands::program(&command.command);
+                    let program = tab_commands::program(&command);
                     let place = (size, column.latest());
                     let workspace = &mut workspace;
                     match tab_commands::create(&backend, workspace, &mut doc, place, &program)? {
@@ -620,7 +636,7 @@ pub(super) fn run(
                     // Whoever lays the tab out here works here, so it takes the
                     // size. Zoom only changes what this iPad draws.
                     if !matches!(
-                        command.command,
+                        command,
                         Command::ToggleZoom | Command::ClosePane(_) | Command::CloseTerminal(_)
                     ) {
                         let room = (size, column.latest());
@@ -634,7 +650,7 @@ pub(super) fn run(
                         column: column.latest(),
                         place: (&host, &name),
                     };
-                    let done = match command.command {
+                    let done = match command {
                         Command::SplitInDirection(vertical) => {
                             panes.split(&mut workspace, &mut active, Some(vertical))?
                         }
@@ -709,6 +725,7 @@ pub(super) fn run(
         {
             changed = true;
         }
+        aim.settle(focused(&workspace));
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
@@ -930,6 +947,12 @@ fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc:
 
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
     workspace.tabs.get(workspace.active).map(|tab| &tab.layout)
+}
+
+/// The terminal of the pane in use.
+fn focused(workspace: &Workspace) -> Option<&str> {
+    let saved = active_layout(workspace)?;
+    saved.ids.get(saved.active).map(|id| id.as_str())
 }
 
 fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {

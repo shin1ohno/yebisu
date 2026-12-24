@@ -331,7 +331,7 @@ impl Smoke {
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );
-            let sent = core.send(command);
+            let sent = core.send(crate::core::aimed(command, &this.terminal.live));
             if closes && sent.is_ok() {
                 this.shell.inbox.unasked_after_close();
             }

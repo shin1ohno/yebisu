@@ -21,6 +21,7 @@ pub(crate) enum UnavailableReason {
     NeedTwoTabs,
     NeedTwoPanes,
     WrongOrientation,
+    OnePaneShown,
     AlreadyFocused,
     ForcedSidebar,
     Rename(&'static str),
@@ -46,6 +47,7 @@ impl fmt::Display for UnavailableReason {
             Self::NeedTwoTabs => "At least two tabs are required",
             Self::NeedTwoPanes => "At least two panes are required",
             Self::WrongOrientation => "No pane in that direction",
+            Self::OnePaneShown => crate::core::ONE_SHOWN,
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
             Self::Rename(reason) => reason,
@@ -60,6 +62,20 @@ pub(super) fn request(command: Command, shown: &ClientShellSnapshot) -> Option<(
         return Some((Method::WorkspaceCreate, serde_json::json!({"focus": true})));
     }
     sheprd_commands::request(command, shown)
+}
+
+fn resizes(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        ResizeLeft | ResizeRight | ResizeUp | ResizeDown | ResizeMode
+    )
+}
+
+/// Whether the column draws one pane alone now, for want of room or Zoom.
+pub(crate) fn one_pane_shown(terminal: &TerminalView) -> bool {
+    let surface = terminal.live.surface.as_ref();
+    surface.is_some_and(|surface| surface.panes.len() == 1)
 }
 
 pub(super) fn evaluate(
@@ -133,9 +149,16 @@ pub(super) fn evaluate(
     if terminal.core_mode {
         let session = core.ok_or(R::CoreSession)?;
         if command == Command::ResizeMode {
-            return super::resize_mode_check(session);
+            super::resize_mode_check(session)?;
+        } else {
+            core_action(command, session)?;
         }
-        return core_action(command, session).map(|_| ());
+        // The tab has a line to move, but no room to show it (#1593).
+        return if resizes(command) && one_pane_shown(terminal) {
+            Err(R::OnePaneShown)
+        } else {
+            Ok(())
+        };
     }
     if terminal.navigating.is_some() {
         return Err(R::Pending);

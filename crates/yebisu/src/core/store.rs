@@ -1,5 +1,8 @@
 //! Persist tab layouts per host and named Herdr 2 session.
-use super::pane_tree::{Axis, Node};
+use super::{
+    doc_panes::DocPanes,
+    pane_tree::{Axis, Node},
+};
 use sheprd_backend::TerminalId;
 use std::{
     collections::HashSet,
@@ -135,6 +138,8 @@ pub(super) struct Workspace {
     pub tabs: Vec<Tab>,
     pub active: usize,
     pub doc_view: DocView,
+    /// The terminal each document tab shows, for the spaces not drawn.
+    pub doc_panes: DocPanes,
     /// The document version the saved `default` tabs moved in at (#144
     /// Design G); `None` until then. Never migrated twice (AC12).
     pub migrated: Option<u64>,
@@ -392,6 +397,7 @@ pub(super) fn load_workspace(
         tabs,
         active,
         doc_view: DocView::read(&value),
+        doc_panes: DocPanes::read(&value),
         migrated: value["migrated"].as_u64(),
         ..Workspace::default()
     })
@@ -445,6 +451,7 @@ fn workspace_value(host: &str, session: &str, workspace: &Workspace) -> serde_js
         "version": 3, "host": host, "session": session, "created": workspace.created,
         "tabs": tabs.collect::<Vec<_>>(), "active": workspace.active,
         "doc_view": {"space": workspace.doc_view.space, "tabs": workspace.doc_view.tabs},
+        "doc_panes": workspace.doc_panes.json(),
         "migrated": workspace.migrated
     })
 }

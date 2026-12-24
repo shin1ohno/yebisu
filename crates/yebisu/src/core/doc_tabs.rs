@@ -110,6 +110,9 @@ impl DocTabs {
         };
         if let Some(Taken::Readable { view, .. }) = &self.taken {
             self.recent.see(view);
+            let tabs = view.spaces.iter().flat_map(|space| &space.tabs);
+            let known: HashSet<&str> = tabs.map(|tab| tab.id.as_str()).collect();
+            workspace.doc_panes.retain(|tab| known.contains(tab));
         }
         self.draw(space, workspace);
         true
@@ -563,10 +566,15 @@ impl DocTabs {
             Some((tabs, active)) => (tabs.clone(), *active),
             None => (workspace.tabs.clone(), workspace.active),
         };
+        let mut doc_panes = workspace.doc_panes.clone();
+        if self.local.is_some() {
+            doc_panes.note(&workspace.tabs);
+        }
         Workspace {
             created: workspace.created,
             tabs,
             active,
+            doc_panes,
             doc_view: workspace.doc_view.clone(),
             migrated: workspace.migrated,
             ..Workspace::default()
@@ -724,6 +732,9 @@ impl DocTabs {
     fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
         let local = self.local_tabs(workspace) > 0;
         self.recent.drawn(space.as_ref(), local);
+        if self.local.is_some() {
+            workspace.doc_panes.note(&workspace.tabs);
+        }
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
@@ -802,11 +813,13 @@ impl DocTabs {
                 if ids.is_empty() || doc.id.is_empty() {
                     return None;
                 }
-                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
+                let drawn = workspace.tabs.iter().find(|tab| tab.id == doc.id);
+                let left = workspace.doc_panes.kept(&doc.id);
+                let kept = drawn.map(|tab| &tab.layout).or(left.as_ref());
                 Some(Tab {
                     id: doc.id.clone(),
                     label: tab_name(&doc.name, index),
-                    layout: drawn_layout(doc, ids, kept.map(|tab| &tab.layout), live),
+                    layout: drawn_layout(doc, ids, kept, live),
                 })
             })
             .collect()

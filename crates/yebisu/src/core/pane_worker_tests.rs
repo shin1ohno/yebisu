@@ -683,3 +683,136 @@ fn issue_514_new_terminals_and_the_core_get_no_environment_of_yebisus(cx: &mut T
         }
     }
 }
+
+/// herdr-app #1593: a resize that cannot change anything says why, and the
+/// commands are off with that reason while one pane is drawn.
+#[gpui::test]
+fn issue_1593_a_resize_that_changes_nothing_says_why(cx: &mut TestAppContext) {
+    use super::pane_tree::Direction;
+    use sheprd_commands::Command as Action;
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("resize-why"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    let metrics = |width: f32| ColumnMetrics {
+        width,
+        height: 960.0,
+        cell_width: 8.0,
+        cell_height: 16.0,
+        focus_only: false,
+    };
+    rig.column.publish(Some(metrics(1600.0)));
+    let tree = rig.saved().tree;
+    // The line moves as far as the pane beside it allows, then says so.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !view.update(cx, |this, _| {
+        this.terminal.live.status.contains("can't move further")
+    }) {
+        assert!(Instant::now() < deadline, "the line never stops");
+        rig.send(cx, Command::ResizePane(Direction::Right));
+        std::thread::sleep(Duration::from_millis(60));
+        rig.until(cx, "a step", |_| true);
+    }
+    assert_ne!(rig.saved().tree, tree, "the line moved as far as it could");
+    let offered = |cx: &mut VisualTestContext, command: Action| {
+        view.update(cx, |this, _| {
+            let rows = crate::actions::catalog(&this.terminal);
+            let row = rows.into_iter().find(|row| row.info.command == command);
+            let row = row.unwrap_or_else(|| panic!("{command:?}"));
+            (row.available, row.reason.unwrap_or_default())
+        })
+    };
+    assert!(offered(cx, Action::ResizeRight).0);
+    assert!(offered(cx, Action::ResizeMode).0);
+    view.update(cx, |this, _| {
+        this.run_action(Action::ResizeMode)
+            .unwrap_or_else(|e| panic!("resize mode: {e}"));
+    });
+    rig.column.publish(Some(metrics(500.0)));
+    rig.send(
+        cx,
+        Command::Resize(Size::new(60, 50).unwrap_or_else(|e| panic!("{e}"))),
+    );
+    // The last refusal stays on the status line until the user acts.
+    rig.until(cx, "one pane", |live| panes(live) == 1);
+    let tree = rig.saved().tree;
+    rig.send(cx, Command::ResizePane(Direction::Right));
+    rig.until(cx, "the reason", |live| {
+        live.status.contains("Only one pane is shown")
+    });
+    assert_eq!(rig.saved().tree, tree);
+    for command in [Action::ResizeRight, Action::ResizeUp, Action::ResizeMode] {
+        let (available, reason) = offered(cx, command);
+        assert!(!available, "{command:?}");
+        assert!(reason.contains("Only one pane is shown"), "{reason}");
+    }
+    // The arrows of Resize mode have nothing to move any more either.
+    let resizing = view.update_in(cx, |this, window, cx| {
+        let _ = this.render_pane_controls(window, cx);
+        this.shell.panes.resize.is_some()
+    });
+    assert!(!resizing, "the Resize bar stays with no line to move");
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// herdr-app #1589: a command pressed on a pane never runs on another one
+/// that took its place, and quick presses in a row still run in order.
+#[gpui::test]
+fn issue_1589_a_split_never_lands_on_the_pane_that_took_over(cx: &mut TestAppContext) {
+    use sheprd_commands::Command as Action;
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("aimed"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    let press = |cx: &mut VisualTestContext, action: Action| {
+        view.update(cx, |this, _| {
+            this.run_action(action)
+                .unwrap_or_else(|e| panic!("{action:?}: {e}"));
+        });
+    };
+    for action in [Action::SplitRight, Action::Zoom, Action::ResizeUp] {
+        let before = rig.saved();
+        let focused = ids(&before)[before.active].to_owned();
+        let runs = rig.host.doc().runs().len();
+        // The view still shows the pane when the command is pressed.
+        rig.send(cx, Command::ClosePane(focused.clone()));
+        press(cx, action);
+        rig.until(cx, "the refusal", |live| {
+            live.status.contains("pane changed")
+                && live
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|shown| shown.panes.len() == before.ids.len() - 1)
+        });
+        let after = rig.saved();
+        assert_eq!(after.ids.len(), before.ids.len() - 1, "{action:?}");
+        assert!(!ids(&after).contains(&&*focused));
+        assert!(!after.zoomed, "{action:?}");
+        assert_eq!(rig.host.doc().runs().len(), runs, "{action:?} ran a shell");
+        if after.ids.len() == 3 {
+            // Two quick presses: the second is for the pane the first made.
+            press(cx, Action::SplitDown);
+            press(cx, Action::SplitDown);
+            press(cx, Action::PreviousPane);
+            press(cx, Action::Zoom);
+            rig.until(cx, "both splits", |live| {
+                live.status.contains("5 pane(s)") && live.status.contains("Zoomed")
+            });
+            rig.send(cx, Command::ToggleZoom);
+            rig.until(cx, "tiled", |live| panes(live) == 5);
+        }
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}

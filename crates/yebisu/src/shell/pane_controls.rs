@@ -141,6 +141,7 @@ impl Smoke {
         let tab = current.as_ref().map(|(_, tab)| tab);
         if self.shell.panes.resize.as_ref().is_some_and(|mode| {
             Some(mode) != owner
+                || crate::actions::availability::one_pane_shown(&self.terminal)
                 || tab.is_none_or(|tab| tab.panes.len() < 2 || tab.protected || tab.zoomed)
         }) {
             self.shell.panes.resize = None;

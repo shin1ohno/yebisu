@@ -183,6 +183,11 @@ impl Store {
                 })
             }
             #[cfg(test)]
+            "terminal.run" if self.lock().records.refusal(params).is_some() => {
+                let (kind, message) = self.lock().records.refusal(params)?;
+                Some(Err(refusal(kind, &message)))
+            }
+            #[cfg(test)]
             "terminal.run" if self.lock().records.folder_missing(params) => {
                 Some(Err(refusal("invalid_params", "no such directory")))
             }
