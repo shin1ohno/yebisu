@@ -405,6 +405,20 @@ impl Smoke {
             .into_any_element()
     }
 
+    pub(crate) fn compact_active(&self) -> bool {
+        self.shell.single_pane.compact.active
+    }
+
+    /// Command-B in a compact window: the drawer, as its menu button; false
+    /// in a wider one.
+    pub(crate) fn toggle_compact_sidebar(&mut self) -> bool {
+        let compact = self.shell.single_pane.compact.active;
+        if compact {
+            self.toggle_compact_panel(Panel::Sidebar);
+        }
+        compact
+    }
+
     /// The drawer or the tab list covers the terminal.
     pub(crate) fn compact_panel_open(&self) -> bool {
         self.shell.single_pane.compact.panel.is_some()

@@ -34,6 +34,8 @@ pub(super) struct RailMenu {
     at: Point<Pixels>,
     tab_target: Option<RailTarget>,
     needs: usize,
+    /// The core or daemon that listed the agent when the menu opened.
+    epoch: String,
 }
 
 #[derive(Clone, Copy)]
@@ -303,6 +305,10 @@ impl Smoke {
             at,
             tab_target: self.rail_tab_target(item),
             needs,
+            epoch: match &item.target {
+                RailTarget::Agent { id, .. } => self.agent_epoch(id),
+                _ => String::new(),
+            },
         }
     }
 
@@ -442,6 +448,9 @@ impl Smoke {
                 else {
                     return Err(crate::Error::NativeMenu("no agent was shown"));
                 };
+                if self.agent_epoch(id) != menu.epoch {
+                    return Err(crate::Error::NativeMenu("Agent changed; reopen the menu"));
+                }
                 if self.shell.sidebar.is_agent_pinned(id, boot) != was_pinned {
                     return Err(crate::Error::NativeMenu(
                         "Agent pin changed; reopen the menu",

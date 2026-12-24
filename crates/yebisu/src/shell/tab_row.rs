@@ -757,6 +757,7 @@ impl Smoke {
         if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale tab; tap again".into()));
         }
+        self.note_close();
         if self.terminal.reconnect.suspended || self.terminal.live.version_mismatch.get().is_some()
         {
             return Err(crate::Error::Ssh(HOST_UNAVAILABLE.into()));

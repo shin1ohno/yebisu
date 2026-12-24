@@ -15,11 +15,13 @@ use std::{
 use yebisu_parity::inbox::{AgentKey, Effect, Group, Herdr, Inbox, Row};
 
 pub(crate) mod actions;
+mod banner;
 mod drawer;
 mod esc;
 mod feed;
 mod gesture;
 mod store;
+pub(crate) mod tabs;
 pub(crate) mod view;
 
 /// The longest time between two reads of the hosts' lists when no update
@@ -49,13 +51,24 @@ pub(crate) struct InboxState {
     /// The row the last swipe began on.
     swiping: Option<actions::AgentTarget>,
     escapes: esc::Escapes,
+    banners: banner::Banners,
     /// The list is open over the terminal, beside the rail (`drawer`).
     drawer: bool,
+    /// The tabs whose folded agents are shown (`tabs`).
+    open_tabs: BTreeSet<tabs::TabKey>,
+    /// A close brought another terminal to the front and the person has not
+    /// touched anything since: what it shows was not looked at yet.
+    unasked: bool,
     /// GPUI's window was active at its last paint or activation change.
     window_active: bool,
 }
 
 impl InboxState {
+    /// `Smoke::note_close` where only the state is at hand.
+    pub(crate) fn unasked_after_close(&mut self) {
+        self.unasked = true;
+    }
+
     /// The compact layout has a drawer of its own.
     pub(crate) fn close_drawer(&mut self) {
         self.drawer = false;
@@ -100,6 +113,10 @@ impl Smoke {
         if changed {
             self.redraw_inbox(cx);
         }
+        // After the rows: a banner stays only while its row says the same.
+        if self.poll_banners(now) {
+            cx.notify();
+        }
     }
 
     /// The model's time: milliseconds since the first poll, from 1.
@@ -122,9 +139,13 @@ impl Smoke {
         for effect in effects {
             match effect {
                 Effect::Save => self.shell.inbox.store.changed(),
-                // The banner stream of this lane; `herdr.seen` needs a call
-                // the pinned client lacks, so the mark stays on this iPad.
-                Effect::Banner(_) | Effect::WriteSeen { .. } => {}
+                Effect::Banner(banner) => {
+                    let now = self.inbox_now(cx);
+                    self.show_banner(banner, now, cx);
+                }
+                // `herdr.seen` needs a call the pinned client lacks: the mark
+                // stays on this iPad.
+                Effect::WriteSeen { .. } => {}
             }
         }
         self.flush_inbox_marks(cx);
@@ -200,6 +221,7 @@ impl Smoke {
             || self.shell.inbox.drawer
             || self.search_open();
         if !self.shell.inbox.window_active
+            || self.shell.inbox.unasked
             || !self.notifications.active
             || covered
             || !terminal.open
@@ -223,6 +245,37 @@ impl Smoke {
         drawn.chain(only).map(name).collect()
     }
 
+    /// Whether `id` is the focused agent of the terminal on screen.
+    pub(crate) fn agent_in_front(&self, id: &AgentIdentity) -> bool {
+        let terminal = &self.terminal;
+        if id.host != terminal.reconnect.target || id.kind != terminal.herdr_kind() {
+            return false;
+        }
+        let focused = crate::board::snapshot(&terminal.live)
+            .and_then(|snapshot| snapshot.focused_pane_id.as_deref());
+        match (&terminal.core, focused) {
+            (_, None) => false,
+            (Some(core), Some(address)) if terminal.core_mode => {
+                feed::core_key(&id.host, core.name(), address).pane == id.pane
+            }
+            (_, Some(pane)) => pane == id.pane,
+        }
+    }
+
+    /// The person closed something; the next thing in front was not chosen.
+    pub(crate) fn note_close(&mut self) {
+        self.shell.inbox.unasked = true;
+    }
+
+    /// The person touched the window or pressed a key.
+    pub(crate) fn note_person(&mut self) {
+        self.shell.inbox.unasked = false;
+    }
+
+    pub(crate) fn inbox_drawer_open(&self) -> bool {
+        self.shell.inbox.drawer
+    }
+
     /// A deleted saved host (#250): nothing of it stays in the Inbox.
     pub(crate) fn forget_inbox_host(&mut self, host: &str, cx: &mut Context<Self>) {
         let state = &mut self.shell.inbox;
@@ -242,6 +295,7 @@ impl Smoke {
             state.known.remove(&(list.clone(), herdr));
             state.live.remove(&(list, herdr));
         }
+        self.forget_banners(host);
         self.run_inbox_effects(effects, cx);
     }
 }

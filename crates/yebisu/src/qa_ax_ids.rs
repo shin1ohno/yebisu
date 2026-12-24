@@ -642,6 +642,8 @@ pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
 /// The Hosts / Inbox switch above the sidebar's list (shell/inbox/view.rs).
 pub(crate) const SIDEBAR_VIEW_HOSTS: &str = "qa.sidebar.view-hosts";
 pub(crate) const SIDEBAR_VIEW_INBOX: &str = "qa.sidebar.view-inbox";
+/// The newest banner of the Inbox (shell/inbox/banner.rs).
+pub(crate) const INBOX_BANNER: &str = "qa.inbox.banner";
 /// The rail's Inbox button (shell/rail/view.rs).
 pub(crate) const RAIL_INBOX: &str = "qa.rail.inbox";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";

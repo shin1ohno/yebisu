@@ -13,6 +13,8 @@ mod forward;
 mod hosts_rows;
 #[path = "sidebar_tests/identity.rs"]
 mod identity;
+#[path = "sidebar_tests/issues.rs"]
+mod issues;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
 #[path = "sidebar_tests/menu_regression.rs"]

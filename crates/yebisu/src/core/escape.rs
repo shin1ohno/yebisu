@@ -40,21 +40,43 @@ pub(crate) fn key() -> ClientPaneInputEvent {
 pub(crate) type Outcome = (AgentKey, crate::Result<()>);
 
 /// Where one Esc's outcome goes. The queue is bounded and never waited for.
+/// A reply that is dropped, with a refused command or an ended worker, says
+/// that nothing was sent.
 pub(crate) struct Reply {
     key: AgentKey,
     outcomes: SyncSender<Outcome>,
+    answered: bool,
 }
 
 impl Reply {
     pub(crate) fn new(key: AgentKey, outcomes: SyncSender<Outcome>) -> Self {
-        Self { key, outcomes }
+        Self {
+            key,
+            outcomes,
+            answered: false,
+        }
     }
 
-    pub(in crate::core) fn finish(self, result: crate::Result<()>) {
+    pub(in crate::core) fn finish(mut self, result: crate::Result<()>) {
+        self.answer(result);
+    }
+
+    fn answer(&mut self, result: crate::Result<()>) {
+        self.answered = true;
         if let Err(error) = &result {
             tracing::warn!(%error, "Herdr 2 Esc");
         }
-        let _ = self.outcomes.try_send((self.key, result));
+        let _ = self.outcomes.try_send((self.key.clone(), result));
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.answer(Err(crate::Error::Ssh(
+                "The connection ended; Esc not sent".into(),
+            )));
+        }
     }
 }
 
@@ -88,11 +110,21 @@ fn attached(backend: &CoreBackend, address: &str) -> crate::Result<()> {
     // The first paint carries the program's key mode, which Esc is encoded
     // for. A terminal that paints nothing gets the plain byte.
     let deadline = std::time::Instant::now() + MODES;
-    while terminal.next(READ)?.is_empty() && std::time::Instant::now() < deadline {}
+    let mut painted = false;
+    while std::time::Instant::now() < deadline {
+        let quiet = terminal.next(READ)?.is_empty();
+        if painted && quiet {
+            break;
+        }
+        painted |= !quiet;
+    }
     terminal.input(&key())?;
-    // Answered after the input, so the detach below cannot overtake it.
-    backend.core().get(address)?;
-    Ok(())
+    // Answered after the input, so the detach below cannot overtake it. A
+    // refusal is an answer: the program may have ended on Esc.
+    match backend.core().get(address) {
+        Ok(_) | Err(sheprd_core_client::Error::Refused { .. }) => Ok(()),
+        Err(_) => Err(crate::Error::EscUnsure),
+    }
 }
 
 fn gone() -> crate::Error {
@@ -132,14 +164,19 @@ mod registry {
     use super::Escaper;
     use std::{
         collections::BTreeMap,
-        sync::{Mutex, PoisonError},
+        sync::{Mutex, MutexGuard, PoisonError},
     };
+
+    /// Tests share the fixture's host name: one at a time has its escaper.
+    static TURN: Mutex<()> = Mutex::new(());
 
     static ESCAPERS: Mutex<BTreeMap<String, Escaper>> = Mutex::new(BTreeMap::new());
 
-    pub(crate) fn set(host: &str, escaper: Escaper) {
+    pub(crate) fn set(host: &str, escaper: Escaper) -> MutexGuard<'static, ()> {
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let mut escapers = ESCAPERS.lock().unwrap_or_else(PoisonError::into_inner);
         escapers.insert(host.to_owned(), escaper);
+        turn
     }
 
     pub(super) fn get(host: &str) -> Option<Escaper> {
@@ -169,6 +206,7 @@ fn ssh_escaper(_host: &str) -> Escaper {
 const OTHER_CORE: i32 = 3;
 const NOT_LIVE: i32 = 4;
 const NO_PYTHON: i32 = 6;
+const UNSURE: i32 = 7;
 
 /// What the exit status and output of `command` mean.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
@@ -179,6 +217,7 @@ pub(super) fn result(code: Option<i32>, output: &[u8]) -> crate::Result<()> {
             "Herdr 2 session changed; try its refreshed row".into(),
         )),
         Some(NOT_LIVE) => Err(gone()),
+        Some(UNSURE) => Err(crate::Error::EscUnsure),
         Some(NO_PYTHON) => Err(crate::Error::Ssh("python3 is needed on the host".into())),
         _ => {
             let said = String::from_utf8_lossy(output);

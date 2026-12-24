@@ -213,6 +213,8 @@ pub(crate) struct AgentLine {
     /// The space row (`SpaceEntry::id`) whose status it counts in; `None`
     /// for an agent in no tab of this host.
     pub(crate) space_id: Option<String>,
+    /// The name of its tab, for a row that stands for the whole tab.
+    pub(crate) tab_name: Option<String>,
 }
 
 impl AgentLine {
@@ -435,6 +437,11 @@ pub(crate) fn snapshot_content(
             icon: AgentIcon::of_agent(agent),
         }
     };
+    let tab_name = |number: u64, space: &str| {
+        let mut tabs = snapshot.tabs.iter().filter(|t| t.workspace_id == space);
+        tabs.find(|t| t.number as u64 == number)
+            .and_then(|tab| safe_caption(&tab.label))
+    };
     let mut spaces = Vec::new();
     let mut lines = Vec::new();
     for space in &snapshot.workspaces {
@@ -450,6 +457,7 @@ pub(crate) fn snapshot_content(
                 shown: display_name(row, &rows),
                 space: Some(name.clone()),
                 space_id: Some(space.workspace_id.clone()),
+                tab_name: tab_name(row.tab, &space.workspace_id),
                 row: row.clone(),
             });
         }
@@ -486,6 +494,7 @@ pub(crate) fn snapshot_content(
             shown: row.name.clone(),
             space: None,
             space_id: None,
+            tab_name: None,
             row,
         });
     }
