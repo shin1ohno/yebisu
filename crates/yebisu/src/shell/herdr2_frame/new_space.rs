@@ -63,6 +63,32 @@ impl Chooser {
         }
     }
 
+    /// The host Up or Down moves to; the ends hold. With no host chosen,
+    /// Down starts at the first and Up at the last.
+    fn host_beside(&self, down: bool) -> Option<usize> {
+        let last = self.hosts.len().checked_sub(1)?;
+        Some(match (self.selected_host, down) {
+            (Some(index), true) => (index + 1).min(last),
+            (Some(index), false) => index.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => last,
+        })
+    }
+
+    /// Tab: the chosen host's other Herdr.
+    fn next_kind(&mut self) {
+        let Some((index, kind)) = self.choice else {
+            return;
+        };
+        let next = self.hosts.get(index).and_then(|host| {
+            let at = host.kinds.iter().position(|other| *other == kind)?;
+            host.kinds.get((at + 1) % host.kinds.len()).copied()
+        });
+        if let Some(next) = next {
+            self.select_kind(next);
+        }
+    }
+
     fn selection(&self) -> Option<(&str, HerdrKind)> {
         if self.checking {
             return None;
@@ -164,6 +190,55 @@ impl Smoke {
         #[cfg(all(target_os = "ios", not(test)))]
         self.shell.herdr2.host_probe.take();
         self.return_keys_to_terminal(window, cx);
+    }
+
+    /// The chooser's keys: Up and Down pick the host, Tab the Herdr, Return
+    /// creates, Escape closes. Only Escape acts on a repeat, so a held arrow
+    /// does not probe every host it passes.
+    fn new_space_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if key == "escape" {
+            self.close_new_space(window, cx);
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        let plain =
+            !modifiers.modified() || (key == "tab" && modifiers == gpui::Modifiers::shift());
+        if event.is_held || !plain {
+            return;
+        }
+        match key {
+            "up" | "down" => {
+                let index = self
+                    .shell
+                    .herdr2
+                    .new_space
+                    .as_ref()
+                    .and_then(|chooser| chooser.host_beside(key == "down"));
+                if let Some(index) = index {
+                    self.select_new_space_host(index, cx);
+                    let list = self.shell.indicators.new_space.handle();
+                    list.scroll_to_item(index);
+                }
+            }
+            "tab" => {
+                if let Some(chooser) = self.shell.herdr2.new_space.as_mut() {
+                    chooser.next_kind();
+                }
+            }
+            "enter" => {
+                // Its repeats must not reach the terminal that takes the keys.
+                self.actions.consumed.insert(key.to_owned());
+                self.create_space(window, cx);
+            }
+            _ => return,
+        }
+        cx.notify();
     }
 
     fn create_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -530,9 +605,7 @@ impl Smoke {
                     ),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_new_space(window, cx);
-                }
+                this.new_space_key(event, window, cx);
                 cx.stop_propagation();
                 window.prevent_default();
             }));
@@ -576,3 +649,7 @@ fn choice_button(
 #[cfg(test)]
 #[path = "new_space_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "new_space_key_tests.rs"]
+mod key_tests;
