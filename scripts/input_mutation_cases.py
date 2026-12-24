@@ -37,6 +37,9 @@ SYNC_END = ("        self.outbox.flush(&self.world, &mut out);\n        self.run
             "        self.ask(&mut out);\n        out\n    }\n\n    /// Text on its way")
 RELEASED = ("            for held in std::mem::take(&mut self.held) {\n"
             "                self.lift(held.claim, &mut out);\n            }\n")
+# With every callback and frame.
+ASKED_AGAIN = ("            self.outbox.flush(&self.world, &mut out);\n        }\n"
+               "        self.ask(&mut out);\n        out\n    }\n")
 LET_GO = "                    .push(to, Item::Key(stroke, Phase::Release), true);\n            }\n        }\n"
 TYPED = ("            let text = text.to_owned();\n            self.hold(\n                &stroke.key,\n"
          "                Claim::Typed {\n                    place: Place::Terminal(to.clone()),\n")
@@ -95,8 +98,10 @@ CASES = (
         "            || matches!(self.place, Place::Field(id) if self.field(id).is_some())\n        {\n"),)),
     Case("F24", 0, ((CORE, "        if !std::mem::take(&mut self.marker) {\n", "        if !self.marker {\n"),)),
     Case("F25", 0, ((PRESS, LET_GO, LET_GO + "        self.held.clear();\n"), UNKNOWN_IS_NEW)),
-    Case("F26", 0, ((CORE, "        if echo == Some(false) && !self.telling {\n",
-        "        if echo == Some(false) && !self.telling && !self.native.keys_down {\n"),)),
+    Case("F26", 0, (
+        (CORE, "        if echo == Some(false) && !self.telling {\n",
+         "        if echo == Some(false) && !self.telling && !self.native.keys_down {\n"),
+        (CORE, ASKED_AGAIN, ASKED_AGAIN.replace("        self.ask(&mut out);\n", "")))),
     Case("F27", 0, (
         (PRESS, "        out.push(Effect::EndSelection);\n"
                 "        if let Some(text) = stroke.plain_text(option_is_alt) {\n",
@@ -140,7 +145,7 @@ CASES = (
     Case("F42", 0, ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
         "                Place::Field(id) => match self.world.dest.clone() {\n"
         "                    crate::world::Dest::Live(target) if stroke.mods.has(Mods::CONTROL) => {\n"
-        "                        self.press_terminal(Slot::Known(target), stroke, may_pass, out)\n                    }\n"
+        "                        self.press_terminal(Slot::Known(target), stroke, latched, may_pass, out)\n                    }\n"
         "                    _ => self.press_field(id, stroke, may_pass, out),\n                },\n"),)),
     Case("F43", 0, ((NATIVE, "        let text = if self.composing() {\n",
         "        if let (Place::Field(_), crate::world::Dest::Live(target)) =\n"
