@@ -18,13 +18,16 @@ use crate::{
             BADGE_MIN_WIDTH, BUTTON_WIDTH, BadgeTexts, DOT_SIZE, RailBadges, badge_spans,
             badge_texts, rail_badges,
         },
-        sidebar::{agent_icon, icons::Icon as SidebarIcon},
+        sidebar::{agent_icon, icons::Icon as SidebarIcon, long_press::control_click},
         sidebar_status::from_agent_status,
         style::{color, metric, radius, weight},
     },
     terminal_view::TerminalView,
 };
-use gpui::{AnyElement, Context, Div, Role, Stateful, div, font, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, Stateful, div, font, prelude::*,
+    px, rgb,
+};
 
 // Rail.dc.html:30, :41.
 const ROW_CONTENT_GAP: f32 = 4.0;
@@ -391,6 +394,7 @@ fn rail_item(
         None => div().border_2().border_color(rgb(color::MUTED)),
     };
     let target = item.target.clone();
+    let pressed = item.clone();
     div()
         .id(("rail-item", index))
         .debug_selector(move || format!("rail-item-{index}"))
@@ -473,7 +477,21 @@ fn rail_item(
                 ))
             },
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let item = item.clone();
+                move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_rail_menu(&item, event.position, cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_click(cx.listener(move |this, event, window, cx| {
+            if let Some(at) = control_click(event) {
+                this.open_rail_menu(&pressed, at, cx);
+                return;
+            }
             this.open_rail_target(&target, window, cx);
             cx.notify();
         }))

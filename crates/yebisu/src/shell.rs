@@ -168,6 +168,8 @@ pub(crate) struct ShellState {
     pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
+    /// The tab strip's place, and the tab it last brought into view.
+    pub(crate) tab_strip: tab_row::reveal::TabStrip,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     // The official app's features (docs/parity.md), one field per stream.
