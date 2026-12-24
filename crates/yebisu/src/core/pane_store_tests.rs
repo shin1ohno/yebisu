@@ -211,3 +211,23 @@ fn issue_1423_zoom_ends_when_the_other_panes_are_gone() {
     saved.zoomed ^= true;
     assert!(!single(&saved));
 }
+
+/// herdr-app #2135: only a file that is not JSON is set aside. One that a
+/// newer build wrote, or that names another host, is refused and stays.
+#[test]
+fn issue_2135_a_layout_of_a_newer_build_is_refused_and_kept() -> Outcome {
+    let root = root("newer");
+    std::fs::create_dir_all(&root)?;
+    let file = root.join("core-70726f-default.json");
+    for text in [
+        r#"{"version":99,"host":"pro","session":"default","created":1,"tabs":[],"active":0}"#,
+        r#"{"version":3,"host":"other","session":"default","created":1,"tabs":[],"active":0}"#,
+    ] {
+        std::fs::write(&file, text)?;
+        assert!(store::open_workspace(Some(&root), "pro", "default").is_err());
+        assert_eq!(std::fs::read_to_string(&file)?, text);
+        assert!(!file.with_extension("damaged").exists());
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

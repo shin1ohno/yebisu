@@ -161,15 +161,14 @@ fn borders(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<gpui::Hsla> 
     })
 }
 
-/// herdr-app #362: the accent border says where typing goes, so no pane has
-/// it while a mod or a sheet has the keyboard; it comes back with it.
-#[gpui::test]
-fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut TestAppContext) {
-    let (view, cx) = terminal(cx);
-    let accent: gpui::Hsla = gpui::rgb(0x88c0d0).into();
-    let slate: gpui::Hsla = gpui::rgb(0x4c566a).into();
+/// The border of the pane typing goes to, and of any other.
+fn edges() -> [gpui::Hsla; 2] {
+    [0x88c0d0, 0x4c566a].map(|color| gpui::rgb(color).into())
+}
+
+/// Two panes side by side, the first focused.
+fn split(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
-        this.install_mod_scene(Fixture::Form.adopt());
         let shown = this.terminal.live.surface.as_deref();
         let mut surface = shown.cloned().unwrap_or_else(|| panic!("surface"));
         let frame = &surface.frame;
@@ -181,6 +180,16 @@ fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut 
             Err(_) => panic!("inbox"),
         }
     });
+}
+
+/// herdr-app #362: the accent border says where typing goes, so no pane has
+/// it while a mod or a sheet has the keyboard; it comes back with it.
+#[gpui::test]
+fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let [accent, slate] = edges();
+    view.update(cx, |this, _| this.install_mod_scene(Fixture::Form.adopt()));
+    split(&view, cx);
     assert_eq!(borders(&view, cx), [accent, slate], "typing goes to pane 1");
     let field = cx
         .debug_bounds("mod-node-2")
@@ -213,4 +222,58 @@ fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut 
     assert_eq!(borders(&view, cx), [accent, slate], "the search closed");
     view.update(cx, |this, cx| assert!(this.open_hosts(cx)));
     assert_eq!(borders(&view, cx), [slate, slate], "Hosts has the keys");
+}
+
+/// herdr-app #362: Find, a rename and the command palette take the keyboard
+/// too; each gives the border back when it closes.
+#[gpui::test]
+fn issue_362_no_pane_has_the_focus_border_while_a_field_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::shell::rename::{FieldDismiss, FieldRestored, RenameAnchor, tests as rename};
+    let (view, cx) = terminal(cx);
+    let fake = rename::install_fake(&view, cx);
+    let [accent, slate] = edges();
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
+    });
+    split(&view, cx);
+    // This peer has no copy search; Find opens only on a host that has.
+    view.update(cx, |this, _| {
+        let search = String::from("pane.copy_search");
+        this.terminal.live.methods.push(search.clone());
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.methods.push(search),
+            Err(_) => panic!("inbox"),
+        }
+    });
+    assert_eq!(borders(&view, cx), [accent, slate], "typing goes to pane 1");
+    cx.update(|window, cx| view.update(cx, |this, cx| this.open_find(window, cx)));
+    assert!(view.read_with(cx, |this, _| this.find.is_some()), "Find");
+    assert_eq!(borders(&view, cx), [slate, slate], "Find has the keys");
+    cx.update(|window, cx| view.update(cx, |this, cx| this.close_find(window, cx)));
+    assert_eq!(borders(&view, cx), [accent, slate], "Find closed");
+    // The rename field is native: the window focus stays on the terminal.
+    rename::opened(
+        &view,
+        &fake,
+        cx,
+        rename::space("w1"),
+        RenameAnchor::SpaceRow,
+    );
+    assert_eq!(
+        borders(&view, cx),
+        [slate, slate],
+        "the rename has the keys"
+    );
+    rename::close(&fake, cx, FieldDismiss::Escape, FieldRestored::Text);
+    assert_eq!(borders(&view, cx), [accent, slate], "the rename closed");
+    for (open, want) in [(true, [slate, slate]), (false, [accent, slate])] {
+        cx.update(|window, cx| {
+            let toggled = view.update(cx, |this, cx| this.toggle_palette(window, cx));
+            assert!(toggled.is_ok(), "{toggled:?}");
+        });
+        let now = view.read_with(cx, |this, _| this.actions.palette.is_open());
+        assert_eq!(now, open);
+        assert_eq!(borders(&view, cx), want, "palette open: {open}");
+    }
 }
