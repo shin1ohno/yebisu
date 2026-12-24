@@ -201,6 +201,7 @@ impl Shape {
             .max(edge);
         self.last = last;
         self.manner.single = boxfind::is_agents_view(grid, &self);
+        self.manner.packed = self.edge == Edge::Band && grid.outside.packed;
         let spare = grid.rows.saturating_sub(last + 1);
         let outside = &grid.outside;
         self.grows = match (spare, self.edge) {

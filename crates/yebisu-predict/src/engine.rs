@@ -4,7 +4,7 @@
 use crate::{
     Counters, Hint, Key, Overlay, Result, Screen, Style,
     apply::State,
-    draw,
+    boxfind, draw,
     field::{Field, Wrap, find},
     grid::{Caret, Grid},
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
@@ -162,6 +162,7 @@ impl Engine {
         }
         self.modes = (hint.bracketed_paste, hint.alternate_screen);
         self.grid.outside.hear(&hint, resized);
+        boxfind::notice(&mut self.grid);
         match self.fit() {
             Some(count) if !self.submitted() => self.confirm(now, count, true),
             _ => self.miss(now),

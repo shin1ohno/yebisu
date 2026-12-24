@@ -7,12 +7,14 @@ const CLAUDE: Manner = Manner {
     width: 36,
     old: false,
     single: false,
+    packed: false,
 };
 const CODEX: Manner = Manner {
     rule: Rule::Breaks,
     width: 37,
     old: false,
     single: false,
+    packed: false,
 };
 
 /// `|` marks the caret.

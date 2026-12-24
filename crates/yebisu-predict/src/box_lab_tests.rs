@@ -288,6 +288,7 @@ fn box_model() {
                 .iter()
                 .any(|version| recording.head.contains(version)),
             single: false,
+            packed: false,
         };
         let mut state = Some(State::default());
         let mut before = None;
@@ -482,7 +483,7 @@ fn drive(steps: &[Step], lag: usize, path: &str) -> Tally {
         } else if let Some(bad) = bad {
             tally.wrong += 1;
             told += 1;
-            if told < 6 && !quiet {
+            if told < 40 && !quiet {
                 println!(
                     "WRONG {path} lag {lag} {} {:?}: {},{} drew {:?}, is {:?}; row {:?}",
                     step.case,
@@ -502,7 +503,7 @@ fn drive(steps: &[Step], lag: usize, path: &str) -> Tally {
         } else if caret != self::caret(truth) {
             tally.caret += 1;
             told += 1;
-            if told < 6 && !quiet {
+            if told < 40 && !quiet {
                 println!(
                     "CARET {path} lag {lag} {} {:?}: {:?}, is {:?}",
                     step.case,

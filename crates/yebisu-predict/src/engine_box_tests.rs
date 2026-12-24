@@ -665,3 +665,30 @@ fn text_shows_again_after_vim_commands() {
         .text("c");
     assert_eq!(desk.seen(27, 1).0, ["❯ cb"]);
 }
+
+/// Rows that go on at column 0 between rules are no line editor's either.
+#[test]
+fn a_box_that_is_not_understood_is_left_alone() {
+    let note = "  «enter to create · esc twice to clear»";
+    let rows = ["=", "❯ a", "a longer second row|", "=", note];
+    let mut desk = Desk::new(true);
+    desk.show(25, &rows).text("b");
+    desk.show(25, &["=", "❯ a", "a longer second rowb|", "=", note])
+        .text("c");
+    assert!(desk.silent());
+}
+
+/// Old Codex leaves the caret behind a full row; once seen, full rows are
+/// left to it.
+#[test]
+fn an_old_codex_is_told_by_its_full_row() {
+    let full = "aaaaaaaaaa bbbbbbbbbb cccccccccc dddd";
+    let mut desk = codex();
+    desk.show(24, &["", "", &format!("› {full}|"), "", SESSION]);
+    desk.show(24, &["", "", "› |«Explain this codebase»", "", SESSION])
+        .text(full);
+    assert_eq!(
+        desk.seen(26, 1).0,
+        ["› aaaaaaaaaa bbbbbbbbbb cccccccccc ddd"]
+    );
+}

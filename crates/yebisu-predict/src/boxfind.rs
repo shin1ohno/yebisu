@@ -37,6 +37,8 @@ pub(crate) struct Outside {
     /// A box was seen with room under it: it stands where the text above it
     /// ends, not on the bottom of the screen.
     pub(crate) roams: bool,
+    /// A caret stood behind a full row of Codex's box.
+    pub(crate) packed: bool,
     /// The look of the text last seen in a box.
     pub(crate) letters: Option<Style>,
     /// The rows above the box, the nearest first.
@@ -117,7 +119,11 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Sight {
         .or_else(|| frame(grid, caret))
         .or_else(|| band(grid, caret))
     else {
-        return Sight::None;
+        return if odd(grid, caret) {
+            Sight::Closed
+        } else {
+            Sight::None
+        };
     };
     let shape = shape.grounded(grid);
     if commands(grid, &shape) {
@@ -141,6 +147,25 @@ pub(crate) fn field(shape: Shape) -> Field {
         right: shape.left + shape.manner.width,
         wrap: Wrap::Box(shape),
     }
+}
+
+/// Keeps what this very screen tells, whether or not its text is understood.
+pub(crate) fn notice(grid: &mut Grid) {
+    if let Some(caret) = grid.caret
+        && let Some(shape) = band(grid, caret)
+    {
+        grid.outside.packed |= caret.x == shape.left + shape.manner.width;
+    }
+}
+
+/// A marked text between rules whose rows are not indented: a box, but none
+/// that is understood.
+fn odd(grid: &Grid, caret: Caret) -> bool {
+    let near = caret.y.saturating_sub(MAX_ROWS)..caret.y;
+    let below = caret.y + 1..grid.rows.min(caret.y + MAX_ROWS);
+    let above = near.rev().find(|&y| is_rule(grid, y));
+    above.is_some_and(|y| marks(grid, 0, y + 1) && grid.blank(1, y + 1))
+        && below.into_iter().any(|y| is_rule(grid, y))
 }
 
 /// Keeps what this screen tells about boxes for later screens.
@@ -216,6 +241,7 @@ fn ruled(grid: &Grid, caret: Caret) -> Option<Shape> {
             width: grid.cols.checked_sub(4)?,
             old: caret.kind != CaretKind::Hardware && !grid.parked,
             single: false,
+            packed: false,
         },
         edge: Edge::Rule,
         grows: Grows::Unknown,
@@ -248,6 +274,7 @@ fn frame(grid: &Grid, caret: Caret) -> Option<Shape> {
             width: grid.cols.checked_sub(8)?,
             old: true,
             single: false,
+            packed: false,
         },
         edge: Edge::Frame,
         grows: Grows::Unknown,
@@ -291,6 +318,7 @@ fn band(grid: &Grid, caret: Caret) -> Option<Shape> {
             width: grid.cols.checked_sub(3)?,
             old: false,
             single: false,
+            packed: false,
         },
         edge: Edge::Band,
         grows: Grows::Unknown,

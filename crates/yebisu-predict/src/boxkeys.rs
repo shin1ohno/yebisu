@@ -27,12 +27,21 @@ pub(crate) struct Manner {
     /// Only the first row is understood: Claude Code's view of its agents
     /// goes on at column 0 and one column further right.
     pub(crate) single: bool,
+    /// Codex up to about 0.132, told by a caret behind a full row: newer
+    /// ones open an empty row for it. What it does then is not known.
+    pub(crate) packed: bool,
 }
 
 impl Manner {
     /// The text on rows, if this box's rule is known for it.
     pub(crate) fn rows(&self, text: &[Glyph]) -> Option<Rows> {
-        wrap::rows(text, self.rule, self.width).filter(|rows| !self.single || rows.count == 1)
+        let rows = wrap::rows(text, self.rule, self.width)?;
+        let full = |(glyph, place): (&Glyph, &Option<(u16, u16)>)| {
+            place.is_some_and(|(x, _)| x + u16::from(glyph.width) >= self.width)
+        };
+        let known = !(self.single && rows.count > 1)
+            && !(self.packed && text.iter().zip(&rows.glyphs).any(full));
+        known.then_some(rows)
     }
 }
 
