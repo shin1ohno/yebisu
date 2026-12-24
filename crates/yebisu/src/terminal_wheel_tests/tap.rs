@@ -125,7 +125,8 @@ fn review_14733968688_a_tap_elsewhere_sends_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// The pane under the finger gets it, in its own cells, focused or not.
+/// The first tap on another pane only gives it the keys (herdr-app #1412);
+/// the next one is that pane's, in its own cells.
 #[gpui::test]
 fn review_14733968688_a_tap_goes_to_the_pane_under_it(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
@@ -142,7 +143,18 @@ fn review_14733968688_a_tap_goes_to_the_pane_under_it(cx: &mut TestAppContext) {
         body.origin + point(px(2.5 * g.cell_width), px(1.5 * g.cell_height))
     });
     press(&view, cx, (at, at), Modifiers::none());
-    assert_eq!(mouse(&view, cx, &wire), click(OTHER, 2, 1));
+    assert_eq!(mouse(&view, cx, &wire), [], "it brings the pane forward");
+    view.update(cx, |this, _| {
+        let live = &mut this.terminal.live;
+        let snapshot = live.snapshot.as_mut().unwrap_or_else(|| panic!("snapshot"));
+        Arc::make_mut(snapshot).focused_pane_id = Some(OTHER.into());
+    });
+    let at = at
+        + view.read_with(cx, |this, _| {
+            point(px(0.), px(this.terminal.geometry.cell_height * 5.))
+        });
+    press(&view, cx, (at, at), Modifiers::none());
+    assert_eq!(mouse(&view, cx, &wire), click(OTHER, 2, 6));
 }
 
 /// Herdr 2: the pane's own emulator writes the press as the program asked.

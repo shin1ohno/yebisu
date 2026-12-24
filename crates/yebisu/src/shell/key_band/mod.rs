@@ -138,6 +138,7 @@ pub(crate) fn render_key_row(
         .children(groups.next().map(|keys| group(app, keys, cx)))
         .child(middle.unwrap_or_else(|| div().flex_1().min_w_0()))
         .children(groups.next().map(|keys| group(app, keys, cx)))
+        .map(|row| app.shell.edges.keys.on(row, color::SURFACE, 0.))
         .into_any_element()
 }
 

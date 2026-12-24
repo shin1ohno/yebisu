@@ -227,6 +227,11 @@ impl Smoke {
         for (index, item) in items.into_iter().enumerate() {
             bar = bar.child(edit_bar_button(item, index > 0, cx));
         }
+        bar = self
+            .shell
+            .edges
+            .edit_bar
+            .on(bar, color::RAISED, radius::EDIT_BAR);
         Some(match origin {
             // Next to the touch range, as iPadOS places its edit menu.
             Some(origin) => anchored()

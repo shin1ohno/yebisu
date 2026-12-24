@@ -1,8 +1,9 @@
 //! A tap on a pane of a split moves the focus to it, so that what is typed
 //! next goes to the pane that was tapped (issue 7). Only a tap does: a press
 //! that turns into a drag selects, Select mode and a second click select, and
-//! a pan scrolls. The program in the pane is told nothing of the tap, whether
-//! or not it reads the mouse.
+//! a pan scrolls. The program in the pane is told nothing of that tap, whether
+//! or not it reads the mouse; one on the pane with the focus is its own
+//! (`terminal_tap.rs`).
 use crate::app::Smoke;
 use gpui::{Context, Pixels, Point, Window};
 

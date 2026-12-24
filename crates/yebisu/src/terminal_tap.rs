@@ -2,7 +2,9 @@
 //! there: an agent's answer or its confirm mark (App Store review 14733968688).
 //! It still focuses the terminal for typing. A drag selects, a double tap
 //! takes a word, a hold opens the menu and Command opens a link, as on any
-//! other cell; Shift keeps a click from the program, as terminals do.
+//! other cell; Shift keeps a click from the program, as terminals do. The
+//! click that brings the window or another pane forward only does that: it
+//! must not answer a prompt nobody was looking at (herdr-app #1412).
 use crate::{
     app::Smoke, terminal::InputTarget, terminal_input::Destination, terminal_wheel::pointed_target,
     upstream::wheel::WheelTarget,
@@ -25,10 +27,12 @@ impl Smoke {
     /// does only that.
     pub(crate) fn tap_down(&mut self, event: &MouseDownEvent) {
         let ends_selection = self.handoff.blocks_input();
-        self.terminal.tap = (event.click_count < 2 && !event.modifiers.shift && !ends_selection)
+        let plain = event.click_count < 2 && !event.modifiers.shift && !event.first_mouse;
+        self.terminal.tap = (plain && !ends_selection)
             .then(|| self.tap_target(event.position))
             .flatten()
-            .map(|(press, _)| press);
+            .map(|(press, _)| press)
+            .filter(|press| self.has_the_keys(&press.target));
     }
 
     /// A press that left its cell is a drag, also when it comes back.
@@ -67,6 +71,16 @@ impl Smoke {
             self.terminal.live.status = error.to_string();
         }
         cx.notify();
+    }
+
+    /// Whether what is typed goes to `target` already.
+    fn has_the_keys(&self, target: &InputTarget) -> bool {
+        let InputTarget::Pane(pane) = target else {
+            return true;
+        };
+        self.terminal
+            .coherent_frame()
+            .is_some_and(|(snapshot, _)| snapshot.focused_pane_id.as_ref() == Some(pane))
     }
 
     fn send_tap(

@@ -13,6 +13,7 @@ pub(crate) mod close_items;
 pub(crate) mod compose_sheet;
 pub(crate) mod demo;
 pub(crate) mod disconnect;
+pub(crate) mod edge_cues;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
@@ -181,6 +182,8 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
+    /// Which rows have more past an edge.
+    pub(crate) edges: edge_cues::EdgeCues,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     // The official app's features (docs/parity.md), one field per stream.
