@@ -79,6 +79,7 @@ fn is_plain(node: &SceneNode) -> bool {
         && node.click.is_none()
         && node.key.is_none()
         && node.children.is_empty()
+        && node.view.is_none()
         && node.style == only_colours
         && node.text.as_ref().is_some_and(|text| !text.contains('\n'))
 }

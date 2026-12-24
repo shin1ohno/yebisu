@@ -14,7 +14,7 @@ use gpui::{AnyElement, Context, HitboxBehavior, canvas, div, prelude::*, px};
 use std::rc::Rc;
 
 /// QA: the fixture publication a running app draws in M2 (`counter`,
-/// `status`, `form`, `nested`, `list`). There is no line to a runner yet.
+/// `status`, `form`, `nested`, `list`, `text`). There is no line to a runner yet.
 pub(crate) const FIXTURE_ENV: &str = "YEBISU_MOD_FIXTURE";
 
 impl Smoke {
@@ -66,6 +66,7 @@ impl Smoke {
         }
         let faded = self.shell.fit.disconnect.fade(self.fit_now()) != DisconnectFade::Visible;
         self.shell.mod_view.faded = faded;
+        self.shell.mod_view.copy_on_select = self.handoff.copy_on_select;
         let focus = self
             .shell
             .mod_view
@@ -75,7 +76,10 @@ impl Smoke {
         let weak = cx.entity().downgrade();
         let route: mod_view::Route = Rc::new(move |hit, _, cx| {
             weak.update(cx, |this, cx| {
-                if this.shell.mod_view.hit(hit) {
+                if let mod_view::Hit::Link(url) = &hit {
+                    this.open_mod_link(url, cx);
+                    cx.notify();
+                } else if mod_view::deliver(&mut this.shell.mod_view, hit, cx) {
                     cx.notify();
                 }
             })

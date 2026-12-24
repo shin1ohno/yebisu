@@ -75,7 +75,7 @@ fn dimension(name: &str, args: &[wire::Argument]) -> Result<f32> {
 /// A colour as 0xRRGGBBAA: `#rgb`, `#rrggbb` or `#rrggbbaa` text, or the
 /// number of six or eight digits. An unreadable one is `None`, the node's
 /// default colour: one bad colour never hides a whole view.
-fn color(args: &[wire::Argument]) -> Option<u32> {
+pub(super) fn color(args: &[wire::Argument]) -> Option<u32> {
     match args {
         [wire::Argument::Text(text)] => hex(text),
         [wire::Argument::Number(v)] if v.fract() == 0. && *v >= 0. => {

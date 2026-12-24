@@ -22,15 +22,38 @@ pub(crate) enum Fixture {
     Nested,
     /// A list of 30 rows.
     List,
+    /// Markdown the person can select and copy.
+    Text,
 }
 
+/// What [`Fixture::Text`] draws.
+const TEXT: &str = "# Release notes
+
+Some **bold**, *italic* and `code`, and [a link](https://example.com/notes).
+
+- one
+  - two, a longer item that wraps in a narrow region
+1. first
+
+| Key | What it does |
+|---|---|
+| ⌘C | copies the selected text, also from one cell of a table |
+
+```rust
+let answer = 42; // a long line scrolls inside its own block
+```
+
+> quoted, with ![a picture](docs/picture.png)
+";
+
 impl Fixture {
-    pub(crate) const ALL: [Fixture; 5] = [
+    pub(crate) const ALL: [Fixture; 6] = [
         Fixture::Counter,
         Fixture::Status,
         Fixture::Form,
         Fixture::Nested,
         Fixture::List,
+        Fixture::Text,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -40,6 +63,7 @@ impl Fixture {
             Fixture::Form => "form",
             Fixture::Nested => "nested",
             Fixture::List => "list",
+            Fixture::Text => "text",
         }
     }
 
@@ -139,6 +163,22 @@ impl Fixture {
                     with(Component::Text, Some(&label), &[], vec![dim("h", LIST_ROW)])
                 }));
                 nodes
+            }
+            Fixture::Text => {
+                let mut text = with(
+                    Component::TextView,
+                    Some(TEXT),
+                    &[],
+                    vec![
+                        style("size_full")?,
+                        dim("p", 12.),
+                        method(tables::SELECTABLE, vec![]),
+                        method(tables::COPY_ON_SELECT, vec![]),
+                        method(tables::SCROLLABLE, vec![]),
+                    ],
+                );
+                text.text_format = Some(wire::TextFormat::Markdown);
+                vec![text]
             }
         })
     }
@@ -440,6 +480,13 @@ fn rgb(name: &str, value: u32) -> Op {
     Op::ParamStyle {
         name: name.into(),
         args: vec![Argument::Number(f64::from(value))],
+    }
+}
+
+pub(crate) fn method(name: &str, args: Vec<Argument>) -> Op {
+    Op::Method {
+        name: name.into(),
+        args,
     }
 }
 

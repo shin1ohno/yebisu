@@ -1,16 +1,19 @@
 //! A mod region as GPUI elements. Each node carries the debug selector
 //! `mod-node-{index}`; nodes with a callback take taps, and the region takes
 //! keys for the node the last tap focused.
+mod document;
 mod list;
+mod pointer;
+mod table;
 mod text;
 
-use super::{Kind, ModViewState, Scene, SceneNode, Style, notice};
-use crate::shell::text_size::TextPoints;
+use super::{Kind, ModViewState, Scene, SceneNode, Selection, Style, TextHit, TextView, notice};
+use crate::shell::{style::text::BASE, text_size::TextPoints};
 use gpui::{
-    AnyElement, App, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful,
+    Window, div, prelude::*, px, rgba,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// What the drawn region reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,10 +22,28 @@ pub(crate) enum Hit {
     Tap(usize),
     /// A key while the region has focus, with its modifiers (`cmd-f`).
     Key(String),
+    /// A press or drag on the selectable text of node `index`.
+    Text(usize, TextHit),
+    /// A tap on a link in a text; the address passed the link check.
+    Link(String),
 }
 
 /// The owner's handler; it decides whether a hit becomes an event.
 pub(crate) type Route = Rc<dyn Fn(Hit, &mut Window, &mut App)>;
+
+/// The blocks of all text views drawn in one frame. A view the scene draws in
+/// many places counts each time.
+const BLOCKS: usize = 6_000;
+
+/// Hands `hit` to the region's state, and what it copies to the clipboard.
+/// Whether the region has to be drawn again.
+pub(crate) fn deliver(state: &mut ModViewState, hit: Hit, cx: &mut App) -> bool {
+    let changed = state.hit(hit);
+    if let Some(text) = state.copied.take() {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    changed
+}
 
 /// The dimmed scene while the line is down (design decision 7) or the latest
 /// publication was refused.
@@ -39,6 +60,9 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
             inert,
             focus,
             route: &route,
+            selection: state.selection,
+            copy_on_select: state.copy_on_select,
+            blocks: Cell::new(BLOCKS),
         };
         painter.node(scene.root, Room::REGION)
     });
@@ -83,6 +107,8 @@ struct Room {
     kind: Kind,
     /// The parent centres its children instead of stretching them.
     center: bool,
+    /// The text size at 100% app zoom that a node without one has.
+    points: f32,
 }
 
 impl Room {
@@ -90,6 +116,7 @@ impl Room {
         definite: true,
         kind: Kind::Div,
         center: false,
+        points: BASE,
     };
 
     /// Whether `style` gives a node here a height that is not its content's.
@@ -104,12 +131,17 @@ impl Room {
                     })
     }
 
+    fn points(self, style: &Style) -> f32 {
+        style.text_size.unwrap_or(self.points)
+    }
+
     fn inside(self, node: &SceneNode) -> Self {
         Self {
             // A list's content is as high as its rows.
             definite: node.kind != Kind::List && self.gives_height(&node.style),
             kind: node.kind,
             center: node.style.center,
+            points: self.points(&node.style),
         }
     }
 }
@@ -119,6 +151,10 @@ struct Painter<'a> {
     inert: bool,
     focus: &'a FocusHandle,
     route: &'a Route,
+    selection: Option<Selection>,
+    copy_on_select: bool,
+    /// The blocks of text views this frame may still draw.
+    blocks: Cell<usize>,
 }
 
 impl Painter<'_> {
@@ -133,11 +169,14 @@ impl Painter<'_> {
             Kind::Button => element
                 .role(Role::Button)
                 .aria_label(node.text.clone().unwrap_or_default()),
-            Kind::Div | Kind::Text | Kind::List => element,
+            Kind::Div | Kind::Text | Kind::TextView | Kind::List => element,
         };
         element = styled(element, &node.style);
         if let Some(text) = &node.text {
             element = element.child(text::line(text, &node.runs));
+        }
+        if let Some(view) = &node.view {
+            element = self.text_view(element, index, view, room.points(&node.style));
         }
         let children = node
             .children
@@ -161,6 +200,33 @@ impl Painter<'_> {
             });
         }
         Some(element.into_any_element())
+    }
+}
+
+impl Painter<'_> {
+    fn text_view(
+        &self,
+        element: Stateful<Div>,
+        index: usize,
+        view: &TextView,
+        points: f32,
+    ) -> Stateful<Div> {
+        let drawing = document::Drawing {
+            index,
+            view,
+            points,
+            selection: self.selection.filter(|selection| selection.node == index),
+            layouts: Rc::default(),
+        };
+        let pointer = (!self.inert).then(|| pointer::Pointer {
+            route: self.route.clone(),
+            focus: self.focus.clone(),
+            copies: view.copy_on_select && self.copy_on_select,
+        });
+        let blocks = self.blocks.get();
+        let left = blocks.saturating_sub(view.document.blocks.len());
+        self.blocks.set(left);
+        drawing.draw(element, blocks, pointer)
     }
 }
 

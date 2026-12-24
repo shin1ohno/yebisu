@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 mod input;
 #[path = "mod_dock_tests/refusal.rs"]
 mod refusal;
+#[path = "mod_dock_tests/text.rs"]
+mod text;
 
 /// A Herdr 1 terminal on the private peer, drawn in the frame at 1376x1032.
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {

@@ -4,15 +4,18 @@ mod list;
 mod merge;
 mod source;
 mod style;
+mod text;
 
 pub(crate) use list::List;
 pub(crate) use merge::Run;
 pub(crate) use source::Source;
 pub(crate) use style::Style;
+pub(crate) use text::TextView;
 
 use super::{
     Error, Result,
-    tables::{ON_CLICK, ON_KEY_DOWN, SCROLL_X, SCROLL_Y},
+    markdown::{Budget, Document},
+    tables::{ON_CLICK, ON_KEY_DOWN, SCROLL_X, SCROLL_Y, SCROLLABLE},
 };
 use yebisu_mod_wire as wire;
 
@@ -25,6 +28,8 @@ pub(crate) enum Kind {
     /// `VFlex`: children top to bottom.
     Column,
     Text,
+    /// Markdown or HTML ([`SceneNode::view`]).
+    TextView,
     Button,
     /// `List` and `VirtualList`: a scrolling column ([`SceneNode::list`]).
     List,
@@ -37,6 +42,8 @@ pub(crate) struct SceneNode {
     /// The coloured parts of `text`, where several text nodes became one;
     /// their lengths add up to the text's.
     pub(crate) runs: Vec<Run>,
+    /// Formatted or selectable text; `text` is then empty.
+    pub(crate) view: Option<TextView>,
     pub(crate) style: Style,
     /// What the manifest says of the rows; `Some` exactly for [`Kind::List`].
     pub(crate) list: Option<List>,
@@ -64,10 +71,11 @@ impl Scene {
     /// checked indices, cycles and limits.
     pub(crate) fn from_publish(source: Source, publish: &wire::Publish) -> Result<Self> {
         let view = publish.views_full.first().ok_or(Error::NoView)?;
+        let mut budget = Budget::default();
         let mut nodes = view
             .nodes
             .iter()
-            .map(|wire| node(wire, view.generation, &publish.list_manifests))
+            .map(|wire| node(wire, view.generation, &publish.list_manifests, &mut budget))
             .collect::<Result<Vec<_>>>()?;
         merge::texts(&mut nodes);
         Ok(Self {
@@ -81,6 +89,12 @@ impl Scene {
 
     pub(crate) fn node(&self, index: usize) -> Option<&SceneNode> {
         self.nodes.get(index)
+    }
+
+    /// The document of text view `index`.
+    pub(crate) fn document(&self, index: usize) -> Option<&Document> {
+        let view = self.node(index)?.view.as_ref()?;
+        Some(&view.document)
     }
 
     /// Whether the same runner published `other` after this scene. A runner
@@ -97,6 +111,7 @@ fn kind(component: wire::Component) -> Result<Kind> {
         wire::Component::HFlex => Kind::Row,
         wire::Component::VFlex => Kind::Column,
         wire::Component::Text => Kind::Text,
+        wire::Component::TextView => Kind::TextView,
         wire::Component::Button => Kind::Button,
         wire::Component::List | wire::Component::VirtualList => Kind::List,
         other => return Err(Error::UnsupportedComponent(other)),
@@ -107,6 +122,7 @@ fn node(
     wire: &wire::Node,
     generation: wire::Counter,
     manifests: &[wire::ListManifest],
+    budget: &mut Budget,
 ) -> Result<SceneNode> {
     let kind = kind(wire.component)?;
     let list = if kind == Kind::List {
@@ -118,19 +134,22 @@ fn node(
         kind,
         text: wire.text.clone(),
         runs: Vec::new(),
+        view: None,
         style: Style::default(),
         list,
         click: None,
         key: None,
         children: wire.children.clone(),
     };
+    let mut text = text::TextOps::default();
     for op in &wire.ops {
-        apply(&mut out, op)?;
+        apply(&mut out, &mut text, op)?;
     }
+    text.read(wire, &mut out, budget);
     Ok(out)
 }
 
-fn apply(node: &mut SceneNode, op: &wire::Op) -> Result<()> {
+fn apply(node: &mut SceneNode, text: &mut text::TextOps, op: &wire::Op) -> Result<()> {
     match op {
         wire::Op::NullaryStyle { name, .. } => node.style.nullary(name),
         wire::Op::ParamStyle { name, args } => node.style.param(name, args),
@@ -142,10 +161,12 @@ fn apply(node: &mut SceneNode, op: &wire::Op) -> Result<()> {
             }
             Ok(())
         }
-        wire::Op::Method { name, .. } => {
+        wire::Op::Method { name, args } => {
             match name.as_str() {
                 SCROLL_X => node.style.scroll_x = true,
                 SCROLL_Y => node.style.scroll_y = true,
+                SCROLLABLE => node.style.scroll_y = text::flag(name, args)?,
+                other if text.method(other, args)? => {}
                 other => return Err(Error::UnsupportedOp(other.into())),
             }
             Ok(())

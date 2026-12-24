@@ -26,8 +26,25 @@ pub(crate) const PARAM_STYLES: [&str; 8] = [
 /// Methods that make a node scroll what does not fit it.
 pub(crate) const SCROLL_X: &str = "overflow_x_scrollbar";
 pub(crate) const SCROLL_Y: &str = "overflow_y_scrollbar";
+/// Methods of a text view. `highlights` takes any number of ranges, each a
+/// start, an end and a colour.
+pub(crate) const SELECTABLE: &str = "selectable";
+pub(crate) const COPY_ON_SELECT: &str = "copy_on_select";
+pub(crate) const SCROLLABLE: &str = "scrollable";
+pub(crate) const RAW_HTML: &str = "raw_html";
+pub(crate) const HIGHLIGHTS: &str = "highlights";
+pub(crate) const CODE_BLOCK_BOX: &str = "code_block_box";
 /// Every method `scene` reads.
-pub(crate) const METHODS: [&str; 2] = [SCROLL_X, SCROLL_Y];
+pub(crate) const METHODS: [&str; 8] = [
+    SCROLL_X,
+    SCROLL_Y,
+    SELECTABLE,
+    COPY_ON_SELECT,
+    SCROLLABLE,
+    RAW_HTML,
+    HIGHLIGHTS,
+    CODE_BLOCK_BOX,
+];
 pub(crate) const ON_CLICK: &str = "on_click";
 pub(crate) const ON_KEY_DOWN: &str = "on_key_down";
 

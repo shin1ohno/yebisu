@@ -1,17 +1,10 @@
 //! What a mod's text looks like: boxes that hug it, and many colours in one
 //! element.
 use super::draw_tests::{SLOT_W, SLOT_X, SLOT_Y, frame, host_nodes, ok};
-use super::fixtures::{Session, callback, dim, publication, with};
+use super::fixtures::{Session, callback, dim, method, publication, with};
 use super::*;
 use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use yebisu_mod_wire::{Argument, Component, Node, Op};
-
-pub(super) fn method(name: &str, args: Vec<Argument>) -> Op {
-    Op::Method {
-        name: name.into(),
-        args,
-    }
-}
 
 pub(super) fn colour(name: &str, value: u32) -> Op {
     Op::ParamStyle {
