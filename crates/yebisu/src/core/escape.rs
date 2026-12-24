@@ -154,7 +154,7 @@ fn ssh_escaper(host: &str) -> Escaper {
     Arc::new(move |target| {
         let command = command(target)?;
         let (exit, output) =
-            sheprd_client::run_ssh_command(&host, &command, Duration::from_secs(5), 4096, || false)
+            super::remote::run_ssh_command(&host, &command, Duration::from_secs(5), 4096, || false)
                 .map_err(|error| crate::Error::Ssh(error.to_string()))?;
         result(exit.code(), &output)
     })
