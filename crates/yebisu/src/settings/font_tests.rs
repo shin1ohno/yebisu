@@ -305,13 +305,14 @@ fn issue_356_icons_come_from_the_bundled_font_when_the_chosen_one_has_none() {
 fn issue_356_the_terminal_paints_with_the_fallback_face(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| crate::app::Smoke::new(cx));
     view.update(cx, |this, cx| {
-        this.terminal.font.family = "Menlo".into();
         this.select_host("font-face");
+        this.terminal.font.family = "Menlo".into();
         this.terminal.open = true;
         cx.notify();
     });
     cx.run_until_parked();
     view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.font.family, "Menlo");
         assert_eq!(
             this.terminal.painter.face(),
             Some(&this.terminal.font.face())
