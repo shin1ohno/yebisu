@@ -53,6 +53,7 @@ impl Smoke {
         if !self.setup.busy && self.shell.hosts_sheet.add.is_some() {
             self.setup.epoch = self.setup.epoch.wrapping_add(1);
         }
+        self.note_first_run_closed(cx);
         self.shell.hosts_sheet.close();
         // Keys went to the sheet while it was open (shell/footer/keys.rs).
         if self.terminal.open {

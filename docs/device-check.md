@@ -1231,3 +1231,11 @@ the lookup on iPadOS needs a real device.
 | E1 | Turn the host off, force quit yebisu and open it | The terminal area shows the host, `Not connected`, the reason and Reconnect, not a black area |
 | E2 | Turn the host on and tap that Reconnect | One connection; the card leaves with the first frame and the keyboard types into the terminal |
 | E3 | Repeat E1 in the narrowest Stage Manager window and with the app zoom at its largest | The card stays inside the terminal area |
+
+## Add host on the first run (herdr-app#796, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| F1 | Install yebisu afresh, open it, and press Escape on a hardware keyboard with the Name field in use | The sheet closes; the empty frame has its Add host button |
+| F2 | Force quit and open it again | No sheet opens by itself; Add host opens it |
+| F3 | Compose Japanese text in the Name field and press Escape | Only the composition is cancelled |

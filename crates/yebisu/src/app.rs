@@ -676,6 +676,7 @@ fn open_main_window(cx: &mut App) {
             }
             this.start_settings(cx);
             this.query_notification_permission();
+            this.read_first_run(cx);
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]
             this.start_launch_restore(cx);

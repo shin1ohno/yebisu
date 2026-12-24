@@ -18,8 +18,10 @@ mod connect_errors;
 pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
+mod escape;
 mod field_paint;
 mod field_selection;
+pub(crate) mod first_run;
 mod job_focus;
 mod jump_lines_view;
 pub(crate) mod jump_rows;
@@ -76,6 +78,10 @@ pub(crate) struct HostsSheetState {
     nearby: nearby_view::NearbySheet,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,
+    /// Add host was closed on an earlier launch: it stays closed.
+    pub(crate) first_run: first_run::FirstRun,
+    /// Escape for the sheets (`escape.rs`), from the first draw on.
+    escape: escape::EscapeKey,
     /// The sheet was opened over a connected terminal (footer Hosts); any other
     /// sheet belongs to the first-run frame and closes when a terminal opens.
     pub(crate) over_terminal: bool,
@@ -135,8 +141,9 @@ impl HostsSheetState {
     }
 
     /// With no host saved the Add host sheet opens by itself, once, after the
-    /// startup load answered; with hosts saved the list opens instead. The
-    /// same happens again when a terminal that was open has closed.
+    /// startup load answered, unless it was closed on an earlier launch; with
+    /// hosts saved the list opens instead. The same happens again when a
+    /// terminal that was open has closed.
     pub(crate) fn auto_open(&mut self, loaded: bool, host_count: usize) -> bool {
         let returning = std::mem::take(&mut self.saw_terminal);
         if returning {
@@ -145,10 +152,19 @@ impl HostsSheetState {
         if self.auto_opened || !(loaded || returning) {
             return false;
         }
-        self.auto_opened = true;
         if host_count == 0 {
+            // Not read yet: ask again on the next frame.
+            let Some(closed) = self.first_run.closed() else {
+                self.saw_terminal = returning;
+                return false;
+            };
+            self.auto_opened = true;
+            if closed {
+                return false;
+            }
             self.open_add(SheetMode::Add, "");
         } else {
+            self.auto_opened = true;
             self.open_list();
         }
         true
@@ -228,6 +244,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.install_hosts_escape(window, cx);
         self.release_focus_during_job(window, cx);
         self.draw_hosts_sheet(window, cx)
     }
