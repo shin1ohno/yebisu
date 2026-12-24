@@ -218,6 +218,8 @@ mod edit_menu_qa_scenes;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa_sh1_152;
 #[cfg(any(target_os = "ios", test))]
+mod host_env;
+#[cfg(any(target_os = "ios", test))]
 mod host_settings;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native_menus_qa;

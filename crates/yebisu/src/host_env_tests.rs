@@ -1,0 +1,121 @@
+use super::*;
+use crate::{
+    core::Command,
+    shell::shared_doc_rig::{Shared, block, tab},
+};
+use gpui::TestAppContext;
+use serde_json::{Value, json};
+
+#[test]
+fn an_edit_sets_and_removes_by_name() {
+    let none = Variables::default();
+    let some = none
+        .edited("GIT_CONFIG_COUNT=1 API_TOKEN='s3 cr=et'")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(some.names(), ["API_TOKEN", "GIT_CONFIG_COUNT"]);
+    assert_eq!(some.pairs()["API_TOKEN"], "s3 cr=et");
+    assert!(
+        !format!("{some:?}").contains("cr=et"),
+        "a log shows names only"
+    );
+    let one = some.edited("GIT_CONFIG_COUNT=").map(|v| v.names());
+    assert_eq!(one, Ok(vec!["API_TOKEN".to_owned()]));
+    for wrong in ["TOKEN", "1A=x", "A-B=x", "=x", "A='x"] {
+        assert!(some.edited(wrong).is_err(), "{wrong}");
+    }
+    assert!(
+        none.edited(&format!("A={}", "x".repeat(MOST_BYTES)))
+            .is_err()
+    );
+}
+
+/// herdr-app #1309: every terminal yebisu starts on the host gets its
+/// variables, apart from the command line, the labels and the saved layout.
+#[gpui::test]
+fn issue_1309_new_terminals_get_the_hosts_variables(cx: &mut TestAppContext) {
+    let host = "variables-host";
+    let set = Variables::default().edited("GIT_CONFIG_COUNT=1 API_TOKEN=s3cret");
+    save(host, &set.unwrap_or_else(|e| panic!("{e}"))).unwrap_or_else(|e| panic!("{e}"));
+    let doc = json!({"spaces": [{"id": "sp1", "tabs": [tab("tb1", "row", vec![block("t1")])]}]});
+    let (shared, cx) = Shared::open(cx, host, doc.clone(), &["t1"]);
+    let start = |shared: &Shared, cx: &mut gpui::VisualTestContext| {
+        let before = shared.host.doc().runs().len();
+        let commands = [
+            Command::NewTab,
+            Command::SplitInDirection(false),
+            Command::NewDocSpace,
+        ];
+        for (index, command) in commands.into_iter().enumerate() {
+            shared.view.update(cx, |this, _| {
+                let core = this.terminal.core.as_ref();
+                let sent = core.map(|core| core.send(command));
+                assert!(matches!(sent, Some(Ok(()))));
+            });
+            shared.until(cx, "terminal.run", |_| {
+                shared.host.doc().runs().len() == before + index + 1
+            });
+        }
+        shared.host.doc().runs().split_off(before)
+    };
+    for run in start(&shared, cx) {
+        let wanted = json!({"GIT_CONFIG_COUNT": "1", "API_TOKEN": "s3cret"});
+        assert_eq!(run["env"], wanted, "{run}");
+        assert!(run.get("argv").is_none(), "{run}");
+        assert!(!run["labels"].to_string().contains("s3cret"));
+    }
+    shared.until(cx, "the new space", |this| this.core_tabs().len() == 1);
+    assert!(!shared.saved().contains("s3cret"), "{}", shared.saved());
+    assert!(!shared.doc().to_string().contains("s3cret"));
+    // An entry that cannot be read is said, and stops no terminal.
+    damage(host);
+    let runs = start(&shared, cx);
+    assert!(runs.iter().all(|run| run.get("env").is_none()));
+    shared.until(cx, "the notice", |this| {
+        this.terminal
+            .live
+            .status
+            .contains("without this host's variables")
+    });
+    // Another host's terminals have none.
+    save(host, &Variables::default()).unwrap_or_else(|e| panic!("{e}"));
+    let runs: Vec<Value> = start(&shared, cx);
+    assert!(runs.iter().all(|run| run.get("env").is_none()));
+}
+
+/// The Edit host sheet keeps what is typed and shows the names alone.
+#[gpui::test]
+fn issue_1309_the_edit_sheet_keeps_a_hosts_variables(cx: &mut TestAppContext) {
+    use crate::{app::Smoke, shell::add_host::SheetMode};
+    let host = "dev@variables.home.local";
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(1032.)));
+    view.update(cx, |this, cx| {
+        this.setup.loaded = true;
+        this.setup.hosts = vec![host.into()];
+        this.shell.hosts_sheet.auto_opened = true;
+        this.open_hosts(cx);
+        this.hosts_open_add(SheetMode::Edit, host, cx);
+    });
+    cx.run_until_parked();
+    let mut enter = |line: &str| {
+        view.update(cx, |this, cx| {
+            this.env_type(line, cx);
+            this.env_save(cx);
+        });
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("host-variables-kept").is_some();
+        view.read_with(cx, |this, _| {
+            let env = &this.shell.hosts_sheet.env;
+            let names = env.saved.as_ref().map(Variables::names);
+            (names.unwrap_or_default(), env.failure.is_some(), shown)
+        })
+    };
+    let token = vec!["API_TOKEN".to_owned()];
+    assert_eq!(enter("API_TOKEN=s3cret"), (token.clone(), false, true));
+    let kept = || load(host).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(kept().pairs()["API_TOKEN"], "s3cret");
+    assert_eq!(enter("API TOKEN"), (token, true, true), "refused whole");
+    assert_eq!(kept().names(), ["API_TOKEN"]);
+    assert_eq!(enter("API_TOKEN="), (Vec::new(), false, false));
+    assert!(kept().names().is_empty());
+}

@@ -5,6 +5,7 @@ use super::{
     herdr_doc_sync::{DocMailbox, DocWriter},
     keep::{self, Keep},
     screen, sort_sessions,
+    start::Start,
     status::StatusMailbox,
     store::{self, Saved, Workspace},
     vacate::{self, Removal},
@@ -131,6 +132,7 @@ pub(super) fn run(
     }
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
+    doc.host.clone_from(&host);
     let mut doc_seen = 0;
     let first = doc_mailbox
         .as_ref()
@@ -326,6 +328,11 @@ pub(super) fn run(
                     continue;
                 }
             };
+            let command = match command {
+                Command::NewTab => Command::Open(Start::default()),
+                Command::RunTab(program) => Command::Open(program.into()),
+                command => command,
+            };
             // The user acts: a failed stop's notice has been seen.
             if !matches!(command, Command::Resize(_)) {
                 clear_notice(session_list);
@@ -468,10 +475,9 @@ pub(super) fn run(
                 }
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
-                Command::NewTab | Command::RunTab(_) if doc.drawing_space() => {
-                    let program = tab_commands::program(&command);
+                Command::Open(start) if start.space.is_some() || doc.drawing_space() => {
                     let writer = doc_writer.as_ref();
-                    if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &program) {
+                    if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &start) {
                         command_error = Some(error.to_string());
                     }
                 }
@@ -522,13 +528,11 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewTab | Command::RunTab(_) => {
-                    let program = tab_commands::program(&command);
+                Command::Open(start) => {
                     let place = (size, column.latest());
-                    let workspace = &mut workspace;
-                    match tab_commands::create(&backend, workspace, &mut doc, place, &program)? {
-                        Ok(opened) => {
-                            active = opened;
+                    match tab_commands::create(&backend, &mut workspace, &mut doc, place, &start)? {
+                        Ok(next) => {
+                            active = next;
                             persist = true;
                             changed = true;
                             epoch += 1;
@@ -726,6 +730,7 @@ pub(super) fn run(
             changed = true;
         }
         aim.settle(focused(&workspace));
+        command_error = command_error.or_else(|| doc.unread_variables());
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {

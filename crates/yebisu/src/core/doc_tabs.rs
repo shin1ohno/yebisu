@@ -15,15 +15,21 @@ use super::{
     herdr_doc_twins,
     openers::Openers,
     pane_tree::Node,
+    start::Start,
     status::StatusMailbox,
     store::{Saved, Tab, Workspace},
-    tab_program::TabProgram,
 };
-use crate::shell::herdr2_frame::{names, session::one_line};
+use crate::{
+    host_env::Variables,
+    shell::herdr2_frame::{names, session::one_line},
+};
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
 use sheprd_core_client::{CoreBackend, wire::Run};
 use std::collections::{BTreeMap, HashSet};
+
+mod migrated;
+use migrated::migrated_tree;
 
 /// Why New space is refused: the document cannot be written (Q6).
 const NO_DOCUMENT: &str = "Can't read the herdr-app layout; New space needs it";
@@ -75,7 +81,14 @@ pub(super) struct DocTabs {
     tried: bool,
     /// The spaces used before, for when the drawn one goes (#467).
     recent: Recent,
+    /// The saved host, whose variables every new terminal gets (#1309).
+    pub(super) host: String,
+    /// They could not be read for a terminal started since the last notice.
+    unread: bool,
 }
+
+/// Why a terminal started without its host's variables.
+const NO_VARIABLES: &str = "Started without this host's variables; they could not be read";
 
 impl DocTabs {
     /// Takes a read. True when it changed what the session shows; the
@@ -199,6 +212,20 @@ impl DocTabs {
         }
     }
 
+    /// The host's variables for a new terminal. Unread ones stop nothing:
+    /// the terminal starts without them, and `unread_variables` says so.
+    pub(super) fn variables(&mut self) -> Variables {
+        crate::host_env::load(&self.host).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Herdr 2 host variables");
+            self.unread = true;
+            Variables::default()
+        })
+    }
+
+    pub(super) fn unread_variables(&mut self) -> Option<String> {
+        std::mem::take(&mut self.unread).then(|| NO_VARIABLES.to_owned())
+    }
+
     /// The notice of an intent that was not saved, once per intent.
     pub(super) fn notice(&mut self) -> Option<String> {
         if self.stats.finished == self.told {
@@ -208,28 +235,34 @@ impl DocTabs {
         self.stats.notice.clone()
     }
 
-    /// New tab in the drawn document space (Design C, `NewTab`): a
-    /// terminal with the official app's labels, then the intent. The tab is
-    /// drawn when the document read after the write has it.
+    /// New tab in the drawn document space (Design C, `NewTab`), or in the
+    /// one `start` names: a terminal with the official app's labels, then
+    /// the intent. The tab is drawn when the document read after the write
+    /// has it; in a space that is not drawn, nothing the user sees moves
+    /// (herdr-app #1513).
     pub(super) fn new_tab(
         &mut self,
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
-        program: &TabProgram,
+        start: &Start,
     ) -> crate::Result<()> {
-        let space = workspace
-            .doc_view
-            .space
-            .clone()
-            .filter(|_| self.local.is_some())
-            .ok_or(crate::Error::CoreState)?;
+        let drawn = workspace.doc_view.space.clone();
+        let drawn = drawn.filter(|_| self.local.is_some());
+        let space = start.space.clone().or_else(|| drawn.clone());
+        let space = space.ok_or(crate::Error::CoreState)?;
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
-        let folder = self.folder(backend, workspace);
-        // A machine this core added has folders of its own.
-        let folder = folder.filter(|_| program.on.is_none());
-        let terminal = run(backend, (&space, &tab), folder.as_deref(), program)?;
+        let here = drawn.as_ref() == Some(&space);
+        let folder = if here {
+            self.folder(backend, workspace)
+        } else {
+            let known = self.space(&space);
+            let known = known.ok_or_else(|| crate::Error::Ssh(NOT_IN_DOCUMENT.into()))?;
+            Some(known.folder.clone()).filter(|folder| !folder.is_empty())
+        };
+        let env = self.variables();
+        let terminal = run(backend, (&space, &tab), start.run(&env, folder.as_deref()))?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewTab {
             space: space.clone(),
@@ -237,8 +270,10 @@ impl DocTabs {
             pane_id: pane,
             terminal: terminal.address,
         })?;
-        self.opened(&tab, workspace);
-        workspace.doc_view.tabs.insert(space, tab);
+        if here {
+            self.opened(&tab, workspace);
+            workspace.doc_view.tabs.insert(space, tab);
+        }
         Ok(())
     }
 
@@ -304,7 +339,8 @@ impl DocTabs {
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
-        let terminal = run(backend, (&space, &tab), None, &TabProgram::default())?;
+        let (start, env) = (Start::default(), self.variables());
+        let terminal = run(backend, (&space, &tab), start.run(&env, None))?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewSpace {
             space_id: space.clone(),
@@ -872,34 +908,6 @@ fn drawn_layout(
     }
 }
 
-/// A saved tab's tree with the document's new ids: the panes' ids for its
-/// leaves, new container ids, and the tab's id for its root (Design G).
-fn migrated_tree(tree: &Node, tab_id: &str, panes: &[(String, String)]) -> crate::Result<Node> {
-    let mut tree = tree.clone();
-    let mut pending = vec![&mut tree];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Terminal { id: leaf, terminal } => {
-                if let Some((pane, _)) = panes.iter().find(|(_, t)| t == terminal) {
-                    leaf.clone_from(pane);
-                }
-            }
-            Node::Split {
-                id: split,
-                children,
-                ..
-            } => {
-                *split = id("s")?;
-                pending.extend(children.iter_mut().map(|child| &mut child.node));
-            }
-        }
-    }
-    if let Node::Split { id: root, .. } = &mut tree {
-        *root = tab_id.to_owned();
-    }
-    Ok(tree)
-}
-
 /// A created space not in this read keeps waiting while the document is
 /// readable; an unreadable one cannot have it.
 fn pending_again(pending: Option<String>, taken: &Option<Taken>) -> Option<String> {
@@ -920,21 +928,13 @@ fn labels<'a>(space: &'a str, tab: &'a str) -> BTreeMap<&'static str, &'a str> {
     ])
 }
 
-fn run(
+fn run<'a>(
     backend: &CoreBackend,
-    (space, tab): (&str, &str),
-    folder: Option<&str>,
-    program: &TabProgram,
+    (space, tab): (&'a str, &'a str),
+    run: Run<'a>,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
-    let run = Run {
-        cwd: folder,
-        keep: true,
-        argv: &program.argv,
-        on: program.on.as_deref(),
-        labels: labels(space, tab),
-        ..Run::default()
-    };
-    folder::run(backend, &run)
+    let labels = labels(space, tab);
+    folder::run(backend, &Run { labels, ..run })
 }
 
 /// The drawn tab's id and panes, to tell whether it must attach again.

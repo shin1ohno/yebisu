@@ -386,6 +386,7 @@ impl Render for Smoke {
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
+            .children(self.render_prompt(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
             .children(self.render_close_picker(cx))

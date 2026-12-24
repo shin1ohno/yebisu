@@ -1,0 +1,334 @@
+//! A small sheet that asks for a line or two of text. One mechanism for
+//! every such question of the tab and space menus: `Ask` says what is asked
+//! and what Done does. While it is open the terminal gets no keys, as under
+//! the forward sheet.
+use super::{
+    hosts_sheet::options_field::{FieldKind, OptionsField},
+    own_commands::{Menu, OwnCommand},
+    style::{color, metric, radius, shadow, text, tint, weight},
+};
+use crate::app::Smoke;
+use crate::shell::text_size::TextPoints as _;
+use gpui::{
+    AnyElement, Context, Entity, KeyDownEvent, MouseButton, Rgba, Role, Window, div, prelude::*,
+    px, rgb,
+};
+
+const WIDTH: f32 = 420.;
+
+/// What the sheet asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// A new tab: its terminal's name and, if any, its command.
+    NamedTab,
+    /// A row of the person's own: the one at this place, or a new one.
+    Command(Option<usize>, Option<OwnCommand>),
+}
+
+pub(crate) struct Prompt {
+    ask: Ask,
+    /// Each field with its label.
+    fields: Vec<(&'static str, Entity<OptionsField>)>,
+    /// The menu an own command goes into.
+    menu: Menu,
+    pub(crate) error: Option<String>,
+}
+
+impl std::fmt::Debug for Prompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prompt")
+            .field("ask", &self.ask)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Prompt {
+    pub(crate) fn new(ask: Ask, cx: &mut Context<Smoke>) -> Self {
+        let command = match &ask {
+            Ask::Command(_, command) => command.clone(),
+            Ask::NamedTab => None,
+        };
+        let line = command.as_ref().map(|c| crate::core::line(&c.argv));
+        let menu = command.as_ref().map(|c| c.menu).unwrap_or_default();
+        let name = command.map(|c| c.name).unwrap_or_default();
+        let (label, example, optional) = match ask {
+            Ask::NamedTab => ("Terminal name", "build", "Optional"),
+            Ask::Command(..) => ("Name", "New pi chat", "pi"),
+        };
+        let mut field = |label, id, placeholder, text| {
+            let kind = FieldKind::Prompt(id, placeholder);
+            (label, cx.new(|cx| OptionsField::of(kind, text, cx)))
+        };
+        let fields = vec![
+            field(label, "prompt-name", example, name),
+            field(
+                "Command",
+                "prompt-command",
+                optional,
+                line.unwrap_or_default(),
+            ),
+        ];
+        Self {
+            ask,
+            fields,
+            menu,
+            error: None,
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match self.ask {
+            Ask::NamedTab => "New tab",
+            Ask::Command(None, _) => "Add a command",
+            Ask::Command(Some(_), _) => "Edit command",
+        }
+    }
+
+    fn done(&self) -> &'static str {
+        match self.ask {
+            Ask::NamedTab => "Open",
+            Ask::Command(..) => "Save",
+        }
+    }
+
+    fn note(&self) -> &'static str {
+        match self.ask {
+            Ask::NamedTab => "Other agents on this host can call the terminal by its name.",
+            Ask::Command(..) => "It runs in a new tab, without a shell around it.",
+        }
+    }
+}
+
+impl Smoke {
+    pub(crate) fn prompt_open(&self) -> bool {
+        self.shell.prompt.is_some()
+    }
+
+    pub(crate) fn open_prompt(
+        &mut self,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input_modal() || self.new_space_open() {
+            return;
+        }
+        let first = prompt.fields.first().map(|(_, field)| field.clone());
+        self.shell.prompt = Some(prompt);
+        if let Some(field) = first {
+            let focus = field.read(cx).focus_handle();
+            self.hand_keys_to_prompt(&focus, window, cx);
+            window.request_virtual_keyboard();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.prompt.take().is_some() {
+            self.return_keys_to_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Done: does what was asked and closes, or says why not.
+    pub(crate) fn submit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.shell.prompt.take() else {
+            return;
+        };
+        let mut texts = prompt.fields.iter().map(|(_, field)| {
+            let text = field.read(cx).text().trim().to_owned();
+            text
+        });
+        let name = texts.next().unwrap_or_default();
+        let argv = crate::core::words(&texts.next().unwrap_or_default());
+        drop(texts);
+        // The sheet is gone while its answer is used: a command to the core
+        // is refused under any sheet.
+        let result = match (&prompt.ask, argv) {
+            (_, None) => Err("A quote is not closed".to_owned()),
+            (Ask::NamedTab, Some(argv)) => {
+                let started = self.start_tab(&name, argv);
+                started.map_err(|error| error.to_string())
+            }
+            (Ask::Command(place, _), Some(argv)) => {
+                match OwnCommand::new(prompt.menu, &name, argv) {
+                    None => Err("Write a name and a command".to_owned()),
+                    Some(command) => self
+                        .put_own_command(*place, Some(command), cx)
+                        .then_some(())
+                        .ok_or_else(|| "Your own commands cannot be saved now".to_owned()),
+                }
+            }
+        };
+        match result {
+            Ok(()) => self.return_keys_to_terminal(window, cx),
+            Err(why) => {
+                self.shell.prompt = Some(Prompt {
+                    error: Some(why),
+                    ..prompt
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Remove: the edited row leaves its menu.
+    fn remove_prompted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Ask::Command(Some(place), _)) = self.shell.prompt.as_ref().map(|p| &p.ask) {
+            self.put_own_command(Some(*place), None, cx);
+        }
+        self.close_prompt(window, cx);
+    }
+
+    pub(crate) fn render_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let prompt = self.shell.prompt.as_ref()?;
+        let muted = |text: &'static str| div().text_color(rgb(color::MUTED)).child(text);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(metric::INLINE_GAP))
+            .p(px(metric::SIDE))
+            .child(
+                div()
+                    .text_points(text::SHEET_TITLE)
+                    .font_weight(weight::SEMIBOLD)
+                    .child(prompt.title()),
+            );
+        for (label, field) in &prompt.fields {
+            body = body.child(muted(label)).child(field.clone());
+        }
+        let command = matches!(prompt.ask, Ask::Command(..));
+        if command {
+            let menus = [(Menu::New, "+ menu"), (Menu::Space, "Space menu")];
+            body = body.child(muted("Shown in")).child(
+                div()
+                    .flex()
+                    .gap(px(metric::INLINE_GAP))
+                    .children(menus.map(|(menu, label)| {
+                        let chosen = prompt.menu == menu;
+                        button(label, label, chosen).on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(prompt) = &mut this.shell.prompt {
+                                prompt.menu = menu;
+                            }
+                            cx.notify();
+                        }))
+                    })),
+            );
+        }
+        let edits = matches!(prompt.ask, Ask::Command(Some(_), _));
+        let done = prompt.done();
+        body = body
+            .child(muted(prompt.note()).text_points(text::SECONDARY))
+            .children(prompt.error.clone().map(|why| {
+                div()
+                    .debug_selector(|| "prompt-error".into())
+                    .text_color(rgb(color::RED))
+                    .child(why)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(metric::INLINE_GAP))
+                    .children(edits.then(|| {
+                        button("prompt-remove", "Remove", false)
+                            .text_color(rgb(color::RED))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.remove_prompted(window, cx)),
+                            )
+                    }))
+                    .child(
+                        button("prompt-cancel", "Cancel", false).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.close_prompt(window, cx);
+                            },
+                        )),
+                    )
+                    .child(button("prompt-done", done, true).on_click(
+                        cx.listener(|this, _, window, cx| this.submit_prompt(window, cx)),
+                    )),
+            );
+        let area = window.fully_visible_bounds();
+        let width = WIDTH.min((f32::from(area.size.width) - 2. * metric::SIDE).max(0.));
+        let panel = div()
+            .id("prompt-sheet")
+            .debug_selector(|| "prompt-sheet".into())
+            .absolute()
+            .left(area.origin.x + (area.size.width - px(width)) / 2.)
+            .top(area.origin.y + px(metric::TOUCH))
+            .w(px(width))
+            .max_h((area.size.height - px(metric::TOUCH + metric::SIDE)).max(px(0.)))
+            .overflow_y_scroll()
+            .rounded(radius::of(radius::SHEET))
+            .bg(rgb(color::SURFACE))
+            .text_color(rgb(color::TEXT))
+            .shadow(vec![shadow::SHEET.box_shadow()])
+            // Return and Esc finish the sheet, before the field's own use.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" if !this.prompt_composing(cx) => this.submit_prompt(window, cx),
+                    "escape" if !this.prompt_composing(cx) => this.close_prompt(window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+            }))
+            .child(body);
+        Some(
+            div()
+                .id("prompt-overlay")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg::<Rgba>(tint::SHEET_SCRIM.into())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
+    /// A field holds text the input method has not committed: its Return
+    /// and Esc are the input method's.
+    fn prompt_composing(&self, cx: &gpui::App) -> bool {
+        let prompt = self.shell.prompt.as_ref();
+        let mut fields = prompt.into_iter().flat_map(|prompt| &prompt.fields);
+        fields.any(|(_, field)| field.read(cx).composing())
+    }
+
+    /// Types into field `index` of the open sheet, for tests.
+    #[cfg(test)]
+    pub(crate) fn type_in_prompt(&mut self, index: usize, line: &str, cx: &mut Context<Self>) {
+        let prompt = self.shell.prompt.as_ref();
+        let prompt = prompt.unwrap_or_else(|| panic!("no prompt"));
+        let field = prompt.fields[index].1.clone();
+        field.update(cx, |field, _| field.set_text(line.to_owned()));
+    }
+}
+
+fn button(id: &'static str, label: &'static str, strong: bool) -> gpui::Stateful<gpui::Div> {
+    let (fill, ink) = if strong {
+        (color::ACCENT, color::BACKGROUND)
+    } else {
+        (color::RAISED, color::TEXT)
+    };
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(label)
+        .min_h(px(metric::TOUCH))
+        .px(px(metric::SIDE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::of(radius::CONTROL))
+        .bg(rgb(fill))
+        .text_color(rgb(ink))
+        .child(label)
+}

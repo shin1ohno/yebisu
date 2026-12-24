@@ -76,6 +76,7 @@ fn moves(command: &Command) -> bool {
             | Command::Focus(_)
             | Command::NewTab
             | Command::RunTab(_)
+            | Command::Open(_)
             | Command::Split
             | Command::SplitInDirection(_)
     )

@@ -33,11 +33,14 @@ pub(crate) mod key_band;
 pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
 pub(crate) mod mods;
+pub(crate) mod new_tab_menu;
 pub(crate) mod other_pane;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
+pub(crate) mod own_commands;
 pub(crate) mod pane_controls;
 pub(crate) mod pane_map;
+pub(crate) mod prompt_sheet;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
@@ -194,4 +197,9 @@ pub(crate) struct ShellState {
     pub(crate) compose: compose_sheet::ComposeState,
     pub(crate) pane_map: pane_map::PaneMapState,
     pub(crate) demo: demo::DemoState,
+    /// The + button's menu, the person's own commands, and the sheet that
+    /// asks for a line or two of text.
+    pub(crate) new_tab: new_tab_menu::NewTabMenuState,
+    pub(crate) own_commands: own_commands::Store,
+    pub(crate) prompt: Option<prompt_sheet::Prompt>,
 }

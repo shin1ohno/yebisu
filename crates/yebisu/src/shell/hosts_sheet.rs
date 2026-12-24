@@ -32,8 +32,9 @@ mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
+pub(crate) mod options_env;
 mod options_et;
-mod options_field;
+pub(in crate::shell) mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
 mod running_only;
@@ -86,6 +87,8 @@ pub(crate) struct HostsSheetState {
     et: options_et::EtEdit,
     running_only: running_only::RunningOnly,
     suggestions: host_suggestions::Asked,
+    /// The open Edit host sheet's variables for new terminals.
+    pub(crate) env: options_env::EnvEdit,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
@@ -125,6 +128,7 @@ impl HostsSheetState {
         self.et.reset();
         self.running_only.reset();
         self.suggestions.reset();
+        self.env.reset();
         self.lines.forget();
         self.nearby.reset();
         self.sources = suggest::Sources::default();
@@ -141,6 +145,7 @@ impl HostsSheetState {
         self.et.reset();
         self.running_only.reset();
         self.suggestions.reset();
+        self.env.reset();
         self.lines.forget();
         self.nearby.reset();
         self.sources = suggest::Sources::default();

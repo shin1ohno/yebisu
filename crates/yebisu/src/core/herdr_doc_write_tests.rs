@@ -741,3 +741,7 @@ mod others;
 /// A core that refuses to start a terminal.
 #[path = "herdr_doc_write_tests/spawn_refused.rs"]
 mod spawn_refused;
+
+/// A new terminal with a name, a program or a space of its own.
+#[path = "herdr_doc_write_tests/started.rs"]
+mod started;

@@ -52,6 +52,9 @@ yebisu-parity = { path = "../yebisu-parity" }
 gpui.workspace = true
 # Named only to match the SDK's typed device-key errors in key_ops/provider.rs.
 sheprd-credentials.workspace = true
+# Reads the Keychain entries `host_env.rs` keeps; the version sheprd-credentials
+# already builds.
+secrecy = "0.10.3"
 herdr-uikit.workspace = true
 # The photo picker and dictation of the compose sheet.
 yebisu-native = { path = "../yebisu-native" }

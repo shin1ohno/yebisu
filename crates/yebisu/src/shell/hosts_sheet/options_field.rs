@@ -29,7 +29,15 @@ pub(crate) enum FieldKind {
     KeyLabel,
     KeyName,
     KeyText,
+    /// The variables of a host (`options_env.rs`).
+    Variables,
+    /// A field of the prompt sheet (`prompt_sheet.rs`): its id and its
+    /// placeholder.
+    Prompt(&'static str, &'static str),
 }
+
+/// The most a prompt's field takes.
+const PROMPT_BYTES: usize = 1024;
 
 impl FieldKind {
     const fn is_key_editors(self) -> bool {
@@ -43,6 +51,8 @@ impl FieldKind {
             Self::KeyLabel => "key-editor-label",
             Self::KeyName => "key-editor-name",
             Self::KeyText => "key-editor-text-field",
+            Self::Variables => "host-variables",
+            Self::Prompt(id, _) => id,
         }
     }
 
@@ -53,6 +63,8 @@ impl FieldKind {
             Self::KeyLabel => "At most 8 characters",
             Self::KeyName => "",
             Self::KeyText => "git status",
+            Self::Variables => "NAME=value",
+            Self::Prompt(_, placeholder) => placeholder,
         }
     }
 
@@ -71,6 +83,7 @@ impl FieldKind {
                 crate::qa_ax::mark(crate::qa_ax::ids::SETTINGS_KEY_BAR_TEXT, "Key text")
             }
             Self::KeyName => None,
+            Self::Variables | Self::Prompt(..) => None,
         }
     }
 
@@ -82,6 +95,8 @@ impl FieldKind {
             Self::EtDestination => 2 * crate::et::destination::MAX_DESTINATION_BYTES,
             Self::KeyLabel | Self::KeyName => 512,
             Self::KeyText => 8192,
+            Self::Variables => crate::host_env::MOST_BYTES,
+            Self::Prompt(..) => PROMPT_BYTES,
         }
     }
 }
@@ -129,6 +144,15 @@ impl OptionsField {
         if self.input.text != text {
             self.input.set_text(text);
         }
+    }
+
+    /// Text the input method has not committed yet is in the field.
+    pub(in crate::shell) fn composing(&self) -> bool {
+        self.input.marked.is_some()
+    }
+
+    pub(in crate::shell) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
@@ -225,11 +249,6 @@ impl OptionsField {
         cx.notify();
         cx.stop_propagation();
         window.prevent_default();
-    }
-
-    /// An IME composition is open: Escape cancels it first.
-    pub(super) fn composing(&self) -> bool {
-        self.input.marked.is_some()
     }
 
     /// The field takes typed text: it has the focus and no job runs.

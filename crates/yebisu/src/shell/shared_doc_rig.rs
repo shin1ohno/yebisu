@@ -93,6 +93,16 @@ impl Shared {
         redraw(cx);
     }
 
+    /// The layout files the iPad saved for the host, as text.
+    pub(crate) fn saved(&self) -> String {
+        let files = std::fs::read_dir(&self.root).unwrap_or_else(|e| panic!("saved: {e}"));
+        let texts = files.map(|file| {
+            let path = file.unwrap_or_else(|e| panic!("saved: {e}")).path();
+            std::fs::read_to_string(path).unwrap_or_default()
+        });
+        texts.collect()
+    }
+
     /// The document as the core has it now.
     pub(crate) fn doc(&self) -> Value {
         self.host.doc().doc().0

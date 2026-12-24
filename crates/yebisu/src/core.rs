@@ -41,6 +41,7 @@ use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod start_failure;
 pub(crate) use start_failure::StartFailure;
+mod start;
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
 mod folder;
@@ -154,6 +155,7 @@ pub(crate) use named_close::{
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
 };
 use sheprd_backend::{ClientPaneInputEvent, Size};
+pub(crate) use start::{Start, line, words};
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -190,6 +192,8 @@ pub(crate) enum Command {
     NewTab,
     /// A new tab that runs `tab_program`'s program.
     RunTab(tab_program::TabProgram),
+    /// New tab with a name, a program or a space of its own.
+    Open(Start),
     SelectTab(String),
     CloseTab(String),
     FocusAddress(String),

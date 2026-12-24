@@ -70,7 +70,7 @@ impl Panes<'_> {
     /// There is no pane-count limit and no refusal for a full viewport: a
     /// tab with more panes than fit is drawn one pane at a time.
     pub(super) fn split(
-        &self,
+        &mut self,
         workspace: &mut Workspace,
         active: &mut Active,
         direction: Option<bool>,
@@ -92,6 +92,9 @@ impl Panes<'_> {
         if !self.doc.drawing_space() && !self.room_for_one_more(workspace) {
             return Ok(Done::Refused(FULL.into()));
         }
+        let env = self.doc.variables();
+        let env = env.pairs().into_iter();
+        spawn.env = env.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         spawn.cwd = self.doc.folder(self.backend, workspace).map(Into::into);
         let Some(saved) = active_layout_mut(workspace) else {
             return Ok(Done::Nothing);

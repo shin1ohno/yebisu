@@ -362,6 +362,7 @@ impl Smoke {
             cx,
             |this, cx| this.tab_row_command(Command::Tab, cx),
         );
+        let new_tab = self.new_tab_press(new_tab, cx);
         let pinned = div()
             .debug_selector(|| "shell-tab-pinned".into())
             .flex()
@@ -404,6 +405,7 @@ impl Smoke {
                 .children(switcher)
                 .child(strip)
                 .children(self.render_tab_menu(true, cx))
+                .children(self.render_new_tab_menu(cx))
                 .child(new_tab)
                 .child(div().flex_1())
                 .child(pinned)

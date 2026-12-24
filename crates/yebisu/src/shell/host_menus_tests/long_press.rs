@@ -120,12 +120,13 @@ fn long_press_carries_the_pressed_row() {
         space_long_press_for(&state, &row("alpha", "w1"), &current),
         space_long_press(&state)
     );
-    // Issue #143 B-3: Rename names any space of the host, and so does Close
-    // (#231), so they alone stay usable on another space's row.
+    // Issue #143 B-3: Rename names any space of the host, and so do Close
+    // (#231) and New tab (herdr-app #1513), so they alone stay usable on
+    // another space's row.
     for e in space_long_press_for(&state, &row("alpha", "w2"), &current) {
         if matches!(
             e.item,
-            MenuItemId::Space(SpaceMenuItem::Rename | SpaceMenuItem::Close)
+            MenuItemId::Space(SpaceMenuItem::NewTab | SpaceMenuItem::Rename | SpaceMenuItem::Close)
         ) {
             assert!(e.enabled, "{e:?}");
             continue;

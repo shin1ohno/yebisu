@@ -1,29 +1,20 @@
 //! A tab outside the shared document: how it starts and what it is called.
 use crate::core::{
     folder, running,
+    start::Start,
     store::{Saved, Tab},
-    tab_program::TabProgram,
 };
-use sheprd_core_client::{
-    CoreBackend,
-    wire::{Run, Terminal as ListedTerminal},
-};
+use crate::host_env::Variables;
+use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 
-/// A new terminal that runs `program`, by default a shell in `folder`.
+/// A new terminal as `start` says, by default a shell in `folder`.
 pub(super) fn spawn_tab(
     backend: &CoreBackend,
     folder: Option<&str>,
-    program: &TabProgram,
+    start: &Start,
+    env: &Variables,
 ) -> crate::Result<Tab> {
-    let run = Run {
-        // A machine this core added has folders of its own.
-        cwd: folder.filter(|_| program.on.is_none()),
-        argv: &program.argv,
-        on: program.on.as_deref(),
-        keep: true,
-        ..Run::default()
-    };
-    new_tab(&folder::run(backend, &run)?)
+    new_tab(&folder::run(backend, &start.run(env, folder))?)
 }
 
 pub(super) fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {

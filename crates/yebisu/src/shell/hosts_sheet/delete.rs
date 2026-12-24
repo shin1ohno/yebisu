@@ -239,6 +239,15 @@ impl Smoke {
         }
         self.shell.herdr2.forget_host(host);
         self.forget_sidebar_host(host, cx);
+        let gone = host.to_owned();
+        let forget = move || crate::host_env::save(&gone, &Default::default());
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = forget() {
+                    tracing::warn!(%error, "variables of a deleted host stay in the Keychain");
+                }
+            })
+            .detach();
         cx.notify();
     }
 

@@ -1,22 +1,11 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
-use crate::core::{
-    Command, Observations, SessionInfo, TabInfo, folder, sort_sessions, store,
-    tab_program::TabProgram,
-};
+use crate::core::{Observations, SessionInfo, TabInfo, folder, sort_sessions, start::Start, store};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
-
-/// What the new tab of `command` runs.
-pub(super) fn program(command: &Command) -> TabProgram {
-    match command {
-        Command::RunTab(program) => program.clone(),
-        _ => TabProgram::default(),
-    }
-}
 
 /// A new tab, or `Err` with what the core said when it started no terminal:
 /// the tabs are as they were then. A lost link is the outer error.
@@ -25,10 +14,10 @@ pub(super) fn create(
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     (size, column): (Size, Option<ColumnMetrics>),
-    program: &TabProgram,
+    start: &Start,
 ) -> crate::Result<Result<Active, String>> {
     let folder = folder::in_use(backend, workspace, None);
-    let tab = match spawn_tab(backend, folder.as_deref(), program) {
+    let tab = match spawn_tab(backend, folder.as_deref(), start, &doc.variables()) {
         Ok(tab) => tab,
         Err(error) if failure::one_request(&error) => return Ok(Err(failure::said(&error))),
         Err(error) => return Err(error),
