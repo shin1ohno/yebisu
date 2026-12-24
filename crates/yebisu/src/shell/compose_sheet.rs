@@ -27,7 +27,7 @@ use crate::{
 use gpui::{AppContext as _, Context, Entity, Keystroke, Subscription, Window};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_core_client::wire::StatusState;
-use std::time::Instant;
+use std::{collections::BTreeMap, time::Instant};
 use yebisu_parity::compose::{Desk, DictationId, DraftKey, Effect, Msg, Reader, Target, clean};
 
 pub(crate) const LABEL: &str = "Compose";
@@ -45,8 +45,8 @@ pub(crate) struct ComposeState {
     sending: Option<send::Sending>,
     photos: photos::Photos,
     pub(crate) services: services::Services,
-    /// The photo picker, or the photos of it that still load.
-    picking: Option<media::Picking>,
+    /// The photo picker that is up, and older ones whose photos still load.
+    pickings: BTreeMap<services::PickerId, media::Picking>,
     /// The dictation whose words the sheet takes.
     dictating: Option<DictationId>,
     /// The picker closed: the next frame gives the field the keyboard.
