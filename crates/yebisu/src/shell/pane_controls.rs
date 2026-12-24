@@ -517,6 +517,19 @@ impl Smoke {
 /// wherever the button is (#1820): the bar over the layer, the sidebar and
 /// other blocking elements are not the layer's to hover.
 fn follow_pointer(owner: &WeakEntity<Smoke>, window: &mut Window) {
+    // A line still held at a new press lost its release (the pointer left
+    // the window): that press grabs its own line, or none.
+    let presser = owner.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+            return;
+        }
+        let _ = presser.update(cx, |this, cx| {
+            if this.shell.panes.drag.take().is_some() {
+                cx.notify();
+            }
+        });
+    });
     let mover = owner.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase != DispatchPhase::Capture || event.pressed_button != Some(MouseButton::Left) {

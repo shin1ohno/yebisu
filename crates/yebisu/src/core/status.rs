@@ -241,6 +241,17 @@ impl StatusMailbox {
     }
 
     #[cfg(test)]
+    pub(crate) fn publish_names(&self, names: &[(&str, &str)]) {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names = names
+            .iter()
+            .map(|(address, name)| ((*address).to_owned(), (*name).to_owned()))
+            .collect();
+    }
+
+    #[cfg(test)]
     pub(crate) fn publish_views(&self, views: &[(&str, &str)]) {
         self.listing
             .lock()

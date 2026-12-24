@@ -1,8 +1,6 @@
 //! Reports about panes that apply to Resize mode, Close Pane and the lines
 //! between panes, on the drawn tab of three panes.
 use super::*;
-use crate::shell::herdr2_frame::panes::{FOCUSED_EDGE, SIDE_BY_SIDE_LINE};
-use std::collections::BTreeSet;
 
 fn redraw(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.refresh());
@@ -83,6 +81,28 @@ fn issue_1820_a_line_follows_the_pointer_over_the_resize_bar(cx: &mut TestAppCon
     });
 }
 
+/// The release of a held line can be lost (the window lost the pointer). The
+/// next press elsewhere must not carry the line along.
+#[gpui::test]
+fn issue_1820_a_press_elsewhere_lets_go_of_a_line_whose_release_was_lost(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = three(cx, "panes-lost-release");
+    settle(&view, cx);
+    let (start, line) = line_middle(&view, cx, 0);
+    resize_mode(&view, cx);
+    press(cx, start);
+    move_held(cx, point(start.x + px(40.), start.y));
+    assert!(view.read_with(cx, |this, _| this.shell.panes.drag.is_some()));
+    let outside = point(px(1.), start.y);
+    press(cx, outside);
+    move_held(cx, point(px(9.), start.y));
+    release(cx, point(px(9.), start.y));
+    settle(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.shell.panes.drag.is_none());
+        assert_eq!(root_line(this), Some(line), "the line was carried along");
+    });
+}
+
 #[gpui::test]
 fn issue_1489_a_quick_drag_of_a_line_selects_no_text(cx: &mut TestAppContext) {
     let (view, cx, _wire) = three(cx, "panes-quick-drag");
@@ -131,39 +151,40 @@ fn issue_1489_a_quick_drag_of_a_line_selects_no_text(cx: &mut TestAppContext) {
     });
 }
 
-/// The cells of the lines between panes drawn in the focus colour.
-fn accent(this: &Smoke) -> BTreeSet<(u16, u16)> {
-    let Some(surface) = this.terminal.live.surface.as_ref() else {
-        return BTreeSet::new();
-    };
-    let width = usize::from(surface.frame.width);
-    surface
-        .frame
-        .cells
-        .iter()
-        .enumerate()
-        .filter(|(_, cell)| cell.fg == FOCUSED_EDGE && cell.symbol == SIDE_BY_SIDE_LINE)
-        .map(|(index, _)| ((index % width) as u16, (index / width) as u16))
-        .collect()
+/// The outline of each pane, in pane order, as the last frame placed it.
+fn outlines(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<gpui::Bounds<Pixels>> {
+    view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_deref();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        let panes = this.terminal.geometry.framed_panes(surface);
+        panes.iter().map(|pane| pane.outline).collect()
+    })
 }
 
-/// Every accent cell lies on an edge of the focused pane.
-fn accent_beside_focus(this: &Smoke) -> bool {
-    let cells = accent(this);
-    let Some(pane) = this
-        .terminal
-        .live
-        .surface
-        .as_ref()
-        .and_then(|surface| surface.panes.iter().find(|pane| pane.focused))
-    else {
-        return false;
-    };
-    let rect = pane.rect;
-    !cells.is_empty()
-        && cells
-            .iter()
-            .all(|(x, _)| x + 1 == rect.x || *x == rect.x + rect.width)
+/// The panes whose painted border has the focus colour.
+fn accented(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<usize> {
+    redraw(cx);
+    let outlines = outlines(view, cx);
+    assert_eq!(outlines.len(), 3, "three panes are drawn");
+    let accent: gpui::Hsla = gpui::rgb(crate::shell::style::color::ACCENT).into();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let snap = |at: Point<Pixels>| at.map(|v| window.pixel_snap(v).scale(scale));
+        let quads = window.painted_quads();
+        let accented = |outline: &gpui::Bounds<Pixels>| {
+            let (from, to) = (snap(outline.origin), snap(outline.bottom_right()));
+            let at = gpui::Bounds::from_corners(from, to);
+            let quad = quads.iter().find(|quad| quad.bounds == at);
+            quad.unwrap_or_else(|| panic!("no border at {outline:?}"))
+                .border_color
+                == accent
+        };
+        let panes = outlines.iter().enumerate();
+        panes
+            .filter(|(_, outline)| accented(outline))
+            .map(|(index, _)| index)
+            .collect()
+    })
 }
 
 /// Waits until the size drawn is the one the window asked for: the frame
@@ -184,54 +205,46 @@ fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     }
 }
 
-/// Opens the palette over the tab, after Next Pane when `next`: the accent
-/// line beside the focused pane is the same before and while it is open.
+/// Opens the palette over the tab, after Next Pane when `next`: the painted
+/// border of the focused pane is the same before and while it is open.
 fn palette_keeps_the_focus_line(cx: &mut TestAppContext, host: &str, next: bool) {
     let (view, cx, _wire) = three(cx, host);
-    cx.update(|window, _| window.activate_window());
+    cx.update(|window, app| {
+        window.activate_window();
+        view.update(app, |this, cx| this.terminal_focus.focus(window, cx));
+    });
     settle(&view, cx);
+    let mut focused = view.read_with(cx, |this, _| focused_tab(this).0);
+    assert_eq!(accented(&view, cx), [focused]);
     if next {
-        let last = view.read_with(cx, |this, _| (focused_tab(this).0, accent(this)));
+        let last = focused;
         view.update(cx, |this, _| {
             this.run_action(Command::NextPane)
                 .unwrap_or_else(|e| panic!("next pane: {e}"));
         });
-        pump(&view, cx, "next pane", |this| focused_tab(this).0 != last.0);
+        pump(&view, cx, "next pane", |this| focused_tab(this).0 != last);
         settle(&view, cx);
-        assert_ne!(view.read_with(cx, |this, _| accent(this)), last.1);
+        focused = view.read_with(cx, |this, _| focused_tab(this).0);
+        assert_eq!(accented(&view, cx), [focused]);
     }
-    let before = view.read_with(cx, |this, _| {
-        assert!(accent_beside_focus(this), "{:?}", accent(this));
-        accent(this)
-    });
-    let revision = view.read_with(cx, |this, _| {
-        let surface = this.terminal.live.surface.as_ref();
-        surface.map(|surface| surface.surface_revision)
-    });
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.toggle_palette(window, cx)
-                .unwrap_or_else(|e| panic!("palette: {e}"));
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.update(|window, app| {
+            view.update(app, |this, cx| {
+                this.toggle_palette(window, cx)
+                    .unwrap_or_else(|e| panic!("palette: {e}"));
+            });
         });
-    });
-    // Frames keep coming while it is open: any resize publishes one.
-    view.update(cx, |this, _| {
-        let frame = this.terminal.live.surface.as_ref().map(|s| &s.frame);
-        let (cols, rows) = frame.map_or((0, 0), |frame| (frame.width, frame.height));
-        let size = sheprd_backend::Size::new(cols, rows).unwrap_or_else(|e| panic!("{e}"));
-        this.try_core_command(crate::core::Command::Resize(size))
-            .unwrap_or_else(|e| panic!("resize: {e}"));
-    });
-    pump(&view, cx, "a new frame", |this| {
-        let surface = this.terminal.live.surface.as_ref();
-        surface.map(|surface| surface.surface_revision) != revision
-    });
+    };
+    toggle(cx);
     settle(&view, cx);
     view.read_with(cx, |this, _| {
         assert!(this.actions.palette.is_open(), "the palette closed");
-        assert_eq!(accent(this), before, "the focus line left the pane");
     });
+    assert_eq!(accented(&view, cx), [focused], "under the palette");
+    // A sheet of its own has nothing to do with the pane (#362).
+    toggle(cx);
+    view.update(cx, |this, cx| assert!(this.open_hosts(cx)));
+    assert!(accented(&view, cx).is_empty(), "under the Hosts sheet");
 }
 
 #[gpui::test]
@@ -290,4 +303,43 @@ fn issue_2010_close_pane_never_ends_the_same_id_on_another_host(cx: &mut TestApp
     });
     pump(&view, cx, "closed", |this| drawn_panes(this) == 2);
     assert!(killed(&second) && !killed(&first));
+}
+
+/// The name a Herdr 2 terminal was given is on its pane's painted border,
+/// not only in the list (#747).
+#[gpui::test]
+fn issue_747_a_given_name_is_painted_on_the_pane(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = three(cx, "panes-given-name");
+    settle(&view, cx);
+    // Each name's background is as wide as the name.
+    let widths = |cx: &mut VisualTestContext| {
+        redraw(cx);
+        let outlines = outlines(&view, cx);
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let width = |outline: &gpui::Bounds<Pixels>| {
+                let corner = outline.origin
+                    + point(px(crate::shell::style::metric::PANE_NAME_INSET), px(-10.));
+                let corner = corner.map(|v| window.pixel_snap(v).scale(scale));
+                let quad = quads.iter().find(|quad| quad.bounds.origin == corner);
+                quad.unwrap_or_else(|| panic!("no name at {corner:?}"))
+                    .bounds
+                    .size
+                    .width
+            };
+            outlines.iter().map(width).collect::<Vec<_>>()
+        })
+    };
+    let before = widths(cx);
+    let first = view.read_with(cx, |this, _| focused_tab(this).1[0].clone());
+    view.read_with(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("session"));
+        core.statuses_mailbox()
+            .publish_names(&[(&first, "fix the login form of the shop")]);
+    });
+    let after = widths(cx);
+    assert!(after[0] > before[0], "{before:?} {after:?}");
+    assert_eq!(after[1..], before[1..], "another pane took the name");
 }
