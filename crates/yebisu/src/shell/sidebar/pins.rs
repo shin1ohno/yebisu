@@ -199,6 +199,7 @@ impl Smoke {
     /// is rewritten without its pins.
     pub(crate) fn forget_sidebar_host(&mut self, host: &str, cx: &mut Context<Self>) {
         self.shell.sidebar.forget_host(host);
+        self.forget_inbox_host(host, cx);
         self.flush_sidebar_pins(cx);
     }
 

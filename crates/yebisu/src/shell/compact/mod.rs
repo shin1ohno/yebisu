@@ -399,6 +399,15 @@ impl Smoke {
             .into_any_element()
     }
 
+    /// The drawer or the tab list covers the terminal.
+    pub(crate) fn compact_panel_open(&self) -> bool {
+        self.shell.single_pane.compact.panel.is_some()
+    }
+
+    pub(crate) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
+    }
+
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
         let state = &mut self.shell.single_pane.compact;

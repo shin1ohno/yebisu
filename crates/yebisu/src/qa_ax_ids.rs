@@ -632,6 +632,11 @@ pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
 pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
 pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
 pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
+/// The Hosts / Inbox switch above the sidebar's list (shell/inbox/view.rs).
+pub(crate) const SIDEBAR_VIEW_HOSTS: &str = "qa.sidebar.view-hosts";
+pub(crate) const SIDEBAR_VIEW_INBOX: &str = "qa.sidebar.view-inbox";
+/// The rail's Inbox button (shell/rail/view.rs).
+pub(crate) const RAIL_INBOX: &str = "qa.rail.inbox";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";

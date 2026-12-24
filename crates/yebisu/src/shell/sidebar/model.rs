@@ -301,7 +301,7 @@ pub(crate) fn agents_list(hosts: &[HostEntry]) -> Vec<AgentLine> {
 impl SidebarState {
     /// The same AGENTS order for surfaces outside the sidebar.
     pub(crate) fn ordered_agents(&self, hosts: &[HostEntry]) -> Vec<AgentLine> {
-        agents_list_with_pins(hosts, &|id, boot| self.pins.borrow().index(id, boot))
+        agents_list_with_pins(hosts, &|id, boot| self.pin_index(id, boot))
     }
 }
 
@@ -393,6 +393,15 @@ pub(crate) fn observed(snapshot: &ClientShellSnapshot) -> Vec<Observed> {
         .collect()
 }
 
+/// What a blocked Herdr 1 agent says it waits for.
+pub(crate) fn blocked_reason(agent: &ClientShellAgent) -> Option<String> {
+    agent
+        .state_labels
+        .iter()
+        .filter(|(state, _)| state == "blocked")
+        .find_map(|(_, reason)| safe_caption(reason))
+}
+
 fn space_name(number: usize, label: &str) -> String {
     safe_caption(label).unwrap_or_else(|| format!("Space {number}"))
 }
@@ -461,11 +470,8 @@ pub(crate) fn snapshot_content(
                 .iter()
                 .find(|agent| {
                     agent.pane_id == lead.identity.pane && agent.workspace_id == space.workspace_id
-                })?
-                .state_labels
-                .iter()
-                .filter(|(state, _)| state == "blocked")
-                .find_map(|(_, reason)| safe_caption(reason))
+                })
+                .and_then(blocked_reason)
         }));
     }
     // An agent whose workspace the snapshot omits still reaches AGENTS.
