@@ -130,6 +130,8 @@ impl ScrollIndicator {
 /// One indicator per list that scrolls (issue #137 PR 5, C1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Indicators {
+    pub(crate) digest: ScrollIndicator,
+    pub(crate) finder: ScrollIndicator,
     pub(crate) sidebar: ScrollIndicator,
     pub(crate) rail: ScrollIndicator,
     pub(crate) settings_categories: ScrollIndicator,

@@ -424,9 +424,11 @@ impl Smoke {
             this.shell.frame.overflow_open = false;
         });
         self.shell.digest.walk = None;
+        let scroll = ScrollHandle::new();
+        self.shell.indicators.digest.share(&scroll);
         self.shell.digest.page = Some(Page {
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
+            scroll,
             order: Vec::new(),
             drawn: Vec::new(),
             moved: None,

@@ -79,6 +79,7 @@ impl Smoke {
             }
             _ => list = list.child(says("That is too long to search for.".into())),
         }
+        let list = list.child(self.shell.indicators.finder.thumb());
         let field = div()
             .flex()
             .flex_none()

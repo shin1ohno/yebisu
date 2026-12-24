@@ -186,6 +186,9 @@ impl Smoke {
         if let Err(error) = self.open_finder_session(window, cx) {
             self.terminal.live.status = error.to_string();
         }
+        if let Some(session) = &self.actions.palette.session {
+            self.shell.indicators.finder.share(&session.scroll);
+        }
         cx.notify();
     }
 

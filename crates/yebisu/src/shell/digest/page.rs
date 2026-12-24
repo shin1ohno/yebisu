@@ -217,6 +217,7 @@ impl Smoke {
         } else {
             list.child(asks.flex_none()).child(rest.flex_none())
         };
+        let list = list.child(self.shell.indicators.digest.thumb());
         let seen = |cx: &mut Context<Self>| {
             button("digest-seen", "Mark all seen", color::ACCENT)
                 .on_click(cx.listener(|this, _, window, cx| this.mark_all_seen(window, cx)))

@@ -16,7 +16,7 @@ use crate::{
         sidebar::{
             AgentIdentity, AgentRow,
             agent_icon::AgentIcon,
-            model::{AgentLine, HostLink, order_hosts},
+            model::{AgentLine, CAPTION_LIMIT, HostLink, order_hosts},
             view::host_entries,
         },
         sidebar_list::sources,
@@ -260,7 +260,7 @@ impl Smoke {
                     boot: entry.boot.clone(),
                     generation: entry.generation,
                     id: space.id.clone(),
-                    name: space.name.clone(),
+                    name: safe_text(&space.name, CAPTION_LIMIT),
                     folder: folder(view, &sessions, &space.id),
                     status: space.dot,
                     lost: entry.link != HostLink::Connected,
@@ -288,8 +288,11 @@ impl Smoke {
                 let member = |line: &AgentLine| {
                     let Facts { said, seq } = facts(&line.row.identity.pane);
                     let space = line.space_id.as_deref();
+                    let mut line = line.clone();
+                    line.shown = safe_text(&line.shown, CAPTION_LIMIT);
+                    line.space = line.space.map(|name| safe_text(&name, CAPTION_LIMIT));
                     Member {
-                        line: line.clone(),
+                        line,
                         boot: entry.boot.clone(),
                         generation: entry.generation,
                         folder: space.map_or_else(String::new, |id| folder(view, &sessions, id)),
