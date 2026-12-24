@@ -469,6 +469,7 @@ impl Smoke {
     }
 
     fn hosts_list_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.ask_host_states(cx);
         let busy = self.setup.busy;
         let mut rows = div()
             .id("hosts-rows")

@@ -1394,3 +1394,10 @@ with the same connections or was left. Return: Automatic, a terminal open.
 | G1 | Open yebisu and, within 30 s and with yebisu in front, end the process from Xcode or Instruments; open it again | Nothing is dialed. The terminal area shows the host and `The last launch did not finish · tap Reconnect`; Hosts and Settings open |
 | G2 | Tap Reconnect, wait 40 s, end the process the same way, open yebisu again | It connects by itself |
 | G3 | Open yebisu and force quit it from the app switcher within 10 s; open it again. On a Mac, quit with Command-Q instead | It connects by itself |
+
+## Which hosts answer (App Store review 12581314086, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Save one host that is on and one that is off; tap Hosts | `Checking…`, then `Reachable` with a green dot and, after the connect timeout, `No answer`; no terminal opens and the hosts' logs show no sign-in |
+| R2 | Return: Tap reconnect, force quit, open yebisu with no terminal | The list that opens by itself asks nobody; close it and tap Hosts, and it asks |

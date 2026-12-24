@@ -238,6 +238,7 @@ impl Smoke {
             disconnect(&mut view);
         }
         self.shell.herdr2.forget_host(host);
+        self.shell.hosts_sheet.states.forget(host);
         self.forget_sidebar_host(host, cx);
         cx.notify();
     }

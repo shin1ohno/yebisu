@@ -247,6 +247,11 @@ impl Smoke {
         self.terminal.reconnect.automatic && !self.launch.guard.holds()
     }
 
+    /// The launch is over and may ask hosts nobody tapped.
+    pub(crate) fn launch_may_ask(&self) -> bool {
+        matches!(self.launch.phase, Phase::Done) && self.launch_dials()
+    }
+
     /// Hosts that could not be read are not "no hosts": a restore, and the
     /// record written after it, would lose everything that was open.
     fn launch_inputs_ready(&self) -> bool {

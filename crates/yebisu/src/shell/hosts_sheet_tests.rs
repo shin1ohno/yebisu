@@ -16,6 +16,9 @@ mod footer;
 #[cfg(not(target_os = "ios"))]
 #[path = "hosts_sheet_tests/job_focus.rs"]
 mod job_focus;
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/reachability.rs"]
+mod reachability;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
 #[path = "hosts_sheet_tests/ssh_options.rs"]

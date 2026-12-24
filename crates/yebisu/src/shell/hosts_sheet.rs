@@ -22,6 +22,7 @@ mod escape;
 mod field_paint;
 mod field_selection;
 pub(crate) mod first_run;
+pub(crate) mod host_state;
 mod host_suggestions;
 mod install_guide;
 mod job_focus;
@@ -110,11 +111,14 @@ pub(crate) struct HostsSheetState {
     pub(crate) delete: Option<delete::DeleteConfirm>,
     /// Each Hosts row's sideways scroll (a left swipe shows its Delete).
     pub(crate) swipes: delete::Swipes,
+    /// Which saved hosts answer.
+    pub(crate) states: host_state::HostStates,
 }
 
 impl HostsSheetState {
     pub(crate) fn open_list(&mut self) {
         self.list_open = true;
+        self.states.opened();
     }
 
     pub(crate) fn open_add(&mut self, mode: SheetMode, host: &str) {
@@ -133,6 +137,7 @@ impl HostsSheetState {
 
     pub(crate) fn close(&mut self) {
         self.list_open = false;
+        self.states.closed();
         self.add = None;
         self.delete = None;
         self.swipes.close_all();
@@ -273,6 +278,7 @@ impl Smoke {
     /// Footer Hosts: open the host list. `true` means handled.
     pub(crate) fn open_hosts(&mut self, cx: &mut Context<Self>) -> bool {
         self.shell.hosts_sheet.open_list();
+        self.shell.hosts_sheet.states.tapped();
         self.shell.hosts_sheet.over_terminal = self.terminal.open;
         self.hosts_sheet_takes_input();
         cx.notify();
