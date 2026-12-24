@@ -3,8 +3,9 @@
 use crate::{
     Key, Overlay, OverlayCell, Style,
     apply::State,
-    engine::Lock,
-    field::{Field, faint},
+    boxed,
+    engine::{Lock, sent_copies},
+    field::{Field, Wrap, faint},
     grid::{Caret, CaretKind, Grid},
     line::Line,
 };
@@ -20,6 +21,9 @@ pub(crate) fn fit(
     states: &[&State],
     fixed: bool,
 ) -> Option<usize> {
+    if let Wrap::Box(shape) = lock.field.wrap {
+        return boxed::fit(shape, grid, caret, states);
+    }
     let laid: Vec<_> = states
         .iter()
         .map(|state| lock.field.lay(&state.line, grid.rows))
@@ -73,6 +77,9 @@ pub(crate) fn fit(
 
 /// How often `line`, if something is typed on it, stands above the caret.
 pub(crate) fn copies(grid: &Grid, caret: Caret, field: Field, line: &Line) -> usize {
+    if let Wrap::Box(shape) = field.wrap {
+        return sent_copies(grid, shape, line);
+    }
     let Some(laid) = field.lay(line, grid.rows) else {
         return 0;
     };
@@ -99,6 +106,9 @@ fn same_symbol(shown: &str, guessed: &str) -> bool {
 
 /// `state` as the screen has it: the server's own styles, nothing guessed.
 pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
+    if let Wrap::Box(shape) = field.wrap {
+        return shape.confirmed(grid, state);
+    }
     if let Some(laid) = field.lay(&state.line, grid.rows) {
         for (glyph, &(x, y)) in state.line.glyphs.iter_mut().zip(&laid.places) {
             glyph.guess = false;
@@ -195,6 +205,9 @@ pub(crate) fn echoed(
 
 /// The cells in which `state` differs from the confirmed screen.
 pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay> {
+    if let Wrap::Box(shape) = lock.field.wrap {
+        return shape.overlay(grid, lock.caret, state);
+    }
     let base = lock.field.lay(&lock.base.line, grid.rows)?;
     let laid = lock.field.lay(&state.line, grid.rows)?;
     let mut cells = Vec::new();

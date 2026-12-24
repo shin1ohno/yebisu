@@ -2,6 +2,8 @@
 
 use crate::{
     Style,
+    boxed::Shape,
+    boxfind::{self, Sight},
     grid::{Caret, Grid},
     line::{Glyph, Line},
 };
@@ -18,6 +20,8 @@ pub(crate) enum Wrap {
     Unknown,
     /// The next row starts at the field's `cont` column, mid-word if need be.
     Char,
+    /// An agent's input box, which has its own rules.
+    Box(Shape),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +50,9 @@ impl Field {
     /// Places `line`; `None` when a glyph has no known place, or would need
     /// the screen to scroll.
     pub(crate) fn lay(&self, line: &Line, rows: u16) -> Option<Laid> {
+        if let Wrap::Box(shape) = self.wrap {
+            return shape.lay(line, rows);
+        }
         let (mut x, mut y) = (self.left, self.top);
         let mut places = Vec::with_capacity(line.glyphs.len());
         let mut caret = None;
@@ -113,6 +120,11 @@ pub(crate) fn faint(style: Style) -> bool {
 /// Reads the caret's line. The text starts at the screen's edge, prompt
 /// included: what of it is editable is the tracker's knowledge (`floor`).
 pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
+    match boxfind::find(grid, caret) {
+        Sight::Open(found) => return Some(found),
+        Sight::Closed => return None,
+        Sight::None => {}
+    }
     let wrapped = |y: u16| {
         grid.cols
             .checked_sub(1)

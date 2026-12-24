@@ -18,6 +18,9 @@
 //! has no clock, no thread and no I/O.
 
 mod apply;
+mod boxed;
+mod boxfind;
+mod boxkeys;
 mod counters;
 mod draw;
 mod engine;
@@ -33,6 +36,7 @@ mod overlay;
 mod rtt;
 mod screen;
 mod sym;
+mod wrap;
 
 pub use counters::{BUCKETS_MS, Counters};
 pub use engine::Engine;
@@ -40,3 +44,6 @@ pub use error::{Error, Result};
 pub use key::{Key, Mods, Named};
 pub use overlay::{Overlay, OverlayCell};
 pub use screen::{Cell, Cursor, Hint, Screen, Style};
+
+#[cfg(all(test, feature = "herdr"))]
+mod box_lab_tests;

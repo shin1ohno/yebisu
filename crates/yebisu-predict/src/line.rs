@@ -59,6 +59,8 @@ pub(crate) struct Line {
     pub(crate) caret: usize,
     /// Glyphs before this index are not known to be editable (a prompt).
     pub(crate) floor: usize,
+    /// The column a run of up and down keys in a box keeps to.
+    pub(crate) goal: Option<u16>,
 }
 
 impl Line {

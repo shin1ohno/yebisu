@@ -1,6 +1,6 @@
 //! The engine's own copy of the last confirmed screen.
 
-use crate::{Cursor, Screen, Style, sym::Sym};
+use crate::{Cursor, Screen, Style, boxfind::Outside, sym::Sym};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
@@ -34,6 +34,8 @@ pub(crate) struct Grid {
     pub(crate) rows: u16,
     slots: Vec<Slot>,
     pub(crate) caret: Option<Caret>,
+    /// What is known about input boxes beside the cells.
+    pub(crate) outside: Outside,
 }
 
 impl Grid {

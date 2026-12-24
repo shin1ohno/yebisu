@@ -3,7 +3,7 @@
 
 use crate::{Key, Named, grid::Grid, line::Line};
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
 };
 
@@ -24,11 +24,18 @@ pub(crate) enum Edit {
     Insert,
     InsertInside,
     KillEnd,
+    KillNext,
+    KillPart,
     KillStart,
     KillWord,
     MoveLeft,
     MoveRight,
+    Newline,
     Paste,
+    RowDown,
+    RowEnd,
+    RowStart,
+    RowUp,
     Wide,
     WordLeft,
     WordRight,
@@ -65,6 +72,8 @@ struct Record {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Learned {
     echoing: HashMap<u64, u32>,
+    /// Boxes that were seen to ignore typing; the next echo clears them.
+    mute: HashSet<u64>,
     edits: HashMap<(u64, Edit), Record>,
 }
 
@@ -73,12 +82,21 @@ impl Learned {
         if self.echoing.len() >= MAX_PROMPTS {
             self.echoing.clear();
         }
+        self.mute.remove(&prompt);
         let count = self.echoing.entry(prompt).or_default();
         *count = count.saturating_add(1);
     }
 
     pub(crate) fn silent(&mut self, prompt: u64) {
         self.echoing.remove(&prompt);
+        if self.mute.len() >= MAX_PROMPTS {
+            self.mute.clear();
+        }
+        self.mute.insert(prompt);
+    }
+
+    pub(crate) fn is_mute(&self, prompt: u64) -> bool {
+        self.mute.contains(&prompt)
     }
 
     pub(crate) fn echoes(&self, prompt: u64) -> bool {
@@ -103,9 +121,11 @@ impl Learned {
         record.streak = 0;
     }
 
-    /// Whether a guess of this kind may be drawn.
-    pub(crate) fn reliable(&self, prompt: u64, edit: Edit) -> bool {
+    /// Whether a guess of this kind may be drawn. `boxed`: the program is
+    /// one whose keys are known, so only its version may differ.
+    pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool) -> bool {
         match self.edits.get(&(prompt, edit)) {
+            None if boxed => !matches!(edit, Edit::First(_)),
             None => !edit.needs_proof(),
             Some(record) if record.bad == 0 => true,
             Some(record) => record.streak >= RETRY.saturating_mul(record.bad),
