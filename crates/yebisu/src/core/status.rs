@@ -143,6 +143,8 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// The parent, names, folder and size of each terminal (`kin::facts`).
     facts: Arc<Facts>,
+    /// Counts the lists.
+    serial: u64,
 }
 
 impl StatusMailbox {
@@ -187,6 +189,12 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The number of the last list, and what it says (`keep.rs`).
+    pub(super) fn sizes(&self) -> (u64, Arc<Facts>) {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        (listing.serial, listing.facts.clone())
+    }
+
     /// Keeps what `terminals`, one list of the core whose id and name are
     /// `own`, says beside the statuses: which live terminals run a program
     /// or an agent (Close Space, #249), the process of each, the terminal
@@ -196,15 +204,17 @@ impl StatusMailbox {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         let facts = super::kin::facts(terminals, own);
-        let next = Listing {
+        let mut next = Listing {
             pids: terminals
                 .iter()
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
             facts: Arc::new(facts),
+            serial: 0,
         };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        next.serial = listing.serial + 1;
         if listing.facts != next.facts {
             self.described.store(true, Ordering::Release);
         }

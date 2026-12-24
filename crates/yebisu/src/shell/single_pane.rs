@@ -384,11 +384,12 @@ impl Smoke {
         }
         self.shell.single_pane.waiting_for_width = false;
         if self.terminal.core_mode {
+            let (cell_width, cell_height) = self.terminal.own_cell();
             self.publish_core_column(ColumnMetrics {
                 width,
                 height,
-                cell_width: self.terminal.geometry.cell_width,
-                cell_height: self.terminal.geometry.cell_height,
+                cell_width,
+                cell_height,
                 focus_only: self.pager_available_at(window),
             });
             return;

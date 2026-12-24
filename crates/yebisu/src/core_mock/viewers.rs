@@ -33,6 +33,8 @@ struct State {
     sizes: Option<BTreeMap<String, (u16, u16)>>,
     /// More fields of a terminal's record, such as its parent.
     records: BTreeMap<String, Value>,
+    /// What the program of a terminal asked for: part of every first paint.
+    modes: BTreeMap<String, String>,
 }
 
 /// Shared by every connection of a [`super::Host`].
@@ -121,6 +123,18 @@ impl Viewers {
     /// Whether an attach reply reports the terminal's own size.
     pub(super) fn tracks_sizes(&self) -> bool {
         self.lock().sizes.is_some()
+    }
+
+    pub(super) fn modes(&self, terminal: &str) -> String {
+        self.lock().modes.get(terminal).cloned().unwrap_or_default()
+    }
+
+    /// The program of `terminal` asked for `modes` (escape sequences), which
+    /// every attach from now on paints first.
+    pub(crate) fn set_modes(&self, terminal: &str, modes: &str) {
+        self.lock()
+            .modes
+            .insert(terminal.to_owned(), modes.to_owned());
     }
 
     pub(crate) fn attaches(&self) -> Vec<Attached> {

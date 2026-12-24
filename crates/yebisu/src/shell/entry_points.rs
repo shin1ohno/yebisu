@@ -44,7 +44,9 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::ZoomPane
         | OverflowItem::ClosePane
         | OverflowItem::ResizePanes
-        | OverflowItem::PaneMap => None,
+        | OverflowItem::PaneMap
+        | OverflowItem::FitTab
+        | OverflowItem::KeepSize => None,
     }
 }
 

@@ -1,10 +1,12 @@
 //! The terminals opened last on this iPad, which search lists first, and the
-//! agents whose helpers are folded away: one small file, read and written on
+//! agents whose helpers are folded away, and the hosts whose tabs always fit:
+//! one small file, read and written on
 //! a background thread like the agent pins (`sidebar/pins.rs`).
 use crate::{
     Error, Result,
     app::Smoke,
     board::snapshot,
+    core::size_rule,
     shell::{HerdrKind, sidebar::AgentIdentity},
 };
 use gpui::Context;
@@ -14,6 +16,7 @@ use std::{
     fs::{self, File},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::Ordering,
     time::{SystemTime, UNIX_EPOCH},
 };
 use yebisu_parity::jump::Recents;
@@ -23,6 +26,8 @@ const PENDING: &str = "yebisu-terminals.pending";
 const MAX_FILE: u64 = 256 * 1024;
 /// How many folded agents are kept; a longer set keeps its first ones.
 const FOLDED: usize = 256;
+/// How many hosts can be set to fit.
+const FITTED: usize = 256;
 /// The longest host or pane name read back, in bytes.
 const NAME_BYTES: usize = 512;
 
@@ -31,6 +36,8 @@ const NAME_BYTES: usize = 512;
 pub(crate) struct Kept {
     pub(crate) recents: Recents,
     pub(crate) folded: BTreeSet<AgentIdentity>,
+    /// The hosts whose tabs always take this iPad's size (`core/keep.rs`).
+    pub(crate) fitted: BTreeSet<String>,
 }
 
 fn invalid() -> Error {
@@ -51,7 +58,8 @@ impl Kept {
                 json!({"host": id.host, "herdr": kind, "pane": id.pane})
             })
             .collect();
-        json!({"recent": self.recents.to_json(), "folded": folded})
+        let fitted: Vec<&String> = self.fitted.iter().take(FITTED).collect();
+        json!({"recent": self.recents.to_json(), "folded": folded, "fitted": fitted})
     }
 
     fn from_json(value: &Value) -> Result<Self> {
@@ -79,7 +87,20 @@ impl Kept {
                 })
             })
             .collect();
-        Ok(Self { recents, folded })
+        let fitted = value.get("fitted").and_then(Value::as_array);
+        let fitted = fitted
+            .into_iter()
+            .flatten()
+            .take(FITTED)
+            .filter_map(Value::as_str)
+            .filter(|host| !host.is_empty() && host.len() <= NAME_BYTES)
+            .map(str::to_owned)
+            .collect();
+        Ok(Self {
+            recents,
+            folded,
+            fitted,
+        })
     }
 
     pub(super) fn load(root: &Path) -> Result<Self> {
@@ -138,6 +159,8 @@ enum Store {
 #[derive(Debug, Default)]
 pub(crate) struct RecentState {
     pub(crate) recents: Recents,
+    /// The hosts whose tabs always take this iPad's size.
+    fitted: BTreeSet<String>,
     /// Host, session or boot, and terminal of the last note.
     noted: Option<(String, String, String)>,
     store: Store,
@@ -189,7 +212,30 @@ impl Smoke {
     /// Nothing of a deleted saved host (#250) stays in the list.
     pub(crate) fn forget_recent_host(&mut self, host: &str, cx: &mut Context<Self>) {
         self.shell.search.recent.recents.forget_host(host);
+        if self.shell.search.recent.fitted.remove(host) {
+            size_rule(host).store(true, Ordering::Release);
+        }
         self.save_recents(cx);
+    }
+
+    /// Whether the tabs of the host on the screen keep the size they have on
+    /// the computer until this iPad types there.
+    pub(crate) fn keeps_computer_size(&self) -> bool {
+        size_rule(&self.terminal.reconnect.target).load(Ordering::Acquire)
+    }
+
+    /// The setting of the host on the screen. Its open tab follows at once.
+    pub(crate) fn set_keeps_computer_size(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let host = self.terminal.reconnect.target.clone();
+        size_rule(&host).store(keep, Ordering::Release);
+        let fitted = &mut self.shell.search.recent.fitted;
+        if keep {
+            fitted.remove(&host);
+        } else {
+            fitted.insert(host);
+        }
+        self.save_recents(cx);
+        cx.notify();
     }
 
     fn load_recents(&mut self, cx: &mut Context<Self>) {
@@ -237,6 +283,10 @@ impl Smoke {
             let _ = recents.note(&item.host, &item.session, &item.address, item.at_ms);
         }
         state.recents = recents;
+        for host in &kept.fitted {
+            size_rule(host).store(false, Ordering::Release);
+            state.fitted.insert(host.clone());
+        }
         self.shell
             .sidebar
             .folded
@@ -263,6 +313,7 @@ impl Smoke {
         let next = Kept {
             recents: state.recents.clone(),
             folded: self.shell.sidebar.folded.clone(),
+            fitted: state.fitted.clone(),
         };
         if *writing || *saved == next {
             return;

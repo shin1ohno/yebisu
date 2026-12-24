@@ -358,7 +358,7 @@ impl Smoke {
             (height - room - metric::INSET).max(0.),
         );
         let (size, _) = self.terminal_font_metrics(window);
-        let cell = self.terminal.geometry.cell_width / size;
+        let cell = self.terminal.own_cell().0 / size;
         let text = (size, (cell > 0.2 && cell < 2.).then_some(cell));
         let body = self.mapped_body(&shown, area, text, cx);
         let panel = div()

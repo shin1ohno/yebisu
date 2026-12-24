@@ -19,6 +19,7 @@ fn kept() -> Kept {
         kind: HerdrKind::Herdr2,
         pane: "default\0t7".into(),
     });
+    kept.fitted.insert("mini".into());
     kept
 }
 

@@ -231,6 +231,7 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_size_chip(cx))
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))

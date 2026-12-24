@@ -8,6 +8,7 @@ pub(crate) mod mini;
 pub(crate) mod model;
 mod paint;
 pub(crate) mod sheet;
+mod size_chip;
 
 /// The open pane map.
 #[derive(Debug, Default)]

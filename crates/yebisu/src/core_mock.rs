@@ -512,8 +512,10 @@ impl Host {
                         } else {
                             String::new()
                         };
+                        let asked =
+                            viewers.modes(channels.get(&channel).map_or("", String::as_str));
                         let output = format!(
-                            "{modes}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
+                            "{modes}{asked}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
                             channels
                                 .get(&channel)
                                 .map(String::as_str)

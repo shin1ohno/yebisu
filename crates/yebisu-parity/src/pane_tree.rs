@@ -12,7 +12,9 @@
 use serde_json::{Value, json};
 
 mod geometry;
+mod natural;
 pub use geometry::{Direction, Divider, Layout, across, drag, layout, neighbour, step};
+pub use natural::{NATURAL_CELLS, Natural, natural};
 
 /// `Row` puts children side by side (Split right), `Column` stacks them
 /// (Split down).

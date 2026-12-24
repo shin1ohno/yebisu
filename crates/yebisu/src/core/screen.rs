@@ -57,9 +57,10 @@ impl Screen {
         }
     }
 }
-/// A tab's panes as drawn in one frame: the tree's cell layout, and whether
-/// one pane takes the whole frame.
+/// A tab's panes as drawn in one frame: the frame's size, the tree's cell
+/// layout, and whether one pane takes the whole frame.
 pub(super) struct Arranged {
+    pub(super) frame: Size,
     pub(super) layout: Layout,
     pub(super) single: bool,
 }
@@ -75,11 +76,52 @@ pub(super) struct Arranged {
 /// neighbours (plan v2 7.14), so this rule, the size sent and the rect drawn
 /// agree. A frame too small to hold the panes and their lines is one pane.
 pub(super) fn arrange(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
+    watched(saved, column).unwrap_or_else(|| fitted(size, saved, column))
+}
+
+/// The layout of a tab that keeps the size it has on the computer: every
+/// pane at its own size, or the drawn pane alone where one pane is drawn at
+/// a time. `None` for a tab of this iPad's size.
+fn watched(saved: &Saved, column: Option<ColumnMetrics>) -> Option<Arranged> {
+    let sizes = saved.watched.as_ref()?;
+    let count = saved.ids.len();
+    let narrow = column.is_some_and(|column| {
+        herdr2_pane_mode(column.width, count, column.focus_only) == PaneMode::Single
+    });
+    let tree = saved.layout()?;
+    let shared = (count > 1 && !saved.zoomed && !saved.protected && !narrow)
+        .then(|| pane_tree::natural(&tree, sizes))
+        .flatten();
+    if let Some(natural) = shared {
+        return Some(Arranged {
+            frame: Size::new(natural.cols, natural.rows).ok()?,
+            layout: natural.layout,
+            single: false,
+        });
+    }
+    let alone = pane_tree::natural(&Node::leaf("-"), sizes.get(saved.active..=saved.active)?)?;
+    Some(Arranged {
+        frame: Size::new(alone.cols, alone.rows).ok()?,
+        layout: Layout {
+            rects: alone.layout.rects.repeat(count),
+            dividers: Vec::new(),
+            fits: true,
+        },
+        single: count > 1,
+    })
+}
+
+/// The layout of a tab that has this iPad's size.
+fn fitted(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
     let cell = column.map(|c| (c.cell_width, c.cell_height));
     let tree = saved.layout().unwrap_or_else(|| Node::leaf("-"));
     let layout = pane_tree::layout(&tree, size.cols(), size.rows(), cell);
     let single = is_single(size, saved, (&tree, &layout), column);
-    Arranged { layout, single }
+    Arranged {
+        frame: size,
+        layout,
+        single,
+    }
 }
 
 fn is_single(
@@ -117,7 +159,7 @@ pub(super) fn sizes(
     saved: &Saved,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Vec<Option<Size>>> {
-    let arranged = arrange(size, saved, column);
+    let arranged = fitted(size, saved, column);
     let count = saved.ids.len().max(1);
     let sizes = (0..count)
         .map(|index| {
@@ -215,6 +257,7 @@ pub(super) fn publish_for(
         arrange(size, &drawn, column)
     };
     let single = arranged.single;
+    let size = arranged.frame;
     let blank = CellData {
         symbol: " ".into(),
         fg: 0,
@@ -425,6 +468,7 @@ pub(super) fn publish_for(
     // is refused above, through `focused_pane_id`).
     live.connected = screens.iter().any(|s| s.frame.is_some() || s.ended);
     live.input_epoch = epoch;
+    live.watching = saved.watched.is_some();
     live.snapshot = Some(Arc::new(snapshot));
     live.surface = Some(Arc::new(surface));
     live.keyboard_report_all = screens

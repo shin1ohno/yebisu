@@ -53,6 +53,8 @@ mod history_tests;
 mod history_transport;
 #[cfg(test)]
 mod image_tests;
+mod keep;
+pub(crate) use keep::rule as size_rule;
 pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
@@ -133,6 +135,8 @@ pub(crate) enum Command {
         reply: SyncSender<PasteOutcome>,
     },
     Resize(Size),
+    /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
+    TakeSize,
     Split,
     SplitInDirection(bool),
     NewTab,
@@ -336,6 +340,7 @@ struct SessionLists {
     notice: Option<String>,
     /// The live screens of the pane map and the peek (`preview.rs`).
     previews: preview::PreviewMailbox,
+    statuses: status::StatusMailbox,
 }
 
 impl SessionLists {
@@ -530,12 +535,14 @@ impl Session {
         let host = target.host.clone();
         let name = target.name.clone();
         let screens = preview::PreviewMailbox::default();
+        let statuses = status::StatusMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
             previews: screens.clone(),
+            statuses: statuses.clone(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -550,7 +557,6 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();

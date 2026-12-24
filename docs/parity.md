@@ -19,7 +19,12 @@ The owner asked for every screen and function of the official app in yebisu, wit
   send or Discard.
 - **Key bar**: a missing file means today's keys, on all three surfaces, byte for byte.
 - **Demo herd** speaks Herdr 2's protocol from inside the app, on a host name that never resolves, and is never saved.
-- **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only.
+- **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only. So does an
+  opened tab of the `herdr-app` document (Herdr 2): it is drawn whole at the computer's size, takes the iPad's with the
+  first key, a new pane or Fit to iPad, and is given back when another screen sizes it. A mouse event for a program that
+  reads the mouse goes through a viewer of the size the pane has. "Always fit to iPad" in the header menu is per host.
+  Tabs the computer does not show are sized at once. On Herdr 1 an opened tab still takes the iPad's size: its protocol
+  sends a client only what fits the size it asked for.
 - **Helpers** (Herdr 2's `parent`) are drawn under the agent that started them and fold away; a tap on one that is in no
   tab is a peek, with Open as tab. Herdr 1 does not say who started what, so its agents stay a flat list.
 - **The pane map** opens from the current tab's map, the header menu or Shift-Command-M. A Herdr 1 tab has a layout only

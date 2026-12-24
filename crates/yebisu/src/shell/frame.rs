@@ -390,6 +390,7 @@ impl Smoke {
                         .children(body.take())
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
+                        .children(self.render_size_chip(cx))
                         .children(self.render_url_card(window, cx)),
                 ),
                 ColumnSlot::EditBar => column,
