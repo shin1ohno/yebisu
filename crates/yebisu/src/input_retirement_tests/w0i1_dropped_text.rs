@@ -16,7 +16,7 @@ fn issue_555_typing_after_a_refused_retirement_asks_again_and_works(cx: &mut Tes
             panic!("not a Herdr 1 peer")
         };
         view.update_in(cx, |this, window, cx| {
-            adapter::prepare(this, window, cx);
+            adapter::prepare_ready(this, window, cx);
             this.replace_and_mark_text_in_range(None, "old", None, window, cx);
             this.unmark_text(window, cx);
             let ticket = this
@@ -63,7 +63,7 @@ fn issue_555_typing_after_a_refused_retirement_asks_again_and_works(cx: &mut Tes
 fn issue_555_text_held_for_a_tap_asks_for_nothing(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx, false);
     view.update_in(cx, |this, window, cx| {
-        adapter::prepare(this, window, cx);
+        adapter::prepare_ready(this, window, cx);
         this.terminal.input.hold_until_tap("This space was closed.");
         let before = requests(this);
         this.replace_text_in_range(None, "x", window, cx);

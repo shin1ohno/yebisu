@@ -97,7 +97,7 @@ fn issue_310_a_run_longer_than_the_command_queue_arrives_whole_and_in_order(
         .recv_timeout(Duration::from_secs(5))
         .unwrap_or_else(|e| panic!("the worker did not pause: {e}"));
     view.update_in(cx, |this, window, cx| {
-        adapter::prepare(this, window, cx);
+        adapter::prepare_ready(this, window, cx);
         for ch in run.chars() {
             this.replace_text_in_range(None, &ch.to_string(), window, cx);
         }
@@ -131,7 +131,7 @@ fn issue_310_a_long_run_arrives_whole_on_herdr_1(cx: &mut TestAppContext) {
         panic!("not a Herdr 1 peer")
     };
     view.update_in(cx, |this, window, cx| {
-        adapter::prepare(this, window, cx);
+        adapter::prepare_ready(this, window, cx);
         for ch in run.chars() {
             this.replace_text_in_range(None, &ch.to_string(), window, cx);
         }
@@ -142,6 +142,8 @@ fn issue_310_a_long_run_arrives_whole_on_herdr_1(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| {
             this.terminal.size = None;
             this.poll_terminal(cx);
+            this.refresh_terminal_input();
+            this.flush_terminal();
         });
         wire.drain_text(&mut got);
         std::thread::sleep(Duration::from_millis(5));

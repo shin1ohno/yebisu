@@ -21,8 +21,7 @@ fn act(
     callbacks: impl FnOnce(&mut Smoke, &mut Window, &mut Context<Smoke>),
 ) {
     view.update_in(cx, |this, window, cx| {
-        adapter::prepare(this, window, cx);
-        assert!(this.terminal.input.ready, "fixture: the terminal is ready");
+        adapter::prepare_ready(this, window, cx);
         callbacks(this, window, cx);
     });
 }

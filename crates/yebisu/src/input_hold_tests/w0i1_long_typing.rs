@@ -63,7 +63,7 @@ fn issue_562_korean_keeps_composing_over_minutes_of_output(cx: &mut TestAppConte
         );
         // Each composition stays open across output and a new snapshot.
         view.update_in(cx, |this, window, cx| {
-            this.terminal.size = None;
+            crate::discard_recovery_tests::prepare_ready(this, window, cx);
             match number % 20 {
                 9 => this.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx),
                 10 => this.replace_and_mark_text_in_range(None, "한", None, window, cx),
