@@ -37,8 +37,8 @@ fn arrived(steps: &str) -> Vec<String> {
 
 #[test]
 fn a_letter_arrives_once() {
-    assert_eq!(arrived("press:letter lift:letter"), ["A:a"]);
-    assert_eq!(arrived("soft-letter soft-return"), ["A:a", "A:<enter>"]);
+    assert_eq!(arrived("press:letter lift:letter"), ["A:1"]);
+    assert_eq!(arrived("soft-letter soft-return"), ["A:1", "A:<enter>"]);
 }
 
 /// find/regression_tests.rs d2, d5: the closing Escape stays with the UI and
@@ -49,7 +49,7 @@ fn escape_closes_find_and_the_next_letter_reaches_the_terminal() {
         arrived(
             "press:find lift:find press:letter lift:letter press:escape repeat lift:escape press:letter"
         ),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -69,7 +69,7 @@ fn settings_closed_over_find_leaves_the_focus_nowhere() {
 fn typing_during_a_switch_is_dropped() {
     assert_eq!(
         arrived("switch-tab:b press:letter lift:letter answer acquire press:letter"),
-        ["B:a"]
+        ["B:1"]
     );
 }
 
@@ -85,7 +85,7 @@ fn a_cut_composition_fences_until_the_view_is_replaced() {
     let (arrived, sim) = run(&format!(
         "{cut} press:letter lift:letter turn press:letter lift:letter accept"
     ));
-    assert_eq!(arrived, ["B:a"]);
+    assert_eq!(arrived, ["B:1"]);
     assert!(!sim.input.input().requires_gesture());
 }
 
@@ -95,7 +95,7 @@ fn a_cut_composition_fences_until_the_view_is_replaced() {
 fn letters_typed_before_the_palette_key_is_up_are_lost() {
     assert_eq!(
         arrived("open:palette press:escape press:letter lift:escape lift:letter turn press:letter"),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -104,7 +104,7 @@ fn letters_typed_before_the_palette_key_is_up_are_lost() {
 fn input_behind_a_cancelled_paste_is_dropped() {
     assert_eq!(
         arrived("press:paste lift:paste press:letter lift:letter paste-ready"),
-        ["A:<paste>", "A:a"]
+        ["A:<paste>", "A:1"]
     );
     assert!(
         arrived("press:paste lift:paste press:letter lift:letter remote-focus:b paste-ready")
@@ -120,7 +120,7 @@ fn a_failed_rename_holds_typing_until_a_tap() {
     assert!(arrived(&format!("{failed} press:letter lift:letter")).is_empty());
     assert_eq!(
         arrived(&format!("{failed} tap-terminal press:letter")),
-        ["A:a"]
+        ["A:1"]
     );
 }
 
@@ -130,6 +130,6 @@ fn a_failed_rename_holds_typing_until_a_tap() {
 fn a_resize_queues() {
     assert_eq!(
         arrived("resize press:letter lift:letter press:return lift:return frame"),
-        ["A:a", "A:<enter>"]
+        ["A:1", "A:<enter>"]
     );
 }
