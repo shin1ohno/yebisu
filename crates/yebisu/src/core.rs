@@ -39,6 +39,8 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
+#[cfg_attr(not(test), allow(dead_code))]
+mod herdr_doc_twins;
 pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]

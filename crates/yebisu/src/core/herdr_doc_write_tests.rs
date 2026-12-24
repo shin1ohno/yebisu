@@ -10,6 +10,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+#[path = "herdr_doc_shared_tests.rs"]
+mod shared;
+
 /// Generous for a loaded shared host; the waits below are far shorter.
 const BOUND: Duration = Duration::from_secs(10);
 /// The two spaces of `two-spaces.json`, and the first one's first tab.

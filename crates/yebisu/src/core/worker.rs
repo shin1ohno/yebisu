@@ -214,6 +214,7 @@ pub(super) fn run(
             .and_then(|mailbox| mailbox.since(&mut doc_seen))
         {
             let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
+            let arranged = doc_tabs::arranged(&workspace);
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
@@ -221,6 +222,9 @@ pub(super) fn run(
                     epoch += 1;
                     changed = true;
                 }
+                // The same panes in another tree (a divider moved in the
+                // desktop app): `changed` sends each its new size.
+                changed |= arranged != doc_tabs::arranged(&workspace);
                 persist = view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;

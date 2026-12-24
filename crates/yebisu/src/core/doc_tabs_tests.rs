@@ -5,7 +5,7 @@
 use super::{
     DocRows,
     doc_tabs::DocTabs,
-    herdr_doc::parse_view,
+    herdr_doc::{Applied, Intent, apply, check_write, parse_view},
     herdr_doc_sync::{DocSnapshot, Read},
     pane_tree::Axis,
     store::{self, DocView, Saved, Tab, Workspace},
@@ -480,4 +480,133 @@ fn issue_1536_a_new_tab_on_its_way_leaves_its_opener_drawn() {
     }
     doc.take(snapshot(&added, &["t1", "t2", "t3"]), &mut workspace);
     assert_eq!(workspace.active, 2, "the new tab once it is there");
+}
+
+/// herdr-app #1392: an agent adds a worker pane to the tab on screen. The
+/// focus stays on the terminal the user types to, wherever it now is.
+#[test]
+fn issue_1392_a_pane_added_elsewhere_keeps_the_focused_terminal() {
+    let value = fixture!("tree-three-panes");
+    let focused = |workspace: &Workspace| {
+        let layout = &workspace.tabs[0].layout;
+        (layout.ids[layout.active].as_str().to_owned(), layout.zoomed)
+    };
+    // (live before, focused, live after, focused then, still zoomed)
+    let cases: [(&[&str], usize, &[&str], &str, bool); 5] = [
+        (&["t1", "t2"], 1, &["t1", "t2", "t3"], "t2", true),
+        (&["t2", "t3"], 1, &["t1", "t2", "t3"], "t3", true),
+        (&["t1", "t2", "t3"], 1, &["t2", "t3"], "t2", true),
+        // The focused pane itself went: the pane in its place, and the
+        // panes it hid are drawn again.
+        (&["t1", "t2", "t3"], 1, &["t1", "t3"], "t3", false),
+        (&["t1", "t2", "t3"], 2, &["t1", "t2"], "t2", false),
+    ];
+    for (before, active, after, want, zoomed) in cases {
+        let mut workspace = Workspace::default();
+        let mut doc = DocTabs::default();
+        doc.take(snapshot(&value, before), &mut workspace);
+        workspace.tabs[0].layout.active = active;
+        workspace.tabs[0].layout.zoomed = true;
+        doc.take(snapshot(&value, after), &mut workspace);
+        assert_eq!(drawn(&workspace), [pair("1", after)]);
+        assert_eq!(
+            focused(&workspace),
+            (want.to_owned(), zoomed),
+            "{before:?} at {active}, then {after:?}"
+        );
+    }
+}
+
+/// Space `A` twice, first without a name, as in herdr-app #1560.
+fn twins() -> Value {
+    let block = |tab: &str, t: &str| {
+        serde_json::json!({"id": tab, "name": "", "root": {"id": tab, "type": "row",
+            "children": [{"id": format!("p{tab}"), "type": "block",
+                "content": {"terminal": t}}]}})
+    };
+    serde_json::json!({"spaces": [
+        {"id": "A", "name": "", "folder": "/w/alpha", "tabs": [block("tba", "t1")]},
+        {"id": "B", "name": "beta", "folder": "/w/beta", "tabs": [block("tbb", "t2")]},
+        {"id": "A", "name": "api", "folder": "/w/alpha",
+            "tabs": [block("tba", "t1"), block("tbc", "t3")]}
+    ]})
+}
+
+fn changed(value: &Value, intent: &Intent) -> Value {
+    match apply(value, intent) {
+        Ok(Applied::Changed(next)) => {
+            check_write(value, &next, intent).unwrap_or_else(|e| panic!("{intent:?}: {e}"));
+            next
+        }
+        other => panic!("{intent:?}: {other:?}"),
+    }
+}
+
+/// herdr-app #1560: a document that holds a space twice shows it once, with
+/// its name and every tab either copy has.
+#[test]
+fn issue_1560_a_space_the_document_holds_twice_shows_once() {
+    let mut workspace = Workspace::default();
+    workspace.doc_view.space = Some("A".into());
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&twins(), &["t1", "t2", "t3"]), &mut workspace);
+    let catalog = doc.catalog(&workspace).unwrap_or_else(|| panic!("catalog"));
+    let selected = catalog.selected.clone();
+    assert_eq!(selected.as_deref(), Some("A"));
+    let DocRows::Readable(spaces) = catalog.state else {
+        panic!("readable");
+    };
+    let rows = spaces
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str(), s.tabs.len()))
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [("A", "api", 2), ("B", "beta", 1)]);
+    let current = spaces.iter().filter(|s| Some(&s.id) == selected.as_ref());
+    assert_eq!(current.count(), 1);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1"]), pair("2", &["t3"])]);
+}
+
+/// herdr-app #1560: what the user does to that one row happens to every
+/// copy, and to nothing else in the document.
+#[test]
+fn issue_1560_rename_and_close_reach_every_copy_of_a_space() {
+    let before = twins();
+    let ids = |value: &Value| {
+        let spaces = value["spaces"].as_array().cloned().unwrap_or_default();
+        spaces.iter().map(|s| s["id"].clone()).collect::<Vec<_>>()
+    };
+    let closed = changed(&before, &Intent::RemoveSpace { id: "A".into() });
+    assert_eq!(ids(&closed), ["B"], "a copy outlived Close Space");
+    assert_eq!(closed["spaces"][0], before["spaces"][1]);
+    // One copy more or less gone than the intent's is refused.
+    let mut one = before.clone();
+    if let Some(spaces) = one["spaces"].as_array_mut() {
+        spaces.remove(0);
+    }
+    assert!(check_write(&before, &one, &Intent::RemoveSpace { id: "A".into() }).is_err());
+    let rename = Intent::RenameSpace {
+        id: "A".into(),
+        name: "ship".into(),
+    };
+    let renamed = changed(&before, &rename);
+    assert_eq!(renamed["spaces"][0]["name"], "ship");
+    assert_eq!(renamed["spaces"][2]["name"], "ship");
+    assert_eq!(renamed["spaces"][1], before["spaces"][1]);
+    assert!(matches!(apply(&renamed, &rename), Ok(Applied::Unchanged)));
+    let tab = Intent::RenameTab {
+        id: "tba".into(),
+        name: "logs".into(),
+    };
+    let renamed = changed(&before, &tab);
+    assert_eq!(renamed["spaces"][0]["tabs"][0]["name"], "logs");
+    assert_eq!(renamed["spaces"][2]["tabs"][0]["name"], "logs");
+    // Ended panes leave the copy they were read in.
+    let prune = Intent::PruneSpace {
+        id: "A".into(),
+        space: before["spaces"][2].clone(),
+        ended: vec!["t1".into()],
+    };
+    let pruned = changed(&before, &prune);
+    assert_eq!(pruned["spaces"][0], before["spaces"][0]);
+    assert_eq!(pruned["spaces"][2]["tabs"][0]["id"], "tbc");
 }

@@ -10,6 +10,7 @@ use super::{
     DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo, folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
+    herdr_doc_twins,
     openers::Openers,
     pane_tree::Node,
     status::StatusMailbox,
@@ -74,7 +75,7 @@ impl DocTabs {
     pub(super) fn take(&mut self, snapshot: DocSnapshot, workspace: &mut Workspace) -> bool {
         self.taken = match snapshot.read {
             Read::Readable(view) => Some(Taken::Readable {
-                view,
+                view: herdr_doc_twins::merged(view),
                 live: snapshot.live.into_iter().collect(),
                 busy: snapshot.busy.into_iter().collect(),
                 names: snapshot.names,
@@ -727,8 +728,9 @@ impl DocTabs {
     /// A tab per document tab with a live terminal: all its live terminals
     /// in depth-first order, as its own tree when that is terminals in rows
     /// and columns (N panes); any other tree is drawn one terminal at a time
-    /// and protected from changes (Design F). The pane focus and Zoom are
-    /// kept, and so is the direction of a tree yebisu cannot draw.
+    /// and protected from changes (Design F). The focus stays on its
+    /// terminal when panes come or go around it (herdr-app #1392), and Zoom
+    /// with it; so does the direction of a tree yebisu cannot draw.
     fn space_tabs(&self, view: &SpaceView, workspace: &Workspace) -> Vec<Tab> {
         let Some(Taken::Readable { live, .. }) = &self.taken else {
             return Vec::new();
@@ -752,10 +754,7 @@ impl DocTabs {
                 if ids.is_empty() || doc.id.is_empty() {
                     return None;
                 }
-                let kept = workspace
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.id == doc.id && tab.layout.ids == ids);
+                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
                 Some(Tab {
                     id: doc.id.clone(),
                     label: tab_name(&doc.name, index),
@@ -788,9 +787,14 @@ fn drawn_layout(
         _ => kept.is_some_and(|saved| saved.vertical),
     };
     let protected = doc.drawable == Drawable::Not || !doc.writable;
+    let focused = kept
+        .and_then(|saved| saved.ids.get(saved.active))
+        .and_then(|focused| ids.iter().position(|id| id == focused));
+    // Its terminal left the tab: the pane now in its place.
+    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len() - 1));
     Saved {
-        active: kept.map_or(0, |saved| saved.active.min(ids.len() - 1)),
-        zoomed: kept.is_some_and(|saved| saved.zoomed) && ids.len() > 1,
+        active: focused.unwrap_or_else(nearest),
+        zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,
         tree: tree.filter(|_| !protected && ids.len() > 1),
         protected,
         ids,
@@ -865,6 +869,14 @@ pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
     let tab = workspace.tabs.get(workspace.active)?;
     let ids = tab.layout.ids.iter().map(|id| id.as_str().to_owned());
     Some((tab.id.clone(), ids.collect()))
+}
+
+/// How the drawn tab's panes share the frame: its tree, or one pane alone.
+/// Panes that stay in the same order can still be given other sizes by
+/// another app (herdr-app #1696).
+pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, bool)> {
+    let layout = &workspace.tabs.get(workspace.active)?.layout;
+    Some((layout.layout(), layout.zoomed, layout.protected))
 }
 
 /// Design E: a named tab shows its name, an unnamed one its position.
