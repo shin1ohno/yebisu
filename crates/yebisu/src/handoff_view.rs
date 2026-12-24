@@ -300,7 +300,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
         }
         cx.notify();
     }
@@ -361,7 +361,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
         }
         if self.handoff.copy_on_select {
             self.copy_selection(cx);
@@ -509,6 +509,18 @@ mod touch_selection_matrix_tests;
 #[cfg(test)]
 #[path = "handoff_view/touch_selection_scroll_tests.rs"]
 mod touch_selection_scroll_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/multi_tap_tests.rs"]
+mod multi_tap_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/popup_selection_tests.rs"]
+mod popup_selection_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/keyboard_return_tests.rs"]
+mod keyboard_return_tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

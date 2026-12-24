@@ -11,6 +11,8 @@ mod composed_text;
 mod hangul;
 #[path = "hardware/held_backspace.rs"]
 mod held_backspace;
+#[path = "hardware/middle_click.rs"]
+mod middle_click;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
 #[path = "hardware/window.rs"]
