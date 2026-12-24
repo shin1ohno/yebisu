@@ -491,17 +491,18 @@ fn issue_1392_a_pane_added_elsewhere_keeps_the_focused_terminal() {
         let layout = &workspace.tabs[0].layout;
         (layout.ids[layout.active].as_str().to_owned(), layout.zoomed)
     };
-    // (live before, focused, live after, focused then, still zoomed)
-    let cases: [(&[&str], usize, &[&str], &str, bool); 5] = [
-        (&["t1", "t2"], 1, &["t1", "t2", "t3"], "t2", true),
-        (&["t2", "t3"], 1, &["t1", "t2", "t3"], "t3", true),
-        (&["t1", "t2", "t3"], 1, &["t2", "t3"], "t2", true),
+    // Live before, focused; live after, focused then, still zoomed.
+    type Case = (&'static [&'static str], usize, &'static [&'static str]);
+    let cases: [(Case, &str, bool); 5] = [
+        ((&["t1", "t2"], 1, &["t1", "t2", "t3"]), "t2", true),
+        ((&["t2", "t3"], 1, &["t1", "t2", "t3"]), "t3", true),
+        ((&["t1", "t2", "t3"], 1, &["t2", "t3"]), "t2", true),
         // The focused pane itself went: the pane in its place, and the
         // panes it hid are drawn again.
-        (&["t1", "t2", "t3"], 1, &["t1", "t3"], "t3", false),
-        (&["t1", "t2", "t3"], 2, &["t1", "t2"], "t2", false),
+        ((&["t1", "t2", "t3"], 1, &["t1", "t3"]), "t3", false),
+        ((&["t1", "t2", "t3"], 2, &["t1", "t2"]), "t2", false),
     ];
-    for (before, active, after, want, zoomed) in cases {
+    for ((before, active, after), want, zoomed) in cases {
         let mut workspace = Workspace::default();
         let mut doc = DocTabs::default();
         doc.take(snapshot(&value, before), &mut workspace);
