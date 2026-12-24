@@ -2,7 +2,7 @@
 
 use super::{
     Append,
-    reader::{self, Fault, Item},
+    reader::{self, Item},
     recover::{Recovered, Recovery},
 };
 use crate::{
@@ -49,17 +49,19 @@ impl Writer {
         let newest = names.len().saturating_sub(2);
         let mut recovery = Recovery::default();
         let mut last = 0;
-        let mut damaged_end = None;
-        for item in reader::Reader::over(&folder, names[newest..].to_vec()) {
+        let mut damaged_end = false;
+        let mut lines = reader::Reader::over(&folder, names[newest..].to_vec());
+        for item in &mut lines {
             match item? {
                 Item::Line(line) => {
                     last = last.max(line.seq);
-                    damaged_end = None;
+                    damaged_end = false;
                     recovery.take(&line.event);
                 }
-                Item::Damaged(damage) => damaged_end = Some(damage),
+                Item::Damaged(_) => damaged_end = true,
             }
         }
+        let unended = lines.is_unended();
         let mut files = Files {
             folder,
             current: None,
@@ -74,12 +76,12 @@ impl Writer {
             last,
             _lock: lock,
         };
-        if let Some(damage) = damaged_end {
-            // The torn line stays as it is, because this record only grows. The
-            // next line must not continue it.
-            if damage.fault == Fault::Torn && names.last() == Some(&damage.file) {
-                writer.files.append(b"\n", String::new())?;
-            }
+        // A torn line stays as it is, because this record only grows. The next
+        // line must not continue it.
+        if unended {
+            writer.files.append(b"\n", String::new())?;
+        }
+        if damaged_end {
             writer.append(&[Event::Gap {
                 source: "record".to_owned(),
             }])?;

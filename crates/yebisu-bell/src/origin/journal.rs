@@ -32,6 +32,15 @@ impl Journal {
 
     /// Writes what has happened, now or as soon as the disk works again.
     pub(super) async fn note(&mut self, events: Vec<Event>) {
+        self.owe(events);
+        let lines = self.owed.clone();
+        if self.record.append_all(lines).await.is_ok() {
+            self.owed.clear();
+        }
+    }
+
+    /// Keeps what has happened for the next line that can be written.
+    pub(super) fn owe(&mut self, events: Vec<Event>) {
         self.owed.extend(events);
         if self.owed.len() > MAX_OWED {
             let lost = self.owed.len() - MAX_OWED;
@@ -42,10 +51,6 @@ impl Journal {
                     source: "record".to_owned(),
                 },
             );
-        }
-        let lines = self.owed.clone();
-        if self.record.append_all(lines).await.is_ok() {
-            self.owed.clear();
         }
     }
 }

@@ -97,6 +97,8 @@ pub struct Reader {
     held: Option<Line>,
     /// The number of the last line; `None` when the start is not in these files.
     last: Option<u64>,
+    /// The file read last does not end with a line feed.
+    unended: bool,
 }
 
 impl Reader {
@@ -107,7 +109,14 @@ impl Reader {
             open: None,
             held: None,
             last: None,
+            unended: false,
         }
+    }
+
+    /// Whether the next line written to the newest file would continue an older
+    /// one. Known once everything is read.
+    pub(super) fn is_unended(&self) -> bool {
+        self.unended
     }
 
     fn next_item(&mut self) -> Result<Option<Item>> {
@@ -123,6 +132,7 @@ impl Reader {
                 let file = paths::no_links(OpenOptions::new().read(true))
                     .open(&path)
                     .map_err(paths::failed("open", &path))?;
+                self.unended = false;
                 self.open = Some(Open {
                     name,
                     path,
@@ -137,6 +147,7 @@ impl Reader {
                 continue;
             };
             open.line += 1;
+            self.unended = matches!(found, Found::Unended(_));
             let damaged = |fault| {
                 Item::Damaged(Damage {
                     file: open.name.clone(),
@@ -144,13 +155,15 @@ impl Reader {
                     fault,
                 })
             };
-            let line: Line = match found {
-                Found::Torn => return Ok(Some(damaged(Fault::Torn))),
+            let (bytes, fault) = match found {
+                Found::Whole(bytes) => (bytes, Fault::Unreadable),
+                // A write can also be cut right before its line feed. Then the
+                // line is there, and its number is used.
+                Found::Unended(bytes) => (bytes, Fault::Torn),
                 Found::TooLong => return Ok(Some(damaged(Fault::Unreadable))),
-                Found::Whole(bytes) => match serde_json::from_slice(&bytes) {
-                    Ok(line) => line,
-                    Err(_) => return Ok(Some(damaged(Fault::Unreadable))),
-                },
+            };
+            let Ok(line) = serde_json::from_slice::<Line>(&bytes) else {
+                return Ok(Some(damaged(fault)));
             };
             let expected = self.last.map(|last| last.saturating_add(1));
             self.last = Some(self.last.unwrap_or(0).max(line.seq));
@@ -181,8 +194,9 @@ impl Iterator for Reader {
 
 enum Found {
     Whole(Vec<u8>),
+    /// The file ends here without a line feed.
+    Unended(Vec<u8>),
     TooLong,
-    Torn,
 }
 
 /// Reads up to the next line feed, but never keeps more than one line's worth.
@@ -199,7 +213,7 @@ fn next_line(file: &mut BufReader<File>) -> io::Result<Option<Found>> {
     loop {
         skipped.clear();
         if file.by_ref().take(most).read_until(b'\n', &mut skipped)? == 0 {
-            return Ok(Some(Found::Torn));
+            return Ok(Some(Found::Unended(bytes)));
         }
         if skipped.last() == Some(&b'\n') {
             return Ok(Some(Found::TooLong));

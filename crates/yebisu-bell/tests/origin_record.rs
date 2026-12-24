@@ -300,6 +300,29 @@ async fn every_month_has_a_file_and_the_order_survives_a_wrong_clock() {
     assert_eq!(count("2027-01.jsonl"), 3);
 }
 
+/// A crash at the turn of a month can tear the old file and leave the new one
+/// empty. Only the end of the newest file is where the next line goes.
+#[tokio::test]
+async fn an_empty_new_file_is_not_repaired_for_the_old_one() {
+    let temp = Temp::new();
+    let clock = FakeClock::at(WALL);
+    let (record, _) = open(&temp, &clock, 1);
+    record.append(gap(1)).await.unwrap();
+    drop(record);
+    let old = file(&temp, "2026-12.jsonl");
+    let whole = fs::read(&old).unwrap();
+    fs::write(&old, &whole[..whole.len() - 7]).unwrap();
+    let new = file(&temp, "2027-01.jsonl");
+    fs::write(&new, "").unwrap();
+    let clock = FakeClock::at(NEXT_YEAR);
+    let (record, _) = reopen(&temp, &clock, 2);
+    record.append(gap(2)).await.unwrap();
+    let written = fs::read_to_string(&new).unwrap();
+    assert_eq!(written.lines().count(), 2);
+    assert!(written.lines().all(|line| !line.is_empty()));
+    assert_eq!(fs::read(&old).unwrap().len(), whole.len() - 7);
+}
+
 #[tokio::test]
 async fn a_failed_write_is_heard_and_leaves_no_trace() {
     let temp = Temp::new();

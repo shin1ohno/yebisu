@@ -73,7 +73,6 @@ fn heal(mut disk: mpsc::Receiver<Append>) {
 /// was full, never reached a device; the record must at least say that
 /// something was missed, or the week's result is better than the truth.
 #[tokio::test]
-#[ignore = "finding: a question whose wait line cannot be written leaves no gap in the record"]
 async fn a_question_that_could_not_be_recorded_is_admitted_later() {
     let (mut rig, mut disk) = Setup::default().start_on();
     write(&mut disk).await;
@@ -115,7 +114,6 @@ async fn a_question_that_could_not_be_recorded_is_admitted_later() {
 /// The phone gave up on `allow` while the disk stood still, and the person then
 /// denied. The abandoned `allow` must not win minutes later.
 #[tokio::test]
-#[ignore = "finding: an answer that its device gave up on is applied once the disk works again"]
 async fn an_abandoned_answer_is_not_applied_later() {
     let (mut rig, mut disk) = Setup::default().start_on();
     write(&mut disk).await;
@@ -155,7 +153,6 @@ async fn an_abandoned_answer_is_not_applied_later() {
 /// The time is read before the origin waits for the disk to note another
 /// question's expiry, and then used to decide.
 #[tokio::test]
-#[ignore = "finding: an answer is accepted after its question expired, when the disk was slow"]
 async fn a_question_that_expires_during_a_slow_write_takes_no_answer() {
     let (mut rig, mut disk) = Setup::default().start_on();
     write(&mut disk).await;
@@ -190,7 +187,6 @@ async fn a_question_that_expires_during_a_slow_write_takes_no_answer() {
 /// `unknown` means that the agent may have the answer. This one was never even
 /// looked at, and the record has no line about it.
 #[tokio::test]
-#[ignore = "finding: an answer that arrives during a stop is held for seconds and then called unknown"]
 async fn an_answer_during_a_stop_is_refused_at_once() {
     let mut rig = Rig::start();
     rig.snapshot().await;
@@ -225,7 +221,6 @@ async fn an_answer_during_a_stop_is_refused_at_once() {
 /// The record's `answerable` separates questions a person could not answer from
 /// those nobody answered.
 #[tokio::test]
-#[ignore = "finding: a wait counts as answerable although no answer fits its card"]
 async fn a_question_with_a_part_that_takes_no_answer_is_not_answerable() {
     let mut rig = Rig::start();
     rig.snapshot().await;

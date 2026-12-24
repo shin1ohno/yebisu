@@ -68,13 +68,27 @@ async fn a_wait_that_cannot_be_recorded_stays_at_the_terminal() {
         Channel::Once(channel),
     ))
     .await;
-    refuse(&mut disk).await;
+    let refused = refuse(&mut disk).await;
+    let [Event::Wait { question, .. }] = refused.as_slice() else {
+        panic!("{refused:?}");
+    };
     // The hook hears at once that nobody will answer over it.
     assert!(soon(answer).await.is_err());
     rig.poke().await;
     assert!(rig.events.try_recv().is_err(), "a device heard of it");
-    // The disk works again, and so does everything else.
-    ask(&mut rig, &mut disk).await;
+    // The disk works again, and so does everything else. The record first makes
+    // up for the question that no device got.
+    let (_, lines) = tokio::join!(rig.ask(approval("ls")), write(&mut disk));
+    let source = "claude_hook".to_owned();
+    let (by, reason) = (EndedBy::AgentGone, Closed::Withdrawn);
+    let resolved = Event::Resolved {
+        question: *question,
+        by,
+        reason,
+    };
+    let owed = [refused[0].clone(), Event::Gap { source }, resolved];
+    assert_eq!(lines[..3], owed);
+    assert!(matches!(lines[3..], [Event::Wait { .. }]));
 }
 
 #[tokio::test]

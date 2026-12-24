@@ -1,6 +1,7 @@
 //! Answers in the owner task: decide, record, hand over once, report.
 
 use super::{
+    post::Turn,
     questions,
     task::{Owner, resolved},
 };
@@ -66,13 +67,22 @@ impl Presses {
 }
 
 impl Owner {
-    pub(super) async fn answer(&mut self, answer: Answer, reply: oneshot::Sender<Outcome>) {
-        let now = self.clock.mono_ms();
+    pub(super) async fn answer(
+        &mut self,
+        answer: Answer,
+        turn: Turn,
+        reply: oneshot::Sender<Outcome>,
+    ) {
         // Before the desk does it silently: an expiry has lines and an event.
-        self.expire(now).await;
+        let now = self.expire().await;
+        // The disk may have taken so long that the person gave up and thought
+        // again. Then this answer must not win against the one they gave since.
+        if !turn.take() {
+            return;
+        }
         let keys = self.roster.borrow().get(&answer.device).cloned();
         match self.desk.decide(&answer, keys.as_ref(), now) {
-            Decision::Commit(commit) => self.commit(&answer, commit, reply).await,
+            Decision::Commit(commit) => self.commit(&answer, commit, turn, reply).await,
             // The same press again, while its first copy is being handed over.
             Decision::InProgress => self.presses.wait(answer.question, reply),
             Decision::Final(outcome) => {
@@ -93,11 +103,16 @@ impl Owner {
     /// The desk has accepted the answer and takes no other for this question.
     /// The commit reaches the disk before the answer can reach the agent, so a
     /// crash in between is seen as `unknown` and never as unanswered.
-    async fn commit(&mut self, answer: &Answer, commit: Commit, reply: oneshot::Sender<Outcome>) {
+    async fn commit(
+        &mut self,
+        answer: &Answer,
+        commit: Commit,
+        turn: Turn,
+        reply: oneshot::Sender<Outcome>,
+    ) {
         let question = commit.question;
         let content = content(answer);
         self.presses.recorded(commit.device, commit.request);
-        self.presses.wait(question, reply);
         let lines = vec![
             received(answer),
             Event::Committed {
@@ -118,7 +133,7 @@ impl Owner {
                     resolved(question, Closed::Withdrawn),
                 ])
                 .await;
-            self.presses.reply(&question, Outcome::Unknown);
+            let _ = reply.send(Outcome::Unknown);
             self.forget_live(
                 question,
                 Closed::Withdrawn,
@@ -126,14 +141,22 @@ impl Owner {
             );
             return;
         }
+        // The commit itself may have waited longer than anybody does. What came
+        // too late, or for nobody, stays with the agent, which asks at its
+        // terminal. The person hears `unknown`, which sends them there.
+        let too_late = turn.is_over() || reply.is_closed();
+        self.presses.wait(question, reply);
         let channel = self.questions.get_mut(&question).and_then(|live| {
             live.press = Some(questions::Press {
                 device: commit.device,
                 request: commit.request,
                 content,
             });
-            live.channel.take()
+            if too_late { None } else { live.channel.take() }
         });
+        if too_late {
+            return self.settled(question, HandOver::Unknown).await;
+        }
         let handing = hand_over(channel, commit, self.limits.hand_over);
         let id = self.handing.spawn(handing).id();
         self.handing_to.insert(id, question);
@@ -141,9 +164,13 @@ impl Owner {
 
     /// A hand-over has ended, one way or another.
     pub(super) async fn handed(&mut self, id: Id, result: HandOver) {
-        let Some(question) = self.handing_to.remove(&id) else {
-            return;
-        };
+        if let Some(question) = self.handing_to.remove(&id) {
+            self.settled(question, result).await;
+        }
+    }
+
+    /// The end of a committed question.
+    async fn settled(&mut self, question: QuestionId, result: HandOver) {
         let Some(live) = self.questions.get_mut(&question) else {
             return;
         };

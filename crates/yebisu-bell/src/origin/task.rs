@@ -9,6 +9,7 @@ use super::{
     answers::Presses,
     journal::Journal,
     outbox::{Due, Outbox},
+    post::Posted,
     questions::{Live, Questions},
     terminal::{Place, Relay, Terminals},
 };
@@ -56,6 +57,9 @@ pub struct OriginParts {
 /// Times and sizes that tests make smaller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+    /// How long an answer or any other request may wait until the origin acts
+    /// on it, for the disk above all. What is older is refused.
+    pub patience: Duration,
     /// How long a source may take to say what became of an answer.
     pub hand_over: Duration,
     /// How often sources that went away without a word are looked for.
@@ -69,6 +73,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            // A phone waits 15 s in all, and five of them belong to the agent.
+            patience: Duration::from_secs(10),
             hand_over: Duration::from_secs(5),
             sweep: Duration::from_secs(5),
             keep_evidence: Duration::from_secs(10 * 60),
@@ -92,7 +98,7 @@ pub fn spawn(
     mpsc::Receiver<OriginEvent>,
     JoinHandle<Result<()>>,
 ) {
-    let (handle, requests) = OriginHandle::new(parts.host);
+    let (handle, requests) = OriginHandle::local(parts.host, parts.limits.patience);
     let (outbox, events) = Outbox::new(parts.limits.events);
     let (recovered, stop) = (parts.recovered, parts.stop);
     let owner = Owner {
@@ -143,7 +149,7 @@ enum Step {
     Stop,
     Handed(Id, HandOver),
     Source(Option<SourceEvent>),
-    Request(Option<OriginRequest>),
+    Request(Option<Posted>),
     Room,
     Time,
 }
@@ -163,16 +169,15 @@ impl Owner {
         mut self,
         recovered: Recovered,
         mut sources: mpsc::Receiver<SourceEvent>,
-        mut requests: mpsc::Receiver<OriginRequest>,
+        mut requests: mpsc::Receiver<Posted>,
         mut stop: watch::Receiver<bool>,
     ) -> Result<()> {
         self.begin(recovered).await?;
         let mut listening = true;
         loop {
-            let now = self.clock.mono_ms();
-            self.expire(now).await;
+            let now = self.expire().await;
             self.sweep(now).await;
-            let wake = self.wake_in(now);
+            let wake = self.wake_in();
             let step = tokio::select! {
                 () = stopped(&mut stop) => Step::Stop,
                 Some(done) = self.handing.join_next_with_id() => match done {
@@ -198,6 +203,8 @@ impl Owner {
                 Step::Time => {}
             }
         }
+        // Nobody looks at these any more, so whoever waits hears it now.
+        drop(requests);
         self.end(sources).await;
         Ok(())
     }
@@ -340,7 +347,11 @@ impl Owner {
         };
         // Without this line the question stays at the terminal, as if this
         // program were not installed: dropping the channel says so.
-        if self.journal.require(vec![wait]).await.is_err() {
+        if self.journal.require(vec![wait.clone()]).await.is_err() {
+            // No device hears of it either. The record makes up for these lines
+            // once it can, or the score of a week would leave this question out.
+            self.journal
+                .owe(vec![wait, missed, resolved(question, Closed::Withdrawn)]);
             return;
         }
         let expires_at = now.saturating_add(lifetime);
@@ -413,10 +424,18 @@ impl Owner {
         }
     }
 
-    pub(super) async fn expire(&mut self, now: u64) {
-        let expired = self.desk.expire(now);
-        self.ended_all(expired, Closed::Expired).await;
-        self.questions.forget(now);
+    /// Ends what has expired and returns the time at which nothing more had. The
+    /// clock goes on while the disk works, so it is read again after every line.
+    pub(super) async fn expire(&mut self) -> u64 {
+        loop {
+            let now = self.clock.mono_ms();
+            let expired = self.desk.expire(now);
+            if expired.is_empty() {
+                self.questions.forget(now);
+                return now;
+            }
+            self.ended_all(expired, Closed::Expired).await;
+        }
     }
 
     /// The desk has closed these; the record, the source and the hub follow.
@@ -474,7 +493,8 @@ impl Owner {
         }
     }
 
-    fn wake_in(&self, now: u64) -> Duration {
+    fn wake_in(&self) -> Duration {
+        let now = self.clock.mono_ms();
         let sweep = (!self.questions.live().is_empty()).then_some(self.sweep_at);
         let next = self.questions.next().into_iter().chain(sweep).min();
         // Without anything due the task still wakes now and then, which costs
@@ -521,9 +541,22 @@ impl Owner {
         self.outbox.send(event);
     }
 
-    async fn serve(&mut self, request: OriginRequest) {
+    /// Every request takes its turn right before something is done about it. One
+    /// that cannot is dropped, and whoever asked has heard that already.
+    async fn serve(&mut self, Posted { request, turn }: Posted) {
         match request {
-            OriginRequest::Answer { answer, reply } => self.answer(*answer, reply).await,
+            OriginRequest::Answer { answer, reply } => self.answer(*answer, turn, reply).await,
+            OriginRequest::Input {
+                agent,
+                input,
+                reply,
+            } => match self.terminal(&agent) {
+                Ok(agent) => self.relay.input(agent, input, turn, reply),
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
+            _ if !turn.take() => {}
             OriginRequest::Evidence { question, reply } => {
                 let evidence = self
                     .questions
@@ -548,16 +581,6 @@ impl Owner {
                 reply,
             } => match self.terminal(&agent) {
                 Ok(agent) => self.relay.screen(agent, since, wait_ms, reply),
-                Err(error) => {
-                    let _ = reply.send(Err(error));
-                }
-            },
-            OriginRequest::Input {
-                agent,
-                input,
-                reply,
-            } => match self.terminal(&agent) {
-                Ok(agent) => self.relay.input(agent, input, reply),
                 Err(error) => {
                     let _ = reply.send(Err(error));
                 }

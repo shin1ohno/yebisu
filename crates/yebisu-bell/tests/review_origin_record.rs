@@ -97,7 +97,6 @@ async fn two_waits(temp: &Temp) -> (Vec<u8>, usize) {
 /// which makes it a whole line: two lines have one number, and a wait of the
 /// run before never ends.
 #[tokio::test]
-#[ignore = "finding: a last line that lacks only its line feed becomes valid beside a second line of its number"]
 async fn a_line_that_lacks_only_its_line_feed_is_not_counted_twice() {
     let temp = Temp::new();
     let (whole, _) = two_waits(&temp).await;

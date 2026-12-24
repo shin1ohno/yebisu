@@ -30,7 +30,7 @@ pub(super) fn admit(mut ask: Ask, takes_answers: bool, stamp: Stamp<'_>) -> Resu
             }
         }
     }
-    if !takes_answers {
+    if !takes_answers || !answerable(ask.reply, &ask.parts) {
         unanswerable(&mut ask);
     }
     let evidence: Arc<str> = ask.evidence.as_str().into();
@@ -50,16 +50,18 @@ pub(super) fn admit(mut ask: Ask, takes_answers: bool, stamp: Stamp<'_>) -> Resu
             ask.into_card(stamp)?
         }
     };
-    let answerable = card.reply != Reply::None
-        || card
-            .parts
-            .iter()
-            .any(|part| part.custom || !part.choices.is_empty());
     Ok(Admitted {
+        answerable: answerable(card.reply, &card.parts),
         card,
         evidence,
-        answerable,
     })
+}
+
+/// Whether some answer fits: words for the whole question, or one for each part.
+/// Buttons that every press would find refused are worse than none.
+fn answerable(reply: Reply, parts: &[Part]) -> bool {
+    let takes_one = |part: &Part| part.custom || !part.choices.is_empty();
+    reply != Reply::None || (!parts.is_empty() && parts.iter().all(takes_one))
 }
 
 fn unanswerable(ask: &mut Ask) {

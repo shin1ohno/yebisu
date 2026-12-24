@@ -165,6 +165,8 @@ async fn schedule(number: u64) -> usize {
         hand_over: HAND_OVER,
         // Sometimes the hub is so slow that it mostly gets snapshots.
         events: if random.below(4) == 0 { 2 } else { 64 },
+        // And sometimes so hasty that answers grow too old on their way.
+        patience: Duration::from_millis(if random.below(4) == 0 { 5 } else { 10_000 }),
         ..Limits::default()
     };
     let mut rig = Setup {
@@ -476,7 +478,15 @@ impl Press {
             copies.spawn(async move {
                 random.pause().await;
                 random.pause().await;
-                soon(origin.answer(answer)).await
+                let deciding = origin.answer(answer);
+                if random.below(8) == 0 {
+                    // Goes away, at any point of the way to the agent, and so
+                    // knows as little as after a broken connection.
+                    let patience = Duration::from_millis(random.below(20));
+                    let decided = tokio::time::timeout(patience, deciding).await;
+                    return decided.unwrap_or(Outcome::Unknown);
+                }
+                soon(deciding).await
             });
         }
         let outcomes = copies.join_all().await;
@@ -570,6 +580,14 @@ fn judge(number: u64, temp: &Temp, log: &Log, crashed: bool) -> usize {
             let said = one.and_then(|one| one.said);
             assert_eq!(said, Some(HandOver::Applied), "{number}: {press:?}");
             assert!(!at_terminal.contains(&press.command), "{number}: {press:?}");
+        }
+        // The one word that promises that nothing happened and nothing will.
+        let unreachable = |outcome: &Outcome| *outcome == Outcome::HostUnreachable;
+        if press.outcomes.iter().all(unreachable) {
+            let device = press.answer.device.to_string();
+            let committed = Some((device, request.clone()));
+            let begun = stories.values().any(|story| story.committed == committed);
+            assert!(one.is_none() && !begun, "{number}: {press:?}");
         }
         if !press.fits {
             let refused = |outcome: &Outcome| !matches!(outcome, Outcome::Applied | Outcome::Lost);

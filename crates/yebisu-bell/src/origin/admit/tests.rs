@@ -85,3 +85,27 @@ fn nothing_is_offered_that_nobody_could_deliver() -> Result<()> {
     assert!(!admitted.answerable && needs(&admitted).is_empty());
     admitted.card.check()
 }
+
+/// An answer needs a choice or words for every part. When one part takes none,
+/// each button of the others leads to a refusal.
+#[test]
+fn a_part_that_takes_nothing_costs_all_buttons() -> Result<()> {
+    let mut mixed = plan("p");
+    mixed.kind = Kind::Choice;
+    mixed.reply = Reply::None;
+    let mut silent = mixed.parts[0].clone();
+    silent.choices.clear();
+    silent.custom = false;
+    mixed.parts.push(silent);
+    let admitted = admit(mixed.clone(), true, stamp())?;
+    assert!(!admitted.answerable && needs(&admitted).is_empty());
+    assert_eq!(admitted.card.parts.len(), 2, "both texts stay");
+    // Own words count as a way to answer, for a part or for the whole.
+    mixed.parts[1].custom = true;
+    assert!(admit(mixed.clone(), true, stamp())?.answerable);
+    mixed.parts[1].custom = false;
+    mixed.reply = Reply::Unlocked;
+    let admitted = admit(mixed, true, stamp())?;
+    assert!(admitted.answerable && needs(&admitted).len() == 3);
+    Ok(())
+}

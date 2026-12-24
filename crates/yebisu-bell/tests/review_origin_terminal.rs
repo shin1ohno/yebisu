@@ -156,7 +156,6 @@ impl Typing {
 /// "No". When a `down` is lost, the `enter` that was already on its way must not
 /// confirm something the person did not choose.
 #[tokio::test]
-#[ignore = "finding: after a key that did not arrive, the keys behind it are still typed"]
 async fn nothing_is_typed_behind_a_lost_key() {
     let typing = start("down", false).await;
     let lost = typing.press("down").await;
@@ -177,7 +176,6 @@ async fn nothing_is_typed_behind_a_lost_key() {
 /// Screens and changes run in tasks of their own, so a mistake there costs one
 /// request. All typing shares one task, and nobody starts it again.
 #[tokio::test]
-#[ignore = "finding: one panic while typing ends all typing until the program restarts"]
 async fn a_mistake_while_typing_costs_one_key() {
     let typing = start("f13", true).await;
     typing.go.add_permits(1);
@@ -191,7 +189,6 @@ async fn a_mistake_while_typing_costs_one_key() {
 /// One worker types for every agent of the host, one key after another. A
 /// terminal that hangs holds it for ten seconds per key.
 #[tokio::test]
-#[ignore = "finding: one stuck terminal holds up typing into every other terminal"]
 async fn a_stuck_terminal_does_not_hold_up_another() {
     let typing = start("none", false).await;
     typing.go.add_permits(1);
