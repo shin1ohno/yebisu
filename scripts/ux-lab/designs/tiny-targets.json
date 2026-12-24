@@ -1,0 +1,5 @@
+{
+ "role": "control",
+ "about": "The rows of the sidebar are 14 points high. Must lose: a finger hits the neighbour.",
+ "design": {"tiny_targets": true}
+}

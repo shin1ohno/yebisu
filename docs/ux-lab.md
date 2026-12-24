@@ -31,7 +31,11 @@ Nothing here proves real IME, hardware keyboard or VoiceOver behaviour
 scripts/ux-lab/lab.py            build a lab from the working tree or any commit; run it
 scripts/ux-lab/virtual_clock.c   simulated time for every thread
 scripts/ux-lab/gpui-lab.patch    exposes what a frame drew; behaviour unchanged
-scripts/ux-lab/tournament.py     designs, seeds, racing, ranking, report
+scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
+  genome.py space.json designs/  what a design is, its values, the written-down ones
+  jobs.py night.py               lab processes; rounds, shards, ranking
+  stats.py report.py             bounds, veto, effects; Markdown and JSON
+.github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
   world.rs host.rs               the machines and the log; a machine on a socket
@@ -124,6 +128,41 @@ or more missed agents than 2c5fd08 (one-sided 90 % bound) is out whatever its ti
 `hidden-waiting` (waiting agents get no mark) and `tiny-targets` (14 pt buttons)
 are in every tournament. If either is not clearly worse than 2c5fd08, the night's
 ranking is void: the simulated user is not failing the way a person fails.
+
+## A night
+
+```
+lab.py build --fast --name after; lab.py build --fast --name before --commit 2c5fd08
+tournament.py night --lab W/after --baseline-lab W/before --folder F --designs 1000 --minutes 60
+tournament.py compare --before-lab W/a --after-lab W/b --before REV --after REV --folder F
+```
+
+| Round | Designs | Settings (task x device x person x seed) |
+|---|---|---|
+| 1 | 1,000 and more: today's app, `designs/*.json`, last night's best with changes and mixtures, random ones | 2 tasks x 2 devices, 4 seeds |
+| 2, 3 | the best quarter, then the best sixteenth | every task on 2, then 6 new seeds; device and person rotate |
+| 4 | 12 finalists, today's app, the controls, and the best one without each of its fields | every task on 24 seeds no ranking ever used; the best one and today's app on 48 more |
+
+- A design is the fields that differ from `Design::default()`; its id is a hash
+  of them. The lab is asked for its fields and refuses what it does not know:
+  a switch needs no entry in `space.json`, a number or a choice does.
+- Time is `seconds` less `idle_seconds`, the part of a run in which no agent
+  waited yet and there was nothing to do. A record without it counts whole.
+- Ranking: half the way to a third of the time, half the way to half the taps
+  (both in logs; what goes beyond a goal counts a quarter), less 2 for each
+  error and each missed agent more per run.
+- Bounds are one-sided 90 %, from a bootstrap over whole seeds, widened for few
+  seeds. Errors and missed agents share the 10 % risk of the veto; the rank
+  rounds take a design out only at 99 %. "No more errors" means: at most 0.05 more
+  a run, by the upper bound.
+- Only the first of the ranking can be proposed, and only when the fresh seeds
+  show it better than 2c5fd08 and than today's app. The other finalists start
+  the next night.
+- A run that crashes, stands still or does not reach its goal counts as three
+  times the baseline and as an error. A run the time did not allow counts as
+  not run, and the report says how many.
+- The ranking is also void when a run gives another record on its second try, or
+  when the simulated user fails half of the baseline's runs.
 
 ## Sealed runs
 

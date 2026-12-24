@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "One page of what waits, failed and finished since the last look, walked through one by one.",
+ "design": {"digest": "on_return", "digest_walk": true, "new_marks": true, "keep_lost": true, "stale_notice": true, "finder": true, "agent_back": true}
+}

@@ -94,6 +94,9 @@ def seams(tree):
     """Adds the lab to a commit that does not have it yet."""
     app = tree / APP
     if (app / 'src/ux_lab').exists():
+        # A commit with a lab of its own gets this one's files as well: two
+        # commits are only comparable when the same tasks and people meet them.
+        sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
         return
     sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
     if not (app / 'src/shell/design.rs').exists():
@@ -210,13 +213,13 @@ def build(arguments):
     print(program)
 
 
-def start(lab, variables, **options):
+def start(lab, variables, test='ux_lab::tests::lab', **options):
     """One lab process: the program under the virtual clock, nothing inherited
     that could change what it draws."""
     environment = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
     environment.update(LD_PRELOAD=str(lab / 'virtual_clock.so'), TZ='Asia/Tokyo', LANG='C.UTF-8')
     environment.update(variables)
-    command = [str(lab / 'lab'), 'ux_lab::tests::lab', '--exact', '--ignored', '--nocapture',
+    command = [str(lab / 'lab'), test, '--exact', '--ignored', '--nocapture',
                '--test-threads=1']
     return subprocess.Popen(command, env=environment, cwd=str(lab), **options)
 

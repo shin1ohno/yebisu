@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "Waiting, failed, finished and working agents as sections; the hosts shrink to one line.",
+ "design": {"by_need": true, "host_list": "line", "ask_on_row": true, "oldest_first": true, "counts": true}
+}

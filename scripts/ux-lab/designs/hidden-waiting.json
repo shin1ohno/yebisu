@@ -1,0 +1,5 @@
+{
+ "role": "control",
+ "about": "Agents that wait look like agents that work. Must lose: whoever cannot see who waits misses agents or has to open them one by one.",
+ "design": {"hidden_waiting": true}
+}

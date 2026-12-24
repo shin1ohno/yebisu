@@ -54,12 +54,25 @@ pub(crate) fn dial(host: &str) -> Option<crate::Result<CoreBackend>> {
 }
 
 /// Draws the design a job names; `null` is the design of the commit itself.
-fn choose(design: &serde_json::Value) -> Result<(), serde_json::Error> {
+/// Returns every field of what is drawn now, `null` for a commit without
+/// designs.
+fn choose(design: &serde_json::Value) -> Result<serde_json::Value, serde_json::Error> {
     #[cfg(not(ux_lab_plain))]
-    if !design.is_null() {
-        crate::shell::design::choose(serde_json::from_value(design.clone())?);
+    {
+        // A process runs many jobs: `null` must also undo the job before.
+        let design = match design {
+            serde_json::Value::Null => crate::shell::design::Design::default(),
+            design => serde_json::from_value(design.clone())?,
+        };
+        crate::shell::design::choose(design);
+        return serde_json::to_value(crate::shell::design::current());
     }
-    Ok(())
+    #[allow(unreachable_code)]
+    match design {
+        serde_json::Value::Null => Ok(serde_json::Value::Null),
+        _ => Err(serde::de::Error::custom("this commit has no designs")),
+    }
 }
 
+mod describe;
 mod tests;
