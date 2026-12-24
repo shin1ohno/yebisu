@@ -1,0 +1,31 @@
+[package]
+name = "yebisu-recorder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Records every terminal of this host's herdr-core sessions and serves the recordings to yebisu"
+
+[lints]
+workspace = true
+
+# Everything here is for the recording host. On iOS, where the workspace is
+# linted as a whole, the binary is an empty main (see src/main.rs).
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+base64.workspace = true
+# The masking rules of the owner's session search, by revision: never a copy.
+ccs-redact = { git = "https://github.com/shin1ohno/session-search", rev = "2b84f2aeee9a54e3dbbcc88c53e06d838e11612c" }
+crossbeam-channel = "0.5.17"
+regex = "1.13.1"
+ring = "0.17.14"
+rustix = { version = "1.1.6", features = ["fs", "net", "process", "event"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+yebisu-recall = { path = "../yebisu-recall", features = ["seal", "write"] }
+zeroize = "1.9.1"
+
+[target.'cfg(not(target_os = "ios"))'.dev-dependencies]
+tempfile = "3.27.0"

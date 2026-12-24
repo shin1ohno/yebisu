@@ -766,6 +766,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccs-pytext"
+version = "0.2.0"
+source = "git+https://github.com/shin1ohno/session-search?rev=2b84f2aeee9a54e3dbbcc88c53e06d838e11612c#2b84f2aeee9a54e3dbbcc88c53e06d838e11612c"
+
+[[package]]
+name = "ccs-redact"
+version = "0.2.0"
+source = "git+https://github.com/shin1ohno/session-search?rev=2b84f2aeee9a54e3dbbcc88c53e06d838e11612c#2b84f2aeee9a54e3dbbcc88c53e06d838e11612c"
+dependencies = [
+ "ccs-pytext",
+ "regex-automata",
+ "ring",
+]
+
+[[package]]
 name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5160,6 +5175,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7425,6 +7446,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-recall"
+version = "0.1.1"
+dependencies = [
+ "alacritty_terminal",
+ "icu_normalizer",
+ "ring",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "unicode-width",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "yebisu-recorder"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "ccs-redact",
+ "crossbeam-channel",
+ "regex",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.1.6+spec-1.1.0",
+ "yebisu-recall",
+ "zeroize",
+]
+
+[[package]]
 name = "yeslogic-fontconfig-sys"
 version = "6.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7682,6 +7739,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

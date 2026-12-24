@@ -1,0 +1,34 @@
+[package]
+name = "yebisu-recall"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Recordings of terminals: format, replay, text, search and night report (no IO, no GPUI)"
+
+[lints]
+workspace = true
+
+[features]
+# Encryption at rest: the host and the iPad. The web page's recording is public.
+seal = ["dep:ring", "dep:zeroize"]
+# Building segments and index files: the host. zstd's C encoder; reading never needs it.
+write = ["dep:zstd"]
+
+[dependencies]
+# The emulator behind sheprd-terminal, at the same version, for its grid and
+# the parser's handler: a recording needs every row before it is destroyed.
+alacritty_terminal = { version = "0.26.0", default-features = false }
+# NFKC for search; already locked through idna.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+ring = { version = "0.17.14", optional = true }
+# zstd's decoder in Rust: no C on iOS and WebAssembly.
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.11.1"
+thiserror.workspace = true
+unicode-width.workspace = true
+zeroize = { version = "1.9.1", optional = true }
+zstd = { version = "0.13", default-features = false, optional = true }
