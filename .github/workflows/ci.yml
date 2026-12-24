@@ -60,7 +60,7 @@ jobs:
           import re
           import subprocess
 
-          MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+          MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -938,7 +938,7 @@ jobs:
   p12-mutations:
     needs: changes
     if: needs.changes.outputs.p12-mutations == 'true'
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04
     # A full run is four file-based shards of 16 cases (p12-shards [1,2,3,4]); a
     # pull request's changed cases are one job ([1]) up to 16 cases, and above 16
     # the fewest file-based shards (at most four) of 16 or fewer each. Every shard
@@ -948,78 +948,29 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.p12-shards) }}
-    # Split out of check: with #307's mutants the check job hit its 90-minute
-    # timeout (run 46579624184: Test 21 min, then P12 mutations still running
-    # after 61 min). Same runner and setup as check-ios; its own cache key (github.job).
-    # 120 minutes: the cancelled run had not finished in 61 min, plus a cold build.
-    # 150 minutes: main takes 106-114 min; PR #317 (run 46994821307) was cancelled
-    # at 120 after 112.7 min for the shared cases plus 4 min of new ones.
-    timeout-minutes: 150
+    # Linux, where all 102 cases are killed as on macOS (owner decision 2026-12-24,
+    # run 51440460309). A shard of the full run took 6.5 to 9.5 minutes there, cold
+    # build included, so there is no Cargo cache.
+    timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # Cargo.toml turns incremental builds off to keep a Mac mini's disk small. Each
+      # case rebuilds the crate, in less than half the time with them.
+      CARGO_INCREMENTAL: '1'
     steps:
-      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
-      - name: Require Xcode 27.2 and iOS SDK 27.2
-        run: |
-          xcodebuild -version
-          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          if [ "$sdk" != "27.2" ]; then
-            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # The same packages as check-linux.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential fonts-dejavu-core just libasound2-dev libfontconfig1-dev \
+            libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
       - name: Install pinned Rust
         run: python3 scripts/guarded.py rustup show active-toolchain
-      # Cargo cache: the same three steps as edit-menu (see the comment there).
-      - name: Cargo cache key
-        id: cargo-cache-key
-        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Cargo cache
-        if: github.event_name != 'pull_request'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps/
-            target/debug/build/
-            target/debug/.fingerprint/
-            target/aarch64-apple-ios/debug/deps/
-            target/aarch64-apple-ios/debug/build/
-            target/aarch64-apple-ios/debug/.fingerprint/
-            target/aarch64-apple-ios-sim/debug/deps/
-            target/aarch64-apple-ios-sim/debug/build/
-            target/aarch64-apple-ios-sim/debug/.fingerprint/
-          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
-      - name: Cargo cache (restore only)
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps/
-            target/debug/build/
-            target/debug/.fingerprint/
-            target/aarch64-apple-ios/debug/deps/
-            target/aarch64-apple-ios/debug/build/
-            target/aarch64-apple-ios/debug/.fingerprint/
-            target/aarch64-apple-ios-sim/debug/deps/
-            target/aarch64-apple-ios-sim/debug/build/
-            target/aarch64-apple-ios-sim/debug/.fingerprint/
-          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
-      - name: Install just
-        run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
       # No case names (an empty p12-cases) runs every case; --shard takes this
@@ -1131,77 +1082,31 @@ jobs:
   # 2026-12-04). The changes job selects the cases: the ones a pull request's
   # diff touches, every case on a pull request without a usable diff or one that
   # changes layout-mutations.py, none on a main push, every case in the nightly
-  # run and a manual dispatch. Same runner and setup as check-ios; its own cache key.
+  # run and a manual dispatch. Same runner and setup as p12-mutations.
   layout-mutations:
     needs: changes
     if: needs.changes.outputs.layout-mutations == 'true'
-    runs-on: xcode-27
-    # The 35 cases took 28-40 min inside check; 90 also covers a cold build.
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    # The 35 cases took 10 minutes in run 51440460309, plus 3 of setup and cold build.
+    timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # Cargo.toml turns incremental builds off to keep a Mac mini's disk small. Each
+      # case rebuilds the crate, in less than half the time with them.
+      CARGO_INCREMENTAL: '1'
     steps:
-      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
-      - name: Require Xcode 27.2 and iOS SDK 27.2
-        run: |
-          xcodebuild -version
-          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          if [ "$sdk" != "27.2" ]; then
-            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # The same packages as check-linux.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential fonts-dejavu-core just libasound2-dev libfontconfig1-dev \
+            libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
       - name: Install pinned Rust
         run: python3 scripts/guarded.py rustup show active-toolchain
-      # Cargo cache: the same three steps as edit-menu (see the comment there).
-      - name: Cargo cache key
-        id: cargo-cache-key
-        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Cargo cache
-        if: github.event_name != 'pull_request'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps/
-            target/debug/build/
-            target/debug/.fingerprint/
-            target/aarch64-apple-ios/debug/deps/
-            target/aarch64-apple-ios/debug/build/
-            target/aarch64-apple-ios/debug/.fingerprint/
-            target/aarch64-apple-ios-sim/debug/deps/
-            target/aarch64-apple-ios-sim/debug/build/
-            target/aarch64-apple-ios-sim/debug/.fingerprint/
-          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
-      - name: Cargo cache (restore only)
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps/
-            target/debug/build/
-            target/debug/.fingerprint/
-            target/aarch64-apple-ios/debug/deps/
-            target/aarch64-apple-ios/debug/build/
-            target/aarch64-apple-ios/debug/.fingerprint/
-            target/aarch64-apple-ios-sim/debug/deps/
-            target/aarch64-apple-ios-sim/debug/build/
-            target/aarch64-apple-ios-sim/debug/.fingerprint/
-          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
-      - name: Install just
-        run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
       # No case names (an empty layout-cases) runs every case.

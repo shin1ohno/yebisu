@@ -362,7 +362,7 @@ class CrateHelpers(unittest.TestCase):
         for path in HELPER_USERS:
             self.assertIn(SRC + path, self.helpers)
         # Every file under a tests/ or X_tests/ directory, or named X_tests.rs, that `cargo test` builds on
-        # the macOS runner is in a test tree (notification_view/response_tests.rs builds only for iOS).
+        # the Linux runner is in a test tree (notification_view/response_tests.rs builds only for iOS).
         named = [path for path, (_, (_, in_test)) in self.modules.items()
                  if in_test and re.search(r"(^|/)(tests|\w+_tests)(/|\.rs$)", path.removeprefix(SRC))]
         self.assertGreater(len(named), 300)

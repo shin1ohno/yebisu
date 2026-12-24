@@ -29,7 +29,7 @@ helper, and the helper's own paths are followed the same way: a cfg on it or
 on a module above it holds only for tests or the Simulator (`#[cfg(test)]`,
 `#[cfg(all(test, ..))]`, `#[cfg(any(test, all(target_os = "ios", target_abi =
 "sim")))]` as on mock_peer.rs, core_mock.rs and find/peer.rs), and every cfg
-on the way holds for `cargo test` on the macOS runner. A whole file counts: a
+on the way holds for `cargo test` on the Linux runner. A whole file counts: a
 path in any function of a defining file is followed. Production modules, and
 modules that also build for a device or release build (`#[cfg(any(test,
 target_os = "ios"))]`), are not helpers. A Python test has no helper files.
@@ -49,8 +49,8 @@ CRATE_ROOT = "main.rs"
 MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(\w+)[ \t]*([;{])", re.M)
 PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 CFG = re.compile(r"#\[cfg\s*\((.*)\)\s*\]", re.S)
-# The cfg atoms that hold for `cargo test` on the macOS runner, spaces removed.
-CARGO_TEST = {"test", "unix", 'target_os="macos"', 'target_family="unix"', 'target_vendor="apple"',
+# The cfg atoms that hold for `cargo test` on the Linux runner, spaces removed.
+CARGO_TEST = {"test", "unix", 'target_os="linux"', 'target_family="unix"', 'target_vendor="unknown"',
               "debug_assertions"}
 # A `use` declaration, in code with comments and literals blanked.
 USE = re.compile(r"\buse\s+([^;]*);")
@@ -96,8 +96,8 @@ def _test_or_simulator(predicate):
 
 
 def _in_cargo_test(predicate):
-    """Whether a cfg predicate holds for the named tests' `cargo test -p yebisu` on the macOS runner:
-    test, unix and target_os = "macos" hold; another target, a Simulator ABI and every feature (the
+    """Whether a cfg predicate holds for the named tests' `cargo test -p yebisu` on the Linux runner:
+    test, unix and target_os = "linux" hold; another target, a Simulator ABI and every feature (the
     crate's default set is empty) do not."""
     predicate = predicate.strip()
     match = re.fullmatch(r"(all|any|not)\s*\((.*)\)", predicate, re.S)

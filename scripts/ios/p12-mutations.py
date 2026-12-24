@@ -305,10 +305,9 @@ def stale_anchors():
 # A pull request whose selection holds more than SHARD_LIMIT cases splits into the fewest file-based
 # shards, at most MAX_SHARDS, in which no shard holds more than SHARD_LIMIT cases (owner decision
 # 2026-12-05). 16 was one shard's share of a full run when it was set (64 cases / 4; the 67 cases
-# since SH1-420 make a full run's four shards 17, 17, 17 and 16): a 16-case job takes about
-# 1.0 + 16 x 1.11 = 18.8 to 1.8 + 16 x 1.13 = 19.9 minutes (setup plus measured minutes per case,
-# PR #319 runs 47291475441 and 47297441866), which leaves about 10 minutes of the 30-minute pull
-# request target for the macOS queue (p90 10.2 minutes). A full run stays four shards (MAX_SHARDS).
+# since SH1-420 make a full run's four shards 17, 17, 17 and 16): on ubuntu-24.04 such a job takes
+# 6.5 to 9.5 minutes, 2.1 to 4.2 of them setup and cold build (run 51440460309). A full run stays
+# four shards (MAX_SHARDS).
 SHARD_LIMIT = 16
 MAX_SHARDS = 4
 

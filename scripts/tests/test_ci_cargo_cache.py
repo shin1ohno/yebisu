@@ -14,10 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
 TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 
-RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check-ios', 'check-mac-tests', 'p12-mutations', 'layout-smoke',
-             'layout-mutations']
-# Compiles without a cache: a cold Linux build takes 99 s, and its entry would evict macOS ones from the 10 GB.
-UNCACHED_JOB = 'check-linux'
+RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check-ios', 'check-mac-tests', 'layout-smoke']
+# Compile without a cache: a cold Linux build takes about 2 minutes, and an entry would evict macOS ones from the 10 GB.
+UNCACHED_JOBS = ['check-linux', 'p12-mutations', 'layout-mutations']
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -66,10 +65,9 @@ def problems(workflow, testflight):
     found = []
     every = jobs(workflow)
     compiling = sorted(name for name, job in every.items() if TOOLCHAIN in job)
-    if compiling != sorted([*RUST_JOBS, UNCACHED_JOB]):
-        found.append(f'jobs that install Rust are {compiling}, expected {sorted([*RUST_JOBS, UNCACHED_JOB])}')
-    if 'actions/cache' in every.get(UNCACHED_JOB, ''):
-        found.append(f'{UNCACHED_JOB}: uses a cache')
+    if compiling != sorted(RUST_JOBS + UNCACHED_JOBS):
+        found.append(f'jobs that install Rust are {compiling}, expected {sorted(RUST_JOBS + UNCACHED_JOBS)}')
+    found += [f'{name}: uses a cache' for name in UNCACHED_JOBS if 'actions/cache' in every.get(name, '')]
     cache_steps = {}
     for name in RUST_JOBS:
         job = every.get(name, '')
@@ -204,10 +202,10 @@ class NegativeControls(unittest.TestCase):
         self.assert_caught(CI.replace(job, job.replace(restore, '')), 'check-ios: expected guarded toolchain')
 
     def test_a_restore_with_other_inputs_is_caught(self):
-        job = jobs(CI)['p12-mutations']
+        job = jobs(CI)['check-mac-tests']
         restore = re.search(r"      - name: Cargo cache \(restore only\)\n.*?(?=      - name: Install just\n)", job, re.S).group(0)
         other = restore.replace('            target/debug/deps/\n', '', 1)
-        self.assert_caught(CI.replace(job, job.replace(restore, other)), 'p12-mutations: the restore-only step restores other')
+        self.assert_caught(CI.replace(job, job.replace(restore, other)), 'check-mac-tests: the restore-only step restores other')
 
     def test_a_restore_that_runs_outside_pull_requests_is_caught(self):
         self.assert_caught(CI.replace("      - name: Cargo cache (restore only)\n        if: github.event_name == 'pull_request'\n",
