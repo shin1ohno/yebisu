@@ -113,7 +113,7 @@ impl Smoke {
     /// Opens `url`; `joined` is the whole address when Herdr, or a Herdr 2
     /// frame's soft-wrap marks, proved that it wraps, which the status line
     /// then shows, since no row shows it whole.
-    pub(super) fn open_web_link(
+    pub(crate) fn open_web_link(
         &mut self,
         url: &str,
         joined: Option<&str>,

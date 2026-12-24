@@ -145,6 +145,20 @@ fn issue_314_a_command_tap_on_a_labelled_link_asks_first(cx: &mut TestAppContext
     assert_eq!(received(&view, cx, &wire), []);
 }
 
+/// A Herdr 2 session that never connects, for what the view reads of one.
+pub(super) fn session() -> Session {
+    Session::start_with(
+        "sandbox".into(),
+        1,
+        Arc::new(Mutex::new(Live::default())),
+        || Err(crate::Error::CoreState),
+        None,
+        Mailbox::default(),
+        PollPlan::default(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+}
+
 /// Shows `text` from the pane's row 5 in a Herdr 2 view whose status poll
 /// said `terminals`, and returns the point of its first letters.
 pub(super) fn core_text<'a>(
@@ -159,16 +173,7 @@ pub(super) fn core_text<'a>(
 ) {
     let (view, cx, wire, _) = core_open::core_view(cx);
     activate(&view, cx);
-    let session = Session::start_with(
-        "sandbox".into(),
-        1,
-        Arc::new(Mutex::new(Live::default())),
-        || Err(crate::Error::CoreState),
-        None,
-        Mailbox::default(),
-        PollPlan::default(),
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
+    let session = session();
     let listed: Vec<sheprd_core_client::wire::Terminal> =
         serde_json::from_value(terminals).unwrap_or_else(|error| panic!("{error}"));
     session.statuses_mailbox().publish_list(&listed);

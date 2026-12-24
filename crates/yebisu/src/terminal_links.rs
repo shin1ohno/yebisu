@@ -17,7 +17,8 @@ use std::ops::Range;
 
 mod copy;
 mod hover;
-mod menu;
+mod list;
+pub(crate) mod menu;
 mod open;
 mod plain;
 mod preview;
@@ -29,6 +30,7 @@ mod wrap;
 
 use crate::handoff::cells::continuations;
 pub(crate) use hover::Hover;
+pub(crate) use list::ScreenLink;
 pub(crate) use touch::UrlActions;
 
 /// The most bytes of text read around a press, as in the fork.

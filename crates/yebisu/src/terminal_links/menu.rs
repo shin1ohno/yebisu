@@ -69,7 +69,7 @@ pub(crate) fn card_width(canvas_width: f32) -> f32 {
 
 /// A destination as drawn: control and unseen characters become U+FFFD, so the text
 /// drawn is the text named, one visible glyph each; long refused text is cut.
-pub(super) fn drawn(target: &str) -> String {
+pub(crate) fn drawn(target: &str) -> String {
     let hidden = |ch: char| ch.is_control() || super::plain::unseen(ch);
     let mut shown: String = target
         .chars()

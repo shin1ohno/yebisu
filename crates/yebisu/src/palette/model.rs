@@ -14,6 +14,8 @@ pub(crate) enum Selection {
     MissingTabs(u8),
     /// The telnet tab the typed text names (`telnet.rs`).
     Telnet,
+    /// A link on the screen, by its place in the session's list.
+    Link(u16),
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {
@@ -111,6 +113,11 @@ pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
     let total = commands.clone().count();
     let available = commands.filter(|row| row.available).count();
     (available, total)
+}
+
+/// Whether `label` has every word of `query`, given in lower case.
+pub(super) fn matches_words(label: &str, query: &str) -> bool {
+    score(label, query) > 0
 }
 
 fn score(label: &str, query: &str) -> u8 {

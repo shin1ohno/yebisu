@@ -93,6 +93,16 @@ a small box under the pointer shows the address (at most three rows; it starts
 with the host). It takes no press and no layout room. A finger has no hover,
 so its Command tap on such a link shows the link card instead of opening.
 
+## Links from the keyboard
+
+The Command Palette lists the web links on the screen after its commands,
+under LINKS ON SCREEN, top to bottom, each address once (at most 100). Typing
+`link`, a link's text or part of its address finds them; Return opens the
+chosen one. A row shows the whole address and, for a labelled link, its text.
+The list is read when the palette opens, and what opens is the address the row
+shows. An address whose end is not proven is not listed: Herdr 1 is asked only
+about a press.
+
 ## The Command underline
 
 While Command is held and the pointer rests on a web address that would

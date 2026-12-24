@@ -107,10 +107,9 @@ impl Smoke {
         }
         let query = session.field.read(cx).query().map(str::to_owned);
         let current = session.selected;
-        let rows = self.palette_catalog();
         let available = query
             .as_deref()
-            .map_or_else(Vec::new, |query| selections(&rows, query));
+            .map_or_else(Vec::new, |query| self.palette_choices(query));
         if !current.is_some_and(|selected| available.contains(&selected))
             && let Some(session) = self.actions.palette.session.as_mut()
         {
@@ -235,11 +234,11 @@ impl Smoke {
             match event {
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
-                    let rows = this.palette_catalog();
+                    let first = query
+                        .as_deref()
+                        .and_then(|query| this.palette_choices(query).first().copied());
                     if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query
-                            .as_deref()
-                            .and_then(|query| selections(&rows, query).first().copied());
+                        session.selected = first;
                         session.scroll.scroll_to_item(0);
                         session.notice = None;
                     }
@@ -273,6 +272,7 @@ impl Smoke {
             #[cfg(target_os = "ios")]
             retired_origin,
             selected,
+            links: self.terminal.screen_links(),
             scroll: gpui::ScrollHandle::new(),
             notice: None,
             retirement_prepared: false,
@@ -316,7 +316,7 @@ impl Smoke {
         let selected = session.selected;
         let rows = self.palette_catalog();
         let Some(query) = query else { return };
-        let candidates = selections(&rows, &query);
+        let candidates = self.palette_choices(&query);
         if candidates.is_empty() {
             return;
         }
@@ -332,7 +332,7 @@ impl Smoke {
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
             if let Some(selected) = session.selected
-                && let Some(index) = visual_index(&rows, &query, selected)
+                && let Some(index) = visual_index(&rows, &query, selected, &candidates)
             {
                 session.scroll.scroll_to_item(index);
             }
@@ -411,6 +411,10 @@ impl Smoke {
                     }
                 }
             }
+            return;
+        }
+        if let Selection::Link(index) = selected {
+            self.open_palette_link(index, window, cx);
             return;
         }
         let Selection::Command(command) = selected else {
@@ -545,12 +549,16 @@ pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
         .collect()
 }
 
-fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize> {
+/// The drawn row of `wanted`, one of `choices`, headings counted.
+fn visual_index(
+    rows: &[Action],
+    query: &str,
+    wanted: Selection,
+    choices: &[Selection],
+) -> Option<usize> {
+    let place = choices.iter().position(|item| *item == wanted)?;
     if !query.trim().is_empty() {
-        return selections(rows, query)
-            .iter()
-            .position(|item| *item == wanted)
-            .map(|index| index + 1);
+        return Some(place + 1);
     }
     let mut last_group = None;
     let mut index = 0;
@@ -574,5 +582,9 @@ fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize
         }
         index += 1;
     }
-    None
+    // A link: after every command row, under the links' own heading.
+    let first = choices
+        .iter()
+        .position(|item| matches!(item, Selection::Link(_)))?;
+    Some(index + 1 + place.checked_sub(first)?)
 }

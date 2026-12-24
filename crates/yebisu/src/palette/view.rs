@@ -148,8 +148,10 @@ impl Smoke {
                         }
                     }
                 }
+                list = list.children(self.palette_link_rows(&query, selection, cx));
             } else {
                 let ranked = rank_matches(&rows, &query);
+                let links = self.palette_link_rows(&query, selection, cx);
                 list = list.child(
                     div()
                         .px_4()
@@ -159,7 +161,7 @@ impl Smoke {
                 );
                 let picked = selection == Some(Selection::Telnet);
                 let telnet = self.palette_telnet_row(&query, picked, cx);
-                if ranked.is_empty() && telnet.is_none() {
+                if ranked.is_empty() && telnet.is_none() && links.is_empty() {
                     let none = super::telnet::usage(&query)
                         .map_or_else(|| format!("No command matches {query}"), str::to_owned);
                     list = list.child(div().px_4().py_3().child(none));
@@ -168,6 +170,7 @@ impl Smoke {
                 for index in ranked {
                     list = list.child(self.palette_row(&rows[index], selection, cx));
                 }
+                list = list.children(links);
             }
         } else {
             list = list.child(div().px_4().py_3().child("Query is too long"));
