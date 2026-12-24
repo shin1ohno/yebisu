@@ -7,6 +7,8 @@ pub struct Document {
     text: String,
     marked: Option<Range<usize>>,
     selected: Range<usize>,
+    /// The caret is at the start of the selection: Shift-Left made it.
+    reversed: bool,
 }
 
 /// A caret movement or a deletion.
@@ -32,6 +34,10 @@ impl Document {
     pub fn selected(&self) -> Range<usize> {
         self.selected.clone()
     }
+    /// Whether the caret is at the start of the selection.
+    pub fn reversed(&self) -> bool {
+        self.reversed
+    }
     pub fn len(&self) -> usize {
         utf16(&self.text)
     }
@@ -52,7 +58,11 @@ impl Document {
         self.text = text.into();
         self.marked = None;
         let end = self.len();
-        self.selected = end..end;
+        self.place(end..end);
+    }
+    fn place(&mut self, selected: Range<usize>) {
+        self.selected = selected;
+        self.reversed = false;
     }
 
     /// The byte of a UTF-16 offset, rounded down to a character.
@@ -92,7 +102,8 @@ impl Document {
         if let Some(selected) = selected {
             let start = at.start + selected.start.min(len);
             let end = at.start + selected.end.max(selected.start).min(len);
-            self.selected = self.clamp(start..end);
+            let selected = self.clamp(start..end);
+            self.place(selected);
         }
     }
 
@@ -126,10 +137,22 @@ impl Document {
         }
     }
     pub fn select(&mut self, range: Range<usize>) {
-        self.selected = self.clamp(range);
+        let range = self.clamp(range);
+        self.place(range);
     }
     pub fn select_all(&mut self) {
-        self.selected = 0..self.len();
+        self.place(0..self.len());
+    }
+    /// The word around `at`, or the character there if it is in none.
+    pub fn word_at(&self, at: usize) -> Range<usize> {
+        let byte = self.byte(at);
+        let (before, after) = (&self.text[..byte], &self.text[byte..]);
+        let start = utf16(before.trim_end_matches(char::is_alphanumeric));
+        let end = self.len() - utf16(after.trim_start_matches(char::is_alphanumeric));
+        if start == end {
+            return start..self.reach(start, false, Step::Char);
+        }
+        start..end
     }
     pub fn selected_text(&self) -> Option<&str> {
         (!self.selected.is_empty())
@@ -145,17 +168,20 @@ impl Document {
             } else {
                 self.selected.end
             };
-            self.selected = at..at;
+            self.place(at..at);
             return;
         }
         if extend {
-            // The far end moves; a selection grows from its start.
-            let end = self.reach(self.selected.end, back, step);
-            self.selected = if end < self.selected.start {
-                end..self.selected.start
+            // The caret moves; the other end stays where the selection began.
+            let Range { start, end } = self.selected;
+            let (caret, fixed) = if self.reversed {
+                (start, end)
             } else {
-                self.selected.start..end
+                (end, start)
             };
+            let caret = self.reach(caret, back, step);
+            self.selected = caret.min(fixed)..caret.max(fixed);
+            self.reversed = caret < fixed;
             return;
         }
         let from = if back {
@@ -164,7 +190,7 @@ impl Document {
             self.selected.end
         };
         let at = self.reach(from, back, step);
-        self.selected = at..at;
+        self.place(at..at);
     }
 
     /// Deletes the selection, or what `step` reaches from the caret.
@@ -214,7 +240,7 @@ impl Document {
         let (start, end) = (self.byte(range.start), self.byte(range.end));
         self.text.replace_range(start..end, text);
         let end = range.start + utf16(text);
-        self.selected = end..end;
+        self.place(end..end);
         range.start..end
     }
 }

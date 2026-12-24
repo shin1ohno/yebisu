@@ -502,6 +502,11 @@ impl<T: Clone + PartialEq> Core<T> {
         self.ask(&mut out);
         (true, out)
     }
+    /// Whether the paste still waits here. One that does not was handed over
+    /// or refused, and the app can forget its content.
+    pub fn holds_paste(&self, id: u64) -> bool {
+        self.outbox.holds_paste(id)
+    }
     pub fn paste_ready<C>(&mut self, id: u64) -> Out<T, C> {
         let mut out = Vec::new();
         self.outbox.paste_ready(id);
