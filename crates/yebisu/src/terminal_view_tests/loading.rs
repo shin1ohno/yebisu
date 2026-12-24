@@ -141,6 +141,24 @@ fn review_14751665083_a_pane_without_content_says_it_is_loading(cx: &mut TestApp
     assert!(cx.debug_bounds("terminal-loading").is_none(), "it stayed");
 }
 
+/// A server that answered but has not said which panes it has.
+#[gpui::test]
+fn review_14751665083_a_connection_without_panes_says_it_is_loading(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    view.update(cx, |this, _| {
+        this.terminal.live.snapshot = None;
+        this.terminal.live.surface = None;
+    });
+    wait(&view, cx, Duration::ZERO);
+    wait(&view, cx, RELOAD_AFTER);
+    assert!(cx.debug_bounds("terminal-loading").is_some(), "no word");
+    assert!(cx.debug_bounds("terminal-reload").is_some(), "no way out");
+    // Herdr 2 without a tab says so itself.
+    view.update(cx, |this, _| this.terminal.core_mode = true);
+    wait(&view, cx, RELOAD_AFTER);
+    assert!(cx.debug_bounds("terminal-loading").is_none());
+}
+
 #[gpui::test]
 fn review_14751665083_a_long_wait_offers_a_reload(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);

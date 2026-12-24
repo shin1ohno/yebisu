@@ -38,7 +38,9 @@ pub(crate) struct Loading {
 }
 
 impl TerminalView {
-    /// The focused pane of a connected view that has no frame to draw.
+    /// The focused pane of a connected view that has no frame to draw; empty
+    /// while a Herdr 1 server has not said which panes it has. A Herdr 2 link
+    /// without a snapshot has no tab to wait for.
     fn waiting_pane(&self) -> Option<&str> {
         if !self.open
             || !self.live.connected
@@ -47,13 +49,18 @@ impl TerminalView {
         {
             return None;
         }
-        self.live.snapshot.as_ref()?.focused_pane_id.as_deref()
+        match &self.live.snapshot {
+            Some(snapshot) => snapshot.focused_pane_id.as_deref(),
+            None => (!self.core_mode).then_some(""),
+        }
     }
 
     /// The name the pane's border would show.
     pub(super) fn waiting_name(&self) -> Option<String> {
         let id = self.waiting_pane()?;
-        let snapshot = self.live.snapshot.as_deref()?;
+        let Some(snapshot) = self.live.snapshot.as_deref() else {
+            return Some("terminal".into());
+        };
         let tab = snapshot.focused_tab_id.as_ref();
         let index = snapshot
             .panes
