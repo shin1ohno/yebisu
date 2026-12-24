@@ -79,6 +79,9 @@ impl Smoke {
                     let close = self.named_close_unavailable(&shown);
                     host_menus::refuse_document_items(&mut entries, &state, close);
                 }
+                if self.changes_target(&shown).is_none() {
+                    host_menus::refuse_changes(&mut entries);
+                }
                 (shown, entries)
             }
             PressedRow::Forward { host, .. } => (
@@ -170,6 +173,9 @@ impl Smoke {
                     .text_color(rgb(if entry.enabled { color::TEXT } else { 0x6b7080 }))
                     .child(host_menus::long_press_label(item, &target))
                     .children(match item {
+                        MenuItemId::Space(SpaceMenuItem::Changes) => {
+                            crate::qa_ax::mark(crate::qa_ax::ids::SIDEBAR_SPACE_CHANGES, "Changes")
+                        }
                         MenuItemId::Space(SpaceMenuItem::Rename) => crate::qa_ax::mark(
                             crate::qa_ax::ids::SIDEBAR_SPACE_RENAME,
                             "Rename space",

@@ -188,6 +188,7 @@ impl Smoke {
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
+                        this.poll_changes(cx);
                         this.collect_notifications(cx);
                         this.poll_inbox(cx);
                         this.poll_compose(cx);
@@ -366,6 +367,7 @@ impl Render for Smoke {
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
+            .children(self.render_changes(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
             .children(self.render_pane_map(window, cx))

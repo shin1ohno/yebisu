@@ -356,7 +356,8 @@ impl Smoke {
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.
-                        if terminal.size.is_none() || !this.text_scale.holds_resize() {
+                        // The Changes view only looks: its hidden keyboard resizes nothing.
+                        if terminal.size.is_none() || !(this.text_scale.holds_resize() || this.shell.changes.is_open()) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()

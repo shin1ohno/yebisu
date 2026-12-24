@@ -67,7 +67,10 @@ fn rename_enabled_on_another_space_row() {
     assert!(
         entries
             .iter()
-            .filter(|e| e.item != RENAME && e.item != close)
+            .filter(|e| {
+                let changes = MenuItemId::Space(SpaceMenuItem::Changes);
+                e.item != RENAME && e.item != close && e.item != changes
+            })
             .all(|e| !e.enabled && e.reason == Some("Open this space first")),
         "the other items still need their space open"
     );

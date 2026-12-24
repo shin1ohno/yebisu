@@ -8,6 +8,7 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod changes;
 pub(crate) mod compose_sheet;
 pub(crate) mod demo;
 pub(crate) mod disconnect;
@@ -164,6 +165,7 @@ pub(crate) struct ShellState {
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    pub(crate) changes: changes::ChangesState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.
