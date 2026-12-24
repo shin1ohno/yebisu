@@ -19,7 +19,7 @@ mod send;
 fn one_tap_opens_and_one_tap_sends_a_paste_and_return(cx: &mut TestAppContext) {
     for core in [false, true] {
         let (view, cx, peer) = connected(cx, core);
-        tap(cx, "shell-status-compose");
+        tap(cx, "shell-compose");
         assert!(view.read_with(cx, |this, _| this.compose_open()));
         type_text(&view, cx, "fix the test\nthen run it");
         assert_eq!(peer.received(&view, cx), [""; 0], "nothing before Send");
@@ -99,8 +99,15 @@ fn every_entry_point_opens_the_sheet(cx: &mut TestAppContext) {
     };
     cx.simulate_keystrokes("cmd-e");
     opened(cx, "the shortcut");
-    tap(cx, "shell-status-compose");
+    tap(cx, "shell-compose");
     opened(cx, "the status bar");
+    cx.simulate_resize(size(px(340.), px(1000.)));
+    cx.run_until_parked();
+    tap(cx, "shell-compose");
+    until(&view, cx, |this| this.compose_open());
+    opened(cx, "the status line of a compact window");
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    cx.run_until_parked();
     view.update(cx, |this, cx| {
         this.shell.frame.overflow_open = true;
         cx.notify();
@@ -206,6 +213,26 @@ fn the_sheet_stays_inside_every_window(cx: &mut TestAppContext) {
         let send = bounds(cx, "compose-send");
         assert!(!field.intersects(&send), "{width}x{height}");
     }
+}
+
+/// The key that a person can put on the key bar in Settings.
+#[gpui::test]
+fn the_compose_key_opens_the_sheet_and_sends_nothing(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let press = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.press_key_band(crate::shell::key_band::Action::Compose, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    press(cx);
+    assert!(view.read_with(cx, |this, _| this.compose_open()));
+    // The key stays on the keyboard, and does nothing under the sheet.
+    press(cx);
+    type_text(&view, cx, "from a key");
+    assert_eq!(peer.received(&view, cx), [""; 0]);
 }
 
 /// The owner's other fields and the terminal keep today's keyboard.

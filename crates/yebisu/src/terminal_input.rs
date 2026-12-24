@@ -356,6 +356,14 @@ impl TerminalInput {
         self.key_resumes = false;
         self.tap_hold = None;
     }
+    /// A key was pressed, on a keyboard or on the key bar: a person types
+    /// here again, so a fence without a composition (`fence`) ends.
+    pub fn fresh_press(&mut self) {
+        if self.key_resumes {
+            self.cancelled = false;
+            self.key_resumes = false;
+        }
+    }
     pub fn mark(&mut self, text: &str, selected: Option<std::ops::Range<usize>>) {
         if self.destination.is_none() || self.cancelled || self.tap_hold.is_some() {
             self.reject_mark(text);
@@ -396,12 +404,24 @@ impl TerminalInput {
         self.generated(ClientPaneInputEvent::TextCommit(text.into()))
     }
     pub fn key_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, self.options.option_alt)
+    }
+    /// `key_down` for a key that names Alt itself, as a key of the key bar
+    /// does: Alt is Alt then, whatever the hardware Option key types.
+    pub fn chord_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, true)
+    }
+    fn key_down_as(
+        &mut self,
+        event: &KeyDownEvent,
+        report_all: bool,
+        alt_keys: bool,
+    ) -> Option<GeneratedInput> {
         self.held.forget(&event.keystroke.key);
         // A key press cannot acknowledge native composition cancellation; it
         // only ends a fence that holds none (`fence`).
-        if self.key_resumes && !event.is_held {
-            self.cancelled = false;
-            self.key_resumes = false;
+        if !event.is_held {
+            self.fresh_press();
         }
         self.destination.as_ref()?;
         if self.tap_hold.is_some() {
@@ -420,7 +440,7 @@ impl TerminalInput {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
-        let event = crate::terminal::key_input(&mapped, self.options.option_alt)?;
+        let event = crate::terminal::key_input(&mapped, alt_keys)?;
         let event = self.held.press(&mapped.keystroke.key, event, report_all);
         self.generated(event)
     }

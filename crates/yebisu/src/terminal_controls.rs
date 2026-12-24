@@ -215,12 +215,9 @@ impl Smoke {
                 .sync(&live, terminal.link.generation, terminal.size);
         }
     }
-    pub(crate) fn send_terminal(&mut self, event: GeneratedInput) {
-        self.try_send_terminal(event);
-    }
-    /// `send_terminal` that says whether the connection took the event, or
-    /// holds it behind a paste.
-    pub(crate) fn try_send_terminal(&mut self, event: GeneratedInput) -> bool {
+    /// Sends `event`, or holds it behind a paste. Returns whether it was
+    /// taken: what belongs after a refused event must not be sent.
+    pub(crate) fn send_terminal(&mut self, event: GeneratedInput) -> bool {
         if self.find.is_some() || self.find_handoff.paused {
             return false;
         }
@@ -247,19 +244,20 @@ impl Smoke {
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
-        self.flush_terminal()
+        self.flush_terminal();
+        // A writer that failed has detached the input.
+        self.terminal.input.destination.is_some()
     }
-    /// Sends what is queued; false when the connection refused some of it.
-    pub(crate) fn flush_terminal(&mut self) -> bool {
+    pub(crate) fn flush_terminal(&mut self) {
         if self.find.is_some() || self.find_handoff.paused {
-            return true;
+            return;
         }
         if self.input_modal()
             || self.terminal.navigating.is_some()
             || self.actions.palette.is_open()
         {
             self.terminal.input.detach();
-            return false;
+            return;
         }
         while let Some(event) = self.terminal.input.next() {
             let Some(target) = &self.terminal.input.destination else {
@@ -273,10 +271,9 @@ impl Smoke {
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
-                return false;
+                break;
             }
         }
-        true
     }
     pub(crate) fn open_settings_from_shortcut(
         &mut self,

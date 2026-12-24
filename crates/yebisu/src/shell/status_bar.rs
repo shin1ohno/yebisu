@@ -6,10 +6,10 @@
 //! One line: "connection · Herdr 1/2 · state" (Connected, Connecting while a
 //! Herdr 2 session dials, or Disconnected), then Reconnect (disconnected
 //! only), "Expand sidebar ⌘B" (sidebar hidden only), and Compose (connected
-//! only) and Shortcuts at the right. A long connection name is cut with an ellipsis on screen and kept
-//! whole in the accessibility label (S-8).
+//! only) and Shortcuts at the right. A long connection name is cut with an
+//! ellipsis on screen and kept whole in the accessibility label (S-8).
 use super::{
-    ChromeState, HerdrKind,
+    ChromeState, HerdrKind, compose_sheet,
     fit::{self, STATUS_GAP, StatusItem},
     mods,
     style::{color, metric, radius, shadow, tint},
@@ -22,6 +22,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, Role, Window, deferred, div, prelude::*, px, rgb};
 use sheprd_commands::Command;
+use yebisu_parity::key_rows;
 
 pub(crate) const SHOW_SIDEBAR: &str = "Expand sidebar";
 pub(crate) const SHORTCUTS: &str = "Shortcuts";
@@ -58,6 +59,8 @@ pub(crate) struct StatusBarModel {
     pub(crate) show_sidebar_hint: bool,
     /// The Compose button, while a terminal can take a message.
     pub(crate) show_compose: bool,
+    /// Compose is its icon alone: the quick keys need the room of its name.
+    pub(crate) compose_icon: bool,
     pub(crate) sidebar_label: String,
     pub(crate) accessibility_label: String,
 }
@@ -99,6 +102,7 @@ fn status_bar_model_for_host(state: &ChromeState, connection: &HostName) -> Stat
         state: status.to_owned(),
         show_reconnect: state.offers_reconnect(),
         show_compose: state.connected,
+        compose_icon: false,
         // While the width forces the rail, "Show sidebar" could not show it.
         show_sidebar_hint: state.sidebar_hidden && !state.sidebar_forced,
         sidebar_label: format!("{SHOW_SIDEBAR} ⌘B"),
@@ -128,25 +132,55 @@ pub(crate) fn status_bar_details(
     mods: Option<&str>,
     m5_width: f32,
 ) -> Vec<StatusItem> {
+    let stay = always_shown_width(model, mods);
+    fit::status_bar_overflow_with(bar_width - stay, m5_width)
+}
+
+fn compose_width(icon: bool, label: &str) -> f32 {
+    if icon {
+        metric::TOUCH
+    } else {
+        chip_width(label)
+    }
+}
+
+/// The width of the items that never leave the bar, with the connection
+/// line at its shortest.
+fn always_shown_width(model: &StatusBarModel, mods: Option<&str>) -> f32 {
     let chips = [
         Some(SHORTCUTS),
-        model.show_compose.then_some(super::compose_sheet::LABEL),
         model.show_reconnect.then_some(RECONNECT),
         model
             .show_sidebar_hint
             .then_some(model.sidebar_label.as_str()),
         mods,
     ];
-    let stay = chips
+    chips
         .into_iter()
         .flatten()
         .map(|label| STATUS_GAP + chip_width(label))
+        .chain(
+            model
+                .show_compose
+                .then(|| STATUS_GAP + compose_width(model.compose_icon, compose_sheet::LABEL)),
+        )
         .sum::<f32>()
         + BAR_PADDING
         + DOT_WIDTH
         + STATUS_GAP
-        + MIN_LINE_WIDTH;
-    fit::status_bar_overflow_with(bar_width - stay, m5_width)
+        + MIN_LINE_WIDTH
+}
+
+/// The room for the quick keys in a compact window's status line of `width`,
+/// which has the dot and the connection beside them. Compose takes half of
+/// the connection's room: its name is in the menu too.
+pub(super) fn compact_quick_room(width: f32, connected: bool) -> f32 {
+    let beside = if connected {
+        MIN_LINE_WIDTH / 2.0 + STATUS_GAP + metric::TOUCH
+    } else {
+        MIN_LINE_WIDTH
+    };
+    width - BAR_PADDING - DOT_WIDTH - 2.0 * STATUS_GAP - beside
 }
 
 /// The visible text of the bar's left side.
@@ -214,6 +248,10 @@ impl Smoke {
         let mods = mods::mods_item(self.shell.frame.withdrawn);
         let layout = self.frame_layout(window);
         let software_keyboard = self.key_surface_now(window) != super::key_band::bar::Surface::None;
+        // The quick keys (below) are more use than the name of the button.
+        let named = layout.status_bar.width - always_shown_width(&model, mods.as_deref());
+        let all_keys = key_rows::quick_width(&key_rows::quick_keys(f32::MAX, &[]));
+        model.compose_icon = model.show_compose && named - STATUS_GAP < all_keys;
         let available_for_sidebar = layout.status_bar.width
             - BAR_PADDING
             - MIN_LINE_WIDTH
@@ -226,15 +264,31 @@ impl Smoke {
             }
             - mods.as_deref().map_or(0., chip_width)
             - if model.show_compose {
-                chip_width(self.compose_label()) + STATUS_GAP
+                compose_width(model.compose_icon, self.compose_label()) + STATUS_GAP
             } else {
                 0.
             };
         if self.actions.herdr_prefix && chip_width(&model.sidebar_label) > available_for_sidebar {
             model.sidebar_label = SHOW_SIDEBAR.into();
         }
+        // Issue 1168: the keys for a finger while the keyboard is down. They
+        // are more use then than the optional items, which give way.
+        let room =
+            layout.status_bar.width - always_shown_width(&model, mods.as_deref()) - STATUS_GAP;
+        // The narrowest bars: Enter before half of the connection's name, and
+        // with Compose beside it, before the whole name.
+        let quick_keys = [0.0, MIN_LINE_WIDTH / 2.0, MIN_LINE_WIDTH]
+            .into_iter()
+            .map(|more| self.quick_keys_now(room + more, &[], window))
+            .find(|keys| !keys.is_empty())
+            .unwrap_or_default();
+        let quick_width = if quick_keys.is_empty() {
+            0.0
+        } else {
+            key_rows::quick_width(&quick_keys) + STATUS_GAP
+        };
         let details = status_bar_details(
-            layout.status_bar.width,
+            layout.status_bar.width - quick_width,
             &model,
             mods.as_deref(),
             layout.m5.width,
@@ -371,6 +425,9 @@ impl Smoke {
                     ))
                 })
                 .child(div().flex_1())
+                // Left of the other items, which stay where they are when
+                // the keys come and go.
+                .children(self.render_quick_keys(&quick_keys, cx))
                 // L9: Mods sits beside Shortcuts (ModsMax.dc.html) and opens
                 // the withdrawn regions' list in overlay O.
                 .children(self.render_mods_status(&layout.withdrawn, cx))
@@ -387,7 +444,11 @@ impl Smoke {
                         })),
                     )
                 })
-                .children(model.show_compose.then(|| self.compose_button(cx)))
+                .children(
+                    model
+                        .show_compose
+                        .then(|| self.compose_button(model.compose_icon, cx)),
+                )
                 .when(!software_keyboard, |view| {
                     view.child(
                         chip("shell-status-shortcuts", SHORTCUTS, Some(Icon::Keyboard))

@@ -152,6 +152,7 @@ fn built_in(id: u32, latch: Mods) -> Option<Button> {
         selected: match key.action {
             Action::Control => latch.ctrl,
             Action::Alt => latch.alt,
+            Action::Shift => latch.shift,
             Action::Command => latch.cmd,
             _ => false,
         },

@@ -272,6 +272,22 @@ impl Chord {
     }
 }
 
+/// What one typed character becomes under a Shift latch, `a` as `A` and `/`
+/// as `?`; `None` for a text that no single key types.
+pub fn shifted(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    (!ch.is_control())
+        .then(|| Chord::for_typed(ch, shift).typed())
+        .flatten()
+}
+
 /// `text` trimmed, if it is short and has no control or bidi character.
 fn checked(text: &str) -> Result<&str> {
     let text = text.trim();

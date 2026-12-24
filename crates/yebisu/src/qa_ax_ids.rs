@@ -127,6 +127,9 @@ pub(crate) const RESIZE_DONE: &str = "qa.resize.done";
 /// The in-app key band's ctrl key (shell/key_band, #229): the band has no
 /// accessibility elements of its own.
 pub(crate) const KEY_BAND_CTRL: &str = "qa.keyband.ctrl";
+/// Enter at the end of the status bar while the keyboard is down
+/// (shell/key_band/quick.rs, issue 1168).
+pub(crate) const STATUS_KEY_ENTER: &str = "qa.status.key-enter";
 /// The QA band's input controls (terminal_controls.rs, `YEBISU_INPUT_QA`).
 #[cfg_attr(
     not(all(target_os = "ios", target_abi = "sim")),
@@ -180,6 +183,12 @@ pub(crate) const SETTINGS_PAGE_DISPLAY: &str = "qa.settings.page.display";
 pub(crate) const SETTINGS_PAGE_THEME: &str = "qa.settings.page.theme";
 pub(crate) const SETTINGS_PAGE_INPUT: &str = "qa.settings.page.input";
 pub(crate) const SETTINGS_PAGE_SHORTCUTS: &str = "qa.settings.page.shortcuts";
+pub(crate) const SETTINGS_PAGE_KEY_BAR: &str = "qa.settings.page.key-bar";
+/// Settings › Key bar: Add key… and the key editor.
+pub(crate) const SETTINGS_KEY_BAR_ADD: &str = "qa.settings.key-bar.add";
+pub(crate) const SETTINGS_KEY_BAR_LABEL: &str = "qa.settings.key-bar.label";
+pub(crate) const SETTINGS_KEY_BAR_TEXT: &str = "qa.settings.key-bar.text";
+pub(crate) const SETTINGS_KEY_BAR_SAVE: &str = "qa.settings.key-bar.save";
 pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";

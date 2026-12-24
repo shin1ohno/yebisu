@@ -261,7 +261,7 @@ fn a_cancelled_upload_pastes_nothing_and_keeps_the_draft(cx: &mut TestAppContext
     paste_picture(cx, 10, 10);
     tap(cx, "compose-send");
     until(&view, cx, |this| this.compose_label() == "Cancel sending");
-    tap(cx, "shell-status-compose");
+    tap(cx, "shell-compose");
     settle(&view, cx);
     assert_eq!(peer.received(&view, cx), [""; 0]);
     let field = open(&view, cx);

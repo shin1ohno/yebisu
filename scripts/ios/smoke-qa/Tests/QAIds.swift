@@ -96,6 +96,8 @@ enum QAIds {
     static let menuNewTab = "qa.menu.new-tab"
     // #229: the in-app key band's ctrl (a floating keyboard's keys; SmokeQA+KeyboardBar.swift).
     static let keyBandCtrl = "qa.keyband.ctrl"
+    // Issue 1168: Enter on the status bar while the software keyboard is down.
+    static let statusKeyEnter = "qa.status.key-enter"
     static let bandMark = "qa.band.mark"
     static let bandDelete = "qa.band.delete"
     static let bandCommit = "qa.band.commit"
@@ -136,6 +138,12 @@ enum QAIds {
     static let terminalJumpBottom = "qa.terminal.jump_bottom"
     static let menuSelectText = "qa.menu.select-text"
     static let settingsPageInput = "qa.settings.page.input"
+    // Settings › Key bar and its key editor (issue 2077).
+    static let settingsPageKeyBar = "qa.settings.page.key-bar"
+    static let settingsKeyBarAdd = "qa.settings.key-bar.add"
+    static let settingsKeyBarLabel = "qa.settings.key-bar.label"
+    static let settingsKeyBarText = "qa.settings.key-bar.text"
+    static let settingsKeyBarSave = "qa.settings.key-bar.save"
     static let startDoubleTap = "qa.settings.start-selection.double-tap"
     static let startDrag = "qa.settings.start-selection.drag"
     static let copyOnSelection = "qa.settings.copy.on-selection"

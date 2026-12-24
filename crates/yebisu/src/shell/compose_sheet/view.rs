@@ -9,6 +9,7 @@ use crate::{
     qa_ax::{self, ids},
     shell::{
         style::{color, metric, radius, shadow, text, tint, weight},
+        tab_row::icons::Icon,
         text_size::TextPoints as _,
     },
 };
@@ -401,18 +402,27 @@ impl Smoke {
         }
     }
 
-    /// The button in the status bar, also of a compact window.
-    pub(crate) fn compose_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The button that opens the sheet: in the status bar, or as an icon where
+    /// there is no room for its name, as in a compact window.
+    pub(crate) fn compose_button(&self, icon: bool, cx: &mut Context<Self>) -> AnyElement {
         let label = self.compose_label();
-        text_button("shell-status-compose", label)
-            .h_full()
+        let ink = if self.compose_has_draft() {
+            color::ACCENT
+        } else {
+            color::MUTED
+        };
+        text_button("shell-compose", if icon { "" } else { label })
+            .aria_label(label)
             .flex_none()
             .whitespace_nowrap()
-            .text_color(rgb(if self.compose_has_draft() {
-                color::ACCENT
-            } else {
-                color::MUTED
-            }))
+            .text_color(rgb(ink))
+            .when(icon, |button| {
+                button
+                    .w(px(metric::TOUCH))
+                    .px_0()
+                    .justify_center()
+                    .child(Icon::Compose.element(ink))
+            })
             .children(qa_ax::mark(ids::COMPOSE_OPEN, LABEL))
             .on_click(cx.listener(|this, _, window, cx| this.tap_compose(window, cx)))
             .into_any_element()

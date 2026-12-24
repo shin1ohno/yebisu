@@ -439,7 +439,7 @@ impl Smoke {
         };
         let serial = self.handoff.serial;
         let waiting = std::mem::take(&mut self.handoff.preparing);
-        let sent = self.try_send_terminal(GeneratedInput { destination, event });
+        let sent = self.send_terminal(GeneratedInput { destination, event });
         // A changed target ended the wait and dropped the keys.
         self.handoff.preparing = waiting && self.handoff.serial == serial;
         sent
