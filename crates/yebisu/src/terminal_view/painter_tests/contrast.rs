@@ -89,6 +89,12 @@ fn issue_173_text_keeps_its_side_of_the_background() {
     assert!(blue & 0xff < 0xc1 && blue != 0, "{blue:06x} lost its hue");
     let grey = readable(0x4c566a, 0x101419);
     assert!(grey & 0xff > 0x6a && grey != 0xffffff, "{grey:06x}");
+    // Even where the other side has room as well.
+    let (above, below) = (readable(0x909090, 0x808080), readable(0x707070, 0x808080));
+    assert!(
+        above & 0xff > 0x90 && below & 0xff < 0x70,
+        "{above:06x}, {below:06x}"
+    );
     for bg in (0..=0xff).map(|level| level * 0x010101) {
         for fg in (0..=0xff).step_by(5).map(|level| level * 0x010101) {
             let shown = readable(fg, bg);
