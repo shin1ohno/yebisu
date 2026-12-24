@@ -74,7 +74,7 @@ def main(wasm, new, old, fixes, status):
                      f'消失・重複・誤配送・追い越し・打てない状態は {faults} 件でした。'
                      f'このうち {closed} 通りは新しい状態が出なくなるまで調べ終え、{len(new) - closed} 通りは上限で打ち切っています。'),
             'note': (f'数字は、その画面とその種類の出来事を含む探索で現れた状態の延べ数です。青は調べ終えた欄、色なしは打ち切りを含む欄、赤は違反が見つかった欄です。'
-                     f'同じ検査を今の版にかけると、1 種類ずつの探索 {len(old)} 通りのうち {old_searches} 通りで違反が出ます。{status["map_note"]}'),
+                     f'同じ検査を今の版の写しにかけると、1 種類ずつの探索 {len(old)} 通りのうち {old_searches} 通りで違反が出ます。{status["map_note"]}'),
             'groups': [{'label': label} for label in GROUPS.values()],
             'rows': grid(new),
             'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
