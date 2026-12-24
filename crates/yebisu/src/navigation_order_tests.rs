@@ -6,6 +6,7 @@ pub(crate) mod peer;
 
 use gpui::TestAppContext;
 use peer::{Bench, P1, P2, P3, Say, bench, marker, space};
+use sheprd_commands::Command;
 
 /// One schedule of a move: every slice of `writes` arrives in one write and is
 /// polled once. A letter is typed after the tap and after every poll but the
@@ -251,5 +252,128 @@ fn a_focus_change_by_another_client_right_after_the_tap_wins(cx: &mut TestAppCon
         },
     ] {
         follow(cx, &row, space_row, "workspace.focus");
+    }
+}
+
+/// How a command is given: by its key or button, or by a tap on a tab.
+enum Press {
+    Run(Command),
+    Tab(&'static str),
+}
+impl Press {
+    fn run(&self, bench: &mut Bench, name: &str) {
+        match *self {
+            Self::Run(command) => bench.with(|this, _, _| {
+                this.run_action(command)
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            }),
+            Self::Tab(tab) => bench.click(tab),
+        }
+    }
+}
+
+/// d03, s156/d1-3.1, s156/hw-5.1: a tab or pane command whose answer comes
+/// before the new frame, or after it. With the answer first the old pane is
+/// still on screen, and nothing typed may reach it.
+#[gpui::test]
+fn a_command_answered_before_its_frame_sends_nothing_to_the_old_pane(cx: &mut TestAppContext) {
+    const TAB: &str = "w1:p4";
+    const SPLIT: &str = "w1:p5";
+    let commands = [
+        (
+            "New tab",
+            Press::Run(Command::Tab),
+            None,
+            "tab.create w1",
+            TAB,
+        ),
+        (
+            "Split right",
+            Press::Run(Command::SplitRight),
+            None,
+            "pane.split w1:p1",
+            SPLIT,
+        ),
+        (
+            "Next pane",
+            Press::Run(Command::NextPane),
+            Some(SPLIT),
+            "pane.focus w1:p5",
+            SPLIT,
+        ),
+        (
+            "Focus right",
+            Press::Run(Command::FocusRight),
+            Some(SPLIT),
+            "pane.focus_direction w1:p1",
+            SPLIT,
+        ),
+        (
+            "Next tab",
+            Press::Run(Command::NextTab),
+            Some(TAB),
+            "tab.focus w1:t4",
+            TAB,
+        ),
+        (
+            "a tap on the second tab",
+            Press::Tab("shell-tab-1"),
+            Some(TAB),
+            "tab.focus w1:t4",
+            TAB,
+        ),
+    ];
+    for ((name, press, listed, request, ends), frame_first) in commands
+        .iter()
+        .flat_map(|command| [(command, false), (command, true)])
+    {
+        let mut bench = bench(cx, listed.as_slice());
+        if *listed == Some(SPLIT) {
+            bench.split([P1, SPLIT]);
+        }
+        bench.type_key("a");
+        press.run(&mut bench, name);
+        bench.requested(1);
+        assert_eq!(bench.requests, [*request], "d03 {name}");
+        if frame_first {
+            // s156/mx-6.8: the new frame is shown, but the answer is still out.
+            play(
+                &mut bench,
+                &[
+                    &[Say::Snapshot(ends, 8), Say::Surface(ends, 8)],
+                    &[Say::Answer],
+                ],
+            );
+        } else {
+            play(
+                &mut bench,
+                &[
+                    &[Say::Answer],
+                    &[Say::Snapshot(ends, 8)],
+                    &[Say::Surface(ends, 8)],
+                ],
+            );
+        }
+        bench.type_key("b");
+        assert_eq!(
+            bench.received(),
+            [format!("{P1} a"), format!("{ends} b")],
+            "d03 s156/d1-3.1 s156/hw-5.1 {name}, frame first: {frame_first}: a letter typed \
+             before the command was done arrived"
+        );
+    }
+    // No frame follows these, so the answer alone gives the keys back.
+    for (name, press) in [
+        ("Zoom", Press::Run(Command::Zoom)),
+        ("Focus left at the edge", Press::Run(Command::FocusLeft)),
+        ("a tap on the shown tab", Press::Tab("shell-tab-0")),
+    ] {
+        let mut bench = bench(cx, &[SPLIT]);
+        bench.split([P1, SPLIT]);
+        press.run(&mut bench, name);
+        bench.requested(1);
+        play(&mut bench, &[&[Say::Answer]]);
+        bench.type_key("b");
+        assert_eq!(bench.received(), [format!("{P1} b")], "d03 {name}");
     }
 }

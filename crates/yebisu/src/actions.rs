@@ -635,19 +635,18 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+        let target = Target::of_command(method, &params, current, live.surface.as_deref());
         let request = handle
             .request(&current.boot_id, method, params)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
         terminal.navigating = Some(Navigation {
             boot: current.boot_id.clone(),
             revision: current.revision,
-            target: Target::Command,
-            request: request.clone(),
+            target,
+            request,
         });
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+        live.begin_navigation(terminal.navigating.clone());
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())
