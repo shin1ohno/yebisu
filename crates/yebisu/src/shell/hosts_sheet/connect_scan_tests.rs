@@ -207,10 +207,9 @@ fn yt_12c_a_host_without_jumps_or_alias_keeps_the_direct_scan() -> Row {
 #[test]
 fn yt_12c_a_direct_host_that_is_not_trusted_is_refused_as_before() -> Row {
     let saved = saved()?;
-    let answers: [Direct; 3] = [
+    let answers: [Direct; 2] = [
         || Ok(HostKeyScan::New(new_key())),
         || Ok(HostKeyScan::Refused(SshFailure::HostKey)),
-        || Ok(HostKeyScan::Refused(SshFailure::Unreachable)),
     ];
     for answer in answers {
         let scanner = recorder(answer, || Err(ScanStop::RouteUnknown));
@@ -220,6 +219,117 @@ fn yt_12c_a_direct_host_that_is_not_trusted_is_refused_as_before() -> Row {
         )?;
     }
     Ok(())
+}
+
+/// The error a direct check of `target` gives when its scan answers `direct`.
+fn direct_error(target: &str, direct: Direct) -> std::result::Result<Error, String> {
+    let scanner = recorder(direct, || Err(ScanStop::RouteUnknown));
+    match gate(&saved()?, target, &scanner) {
+        Err(error) => Ok(error),
+        Ok(()) => Err("the check passed".into()),
+    }
+}
+
+/// No direct host that was not reached is an untrusted one: the person is
+/// told the real cause, whatever the scan's failure was.
+#[test]
+fn review_12381026352_a_host_not_reached_is_not_called_untrusted() -> Row {
+    let rows: [(Direct, &str, OfflineReason); 4] = [
+        (
+            || Ok(HostKeyScan::Refused(SshFailure::Unreachable)),
+            "the host is unreachable",
+            OfflineReason::NoAnswer,
+        ),
+        (
+            || Ok(HostKeyScan::Refused(SshFailure::NoRoute)),
+            "there is no route to the host",
+            OfflineReason::NoAnswer,
+        ),
+        (
+            || Ok(HostKeyScan::Refused(SshFailure::LocalNetworkDenied)),
+            "local network",
+            OfflineReason::NotConnected,
+        ),
+        // A port that does not speak SSH is no sign-in problem.
+        (
+            || Ok(HostKeyScan::Refused(SshFailure::Other)),
+            "the SSH connection failed",
+            OfflineReason::NotConnected,
+        ),
+    ];
+    for (answer, text, reason) in rows {
+        let error = direct_error(DIRECT, answer)?;
+        check(
+            matches!(&error, Error::Ssh(shown) if shown.contains(text)),
+            &format!("the failure is not told: {error}"),
+        )?;
+        let shown = offline_reason(&error.to_string());
+        check(shown == reason, &format!("{error} is labelled {shown:?}"))?;
+    }
+    let error = direct_error(DIRECT, || Ok(HostKeyScan::Refused(SshFailure::HostKey)))?;
+    check(
+        matches!(error, Error::UntrustedHost),
+        "a refused key is not an untrusted host",
+    )
+}
+
+const UNREACHED: Direct = || Ok(HostKeyScan::Refused(SshFailure::Unreachable));
+
+#[test]
+fn issue_494_a_lan_host_not_reached_names_the_local_network_setting() -> Row {
+    for host in [
+        "me@192.168.121.106",
+        "me@10.0.0.7:2222",
+        "me@169.254.3.4",
+        "me@[fe80::1]:22",
+        "me@[fd12:3456::1]",
+        "me@MacBook.LOCAL",
+    ] {
+        let text = direct_error(host, UNREACHED)?.to_string();
+        check(
+            text.contains("the host is unreachable")
+                && text.contains("Local Network")
+                && text.contains("iPadOS Settings"),
+            &format!("{host}: {text}"),
+        )?;
+    }
+    // Public and tailnet addresses do not ask for that permission.
+    for host in [
+        "me@203.0.113.9",
+        "me@vps.example.com",
+        "me@100.101.102.103",
+        "me@[fd7a:115c:a1e0::5]",
+        "me@local.example.com",
+    ] {
+        let text = direct_error(host, UNREACHED)?.to_string();
+        check(
+            text.contains("the host is unreachable") && !text.contains("Local Network"),
+            &format!("{host}: {text}"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn review_11766053571_a_mac_not_reached_names_remote_login() -> Row {
+    let error = direct_error("me@macbook.local", UNREACHED)?;
+    let text = error.to_string();
+    check(!matches!(error, Error::UntrustedHost), "called untrusted")?;
+    check(
+        text.contains("unreachable")
+            && text.contains("Local Network")
+            && text.contains("Remote Login"),
+        &text,
+    )?;
+    check(
+        offline_reason(&text) == OfflineReason::NoAnswer,
+        "a Mac that did not answer has another label",
+    )?;
+    let public = direct_error("root@vps.example.com", UNREACHED)?.to_string();
+    check(
+        public.contains("unreachable") && public.contains("firewall") && !public.contains("Local"),
+        &public,
+    )
 }
 
 /// The error a check of `TARGET` gives when its routed scan answers with
@@ -256,7 +366,8 @@ fn yt_12b_a_failure_at_the_jump_names_the_jump_and_is_no_key_mismatch() -> Row {
                     failure: JumpFailure::Session(Failure::Unreachable),
                 })
             },
-            "sh1@work-pro.home.local is unreachable.",
+            // This iPad dials the first jump itself, so its hint is here.
+            "sh1@work-pro.home.local is unreachable. Check its SSH port and firewall (Remote Login on a Mac), and Local Network for yebisu in iPadOS Settings.",
         ),
     ];
     for (routed, text) in rows {
@@ -266,7 +377,7 @@ fn yt_12b_a_failure_at_the_jump_names_the_jump_and_is_no_key_mismatch() -> Row {
             "a jump failure does not have its C1.6 text",
         )?;
         check(
-            offline_reason(&error.to_string()) == OfflineReason::NotConnected,
+            offline_reason(&error.to_string()) == OfflineReason::NoAnswer,
             "a jump that failed is shown as another reason",
         )?;
     }
@@ -312,11 +423,13 @@ fn yt_12b_an_alias_host_not_reached_is_no_key_mismatch() -> Row {
         return Err("the check passed".into());
     };
     check(
-        error.to_string() == "SSH operation failed: the host is unreachable",
+        error
+            .to_string()
+            .starts_with("SSH operation failed: the host is unreachable. "),
         "an alias host's failure is not its own text",
     )?;
     check(
-        offline_reason(&error.to_string()) == OfflineReason::NotConnected,
+        offline_reason(&error.to_string()) == OfflineReason::NoAnswer,
         "an unreachable alias host is shown as another reason",
     )
 }

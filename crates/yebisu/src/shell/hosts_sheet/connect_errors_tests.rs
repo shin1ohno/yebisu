@@ -115,8 +115,8 @@ fn any_other_failure_keeps_its_text_and_names_the_last_jump() {
         J,
     );
     assert!(
-        matches!(&direct, Error::Ssh(text) if text == "the host is unreachable"),
-        "a direct host keeps today's text: {direct:?}"
+        matches!(&direct, Error::Ssh(text) if text.starts_with("the host is unreachable. Check ")),
+        "a direct host's text says what to check: {direct:?}"
     );
     let other = stop_error(ScanStop::Other(Error::UntrustedHost), &hops, T);
     assert!(matches!(other, Error::UntrustedHost), "{other:?}");

@@ -6,10 +6,12 @@
 //! same `crate::Error`.
 use crate::{
     Error,
-    hosts::{key_refused, route_messages},
+    hosts::{key_refused, reach, route_messages},
     setup::ScanStop,
     setup::Setup,
 };
+
+use sheprd_client::ssh::SshFailure;
 
 /// `target`'s jumps as saved, first contacted first; empty for a direct
 /// host or a route that does not resolve. Read before the connect starts.
@@ -30,15 +32,28 @@ pub(crate) fn connect_error(error: sheprd_client::Error, hops: &[String], target
 }
 
 /// `stop`'s error: the C1.6 text for a route failure, else today's text
-/// with " (through {last jump})" when the route has jumps. A refused key says
-/// what to do about it on an iPad.
+/// with " (through {last jump})" when the route has jumps, or with what to
+/// check when a direct host did not answer.
 pub(crate) fn stop_error(stop: ScanStop, hops: &[String], target: &str) -> Error {
     match stop {
-        ScanStop::Other(Error::Ssh(text)) => Error::Ssh(route_messages::through(
-            &key_refused::explain(&text, target),
-            hops,
-        )),
+        ScanStop::Other(Error::Ssh(text)) => Error::Ssh(told(&text, hops, target)),
         stop => stop.into_error(hops, target),
+    }
+}
+
+/// A scan's own failure for the Add host notice.
+pub(super) fn scan_text(failure: SshFailure, hops: &[String], target: &str) -> String {
+    told(&reach::scan_failure(failure), hops, target)
+}
+
+/// The destination's failure `text`: a direct one says what to check, a
+/// routed one names the last jump.
+fn told(text: &str, hops: &[String], target: &str) -> String {
+    let text = &key_refused::explain(text, target);
+    if hops.is_empty() {
+        reach::explain(text, target)
+    } else {
+        route_messages::through(text, hops)
     }
 }
 

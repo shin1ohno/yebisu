@@ -70,6 +70,36 @@ fn offline_host_shows_no_spaces() {
 }
 
 #[test]
+fn review_13488112718_a_blocked_host_is_told_apart_from_one_never_connected() {
+    let none = BTreeMap::new();
+    let label = |text: &str| {
+        host_entries(&SidebarState::default(), &terminal("h", false, text), &none)[0].detail()
+    };
+    // The texts are the SSH client's own, so a new wording of it shows here.
+    for failure in [
+        herdr_ssh::Failure::Timeout.to_string(),
+        herdr_ssh::Failure::Unreachable.to_string(),
+        sheprd_client::ssh::SshFailure::Unreachable.to_string(),
+        sheprd_client::ssh::SshFailure::NoRoute.to_string(),
+    ] {
+        let text = crate::Error::Ssh(failure).to_string();
+        assert_eq!(label(&text), "No answer", "{text}");
+    }
+    let refused = crate::Error::Ssh(herdr_ssh::Failure::Auth.to_string()).to_string();
+    assert_eq!(label(&refused), "Sign-in failed", "{refused}");
+    assert_eq!(
+        label("sh1@jump.local refused this iPad's key."),
+        "Sign-in failed"
+    );
+    assert_eq!(label("closed"), "Not connected");
+    // herdr-core not answering its hello is no network failure.
+    assert_eq!(
+        label("Herdr 2: herdr-core did not answer hello in time"),
+        "Not connected"
+    );
+}
+
+#[test]
 fn only_the_selected_host_highlights_its_focused_space() {
     let selected = terminal("selected", true, "");
     let hidden = BTreeMap::from([("hidden".into(), terminal("hidden", true, ""))]);

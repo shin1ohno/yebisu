@@ -1,15 +1,19 @@
 //! All Keychain, network and filesystem work lives in background jobs.
+#[cfg(target_os = "ios")]
+use crate::hosts::commit::Baseline;
 use crate::hosts::{
     HostName, Store,
     mutants::{Mutant, mutated},
-    route_messages,
+    reach, route_messages,
     routes::{self, RouteError},
     settings_file_guard,
     ssh_options::SshOptions,
 };
-#[cfg(target_os = "ios")]
-use crate::hosts::{authentication_gate, commit::Baseline};
-use crate::{Error, Result, hosts::SavedHosts, shell::add_host::Probe};
+use crate::{
+    Error, Result,
+    hosts::SavedHosts,
+    shell::{add_host::Probe, hosts_sheet::connect_scan},
+};
 use herdr_ssh::JumpFailure;
 #[cfg(target_os = "ios")]
 use sheprd_client::ssh;
@@ -275,7 +279,14 @@ impl ScanStop {
     /// diagnostic code recorded.
     pub(crate) fn into_error(self, hops: &[String], target: &str) -> Error {
         let message = match self {
-            Self::Jump { leg, failure } => route_messages::jump(hops, target, leg, failure),
+            Self::Jump { leg, failure } => {
+                let mut message = route_messages::jump(hops, target, leg, failure);
+                // This iPad dials the first jump itself: say what to check.
+                if let (0, JumpFailure::Session(_), Some(jump)) = (leg, failure, hops.first()) {
+                    message.text = reach::explain(&message.text, jump);
+                }
+                message
+            }
             Self::RouteKeyShared { leg } => route_messages::route_key_shared(hops, target, leg),
             Self::RouteUnknown => route_messages::route_unknown(),
             Self::Other(error) => return error,
@@ -364,6 +375,20 @@ pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
     matches!(error, sheprd_client::Error::RemoteCommand(_)).then_some(Error::HerdrCheck)
 }
 
+/// Why the sign-in's own connection failed after its scan passed: only a
+/// refused key is a refusal of this iPad.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm reports it")
+)]
+pub(crate) fn probe_refusal(failure: SshFailure, hops: &[String], target: &str) -> Error {
+    match connect_scan::refusal(HostKeyScan::Refused(failure), hops, target) {
+        Err(error) => error,
+        // A refusal never passes the gate.
+        Ok(()) => Error::UntrustedHost,
+    }
+}
+
 /// A refused route, with its diagnostic code.
 fn refused(error: RouteError) -> Error {
     crate::diagnostics::record("route_options_invalid");
@@ -415,18 +440,13 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let found = ssh::scan_host_key_routed(&spec)
                 .map(RoutedFound::from)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
-            authentication_gate(&found.into_scan())?;
+            connect_scan::refusal(found.into_scan(), &hops, &target)?;
             let probe = ssh::probe_host_routed("default", &spec).map_err(|error| {
                 check_refused(&error)
                     .unwrap_or_else(|| ScanStop::from(error).into_error(&hops, &target))
             })?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
-                let failure = Error::Ssh(failure.to_string());
-                return Err(crate::shell::hosts_sheet::stop_error(
-                    ScanStop::Other(failure),
-                    &hops,
-                    &target,
-                ));
+                return Err(probe_refusal(failure, &hops, &target));
             }
             let mut facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps

@@ -214,7 +214,7 @@ pub(super) fn host_dot(link: HostLink) -> Dot {
             color: color::YELLOW,
             stroke: metric::RING,
         },
-        HostLink::Offline(OfflineReason::NotConnected) => Dot {
+        HostLink::Offline(OfflineReason::NotConnected | OfflineReason::NoAnswer) => Dot {
             color: color::MUTED,
             stroke: metric::RING,
         },

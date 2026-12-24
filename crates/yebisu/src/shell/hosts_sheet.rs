@@ -35,8 +35,6 @@ pub(crate) mod options_summary;
 mod options_view;
 mod view;
 
-#[cfg(target_os = "ios")]
-pub(crate) use connect_errors::stop_error;
 pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;
 
@@ -186,7 +184,9 @@ impl HostsSheetState {
                     HostKeyScan::Trusted => ScanOutcome::Pinned {
                         fingerprint: fingerprints.clone(),
                     },
-                    HostKeyScan::Refused(failure) => ScanOutcome::Failed(failure.to_string()),
+                    HostKeyScan::Refused(failure) => ScanOutcome::Failed(
+                        connect_errors::scan_text(*failure, &options.jumps, target),
+                    ),
                 };
                 session.finish_bound_scan(target, options, outcome);
             }

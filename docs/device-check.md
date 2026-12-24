@@ -1175,6 +1175,13 @@ probe L6.
     Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
     discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
 
+## Connection failures (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| CF1 | In iPadOS Settings turn Local Network off for yebisu; connect to a host saved as a `.local` name or a private address, then add one as a new host | The sidebar says "No answer", not "Host key mismatch"; the status and the Add host notice say the host is unreachable and name Local Network in iPadOS Settings | Pending |
+| CF2 | Allow Local Network again and connect | The host connects without a new trust question | Pending |
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another

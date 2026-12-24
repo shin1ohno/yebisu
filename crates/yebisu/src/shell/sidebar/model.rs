@@ -27,6 +27,8 @@ pub(crate) const CAPTION_LIMIT: usize = 160;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OfflineReason {
     NotConnected,
+    /// The host did not answer: off, blocked, or not on this network.
+    NoAnswer,
     HostKeyMismatch,
     SignInFailed,
     HerdrNotRunning,
@@ -37,6 +39,7 @@ impl OfflineReason {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::NotConnected => "Not connected",
+            Self::NoAnswer => "No answer",
             Self::HostKeyMismatch => "Host key mismatch",
             Self::SignInFailed => "Sign-in failed",
             Self::HerdrNotRunning => "Herdr not running",
@@ -64,6 +67,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("permission denied")
         || text.contains("sign-in")
         || text.contains("sign in")
+        // "the host refused this device's key", "J refused this iPad's key".
+        || text.contains("refused this ")
     {
         OfflineReason::SignInFailed
     } else if text.contains("not running")
@@ -71,6 +76,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("no such file")
     {
         OfflineReason::HerdrNotRunning
+    } else if crate::hosts::reach::no_answer(&text) {
+        OfflineReason::NoAnswer
     } else {
         OfflineReason::NotConnected
     }

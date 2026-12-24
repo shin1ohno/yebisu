@@ -119,3 +119,32 @@ fn issue_100_a_changed_key_names_the_way_out_and_stays_refused() {
     assert!(!session.flow.can_trust());
     assert!(!session.notice.as_ref().is_some_and(Notice::offers_retry));
 }
+
+/// Add host says the same as a connect: what was not reached and what to check.
+#[test]
+fn review_11766053571_add_host_names_the_likely_causes_of_no_answer() {
+    use sheprd_client::ssh::{HostKeyScan, SshFailure};
+    for (host, local) in [("me@macbook.local", true), ("root@vps.example.com", false)] {
+        let mut state = HostsSheetState::default();
+        state.open_add(SheetMode::Add, host);
+        let started = state.add.as_mut().and_then(|s| s.begin_scan());
+        assert_eq!(started.as_deref(), Some(host));
+        state.observe(&Ok(Reply::Scanned(
+            host.into(),
+            Default::default(),
+            HostKeyScan::Refused(SshFailure::Unreachable),
+            String::new(),
+        )));
+        let lines = state
+            .add
+            .as_ref()
+            .and_then(|s| s.notice.as_ref())
+            .map(Notice::lines)
+            .unwrap_or_default()
+            .join(" ");
+        assert!(lines.contains("the host is unreachable"), "{lines}");
+        assert!(lines.contains("firewall"), "{lines}");
+        assert_eq!(lines.contains("Local Network"), local, "{host}: {lines}");
+        assert_eq!(lines.contains("Remote Login"), local, "{host}: {lines}");
+    }
+}
