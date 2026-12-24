@@ -122,7 +122,10 @@ impl Ask {
             .map(|place| {
                 if self.caret {
                     // A caret has no width of its own on the screen.
-                    Bounds::new(place.origin, size(self.offered.size.width, place.size.height))
+                    Bounds::new(
+                        place.origin,
+                        size(self.offered.size.width, place.size.height),
+                    )
                 } else {
                     place
                 }
@@ -161,7 +164,13 @@ pub(crate) fn asked(
         return;
     }
     with(|state| {
-        if !may_record(field, &state.target, &input.text, &state.shown, &state.saved) {
+        if !may_record(
+            field,
+            &state.target,
+            &input.text,
+            &state.shown,
+            &state.saved,
+        ) {
             return;
         }
         let last = state.ask.take();

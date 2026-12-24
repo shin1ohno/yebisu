@@ -144,7 +144,6 @@ impl Field {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.input.text[start..end].to_owned(),
             ));
-            check_tap!(@copied());
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {

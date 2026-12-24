@@ -46,20 +46,24 @@ mod text;
 mod watch;
 
 pub(crate) use keys::{
-    band_done, band_key, command, commit_became_key, declined, edit_key, key_command, latched,
-    menu_command, native_edit, prefix_key, queued, released, sending, typed_key,
+    band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
+    native_edit, prefix_key, queued, released, sending, typed_key,
 };
 pub(crate) use place::{Drawn, asked, asked_line, painted};
-#[cfg(test)]
-pub(crate) use privacy::may_record;
+#[cfg_attr(
+    not(test),
+    allow(unused_imports, reason = "the session's runner calls `snapshot`")
+)]
+pub(crate) use state::snapshot;
 pub(crate) use state::{
-    accepts, edit_menu, edits, gate, geometry, lifecycle, links, menu_row, pulse, smoke_field, snapshot,
+    accepts, edit_menu, edits, gate, geometry, lifecycle, menu_row, pulse, smoke_field,
 };
 pub(crate) use text::{
-    because, copied, copying, destination_change, discarded, dropped, marked, marking, typed,
-    typing,
+    because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
 pub(crate) use watch::{frame_begins, watch};
+
+use privacy::may_record;
 
 /// What the recorder remembers between two taps. GPUI and its input callbacks
 /// run on one thread, so the state is that thread's; a new tape starts it anew.
@@ -125,6 +129,7 @@ impl State {
 }
 
 /// Texts of the session kept for [`shows`]; a session has about a hundred.
+#[cfg_attr(not(test), allow(dead_code, reason = "as `shows`"))]
 const SHOWN: usize = 512;
 /// Events one key may cause before its fate is known; two are usual.
 const WAITING: usize = 64;
@@ -151,6 +156,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 
 /// Tells the recorder a text the session puts on the screen or the pasteboard
 /// itself, so a copy or a typed address equal to it may be recorded.
+#[cfg_attr(not(test), allow(dead_code, reason = "the session's runner calls it"))]
 pub(crate) fn shows(text: &str) {
     with(|state| {
         if !state.shown.iter().any(|shown| shown == text) {
@@ -173,7 +179,7 @@ pub(crate) use tours::works;
 
 #[cfg(test)]
 #[path = "recorder_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 #[path = "recorder_tours_tests.rs"]
-mod tours;
+pub(crate) mod tours;

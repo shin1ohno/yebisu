@@ -247,7 +247,8 @@ pub(crate) fn destination_change(
     }
 }
 
-/// yebisu is about to put `text`, taken from `field`, on the pasteboard.
+/// yebisu is about to put `text`, taken from `field`, on the pasteboard. The
+/// next snapshot sees the pasteboard's count change and records both.
 pub(crate) fn copying(field: Field, text: &str) {
     with(|state| {
         let own = state.shown.iter().any(|shown| shown == text);
@@ -256,9 +257,6 @@ pub(crate) fn copying(field: Field, text: &str) {
                 && may_record(field, &state.target, text, &state.shown, &state.saved));
         state.copying = kept.then(|| text.to_owned());
     });
-}
-
-/// [`copying`] is done: records the pasteboard's new count.
-pub(crate) fn copied() {
-    with(State::pasteboard);
+    #[cfg(test)]
+    super::tests::wrote_pasteboard();
 }

@@ -112,8 +112,9 @@ impl State {
         self.settle_key(None);
         self.keys.serial = self.keys.serial.wrapping_add(1);
         let text = typed_text(keystroke);
-        let recorded =
-            text.is_none_or(|text| may_record(self.field, &self.target, text, &self.shown, &self.saved));
+        let recorded = text.is_none_or(|text| {
+            may_record(self.field, &self.target, text, &self.shown, &self.saved)
+        });
         let own_field = !matches!(self.field, Field::Terminal | Field::Nowhere);
         self.key = Some(Pressed {
             phase,
@@ -345,12 +346,14 @@ pub(crate) fn prefix_key(armed: bool) {
 /// Command-C or Command-V on the terminal.
 pub(crate) fn edit_key(keystroke: &Keystroke) {
     let modifiers = keystroke.modifiers;
-    command(match (keystroke.key.as_str(), modifiers.alt, modifiers.shift) {
-        ("c", true, _) => "copy_as_one_line",
-        ("c", false, _) => "copy",
-        (_, _, true) => "paste_image",
-        _ => "paste",
-    });
+    command(
+        match (keystroke.key.as_str(), modifiers.alt, modifiers.shift) {
+            ("c", true, _) => "copy_as_one_line",
+            ("c", false, _) => "copy",
+            (_, _, true) => "paste_image",
+            _ => "paste",
+        },
+    );
 }
 
 /// UIKit's Copy, Cut, Paste or Select All reached yebisu as a key.
@@ -383,14 +386,10 @@ pub(crate) fn menu_command(name: &str) {
     });
 }
 
-/// A tap on one of yebisu's own keys.
+/// A tap on one of yebisu's own keys. One nothing came of is settled when the
+/// next frame begins.
 pub(crate) fn band_key(keystroke: &Keystroke) {
     with(|state| state.press(KeyPhase::Down, keystroke, Origin::KeyBar));
-}
-
-/// The tap is over. A key nothing came of is recorded as that.
-pub(crate) fn band_done() {
-    with(|state| state.settle_key(None));
 }
 
 /// The bar's Command latch turns the text into a chord, which GPUI dispatches

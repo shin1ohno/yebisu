@@ -3,8 +3,8 @@
 //! changes between two frames has a tap of its own where it changes.
 use super::{State, may_record, place, privacy, with};
 use crate::{
-    app::Smoke, device_check::practice, edit_menu::Availability, shell::key_band::bar::Placement as Keyboard,
-    terminal_view::TerminalView, text_gate::Gate,
+    app::Smoke, device_check::practice, edit_menu::Availability,
+    shell::key_band::bar::Placement as Keyboard, terminal_view::TerminalView, text_gate::Gate,
 };
 use gpui::{AnyWindowHandle, Window};
 use serde_json::{Value, json};
@@ -71,6 +71,7 @@ const SKIPPED: &[&str] = &[
     "palette.panel_bounds",
     "palette.rows",
     "palette.selected_bounds",
+    "palette.session",
     "peer",
     "second",
     "surface",
@@ -82,6 +83,8 @@ const SKIPPED: &[&str] = &[
 #[derive(Default)]
 pub(super) struct Last {
     begun: bool,
+    /// A frame was drawn since: `frame` says what is on the screen.
+    drawn: bool,
     geometry: Option<Event>,
     focus: Option<(Field, bool)>,
     keyboard: Option<Event>,
@@ -142,7 +145,8 @@ pub(crate) fn edits(allowed: Option<Availability>) {
             (allowed.select_all, "select_all"),
         ]
         .into_iter()
-        .filter_map(|(allowed, name)| allowed.then(|| name.to_owned()))
+        .filter(|(allowed, _)| *allowed)
+        .map(|(_, name)| name.to_owned())
         .collect();
     });
 }
@@ -161,7 +165,10 @@ pub(crate) fn edit_menu(open: bool) {
 
 /// What the last frame drew is recorded; the next one draws its own.
 pub(super) fn next_frame() {
-    with(|state| state.last.frame = Frame::default());
+    with(|state| {
+        state.last.frame = Frame::default();
+        state.last.drawn = true;
+    });
 }
 
 /// The field that owns text input over whatever the screen shows.
@@ -232,6 +239,10 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
     let keyboard = keyboard(app, window);
     let mut facts = app.qa_ax_fields(window);
     facts.extend(app.qa_ax_window_fields(window));
+    if !app.terminal.core_mode {
+        // The slots keep what the last Herdr 2 host had.
+        facts.retain(|(name, _)| !["core", "herdr_doc"].contains(name));
+    }
     // Why the last command a key ran was refused.
     let refusal = app.actions.key_status.as_ref().map(|status| &status.text);
     facts.push(("key_status", json!(refusal)));
@@ -341,7 +352,7 @@ pub(crate) fn geometry(terminal: &TerminalView, window: &Window) {
 }
 
 /// Every connection, by the practice host's name. A real one is nameless.
-pub(crate) fn links(app: &Smoke) {
+fn links(app: &Smoke) {
     let mut now = BTreeMap::new();
     for terminal in app.board.terminals(&app.terminal) {
         let address = terminal.reconnect.target.as_str();
@@ -380,7 +391,11 @@ fn link_state(terminal: &TerminalView) -> LinkState {
             Some(session) if !session.finished() => LinkState::Connecting,
             _ => LinkState::Disconnected,
         }
-    } else if terminal.link.drained.load(std::sync::atomic::Ordering::Acquire) {
+    } else if terminal
+        .link
+        .drained
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
         LinkState::Disconnected
     } else {
         LinkState::Connecting
@@ -428,6 +443,9 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
 impl State {
     fn focus(&mut self, owner: Field) {
         self.field = owner;
+        if !self.last.drawn {
+            return; // Nobody was asked yet whether it takes text.
+        }
         let takes_text = match owner {
             // UIKit's own fields; GPUI is not asked.
             Field::Search | Field::Rename => true,

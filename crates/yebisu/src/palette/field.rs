@@ -28,7 +28,10 @@ pub(crate) struct Field {
     pub(super) successor: Option<(WeakEntity<Smoke>, u64)>,
     pub(crate) live: Arc<AtomicBool>,
     pub(crate) native_ready: Arc<AtomicBool>,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(super) qa: Option<super::qa::PaintRef>,
 }
 impl EventEmitter<Event> for Field {}
@@ -46,7 +49,10 @@ impl Field {
             successor: None,
             live: Arc::new(AtomicBool::new(true)),
             native_ready: Arc::new(AtomicBool::new(true)),
-            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+            #[cfg(any(
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+                test
+            ))]
             qa: None,
         }
     }
@@ -84,7 +90,10 @@ impl Field {
         })
     }
     pub(super) fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        #[cfg(any(
+            all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+            test
+        ))]
         if let Some(qa) = &self.qa {
             let mut paint = qa.borrow_mut();
             paint.query.clone_from(&self.input.text);
@@ -180,7 +189,6 @@ impl Field {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.input.text[start..end].to_owned(),
             ));
-            check_tap!(@copied());
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {

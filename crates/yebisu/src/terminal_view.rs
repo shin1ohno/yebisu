@@ -167,7 +167,6 @@ impl Smoke {
         terminal.reconnect_pending = false;
         let host_generation = terminal.reconnect.begin(target.clone());
         let host = target.clone();
-        check_tap!(@because("dialed again"));
         terminal.input.discard();
         terminal
             .input
@@ -298,7 +297,6 @@ impl Smoke {
             for text in live.clipboard.drain(..) {
                 check_tap!(@copying(yebisu_check::event::Field::Terminal, &text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                check_tap!(@copied());
             }
             self.terminal
                 .input
@@ -307,7 +305,6 @@ impl Smoke {
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-            check_tap!(@links(self));
             self.flush_terminal();
             cx.notify();
         }
@@ -392,7 +389,7 @@ impl Smoke {
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, &face, bounds, window, cx);
                     }
-                    check_tap!(@geometry(terminal, window));
+                    check_tap!(@geometry(&this.terminal, window));
                     (true, moved)
                 });
             if !current {

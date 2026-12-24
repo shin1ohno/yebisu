@@ -40,9 +40,7 @@ pub(super) fn names_saved(text: &str, saved: &[String]) -> bool {
 
 /// Every name of the saved hosts: the address, the host in it, its first label
 /// and the name shown for it. Practice hosts are not the owner's.
-pub(super) fn saved_names<'a>(
-    hosts: impl Iterator<Item = (&'a str, String)>,
-) -> Vec<String> {
+pub(super) fn saved_names<'a>(hosts: impl Iterator<Item = (&'a str, String)>) -> Vec<String> {
     let mut names = Vec::new();
     for (address, display) in hosts.filter(|(address, _)| practice::name(address).is_none()) {
         let host = address.rsplit_once('@').map_or(address, |(_, host)| host);

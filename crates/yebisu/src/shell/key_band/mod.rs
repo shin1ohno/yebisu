@@ -568,7 +568,6 @@ impl Smoke {
                 }
                 Action::Hide => {}
             }
-            check_tap!(@band_done());
             window.notify_text_input_changed(&app.terminal_focus);
             cx.notify();
         });

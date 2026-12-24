@@ -9,7 +9,10 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 mod hold_selection;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
-#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[cfg(any(
+    test,
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check"))
+))]
 #[path = "handoff_view/touch_selection_qa.rs"]
 mod touch_selection_qa;
 impl Smoke {
@@ -78,8 +81,10 @@ impl Smoke {
             }
             check_tap!(@copying(yebisu_check::event::Field::Terminal, &text));
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            check_tap!(@copied());
-            #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+            #[cfg(any(
+                test,
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check"))
+            ))]
             touch_selection_qa::record_copy(cx);
             self.terminal.live.status = "Selection copied".into();
         }

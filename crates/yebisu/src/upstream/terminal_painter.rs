@@ -915,15 +915,21 @@ impl TerminalPainter {
                     ),
                     color,
                 ));
-                if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
+                let painted = paint_glyphs(&line, origin, px(self.cell_height), color, window);
+                if painted.is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");
-                    return;
                 }
                 #[cfg(any(test, feature = "device-check"))]
-                self.drawn
-                    .replace(Some(crate::device_check::recorder::Drawn::line(
-                        text, &line, origin, bounds.size.height, Some(grid),
-                    )));
+                self.drawn.replace(painted.is_ok().then(|| {
+                    let height = px(self.cell_height);
+                    crate::device_check::recorder::Drawn::line(
+                        text,
+                        &line,
+                        origin,
+                        height,
+                        Some(grid),
+                    )
+                }));
             });
         });
     }
