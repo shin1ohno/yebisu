@@ -11,6 +11,7 @@ mod goal;
 mod hands;
 mod host;
 mod screen;
+mod search_view;
 mod sight;
 
 use sheprd_core_client::CoreBackend;

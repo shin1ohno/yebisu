@@ -5,6 +5,7 @@ use super::{
     fonts,
     hands::Hands,
     host::World,
+    search_view::Desk,
     sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenText},
 };
 use crate::{
@@ -132,10 +133,11 @@ impl Screen {
             ..Default::default()
         };
         let bounds = size(px(device.width), px(device.height));
-        let window = outside(|| cx.open_window(bounds, |_, cx| cx.new(Smoke::new)))
-            .map_err(|e| failed("window", e))?;
+        let window =
+            outside(|| cx.open_window(bounds, |window, cx| cx.new(|cx| Desk::new(window, cx))))
+                .map_err(|e| failed("window", e))?;
         let view = cx
-            .update(|cx| window.entity(cx))
+            .update(|cx| window.read_with(cx, |desk, _| desk.app.clone()))
             .map_err(|e| failed("root view", e))?;
         let atlas = atlas.borrow().clone();
         let atlas = atlas.ok_or_else(|| failed("window", "no renderer"))?;
