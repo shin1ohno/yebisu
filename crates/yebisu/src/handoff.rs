@@ -11,6 +11,8 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+#[path = "handoff_image.rs"]
+pub(crate) mod pictures;
 
 pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
@@ -317,29 +319,7 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
         Payload::Text(text) if text.len() <= TEXT_LIMIT => Ok(Prepared::Text(text)),
         Payload::Text(_) => Err(fail("text exceeds 2 MiB")),
         Payload::Image(bytes) => {
-            if bytes.len() > IMAGE_LIMIT {
-                return Err(fail("image exceeds 128 MiB"));
-            }
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(|_| fail("image format"))?;
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(256 * 1024 * 1024);
-            reader.limits(limits);
-            let mut decoder = reader.into_decoder().map_err(|_| fail("invalid image"))?;
-            use image::ImageDecoder;
-            let (w, h) = decoder.dimensions();
-            if u64::from(w) * u64::from(h) > PIXEL_LIMIT {
-                return Err(fail("image exceeds 64 Mi pixels"));
-            }
-            // A camera stores the picture as the sensor saw it and says in
-            // EXIF how to turn it. The PNG has no EXIF, so turn the pixels.
-            let orientation = decoder
-                .orientation()
-                .unwrap_or(image::metadata::Orientation::NoTransforms);
-            let mut image =
-                image::DynamicImage::from_decoder(decoder).map_err(|_| fail("image decode"))?;
-            image.apply_orientation(orientation);
+            let (mut image, _) = pictures::decode(bytes).map_err(|refused| fail(refused.text()))?;
             loop {
                 let mut out = std::io::Cursor::new(Vec::new());
                 image

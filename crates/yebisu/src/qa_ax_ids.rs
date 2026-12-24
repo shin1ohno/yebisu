@@ -659,6 +659,7 @@ pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
 pub(crate) const COMPOSE_OPEN: &str = "qa.compose.open";
 pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
 pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
+pub(crate) const COMPOSE_REMOVE: &str = "qa.compose.remove";
 pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";
 pub(crate) const COMPOSE_SEND: &str = "qa.compose.send";
 pub(crate) const COMPOSE_CLOSE: &str = "qa.compose.close";

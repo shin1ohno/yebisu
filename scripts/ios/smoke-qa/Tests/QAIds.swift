@@ -191,6 +191,7 @@ enum QAIds {
     static let composeOpen = "qa.compose.open"
     static let composeField = "qa.compose.field"
     static let composePaste = "qa.compose.paste"
+    static let composeRemove = "qa.compose.remove"
     static let composeReturn = "qa.compose.return"
     static let composeSend = "qa.compose.send"
     static let composeClose = "qa.compose.close"

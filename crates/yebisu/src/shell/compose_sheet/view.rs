@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, Context, Div, MouseButton, Rgba, Role, Stateful, Toggled, Window, div, prelude::*,
     px, rgb,
 };
-use yebisu_parity::compose::{Msg, Phase};
+use yebisu_parity::compose::{Attachment, AttachmentState, Msg, Phase};
 
 pub(super) const WIDTH: f32 = 720.;
 pub(super) const SIDE_MARGIN: f32 = 32.;
@@ -28,6 +28,17 @@ const CHROME: f32 = 2. * metric::TOUCH + 4. * metric::SMALL_INSET + 2. * PADDING
 const NOTICE: f32 = 40.;
 const ROW: f32 = 22.;
 const HEADER_SIDE: f32 = 96.;
+/// A photo's card, its longest side in it, and the cross on it.
+pub(super) const CARD: f32 = 88.;
+const PICTURE: f32 = 80.;
+const CROSS: f32 = 22.;
+
+/// The size of a photo in its card, in its own shape.
+pub(super) fn thumbnail_size(width: u32, height: u32) -> (f32, f32) {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let scale = PICTURE / width.max(height);
+    (width * scale, height * scale)
+}
 
 /// The rows of text that fit in a window with `height` above the keyboard.
 pub(super) fn rows_in(height: f32, below: f32) -> f32 {
@@ -48,10 +59,18 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.install_compose_key(window, cx);
+        self.open_wanted_compose(window, cx);
         let field = self.compose_field()?;
         let available = window.fully_visible_bounds();
         let notice = self.compose_notice(cx);
         let below = if notice.is_some() { NOTICE } else { 0. };
+        let photos = self.compose_photos(cx);
+        let below = below
+            + if photos.is_some() {
+                CARD + metric::SMALL_INSET
+            } else {
+                0.
+            };
         let rows = rows_in(available.size.height.into(), below);
         field.update(cx, |field, _| field.room = rows);
         let width = sheet_width(available.size.width.into());
@@ -83,6 +102,7 @@ impl Smoke {
                     .text_color(rgb(color::YELLOW))
                     .child(notice)
             }))
+            .children(photos)
             .child(
                 div()
                     .relative()
@@ -121,6 +141,109 @@ impl Smoke {
             .clone()
             .or_else(|| view.notice.map(ToString::to_string))
             .or_else(|| view.failure.map(|failure| failure.to_string()))
+    }
+
+    /// The photos of the message, each with a cross.
+    fn compose_photos(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let open = self.shell.compose.open.as_ref()?;
+        let photos = open.field.read(cx).composer().view().photos.to_vec();
+        if photos.is_empty() {
+            return None;
+        }
+        let photos: Vec<_> = photos
+            .iter()
+            .enumerate()
+            .map(|(index, photo)| self.compose_photo(index, photo, cx))
+            .collect();
+        Some(
+            div()
+                .id("compose-photos")
+                .debug_selector(|| "compose-photos".into())
+                .h(px(CARD))
+                .flex()
+                .flex_none()
+                .overflow_x_scroll()
+                .gap(px(metric::INLINE_GAP))
+                .children(photos),
+        )
+    }
+
+    fn compose_photo(
+        &self,
+        index: usize,
+        photo: &Attachment,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = photo.id;
+        let (ink, label) = match &photo.state {
+            AttachmentState::Loading => (color::MUTED, "Loading…".to_owned()),
+            AttachmentState::Ready { .. } => (color::MUTED, String::new()),
+            AttachmentState::Failed(failure) => (color::RED, failure.to_string()),
+        };
+        let picture = self.shell.compose.photos.get(id).map(|ready| {
+            let (width, height) = thumbnail_size(ready.width, ready.height);
+            gpui::img(ready.thumbnail.clone())
+                .debug_selector(move || format!("compose-thumbnail-{index}"))
+                .w(px(width))
+                .h(px(height))
+                .object_fit(gpui::ObjectFit::Contain)
+        });
+        div()
+            .id(("compose-photo", index))
+            .debug_selector(move || format!("compose-photo-{index}"))
+            .relative()
+            .h(px(CARD))
+            .min_w(px(CARD))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .rounded(px(radius::CONTROL))
+            .bg(rgb(color::BACKGROUND))
+            .children(picture)
+            .when(!label.is_empty(), |card| {
+                card.child(
+                    div()
+                        .max_w(px(CARD * 2.))
+                        .pl(px(metric::SMALL_INSET))
+                        .pr(px(metric::TOUCH))
+                        .text_points(text::SMALL)
+                        .text_color(rgb(ink))
+                        .child(label),
+                )
+            })
+            .child(
+                div()
+                    .id(("compose-remove", index))
+                    .debug_selector(move || format!("compose-remove-{index}"))
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .size(px(metric::TOUCH))
+                    .flex()
+                    .justify_end()
+                    .role(Role::Button)
+                    .aria_label(format!("Remove {}", photo.name))
+                    .child(
+                        div()
+                            .size(px(CROSS))
+                            .m(px(metric::TIGHT_GAP))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(color::RAISED))
+                            .child("✕"),
+                    )
+                    .when(index == 0, |cross| {
+                        cross.children(qa_ax::mark(ids::COMPOSE_REMOVE, "Remove the photo"))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.tell_compose(Msg::Remove(id), window, cx);
+                        this.drop_unused_photos(cx);
+                    })),
+            )
     }
 
     fn compose_header(&self, cx: &mut Context<Self>) -> Div {

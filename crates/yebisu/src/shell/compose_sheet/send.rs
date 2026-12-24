@@ -1,7 +1,10 @@
 //! The message on its way. The desk says each step (`yebisu_parity::compose`);
 //! this file does it: one paste through the terminal's FIFO, then Return, and
 //! only then the keys that were typed meanwhile.
-use super::target_of;
+use super::{
+    host_files::{HostFile, Put},
+    target_of,
+};
 use crate::{
     app::Smoke,
     core::{Command, PasteOutcome, Render, Upload},
@@ -11,17 +14,21 @@ use crate::{
 };
 use gpui::{Context, KeyDownEvent, Keystroke, Window};
 use sheprd_client::{
-    clipboard::ClipboardImageCancellation,
+    clipboard::{ClipboardImageCancellation, ClipboardImageUpload},
     protocol::{ClientClipboardImageTarget, ClientPaneInputEvent},
 };
 use sheprd_core_client::Delivery;
 use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 use yebisu_parity::compose::{
-    CANCEL_WAIT_MS, Outgoing, PASTE_WAIT_MS, Phase, Report, SendFailure, SendId, Sent, Step,
-    Target, Template,
+    AttachmentId, CANCEL_WAIT_MS, Outgoing, PASTE_WAIT_MS, Phase, Report, SendFailure, SendId,
+    Sent, Step, Target, Template, upload_limit_ms,
 };
 
 /// How long a paste that is being written can take to end.
@@ -35,6 +42,9 @@ pub(super) struct Sending {
     id: SendId,
     target: Target,
     template: Template,
+    photos: Vec<AttachmentId>,
+    /// The photos went through Herdr 1's own bridge, each as its own paste.
+    pieces: Arc<AtomicBool>,
     work: Option<Work>,
     /// The paste that holds the keys typed meanwhile (`Handoff::serial`).
     serial: Option<u64>,
@@ -49,14 +59,21 @@ struct Work {
 enum Stop {
     Core(PasteTicket),
     Bridge(ClipboardImageCancellation),
+    /// An upload to a Herdr 1 host.
+    Files(Arc<AtomicBool>),
 }
+
+/// A photo with the name that it gets on the host.
+type NamedFile = (String, Arc<Vec<u8>>);
 
 impl Smoke {
     /// Runs on the 33 ms app timer.
     pub(crate) fn poll_compose(&mut self, cx: &mut Context<Self>) {
         self.step_compose(cx);
-        let state = self.compose_qa(cx);
-        crate::qa_ax::report("compose", || state);
+        if crate::qa_ax::enabled() {
+            let state = self.compose_qa(cx);
+            crate::qa_ax::report("compose", || state);
+        }
     }
 
     /// Send was tapped and the sheet accepted it.
@@ -82,6 +99,7 @@ impl Smoke {
         let Ok(Outgoing {
             id,
             template,
+            photos,
             composed,
             ..
         }) = result
@@ -93,6 +111,8 @@ impl Smoke {
             id,
             target,
             template,
+            photos,
+            pieces: Arc::default(),
             work: None,
             serial: None,
         });
@@ -142,6 +162,7 @@ impl Smoke {
             let now = self.compose_now(cx);
             match self.shell.compose.desk.step(now, front.as_ref()) {
                 Step::Wait => return,
+                Step::Upload if self.terminal.core.is_none() => self.upload_photos(cx),
                 Step::Upload => self.start_message(None, cx),
                 Step::Paste(text) => self.start_message(Some(text), cx),
                 Step::Type(key) => {
@@ -157,8 +178,8 @@ impl Smoke {
                     }
                 }
                 Step::Cancel => self.stop_message(cx),
-                Step::Finish(sent) => self.end_compose(Ok(sent)),
-                Step::Restore(failure) => self.end_compose(Err(failure)),
+                Step::Finish(sent) => self.end_compose(Ok(sent), cx),
+                Step::Restore(failure) => self.end_compose(Err(failure), cx),
             }
             cx.notify();
         }
@@ -180,22 +201,26 @@ impl Smoke {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return self.report_compose(Report::Failed(SendFailure::TargetChanged), cx);
         };
-        let Some(template) = self
-            .shell
-            .compose
-            .sending
-            .as_ref()
-            .map(|sending| sending.template.clone())
-        else {
+        let Some(sending) = &self.shell.compose.sending else {
             return;
+        };
+        let template = sending.template.clone();
+        // With `text` the photos are on the host already.
+        let Some(files) = (if text.is_some() {
+            Some(Vec::new())
+        } else {
+            self.message_files()
+        }) else {
+            return self.report_compose(Report::Failed(SendFailure::Upload), cx);
         };
         let serial = self.handoff.serial;
         let (tell, answer) = mpsc::sync_channel(1);
         let started = if let Some(core) = &self.terminal.core {
             let ticket = PasteTicket::new(serial);
             let (reply, receive) = mpsc::sync_channel(1);
+            let limit = PASTE_WAIT_MS.max(upload_limit_ms(files.len())) + CANCEL_WAIT_MS;
             let upload = Upload {
-                files: Vec::new(),
+                files,
                 render: Render::Message(template),
             };
             core.send(Command::PutImage {
@@ -206,7 +231,7 @@ impl Smoke {
             })
             .map_err(|_| SendFailure::Refused)
             .and_then(|()| {
-                let limit = Duration::from_millis(PASTE_WAIT_MS + CANCEL_WAIT_MS);
+                let limit = Duration::from_millis(limit);
                 let watched = ticket.clone();
                 spawn(tell, move || core_end(&receive, &watched, limit))?;
                 self.handoff.core_ticket = Some(ticket.clone());
@@ -215,6 +240,15 @@ impl Smoke {
         } else {
             self.bridge_paste(stamp.destination, text.unwrap_or_default(), tell)
         };
+        self.watch_message(started, answer, cx);
+    }
+
+    fn watch_message(
+        &mut self,
+        started: Result<Stop, SendFailure>,
+        answer: Receiver<Report>,
+        cx: &Context<Self>,
+    ) {
         match started {
             Ok(stop) => {
                 self.handoff.workers += 1;
@@ -226,6 +260,77 @@ impl Smoke {
         }
     }
 
+    /// The photos of the message in order, or `None` when one is missing.
+    fn message_files(&self) -> Option<Vec<NamedFile>> {
+        let compose = &self.shell.compose;
+        let photos = &compose.sending.as_ref()?.photos;
+        photos
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let photo = compose.photos.get(*id)?;
+                let name = format!("photo-{}.{}", index + 1, photo.extension);
+                Some((name, photo.bytes.clone()))
+            })
+            .collect()
+    }
+
+    /// Herdr 1: every photo goes to the host first, so that the message can be
+    /// one paste with all paths. If the host does not take files that way, the
+    /// photos go through Herdr 1's bridge, which pastes each path by itself.
+    fn upload_photos(&mut self, cx: &Context<Self>) {
+        self.flush_terminal();
+        let Some(put) = self.host_files() else {
+            return self.report_compose(Report::Failed(SendFailure::Upload), cx);
+        };
+        let (Some(files), Some(sending), Some(stamp), Some(handle)) = (
+            self.message_files(),
+            &self.shell.compose.sending,
+            &self.handoff.stamp,
+            &self.terminal.link.handle,
+        ) else {
+            return self.report_compose(Report::Failed(SendFailure::Upload), cx);
+        };
+        let host = self.terminal.reconnect.target.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let seen = stop.clone();
+        let pieces = sending.pieces.clone();
+        let bridge = Bridge {
+            handle: handle.clone(),
+            inbox: self.terminal.link.inbox.clone(),
+            destination: stamp.destination.clone(),
+        };
+        let text = sending.template.text().to_owned();
+        let (tell, answer) = mpsc::sync_channel(1);
+        let started = spawn(tell, move || {
+            let paths = files
+                .iter()
+                .map(|(name, bytes)| {
+                    let host = &host;
+                    put(HostFile { host, name, bytes }, &seen)
+                })
+                .collect::<Result<Vec<_>, _>>();
+            match paths {
+                Ok(paths) => Report::Uploaded(paths),
+                _ if seen.load(Ordering::Acquire) => Report::Failed(SendFailure::Cancelled),
+                Err(SendFailure::Upload) => {
+                    pieces.store(true, Ordering::Release);
+                    bridge.photos(files, text, &seen)
+                }
+                Err(failure) => Report::Failed(failure),
+            }
+        })
+        .map(|()| Stop::Files(stop));
+        self.watch_message(started, answer, cx);
+    }
+
+    fn host_files(&self) -> Option<Put> {
+        let own = self.shell.compose.host_files.clone();
+        #[cfg(target_os = "ios")]
+        let own = own.or_else(|| Some(super::host_files::ssh()));
+        own
+    }
+
     /// Herdr 1: the paste goes through a reserved place in the connection's
     /// FIFO, which says when it was written.
     fn bridge_paste(
@@ -234,47 +339,22 @@ impl Smoke {
         text: String,
         tell: SyncSender<Report>,
     ) -> Result<Stop, SendFailure> {
-        let target = match &destination.target {
-            InputTarget::Pane(id) => ClientClipboardImageTarget::Pane(id.clone()),
-            InputTarget::Popup(id) => ClientClipboardImageTarget::Popup(id.clone()),
+        let handle = self.terminal.link.handle.clone();
+        let bridge = Bridge {
+            handle: handle.ok_or(SendFailure::Disconnected)?,
+            inbox: self.terminal.link.inbox.clone(),
+            destination,
         };
-        let handle = self
-            .terminal
-            .link
-            .handle
-            .as_ref()
-            .ok_or(SendFailure::Disconnected)?;
-        let slot = handle
-            .reserve_clipboard_input(&destination.boot, target)
-            .map_err(|_| SendFailure::Refused)?;
+        // Reserved here: keys typed from now on are behind the message.
+        let slot = bridge.slot()?;
         let cancellation = slot.cancellation_handle();
-        let watched = cancellation.clone();
-        let inbox = self.terminal.link.inbox.clone();
         spawn(tell, move || {
-            let published = {
-                let Ok(live) = inbox.lock() else {
-                    return Report::Failed(SendFailure::Disconnected);
-                };
-                if crate::terminal_input::destination(&live, destination.generation).as_ref()
-                    != Some(&destination)
-                {
-                    return Report::Failed(SendFailure::TargetChanged);
-                }
+            match bridge.put(slot, |slot| {
                 slot.complete_input(ClientPaneInputEvent::Paste(text))
-            };
-            if published.is_err() {
-                return Report::Failed(SendFailure::Refused);
+            }) {
+                Ok(()) => Report::Pasted,
+                Err(failure) => Report::Failed(failure),
             }
-            let end = Instant::now() + SETTLE;
-            while !watched.is_finished() {
-                if Instant::now() >= end {
-                    // The slot closes, and its text can be half written.
-                    watched.cancel();
-                    return Report::Failed(SendFailure::MaybeSent);
-                }
-                std::thread::sleep(POLL);
-            }
-            Report::Pasted
         })?;
         self.handoff.cancellation = Some(cancellation.clone());
         Ok(Stop::Bridge(cancellation))
@@ -328,6 +408,11 @@ impl Smoke {
                 paste.cancel();
                 Some(Report::Failed(SendFailure::MaybeSent))
             }
+            // Its thread stops by itself, and says so if photos went out.
+            Some(Stop::Files(stop)) => {
+                stop.store(true, Ordering::Release);
+                None
+            }
             None => Some(Report::Failed(SendFailure::Cancelled)),
         };
         if let Some(report) = report {
@@ -373,7 +458,14 @@ impl Smoke {
 
     /// The message ended: the keys typed meanwhile follow it, or after a
     /// failure they are dropped, as behind a failed paste.
-    fn end_compose(&mut self, end: Result<Sent, SendFailure>) {
+    fn end_compose(&mut self, end: Result<Sent, SendFailure>, cx: &Context<Self>) {
+        let pieces = self
+            .shell
+            .compose
+            .sending
+            .as_ref()
+            .is_some_and(|sending| sending.pieces.load(Ordering::Acquire));
+        self.drop_unused_photos(cx);
         let serial = self.shell.compose.sending.take().and_then(|sending| {
             if sending.work.is_some() {
                 self.handoff.workers = self.handoff.workers.saturating_sub(1);
@@ -389,6 +481,10 @@ impl Smoke {
                     for event in std::mem::take(&mut self.handoff.held) {
                         self.send_terminal(event);
                     }
+                }
+                if pieces {
+                    self.notifications
+                        .set_status("Sent in several pastes: the host took no files over SSH");
                 }
                 self.terminal.live.status = match sent {
                     Sent::WithReturn => "Message sent",
@@ -412,6 +508,85 @@ impl Smoke {
     /// How far the message is, for the button in the status bar.
     pub(super) fn compose_phase(&self) -> Option<Phase> {
         self.shell.compose.desk.sending().map(|(.., phase)| phase)
+    }
+}
+
+/// The way of a Herdr 1 paste: a reserved place in the connection's FIFO.
+struct Bridge {
+    handle: sheprd_client::ClientHandle,
+    inbox: Arc<std::sync::Mutex<crate::live::Live>>,
+    destination: crate::terminal_input::Destination,
+}
+
+impl Bridge {
+    fn slot(&self) -> Result<ClipboardImageUpload, SendFailure> {
+        let target = match &self.destination.target {
+            InputTarget::Pane(id) => ClientClipboardImageTarget::Pane(id.clone()),
+            InputTarget::Popup(id) => ClientClipboardImageTarget::Popup(id.clone()),
+        };
+        self.handle
+            .reserve_clipboard_input(&self.destination.boot, target)
+            .map_err(|_| SendFailure::Refused)
+    }
+
+    /// Publishes one paste for the pane of the message, and waits until it is
+    /// written. Blocks: only the message's thread calls this.
+    fn put(
+        &self,
+        slot: ClipboardImageUpload,
+        publish: impl FnOnce(ClipboardImageUpload) -> sheprd_client::Result<()>,
+    ) -> Result<(), SendFailure> {
+        let watched = slot.cancellation_handle();
+        {
+            let live = self.inbox.lock().map_err(|_| SendFailure::Disconnected)?;
+            let now = crate::terminal_input::destination(&live, self.destination.generation);
+            if now.as_ref() != Some(&self.destination) {
+                return Err(SendFailure::TargetChanged);
+            }
+        }
+        publish(slot).map_err(|_| SendFailure::Refused)?;
+        let end = Instant::now() + SETTLE;
+        while !watched.is_finished() {
+            if Instant::now() >= end {
+                // The place closes, and its text can be half written.
+                watched.cancel();
+                return Err(SendFailure::MaybeSent);
+            }
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    /// Every photo by itself, then the text.
+    fn photos(&self, files: Vec<NamedFile>, text: String, stop: &AtomicBool) -> Report {
+        let mut sent = false;
+        let mut send = |publish: &dyn Fn(ClipboardImageUpload) -> sheprd_client::Result<()>| {
+            if stop.load(Ordering::Acquire) {
+                return Err(SendFailure::Cancelled);
+            }
+            self.put(self.slot()?, publish)?;
+            sent = true;
+            Ok(())
+        };
+        let result = files
+            .iter()
+            .try_for_each(|(name, bytes)| {
+                let kind = name.rsplit('.').next().unwrap_or("png");
+                send(&|slot| slot.complete(kind, bytes.as_ref().clone()))
+            })
+            .and_then(|()| {
+                if text.is_empty() {
+                    return Ok(());
+                }
+                let text = format!(" {text}");
+                send(&|slot| slot.complete_input(ClientPaneInputEvent::Paste(text.clone())))
+            });
+        match result {
+            Ok(()) => Report::Pasted,
+            // Some of it is in the terminal already.
+            Err(_) if sent => Report::Failed(SendFailure::MaybeSent),
+            Err(failure) => Report::Failed(failure),
+        }
     }
 }
 

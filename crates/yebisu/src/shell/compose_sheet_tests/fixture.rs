@@ -109,7 +109,7 @@ pub(super) fn tick(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 pub(super) fn until(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
-    ready: impl Fn(&mut Smoke) -> bool,
+    mut ready: impl FnMut(&mut Smoke) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !view.update(cx, |this, _| ready(this)) {
@@ -205,9 +205,12 @@ pub(super) fn tap(cx: &mut VisualTestContext, name: &'static str) {
     cx.run_until_parked();
 }
 
+/// Opens the sheet; a pane that still changes size opens it a moment later.
+#[track_caller]
 pub(super) fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Entity<ComposeField> {
     cx.update(|window, cx| view.update(cx, |this, cx| this.open_compose(window, cx)));
     cx.run_until_parked();
+    until(view, cx, |this| this.compose_open());
     view.read_with(cx, |this, _| this.compose_field())
         .unwrap_or_else(|| panic!("the sheet did not open"))
 }
@@ -254,4 +257,14 @@ pub(super) fn press_return(view: &Entity<Smoke>, cx: &mut VisualTestContext, on:
     if now != on {
         tap(cx, "compose-return");
     }
+}
+
+/// Sends the message as Command-Return does.
+pub(super) fn send(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let field = this.compose_field().unwrap_or_else(|| panic!("closed"));
+            field.update(cx, |field, cx| field.send(window, cx));
+        })
+    });
 }

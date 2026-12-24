@@ -6,7 +6,9 @@
 //! has the window focus and the terminal's input is detached and fenced, as
 //! for the other sheets (`KeyOwner::ComposeSheet`, `footer/keys.rs`).
 mod field;
+mod host_files;
 mod lines;
+mod photos;
 mod send;
 mod view;
 
@@ -29,6 +31,8 @@ use yebisu_parity::compose::{Desk, DraftKey, Effect, Msg, Reader, Target, clean}
 pub(crate) const LABEL: &str = "Compose";
 /// The hardware key that opens the sheet, and closes it again.
 pub(crate) const SHORTCUT: &str = "⌘E";
+/// How long a tap waits for the pane that comes into view.
+const PANE_WAIT_MS: u64 = 3_000;
 const NO_TERMINAL: &str = "Compose needs a connected terminal";
 
 /// The open sheet, the drafts and the message on its way.
@@ -37,9 +41,14 @@ pub(crate) struct ComposeState {
     pub(crate) desk: Desk,
     open: Option<OpenSheet>,
     sending: Option<send::Sending>,
+    photos: photos::Photos,
+    /// How a photo gets to a Herdr 1 host; `None` is over SSH.
+    pub(crate) host_files: Option<host_files::Put>,
     /// Where the times that the desk gets begin.
     clock: Option<Instant>,
     keys: Option<Subscription>,
+    /// Compose was tapped at this time, while the pane changed.
+    wanted: Option<u64>,
 }
 
 struct OpenSheet {
@@ -111,12 +120,23 @@ impl Smoke {
             .map(|open| open.field.clone())
     }
 
-    /// The terminal in front, also while a sheet covers it.
+    /// The terminal in front, also while a sheet covers it. While its next
+    /// frame is on the way, after a resize, the pane that has the focus counts.
     fn compose_destination(&self) -> Option<Destination> {
         if !self.terminal.open || self.terminal.navigating.is_some() {
             return None;
         }
-        crate::terminal_input::destination(&self.terminal.live, self.terminal.link.generation)
+        let live = &self.terminal.live;
+        let generation = self.terminal.link.generation;
+        crate::terminal_input::destination(live, generation).or_else(|| {
+            let snapshot = live.snapshot.as_ref()?;
+            crate::terminal_input::frame_pending(live).then_some(Destination {
+                generation,
+                epoch: live.input_epoch,
+                boot: snapshot.boot_id.clone(),
+                target: InputTarget::Pane(snapshot.focused_pane_id.clone()?),
+            })
+        })
     }
 
     /// The draft of the terminal in front belongs to its host and pane.
@@ -192,6 +212,12 @@ impl Smoke {
         if self.input_modal() || self.find.is_some() || self.search_open() || self.rename_open() {
             return;
         }
+        self.shell.compose.wanted = None;
+        if self.terminal.open && self.terminal.navigating.is_some() {
+            // The message is for the pane that comes, not for the one that goes.
+            self.shell.compose.wanted = Some(self.compose_now(cx));
+            return;
+        }
         let Some(destination) = self.compose_destination() else {
             self.terminal.live.status = NO_TERMINAL.into();
             cx.notify();
@@ -237,6 +263,19 @@ impl Smoke {
         cx.notify();
     }
 
+    /// Opens the sheet for a tap that came while the pane changed.
+    fn open_wanted_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(since) = self.shell.compose.wanted else {
+            return;
+        };
+        let late = self.compose_now(cx).saturating_sub(since) >= PANE_WAIT_MS;
+        if late {
+            self.shell.compose.wanted = None;
+        } else if self.terminal.navigating.is_none() {
+            self.open_compose(window, cx);
+        }
+    }
+
     fn compose_event(&mut self, event: FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             FieldEvent::Paste => self.paste_in_compose(window, cx),
@@ -247,7 +286,7 @@ impl Smoke {
         }
     }
 
-    /// Paste in the sheet: the text of the clipboard goes into the message.
+    /// Paste in the sheet: text goes into the message, a picture beside it.
     pub(crate) fn paste_in_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.compose_field() else {
             return;
@@ -257,7 +296,10 @@ impl Smoke {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
                 None
             }
-            Ok(Payload::Image(_)) => Some("Compose takes text for now".into()),
+            Ok(Payload::Image(bytes)) => {
+                self.attach_photo("Pasted image", bytes, cx);
+                None
+            }
             Err(error) => Some(crate::core_paste_view::paste_error(error)),
         };
         if let Some(open) = &mut self.shell.compose.open {

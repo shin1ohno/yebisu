@@ -2,15 +2,6 @@
 //! and a draft that every failure keeps.
 use super::*;
 
-fn send(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            let field = this.compose_field().unwrap_or_else(|| panic!("closed"));
-            field.update(cx, |field, cx| field.send(window, cx));
-        })
-    });
-}
-
 #[gpui::test]
 fn keys_typed_after_send_follow_the_return(cx: &mut TestAppContext) {
     for core in [false, true] {
@@ -191,6 +182,41 @@ fn issue_1017_a_blocked_agent_gets_its_answer_as_a_key(cx: &mut TestAppContext) 
         assert_eq!(peer.wait(&view, cx, received.len()), received, "{status:?}");
         settle(&view, cx);
         assert!(!view.read_with(cx, |this, _| this.compose_has_draft()));
+    }
+}
+
+/// Herdr 2 says why an agent is blocked; only a question takes one key.
+#[gpui::test]
+fn issue_1017_herdr_2_types_an_answer_to_a_question_only(cx: &mut TestAppContext) {
+    for (state, kind, received) in [
+        ("blocked", Some("question"), &["text:2"][..]),
+        ("blocked", Some("permission"), &["text:2"][..]),
+        ("blocked", Some("auth"), &["paste:2", "key:enter"][..]),
+        ("idle", None, &["paste:2", "key:enter"][..]),
+    ] {
+        let (view, cx, peer) = connected(cx, true);
+        view.update(cx, |this, _| {
+            let snapshot = this.terminal.live.snapshot.as_ref();
+            let pane = snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone());
+            let status = serde_json::from_value(serde_json::json!({
+                "app": "claude-code", "state": state, "kind": kind,
+            }));
+            let status = crate::shell::herdr2_frame::CoreStatus {
+                address: pane.unwrap_or_default(),
+                status: Some(status.unwrap_or_else(|error| panic!("{error}"))),
+            };
+            if let Some(core) = &this.terminal.core {
+                core.statuses_mailbox().publish(vec![status]);
+            }
+        });
+        open(&view, cx);
+        type_text(&view, cx, "2");
+        send(&view, cx);
+        assert_eq!(
+            peer.wait(&view, cx, received.len()),
+            received,
+            "{state} {kind:?}"
+        );
     }
 }
 

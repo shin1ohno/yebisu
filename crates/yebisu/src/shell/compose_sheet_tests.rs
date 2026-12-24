@@ -8,6 +8,8 @@ use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration, point, px
 mod field;
 #[path = "compose_sheet_tests/fixture.rs"]
 mod fixture;
+#[path = "compose_sheet_tests/photos.rs"]
+mod photos;
 #[path = "compose_sheet_tests/send.rs"]
 mod send;
 
@@ -125,6 +127,36 @@ fn no_sheet_without_a_terminal_or_over_another_sheet(cx: &mut TestAppContext) {
     assert!(!try_open(cx));
     view.update(cx, |this, _| this.settings_modal = true);
     assert!(!try_open(cx));
+}
+
+#[gpui::test]
+fn a_tap_while_the_pane_changes_opens_the_sheet_for_the_new_pane(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let changing = |boot: &str| crate::board::Navigation {
+        boot: boot.into(),
+        revision: u64::MAX,
+        target: crate::board::Target::Agent("w2:p2".into()),
+        request: "pane".into(),
+    };
+    view.update(cx, |this, _| {
+        this.terminal.navigating = Some(changing("boot-v1"));
+    });
+    cx.update(|window, cx| view.update(cx, |this, cx| this.open_compose(window, cx)));
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    view.update(cx, |this, cx| {
+        this.terminal.navigating = None;
+        cx.notify();
+    });
+    until(&view, cx, |this| this.compose_open());
+    // An old tap opens nothing.
+    cx.simulate_keystrokes("cmd-e");
+    view.update(cx, |this, _| this.shell.compose.wanted = Some(0));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
 }
 
 #[gpui::test]
