@@ -44,18 +44,19 @@ pub(crate) fn black_on_black() -> Theme {
     }
 }
 
-fn contrast(a: Hsla, b: Hsla) -> f32 {
-    fn luminance(color: Hsla) -> f32 {
-        let color = Rgba::from(color);
-        let channel = |value: f32| {
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
-    }
+pub(crate) fn luminance(color: Hsla) -> f32 {
+    let color = Rgba::from(color);
+    let channel = |value: f32| {
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+pub(crate) fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
