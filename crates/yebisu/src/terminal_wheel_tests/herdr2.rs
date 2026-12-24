@@ -207,7 +207,7 @@ fn the_core_writes_the_wheel_to_the_named_pane_in_a_split(cx: &mut TestAppContex
             view,
             cx,
             Command::Wheel {
-                destination,
+                destination: destination.into(),
                 pane: pane.into(),
                 event: wheel_up(3),
             },
@@ -217,18 +217,19 @@ fn the_core_writes_the_wheel_to_the_named_pane_in_a_split(cx: &mut TestAppContex
     let (_, writes) = typed(&view, cx, &wire, "after-wheel");
     assert_eq!(reports(&writes, second_channel), 3, "{writes:?}");
     assert_eq!(reports(&writes, first_channel), 0, "{writes:?}");
-    // Aimed at a layout that has changed since: nothing is written.
+    // Aimed before the focus moved: the wheel names its pane, not a layout.
     command(
         &view,
         cx,
         Command::Wheel {
-            destination: stale,
+            destination: stale.into(),
             pane: second.clone(),
             event: wheel_up(3),
         },
     );
     let (_, writes) = typed(&view, cx, &wire, "after-stale");
-    assert_eq!(reports(&writes, second_channel), 0, "{writes:?}");
+    assert_eq!(reports(&writes, second_channel), 3, "{writes:?}");
+    assert_eq!(reports(&writes, first_channel), 0, "{writes:?}");
 
     // The second pane's program ends; its pane closes and gets nothing.
     focus(&view, cx, &second);

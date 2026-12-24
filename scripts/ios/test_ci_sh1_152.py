@@ -428,7 +428,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/fixtures/endpoint-snapshot-v1.json", "crates/yebisu/fixtures/endpoint-welcome-v1.json",
             "crates/yebisu/src/handoff_clipboard.rs", "crates/yebisu/src/handoff_ticket.rs",
             "crates/yebisu/src/core.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/paste_path.rs", "crates/yebisu/src/core/worker.rs",
-            "crates/yebisu/src/core/screen.rs", "crates/yebisu/src/core/store.rs", "crates/yebisu/src/core/publication_probe/peer.rs",
+            "crates/yebisu/src/core/screen.rs", "crates/yebisu/src/core/store.rs", "crates/yebisu/src/core/worker/typed.rs",
             "crates/yebisu/src/core_mock/paste.rs", "crates/yebisu/src/core_mock/transport.rs",
             "crates/yebisu/src/live.rs", "crates/yebisu/src/live/tests.rs",
             "crates/yebisu/src/notifications/preferences.rs", "crates/yebisu/src/theme_picker/mod.rs", "crates/yebisu/src/theme_picker/tests.rs",

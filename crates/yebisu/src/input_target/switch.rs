@@ -107,7 +107,8 @@ impl Switch {
                     } else {
                         self.answer();
                     }
-                } else if !coming || self.expired(now) {
+                } else if !coming || (live.core.published && self.expired(now)) {
+                    // Before its first state the worker still dials.
                     self.fail();
                 }
             }

@@ -45,6 +45,8 @@ pub(crate) struct TerminalView {
     /// The switch the person asked for: what is typed until it is answered
     /// is for its answer (`input_target`).
     pub(crate) switch: crate::input_target::Switch,
+    /// What the Herdr 2 workers of this view refused (`input_target`).
+    pub(crate) refusals: Vec<std::sync::Arc<crate::input_target::Refusals>>,
     /// L66: the pointer's rest over the terminal, for the Command underline.
     pub(crate) link_hover: crate::terminal_links::Hover,
     /// Touch and hold a link: the card and its ticket (option B).

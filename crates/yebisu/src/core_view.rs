@@ -1,6 +1,7 @@
 use crate::{
     app::Smoke,
     core::{Command, SessionTarget},
+    input_target::Until,
     shell::HerdrKind,
     terminal_view::TerminalView,
 };
@@ -71,7 +72,7 @@ impl Smoke {
         focus: Option<String>,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        self.connect_core_target(
+        self.open_core_space(
             SessionTarget {
                 host,
                 name,
@@ -81,6 +82,20 @@ impl Smoke {
             },
             cx,
         )
+    }
+
+    /// `connect_core_target` for a space the person chose: what is typed
+    /// from here on is for the first terminal it shows.
+    pub(crate) fn open_core_space(
+        &mut self,
+        target: SessionTarget,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
+        self.connect_core_target(target, cx)?;
+        self.terminal
+            .switch
+            .ask(Until::Frame, std::time::Instant::now());
+        Ok(())
     }
 
     pub(crate) fn connect_core_target(
@@ -263,11 +278,19 @@ impl Smoke {
             .core
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Herdr 2 is not connected".into()))?;
-        core.invalidate_input();
-        let sent = core.send(command);
+        if command.moves() {
+            // What is typed from here on is for the terminal the worker shows
+            // for it.
+            let serial = core.request(command)?;
+            self.terminal
+                .switch
+                .ask(Until::Command(serial), std::time::Instant::now());
+        } else {
+            core.send(command)?;
+        }
         self.handoff.cancel();
         self.handoff.selection = None;
-        sent
+        Ok(())
     }
 
     pub(crate) fn render_core_controls(&mut self, cx: &mut Context<Self>) -> AnyElement {

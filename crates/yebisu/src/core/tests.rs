@@ -286,7 +286,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppContext) {
+fn split_focus_and_reattach_preserve_ids_and_keep_input_with_its_pane(cx: &mut TestAppContext) {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../target/core-reattach-{}", std::process::id()));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -350,10 +350,18 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
                     .unwrap_or_else(|e| panic!("layout {e}"));
                 core.send(Command::Input(
                     old.into(),
-                    ClientPaneInputEvent::TextCommit("STALE".into()),
+                    ClientPaneInputEvent::TextCommit("FIRST".into()),
                 ))
                 .unwrap_or_else(|e| panic!("input {e}"));
             });
+            // Typed for the first pane, it goes there although the split
+            // before it moved the focus.
+            assert_eq!(
+                receipts
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap_or_else(|e| panic!("wire {e}")),
+                (1, b"FIRST".to_vec())
+            );
         }
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {

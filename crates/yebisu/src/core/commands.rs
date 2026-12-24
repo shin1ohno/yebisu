@@ -1,27 +1,23 @@
 //! What the UI asks the Herdr 2 worker for, in one bounded FIFO.
-#[cfg(test)]
-use super::publication_probe;
 use super::{Session, pane_tree, vacate};
-use crate::{input_target::Target, terminal_input::Destination};
+use crate::input_target::Target;
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::{
     atomic::Ordering,
     mpsc::{SyncSender, TrySendError},
 };
-use yebisu_input::Why;
 
 pub(crate) enum Command {
     /// For the terminal it names, whichever pane has the focus by then.
     Input(Target, ClientPaneInputEvent),
-    /// Wheel input for `pane`, which need not be the focused pane; the
-    /// focused `destination` proves the layout it was aimed at is current.
+    /// Wheel input for `pane` of the connection `destination` is of.
     Wheel {
-        destination: Destination,
+        destination: Target,
         pane: String,
         event: ClientPaneInputEvent,
     },
     PutImage {
-        destination: Destination,
+        destination: Target,
         ticket: crate::handoff_ticket::PasteTicket,
         bytes: Vec<u8>,
         reply: SyncSender<PasteOutcome>,
@@ -85,15 +81,13 @@ pub(crate) enum Command {
     },
     #[cfg(test)]
     PauseInput(crate::handoff::PublicationGate),
-    #[cfg(test)]
-    ArmPublicationProbe(Box<publication_probe::AfterCompare>),
-    #[cfg(test)]
-    FinishPublicationProbe(publication_probe::Key, SyncSender<publication_probe::Key>),
 }
 
 pub(super) struct Queued {
     pub(super) command: Command,
-    pub(super) input_epoch: u64,
+    /// Names a command that may move the person (`Session::request`); 0 for
+    /// any other.
+    pub(super) serial: u64,
 }
 
 pub(crate) struct PasteOutcome {
@@ -101,14 +95,53 @@ pub(crate) struct PasteOutcome {
     pub result: Result<crate::handoff_ticket::Queued, String>,
 }
 
+impl Command {
+    /// Whether the terminal with the cursor may be another one afterwards.
+    pub(crate) fn moves(&self) -> bool {
+        match self {
+            Self::Split
+            | Self::SplitInDirection(_)
+            | Self::NewTab
+            | Self::SelectTab(_)
+            | Self::CloseTab(_)
+            | Self::FocusAddress(_)
+            | Self::SelectDocSpace(_)
+            | Self::NewDocSpace
+            | Self::CloseDocSpace(_)
+            | Self::Focus(_)
+            | Self::ClosePane(_) => true,
+            // The space of `CloseNamedSpace` takes its connection along.
+            Self::Input(..)
+            | Self::Wheel { .. }
+            | Self::PutImage { .. }
+            | Self::Resize(_)
+            | Self::RenameSpace { .. }
+            | Self::CloseNamedSpace { .. }
+            | Self::CloseListedSpace { .. }
+            | Self::RenameTab { .. }
+            | Self::Orientation
+            | Self::ToggleZoom
+            | Self::ResizePane(_)
+            | Self::MoveDivider { .. } => false,
+            #[cfg(test)]
+            Self::PauseInput(_) => false,
+        }
+    }
+}
+
 impl Session {
     pub fn send(&self, command: Command) -> crate::Result<()> {
-        self.queue
-            .try_send(Queued {
-                command,
-                input_epoch: self.input_epoch.load(Ordering::Acquire),
-            })
+        self.enqueue(command, 0)
             .map_err(|_| crate::Error::CoreQueue)
+    }
+
+    /// Sends a command that may move the person. The worker publishes the
+    /// number returned once its state shows the result (`CoreLive`).
+    pub(crate) fn request(&self, command: Command) -> crate::Result<u64> {
+        let serial = self.requests.fetch_add(1, Ordering::AcqRel) + 1;
+        self.enqueue(command, serial)
+            .map_err(|_| crate::Error::CoreQueue)?;
+        Ok(serial)
     }
 
     /// Queues `event` for `target`, behind everything sent before it. The
@@ -119,18 +152,19 @@ impl Session {
         target: &Target,
         event: ClientPaneInputEvent,
     ) -> crate::Result<()> {
-        self.queue
-            .try_send(Queued {
-                command: Command::Input(target.clone(), event),
-                input_epoch: self.input_epoch.load(Ordering::Acquire),
-            })
+        self.enqueue(Command::Input(target.clone(), event), 0)
             .map_err(|error| match error {
-                TrySendError::Full(_) => crate::Error::InputQueue,
-                TrySendError::Disconnected(_) => crate::Error::InputGone,
+                TrySendError::Full(()) => crate::Error::InputQueue,
+                TrySendError::Disconnected(()) => crate::Error::InputGone,
             })
     }
-    /// What the worker refused since the last call.
-    pub(crate) fn refused(&self) -> Vec<(Why, u32)> {
-        self.refused.take()
+
+    fn enqueue(&self, command: Command, serial: u64) -> Result<(), TrySendError<()>> {
+        self.queue
+            .try_send(Queued { command, serial })
+            .map_err(|error| match error {
+                TrySendError::Full(_) => TrySendError::Full(()),
+                TrySendError::Disconnected(_) => TrySendError::Disconnected(()),
+            })
     }
 }

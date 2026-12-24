@@ -76,8 +76,6 @@ pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
 #[cfg(test)]
-pub(crate) mod publication_probe;
-#[cfg(test)]
 mod regression_tests;
 mod running;
 #[cfg(all(test, unix))]
@@ -98,6 +96,8 @@ mod tests;
 mod transport;
 #[cfg(target_os = "ios")]
 pub(crate) use transport::connect;
+#[cfg(all(test, unix))]
+mod typed_tests;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
@@ -301,9 +301,10 @@ pub(crate) struct Discovery {
 
 pub(crate) struct Session {
     queue: SyncSender<Queued>,
-    input_epoch: Arc<AtomicU64>,
+    /// The last number `request` gave.
+    requests: AtomicU64,
     /// Input the worker took and could not deliver.
-    refused: Arc<Refusals>,
+    pub(crate) refused: Arc<Refusals>,
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
     statuses: status::StatusMailbox,
@@ -451,8 +452,8 @@ impl Session {
         let worker_removal = removal.clone();
         let (queue, receive) = mpsc::sync_channel(QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
-        let input_epoch = Arc::new(AtomicU64::new(0));
-        let worker_epoch = input_epoch.clone();
+        let refused = Arc::new(Refusals::default());
+        let worker_refused = refused.clone();
         let shared = inbox.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let completed = finished.clone();
@@ -559,7 +560,7 @@ impl Session {
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
-                        (&stopped, &worker_epoch, &column, &writes_ready),
+                        (&stopped, &worker_refused, &column, &writes_ready),
                         (receive, doc),
                         root,
                     )
@@ -583,6 +584,7 @@ impl Session {
                     tracing::warn!(%error, "Herdr 2 connection stopped");
                     if let Ok(mut live) = shared.lock() {
                         live.connected = false;
+                        live.core.first_frame = false;
                         live.status = error.to_string();
                         live.dirty = true;
                     }
@@ -591,8 +593,8 @@ impl Session {
             })?;
         Ok(Self {
             queue,
-            input_epoch,
-            refused: Arc::default(),
+            requests: AtomicU64::new(0),
+            refused,
             stop,
             statuses,
             host,
@@ -613,15 +615,7 @@ impl Session {
     pub(crate) fn ended(&self) -> Option<&'static str> {
         self.finished().then(|| self.ended.get().copied()).flatten()
     }
-    // Cancels queued consumer commands. Already-published SDK transport writes
-    // require an SDK writer fence and are not claimed cancelled by this epoch.
-    pub fn invalidate_input(&self) {
-        self.input_epoch.fetch_add(1, Ordering::AcqRel);
-    }
-    #[cfg(test)]
-    pub(crate) fn probe_input_epoch(&self) -> u64 {
-        self.input_epoch.load(Ordering::Acquire)
-    }
+    // replaced by input port
     /// The statuses the poll listed last; `None` before the first list.
     pub(crate) fn statuses(&self) -> Option<Vec<crate::shell::herdr2_frame::CoreStatus>> {
         self.statuses.latest()

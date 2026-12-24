@@ -3,7 +3,7 @@
 use super::{Drawn, Shown, Target, dest, refused};
 use crate::{app::Smoke, terminal_view::TerminalView};
 use sheprd_client::protocol::{ClientKeyKind, ClientPaneInputEvent};
-use std::{collections::VecDeque, time::Instant};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 use yebisu_input::Why;
 
 /// More than the input core holds back for one switch (`outbox::LIMIT`),
@@ -91,6 +91,29 @@ impl TerminalView {
             None => self.link.send_to(target, event),
         }
     }
+    /// A Herdr 2 worker counts what it had left when its session is given
+    /// up, so its counts are read until it is gone.
+    fn watch_refusals(&mut self) {
+        if let Some(core) = &self.core
+            && !self
+                .refusals
+                .iter()
+                .any(|of| Arc::ptr_eq(of, &core.refused))
+        {
+            self.refusals.push(Arc::clone(&core.refused));
+        }
+    }
+    pub(crate) fn take_refused(&mut self) -> Vec<(Why, u32)> {
+        let mut all = self.link.refused.take();
+        self.refusals.retain(|refused| {
+            // Looked at first: the last count comes before the worker goes.
+            let working = Arc::strong_count(refused) > 1;
+            all.extend(refused.take());
+            working
+        });
+        all
+    }
+
     /// Whether this view has a connection or is getting one.
     pub(crate) fn connection_coming(&self) -> bool {
         !self.reconnect.suspended
@@ -144,13 +167,11 @@ impl Smoke {
         let mut refused = Vec::new();
         for view in self.board.terminals_mut(&mut self.terminal) {
             view.link.pump();
+            view.watch_refusals();
             crate::board::expire_navigation(view, now);
             let coming = view.connection_coming();
             view.switch.settle(&view.live, coming, now);
-            refused.extend(view.link.refused.take());
-            if let Some(core) = &view.core {
-                refused.extend(core.refused());
-            }
+            refused.extend(view.take_refused());
         }
         for (why, _) in refused {
             self.show_refused(why);
@@ -167,3 +188,7 @@ impl Smoke {
         ));
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "view_tests.rs"]
+mod tests;

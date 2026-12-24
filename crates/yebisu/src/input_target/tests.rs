@@ -63,6 +63,10 @@ fn link() -> (Link, u64, Receiver<ClientMessage>) {
     let mut link = Link::default();
     let generation = link.reset();
     link.install(generation, Ok(client));
+    shown(&link);
+    (link, generation, received)
+}
+fn shown(link: &Link) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while link
         .inbox
@@ -74,7 +78,6 @@ fn link() -> (Link, u64, Receiver<ClientMessage>) {
         assert!(Instant::now() < deadline, "the peer sent no surface");
         std::thread::sleep(Duration::from_millis(5));
     }
-    (link, generation, received)
 }
 fn apply(link: &Link, event: ClientEvent) {
     link.inbox
@@ -304,22 +307,29 @@ fn a_burst_longer_than_the_queue_arrives_whole_and_in_order() {
 
 #[test]
 fn what_waits_is_refused_aloud_when_the_connection_ends() {
-    let (mut link, generation, _received) = link();
+    // The peer stops reading until its gate opens, as a stalled link does.
+    let (client, _received, _gate) =
+        mock_peer::connect_controlled().unwrap_or_else(|e| panic!("peer: {e}"));
+    let mut link = Link::default();
+    let generation = link.reset();
+    link.install(generation, Ok(client));
+    shown(&link);
     let target = pane(generation, "w1:p1");
-    // More than fits the queue in one go, so a part of it waits here.
-    let mut accepted = 0_u32;
-    while link.send_to(&target, text(&"x".repeat(1000))).is_ok() {
-        accepted += 1;
-    }
-    assert!(accepted > 0);
-    assert!(matches!(
-        link.send_to(&target, text("over")),
-        Err(crate::Error::InputQueue)
-    ));
+    link.handle
+        .as_ref()
+        .unwrap_or_else(|| panic!("handle"))
+        .focus_pane("boot-v1", "w1:p1")
+        .unwrap_or_else(|e| panic!("request: {e}"));
+    let line = "x".repeat(4096);
+    let refused = (0..QUEUE * 2).find_map(|_| link.send_to(&target, text(&line)).err());
+    assert!(
+        matches!(refused, Some(crate::Error::InputQueue)),
+        "{refused:?}"
+    );
     link.pause();
     let refused = link.refused.take();
     assert!(
-        matches!(refused.as_slice(), [(yebisu_input::Why::TerminalGone, count)] if *count > 0),
+        matches!(refused.as_slice(), [(yebisu_input::Why::TerminalGone, count)] if *count as usize == QUEUE),
         "{refused:?}"
     );
     assert!(matches!(

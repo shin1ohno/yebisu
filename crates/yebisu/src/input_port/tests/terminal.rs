@@ -76,6 +76,10 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
         this.shell.fit.too_small.is_none()
     });
     desk.press("a");
-    assert_eq!(desk.received(), ["w1:p1:a"], "nothing typed then came later");
+    assert_eq!(
+        desk.received(),
+        ["w1:p1:a"],
+        "nothing typed then came later"
+    );
     assert_eq!(desk.notice(), None, "the next key ends the notice");
 }

@@ -531,7 +531,13 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         wait(&view, cx, |this| this.input_port.pastes.running == 0);
         assert!(!finished.load(Ordering::Acquire));
         assert!(!first.eof.load(Ordering::Acquire));
-        assert!(inputs(&first).is_empty());
+        // Keys typed for the first host may arrive there by now.
+        let old = [
+            b"old-one".to_vec(),
+            b"old-two".to_vec(),
+            b"old-three".to_vec(),
+        ];
+        assert!(old.starts_with(&inputs(&first)));
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| {
             assert_eq!(this.handoff.serial, serial);
@@ -551,14 +557,8 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
             inputs(&first).last().map(Vec::as_slice) == Some(b"sentinel".as_slice())
         });
         let got = inputs(&first);
-        let old = [
-            b"old-one".to_vec(),
-            b"old-two".to_vec(),
-            b"old-three".to_vec(),
-        ];
-        let earlier = &got[..got.len() - 1];
         assert!(
-            earlier.len() <= old.len() && earlier == &old[..earlier.len()],
+            old.starts_with(&got[..got.len() - 1]),
             "first received {got:?}"
         );
         assert_eq!(inputs(&second), [b"fresh".to_vec()]);

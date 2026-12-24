@@ -90,11 +90,11 @@ impl Smoke {
             .board
             .terminals(&self.terminal)
             .find(|view| view.link.current(target.generation))
-            .and_then(|view| Some((view.core.as_ref()?, view.destination()?)))
+            .and_then(|view| view.core.as_ref())
             .ok_or("Paste failed: connection lost")
-            .and_then(|(core, destination)| {
+            .and_then(|core| {
                 core.send(Command::PutImage {
-                    destination,
+                    destination: target.clone(),
                     ticket: ticket.clone(),
                     bytes,
                     reply,

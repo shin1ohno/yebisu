@@ -603,7 +603,7 @@ pub(crate) fn controlled(
     probe: paste::Probe,
     control: transport::Control,
 ) -> crate::Result<(CoreBackend, Receipts)> {
-    Host::default().with_transport(false, probe, Some(control))
+    Host::default().controlled(probe, control)
 }
 
 #[cfg(test)]
@@ -624,6 +624,15 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// `recorded`, on a transport the test can stop.
+    pub(crate) fn controlled(
+        &self,
+        probe: paste::Probe,
+        control: transport::Control,
+    ) -> crate::Result<(CoreBackend, Receipts)> {
+        self.with_transport(false, probe, Some(control))
     }
 
     /// The host's documents, for tests to change and read.

@@ -44,14 +44,14 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
             queue
                 .send(crate::core::Queued {
                     command: Command::Orientation,
-                    input_epoch: 0,
+                    serial: 0,
                 })
                 .unwrap_or_else(|e| panic!("queue:{e}"));
         }
         let old = view.update(cx, |this, _| {
             this.terminal.core.replace(Session {
                 queue,
-                input_epoch: Arc::new(AtomicU64::new(0)),
+                requests: AtomicU64::new(0),
                 refused: Default::default(),
                 stop: Arc::new(AtomicBool::new(false)),
                 statuses: Default::default(),

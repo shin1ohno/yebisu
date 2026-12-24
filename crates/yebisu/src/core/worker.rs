@@ -7,8 +7,13 @@ use super::{
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
 };
-use crate::{live::Live, shell::single_pane::Mailbox};
-use sheprd_backend::{Size, Terminal as _};
+use crate::{
+    input_target::{Refusals, Target},
+    live::Live,
+    shell::single_pane::Mailbox,
+    terminal::InputTarget,
+};
+use sheprd_backend::Size;
 use sheprd_core_client::{
     CoreBackend,
     wire::{Run, Terminal as ListedTerminal},
@@ -17,30 +22,36 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc::Receiver,
     },
     time::{Duration, Instant},
 };
 
 pub(super) mod active;
+mod answers;
 mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
 mod poll;
 mod tab_commands;
+pub(super) mod typed;
+mod vacated;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
+use answers::{Answers, Shows};
 use panes::{Done, Panes};
+use typed::Typed;
+use vacated::{Vacated, forget_space, vacate_space};
 
 pub(super) fn run(
     backend: CoreBackend,
     target: SessionTarget,
     generation: u64,
     outputs: (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool),
+    controls: (&AtomicBool, &Arc<Refusals>, &Mailbox, &AtomicBool),
     (commands, doc_io): (Receiver<Queued>, Option<(DocMailbox, DocWriter)>),
     root: Option<PathBuf>,
 ) -> crate::Result<()> {
@@ -71,8 +82,11 @@ pub(super) fn run(
     let (doc_mailbox, doc_writer) = doc_io.unzip();
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
-    let (stop, input_epoch, column, writes_ready) = controls;
+    let (stop, refused, column, writes_ready) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
+    // Dropped before the connection: what it still has is counted then.
+    let mut typed = Typed::new(generation, commands, refused);
+    let mut answers = Answers::default();
     let mut uploads = super::paste::Uploads::default();
     let storage = store::LOCK
         .lock()
@@ -189,9 +203,7 @@ pub(super) fn run(
     let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
-    #[cfg(test)]
-    let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
-    while !stop.load(Ordering::Acquire) {
+    'session: while !stop.load(Ordering::Acquire) {
         #[cfg(test)]
         pass_timing::pass_begins();
         // With every pane ended nothing reads a stream, yet a lost link is
@@ -214,7 +226,10 @@ pub(super) fn run(
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    typed.before_switch();
+                    let next = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    let ids = before.map(|(_, ids)| ids).unwrap_or_default();
+                    typed.switch((&mut active, &ids), next, active_layout(&workspace))?;
                     epoch += 1;
                     changed = true;
                 }
@@ -231,10 +246,13 @@ pub(super) fn run(
                 command_error = Some(error.to_string());
             }
         }
-        for command in commands.try_iter().take(256) {
+        for _ in 0..256 {
             if stop.load(Ordering::Acquire) {
-                return Ok(());
+                break 'session;
             }
+            let Some(command) = typed.next() else {
+                break;
+            };
             if qa_active
                 && !matches!(
                     &command.command,
@@ -263,39 +281,17 @@ pub(super) fn run(
                     "input or geometry changed during gate",
                 ));
             }
-            let queued_epoch = command.input_epoch;
+            let serial = command.serial;
+            answers.take(serial);
             // The user acts: a failed stop's notice has been seen.
             if !matches!(command.command, Command::Resize(_)) {
                 clear_notice(session_list);
             }
             match command.command {
-                Command::Input(destination, event) => {
-                    let Some(saved) = active_layout(&workspace) else {
-                        continue;
-                    };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
-                    if queued_epoch == input_epoch.load(Ordering::Acquire)
-                        && !active.screens[saved.active].ended
-                        && crate::terminal_input::destination(&current, generation)
-                            .map(crate::input_target::Target::from)
-                            .as_ref()
-                            == Some(&destination)
-                    {
-                        #[cfg(test)]
-                        if let Some(probe) = publication_probe.take() {
-                            // Intentionally AFTER the successful comparison. This only
-                            // observes the existing race; it adds no cancellation check.
-                            probe.hold(&destination, &event, queued_epoch)?;
-                        }
-                        active.terminals[saved.active].input(&event)?;
+                Command::Input(target, event) => {
+                    let drawn = (&mut active, active_layout(&workspace));
+                    if !typed.input(drawn, (target, event), serial)? {
+                        break;
                     }
                 }
                 Command::Wheel {
@@ -303,85 +299,30 @@ pub(super) fn run(
                     pane,
                     event,
                 } => {
-                    let Some(saved) = active_layout(&workspace) else {
-                        continue;
+                    let target = Target {
+                        target: InputTarget::Pane(pane),
+                        ..destination
                     };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
-                    if queued_epoch == input_epoch.load(Ordering::Acquire)
-                        && crate::terminal_input::destination(&current, generation).as_ref()
-                            == Some(&destination)
-                        && let Some(index) = saved.ids.iter().position(|id| id.as_str() == pane)
-                        && active
-                            .screens
-                            .get(index)
-                            .is_some_and(|screen| !screen.ended)
-                        && let Some(terminal) = active.terminals.get_mut(index)
-                    {
-                        terminal.input(&event)?;
+                    let drawn = (&mut active, active_layout(&workspace));
+                    if !typed.input(drawn, (target, event), serial)? {
+                        break;
                     }
                 }
                 #[cfg(test)]
                 Command::PauseInput(gate) => gate.wait()?,
-                #[cfg(test)]
-                Command::ArmPublicationProbe(probe) => {
-                    if publication_probe.replace(probe).is_some() {
-                        return Err(crate::Error::CoreState);
-                    }
-                }
-                #[cfg(test)]
-                Command::FinishPublicationProbe(key, ack) => {
-                    if publication_probe.is_some() {
-                        return Err(crate::Error::CoreState);
-                    }
-                    // Fixture-only ordered RPC, followed by producer return. The
-                    // receiver still requires transport Drop + full EOF transcript.
-                    // A list reply alone is neither a writer fence nor a PTY drain.
-                    backend.core().list(true)?;
-                    ack.send(key).map_err(|_| crate::Error::CoreState)?;
-                    return Ok(());
-                }
                 Command::PutImage {
                     destination,
                     ticket,
                     bytes,
                     reply,
                 } => {
-                    let Some(saved) = active_layout(&workspace) else {
-                        super::paste::reject(ticket, reply, "Paste cancelled: tab closed");
-                        continue;
-                    };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
-                    if queued_epoch == input_epoch.load(Ordering::Acquire)
-                        && !active.screens[saved.active].ended
-                        && crate::terminal_input::destination(&current, generation).as_ref()
-                            == Some(&destination)
-                    {
-                        uploads.start(
-                            &backend,
-                            destination,
-                            saved.ids[saved.active].as_str().to_owned(),
-                            bytes,
-                            ticket,
-                            reply,
-                        );
-                    } else {
-                        super::paste::reject(ticket, reply, "Paste cancelled: target changed");
+                    let drawn = (&mut active, active_layout(&workspace));
+                    match &destination.target {
+                        InputTarget::Pane(id) if typed.terminal(drawn, &destination).is_some() => {
+                            let address = id.clone();
+                            uploads.start(&backend, destination, address, bytes, ticket, reply);
+                        }
+                        _ => super::paste::reject(ticket, reply, "Paste cancelled: target changed"),
                     }
                 }
                 Command::Resize(next) => {
@@ -399,14 +340,21 @@ pub(super) fn run(
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
                 Command::NewTab if doc.drawing_space() => {
-                    if let Err(error) = doc.new_tab(&backend, doc_writer.as_ref(), &mut workspace) {
-                        command_error = Some(error.to_string());
+                    match doc.new_tab(&backend, doc_writer.as_ref(), &mut workspace) {
+                        Ok(tab) => answers.wait(serial, Shows::Tab(tab)),
+                        Err(error) => {
+                            answers.refuse(serial);
+                            command_error = Some(error.to_string());
+                        }
                     }
                 }
                 Command::NewDocSpace => {
-                    if let Err(error) = doc.new_space(&backend, doc_writer.as_ref(), &mut workspace)
-                    {
-                        command_error = Some(error.to_string());
+                    match doc.new_space(&backend, doc_writer.as_ref(), &mut workspace) {
+                        Ok(tab) => answers.wait(serial, Shows::Tab(tab)),
+                        Err(error) => {
+                            answers.refuse(serial);
+                            command_error = Some(error.to_string());
+                        }
                     }
                 }
                 Command::RenameSpace { id, name } => {
@@ -417,7 +365,11 @@ pub(super) fn run(
                 }
                 Command::CloseDocSpace(id) => {
                     if let Err(error) = doc.close_space(&backend, doc_writer.as_ref(), &id) {
+                        answers.refuse(serial);
                         command_error = Some(error.to_string());
+                    } else {
+                        // Answered now unless it is the space drawn.
+                        answers.wait(serial, Shows::NotSpace(id));
                     }
                 }
                 // Its terminals end here; the vacancy check below stops the
@@ -451,7 +403,11 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
+                    typed.before_switch();
+                    let ids = drawn_ids(&workspace);
+                    let next =
+                        tab_commands::create(&backend, &mut workspace, size, column.latest())?;
+                    typed.switch((&mut active, &ids), next, active_layout(&workspace))?;
                     persist = true;
                     changed = true;
                     epoch += 1;
@@ -474,6 +430,12 @@ pub(super) fn run(
                             return Err(error);
                         }
                     }
+                    match workspace.tabs.iter().position(|tab| tab.id == id) {
+                        None => answers.refuse(serial),
+                        Some(index) if index != workspace.active => typed.before_switch(),
+                        Some(_) => {}
+                    }
+                    let ids = drawn_ids(&workspace);
                     if let Some(next) = tab_commands::select(
                         &backend,
                         &mut workspace,
@@ -482,7 +444,7 @@ pub(super) fn run(
                         size,
                         column.latest(),
                     )? {
-                        active = next;
+                        typed.switch((&mut active, &ids), next, active_layout(&workspace))?;
                         persist = true;
                         changed = true;
                         epoch += 1;
@@ -503,7 +465,10 @@ pub(super) fn run(
                     let before = doc_tabs::drawn(&workspace);
                     doc.select(space, &mut workspace);
                     if before != doc_tabs::drawn(&workspace) {
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                        typed.before_switch();
+                        let next = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                        let ids = before.map(|(_, ids)| ids).unwrap_or_default();
+                        typed.switch((&mut active, &ids), next, active_layout(&workspace))?;
                     }
                     persist = true;
                     changed = true;
@@ -520,18 +485,19 @@ pub(super) fn run(
                     )? {
                         epoch += 1;
                         persist = true;
+                    } else {
+                        answers.refuse(serial);
                     }
                 }
                 Command::FocusAddress(address) => {
                     if !tab_commands::focus_address(
                         &backend,
-                        &mut workspace,
-                        &mut doc,
-                        &mut active,
+                        (&mut workspace, &mut doc),
+                        (&mut active, &mut typed),
                         &address,
-                        size,
-                        column.latest(),
+                        (size, column.latest()),
                     )? {
+                        answers.refuse(serial);
                         continue;
                     }
                     persist = true;
@@ -586,6 +552,9 @@ pub(super) fn run(
                         }
                         _ => Done::Nothing,
                     };
+                    if matches!(done, Done::Nothing | Done::Refused(_)) {
+                        answers.refuse(serial);
+                    }
                     match done {
                         Done::Nothing => {}
                         Done::Changed => {
@@ -610,13 +579,14 @@ pub(super) fn run(
                     epoch += 1;
                     changed = true;
                 }
-                _ => {}
+                // `Focus` of a pane the tab does not have.
+                _ => answers.refuse(serial),
             }
         }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
-                return Ok(());
+                break;
             }
             changed = true;
         }
@@ -671,7 +641,7 @@ pub(super) fn run(
             epoch += 1;
             changed = true;
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
-                return Ok(());
+                break;
             }
         }
         // The last tab of a named space is gone, closed or its program
@@ -699,26 +669,14 @@ pub(super) fn run(
                 }
             }
         }
-        if let Some(saved) = active_layout(&workspace) {
-            let current = screen::publish(
-                &active.screens,
-                saved,
-                size,
-                generation,
-                revision,
-                epoch,
-                column.latest(),
-            );
-            let destination = (!active.screens[saved.active].ended)
-                .then(|| crate::terminal_input::destination(&current, generation))
-                .flatten();
-            uploads.drain(
-                destination.as_ref(),
-                saved.ids[saved.active].as_str(),
-                &mut active.terminals[saved.active],
-                stop.load(Ordering::Acquire),
-            );
-        }
+        uploads.drain(
+            &mut typed,
+            (&mut active, active_layout(&workspace)),
+            stop.load(Ordering::Acquire),
+        );
+        // The tab left last is let go in time; what is attached is published.
+        changed |= typed.release(Instant::now(), |id| uploads.wants(id))?;
+        let news = answers.news(&workspace);
         if active.screens.iter().all(|screen| screen.ended) {
             std::thread::sleep(Duration::from_millis(16));
         }
@@ -745,6 +703,7 @@ pub(super) fn run(
                     )
                 },
             );
+            live.core = typed.live(&active, active_layout(&workspace), answers.of(&workspace));
             if let Some(error) = command_error {
                 live.status = error;
             }
@@ -758,10 +717,15 @@ pub(super) fn run(
                 }
                 *inbox = live;
             }
-        } else if let Some(error) = command_error
+        } else if (command_error.is_some() || news.is_some())
             && let Ok(mut inbox) = inbox.lock()
         {
-            inbox.status = error;
+            if let Some(error) = command_error {
+                inbox.status = error;
+            }
+            if let Some((answered, refused)) = news {
+                (inbox.core.answered, inbox.core.refused) = (answered, refused);
+            }
             inbox.dirty = true;
         }
         // New rows for the epoch already published (see `rows_changed`).
@@ -773,50 +737,8 @@ pub(super) fn run(
             inbox.dirty = true;
         }
     }
+    typed.last(&backend, (&mut active, active_layout(&workspace)));
     Ok(())
-}
-
-enum Vacated {
-    /// A terminal still runs in the space: it stays.
-    Busy,
-    /// The server could not be stopped: the space stays, with this error.
-    Failed(String),
-    /// The server is stopped.
-    Removed,
-}
-
-/// Stops the space's server when, in a list taken just now, no terminal has a
-/// state other than finished. Only a lost connection is an error here.
-fn vacate_space(
-    backend: &CoreBackend,
-    stopper: &vacate::Stopper,
-    name: &str,
-    connected_at: Instant,
-) -> crate::Result<Vacated> {
-    let list = backend.core().list(false)?;
-    if !vacate::vacant(0, &list.terminals) {
-        return Ok(Vacated::Busy);
-    }
-    // The stop asks the server again, in the connection it stops through, for
-    // its id, its age (a server that restarted since this connection was made
-    // is younger) and its live terminals.
-    let age = u64::try_from(connected_at.elapsed().as_millis())
-        .unwrap_or(u64::MAX)
-        .saturating_sub(1000);
-    let expect = vacate::Expect {
-        core_id: backend.core().hello().core.id.clone(),
-        pid: None,
-        min_uptime_ms: Some(age),
-        end: Vec::new(),
-    };
-    Ok(match stopper(name, &expect) {
-        Ok(vacate::Stopped::Done) => Vacated::Removed,
-        Ok(vacate::Stopped::Busy) => Vacated::Busy,
-        Err(error) => {
-            tracing::warn!(%error, %name, "Herdr 2 space did not stop");
-            Vacated::Failed(format!("Could not remove Herdr 2 space {name}: {error}"))
-        }
-    })
 }
 
 fn notice(lists: &SessionList) -> Option<String> {
@@ -839,53 +761,6 @@ fn clear_notice(lists: &SessionList) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .notice = None;
-}
-
-/// The space's server is stopped: its saved layout and rows go, the view is
-/// told (`Session::removal`), and the worker ends.
-fn forget_space(
-    (root, host, name): (Option<&Path>, &str, &str),
-    (inbox, session_list, removal): (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    sessions: &mut Vec<SessionInfo>,
-    epoch: u64,
-) {
-    crate::diagnostics::record("herdr2_space_removed");
-    {
-        let _storage = store::LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Err(error) = store::remove_workspace(root, host, name) {
-            tracing::warn!(%error, %name, "Forget a removed Herdr 2 space");
-        }
-    }
-    let next = {
-        let mut lists = session_list
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let next = vacate::next_space(&super::merged_sessions(&lists, name, sessions), name);
-        lists.discovery.vacancies.done(name);
-        lists.discovery.removed.insert(name.to_owned(), None);
-        lists.notice = None;
-        if let Some(rows) = &mut lists.discovery.rows {
-            rows.retain(|row| row.name != name);
-        }
-        next
-    };
-    sessions.retain(|row| row.name != name);
-    *removal
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Removal {
-        name: name.to_owned(),
-        next,
-    });
-    let mut live = Live::default();
-    live.status = format!("Herdr 2 · space {name} removed");
-    live.input_epoch = epoch;
-    live.dirty = true;
-    if let Ok(mut inbox) = inbox.lock() {
-        publish_sessions(session_list, epoch, sessions);
-        *inbox = live;
-    }
 }
 
 /// Saves the layout and refreshes the session's catalog row. False when the
@@ -918,6 +793,11 @@ fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc:
     if let Some(entry) = sessions.iter_mut().find(|session| session.name == name) {
         *entry = current_info(name.to_owned(), workspace, doc);
     }
+}
+
+/// The panes of the drawn tab, as `Active` holds their terminals.
+fn drawn_ids(workspace: &Workspace) -> Vec<String> {
+    doc_tabs::drawn(workspace).map_or_else(Vec::new, |(_, ids)| ids)
 }
 
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
