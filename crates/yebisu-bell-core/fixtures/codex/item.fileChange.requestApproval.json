@@ -1,0 +1,12 @@
+{
+  "method": "item/fileChange/requestApproval",
+  "id": 0,
+  "params": {
+    "threadId": "00000000-0000-4000-8000-000000000001",
+    "turnId": "00000000-0000-4000-8000-000000000002",
+    "itemId": "call_sample_0_0",
+    "startedAtMs": 1798106383429,
+    "reason": null,
+    "grantRoot": null
+  }
+}
