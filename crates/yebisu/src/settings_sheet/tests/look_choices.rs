@@ -13,7 +13,10 @@ use crate::{
         style::{color, radius},
     },
 };
-use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, rgb, size};
+use gpui::{
+    Bounds, Entity, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
+    point, px, rgb, size,
+};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -51,7 +54,32 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
         .unwrap_or_else(|| panic!("missing {selector}"))
 }
 
+/// Scrolls the page as a person does until the control is inside the sheet.
+fn reveal(cx: &mut VisualTestContext, selector: &'static str) {
+    for _ in 0..80 {
+        let panel = bounds(cx, "settings-panel");
+        let control = bounds(cx, selector);
+        let step = if control.bottom() > panel.bottom() - px(24.) {
+            px(-40.)
+        } else if control.top() < panel.top() + px(72.) {
+            px(40.)
+        } else {
+            return;
+        };
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(control.center().x, panel.center().y),
+            delta: ScrollDelta::Pixels(point(px(0.), step)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    panic!("{selector} cannot be scrolled into the sheet");
+}
+
 fn press(cx: &mut VisualTestContext, selector: &'static str) {
+    if !selector.starts_with("settings-page-") {
+        reveal(cx, selector);
+    }
     let center = bounds(cx, selector).center();
     cx.simulate_click(center, Default::default());
     cx.run_until_parked();

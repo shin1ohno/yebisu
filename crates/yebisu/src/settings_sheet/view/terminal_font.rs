@@ -248,7 +248,7 @@ fn shape_toggle(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .border_1()
         .border_color(rgb(if on { color::ACCENT } else { color::RAISED }))
         .text_color(rgb(if on { color::TEXT } else { color::MUTED }))

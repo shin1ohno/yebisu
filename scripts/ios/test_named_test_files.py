@@ -295,6 +295,11 @@ HELPER_USERS = {
     "core_mock/paste.rs": ["core_mock.rs", "palette/tests/support.rs"],
     "core_mock/transport.rs": ["core_mock.rs", "core_mock/paste.rs"],
     "find/peer.rs": ["palette/tests/input.rs"],
+    # Issue #678: the finger tap test runs on the search tests' terminal and reads the keyboard requests.
+    "keyboard_requests_tests.rs": ["shell/tab_row_tests.rs"],
+    "shell/search_tests.rs": ["shell/tab_row_tests.rs"],
+    "shell/search_tests/fake.rs": ["shell/tab_row_tests.rs"],
+    "shell/search_tests/terminal.rs": ["shell/tab_row_tests.rs"],
     "offline_doc_qa.rs": ["core_mock.rs"],
     "qa_ax_peer.rs": ["core_mock.rs", "mock_peer.rs", "qa_ax_peer_tests.rs"],
     "terminal_links/qa.rs": ["core_mock.rs", "mock_peer.rs"],

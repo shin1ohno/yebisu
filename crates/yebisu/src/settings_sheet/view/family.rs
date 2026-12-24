@@ -163,7 +163,7 @@ impl Smoke {
             .py(px(metric::MENU_PADDING))
             .overflow_y_scroll()
             .track_scroll(&self.settings_family.scroll)
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])
