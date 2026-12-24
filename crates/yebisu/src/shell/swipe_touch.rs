@@ -5,6 +5,7 @@ use gpui::{
     Entity, InputEvent as _, Pixels, Point, TestAppContext, TouchEvent, TouchId, TouchPhase,
     VisualTestContext, point, px, size,
 };
+use sheprd_client::protocol::{PaneSurfacePane, SurfaceRect};
 use sheprd_commands::Command;
 use std::{
     sync::mpsc,
@@ -34,6 +35,41 @@ pub(crate) fn finger(cx: &mut VisualTestContext, phase: TouchPhase, position: Po
 pub(crate) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     finger(cx, TouchPhase::Started, at);
     finger(cx, TouchPhase::Ended, at);
+    cx.run_until_parked();
+}
+
+/// Sends the finger's `phases` at `at` while the reader thread holds the
+/// mailbox, as it does while it applies each publication (issue #160), and
+/// then makes `change` before anything is drawn.
+pub(crate) fn while_busy(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    at: Point<Pixels>,
+    phases: &[TouchPhase],
+    change: impl FnOnce(&mut Smoke),
+) {
+    let inbox = view.read_with(cx, |this, _| this.terminal.link.inbox.clone());
+    let (locked, is_locked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let guard = inbox.lock();
+        let _ = locked.send(guard.is_ok());
+        let _ = released.recv_timeout(Duration::from_secs(10));
+    });
+    assert_eq!(
+        is_locked.recv_timeout(Duration::from_secs(10)).ok(),
+        Some(true),
+        "the helper never held the mailbox"
+    );
+    cx.update(|window, cx| {
+        for phase in phases {
+            window.dispatch_event(touch(*phase, at).to_platform_input(), cx);
+        }
+        view.update(cx, |this, _| change(this));
+        // The next draw comes after this update.
+        let _ = release.send(());
+    });
+    assert!(holder.join().is_ok());
     cx.run_until_parked();
 }
 
@@ -133,6 +169,30 @@ pub(crate) fn pump(
     }
 }
 
+/// A pane of a Herdr 1 frame, 24 rows high, whose program reads the mouse.
+pub(crate) fn pane(id: &str, focused: bool, x: u16, width: u16) -> PaneSurfacePane {
+    let rect = SurfaceRect {
+        x,
+        y: 0,
+        width,
+        height: 24,
+    };
+    PaneSurfacePane {
+        pane_id: id.into(),
+        content_revision: 1,
+        rect,
+        inner_rect: rect,
+        scrollbar_rect: None,
+        scroll: None,
+        focused,
+        mouse_reporting: true,
+        sgr_pixel_mouse: false,
+        alternate_screen_active: true,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
 /// What each Herdr 2 terminal was sent: its channel and the bytes.
 pub(crate) type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
 
@@ -170,4 +230,33 @@ pub(crate) fn three_panes<'a>(
         });
     }
     (view, cx, wire)
+}
+
+/// Types `text` as UIKit does and returns the channel it is written to; no
+/// other terminal may get anything meanwhile.
+pub(crate) fn typed(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: &Wire,
+    text: &str,
+) -> (u32, Vec<(u32, Vec<u8>)>) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(this, None, text, window, cx);
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    loop {
+        cx.run_until_parked();
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        if let Ok((channel, bytes)) = wire.recv_timeout(Duration::from_millis(5)) {
+            let found = String::from_utf8_lossy(&bytes).contains(text);
+            seen.push((channel, bytes));
+            if found {
+                return (channel, seen);
+            }
+        }
+        assert!(Instant::now() < deadline, "{text:?} not written: {seen:?}");
+    }
 }

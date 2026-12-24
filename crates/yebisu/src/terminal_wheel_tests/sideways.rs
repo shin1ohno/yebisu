@@ -86,10 +86,13 @@ fn a_sideways_flick_still_coasts_in_a_program_that_reads_the_mouse(cx: &mut Test
         sent.len()
     };
     assert!(right(wheels(&view, cx, &wire)) > 0, "the flick");
-    for _ in 0..6 {
-        frame(cx);
+    // Its first step alone is no coast: a stop would let that one through.
+    for part in ["its first frames", "its coast"] {
+        for _ in 0..6 {
+            frame(cx);
+        }
+        assert!(right(wheels(&view, cx, &wire)) > 0, "{part}");
     }
-    assert!(right(wheels(&view, cx, &wire)) > 0, "its coast");
 }
 
 /// A flick up scrolls nothing either while text is being composed.
