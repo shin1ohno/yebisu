@@ -6,11 +6,16 @@
 //! are not a security boundary. A program can hide what it does from any
 //! reader of its command line, and a script file is not opened here.
 
+mod args;
+mod code;
 mod command;
+mod files;
 mod git;
 mod path;
 mod shell;
+mod start;
 mod tables;
+mod wrappers;
 
 use crate::{
     card::{Effect, Reply},
@@ -107,6 +112,8 @@ pub enum Risk {
     Unreadable,
     /// Leaves the agent's sandbox or its permission checks.
     Unguarded,
+    /// Has an argument this program does not know.
+    Unfamiliar,
     /// Matches a rule of the owner.
     OwnerRule,
 }
@@ -130,6 +137,7 @@ impl Risk {
             Self::Outside => "作業フォルダの外に書き込みます",
             Self::Unreadable => "内容を読み取れません",
             Self::Unguarded => "保護を外して実行します",
+            Self::Unfamiliar => "yebisuの知らない指定が付いています",
             Self::OwnerRule => "設定した注意の規則に当てはまります",
         }
     }

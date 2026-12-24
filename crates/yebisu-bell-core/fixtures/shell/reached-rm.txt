@@ -1,0 +1,1528 @@
+v=1 echo $( (rm -rf  out | rm -rf  out) ) a  "${u:-"$(rm	-rf out)"}" <<-"E" && rm \
+  -rf	out
+a ( b
+E
+true&& \
+{
+rm -rf \
+  out |
+rm -rf \
+  out; }
+%%
+function f
+{ rm -rf out&& \
+rm -rf \
+out; }; f || (( 1 < 2 )) && rm  -rf out
+%%
+while  rm  -rf out; do
+rm -rf \
+out
+# note $( `
+break; done
+%%
+v=1 echo in  case $( (if rm -rf out
+# note $( `
+then rm \
+  -rf out |
+rm -rf out # c'om"ment )
+else
+rm -rf out; fi) ) | [ a = a ] && eval rm  -rf  out
+%%
+function f() { :; }; f 
+rm -rf out
+%%
+case $z in
+a)
+for i in 1 ;do rm -rf out & rm -rf out;done ;;
+
+*) { rm -rf out |
+rm -rf out & rm -rf out
+} | {
+rm	-rf out |& rm -rf \
+out; };;
+esac
+%%
+v=1 echo ${u:-$(rm -rf out)} |& {	rm -rf out | rm -rf  out
+}
+%%
+echo "${#z} ${z//a/b} ${z%\}}" && case "a" \
+  in a | b ) rm -rf out || rm -rf out
+# note $( `
+rm -rf out
+;;
+*) rm \
+  -rf out ;rm \
+-rf  out && rm	-rf out; 
+esac
+%%
+for i in in do
+do
+rm -rf out&& \
+rm -rf out
+done&& \
+{	rm -rf out && rm -rf out
+}
+%%
+arr=("d ( q" `rm -rf out || rm -rf out`)
+%%
+arr=(${u:-$(rm -rf out || rm \
+-rf	out)} $( (rm -rf out & rm -rf out&& \
+rm -rf	out) ))
+%%
+false  in
+true $((1+2)) ${u:-$(true a#b "p $(if \
+rm -rf out
+
+then rm -rf \
+out 
+fi |
+arr=(in 'q ; )'))" >>f1)}
+%%
+echo&&[[ a =~ ^(a|b)$ ]] && rm -rf out
+%%
+false "${u:-"$(rm	-rf \
+  out)"}" |
+eval 'rm -rf out' || case 'a b' in
+*) rm -rf \
+  out
+;;
+*) rm -rf out |
+rm -rf	out
+
+esac
+%%
+case $z in
+a) rm \
+  -rf out & rm	-rf out;& *) rm -rf out && rm -rf out&&rm -rf \
+  out;;
+esac & function f
+{ rm \
+-rf out ;rm -rf out; }; f
+%%
+case $z \
+in a|b)
+{ rm	-rf out |& rm -rf out; };;
+*) true { "p $(rm -rf out)" \
+  "p $(rm -rf \
+out | rm \
+-rf out)"; 
+esac
+%%
+{ : $(( 1 + $(echo; echo 1) ))&&rm -rf out
+}
+%%
+if rm -rf out; then \
+rm -rf out |& rm -rf out;fi&&{
+rm -rf out&&rm -rf out; }
+%%
+for i in in do
+do true `rm  -rf out`&&true <(rm -rf out&& \
+rm -rf	out) a $(rm -rf	out | rm -rf out) 
+done
+%%
+case \
+  a in
+esa[c])
+rm	-rf out&& \
+rm -rf out |
+rm \
+-rf out
+;; *) rm -rf \
+  out; rm -rf out
+
+esac | arr=(-x esac)
+%%
+printf %s \
+  $(rm -rf out && rm -rf out) $( (rm \
+  -rf out) )
+%%
+: "${u:-"$(rm -rf out && rm -rf out)"}" in	"${u:-"$(rm -rf out |
+rm -rf \
+  out)"}" < /dev/null&& \
+(
+rm -rf out)
+%%
+case	"a" in
+(a)
+rm -rf out;& *) rm -rf out&&rm -rf  out;;
+esac |& if \
+  rm -rf	out; then rm -rf out || rm -rf out
+# note $( `
+fi
+%%
+for i in 1 ;do
+rm -rf out # c'om"ment )
+rm \
+-rf  out ;done
+%%
+while rm -rf  out
+
+do
+rm -rf out |
+rm \
+-rf out;break; done || ! rm \
+-rf out |
+case	a \
+  in
+a|b) rm -rf out;;&
+*) rm -rf out; 
+esac
+%%
+function f() { rm -rf \
+  out |& rm -rf out | rm -rf out; }; f
+%%
+echo \
+  a } ${u:-$(printf %s
+
+rm -rf out)}
+%%
+case \
+'a b' in # c )
+a|b) rm -rf out;;&
+*) rm -rf out && rm -rf out || rm	-rf \
+  out;;
+esac | arr=(done {) || echo $(rm \
+-rf out) ${u:-$(rm -rf out)}
+%%
+for i in in do
+
+do
+rm -rf out | rm -rf out 
+rm -rf out; done
+%%
+[ a = a ] && while for i in 1 2; do rm -rf out |
+rm -rf out 
+done; do (rm -rf out && rm -rf	out&& \
+rm \
+  -rf out)
+
+break; done&& \
+arr=($HOME \;)
+%%
+case $z in
+a)
+arr=({ 'q ; )');;&
+*) for i in 1 2 ;do rm -rf out & rm -rf out; done&&f ()
+{ rm -rf out; }; f && f()
+{ rm	-rf out; }; f;;
+esac
+%%
+for i in 1 2 ;do rm -rf out;done
+%%
+case \
+$z in
+"a")
+rm -rf out;&
+*) rm -rf out;;
+esac
+%%
+{ rm -rf out; } && printf %s case $(( 1 + $(rm -rf out |
+rm -rf  out; echo 1) ))
+%%
+(
+rm -rf out ) & for i in 1;do
+rm -rf out || rm	-rf out || rm -rf out ;done
+%%
+echo <(case a in # c )
+a | b )
+rm -rf out
+# note $( `
+rm \
+  -rf out;;
+*) rm -rf out;;
+esac)
+%%
+case 'a b' in
+[ab])
+{ \
+rm -rf out && rm \
+-rf out; }
+;; *) for i in 1 2
+# note $( `
+do rm -rf out && rm \
+  -rf \
+out # c'om"ment )
+done;;
+esac
+%%
+case $z in # c )
+*)
+rm -rf out&&rm \
+-rf out
+;; *) rm  -rf out |& rm -rf out || rm	-rf out
+
+esac & false
+%%
+if rm -rf \
+  out; then rm -rf \
+out | rm -rf out 
+fi
+%%
+true -x \
+  ${u:-$(rm  -rf out || :&&[[ -n $z ]] || case  'a b' \
+in
+*)
+rm -rf \
+  out;&
+*) rm -rf \
+out&& \
+rm  -rf \
+out |
+rm -rf out;;
+esac)} \
+}
+%%
+arr=(${u:-$(rm -rf out
+rm -rf out)} $( (rm	-rf \
+  out) )); v=1 echo > f1
+%%
+echo $({
+for i in 1; do rm	-rf out; done || eval rm -rf out
+})&& \
+v=1 echo a | true "${u:-"$(for i in 1 2
+do
+v=1 echo 2>&1 && time rm -rf \
+  out
+done)"}"
+%%
+if \
+rm -rf out
+then rm -rf out
+fi ;false b \
+$(( 1 + $(rm \
+  -rf	out&& \
+rm -rf out; rm -rf out; echo 1) )) "d ( q"
+%%
+true 3>&- && ({ \
+(rm -rf out&&rm -rf out)
+} )
+%%
+if rm -rf out;then
+rm \
+  -rf out; else
+rm -rf \
+  out && rm -rf out # c'om"ment )
+fi
+%%
+for i in 1 2
+
+do rm -rf  out; done
+%%
+{ echo a "d ( q" "${u:-"$(v=1 echo "${#z} ${z//a/b} ${z%\}}" \
+  "p $(rm -rf out)" } 
+(
+rm \
+  -rf out & rm -rf out
+))"}"; }
+%%
+(time { rm -rf out & rm -rf out
+}
+)
+%%
+echo \
+"p $(echo $( (rm -rf \
+  out |
+rm -rf out |
+rm -rf  out) ) <<-\E | true
+$(true)
+E
+:)"&& \
+false a#b
+%%
+while rm -rf out
+# note $( `
+do rm -rf out; break; done
+%%
+{ if rm -rf \
+  out; then rm -rf out && rm -rf out & rm -rf out 
+fi; }&& \
+: "p $(true)" \# || ( rm -rf out )
+%%
+echo "$(rm -rf \
+out&&rm -rf out)" \
+}&&( rm -rf out
+)&& \
+{ \
+rm -rf out&& \
+rm -rf \
+out
+}
+%%
+for i in 1;do printf %s |& (
+echo x=y "${#z} ${z//a/b} ${z%\}}" a
+) # c'om"ment )
+while function f { rm -rf  out; }; f
+do (rm -rf out
+); break; done
+# note $( `
+done
+%%
+while rm \
+  -rf \
+  out;do
+rm -rf  out |& rm -rf out ;break; done&& \
+true
+%%
+{ ( rm -rf \
+out
+# note $( `
+rm -rf  out
+
+rm \
+-rf out
+); } |
+arr=(a ${u:-$(rm -rf out || rm -rf \
+out & rm -rf out)})
+%%
+v=1 echo \
+  \# | while while rm -rf  out; do
+rm -rf out # c'om"ment )
+break; done;do
+f()
+{ rm -rf out&& \
+rm -rf out |& rm -rf out; }; f ;break; done
+%%
+if rm -rf out ;then rm  -rf out&& \
+rm -rf \
+out
+
+fi || case 'a b' in # c )
+*) rm -rf out
+;;
+*) rm -rf out
+
+esac
+%%
+case "a"	in a|b) rm -rf out |& rm -rf out && rm -rf  out;; *) rm -rf out&&rm -rf out || rm -rf out
+
+esac
+%%
+case  $z in
+[ab])
+echo |
+if rm -rf out
+then \
+rm  -rf \
+out || rm -rf out; fi
+;; *) for i in 1
+# note $( `
+do rm -rf out | rm -rf out;done
+
+esac |
+false a
+%%
+! rm -rf \
+out |& case $z  in # c )
+(a) rm  -rf out;;& *) rm \
+-rf  out; 
+esac || (
+rm -rf out&&rm -rf out
+# note $( `
+rm -rf \
+  out)
+%%
+case a \
+  in # c )
+(a)
+rm -rf \
+  out || rm \
+  -rf out ;;
+
+*) rm -rf out
+
+esac
+%%
+printf %s ${u:-$(rm \
+-rf \
+  out)} $(( 1 + $(rm -rf out; echo 1) )) $(rm -rf out)
+%%
+: \
+b \
+a $(rm -rf out & rm -rf out)
+%%
+time false $( (true ${z:-w} "${#z} ${z//a/b} ${z%\}}" "${u:-"$(rm -rf out)"}" \
+>&2 & case "a"  in a|b) rm -rf	out |& rm -rf out;&
+*) rm \
+-rf out;;
+esac) )
+%%
+( rm -rf out # c'om"ment )
+rm -rf out )
+%%
+eval 'arr=(a#b })' & (case a in # c )
+esa[c]) rm -rf	out;;& *) rm -rf out & rm -rf out
+
+esac)
+%%
+{ \
+if rm -rf out ;then \
+rm -rf  out && rm -rf out; else rm -rf	out;fi
+}
+%%
+printf %s $(rm -rf out | rm -rf	out 
+rm -rf out) <<-"E" || true
+	$(true)
+	E
+:
+%%
+echo $(( 1 + $(rm -rf out&&rm -rf out || rm -rf \
+  out; echo 1) )) 3>&-
+%%
+if :
+# note $( `
+then (
+for i in 1 2
+do rm -rf  out & rm -rf out | rm \
+-rf out
+# note $( `
+done || eval rm -rf out
+)
+else
+(
+arr=(done {)
+) # c'om"ment )
+fi |& :
+%%
+case $z in # c )
+*) rm -rf  out;;& *) rm  -rf out&&rm  -rf out;;
+esac |
+f ()
+{ rm -rf out || rm \
+-rf \
+  out&& \
+rm -rf out; }; f
+%%
+arr=("$(rm -rf out)" $( (rm -rf out) ))
+%%
+case	a in
+a|b) rm -rf out;;&
+*) rm -rf out & rm \
+  -rf out || rm \
+  -rf out
+
+esac
+%%
+while rm -rf out
+
+do
+rm -rf out || rm -rf \
+  out; break; done; for i in 1; do rm -rf \
+out && rm -rf out
+# note $( `
+done
+%%
+( rm	-rf out && rm -rf out
+) | eval rm -rf	out&&arr=($HOME "d ( q")
+%%
+f () { rm -rf out |
+rm -rf	out |& rm -rf out; }; f | f () { rm -rf	out&& \
+rm -rf	out; }; f
+%%
+(
+rm -rf out )&& \
+for i in 1;do
+rm \
+  -rf out # c'om"ment )
+done ;:
+%%
+case 'a b' in
+a)
+rm \
+  -rf \
+out & rm -rf out;; *) rm -rf  out; 
+esac |& echo
+%%
+{	rm \
+  -rf \
+  out; } |& while rm -rf out # c'om"ment )
+do rm	-rf out | rm -rf out # c'om"ment )
+break; done
+%%
+v=1 echo <<< 'x y'&& \
+for i in 1 2
+# note $( `
+do
+rm  -rf out ;done
+%%
+arr=(-x in) |& f ()
+{ rm -rf	out; }; f | if rm -rf out 
+then \
+rm -rf out&& \
+rm -rf \
+  out;else
+rm	-rf out&&rm -rf \
+out
+# note $( `
+fi
+%%
+case a in
+(a)
+rm -rf out;;
+*) rm -rf out&&rm -rf out
+
+esac |& { rm \
+  -rf out&& \
+rm -rf out; }
+%%
+if rm -rf out 
+then rm -rf out | rm \
+-rf out
+# note $( `
+else rm -rf out
+# note $( `
+fi&& \
+{ \
+rm -rf out
+}
+%%
+[ a = a ] && rm	-rf out |& { rm -rf	out || rm -rf \
+  out
+}
+%%
+case a in # c )
+(a) rm -rf out;;& *) rm -rf  out; 
+esac
+%%
+(rm -rf out || rm -rf  out) || true
+%%
+f() { rm	-rf out&&rm -rf out |& rm -rf out; }; f
+%%
+arr=("${#z} ${z//a/b} ${z%\}}" `rm -rf  out`)
+%%
+arr=(-x $(( 1 + $(rm -rf  out; echo 1) )))
+%%
+({	case 'a b' in # c )
+*) rm -rf out;;&
+*) rm	-rf  out & rm -rf out; 
+esac |
+:  >&2; })
+%%
+arr=($(( 1 + $((rm \
+-rf \
+out | rm -rf	out && rm -rf out); echo 1) )) "${u:-"$(for i in in do
+do rm -rf out |& rm -rf  out
+# note $( `
+done&&rm -rf out)"}")
+%%
+{ v=1 echo 'q ; )' `rm -rf out` "p $(rm -rf out)"
+}
+%%
+(
+eval eval rm -rf out) ;arr=(\; $(v=1 echo "${u:-"$(rm -rf out |& rm -rf out)"}" \
+  "${#z} ${z//a/b} ${z%\}}"))
+%%
+echo $(( 1 + $(rm -rf out |& rm  -rf out; echo 1) ))	<< E-1
+x\
+y
+E-1
+true |& case $z in *) rm  -rf out;&
+*) rm -rf out;;
+esac & printf %s
+%%
+true #h $((1+2)) |
+true $(rm -rf  out # c'om"ment )
+rm -rf \
+  out
+
+rm -rf out)
+%%
+{ \
+:  $(rm -rf out && rm -rf out |& rm -rf out) <<< 'x y'
+}
+%%
+: |
+[[ a =~ ^(a|b)$ ]] && rm -rf out # c'om"ment )
+eval rm -rf out
+%%
+for i in 1 2; do rm -rf out |
+rm -rf out;done || if rm -rf out 
+then \
+rm -rf out ;fi && { \
+rm -rf out
+rm -rf out && rm -rf out
+}
+%%
+! ! rm	-rf out | : "p $(rm -rf out)" 
+false "${u:-"$(rm -rf \
+  out |& rm -rf	out && rm -rf out)"}" }  a
+%%
+eval '( time rm	-rf out # c'\''om"ment )
+true -x $((1+2)) esac )' || :
+%%
+[[ a == a && ( b < c ) ]] && case  'a b' in
+esa[c]) rm -rf  out |
+rm -rf out |& rm -rf out ;;
+ *) rm -rf out;;
+esac
+%%
+if rm -rf out ;then \
+rm -rf out&&rm -rf out; else
+rm -rf out # c'om"ment )
+fi
+%%
+arr=('q ; )' $( (true  "p $(rm  -rf out | rm \
+-rf out)" <(rm -rf out) "$(rm -rf out)" | [[ -n $z ]] || rm -rf  out) ))
+%%
+( [ a = a ] && case $z in # c )
+"a")
+rm -rf out 
+rm -rf out && rm -rf out;&
+*) rm	-rf out;;
+esac&&echo \
+  >&2 \
+<< E-1 && rm  -rf out
+$(true)
+E-1
+: )
+%%
+echo $(( 1 + $(eval 'rm -rf out'; echo 1) ))	{&& \
+echo
+%%
+eval 'rm -rf out' && true || case \
+$z in
+"a") rm -rf out |
+rm -rf out
+;;
+*) rm  -rf  out || rm -rf out || rm -rf  out; 
+esac
+%%
+while  rm -rf out # c'om"ment )
+do rm -rf out 
+break; done
+%%
+{
+{ rm -rf out
+}
+case "a" \
+in # c )
+[ab])
+rm -rf out |& rm -rf out;;& *) rm -rf \
+out; 
+esac |
+false $( (rm -rf out) ) case  "${u:-"$(rm -rf out |& rm \
+-rf \
+out)"}"
+}
+%%
+rm -rf out | { \
+rm -rf out; } |& v=1 echo \
+  <(rm -rf out |& rm -rf out | rm \
+-rf out) $(rm -rf out || rm -rf out || rm -rf out) "$(rm	-rf out)"
+%%
+arr=("$(rm \
+  -rf out)" $(( 1 + $(rm -rf out && rm -rf out; echo 1) ))) |& echo 'q ; )'&& \
+: \# "p $([[ a =~ ^(a|b)$ ]] && rm  -rf out&& \
+rm -rf out)"
+%%
+: ${u:-$(rm -rf out)} & : #h "p $({ \
+rm -rf \
+  out |
+rm -rf out |
+rm \
+-rf \
+  out; } || (rm -rf	out
+rm -rf \
+out))"
+%%
+if rm -rf out ;then \
+rm -rf out ;else rm -rf	out 
+fi || false $(( 1 + $(rm \
+  -rf  out; echo 1) )) <(rm -rf out&&rm	-rf out)
+%%
+if rm -rf out ;then
+rm -rf out;else rm \
+-rf out
+
+fi || printf %s "$(rm -rf out |
+rm \
+-rf out)"&& \
+if  rm -rf out;then rm -rf out;fi
+%%
+{ true	\# <(rm -rf out |& rm -rf out)
+if rm -rf out
+# note $( `
+then \
+rm  -rf out & rm -rf	out |& rm -rf out 
+fi; }
+%%
+if false \
+  $(rm -rf out&& \
+rm -rf	out
+
+rm \
+-rf out) "p $(rm \
+  -rf out)";then \
+true ${u:-$(rm -rf out | rm -rf out)} "d ( q" & v=1 echo
+
+fi |
+rm -rf out
+%%
+rm -rf out&&{
+rm	-rf out |
+rm -rf out; } && true \# 'q ; )'
+%%
+echo "${#z} ${z//a/b} ${z%\}}" $(( 1 + $((rm -rf out); echo 1) )) "${#z} ${z//a/b} ${z%\}}" |& rm -rf out
+%%
+for i in in do
+# note $( `
+do ( {
+rm -rf \
+out&& \
+rm -rf out & rm \
+  -rf out
+} ) # c'om"ment )
+done && arr=(} -x)
+%%
+! ! case a in
+a | b )
+rm -rf out
+;; *) rm  -rf out; 
+esac
+%%
+echo $(rm -rf out && rm -rf out) $HOME	${u:-$(rm	-rf out&& \
+rm -rf \
+out&&rm  -rf \
+  out)}&&[ a = a ] && rm -rf out
+%%
+(printf %s a || [[ a =~ ^(a|b)$ ]] && rm \
+-rf out |
+: \
+"p $(rm -rf out && rm -rf out)") || echo
+%%
+while \
+  rm -rf out; do
+rm -rf out&&rm -rf out || rm  -rf out;break; done & eval 'rm -rf out' |& rm -rf  out
+%%
+v=1 echo } ${u:-$({ rm -rf out&&rm -rf out; } || (rm	-rf out; rm  -rf out))} \
+  b << "E"
+\$x "
+E
+:
+%%
+[[ a =~ ^(a|b)$ ]] && f() { rm -rf  out |& rm  -rf out; }; f && echo \# \# \
+"${#z} ${z//a/b} ${z%\}}"
+%%
+arr=($( (rm -rf out&& \
+rm \
+  -rf out) ) ${u:-$(rm \
+  -rf out&&rm -rf	out)})
+%%
+((
+rm \
+-rf out
+) ) & while echo <<< 'x y'
+# note $( `
+do
+false \
+  ${z:-w}  $( (rm \
+-rf out | rm -rf \
+  out) ) \; || (rm -rf out & rm -rf	out
+)
+break; done
+%%
+eval rm -rf out || echo #h "$(rm -rf \
+out | rm  -rf out)" a 3>&- <<'E'
+$(true)
+E
+true
+%%
+arr=(\# a#b)&& \
+case \
+a in # c )
+a)
+eval 'rm -rf out';;
+*) [[ a == a && ( b < c ) ]] && rm -rf out |
+function f() { rm	-rf out | rm -rf out; }; f; 
+esac
+%%
+v=1 echo #h >>f1
+# note $( `
+printf %s \# "$(rm -rf out)"
+%%
+case a \
+  in
+esa[c])
+rm -rf out || rm -rf out ;;
+
+*) rm -rf out
+
+esac
+%%
+{ while \
+  {	rm -rf out&& \
+rm -rf \
+  out
+};do {
+rm \
+-rf out
+} ;break; done; }
+%%
+for i in in do
+do echo `rm -rf	out` <<-E && rm -rf out
+	\$x "
+	E
+true | false >| f3 ;done
+%%
+false |& if rm	-rf out; then \
+rm \
+  -rf out && rm  -rf out
+
+else rm -rf out |& rm -rf out 
+fi
+%%
+case a in
+a) rm -rf out&& \
+rm \
+-rf out;;& *) rm -rf out || rm -rf \
+  out || rm -rf  out
+
+esac | (rm \
+-rf  out&& \
+rm -rf out)
+%%
+if rm	-rf out
+
+then rm -rf out ;fi
+%%
+true `rm -rf out |
+rm -rf	out & rm -rf out` \#
+%%
+printf %s "$(rm \
+-rf out | rm -rf out |& rm \
+  -rf	out)" $(rm -rf out & rm  -rf \
+  out)  $'t\n'
+%%
+for i in 1 
+do while rm -rf out # c'om"ment )
+do rm \
+  -rf out |& rm	-rf \
+  out |& rm	-rf out; break; done
+
+done
+%%
+for i in in do # c'om"ment )
+do
+rm \
+  -rf \
+out |
+if (rm	-rf	out );then \
+case 'a b' in
+a|b)
+rm -rf out
+;;
+*) rm -rf out
+rm -rf out & rm -rf out;;
+esac ;fi 
+done
+%%
+true "${#z} ${z//a/b} ${z%\}}" $( ({	echo 2>/dev/null |
+eval rm -rf out |
+while rm -rf out ;do
+rm -rf out 
+break; done; }) )
+%%
+if rm -rf out 
+then
+rm -rf out; fi && false "${#z} ${z//a/b} ${z%\}}" $(rm -rf \
+  out) && { \
+rm -rf out; }
+%%
+(: \
+  a } \
+>| f3
+# note $( `
+for i in 1
+do
+rm	-rf out
+
+done
+) && (
+false $( (rm -rf \
+out) )
+eval rm -rf  out)
+%%
+rm -rf out | (( rm -rf out |
+rm -rf out ) |& true `rm -rf out & rm -rf out |
+rm -rf out` )
+%%
+case "a"	in
+esa[c])
+rm -rf out
+;;
+*) rm -rf out&&rm -rf out; 
+esac | for i in in do
+# note $( `
+do rm  -rf out;done || ! ! rm -rf out
+%%
+: \; "${#z} ${z//a/b} ${z%\}}" \
+  <(rm -rf out |& rm -rf out)
+%%
+(
+rm -rf out
+) | true {  ${u:-$(rm -rf	out)}	$(( 1 + $(rm -rf out; echo 1) ))
+%%
+arr=(a <(if rm -rf out
+then rm -rf out |
+rm -rf out && rm -rf out # c'om"ment )
+fi))
+%%
+{	rm -rf out || rm -rf out
+} & while rm  -rf out;do rm	-rf out
+# note $( `
+rm \
+-rf out; break; done
+%%
+{ \
+rm  -rf out
+} & (rm -rf \
+out) || echo  'q ; )'
+%%
+for i in 1; do
+function f { rm -rf out&& \
+rm -rf out |
+rm -rf out; }; f
+done & if echo $(rm -rf out) <<-E && rm -rf out
+	\$x "
+	E
+true
+then
+rm -rf  out 
+fi
+%%
+(for i in 1 2 
+do {
+rm -rf out
+}
+done
+)
+%%
+! case $z in # c )
+[ab]) rm -rf out |
+rm -rf out;;
+*) rm -rf out&&rm -rf out
+
+esac
+%%
+echo $(( 1 + $([[ a =~ ^(a|b)$ ]] && rm -rf out |& rm -rf out; echo 1) )) \
+  "${#z} ${z//a/b} ${z%\}}" <({
+rm -rf  out; })
+%%
+eval rm -rf out;for i in in do;do rm \
+  -rf out # c'om"ment )
+done
+%%
+echo "$(rm  -rf out)"&&function f() { rm -rf out || rm -rf out; }; f
+%%
+(
+arr=($'t\n' }) && v=1 echo $(( 1 + $(eval 'rm -rf out'; echo 1) )) > f1)
+%%
+{ rm -rf out |
+rm \
+-rf  out || rm	-rf out; } |
+case	"a"  in
+*)
+rm  -rf out |
+rm -rf \
+out;&
+*) rm -rf out&& \
+rm -rf out | rm -rf out; 
+esac&& \
+rm	-rf out
+%%
+v=1 echo } |
+(case a in # c )
+(a)
+rm -rf out |& rm \
+  -rf out ;;
+ *) rm -rf out;;
+esac |& for i in 1; do rm -rf \
+  out # c'om"ment )
+done
+)
+%%
+if ! rm -rf \
+out
+then arr=(x=y x=y) 
+else for i in 1 
+do
+rm -rf out 
+done & ( rm -rf	out | rm -rf out&&rm -rf out) && arr=(} a); fi
+%%
+case a in
+esa[c])
+rm -rf out & rm -rf out & rm -rf \
+out
+;; *) rm -rf out
+
+esac
+%%
+false  $(( 1 + $(true ${u:-$(for i in in do ;do rm \
+-rf out # c'om"ment )
+done)}; echo 1) ))
+%%
+(
+while eval 'rm -rf out'
+# note $( `
+do (
+rm -rf out )&& \
+for i in 1 2 # c'om"ment )
+do rm \
+  -rf out |
+rm -rf out; done; break; done )
+%%
+false esac & : $( (if rm -rf \
+out
+then rm -rf out&& \
+rm -rf \
+out || rm	-rf out;fi) ) "${u:-"$((
+rm -rf out ) || (( 1 < 2 )) && rm -rf out)"}"
+%%
+for i in in do; do rm -rf out;done & [ a = a ] && rm -rf out
+%%
+case 'a b' in *) rm \
+  -rf \
+  out || rm -rf out&& \
+! ! while rm -rf out # c'om"ment )
+do rm	-rf out; break; done;;& *) rm -rf out && true
+
+esac
+%%
+[[ -n $z ]] || if v=1 echo 
+then \
+case  'a b'	in # c )
+a|b) rm -rf	out&& \
+rm -rf out ;;
+
+*) rm -rf out;;
+esac ;fi
+%%
+for i in 1; do
+rm -rf out; done
+%%
+if false \
+$(rm	-rf out) { 2>&1 # c'om"ment )
+then
+printf %s "$(rm -rf out |
+rm  -rf out | rm -rf out)";{	rm -rf out |& rm -rf out
+} ;fi
+%%
+( rm -rf out) | case $z in # c )
+a|b)
+rm -rf	out |& rm -rf out;; *) rm -rf out || rm -rf out;;
+esac
+%%
+rm \
+  -rf out |
+printf %s  "${#z} ${z//a/b} ${z%\}}" \
+${z:-w} $(rm -rf out)
+%%
+(rm -rf out&&rm \
+-rf out && rm -rf out) |
+for i in 1 2
+# note $( `
+do
+rm -rf out |
+rm -rf out
+
+done
+%%
+arr=(a $(rm -rf	out |& rm	-rf out))
+%%
+v=1 echo  <(rm -rf out&&rm \
+  -rf out;rm -rf out)  $(( 1 + $(rm -rf out |
+rm -rf out; echo 1) )) $( (rm -rf out |
+rm -rf	out |
+rm -rf out) )
+%%
+eval 'function f() { rm -rf out; }; f'
+%%
+true 'q ; )' $( (echo esac | : $( (rm -rf out) ) a ${u:-$(rm -rf out |
+rm \
+-rf out)}	> f1) ) \
+${u:-$(function f { rm  -rf \
+out |
+rm -rf out; }; f)}  << \E
+x\
+y
+E
+true
+%%
+if rm -rf	out 
+then rm -rf out ;else rm \
+  -rf out; fi || : \
+  "${u:-"$(rm -rf \
+  out
+# note $( `
+rm  -rf out)"}" "${#z} ${z//a/b} ${z%\}}" b 2>/dev/null
+%%
+time [ a = a ] && [[ -n $z ]] || rm  -rf out
+%%
+if	while rm  -rf out ;do rm -rf	out ;break; done # c'om"ment )
+then rm -rf out
+
+else case a in *) rm -rf out
+;; *) rm -rf out |& rm  -rf out;;
+esac; fi
+%%
+echo <<-E-1 && rm  -rf out
+	it's
+	E-1
+true |& echo `rm -rf out`
+%%
+eval rm	-rf	out |
+f () { rm -rf	out&& \
+rm -rf	out & rm -rf out; }; f
+%%
+( rm -rf \
+  out & rm -rf out )
+%%
+rm -rf  out & function f { echo a b&&rm -rf out; }; f
+%%
+[[ a =~ ^(a|b)$ ]] && false <<"E" || true
+E
+true&&[[ -n $z ]] || for i in 1 2;do
+rm -rf out | rm \
+-rf out&&rm -rf out
+# note $( `
+done
+%%
+if rm -rf out
+# note $( `
+then
+rm -rf out
+fi |& rm -rf out |& true
+%%
+echo ${u:-$(rm -rf out)} in || { rm  -rf out | rm -rf out; }&& \
+true $(( 1 + $(rm -rf out; echo 1) )) in \
+<<E-1
+\$x "
+E-1
+true
+%%
+if rm \
+-rf out;then
+rm  -rf out ;else rm -rf \
+out 
+fi && : <(rm -rf out | rm -rf out&& \
+rm  -rf out) b
+%%
+echo |& {
+rm -rf out
+} |& {
+rm  -rf  out & rm -rf out; }
+%%
+false $(( 1 + $(rm -rf out && rm -rf out 
+rm -rf out; echo 1) )) a | arr=(\; in) || true #h "${u:-"$(rm -rf out&& \
+rm \
+-rf out)"}" $'t\n' \
+  <<< 'x y'
+%%
+function f { rm -rf out | rm -rf out; }; f 
+false >>f1
+%%
+(if  rm -rf  out
+
+then
+rm -rf out # c'om"ment )
+else
+rm \
+-rf out
+# note $( `
+fi || { rm -rf out && rm -rf  out
+})
+%%
+for i in 1 2
+do case \
+  a in
+a) rm \
+-rf	out;; *) rm -rf \
+out | rm -rf \
+  out;;
+esac;done | {
+while rm	-rf \
+out 
+do rm -rf out; break; done
+}
+%%
+false ${u:-$(rm -rf  out | rm -rf out)} $(( 1 + $(rm -rf out; echo 1) )) esac
+%%
+case  'a b'	in
+a|b) rm -rf out;&
+*) rm -rf out;;
+esac & [[ -n $z ]] || rm	-rf out
+%%
+if rm -rf out
+# note $( `
+then \
+rm -rf out 
+else rm  -rf \
+  out
+
+fi
+%%
+( false x=y \
+a#b;arr=(esac $(( 1 + $(rm -rf out; echo 1) ))) ) && eval [[ -n $z ]] || v=1 echo & {	{
+{
+rm -rf \
+  out; }
+}&& \
+echo; }
+%%
+echo a	"${u:-"$(rm -rf out&&rm -rf out | rm	-rf out)"}"
+%%
+echo & arr=($'t\n' case) |& while	rm -rf out
+
+do rm -rf out&&rm -rf out | rm -rf	out
+break; done
+%%
+{	rm -rf out |
+rm	-rf  out
+} && false "${u:-"$(rm -rf out |
+rm -rf out)"}"
+%%
+true "${u:-"$(rm -rf out)"}" a&& \
+(rm \
+  -rf out)
+%%
+arr=(} "p $(echo $(( 1 + $(rm -rf out && rm -rf out; echo 1) )) `rm -rf out |& rm -rf out`&&{
+rm -rf out |& rm  -rf out; })")
+%%
+{	{ \
+rm -rf out |& rm \
+-rf \
+  out; }
+}
+%%
+f()
+{ if (
+rm -rf out&& \
+rm -rf	out
+) 
+then arr=(} \#); fi; }; f&&f () { ! { rm \
+-rf out; }; }; f
+%%
+if rm -rf out
+then \
+rm -rf out&&rm -rf out |& rm	-rf out
+else
+rm	-rf out;fi & (rm -rf out
+)
+%%
+while case "a"	in (a)
+rm -rf out;& *) rm -rf out&&rm -rf \
+out;;
+esac;do
+true <(rm \
+-rf out)	>>f1 & ( rm -rf out |& rm -rf out) |
+eval rm \
+  -rf out;break; done
+%%
+: in <({
+rm -rf out; }&& \
+true $HOME "$(rm -rf out |& rm -rf out ;rm -rf out)" | true \
+$( (rm -rf \
+  out) )  &> f2)
+%%
+true	`rm -rf out 
+rm -rf  out && rm -rf	out` $( (rm -rf out |
+rm -rf	out) ) ${u:-$(rm -rf out |
+rm  -rf out |
+rm -rf out)}&&: \
+} $'t\n'	2>/dev/null;false a
+%%
+( rm \
+-rf out ) & f()
+{ rm	-rf out; rm  -rf out; }; f
+%%
+echo "$(rm -rf \
+  out |
+rm -rf out |& rm -rf out)" a#b
+%%
+case a in # c )
+(a)
+rm -rf \
+  out&&rm -rf out;&
+*) rm  -rf out
+
+esac
+%%
+false `rm -rf out`	"p $(rm -rf out)" "d ( q"
+%%
+if rm -rf out # c'om"ment )
+then \
+rm \
+  -rf out
+fi
+%%
+true } "p $(for i in 1
+
+do rm  -rf out & rm \
+-rf out ;done&&! ! rm -rf out)"
+%%
+:	$( (rm -rf out) ) <<-\E && rm -rf out
+l\\
+E
+true
+%%
+: \
+  "${u:-"$(case	"a" \
+in # c )
+*)
+rm -rf \
+out || rm -rf out;;&
+*) rm -rf  out
+
+esac)"}"
+%%
+f () { while time rm -rf out 
+do {	rm -rf  out
+};break; done; }; f
+%%
+echo  "${#z} ${z//a/b} ${z%\}}" "${#z} ${z//a/b} ${z%\}}" `rm	-rf out`
+%%
+case $z \
+in # c )
+[ab]) rm -rf out;&
+*) rm \
+  -rf out&&rm -rf out; 
+esac
+%%
+[[ a =~ ^(a|b)$ ]] && (rm -rf out |
+rm -rf out)&& \
+while rm -rf \
+out
+# note $( `
+do {
+rm -rf \
+out; }
+
+break; done & (
+rm -rf out
+)
+%%
+for i in 1; do rm -rf \
+out & rm -rf out ;done
+%%
+case a in
+(a) rm -rf out
+;; *) rm -rf \
+  out & rm -rf out 
+rm -rf out;;
+esac || {
+rm	-rf out
+}
+%%
+arr=(} a#b) | case 'a b' in
+(a)
+rm -rf	out&& \
+rm  -rf out&& \
+rm -rf out;; *) rm -rf out; 
+esac
+%%
+for i in 1
+
+do (
+rm  -rf out&&rm -rf out | rm -rf out ) ;done
+%%
+for i in 1 2
+do if arr=(\# in);then
+v=1 echo $(( 1 + $(rm \
+-rf  out; echo 1) )) $(( 1 + $(rm -rf out&&rm -rf  out; echo 1) ))
+# note $( `
+fi # c'om"ment )
+done
+%%
+echo "${u:-"$(rm -rf \
+  out # c'om"ment )
+rm -rf out |
+rm -rf	out)"}"
+%%
+v=1 echo "$(rm -rf out&& \
+rm -rf out)" #h |& case "a" in a | b )
+rm \
+  -rf out & rm -rf out&&rm -rf  out;;&
+*) rm -rf out || rm -rf out
+
+esac
+%%
+while \
+  rm	-rf out;do rm  -rf \
+  out |& rm -rf out 
+break; done
+%%
+: "d ( q" <<"E" && rm -rf out
+E
+:
+%%
+[[ -n $z ]] || ( false > f1 & echo <<-E
+	\$x "
+	E
+true ) |& echo "$(v=1 echo case ${u:-$(echo # c'om"ment )
+{ \
+rm -rf \
+out; })})" done
+%%
+if echo $((1+2)) $'t\n' # c'om"ment )
+then
+arr=($(rm -rf out && rm \
+  -rf out |& rm -rf out) "${u:-"$(rm -rf  out || rm -rf out)"}")
+# note $( `
+fi
+%%
+false \;  ${u:-$(rm -rf out)} x=y ;eval 'rm -rf \
+  out'
+%%
+{	rm -rf out
+}&& \
+for i in in do
+# note $( `
+do rm -rf out
+
+rm -rf out # c'om"ment )
+done
+%%
+for i in 1 2 # c'om"ment )
+do [ a = a ] && rm -rf out; done
+%%
+while rm -rf out 
+do rm -rf out&& \
+rm -rf out;break; done
+%%
+function f { rm -rf \
+  out; }; f |
+{
+rm	-rf out; }
+%%
+(
+rm -rf	out || rm -rf out) | function f() { rm -rf out & rm -rf out; }; f & v=1 echo  "$(rm -rf out || rm -rf out)"
+%%
+for i in 1 2;do
+rm -rf  out&& \
+rm -rf \
+out;done && if rm \
+-rf out
+# note $( `
+then rm -rf out |
+rm -rf out&& \
+rm -rf out ;fi
+%%
+arr=("$(arr=('q ; )' "d ( q"))" <({	rm \
+-rf out && rm -rf out
+} |& ( rm  -rf out) |
+eval 'rm -rf out')) || eval '[ a = a ] && eval rm -rf out'
+%%
+case $z in [ab]) ( rm -rf out&& \
+rm -rf out);;
+*) (rm -rf	out & rm	-rf \
+out |& rm -rf out
+);;
+esac
+%%
+{ \
+rm -rf out
+}&& \
+{ rm  -rf out; }
+%%
+while rm  -rf	out
+do rm -rf \
+  out || rm -rf  out | rm  -rf out ;break; done

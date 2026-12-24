@@ -2,15 +2,22 @@
 //! the parent module for what they cannot do.
 
 use super::{
-    Risk, path,
+    Risk,
+    args::Args,
+    files,
     shell::{self, Simple, Word},
+    start,
     tables::{
-        CLOUD_PROGRAMS, CLOUD_VERBS, CODE_MARKS, DATABASE_PROGRAMS, DATABASE_WORDS,
-        DESTRUCTIVE_SQL, FETCHERS, INTERPRETERS, LOOKS, READERS, RUNNER_VERBS, RUNNERS, SHELLS,
-        SUBCOMMAND_WRAPPERS, SYSTEM_PROGRAMS, TALKERS, TOOL_VERBS, VALUED, WRAPPERS, WRITERS,
+        CLOUD_PROGRAMS, CLOUD_VERBS, DATABASE_PROGRAMS, DATABASE_WORDS, DESTRUCTIVE_SQL, FETCHERS,
+        LOOKS, RUNNER_VERBS, RUNNERS, SHELLS, SYSTEM_PROGRAMS, TALKERS, TOOL_VERBS, VALUED,
     },
+    wrappers::{CARRIERS, IN_CONTAINER},
 };
 use crate::text;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+};
 
 /// Longer commands are not analysed; nobody can check them on a phone either.
 const MAX_COMMAND: usize = 64 * 1024;
@@ -19,9 +26,20 @@ const MAX_COMMAND: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 1_024;
 /// Commands inside the text of commands: `sh -c "ssh host '...'"`.
 const MAX_NESTED: usize = 6;
+/// Programs that start programs, counted through all texts. Each one also uses
+/// this program's own stack.
+const MAX_STARTED: usize = 16;
+/// How much one request may be looked at, in bytes. Some words can be read in
+/// more than one way, and each reading looks at the rest of the command again;
+/// an ordinary command needs a few hundred times less.
+const MAX_WORK: usize = 8 * 1024 * 1024;
 
 pub(super) fn risk(command: &str) -> Option<Risk> {
-    examine(command, 0)
+    let scene = Scene {
+        left: Cell::new(MAX_WORK),
+        fetched: RefCell::default(),
+    };
+    scene.examine(command, Origin::default())
 }
 
 /// The words of all commands without quotes, for the owner's own rules.
@@ -83,44 +101,145 @@ fn find<'a, T>(table: &'a [(&str, T)], name: &str) -> Option<&'a T> {
         .map(|(_, value)| value)
 }
 
-fn examine(command: &str, nested: usize) -> Option<Risk> {
-    let readable = command.len() <= MAX_COMMAND
-        && nested <= MAX_NESTED
-        && command
-            .chars()
-            .all(|character| matches!(character, '\n' | '\t') || text::is_plain(character));
-    let Some(commands) = readable.then(|| shell::read(command)).flatten() else {
-        return Some(Risk::Unreadable);
-    };
-    if commands.len() > MAX_COMMANDS {
-        return Some(Risk::Unreadable);
-    }
-    commands.iter().find_map(|simple| {
-        let upstream = commands.get(simple.upstream.clone()).unwrap_or_default();
-        simple
-            .writes
-            .iter()
-            .find_map(|target| path::write_risk(&target.text))
-            .or_else(|| {
-                Call {
-                    words: &simple.words,
-                    simple,
-                    upstream,
-                    many: false,
-                    nested,
-                }
-                .risk()
-            })
-    })
+/// What all commands of one request share, also those inside other texts.
+pub(super) struct Scene {
+    left: Cell<usize>,
+    /// Names of files that hold downloaded or decoded content.
+    fetched: RefCell<HashSet<String>>,
 }
 
-fn joined(words: &[Word]) -> String {
+/// Where a text comes from.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Origin<'a> {
+    /// Texts and programs around it.
+    nested: usize,
+    started: usize,
+    /// It is run once per found file, by `find` or `xargs`.
+    pub many: bool,
+    /// What its commands get on their standard input: `ssh host 'sh -s' <<EOF`.
+    piped: Piped,
+    input: &'a [Word],
+    reads: &'a [Word],
+    sql: Sql,
+}
+
+/// What comes through a pipe, in the order of its danger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Piped {
+    #[default]
+    Nothing,
+    Something,
+    /// Something downloaded or decoded.
+    Fetched,
+}
+
+/// What a command says about the others that read its output. Found once, so
+/// a long pipeline is not read again by each of its commands.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Marks {
+    pub fetches: bool,
+    words: Sql,
+    input: Sql,
+}
+
+/// The worst statement in a text, if a database reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Sql {
+    #[default]
+    Nothing,
+    /// Empties a table. The words are also common elsewhere.
+    Empties,
+    Destroys,
+}
+
+impl Sql {
+    fn of<'a>(texts: impl Iterator<Item = &'a Word>) -> Self {
+        let judged = texts.map(|word| {
+            let text = text::clean_line(&word.text).to_lowercase();
+            if DESTRUCTIVE_SQL.iter().any(|words| text.contains(words)) {
+                Self::Destroys
+            } else if text.contains("truncate ") || text.contains("delete from ") {
+                Self::Empties
+            } else {
+                Self::Nothing
+            }
+        });
+        judged.max().unwrap_or_default()
+    }
+}
+
+impl Marks {
+    fn of(simple: &Simple) -> Self {
+        let mut words = simple.words.iter();
+        Self {
+            fetches: words.any(|word| FETCHERS.contains(&base(&word.text).as_str())),
+            words: Sql::of(simple.words.iter()),
+            input: Sql::of(simple.input.iter()),
+        }
+    }
+}
+
+impl Scene {
+    /// Counts work before it is done. False when there was too much.
+    pub fn spend(&self, amount: usize) -> bool {
+        let left = self.left.get().checked_sub(amount);
+        self.left.set(left.unwrap_or_default());
+        left.is_some()
+    }
+
+    /// Remembers a file by its name alone, because a `cd` may stand between
+    /// here and the place where it is run.
+    pub fn fetch(&self, file: &str) {
+        let name = files::name(file);
+        if !matches!(name, "" | "-" | "." | "..") {
+            self.fetched.borrow_mut().insert(name.to_owned());
+        }
+    }
+
+    pub fn is_fetched(&self, file: &str) -> bool {
+        self.fetched.borrow().contains(files::name(file))
+    }
+
+    fn examine(&self, command: &str, origin: Origin<'_>) -> Option<Risk> {
+        let readable = command.len() <= MAX_COMMAND
+            && origin.nested <= MAX_NESTED
+            // Reading looks at each character several times.
+            && self.spend(command.len().saturating_mul(4))
+            && command
+                .chars()
+                .all(|character| matches!(character, '\n' | '\t') || text::is_plain(character));
+        let Some(commands) = readable.then(|| shell::read(command)).flatten() else {
+            return Some(Risk::Unreadable);
+        };
+        if commands.len() > MAX_COMMANDS {
+            return Some(Risk::Unreadable);
+        }
+        let marks: Vec<Marks> = commands.iter().map(Marks::of).collect();
+        let calls = commands.iter().zip(&marks).map(|(simple, own)| Call {
+            words: &simple.words,
+            simple,
+            own,
+            upstream: marks.get(simple.upstream.clone()).unwrap_or_default(),
+            within: marks.get(simple.within.clone()).unwrap_or_default(),
+            origin,
+            scene: self,
+        });
+        // Before anything is judged: a loop or a function may run a file that
+        // is only fetched further down.
+        calls.clone().for_each(Call::note_fetched);
+        calls
+            .clone()
+            .find_map(|call| call.redirected().or_else(|| call.risk()))
+    }
+}
+
+pub(super) fn joined(words: &[Word]) -> String {
     let words: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
     words.join(" ")
 }
 
 /// The program's name without its folder. macOS also starts `RM`.
-fn base(word: &str) -> String {
+pub(super) fn base(word: &str) -> String {
     word.rsplit('/').next().unwrap_or_default().to_lowercase()
 }
 
@@ -136,7 +255,7 @@ fn is_assignment(word: &str) -> bool {
     })
 }
 
-fn is_version_of(name: &str, program: &str) -> bool {
+pub(super) fn is_version_of(name: &str, program: &str) -> bool {
     name.strip_prefix(program).is_some_and(|rest| {
         rest.bytes()
             .all(|byte| byte.is_ascii_digit() || byte == b'.')
@@ -145,17 +264,24 @@ fn is_version_of(name: &str, program: &str) -> bool {
 
 /// One program with its arguments.
 #[derive(Clone, Copy)]
-struct Call<'a> {
-    words: &'a [Word],
-    simple: &'a Simple,
-    upstream: &'a [Simple],
-    /// Started once per found file, by `find` or `xargs`.
-    many: bool,
-    nested: usize,
+pub(super) struct Call<'a> {
+    pub words: &'a [Word],
+    /// The whole command it is part of.
+    pub simple: &'a Simple,
+    pub own: &'a Marks,
+    pub upstream: &'a [Marks],
+    /// The commands in its own words.
+    pub within: &'a [Marks],
+    pub origin: Origin<'a>,
+    pub scene: &'a Scene,
 }
 
 impl<'a> Call<'a> {
-    fn risk(self) -> Option<Risk> {
+    pub fn risk(self) -> Option<Risk> {
+        let size: usize = self.words.iter().map(|word| word.text.len() + 8).sum();
+        if self.origin.started > MAX_STARTED || !self.scene.spend(size) {
+            return Some(Risk::Unreadable);
+        }
         let skip = self
             .words
             .iter()
@@ -166,17 +292,31 @@ impl<'a> Call<'a> {
         if !named {
             return Some(Risk::Unreadable);
         }
-        let name = base(&program.text);
-        if let Some(valued) = find(WRAPPERS, &name) {
-            return self.wrapped(&name, args, valued);
+        if self.scene.is_fetched(&program.text) {
+            return Some(Risk::Unseen);
         }
+        // `watch 'rm -rf x'`, or a path with a blank in it.
+        if program.text.contains([' ', '\n', '\t'])
+            && let Some(risk) = self.text(&program.text)
+        {
+            return Some(risk);
+        }
+        let name = base(&program.text);
         if SHELLS.contains(&name.as_str()) {
             return self.shell(args);
         }
-        if let Some((first, rest)) = args.split_first()
-            && SUBCOMMAND_WRAPPERS.contains(&(name.as_str(), first.text.as_str()))
-        {
-            return self.wrapped(&name, rest, &["-p", "--package", "--python", "--with"]);
+        // `command -v rm` only asks where a program is.
+        if name == "command" && Args(args.get(..1)?).short("vV") {
+            return None;
+        }
+        if let Some(wrapper) = start::wrapper(&name) {
+            return self.wrapped(wrapper, args);
+        }
+        if let Some((wrapper, at)) = start::wrapper_within(&name, args) {
+            let found = self.wrapped(wrapper, args.get(at + 1..)?);
+            if at == 0 || found.is_some() {
+                return found;
+            }
         }
         let args = Args(args);
         // What the program is asked to do. A name such as `config` may follow,
@@ -187,16 +327,20 @@ impl<'a> Call<'a> {
             "sudo" | "doas" | "su" | "pkexec" | "run0" | "sudoedit" | "visudo" => {
                 Some(Risk::Superuser)
             }
-            "eval" => self.text(&joined(args.0)),
-            "." | "source" => args.0.first().filter(|file| file.fed).map(|_| Risk::Unseen),
-            "rm" => (self.many
+            "eval" => {
+                let start = usize::from(args.0.first().is_some_and(|word| word.text == "--"));
+                self.text(&joined(&args.0[start..]))
+            }
+            "." | "source" => self.sourced(args.0),
+            "trap" => self.trapped(args.0),
+            "rm" => (self.origin.many
                 || args.short("rRf")
                 || args.long("--recursive")
                 || args.long("--force")
                 || args.0.iter().any(|word| word.pattern))
             .then_some(Risk::Deletes),
             "shred" | "srm" | "rimraf" | "truncate" | "wipe" => Some(Risk::Deletes),
-            "unlink" | "rmdir" if self.many => Some(Risk::Deletes),
+            "unlink" | "rmdir" if self.origin.many => Some(Risk::Deletes),
             "rsync" => (args.0.iter().any(|word| word.text.starts_with("--del"))
                 || args.long("--remove-source-files"))
             .then_some(Risk::Deletes),
@@ -224,7 +368,7 @@ impl<'a> Call<'a> {
                 .0
                 .iter()
                 .position(|word| word.text == "--")
-                .and_then(|at| self.with(args.0.get(at + 1..)?, false).risk()),
+                .and_then(|at| self.with(args.0.get(at + 1..)?, self.origin.many).risk()),
             "kubectl" | "oc" => (!LOOKS.contains(&first)
                 && (first == "set" || args.verb(CLOUD_VERBS)))
             .then_some(Risk::Deploys),
@@ -255,6 +399,9 @@ impl<'a> Call<'a> {
                 });
                 method.then_some(Risk::Deploys)
             }
+            // `uv run -`
+            "-" => self.interpreter("python", args.0),
+            carrier if CARRIERS.contains(&carrier) => self.carried(args.0),
             other if other.starts_with("mkfs") || other.starts_with("newfs") => Some(Risk::Disk),
             _ => None,
         };
@@ -262,102 +409,84 @@ impl<'a> Call<'a> {
     }
 
     /// The same call for other words.
-    fn with(self, words: &'a [Word], many: bool) -> Self {
+    pub fn with(self, words: &'a [Word], many: bool) -> Self {
+        let origin = Origin {
+            started: self.origin.started + 1,
+            many,
+            ..self.origin
+        };
         Self {
             words,
-            many,
+            origin,
             ..self
         }
     }
 
     /// Text that a shell will read.
-    fn text(self, command: &str) -> Option<Risk> {
-        examine(command, self.nested + 1)
+    pub fn text(self, command: &str) -> Option<Risk> {
+        let origin = Origin {
+            nested: self.origin.nested + 1,
+            started: self.origin.started + 1,
+            many: self.origin.many,
+            piped: self.piped(),
+            input: self.input(),
+            reads: self.reads(),
+            sql: self.sql(),
+        };
+        self.scene.examine(command, origin)
     }
 
-    fn wrapped(self, name: &str, args: &'a [Word], valued: &[&str]) -> Option<Risk> {
-        // `command -v rm` only asks where a program is.
-        if name == "command" && Args(args.get(..1)?).short("vV") {
-            return None;
-        }
-        let mut at = 0;
-        while let Some(word) = args.get(at) {
-            let option = word.text.as_str();
-            if option == "--" {
-                at += 1;
-                break;
-            }
-            if name == "env" && (option.starts_with("-S") || option.starts_with("--split")) {
-                return self.text(&joined(&args[at..]).replacen("-S", "", 1));
-            }
-            let assigned = name == "env" && is_assignment(option);
-            if !assigned && (!option.starts_with('-') || option == "-") {
-                break;
-            }
-            at += 1 + usize::from(valued.contains(&option));
-        }
-        // `timeout 5 cmd`, `flock file cmd`: one word of their own first.
-        at += usize::from(matches!(name, "timeout" | "gtimeout" | "flock"));
-        let many = self.many || matches!(name, "xargs" | "parallel");
-        self.with(args.get(at..)?, many).risk()
+    /// The standard input of this command, read as text by a shell. Commands in
+    /// it can only read what follows them there, which is judged anyway.
+    pub fn text_of_input(self, command: &str) -> Option<Risk> {
+        let origin = Origin {
+            nested: self.origin.nested + 1,
+            started: self.origin.started + 1,
+            many: self.origin.many,
+            ..Origin::default()
+        };
+        self.scene.examine(command, origin)
     }
 
-    fn shell(self, args: &'a [Word]) -> Option<Risk> {
-        let mut script = false;
-        let mut at = 0;
-        while let Some(word) = args.get(at) {
-            let option = word.text.as_str();
-            if !option.starts_with(['-', '+']) || option == "-" {
-                break;
-            }
-            script |= option.starts_with('-') && !option.starts_with("--") && option.contains('c');
-            // `-euo pipefail`: the last letter takes the next word.
-            let valued = matches!(option, "--rcfile" | "--init-file")
-                || (!option.starts_with("--") && option.ends_with(['o', 'O']));
-            at += 1 + usize::from(valued);
-        }
-        let operand = args.get(at).filter(|word| word.text != "-");
-        match operand {
-            Some(text) if script => self.text(&text.text),
-            Some(file) => file.fed.then_some(Risk::Unseen),
-            None if !self.upstream.is_empty() => Some(Risk::Unseen),
-            None => self.simple.input.iter().find_map(|input| self.text(input)),
+    /// What this command gets through a pipe.
+    pub fn piped(self) -> Piped {
+        let near = if self.simple.tapped || self.upstream.iter().any(|marks| marks.fetches) {
+            Piped::Fetched
+        } else if self.upstream.is_empty() {
+            Piped::Nothing
+        } else {
+            Piped::Something
+        };
+        near.max(self.origin.piped)
+    }
+
+    /// Heredocs and here-strings that this command reads.
+    pub fn input(self) -> &'a [Word] {
+        if self.simple.input.is_empty() && self.upstream.is_empty() {
+            self.origin.input
+        } else {
+            &self.simple.input
         }
     }
 
-    fn found_files(self, args: &'a [Word]) -> Option<Risk> {
-        args.iter().enumerate().find_map(|(at, word)| {
-            match word.text.as_str() {
-                "-delete" => return Some(Risk::Deletes),
-                "-exec" | "-execdir" | "-ok" | "-okdir" => {}
-                _ => return None,
-            }
-            let rest = args.get(at + 1..)?;
-            let end = rest
-                .iter()
-                .position(|word| matches!(&*word.text, ";" | "+"))
-                .unwrap_or(rest.len());
-            self.with(&rest[..end], true).risk()
-        })
+    /// Files that this command reads as its standard input.
+    pub fn reads(self) -> &'a [Word] {
+        let own = [&self.simple.reads, &self.simple.input];
+        if own.iter().all(|own| own.is_empty()) && self.upstream.is_empty() {
+            self.origin.reads
+        } else {
+            &self.simple.reads
+        }
     }
 
-    fn remote(self, args: &'a [Word]) -> Option<Risk> {
-        let mut at = 0;
-        while let Some(option) = args.get(at).map(|word| word.text.as_str()) {
-            if !option.starts_with('-') {
-                break;
-            }
-            let valued = option.len() == 2 && "bcDEeFIiJLlmOopQRSWw".contains(&option[1..]);
-            at += 1 + usize::from(valued);
-        }
-        let command = joined(args.get(at + 1..).unwrap_or_default());
-        if !command.is_empty() {
-            return self.text(&command);
-        }
-        if !self.upstream.is_empty() {
-            return Some(Risk::Unseen);
-        }
-        self.simple.input.iter().find_map(|input| self.text(input))
+    /// The worst statement a database would read from this command's input.
+    fn sql(self) -> Sql {
+        let piped = self
+            .upstream
+            .iter()
+            .map(|marks| marks.words.max(marks.input));
+        let piped = piped.max().unwrap_or_default();
+        piped.max(self.own.input).max(self.origin.sql)
     }
 
     fn container(self, args: Args<'a>) -> Option<Risk> {
@@ -381,21 +510,10 @@ impl<'a> Call<'a> {
                 let name = base(&word.text);
                 name == "rm" || SHELLS.contains(&name.as_str())
             })?;
-            return self.with(args.0.get(at..)?, false).risk();
+            return self.with(args.0.get(at..)?, self.origin.many).risk();
         }
         let start = args.0.iter().position(|word| word.text == "exec")? + 1;
-        let mut at = start;
-        while let Some(option) = args.0.get(at).map(|word| word.text.as_str()) {
-            if !option.starts_with('-') {
-                break;
-            }
-            let valued = matches!(
-                option,
-                "-e" | "-u" | "-w" | "--env" | "--user" | "--workdir"
-            );
-            at += 1 + usize::from(valued);
-        }
-        self.with(args.0.get(at + 1..)?, false).risk()
+        self.wrapped(&IN_CONTAINER, args.0.get(start..)?)
     }
 
     /// Rules that are the same for many programs.
@@ -420,7 +538,7 @@ impl<'a> Call<'a> {
         if started && !TALKERS.contains(&name) {
             return Some(Risk::Unguarded);
         }
-        self.interpreter(name, args)
+        self.interpreter(name, args.0)
             .or_else(|| self.files(name, args))
             .or_else(|| self.database(name, args))
             .or_else(|| {
@@ -428,93 +546,6 @@ impl<'a> Call<'a> {
                     || matches!(name, "yarn" | "bun" | "mise" | "nx" | "turbo" | "fastlane");
                 (builds && args.verb(RUNNER_VERBS)).then_some(Risk::Publishes)
             })
-    }
-
-    /// Code for an interpreter: from a pipe it is unseen, on the command line
-    /// only a few words of it are understood.
-    fn interpreter(self, name: &str, args: Args<'_>) -> Option<Risk> {
-        if !INTERPRETERS
-            .iter()
-            .any(|program| is_version_of(name, program))
-        {
-            return None;
-        }
-        let file = args.0.first().filter(|word| word.text != "-");
-        if file.is_some_and(|file| file.fed) {
-            return Some(Risk::Unseen);
-        }
-        let fetched = self.upstream.iter().any(|simple| {
-            simple
-                .words
-                .iter()
-                .any(|word| FETCHERS.contains(&base(&word.text).as_str()))
-        });
-        if file.is_none() && fetched {
-            return Some(Risk::Unseen);
-        }
-        let inline = args.0.iter().any(|word| {
-            let option = word.text.as_str();
-            matches!(option, "--eval" | "--print" | "eval")
-                || (option.starts_with('-')
-                    && !option.starts_with("--")
-                    && option.ends_with(['c', 'e', 'p', 'r']))
-        });
-        let texts = args.0.iter().map(|word| &word.text).filter(|_| inline);
-        texts.chain(&self.simple.input).find_map(|code| {
-            let code = code.to_lowercase();
-            CODE_MARKS
-                .iter()
-                .find(|(mark, _)| code.contains(mark))
-                .map(|(_, risk)| *risk)
-        })
-    }
-
-    /// Files named in the arguments.
-    fn files(self, name: &str, args: Args<'_>) -> Option<Risk> {
-        let mut files: Vec<&str> = Vec::new();
-        let mut options = args.0.iter().map(|word| word.text.as_str());
-        while let Some(word) = options.next() {
-            if matches!(name, "scp" | "sftp") && word == "-i" {
-                // The key to log in with is used, not copied.
-                options.next();
-                continue;
-            }
-            // `--file=x`, `field=@x`, `host:x`.
-            let word = word.rsplit(['=', '@', ':']).next().unwrap_or_default();
-            files.push(word);
-        }
-        if READERS.contains(&name) {
-            let pattern = matches!(
-                name,
-                "grep" | "egrep" | "fgrep" | "rg" | "ag" | "ack" | "sed"
-            ) || matches!(name, "awk" | "gawk" | "jq" | "yq");
-            let first = args.0.iter().position(|word| !word.text.starts_with('-'));
-            let read = files.iter().enumerate();
-            let mut read = read.filter(|(at, _)| !(pattern && Some(*at) == first));
-            if read.any(|(_, file)| path::is_secret(file)) {
-                return Some(Risk::Secret);
-            }
-        }
-        if self
-            .simple
-            .reads
-            .iter()
-            .any(|file| path::is_secret(&file.text))
-        {
-            return Some(Risk::Secret);
-        }
-        let in_place = matches!(name, "sed" | "gsed" | "perl" | "ruby")
-            && args.0.iter().any(|word| {
-                let option = word.text.as_str();
-                option.starts_with("-i") || option.starts_with("--in-place") || option == "-pi"
-            });
-        if in_place || WRITERS.contains(&name) {
-            return files.iter().find_map(|file| path::write_risk(file));
-        }
-        if matches!(name, "cp" | "ln" | "install" | "scp" | "rsync" | "ditto") {
-            return files.last().and_then(|file| path::write_risk(file));
-        }
-        None
     }
 
     fn database(self, name: &str, args: Args<'_>) -> Option<Risk> {
@@ -525,20 +556,11 @@ impl<'a> Call<'a> {
             return None;
         }
         let client = DATABASE_PROGRAMS.contains(&name);
-        let own = args.0.iter().map(|word| &word.text);
-        let piped = self.upstream.iter().filter(|_| client).flat_map(|simple| {
-            simple
-                .words
-                .iter()
-                .map(|word| &word.text)
-                .chain(&simple.input)
-        });
-        own.chain(&self.simple.input).chain(piped).find_map(|text| {
-            let text = text::clean_line(text).to_lowercase();
-            let always = DESTRUCTIVE_SQL.iter().any(|words| text.contains(words));
-            let truncates = client && (text.contains("truncate ") || text.contains("delete from "));
-            (always || truncates).then_some(Risk::Database)
-        })
+        let mut found = Sql::of(args.0.iter()).max(self.own.input);
+        if client {
+            found = found.max(self.sql());
+        }
+        (found == Sql::Destroys || (client && found == Sql::Empties)).then_some(Risk::Database)
     }
 }
 
@@ -567,63 +589,5 @@ fn forge(words: &[&str], args: Args<'_>) -> Option<Risk> {
                 .then_some(Risk::Publishes)
         }
         _ => None,
-    }
-}
-
-/// The words after a program's name.
-#[derive(Clone, Copy)]
-pub(super) struct Args<'a>(pub &'a [Word]);
-
-impl<'a> Args<'a> {
-    fn options(self) -> impl Iterator<Item = &'a str> {
-        self.0
-            .iter()
-            .map(|word| word.text.as_str())
-            .take_while(|word| *word != "--")
-            .filter(|word| word.len() > 1 && word.starts_with('-'))
-    }
-
-    /// Any of these letters, also in a group such as `-xvf`.
-    pub fn short(self, letters: &str) -> bool {
-        self.options().any(|option| {
-            !option.starts_with("--") && option[1..].contains(|letter| letters.contains(letter))
-        })
-    }
-
-    /// A long option, also shortened as GNU programs and git allow.
-    pub fn long(self, option: &str) -> bool {
-        self.options().any(|given| {
-            let name = given.split('=').next().unwrap_or_default();
-            name.len() >= 4 && name.starts_with("--") && option.starts_with(name)
-        })
-    }
-
-    /// Everything that is neither an option nor the value of one of `valued`.
-    fn words(self, valued: &[&str]) -> Vec<&'a str> {
-        let mut words = Vec::new();
-        let mut all = self.0.iter().map(|word| word.text.as_str());
-        while let Some(word) = all.next() {
-            if valued.contains(&word) {
-                all.next();
-            } else if !word.starts_with('-') {
-                words.push(word);
-            }
-        }
-        words
-    }
-
-    /// One of these words, as it stands.
-    pub fn has(self, words: &[&str]) -> bool {
-        self.0
-            .iter()
-            .any(|word| words.contains(&word.text.as_str()))
-    }
-
-    /// One of these verbs alone or in front, as in `delete-bucket`.
-    pub fn verb(self, verbs: &[&str]) -> bool {
-        self.0.iter().any(|word| {
-            let first = word.text.split(['-', ':', '_']).next().unwrap_or_default();
-            verbs.contains(&first) || verbs.contains(&word.text.as_str())
-        })
     }
 }

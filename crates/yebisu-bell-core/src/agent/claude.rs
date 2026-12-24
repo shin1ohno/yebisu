@@ -6,6 +6,7 @@
 //! dialog as it is; every error here must end that way.
 
 mod call;
+mod mend;
 
 use super::{
     MAX_PAYLOAD, Verdict,
@@ -48,6 +49,9 @@ pub struct Payload {
     pub input: Value,
     /// The MCP server of the tool, by Claude's own account.
     pub server: Option<String>,
+    /// Halves of characters were replaced to read this at all, so `input` may
+    /// not be exactly what Claude sent and cannot be repeated to it.
+    pub mended: bool,
 }
 
 /// Names no argument, so a log line can never carry a question.
@@ -89,7 +93,14 @@ impl Payload {
         if json.len() > MAX_PAYLOAD {
             return Err(Error::Size("hook input"));
         }
-        let wire: Wire = serde_json::from_slice(json).map_err(|_| Error::Json)?;
+        let (wire, mended) = match serde_json::from_slice::<Wire>(json) {
+            Ok(wire) => (wire, false),
+            Err(_) => {
+                let mended = mend::halves(json).ok_or(Error::Json)?;
+                let wire = serde_json::from_slice(&mended).map_err(|_| Error::Json)?;
+                (wire, true)
+            }
+        };
         let server = wire.mcp_server.get("name").and_then(Value::as_str);
         Ok(Self {
             event: wire.hook_event_name,
@@ -102,6 +113,7 @@ impl Payload {
             tool: wire.tool_name,
             server: server.map(str::to_owned),
             input: wire.tool_input,
+            mended,
         })
     }
 
@@ -219,7 +231,8 @@ fn prepare_questions(payload: &Payload, policy: &Policy) -> Prepared {
             own: true,
         })
         .collect();
-    let answerable = questions::is_clear(&asked)
+    let answerable = !payload.mended
+        && questions::is_clear(&asked)
         && asked.iter().all(|question| !question.options.is_empty())
         && can_be_told_apart(&asked);
     let form = match payload.input.as_object() {
