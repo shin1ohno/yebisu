@@ -274,3 +274,97 @@ fn a_submit_on_the_last_row_is_not_drawn_on_the_next_prompt() {
     desk.text("p");
     assert_eq!(desk.drawn(), "p");
 }
+
+/// Codex shows a commit one character at a time.
+#[test]
+fn a_commit_shown_piece_by_piece_stays_drawn() {
+    let mut desk = at_known_prompt();
+    desk.engine.key(desk.now, &Key::Text("今日は".to_owned()));
+    desk.wait(50);
+    for (line, x, rest) in [
+        ("$ 今", 4, "日は"),
+        ("$ 今日", 6, "は"),
+        ("$ 今日は", 8, ""),
+    ] {
+        desk.show(&["$ x", line], x, 1);
+        assert_eq!(desk.drawn(), rest);
+    }
+    let counters = desk.engine.counters();
+    assert_eq!((counters.repaired, counters.keys), (0, 3));
+}
+
+/// Claude Code hides the cursor and paints the caret as a reversed cell.
+#[test]
+fn a_painted_caret_moves_with_the_guess() {
+    const REVERSED: u16 = Style::REVERSED;
+    #[derive(Clone)]
+    struct Painted(Page);
+    impl Screen for Painted {
+        fn size(&self) -> (u16, u16) {
+            self.0.size()
+        }
+        fn cell(&self, x: u16, y: u16) -> Option<Cell<'_>> {
+            let mut cell = self.0.cell(x, y)?;
+            if (x, y) == (self.0.cursor.x, self.0.cursor.y) {
+                cell.style.modifier |= REVERSED;
+            }
+            Some(cell)
+        }
+        fn cursor(&self) -> Option<Cursor> {
+            Some(Cursor {
+                visible: false,
+                ..self.0.cursor
+            })
+        }
+    }
+    let mut desk = Desk::new();
+    let show = |desk: &mut Desk, text: &str, x: u16| {
+        desk.now += Duration::from_millis(50);
+        let page = Painted(Page::new(&["----", text, "----"], x, 1));
+        assert!(desk.engine.frame(desk.now, &page, Hint::default()).is_ok());
+    };
+    show(&mut desk, "❯ ", 2);
+    desk.text("a");
+    show(&mut desk, "❯ a", 3);
+    desk.text("b");
+    let cells: Vec<_> = desk
+        .engine
+        .overlay()
+        .into_iter()
+        .flat_map(|overlay| &overlay.cells)
+        .map(|cell| (cell.x, cell.symbol.clone(), cell.style.reversed()))
+        .collect();
+    assert_eq!(
+        cells,
+        [(3, "b".to_owned(), false), (4, " ".to_owned(), true)]
+    );
+}
+
+/// The app sleeps until `deadline`: one that stays in the past would spin.
+#[test]
+fn a_tick_always_moves_the_deadline() {
+    let hidden = |rows: &[&str]| {
+        let mut page = Page::new(rows, 0, 0);
+        page.cursor.visible = false;
+        page
+    };
+    for lost_caret in [false, true] {
+        let mut desk = at_known_prompt();
+        desk.text("abc");
+        if lost_caret {
+            let page = hidden(&["menu", "one", "two"]);
+            assert!(desk.engine.frame(desk.now, &page, Hint::default()).is_ok());
+        }
+        desk.engine.received(desk.now, desk.engine.counters().keys);
+        for _ in 0..8 {
+            let Some(due) = desk.engine.deadline() else {
+                break;
+            };
+            desk.now = due.max(desk.now);
+            desk.engine.tick(desk.now);
+            assert!(desk.engine.deadline().is_none_or(|next| next > desk.now));
+        }
+        assert_eq!(desk.engine.deadline(), None);
+        assert_eq!(desk.drawn(), "");
+    }
+}

@@ -7446,6 +7446,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sheprd-backend",
+ "sheprd-client",
  "sheprd-core-client",
  "sheprd-terminal",
  "thiserror 2.0.21",

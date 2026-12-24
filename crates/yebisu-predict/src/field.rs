@@ -158,7 +158,7 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
             }
             let mut style = slot.style;
             if here == (caret.y, caret.x) {
-                style.modifier &= !Style::REVERSED;
+                style = crate::draw::under_caret(grid, style);
             }
             let text = slot.sym.as_str();
             let mut glyph = Glyph::new(if text.is_empty() { " " } else { text }, style, false);
