@@ -76,12 +76,6 @@ fn an_absent_helper_takes_no_answer_and_every_answer_leaves_a_line() {
         Some("blocked".into())
     );
     let (taken, absent) = (ask::slot_name(0), ask::slot_name(1));
-    answer(&host, &absent, "left");
-    answer(&host, &taken, "taken");
-    until("receipt", || {
-        host.doc().named(&taken).0["state"] == "applied"
-    });
-    assert_eq!(host.doc().named(&absent).0["state"], "answered");
     let lines = || {
         let text = std::fs::read_to_string(&log).unwrap_or_default();
         let lines = text.lines();
@@ -89,6 +83,15 @@ fn an_absent_helper_takes_no_answer_and_every_answer_leaves_a_line() {
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .collect::<Vec<_>>()
     };
+    answer(&host, &absent, "left");
+    // The helper reads the slots in their order, so two answers written at
+    // once can be noted in either.
+    until("first line", || lines().len() == 1);
+    answer(&host, &taken, "taken");
+    until("receipt", || {
+        host.doc().named(&taken).0["state"] == "applied"
+    });
+    assert_eq!(host.doc().named(&absent).0["state"], "answered");
     until("lines", || lines().len() == 2);
     for (line, id) in lines().iter().zip([&second, &first]) {
         assert_eq!((&line["kind"], &line["id"]), (&"answer".into(), &json!(id)));
