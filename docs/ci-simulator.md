@@ -911,8 +911,12 @@ Before `QAIdleGuard.swift` some palette runs failed after XCTest waited 60 s bef
 - **Remedies compared on three hosted runners (same run).** A 60 s wait came in 0 of 94 steps with a
   limit in the test runner, which caught 8 processes; in 0 of 109 with UIView animations off in the
   app; and in 0 of 96 with the count corrected in the app. The limit was chosen because it tests the
-  app as it ships. In that run it skipped the animation wait after the first 10 s; the 3 s below
-  came later.
+  app as it ships.
+  - That run's limit skipped the animation wait after the first 10 s. The version below, which keeps
+    it at 3 s, ran in 51568524141 (commit a261882): no 60 s wait in 57 steps, 8 processes caught, 3 of
+    them with a count leaked on purpose. Without it 2 of 8 steps stalled on the same host.
+  - The event that found the fault took up to 13.9 s, each later one in that process 6.8 s (median of
+    27) instead of 120 s.
 - **One keyboard request per close does not remove it (PR 315).** Before PR 315 a palette close
   asked UIKit for the terminal's keyboard twice ("palette-close", then "switch-restore" from the
   next render). With `flag1` on DGYK, three four-case runs at d65626f stalled in 1 of 10 cases run
