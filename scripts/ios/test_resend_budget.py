@@ -57,6 +57,13 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(message.startswith("Simulator input unstable: 4 proven resends in this job (limit 3): "), message)
         self.assertIn("check-2: press-retry qa.1", message)
 
+    def test_whole_test_runs_sent_once_more_count_toward_the_limit(self):
+        for index, kind in enumerate(budget.RUN_RETRIES * 2):
+            budget.append(self.ledger, f"check-{index}", [{"kind": kind, "id": "UDID"}])
+        code, message = budget.judge(self.ledger)
+        self.assertEqual(code, 1)
+        self.assertIn("4 proven resends in this job (limit 3)", message)
+
     def test_a_missing_or_empty_ledger_fails(self):
         code, message = budget.judge(self.ledger)
         self.assertEqual(code, 1)
@@ -64,6 +71,16 @@ class JudgeTests(unittest.TestCase):
         self.ledger.parent.mkdir(parents=True)
         self.ledger.write_text("")
         self.assertEqual(budget.judge(self.ledger)[0], 1)
+
+    def test_a_test_run_sent_once_more_is_a_warning_on_the_job(self):
+        script = HERE / "resend_budget.py"
+        budget.append(self.ledger, "p10-check", [{"kind": "runner-retry", "id": "UDID", "reason": "class R2"}])
+        budget.append(self.ledger, "p9-check", [{"kind": "press-retry", "id": "qa.x", "reason": "lost"}])
+        result = subprocess.run([sys.executable, "-I", str(script), "judge", str(self.ledger)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([l for l in result.stdout.splitlines() if l.startswith("::")],
+                         ["::warning title=runner-retry::p10-check: class R2"])
+        self.assertEqual(budget.warnings(self.ledger.with_name("missing.jsonl")), [])
 
     def test_a_check_with_no_resends_still_writes_its_line(self):
         resends = budget.record("sh1-152-check", "no resend here\n", ledger=self.ledger)

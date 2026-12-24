@@ -31,14 +31,16 @@ class JobTests(unittest.TestCase):
         self.assertNotIn("retry", job.lower())
         self.assertNotIn("continue-on-error", job)
 
-    def test_both_simulator_jobs_end_with_the_resend_budget(self):
+    def test_every_simulator_job_ends_with_the_resend_budget(self):
         """Issue #142 stage 4 (Owner decision 5): more than 3 proven resends fail the job by name,
         judged after every check ran (if: always()), and the ledger is kept as evidence."""
         smoke = re.search(r"^  simulator-smoke:\n(.*?)^  check:\n", WORKFLOW, re.S | re.M).group(1)
+        layout = re.search(r"^  layout-smoke:\n(.*?)^  [a-z][a-z-]*:\n", WORKFLOW, re.S | re.M).group(1)
         step = ("      - name: Simulator input resend budget\n        if: always()\n"
                 "        run: python3 scripts/ios/resend_budget.py judge target/sim-resends.jsonl\n")
         for name, job, last_check in (("edit-menu", self.job(), "run: just guarded python3 scripts/ios/ci-sh1-152.py\n"),
-                                      ("simulator-smoke", smoke, "run: just guarded python3 scripts/ios/p12-ci.py\n")):
+                                      ("simulator-smoke", smoke, "run: just guarded python3 scripts/ios/p12-ci.py\n"),
+                                      ("layout-smoke", layout, "run: just guarded python3 scripts/ios/ci-layout-smoke.py\n")):
             with self.subTest(job=name):
                 self.assertEqual(job.count(step), 1)
                 self.assertLess(job.index(last_check), job.index(step))
