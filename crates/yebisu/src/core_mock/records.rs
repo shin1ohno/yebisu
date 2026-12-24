@@ -9,6 +9,7 @@ pub(super) struct Records {
     fields: BTreeMap<String, Map<String, Value>>,
     runs: Vec<(String, Value)>,
     missing: BTreeSet<String>,
+    ended: BTreeSet<String>,
 }
 
 impl Records {
@@ -17,6 +18,13 @@ impl Records {
         params["cwd"]
             .as_str()
             .is_some_and(|cwd| self.missing.contains(cwd))
+    }
+
+    /// Whether `terminal.attach` with these params comes after the end.
+    pub(super) fn ended(&self, params: &Value) -> bool {
+        params["terminal"]
+            .as_str()
+            .is_some_and(|address| self.ended.contains(address))
     }
 }
 
@@ -37,6 +45,11 @@ impl Store {
     /// `terminal.run` in `folder` is refused from now on.
     pub(crate) fn lose_folder(&self, folder: &str) {
         self.lock().records.missing.insert(folder.to_owned());
+    }
+
+    /// `address` has always ended by the time it is attached.
+    pub(crate) fn end_before_attach(&self, address: &str) {
+        self.lock().records.ended.insert(address.to_owned());
     }
 
     /// The params of every `terminal.run` that started a terminal, in order.

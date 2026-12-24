@@ -180,6 +180,10 @@ impl Store {
             "terminal.run" if self.lock().records.folder_missing(params) => {
                 Some(Err(refusal("invalid_params", "no such directory")))
             }
+            #[cfg(test)]
+            "terminal.attach" if self.lock().records.ended(params) => {
+                Some(Err(refusal("finished", "the terminal finished")))
+            }
             _ => None,
         }
     }

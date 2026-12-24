@@ -16,9 +16,18 @@ pub(super) fn create(
 ) -> crate::Result<Active> {
     let folder = folder::in_use(backend, workspace, None);
     let tab = spawn_tab(backend, folder.as_deref())?;
-    doc.opened(&tab.id, workspace);
+    let id = tab.id.clone();
+    doc.opened(&id, workspace);
     workspace.tabs.push(tab);
-    workspace.active = workspace.tabs.len() - 1;
+    let place = workspace.tabs.len() - 1;
+    workspace.active = place;
+    let active = Active::attach(backend, workspace, size, column)?;
+    if workspace.tabs.iter().any(|tab| tab.id == id) {
+        return Ok(active);
+    }
+    // It ended before it was drawn: back to the tab it was opened from.
+    drop(active);
+    doc.closed(&id, place, workspace);
     Active::attach(backend, workspace, size, column)
 }
 

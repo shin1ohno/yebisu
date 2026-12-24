@@ -262,3 +262,29 @@ fn issue_1536_a_closed_older_document_tab_shows_its_neighbour() {
     std::thread::sleep(Duration::from_millis(700));
     assert_eq!(tab_in_use(&worker).as_deref(), Some("t3"));
 }
+
+/// A new iPad-only tab whose program ends before it is drawn: the tab it
+/// was opened from stays, not the last one.
+#[test]
+fn issue_1536_a_new_tab_that_ends_at_once_leaves_its_opener_drawn() {
+    let host = Host::default();
+    host.set_live(&["t1", "t2", "t3"]);
+    // The worker's own first tab gets t4, the new tab t5.
+    host.doc().end_before_attach("t5");
+    let worker = worker(host);
+    for terminal in ["t1", "t2", "t1"] {
+        worker.send(Command::FocusAddress(terminal.into()));
+        wait_until("in use", || {
+            tab_in_use(&worker).as_deref() == Some(terminal)
+        });
+    }
+    let (epoch, runs) = (worker.live().input_epoch, worker.host.doc().runs().len());
+    worker.send(Command::NewTab);
+    wait_until("the new tab came and went", || {
+        worker.live().input_epoch > epoch && row(&worker).is_some()
+    });
+    assert_eq!(worker.host.doc().runs().len(), runs + 1);
+    assert_eq!(row(&worker).map(|row| row.tabs.len()), Some(3));
+    assert_eq!(tab_in_use(&worker).as_deref(), Some("t1"));
+    assert_eq!(attached(&worker).last().map(String::as_str), Some("t1"));
+}
