@@ -8,9 +8,13 @@ mod composition;
 mod diagnostics;
 mod font_weight;
 mod glyph_cache;
+#[path = "../../terminal_view_tests/glyph_columns.rs"]
+mod glyph_columns;
 mod grid_edges;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
+#[path = "../../terminal_view_tests/painted.rs"]
+pub(super) mod painted;
 mod placed_images;
 mod prompt_geometry;
 

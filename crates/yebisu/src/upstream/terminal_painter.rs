@@ -1,5 +1,7 @@
 // Modified from shin1ohno/herdr-gpui crates/sheprd-gpui/src/terminal_painter.rs at 398c132a06723a0cc1494842a34666d173ec0200
 mod area;
+#[path = "../terminal_view/cursor.rs"]
+mod cursor;
 mod decorations;
 mod glyphs;
 mod graphics;
@@ -136,6 +138,7 @@ pub(crate) struct TerminalPainter {
     // affect shaping. Decorations remain at exact cell-grid coordinates.
     glyphs: GlyphCache,
     cell_width: Option<f32>,
+    cursor_active: bool,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
     /// Each image painted, with its z, in paint order.
@@ -154,6 +157,7 @@ impl Default for TerminalPainter {
             config: None,
             glyphs: GlyphCache::default(),
             cell_width: None,
+            cursor_active: true,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
             #[cfg(test)]
@@ -208,8 +212,12 @@ fn paint_glyphs(
         for glyph in &run.glyphs {
             let position = baseline + point(glyph.position.x, px(0.));
             if glyph.is_emoji {
+                #[cfg(test)]
+                tests::painted::record(position.x, true);
                 window.paint_emoji(position, run.font_id, glyph.id, line.font_size)?;
             } else {
+                #[cfg(test)]
+                tests::painted::record(position.x, false);
                 window.paint_glyph(
                     position,
                     run.font_id,
@@ -688,22 +696,7 @@ impl TerminalPainter {
                 if let Some(cursor) = frame.cursor.as_ref().filter(|c| {
                     c.visible && c.x < frame.width && c.y < frame.height && covers(area, c.x, c.y)
                 }) {
-                    let position = origin + cursor_offset(cursor, cell_width, self.cell_height);
-                    let (offset, dimensions) = match cursor.shape {
-                        3 | 4 => (
-                            point(px(0.), px(self.cell_height - 2.)),
-                            size(px(cell_width), px(2.)),
-                        ),
-                        5 | 6 => (point(px(0.), px(0.)), size(px(2.), px(self.cell_height))),
-                        _ => (
-                            point(px(0.), px(0.)),
-                            size(px(cell_width), px(self.cell_height)),
-                        ),
-                    };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        rgba((self.theme.cursor << 8) | 0x80),
-                    ));
+                    self.paint_cursor(cursor, origin, cell_width, window);
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for bar in panes
@@ -846,7 +839,7 @@ impl TerminalPainter {
                     continue;
                 }
             }
-            let style = glyphs::style(cell.modifier);
+            let style = glyphs::cell_style(cell);
             let newly_shaped;
             let shaped = match cached
                 .then(|| self.glyphs.get(style, &cell.symbol))

@@ -9,6 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "cursor_focus.rs"]
+mod cursor_focus;
+#[path = "first_row.rs"]
+mod first_row;
+
 #[gpui::test]
 fn no_find_band_above_the_terminal_while_find_is_closed(cx: &mut TestAppContext) {
     let (view, cx) = terminal(cx);
