@@ -72,6 +72,7 @@ impl Smoke {
         let card = div()
             .id("terminal-empty-state")
             .debug_selector(|| "terminal-empty-state".into())
+            .role(Role::Status)
             .max_w(px(metric::MENU_WIDTH))
             .max_h_full()
             .overflow_hidden()

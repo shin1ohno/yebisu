@@ -38,6 +38,7 @@ mod link;
 mod live;
 #[cfg(any(target_os = "ios", test))]
 mod network_path;
+#[cfg(any(target_os = "ios", test))]
 mod notification_settings;
 #[cfg(any(target_os = "ios", test))]
 mod notification_view;

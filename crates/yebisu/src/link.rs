@@ -7,13 +7,13 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
+/// The status of a link until its first event.
+pub(crate) const CONNECTING: &str = "Connecting…";
+
 /// The next connection generation. One counter for every view of every
 /// host, so no two connections of the process share a generation: a key
 /// copy, a navigation or a callback of one never matches another's
 /// (host_settings/authority.rs binds and retires by host and generation).
-/// The status of a link until its first event.
-pub(crate) const CONNECTING: &str = "Connecting…";
-
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 fn next_generation() -> u64 {
