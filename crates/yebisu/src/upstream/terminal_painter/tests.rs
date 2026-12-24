@@ -3,6 +3,8 @@ use super::*;
 use core::prelude::v1::test;
 
 mod backdrop;
+#[path = "../../terminal_view/painter_tests/cell_sprites.rs"]
+mod cell_sprites;
 mod cells;
 mod composition;
 #[path = "../../terminal_view/painter_tests/contrast.rs"]

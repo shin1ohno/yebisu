@@ -24,6 +24,76 @@ pub(super) fn room(
     if next.skip || blank() { 2. } else { 1. }
 }
 
+/// A glyph may leave its cells by this part of one cell, as slanted and
+/// accented letters do, before it is fitted.
+const OVERHANG: f32 = 0.1;
+
+/// How far a shaped symbol's ink reaches from its origin, at the size it was
+/// shaped in. Fonts draw well outside a glyph's advance, or give a narrow
+/// symbol the advance of two cells, so the advance alone cannot tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ink {
+    left: Pixels,
+    right: Pixels,
+}
+
+impl Ink {
+    /// Ink that fills its advance.
+    pub(super) fn advance(line: &ShapedLine) -> Self {
+        Self {
+            left: Pixels::ZERO,
+            right: line.width,
+        }
+    }
+
+    /// The ink of `line`, which shapes `symbol`. ASCII keeps the terminal
+    /// face's own metrics, and so do characters drawn to meet their
+    /// neighbours; a glyph whose font cannot say fills its advance.
+    pub(super) fn measure(line: &ShapedLine, symbol: &str, window: &Window) -> Self {
+        let whole = Self::advance(line);
+        if symbol.is_ascii() || symbol.starts_with(meets_neighbours) {
+            return whole;
+        }
+        let mut ink: Option<Self> = None;
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                let bounds = symbol
+                    .get(glyph.index..)
+                    .and_then(|rest| rest.chars().next())
+                    .and_then(|ch| {
+                        window
+                            .text_system()
+                            .typographic_bounds(run.font_id, line.font_size, ch)
+                            .ok()
+                    });
+                let Some(bounds) = bounds else {
+                    return whole;
+                };
+                if bounds.size.width <= Pixels::ZERO {
+                    continue;
+                }
+                let left = glyph.position.x + bounds.left();
+                let right = glyph.position.x + bounds.right();
+                ink = Some(ink.map_or(Self { left, right }, |ink| Self {
+                    left: ink.left.min(left),
+                    right: ink.right.max(right),
+                }));
+            }
+        }
+        ink.unwrap_or(whole)
+    }
+
+    fn width(self) -> Pixels {
+        self.right - self.left
+    }
+}
+
+/// Lines, blocks and prompt separators touch or overlap the next cell on
+/// purpose; making them smaller would open gaps.
+fn meets_neighbours(ch: char) -> bool {
+    matches!(ch, '\u{2500}'..='\u{259f}' | '\u{e0a0}'..='\u{e0d7}' | '\u{1fb00}'..='\u{1fbff}')
+}
+
 /// Where and how large one shaped cell symbol is painted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fitted {
@@ -35,25 +105,32 @@ pub(super) struct Fitted {
 }
 
 impl Fitted {
-    /// `line` at its own size, or as much smaller as it takes to be no wider
-    /// than `room`. `metrics` are the terminal face's ascent and descent: a
-    /// substituted font's own would lift or drop its glyphs beside the others.
+    /// `line` as its font draws it when that stays inside `room`; else its
+    /// ink in the middle of `room`, smaller only when wider than that.
+    /// `metrics` are the terminal face's ascent and descent: a substituted
+    /// font's own would lift or drop its glyphs beside the others.
     pub(super) fn new(
         line: &ShapedLine,
+        ink: Ink,
         cell: Point<Pixels>,
         room: Pixels,
         line_height: Pixels,
         (ascent, descent): (Pixels, Pixels),
     ) -> Self {
+        let overhang = room * OVERHANG;
         // An exact fit may differ by a rounding error; that is no overlap.
-        let scale = if line.width > room + px(0.01) {
-            room / line.width
+        let fits =
+            line.width <= room + px(0.01) && ink.left >= -overhang && ink.right <= room + overhang;
+        let (scale, shift) = if fits {
+            (1., Pixels::ZERO)
         } else {
-            1.
+            let scale = (room / ink.width()).min(1.);
+            let left = (room - ink.width() * scale) / 2.;
+            (scale, left - ink.left * scale)
         };
         let (ascent, descent) = (ascent * scale, descent * scale);
         Self {
-            baseline: cell + point(px(0.), (line_height - ascent - descent) / 2. + ascent),
+            baseline: cell + point(shift, (line_height - ascent - descent) / 2. + ascent),
             font_size: line.font_size * scale,
             width: line.width * scale,
             scale,

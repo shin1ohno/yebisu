@@ -13,7 +13,28 @@ fn face(ch: char) -> (f32, FontId) {
     match ch {
         '\u{3000}'..='\u{9fff}' => (1., CJK),
         '\u{1f300}'..='\u{1faff}' => (1.25, EMOJI),
+        // Substituted for a symbol the terminal face lacks: one em wide, or
+        // narrow with its ink well past the advance.
+        '①' | '②' => (1., CJK),
+        '⏺' => (8. / 14., CJK),
+        // A terminal face that gives one-cell symbols two cells.
+        '●' | '↑' => (1.2, LATIN),
         _ => (0.6, LATIN),
+    }
+}
+
+/// Where the ink of `ch` starts and ends, in em.
+fn ink(ch: char) -> (f32, f32) {
+    match ch {
+        '①' | '②' => (0.5 / 14., 13.5 / 14.),
+        '⏺' => (0., 13. / 14.),
+        '●' => (1. / 14., 13. / 14.),
+        '↑' => (5. / 14., 11. / 14.),
+        // Slanted: a little outside its cell on both sides.
+        'é' => (-0.02, 0.63),
+        // Drawn over its edges, to join the next cell.
+        '╭' => (-0.1, 0.8),
+        _ => (0., face(ch).0),
     }
 }
 
@@ -33,7 +54,12 @@ impl PlatformTextSystem for StubText {
         NoopTextSystem.font_metrics(font)
     }
     fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> Result<Bounds<f32>> {
-        NoopTextSystem.typographic_bounds(font, glyph)
+        let em = NoopTextSystem.font_metrics(font).units_per_em as f32;
+        let (left, right) = ink(char::from_u32(glyph.0).unwrap_or_default());
+        Ok(Bounds::new(
+            point(left * em, 0.),
+            size((right - left) * em, em),
+        ))
     }
     fn advance(&self, font: FontId, glyph: GlyphId) -> Result<Size<f32>> {
         NoopTextSystem.advance(font, glyph)

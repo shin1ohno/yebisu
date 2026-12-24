@@ -221,7 +221,8 @@ fn invalid_and_oversize_cells_are_refused_by_real_painter(cx: &mut TestAppContex
                             false,
                             &|_| false,
                             &|_| false,
-                            window
+                            window,
+                            cx
                         ),
                         1
                     );

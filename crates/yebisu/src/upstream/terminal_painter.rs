@@ -17,6 +17,8 @@ mod ink;
 #[path = "../terminal_view/pane_chrome.rs"]
 mod pane_chrome;
 mod slide;
+#[path = "../terminal_view/cell_sprite.rs"]
+mod sprite;
 
 use self::area::whole;
 pub(crate) use self::area::{Layer, Part, Span, cell_ranges, clip, covers};
@@ -29,7 +31,9 @@ use self::glyphs::GlyphCache;
 pub(crate) use self::graphics::CellSeparator;
 use self::graphics::Graphic;
 pub(crate) use self::grid::Ground;
-use self::grid::{background_extent, grid_corners, grid_rect, last_row_has_separator};
+#[cfg(test)]
+use self::grid::grid_corners;
+use self::grid::{background_extent, grid_rect, last_row_has_separator};
 use self::images::{ImageCache, ImageGeometry, below_text};
 pub(crate) use self::images::{ImageTarget, PlacedImages};
 pub(crate) use self::images::{fit_bgra, texture};
@@ -158,6 +162,7 @@ pub(crate) struct TerminalPainter {
     /// Typing goes to something other than the terminal: no pane is drawn
     /// as focused (`Smoke::keys_elsewhere`).
     pub(crate) keys_elsewhere: bool,
+    sprites: sprite::Sprites,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -189,6 +194,7 @@ impl Default for TerminalPainter {
             line_metrics: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
+            sprites: sprite::Sprites::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
@@ -565,6 +571,7 @@ impl TerminalPainter {
                         &in_bar,
                         &shows_through,
                         window,
+                        cx,
                     );
                 }
             });
@@ -583,6 +590,7 @@ impl TerminalPainter {
                     &in_bar,
                     &shows_through,
                     window,
+                    cx,
                 );
             });
         }
@@ -735,6 +743,7 @@ impl TerminalPainter {
         in_bar: &impl Fn(usize) -> bool,
         shows_through: &impl Fn(&CellData) -> bool,
         window: &mut Window,
+        cx: &App,
     ) -> u64 {
         let mut paint_errors = 0;
         let metrics = self.line_metrics(font, window);
@@ -753,53 +762,45 @@ impl TerminalPainter {
             {
                 continue;
             }
-            if let Some(separator) = CellSeparator::from_symbol(&cell.symbol) {
-                let (column, row) = (
-                    index % usize::from(frame.width),
-                    index / usize::from(frame.width),
-                );
-                // A separator the daemon measures as wide spans its continuation cell,
+            if let Some(sprite) = sprite::Sprite::from_symbol(&cell.symbol) {
+                let column = index % usize::from(frame.width);
+                // A shape the daemon measures as wide spans its continuation cell,
                 // as the font glyph would.
                 let wide = column + 1 < usize::from(frame.width)
                     && frame.cells.get(index + 1).is_some_and(|next| next.skip);
-                let cells = if wide { 2 } else { 1 };
-                let (near, far) = grid_corners(
-                    window,
-                    origin,
-                    point(
-                        px(column as f32 * cell_width),
-                        px(row as f32 * self.cell_height),
-                    ),
-                    point(
-                        px((column + cells) as f32 * cell_width),
-                        px((row + 1) as f32 * self.cell_height),
-                    ),
+                let near = point(
+                    px(column as f32 * cell_width),
+                    px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
-                // A degenerate cell whose path cannot tessellate keeps the font glyph.
-                if let Ok(path) = separator.path(near, far) {
-                    let color = rgb(inks.of(index, cell, &self.theme));
+                let width = if wide { 2. } else { 1. } * cell_width;
+                let bounds = Bounds::new(near, size(px(width), px(self.cell_height)));
+                let color = rgb(inks.of(index, cell, &self.theme));
+                // A degenerate cell keeps the font glyph.
+                if let Some(_bounds) = self
+                    .sprites
+                    .paint(sprite, origin, bounds, color, window, cx)
+                {
                     #[cfg(test)]
-                    self.painted_separators.push((path.bounds, color));
-                    window.paint_path(path, color);
+                    self.painted_separators.push((_bounds, color));
                     continue;
                 }
             }
             let style = glyphs::cell_style(cell);
             let newly_shaped;
-            let shaped = match cached
+            let (shaped, ink) = match cached
                 .then(|| self.glyphs.get(style, &cell.symbol))
                 .flatten()
             {
-                Some(line) => line,
+                Some(glyph) => glyph,
                 None => {
-                    newly_shaped = self.shape(font, style, &cell.symbol, window);
+                    let line = self.shape(font, style, &cell.symbol, window);
+                    let ink = fit::Ink::measure(&line, &cell.symbol, window);
+                    newly_shaped = (line, ink);
                     if cached {
                         self.glyphs
                             .insert(style, &cell.symbol, newly_shaped.clone());
                     }
-                    self.glyphs
-                        .get(style, &cell.symbol)
-                        .unwrap_or(&newly_shaped)
+                    &newly_shaped
                 }
             };
             let position = origin
@@ -811,8 +812,14 @@ impl TerminalPainter {
             #[cfg(test)]
             self.painted_text.push((index, color));
             let room = fit::room(frame, area, index, in_bar) * cell_width;
-            let fitted =
-                fit::Fitted::new(shaped, position, px(room), px(self.cell_height), metrics);
+            let fitted = fit::Fitted::new(
+                shaped,
+                *ink,
+                position,
+                px(room),
+                px(self.cell_height),
+                metrics,
+            );
             let result = fitted.paint(shaped, color, window);
             #[cfg(test)]
             self.painted_glyphs.push(fitted);
@@ -845,7 +852,14 @@ impl TerminalPainter {
         // On the baseline of the cells beside it.
         let metrics = self.line_metrics.unwrap_or((line.ascent, line.descent));
         let height = px(self.cell_height);
-        let fitted = fit::Fitted::new(&line, origin, line.width, height, metrics);
+        let fitted = fit::Fitted::new(
+            &line,
+            fit::Ink::advance(&line),
+            origin,
+            line.width,
+            height,
+            metrics,
+        );
         // A layer of its own, painted after the frame, keeps it above the
         // cells and the cursor it covers. It clips to the input area, so text
         // wider than a popup never paints over the pane beneath it.
