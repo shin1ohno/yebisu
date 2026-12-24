@@ -136,3 +136,81 @@ fn r8_a_dropped_line_dims_m2_and_stops_its_input(cx: &mut TestAppContext) {
         0
     );
 }
+
+/// The border colours of the drawn panes, left to right.
+fn borders(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<gpui::Hsla> {
+    redraw(view, cx);
+    let outlines = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_deref();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        let panes = this.terminal.geometry.framed_panes(surface);
+        panes.iter().map(|pane| pane.outline).collect::<Vec<_>>()
+    });
+    assert_eq!(outlines.len(), 2, "a split is drawn");
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let snap = |at: gpui::Point<Pixels>| at.map(|v| window.pixel_snap(v).scale(scale));
+        let quads = window.painted_quads();
+        let border = |outline: Bounds<Pixels>| {
+            let at = Bounds::from_corners(snap(outline.origin), snap(outline.bottom_right()));
+            let quad = quads.iter().find(|quad| quad.bounds == at);
+            quad.unwrap_or_else(|| panic!("no border at {outline:?}"))
+                .border_color
+        };
+        outlines.into_iter().map(border).collect()
+    })
+}
+
+/// herdr-app #362: the accent border says where typing goes, so no pane has
+/// it while a mod or a sheet has the keyboard; it comes back with it.
+#[gpui::test]
+fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let accent: gpui::Hsla = gpui::rgb(0x88c0d0).into();
+    let slate: gpui::Hsla = gpui::rgb(0x4c566a).into();
+    view.update(cx, |this, _| {
+        this.install_mod_scene(Fixture::Form.adopt());
+        let shown = this.terminal.live.surface.as_deref();
+        let mut surface = shown.cloned().unwrap_or_else(|| panic!("surface"));
+        let frame = &surface.frame;
+        surface.panes = mock_peer::split::panes(frame.width, frame.height, [false, false], false);
+        let surface = std::sync::Arc::new(surface);
+        this.terminal.live.surface = Some(surface.clone());
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = Some(surface),
+            Err(_) => panic!("inbox"),
+        }
+    });
+    assert_eq!(borders(&view, cx), [accent, slate], "typing goes to pane 1");
+    let field = cx
+        .debug_bounds("mod-node-2")
+        .unwrap_or_else(|| panic!("the form's field is not painted"));
+    cx.simulate_click(field.center(), Modifiers::none());
+    assert_eq!(borders(&view, cx), [slate, slate], "the mod has the keys");
+    let pane = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_deref();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        this.terminal.geometry.framed_panes(surface)[0]
+            .body
+            .center()
+    });
+    cx.simulate_click(pane, Modifiers::none());
+    assert_eq!(borders(&view, cx), [accent, slate], "back in pane 1");
+    // The search panel's own field takes the keys without the window focus.
+    let fake = crate::shell::search::tests::install_fake(&view, cx);
+    let anchor = as_bounds(m2(&view, cx).unwrap_or_else(|| panic!("M2")));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| this.open_sidebar_search(anchor, window, cx));
+    });
+    assert_eq!(
+        borders(&view, cx),
+        [slate, slate],
+        "the search has the keys"
+    );
+    let reason = crate::shell::search::DismissReason::Cancel;
+    let restored = crate::shell::search::Restored::Text;
+    crate::shell::search::tests::close(&fake, cx, reason, restored);
+    assert_eq!(borders(&view, cx), [accent, slate], "the search closed");
+    view.update(cx, |this, cx| assert!(this.open_hosts(cx)));
+    assert_eq!(borders(&view, cx), [slate, slate], "Hosts has the keys");
+}
