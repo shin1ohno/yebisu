@@ -266,7 +266,13 @@ impl Host {
                         if frame.kind == Kind::Close {
                             subscriptions.remove(&frame.channel);
                             // A detached channel gets no more live output.
-                            channels.remove(&frame.channel);
+                            let _detached = channels.remove(&frame.channel);
+                            #[cfg(test)]
+                            if _detached.is_some() {
+                                probe
+                                    .detached
+                                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+                            }
                         }
                         if frame.kind == Kind::Resize
                             && let [a, b, c, d] = frame.payload[..]
@@ -462,6 +468,10 @@ impl Host {
                             if request["params"]["observe"] != json!(true) {
                                 sizes.ask(id, (side("cols"), side("rows")), true);
                             }
+                            #[cfg(test)]
+                            probe
+                                .attached
+                                .fetch_add(1, std::sync::atomic::Ordering::Release);
                             channel = Some(number);
                             let mut t = terminal(id);
                             t["cols"] = request["params"]["cols"].clone();

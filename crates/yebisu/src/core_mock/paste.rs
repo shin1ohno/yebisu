@@ -21,6 +21,11 @@ pub(crate) struct Probe {
     pub before_read: Arc<super::transport::Latch>,
     #[cfg(test)]
     pub replies_written: Arc<std::sync::atomic::AtomicUsize>,
+    /// Terminal channels the client opened, and those of them it closed.
+    #[cfg(test)]
+    pub attached: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub detached: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl Default for Probe {
     fn default() -> Self {
@@ -37,6 +42,10 @@ impl Default for Probe {
             before_read: Arc::default(),
             #[cfg(test)]
             replies_written: Arc::default(),
+            #[cfg(test)]
+            attached: Arc::default(),
+            #[cfg(test)]
+            detached: Arc::default(),
         }
     }
 }
