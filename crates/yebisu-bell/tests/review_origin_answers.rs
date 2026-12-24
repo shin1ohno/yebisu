@@ -150,8 +150,8 @@ async fn an_abandoned_answer_is_not_applied_later() {
     assert_eq!(soon(waiting).await.unwrap(), Outcome::Applied);
 }
 
-/// The time is read before the origin waits for the disk to note another
-/// question's expiry, and then used to decide.
+/// The clock goes on while the origin waits for the disk to note another
+/// question's expiry. The answer behind it is decided by the time after that.
 #[tokio::test]
 async fn a_question_that_expires_during_a_slow_write_takes_no_answer() {
     let (mut rig, mut disk) = Setup::default().start_on();
@@ -184,8 +184,8 @@ async fn a_question_that_expires_during_a_slow_write_takes_no_answer() {
     );
 }
 
-/// `unknown` means that the agent may have the answer. This one was never even
-/// looked at, and the record has no line about it.
+/// `unknown` means that the agent may have the answer. One that nobody looks at
+/// any more is refused instead, and without waiting for other hand-overs.
 #[tokio::test]
 async fn an_answer_during_a_stop_is_refused_at_once() {
     let mut rig = Rig::start();

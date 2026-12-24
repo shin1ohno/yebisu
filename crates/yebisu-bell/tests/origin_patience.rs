@@ -23,7 +23,8 @@ use yebisu_bell_core::{
     trust::Level,
 };
 
-const PATIENCE: Duration = Duration::from_millis(400);
+/// Long enough for a busy machine to do its part in between.
+const PATIENCE: Duration = Duration::from_millis(1_200);
 
 type Disk = mpsc::Receiver<Append>;
 

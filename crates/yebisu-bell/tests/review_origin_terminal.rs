@@ -173,8 +173,7 @@ async fn nothing_is_typed_behind_a_lost_key() {
     soon(again).await.unwrap().unwrap();
 }
 
-/// Screens and changes run in tasks of their own, so a mistake there costs one
-/// request. All typing shares one task, and nobody starts it again.
+/// A panic ends the worker of one terminal. The next key starts another one.
 #[tokio::test]
 async fn a_mistake_while_typing_costs_one_key() {
     let typing = start("f13", true).await;
@@ -186,8 +185,7 @@ async fn a_mistake_while_typing_costs_one_key() {
     assert!(result.is_ok(), "{}", result.unwrap_err());
 }
 
-/// One worker types for every agent of the host, one key after another. A
-/// terminal that hangs holds it for ten seconds per key.
+/// A terminal that hangs keeps its worker for ten seconds. Others have their own.
 #[tokio::test]
 async fn a_stuck_terminal_does_not_hold_up_another() {
     let typing = start("none", false).await;

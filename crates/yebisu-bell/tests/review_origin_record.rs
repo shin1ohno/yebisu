@@ -92,10 +92,9 @@ async fn two_waits(temp: &Temp) -> (Vec<u8>, usize) {
     (whole, second)
 }
 
-/// The rest of a write may lack nothing but its line feed. The next run counts
-/// that line as torn, uses its number again, and then ends it with a line feed,
-/// which makes it a whole line: two lines have one number, and a wait of the
-/// run before never ends.
+/// The rest of a write may lack nothing but its line feed. That is a whole line:
+/// if the next run used its number again, two lines would have one number, and a
+/// wait of the run before would never end.
 #[tokio::test]
 async fn a_line_that_lacks_only_its_line_feed_is_not_counted_twice() {
     let temp = Temp::new();
