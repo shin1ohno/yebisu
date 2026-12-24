@@ -315,6 +315,7 @@ impl Smoke {
             // A vertical swipe stays vertical: it reaches an outer list, not
             // this strip as sideways motion.
             .restrict_scroll_to_axis()
+            .track_scroll(&self.shell.swipe.header.strip)
             .children(tabs.into_iter().enumerate().map(|(index, tab)| {
                 self.tab_element(index, tab, maps.next(), show_status_dot, cx)
             }));
@@ -364,6 +365,7 @@ impl Smoke {
                 .pr(px(controls_trailing))
                 .bg(rgb(color::SURFACE))
                 .text_color(rgb(color::TEXT))
+                .child(self.header_swipe_layer(Some(self.shell.swipe.header.strip.clone()), cx))
                 .children(switcher)
                 .child(strip)
                 .children(self.render_tab_menu(cx))

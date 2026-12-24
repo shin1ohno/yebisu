@@ -64,6 +64,8 @@ impl Smoke {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(self.shell.indicators.compact_sidebar.handle())
+                            // A sideways swipe on a row is the row's own.
+                            .restrict_scroll_to_axis()
                             .on_scroll(cx.listener(|this, event, window, cx| {
                                 this.pull_sidebar(event, true, window, cx);
                             }))

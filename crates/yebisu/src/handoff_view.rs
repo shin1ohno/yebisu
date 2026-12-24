@@ -7,6 +7,8 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
 #[path = "handoff_view/hold_selection.rs"]
 mod hold_selection;
+#[path = "handoff_view/pane_tap.rs"]
+mod pane_tap;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -264,7 +266,11 @@ impl Smoke {
             self.handoff.selection = None;
         }
         self.sync_handoff();
+        let tap = !self.handoff.select_mode && event.click_count < 2;
         if !self.terminal.geometry.contains(event.position) {
+            if tap {
+                self.focus_pane_at(event.position, window, cx);
+            }
             return;
         }
         self.terminal_focus.focus(window, cx);
@@ -273,12 +279,17 @@ impl Smoke {
             && (self.handoff.select_mode || self.handoff.drag_select || event.click_count >= 2)
         {
             let Some(cell) = self.selection_cell(event.position, None) else {
+                // A pane's name or padding holds no cell, so no selection
+                // starts there and the press is a tap already.
+                if tap {
+                    self.focus_pane_at(event.position, window, cx);
+                }
                 return;
             };
             // With Start: Drag (the default) every press starts a selection.
             // A press released on its own cell without Select is a tap, which
             // the status line asks for: selection_up turns it into typing.
-            self.handoff.tap_to_type = !self.handoff.select_mode && event.click_count < 2;
+            self.handoff.tap_to_type = tap;
             self.handoff.cancel();
             self.terminal.input.detach();
             let Some(surface) = &self.terminal.live.surface else {
@@ -301,6 +312,9 @@ impl Smoke {
                 self.terminal.input.fresh_gesture();
             }
             window.request_virtual_keyboard();
+            if tap {
+                self.focus_pane_at(event.position, window, cx);
+            }
         }
         cx.notify();
     }
@@ -352,6 +366,7 @@ impl Smoke {
         }
         selection.dragging = false;
         let single = selection.anchor == selection.end;
+        let cell = selection.anchor;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
             // Its one cell stays as a passive, copyable highlight (the "Keep
@@ -362,6 +377,9 @@ impl Smoke {
                 self.terminal.input.fresh_gesture();
             }
             window.request_virtual_keyboard();
+            if self.focus_pane_of(cell, cx) {
+                return;
+            }
         }
         if self.handoff.copy_on_select {
             self.copy_selection(cx);

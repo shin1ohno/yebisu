@@ -3,6 +3,8 @@
 mod pager;
 mod panels;
 
+pub(in crate::shell) use pager::Pager;
+
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -39,7 +41,7 @@ enum Panel {
 pub(super) struct CompactState {
     panel: Option<Panel>,
     active: bool,
-    pager: Option<pager::Pager>,
+    pager: Option<Pager>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -272,6 +274,7 @@ impl Smoke {
         div()
             .id("shell-compact-top-bar")
             .debug_selector(|| "shell-compact-top-bar".into())
+            .relative()
             .w_full()
             .h(px(TOP_BAR))
             .flex_none()
@@ -281,6 +284,7 @@ impl Smoke {
             .pl(px(leading))
             .pr(px(trailing))
             .bg(rgb(color::SURFACE))
+            .child(self.header_swipe_layer(None, cx))
             .child(
                 Icon::Collapse
                     .button(

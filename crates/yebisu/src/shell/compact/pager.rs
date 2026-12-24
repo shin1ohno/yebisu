@@ -10,6 +10,7 @@ use gpui::{
     TouchPhase, WeakEntity, Window, canvas, div, prelude::*, px, rgb,
 };
 use sheprd_client::protocol::ClientShellSnapshot;
+use yebisu_parity::gesture::PageTurn;
 
 // PanePager.dc.html:122 and Compact.dc.html:35.
 const PAGER_LABEL_GAP: f32 = 4.0;
@@ -76,7 +77,7 @@ impl Panes {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Pager {
+pub(in crate::shell) struct Pager {
     host: String,
     generation: u64,
     boot: String,
@@ -109,7 +110,7 @@ impl Smoke {
             .is_some_and(|panes| panes.ids.len() >= 2)
     }
 
-    pub(super) fn pager(&self) -> Option<Pager> {
+    pub(in crate::shell) fn pager(&self) -> Option<Pager> {
         // The pane map only looks: the pager's row stays under it, or the
         // terminal would grow and be resized.
         let modal = self.input_modal() && !self.pane_map_open();
@@ -149,6 +150,11 @@ impl Smoke {
 }
 
 impl Pager {
+    /// How many panes the tab has.
+    pub(in crate::shell) fn count(&self) -> usize {
+        self.panes.ids.len()
+    }
+
     pub(super) fn render(self, cx: &mut Context<Smoke>) -> AnyElement {
         let pager = self;
         let focused = pager.panes.focused;
@@ -239,11 +245,45 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.pager_available_at(window) || self.pager().as_ref() != Some(shown) {
-            return;
+        if self.pager_available_at(window) {
+            self.focus_page(shown, page, cx);
+        }
+    }
+
+    /// Goes one pane on or back in the tab that `shown` was read from, in
+    /// every layout: the header swipe's end.
+    pub(in crate::shell) fn turn_header_page(
+        &mut self,
+        shown: &Pager,
+        turn: PageTurn,
+        cx: &mut Context<Self>,
+    ) {
+        let page = match turn {
+            PageTurn::Next => Page::Next,
+            PageTurn::Previous => Page::Previous,
+        };
+        self.focus_page(shown, page, cx);
+    }
+
+    /// Goes to the pane `id` of the drawn tab, as its dot does: a tap on it in
+    /// a split. False when that pane is not there, has the focus already, or
+    /// cannot take it now (a sheet, a popup, another pane on its way).
+    pub(crate) fn focus_drawn_pane(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(shown) = self.pager().filter(|_| self.terminal.navigating.is_none()) else {
+            return false;
+        };
+        let Some(index) = shown.panes.ids.iter().position(|pane| pane == id) else {
+            return false;
+        };
+        self.focus_page(&shown, Page::At(index), cx)
+    }
+
+    fn focus_page(&mut self, shown: &Pager, page: Page, cx: &mut Context<Self>) -> bool {
+        if self.pager().as_ref() != Some(shown) {
+            return false;
         }
         let Some(index) = page.index(shown.panes.focused, shown.panes.ids.len()) else {
-            return;
+            return false;
         };
         let pane = &shown.panes.ids[index];
         // An overlapping click while the peer acknowledges this focus is a no-op.
@@ -253,17 +293,19 @@ impl Smoke {
                     && matches!(&navigation.target, Target::Agent(id) if id == pane)
             })
         {
-            return;
+            return false;
         }
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
             self.input_transition(|this| this.focus_herdr1_page(shown, pane))
         };
+        let sent = result.is_ok();
         if let Err(error) = result {
             self.terminal.live.status = error.to_string();
         }
         cx.notify();
+        sent
     }
 
     fn focus_herdr1_page(&mut self, shown: &Pager, id: &str) -> crate::Result<()> {
