@@ -144,12 +144,9 @@ impl Smoke {
         let extra = match &menu.item.target {
             RailTarget::Host(_) => Some(Action::Detach),
             RailTarget::Space { .. } => None,
-            RailTarget::Agent { id, boot, .. } if id.kind == HerdrKind::Herdr1 => {
-                Some(Action::Pin {
-                    was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
-                })
-            }
-            RailTarget::Agent { .. } => None,
+            RailTarget::Agent { id, boot, .. } => Some(Action::Pin {
+                was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
+            }),
         };
         let rename = self.rail_rename_target(&menu.item);
         let renaming = rename.as_ref().is_some_and(|target| {

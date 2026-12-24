@@ -85,9 +85,11 @@ impl Smoke {
                                 .id("inbox-drawer-list")
                                 .flex_1()
                                 .min_h_0()
-                                .overflow_y_scroll()
                                 .restrict_scroll_to_axis()
+                                .overflow_y_scroll()
+                                .track_scroll(self.shell.indicators.inbox_drawer.handle())
                                 .child(list)
+                                .child(self.shell.indicators.inbox_drawer.thumb())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if this.board.selection != selection
                                         || request(this) != navigation

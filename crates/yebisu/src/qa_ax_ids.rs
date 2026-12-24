@@ -630,6 +630,9 @@ pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
 /// to dismiss a menu.
 pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
 pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
+/// Its Mark Read or Mark Unread, and Send Esc.
+pub(crate) const SIDEBAR_AGENT_READ: &str = "qa.sidebar.agent-read";
+pub(crate) const SIDEBAR_AGENT_ESC: &str = "qa.sidebar.agent-esc";
 pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
 pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
 /// The Hosts / Inbox switch above the sidebar's list (shell/inbox/view.rs).

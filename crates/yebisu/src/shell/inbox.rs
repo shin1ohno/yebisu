@@ -14,8 +14,11 @@ use std::{
 };
 use yebisu_parity::inbox::{AgentKey, Effect, Group, Herdr, Inbox, Row};
 
+pub(crate) mod actions;
 mod drawer;
+mod esc;
 mod feed;
+mod gesture;
 mod store;
 pub(crate) mod view;
 
@@ -40,6 +43,12 @@ pub(crate) struct InboxState {
     known: BTreeSet<(String, Herdr)>,
     /// What was drawn last, to draw again only after a change.
     drawn: Vec<(Group, Vec<Row>)>,
+    /// Where each agent is in `drawn`.
+    index: BTreeMap<AgentKey, (usize, usize)>,
+    swipes: gesture::Swipes,
+    /// The row the last swipe began on.
+    swiping: Option<actions::AgentTarget>,
+    escapes: esc::Escapes,
     /// The list is open over the terminal, beside the rail (`drawer`).
     drawer: bool,
     /// GPUI's window was active at its last paint or activation change.
@@ -47,6 +56,11 @@ pub(crate) struct InboxState {
 }
 
 impl InboxState {
+    /// The compact layout has a drawer of its own.
+    pub(crate) fn close_drawer(&mut self) {
+        self.drawer = false;
+    }
+
     /// The window became active or not, or was painted.
     pub(crate) fn note_window(&mut self, active: bool) {
         self.window_active = active;
@@ -70,19 +84,35 @@ impl Smoke {
         let state = &self.shell.inbox;
         let due = state.read_ms == 0 || now.saturating_sub(state.read_ms) >= REFRESH_MS;
         let mut effects = Vec::new();
-        if state.dirty.take() || due {
+        let read = state.dirty.take() || due;
+        if read {
             self.shell.inbox.read_ms = now;
             effects = self.read_hosts(now, &viewed);
         }
         effects.extend(self.shell.inbox.model.viewed(&viewed));
+        // The rows change only with a list, a mark, or a pin (which redraws).
+        let changed = read || !effects.is_empty();
         self.run_inbox_effects(effects, cx);
-        self.redraw_inbox(cx);
+        if self.poll_escapes(now) {
+            cx.notify();
+        }
+        self.retain_swipes(cx);
+        if changed {
+            self.redraw_inbox(cx);
+        }
     }
 
     /// The model's time: milliseconds since the first poll, from 1.
     fn inbox_now(&mut self, cx: &Context<Self>) -> u64 {
         let now = cx.background_executor().now();
-        let started = *self.shell.inbox.started.get_or_insert(now);
+        self.shell.inbox.started.get_or_insert(now);
+        self.inbox_clock(cx)
+    }
+
+    /// The same time for a draw, which cannot start the clock.
+    fn inbox_clock(&self, cx: &Context<Self>) -> u64 {
+        let now = cx.background_executor().now();
+        let started = self.shell.inbox.started.unwrap_or(now);
         u64::try_from(now.saturating_duration_since(started).as_millis())
             .unwrap_or(u64::MAX)
             .saturating_add(1)
@@ -101,9 +131,17 @@ impl Smoke {
     }
 
     /// Asks for a frame when the rows differ from the last ones.
-    fn redraw_inbox(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn redraw_inbox(&mut self, cx: &mut Context<Self>) {
         let rows = self.inbox_sections();
         if self.shell.inbox.drawn != rows {
+            self.shell.inbox.index = rows
+                .iter()
+                .enumerate()
+                .flat_map(|(group, (_, rows))| {
+                    let place = move |(at, row): (usize, &Row)| (row.key.clone(), (group, at));
+                    rows.iter().enumerate().map(place)
+                })
+                .collect();
             self.shell.inbox.drawn = rows;
             cx.notify();
         }
@@ -147,6 +185,7 @@ impl Smoke {
     pub(crate) fn show_sidebar_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
         self.shell.sidebar.view = view;
         self.shell.sidebar.close_menus();
+        self.close_swipes(cx);
         cx.notify();
     }
 
@@ -158,7 +197,8 @@ impl Smoke {
             || self.actions.palette.is_open()
             || self.shell.fit.mods_open
             || self.compact_panel_open()
-            || self.shell.inbox.drawer;
+            || self.shell.inbox.drawer
+            || self.search_open();
         if !self.shell.inbox.window_active
             || !self.notifications.active
             || covered
@@ -195,6 +235,7 @@ impl Smoke {
                 .iter()
                 .map(|mark| (mark.key.host.clone(), mark.key.herdr)),
         );
+        state.escapes.forget(host);
         let mut effects = Vec::new();
         for (list, herdr) in lists.into_iter().filter(|(list, _)| of_host(list)) {
             effects.extend(state.model.forget(&list, herdr));

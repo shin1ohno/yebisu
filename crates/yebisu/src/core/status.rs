@@ -127,8 +127,8 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
-    /// The labels Herdr's clients share (`agent_labels`).
-    labels: super::agent_labels::Labelled,
+    /// The terminals that a Herdr client pinned (`agent_labels`).
+    pinned: super::agent_labels::Pinned,
 }
 
 impl StatusMailbox {
@@ -164,11 +164,11 @@ impl StatusMailbox {
             .clone()
     }
 
-    pub(crate) fn labels(&self) -> super::agent_labels::Labelled {
+    pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
         self.listing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .labels
+            .pinned
             .clone()
     }
 
@@ -185,7 +185,7 @@ impl StatusMailbox {
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
-            labels: super::agent_labels::read(terminals, &BTreeMap::new()),
+            pinned: super::agent_labels::pinned(terminals),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }

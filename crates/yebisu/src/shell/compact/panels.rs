@@ -62,6 +62,8 @@ impl Smoke {
                             .id("shell-compact-sidebar-list")
                             .flex_1()
                             .min_h_0()
+                            // A sideways swipe on a row must not scroll the list.
+                            .restrict_scroll_to_axis()
                             .overflow_y_scroll()
                             .track_scroll(self.shell.indicators.compact_sidebar.handle())
                             // A sideways swipe on a row is the row's own.

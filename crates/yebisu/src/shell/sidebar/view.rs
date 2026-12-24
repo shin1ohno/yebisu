@@ -19,7 +19,10 @@ use crate::{
     shell::{
         HerdrKind, filter,
         herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
-        inbox::view::{RowMark, row_dot},
+        inbox::{
+            actions::AgentTarget,
+            view::{RowMark, row_dot},
+        },
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
         style::{color, metric, radius, text, tint, weight},
@@ -425,7 +428,9 @@ impl Smoke {
             .debug_selector(|| "sidebar-list".into())
             .flex()
             .flex_col()
-            .w_full();
+            .w_full()
+            .min_h_full()
+            .on_scroll(cx.listener(|this, event, _, cx| this.swipe_goes_on(event, cx)));
         let inbox = self.shell.sidebar.view == SidebarView::Inbox;
         if !inbox {
             list = list
@@ -474,16 +479,12 @@ impl Smoke {
         }
         if !agents.is_empty() {
             list = list.child(heading(AGENTS_HEADING));
-            let unread = self.unread_agents();
             for line in agents {
                 if let Some(host) = hosts
                     .iter()
                     .find(|h| h.host == line.row.identity.host && h.kind == line.row.identity.kind)
                 {
-                    let mark = RowMark {
-                        unread: unread.contains(&line.row.identity),
-                        inbox: None,
-                    };
+                    let mark = self.agents_row_mark(&line.row.identity);
                     list = list.child(self.agent_row(line, host, mark, cx));
                 }
             }
@@ -767,7 +768,13 @@ impl Smoke {
             && id.host == self.terminal.reconnect.target
             && snapshot(&self.terminal.live)
                 .is_some_and(|s| s.focused_pane_id.as_deref() == Some(id.pane.as_str()));
-        div()
+        let swipe_id = row_id.clone();
+        let target = AgentTarget {
+            id: id.clone(),
+            boot: boot.clone(),
+            generation,
+        };
+        let row = div()
             .id(gpui::ElementId::Name(row_id.clone().into()))
             .debug_selector(move || row_id.clone())
             .role(Role::Button)
@@ -897,7 +904,12 @@ impl Smoke {
                     }
                 }
             }))
-            .into_any_element()
+            .into_any_element();
+        match self.inbox_row(&line.row.identity) {
+            Some(model) => self.swipe_row(&swipe_id, target, model, height, row, cx),
+            // Not read yet: it swipes from the next tick on.
+            None => row,
+        }
     }
 
     fn tap_core_row(

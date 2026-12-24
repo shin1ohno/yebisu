@@ -143,6 +143,7 @@ pub(crate) struct Indicators {
     pub(crate) new_space: ScrollIndicator,
     pub(crate) compact_sidebar: ScrollIndicator,
     pub(crate) compact_tabs: ScrollIndicator,
+    pub(crate) inbox_drawer: ScrollIndicator,
 }
 
 #[cfg(test)]

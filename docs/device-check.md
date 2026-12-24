@@ -1202,3 +1202,16 @@ Settings > About in yebisu tells this fault from another one:
 | Scene and Screen both 744 x 1133 or 1133 x 744 on the iPad mini (A20 Pro) | This limit, if iPadOS is a beta; on a release, redo the diagnosis |
 | Scene at the new size, Window at the old size or scaling not 1 x 1 | The window was put back behind the scene: a fault of the app |
 | All sizes new and the picture stretched | A fault of the drawing |
+
+## Inbox, unread dots and row swipes (owner, physical iPad; pending)
+
+Host tests send raw touches through GPUI's recognizer; they do not prove how a
+swipe feels, nor a real daemon's answer to Esc.
+
+| ID | Do | Pass |
+|---|---|---|
+| IN1 | Swipe an AGENTS row and an Inbox row to the right, slowly and as a flick; then pan the list up from a row | The row follows the finger; past the middle it opens or runs; the pan only scrolls |
+| IN2 | Swipe a working agent of another space to the left (Herdr 1) | That agent stops; the open terminal, the keyboard and a half-written Japanese composition stay |
+| IN3 | The same for a Herdr 2 agent in another tab, and in another space of the host | The agent stops; the row says Esc sent; the terminal on the computer keeps its size |
+| IN4 | Let an agent finish while another one is open, then open it | A blue dot, also on the rail's Inbox button; it goes when the agent is on screen |
+| IN5 | At Slide Over and at a Split View third, open the Inbox | The drawer, or the list beside the rail, opens and closes |

@@ -81,12 +81,11 @@ pub(super) fn record_discovery_at(
             ))
         })
         .collect::<Vec<_>>();
-    let labels = observed
+    let pinned = observed
         .iter()
         .filter_map(|(name, row)| {
-            let row = row.as_ref()?;
-            let labels = super::agent_labels::read(&row.terminals, &row.turns);
-            Some((name.clone(), labels))
+            let pinned = super::agent_labels::pinned(&row.as_ref()?.terminals);
+            Some((name.clone(), pinned))
         })
         .collect::<BTreeMap<_, _>>();
     let listed = observed
@@ -173,8 +172,8 @@ pub(super) fn record_discovery_at(
         })
         .collect();
     discovery.vacancies.observe(now, vacant);
-    let relabelled = discovery.labels != labels;
-    discovery.labels = labels;
+    let repinned = discovery.pinned != pinned;
+    discovery.pinned = pinned;
     let changed = discovery.rows.as_ref() != Some(&rows);
     if changed {
         discovery.rows = Some(rows);
@@ -190,7 +189,7 @@ pub(super) fn record_discovery_at(
             }
         }
     }
-    Ok(changed || relabelled || !gone.is_empty())
+    Ok(changed || repinned || !gone.is_empty())
 }
 
 /// A failed poll (transport error or timeout) deletes nothing and forgets
@@ -207,7 +206,7 @@ fn record_failure(lists: &SessionList) -> bool {
     }
     // Nothing is known of any space now: none closes from the menu.
     discovery.listed.clear();
-    discovery.labels.clear();
+    discovery.pinned.clear();
     let Some(rows) = &mut discovery.rows else {
         return false;
     };
@@ -381,7 +380,6 @@ fn observation(server: &[serde_json::Value]) -> Option<ExternalObservation> {
     let terminals = serde_json::from_value::<Vec<Terminal>>(server.get(1)?.clone()).ok()?;
     Some(ExternalObservation {
         core_id: core_id.to_owned(),
-        turns: super::agent_labels::turns(server.get(1)?),
         terminals,
         pid: server.get(2).and_then(serde_json::Value::as_u64),
     })

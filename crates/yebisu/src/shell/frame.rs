@@ -331,6 +331,7 @@ impl Smoke {
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         if self.compact_window_at(window) {
+            self.shell.inbox.close_drawer();
             return self.render_compact_frame(body, window, cx);
         }
         let layout = self.frame_layout(window);
@@ -506,6 +507,8 @@ impl Smoke {
                         .flex_1()
                         .min_h_0()
                         // A rename's row scrolls into view (issue #143 B-5).
+                        // A sideways swipe on a row must not scroll the list.
+                        .restrict_scroll_to_axis()
                         .overflow_y_scroll()
                         .track_scroll(&self.shell.rename.sidebar_scroll)
                         // A sideways swipe on a row is the row's own.

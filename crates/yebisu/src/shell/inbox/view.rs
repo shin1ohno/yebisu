@@ -5,7 +5,10 @@ use crate::{
     app::Smoke,
     settings::sidebar_view::SidebarView,
     shell::{
-        sidebar::model::{AgentLine, HostEntry},
+        sidebar::{
+            AgentIdentity,
+            model::{AgentLine, HostEntry},
+        },
         style::{color, metric, radius, text, tint, weight},
         text_size::TextPoints as _,
     },
@@ -25,6 +28,8 @@ pub(crate) struct RowMark<'a> {
     pub(crate) unread: bool,
     /// Its row in the Inbox, when that is the list being drawn.
     pub(crate) inbox: Option<&'a Row>,
+    /// What came of an Esc just sent to it.
+    pub(crate) says: Option<&'static str>,
 }
 
 impl RowMark<'_> {
@@ -39,6 +44,9 @@ impl RowMark<'_> {
     /// The word at the row's end. The group's heading says it already in the
     /// Inbox, except which rows failed; a working row shows its progress.
     pub(crate) fn word(&self, status: &'static str) -> String {
+        if let Some(says) = self.says {
+            return says.to_owned();
+        }
         match self.inbox {
             None => status.to_owned(),
             Some(row) => match (row.group, row.progress) {
@@ -84,13 +92,22 @@ impl Smoke {
         self.shell.inbox.model.unread()
     }
 
+    /// How an AGENTS row differs from a plain one.
+    pub(in crate::shell) fn agents_row_mark(&self, id: &AgentIdentity) -> RowMark<'_> {
+        RowMark {
+            unread: self.inbox_row(id).is_some_and(|row| row.unread),
+            inbox: None,
+            says: self.shell.inbox.escapes.says(id),
+        }
+    }
+
     /// The Hosts / Inbox switch, above the list in the sidebar column and in
     /// the compact drawer. It does not scroll with the list.
     pub(crate) fn render_sidebar_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.shell.sidebar.view;
         let count = count(self.inbox_unread());
         let option = |id: &'static str,
-                      qa: &'static str,
+                      qa: Option<AnyElement>,
                       label: &'static str,
                       view: SidebarView,
                       count: Option<String>| {
@@ -127,7 +144,7 @@ impl Smoke {
                         .text_color(rgb(color::TEXT))
                         .child(count)
                 }))
-                .children(crate::qa_ax::mark(qa, label))
+                .children(qa)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_sidebar_view(view, cx)))
         };
         use crate::qa_ax::ids;
@@ -141,14 +158,14 @@ impl Smoke {
             .px(px(metric::INLINE_GAP))
             .child(option(
                 "sidebar-view-hosts",
-                ids::SIDEBAR_VIEW_HOSTS,
+                crate::qa_ax::mark(ids::SIDEBAR_VIEW_HOSTS, HOSTS),
                 HOSTS,
                 SidebarView::Hosts,
                 None,
             ))
             .child(option(
                 "sidebar-view-inbox",
-                ids::SIDEBAR_VIEW_INBOX,
+                crate::qa_ax::mark(ids::SIDEBAR_VIEW_INBOX, INBOX),
                 INBOX,
                 SidebarView::Inbox,
                 count,
@@ -177,6 +194,7 @@ impl Smoke {
                     let mark = RowMark {
                         unread: row.unread,
                         inbox: Some(row),
+                        says: self.shell.inbox.escapes.says(&id),
                     };
                     Some(self.agent_row(line, host, mark, cx))
                 })

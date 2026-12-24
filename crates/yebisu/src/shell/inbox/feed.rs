@@ -6,7 +6,6 @@
 use crate::{
     app::Smoke,
     board::snapshot,
-    core::agent_labels::AgentLabels,
     shell::{
         HerdrKind,
         herdr2_frame::{
@@ -15,6 +14,7 @@ use crate::{
         sidebar::{
             AgentIdentity,
             model::{AgentLine, HostLink, blocked_reason, host_link, snapshot_content},
+            pins::CorePins,
         },
         sidebar_status::SidebarStatus,
     },
@@ -96,9 +96,7 @@ fn blocker(kind: &str) -> Blocker {
 }
 
 /// Adds what the core said about the agent beside its status word.
-fn describe(report: &mut Report, status: Option<&CoreStatus>, labels: AgentLabels) {
-    report.turn = labels.turn;
-    report.seen_turn = labels.seen;
+fn describe(report: &mut Report, status: Option<&CoreStatus>) {
     if let Some(status) = status.and_then(|entry| entry.status.as_ref()) {
         report.blocker = status.kind.as_deref().map(blocker);
         report.message = Some(status.msg.clone());
@@ -125,6 +123,30 @@ impl Smoke {
         batches
             .into_iter()
             .flat_map(|batch| state.model.observe(batch, viewed))
+            .collect()
+    }
+
+    /// Every connected Herdr 2 session's terminals, with their shared pins.
+    fn core_pins(&self) -> BTreeMap<(String, String), CorePins> {
+        let terminals = self.board.terminals(&self.terminal);
+        terminals
+            .filter(|t| t.core_mode && host_link(&t.live) == HostLink::Connected)
+            .flat_map(|terminal| {
+                sessions(terminal)
+                    .into_iter()
+                    .map(|(session, core_id, statuses)| {
+                        let core = terminal.core.as_ref();
+                        let shared = core.map(|core| core.shared_pins(&session));
+                        let shared = shared.unwrap_or_default();
+                        let pinned = |address: &String| shared.contains(address);
+                        let terminals = statuses
+                            .iter()
+                            .map(|status| (status.address.clone(), pinned(&status.address)))
+                            .collect();
+                        let host = terminal.reconnect.target.clone();
+                        ((host, session), CorePins { core_id, terminals })
+                    })
+            })
             .collect()
     }
 
@@ -179,6 +201,7 @@ impl Smoke {
     /// so an agent that two terminals or two hosts show is one agent here
     /// too; building them also records the receive order of AGENTS.
     fn core_batches(&self, now_ms: u64) -> Vec<Batch> {
+        self.shell.sidebar.take_core_pins(self.core_pins());
         let hosts = herdr2_hosts(&self.shell.sidebar, &self.terminal, &self.board.hidden_core);
         let mut batches = Vec::new();
         for host in hosts.iter().filter(|h| h.link == HostLink::Connected) {
@@ -186,11 +209,6 @@ impl Smoke {
                 continue;
             };
             for (session, epoch, statuses) in sessions(terminal) {
-                let labels = terminal
-                    .core
-                    .as_ref()
-                    .map(|core| core.agent_labels(&session))
-                    .unwrap_or_default();
                 let reports = host
                     .agents
                     .iter()
@@ -202,8 +220,7 @@ impl Smoke {
                         }
                         let mut report = self.report(core_key(&host.host, &session, address), line);
                         let status = statuses.iter().find(|entry| entry.address == address);
-                        let labels = labels.get(address).copied().unwrap_or_default();
-                        describe(&mut report, status, labels);
+                        describe(&mut report, status);
                         Some(report)
                     })
                     .collect();
@@ -223,7 +240,7 @@ impl Smoke {
 
 /// A connected host's sessions whose agents are known now: name, core id and
 /// statuses. The shown one has none before its first list.
-fn sessions(terminal: &TerminalView) -> Vec<(String, String, Vec<CoreStatus>)> {
+pub(super) fn sessions(terminal: &TerminalView) -> Vec<(String, String, Vec<CoreStatus>)> {
     let Some(core) = &terminal.core else {
         return Vec::new();
     };

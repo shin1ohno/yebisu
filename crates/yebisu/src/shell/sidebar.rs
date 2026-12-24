@@ -21,7 +21,7 @@ pub(crate) mod forward_row;
 pub(crate) mod icons;
 pub(crate) mod long_press;
 pub(crate) mod model;
-mod pins;
+pub(crate) mod pins;
 pub(crate) mod target;
 pub(crate) mod view;
 
@@ -139,6 +139,13 @@ impl SidebarState {
 
     pub(crate) fn is_agent_pinned(&self, id: &AgentIdentity, boot: &str) -> bool {
         self.pin_index(id, boot).is_some()
+    }
+
+    /// What the Herdr 2 sessions said last about their terminals.
+    pub(crate) fn take_core_pins(&self, cores: BTreeMap<(String, String), pins::CorePins>) {
+        if let Ok(mut pins) = self.pins.try_borrow_mut() {
+            pins.take_cores(cores);
+        }
     }
 
     /// An agent's place among the pins, newest first; `None` when unpinned.
