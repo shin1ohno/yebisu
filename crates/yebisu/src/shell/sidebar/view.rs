@@ -16,7 +16,9 @@ use crate::{
     board::{Target, snapshot},
     layout::{SIDEBAR_HEADER_HEIGHT, SIDEBAR_HEADER_PADDING},
     shell::{
-        HerdrKind, filter,
+        HerdrKind,
+        digest::marks::Shown,
+        filter,
         herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
@@ -346,6 +348,7 @@ impl Smoke {
                     .font_weight(weight::SEMIBOLD)
                     .child("yebisu"),
             )
+            .children(self.digest_button(cx))
             .child(self.render_filter_field(cx))
             .child(self.render_new_space_button(cx))
             .into_any_element()
@@ -445,9 +448,17 @@ impl Smoke {
                 ListRow::Space(space) => list = list.child(self.space_row(&space, cx)),
             }
         }
+        let agents = self.shown_agents(agents, &query);
         if !agents.is_empty() {
             list = list.child(heading(AGENTS_HEADING));
             for line in &agents {
+                let line = match line {
+                    Shown::Live(line) => line,
+                    Shown::Lost(member) => {
+                        list = list.child(self.lost_row(member, cx));
+                        continue;
+                    }
+                };
                 if let Some(host) = hosts
                     .iter()
                     .find(|h| h.host == line.row.identity.host && h.kind == line.row.identity.kind)
@@ -798,6 +809,7 @@ impl Smoke {
                                         ),
                                     ),
                             )
+                            .children(self.new_mark(&id))
                             .child(
                                 div()
                                     .flex_none()

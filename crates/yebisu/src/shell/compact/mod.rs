@@ -104,6 +104,15 @@ impl Smoke {
         ))
     }
 
+    /// The drawer or the tab list covers the terminal.
+    pub(in crate::shell) fn compact_panel_open(&self) -> bool {
+        self.shell.single_pane.compact.panel.is_some()
+    }
+
+    pub(in crate::shell) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
+    }
+
     pub(super) fn sync_compact_panels(&mut self, window: &Window) {
         let active = self.compact_window_at(window);
         let compact = &mut self.shell.single_pane.compact;
@@ -200,9 +209,11 @@ impl Smoke {
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let digest = self.render_digest((0., 0.), window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
             .size_full()
             .pt(px(geometry.top))
             .pl(px(geometry.left))
@@ -231,15 +242,18 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_stale_notice(cx))
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))
+                    .children(self.render_digest_next(cx))
                     .child(rule())
                     .child(status)
                     .child(self.render_compact_keys(cx))
                     .children(panel)
                     .children(self.render_overflow_backdrop(cx))
-                    .children(overflow),
+                    .children(overflow)
+                    .children(digest),
             )
             .into_any_element()
     }
@@ -337,6 +351,8 @@ impl Smoke {
                         }
                     })),
             )
+            .children(self.digest_button(cx))
+            .children(self.finder_button(cx))
             .child(
                 div()
                     .id("shell-compact-more-actions")

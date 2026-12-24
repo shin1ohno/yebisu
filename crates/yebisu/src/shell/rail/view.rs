@@ -2,7 +2,7 @@
 //! `rail.rs` and `rail_badges.rs`; this file only draws them.
 use super::{
     DIVIDER_WIDTH, EDGE_PAD, FOOTER_BUTTON_HEIGHT, HOST_DIVIDER_MARGIN, ITEM_GAP,
-    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace,
+    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace, RailTarget,
     icons::{RailIcon, icon},
     menu::long_press_layer,
     rail_items, rail_metrics,
@@ -182,9 +182,15 @@ impl Smoke {
             .when(!agents.is_empty(), |list| {
                 list.child(divider())
                     .children(agents.iter().enumerate().map(|(index, item)| {
-                        rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
+                        let id = match &item.target {
+                            RailTarget::Agent { id, .. } => Some(id),
+                            _ => None,
+                        };
+                        let row = rail_item(items.len() + index + 1, item, &metrics, &measure, cx);
+                        self.mark_rail_item(id, row)
                     }))
             })
+            .children(self.lost_rail_items(cx))
             .child(self.shell.indicators.rail.thumb());
         let expand_reason =
             super::expand_unavailable(self.sidebar_user_mode(), self.shell.frame.sidebar_collapsed);
@@ -214,6 +220,8 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(header_control)
+                    .children(self.digest_button(cx))
+                    .children(self.finder_button(cx))
                     .child(divider().debug_selector(|| "rail-header-rule".to_owned())),
             )
             .child(list)

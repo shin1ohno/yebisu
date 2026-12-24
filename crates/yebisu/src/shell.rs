@@ -10,11 +10,13 @@
 pub(crate) mod add_host;
 pub(crate) mod attention;
 pub(crate) mod design;
+pub(crate) mod digest;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
 pub(crate) mod filter;
+pub(crate) mod finder;
 pub(crate) mod fit;
 pub(crate) mod footer;
 pub(crate) mod forward_sheet;
@@ -153,6 +155,8 @@ pub(crate) struct ShellState {
     pub(crate) sidebar: sidebar::SidebarState,
     /// The agents that wait for the user, across hosts.
     pub(crate) attention: attention::AttentionState,
+    /// What each agent did since it was last on the screen.
+    pub(crate) digest: digest::DigestState,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,

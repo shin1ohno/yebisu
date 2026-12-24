@@ -12,7 +12,7 @@ use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
 
 impl Smoke {
-    pub(super) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
+    pub(crate) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);
@@ -78,6 +78,14 @@ impl Smoke {
         {
             self.actions.palette.retiring = None;
         }
+        // A row of the finder names its own connection, so a change of the
+        // one shown, a lost link for example, does not end the search.
+        let owner = self.palette_owner();
+        if let Some(session) = self.actions.palette.session.as_mut()
+            && session.finder.is_some()
+        {
+            session.owner = owner;
+        }
         let Some(session) = self.actions.palette.session.as_ref() else {
             return;
         };
@@ -102,6 +110,10 @@ impl Smoke {
                 self.retire_palette_in_window(cx);
                 self.terminal.restore_keys = true;
             }
+            return;
+        }
+        if session.finder.is_some() {
+            self.reconcile_finder(cx);
             return;
         }
         let query = session.field.read(cx).query().map(str::to_owned);
@@ -133,6 +145,19 @@ impl Smoke {
         self.toggle_palette_with_policy(window, cx, false, entry)
     }
 
+    /// The finder is a palette session with rows of its own. It opens over a
+    /// terminal that has no link too: that is when another host is looked for.
+    pub(crate) fn open_finder_session(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
+        if self.terminal.open && !self.input_modal() && self.find.is_none() {
+            self.terminal_focus.focus(window, cx);
+        }
+        self.toggle_palette_with_policy(window, cx, false, Entry::Finder)
+    }
+
     pub(crate) fn toggle_palette_from_prefix(
         &mut self,
         window: &mut Window,
@@ -152,6 +177,7 @@ impl Smoke {
             self.close_palette_for(window, cx, "toggle");
             return Ok(());
         }
+        let finder = matches!(entry, Entry::Finder);
         let reopening = self
             .actions
             .palette
@@ -190,13 +216,14 @@ impl Smoke {
             || self.find.is_some()
             || self.native_field_open()
             || !focused
-            || !(if prefix {
-                actions::catalog_for_keys(&self.terminal, &self.actions, true)
-            } else {
-                self.palette_catalog()
-            })
-            .iter()
-            .any(|row| row.info.command == Command::Palette && row.available)
+            || !(finder && self.terminal.open)
+                && !(if prefix {
+                    actions::catalog_for_keys(&self.terminal, &self.actions, true)
+                } else {
+                    self.palette_catalog()
+                })
+                .iter()
+                .any(|row| row.info.command == Command::Palette && row.available)
         {
             self.terminal.live.status = "Command palette unavailable in this context".into();
             cx.notify();
@@ -208,6 +235,9 @@ impl Smoke {
         };
         self.actions.palette.identity = identity;
         let field = cx.new(Field::new);
+        if finder {
+            field.update(cx, |field, _| field.finder = true);
+        }
         if reopening {
             field.update(cx, |field, _| {
                 field
@@ -231,7 +261,11 @@ impl Smoke {
             qa
         };
         let subscription = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
+            let finder = this.finder_open();
             match event {
+                Event::Changed if finder => this.finder_changed(),
+                Event::Navigate(backward) if finder => this.finder_navigate(*backward, cx),
+                Event::Activate if finder => this.finder_activate(window, cx),
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
                     let rows = this.palette_catalog();
@@ -274,6 +308,7 @@ impl Smoke {
             selected,
             scroll: gpui::ScrollHandle::new(),
             notice: None,
+            finder: finder.then(crate::shell::finder::Picker::default),
             retirement_prepared: false,
             retirement_frame: None,
             #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
@@ -463,7 +498,7 @@ impl Smoke {
             }
         }
     }
-    pub(super) fn palette_owner(&self) -> Owner {
+    pub(crate) fn palette_owner(&self) -> Owner {
         Owner {
             host: self.terminal.reconnect.target.clone(),
             generation: self.terminal.link.generation,

@@ -328,6 +328,7 @@ impl Smoke {
     ) -> AnyElement {
         // Before any element: the rename field follows its anchor (B-5).
         self.rename_frame_tick(window, cx);
+        self.digest_tick(window, cx);
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         if self.compact_window_at(window) {
@@ -391,12 +392,14 @@ impl Smoke {
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
                         .children(self.render_url_card(window, cx))
+                        .children(self.render_stale_notice(cx))
                         .children(self.render_waiting_inbox(cx)),
                 ),
                 ColumnSlot::EditBar => column,
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
                 ColumnSlot::StatusBar => column
                     .children(self.render_next_bar(cx))
+                    .children(self.render_digest_next(cx))
                     .child(rule())
                     .children(self.render_status_bar(window, cx)),
             };
@@ -429,6 +432,7 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
+        let digest = self.render_digest((layout.tab_row.y, 0.), window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -438,12 +442,14 @@ impl Smoke {
             .bg(rgb(color::BACKGROUND))
             .text_color(rgb(color::TEXT))
             .relative()
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
             .child(columns)
             .children(dock)
             .when_some(layout.key_band, |frame, band| {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
+            .children(digest)
             .into_any_element()
     }
 

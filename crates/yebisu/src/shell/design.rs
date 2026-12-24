@@ -21,6 +21,19 @@ pub(crate) enum Inbox {
     Main,
 }
 
+/// The summary of what happened since the owner last looked (`digest`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum Digest {
+    #[default]
+    Off,
+    /// Only when its control is pressed.
+    Asked,
+    /// Also by itself, after the owner was away for `digest_after_min`.
+    OnReturn,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(all(test, ux_lab), serde(default, deny_unknown_fields))]
@@ -44,6 +57,20 @@ pub(crate) struct Design {
     pub(crate) next_bar: bool,
     /// After an answer in the terminal, the next waiting agent opens.
     pub(crate) auto_advance: bool,
+    /// What waits, failed and finished since the last look, on one page.
+    pub(crate) digest: Digest,
+    pub(crate) digest_after_min: u64,
+    /// "6 left · Next" while the agents of the summary are gone through.
+    pub(crate) digest_walk: bool,
+    /// One search for agents, spaces and hosts, drawn here at every width,
+    /// in place of the native panel that filters the sidebar.
+    pub(crate) finder: bool,
+    /// Agents of a host whose link was lost stay in the lists, greyed.
+    pub(crate) keep_lost: bool,
+    /// "Not live since 09:41 · Reconnect" over an old terminal picture.
+    pub(crate) stale_notice: bool,
+    /// "New" on agents that finished or failed since they were last shown.
+    pub(crate) new_marks: bool,
 }
 
 impl Default for Design {
@@ -60,6 +87,13 @@ impl Default for Design {
             guard_ms: 350,
             next_bar: false,
             auto_advance: false,
+            digest: Digest::Off,
+            digest_after_min: 30,
+            digest_walk: false,
+            finder: false,
+            keep_lost: false,
+            stale_notice: false,
+            new_marks: false,
         }
     }
 }
@@ -68,6 +102,16 @@ impl Design {
     /// Whether waiting terminals are read before they are opened.
     pub(crate) fn reads_questions(&self) -> bool {
         self.inbox != Inbox::None
+    }
+
+    /// Whether anything needs to know what each agent did since it was last
+    /// shown, or what a lost host last reported (`digest::Smoke::digest_tick`).
+    pub(crate) fn remembers_agents(&self) -> bool {
+        self.digest != Digest::Off
+            || self.finder
+            || self.keep_lost
+            || self.stale_notice
+            || self.new_marks
     }
 }
 
