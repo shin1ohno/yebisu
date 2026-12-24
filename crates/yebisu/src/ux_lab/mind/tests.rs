@@ -11,6 +11,7 @@ fn line(text: &str) -> Words {
         contrast: 12.0,
         tint: None,
         filled: false,
+        ground: 0.1,
         ease: 1.0,
     }
 }

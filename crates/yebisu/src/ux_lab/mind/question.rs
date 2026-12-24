@@ -140,7 +140,7 @@ pub(crate) fn paragraph(lines: &[Words], end: usize) -> usize {
 }
 
 /// Letters and digits alone: how print is broken and spaced does not matter.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_whitespace())
         .flat_map(char::to_lowercase)

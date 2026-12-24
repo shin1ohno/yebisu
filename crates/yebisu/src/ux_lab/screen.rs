@@ -337,11 +337,16 @@ impl Screen {
                 marks,
             }
         });
-        look.map_err(|e| failed("look", e))
+        let mut look = look.map_err(|e| failed("look", e))?;
+        self.hands.search.cover(&mut look);
+        Ok(look)
     }
 
     /// The control a touch at `at` would press, by the app's own hit test.
     pub(crate) fn control_at(&mut self, at: Point<Pixels>) -> Option<String> {
+        if self.hands.search.is_up() {
+            return self.hands.search.name_at(at);
+        }
         let window = self.hands.window;
         let found = self.hands.cx.update_window(window, |_, window, _| {
             window.drawn_hits_at(at).iter().find_map(|id| {

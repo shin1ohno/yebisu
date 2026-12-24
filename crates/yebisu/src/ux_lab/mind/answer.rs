@@ -261,24 +261,14 @@ impl Mind<'_> {
             p.terminal.is_some() && p.terminal_text() != before && !p.lines.is_empty()
         })?;
         self.opened_at = self.now();
-        if question::asked(&self.pic.lines).is_none() && changed {
+        if thing.asks() && question::asked(&self.pic.lines).is_none() && changed {
             // The first picture may be of the agent shown before; the rest of
             // the new one follows within a round trip.
             self.watch(patience / 2.0, "the question", |p| {
                 question::asked(&p.lines).is_some()
             })?;
         }
-        let who = match thing.does {
-            Does::Next => Who {
-                name: thing
-                    .words
-                    .get(1)
-                    .map(|w| w.text.trim().into())
-                    .unwrap_or_default(),
-                place: None,
-            },
-            _ => thing.who(),
-        };
+        let who = thing.who();
         if question::asked(&self.pic.lines).is_some() {
             let took = self.now() - start;
             self.opening += (took - self.opening) * 0.3;

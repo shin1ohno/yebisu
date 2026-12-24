@@ -60,6 +60,9 @@ pub(crate) struct Words {
     pub(crate) tint: Option<Tint>,
     /// The colour behind it is a strong one, as on a badge.
     pub(crate) filled: bool,
+    /// How light the ground behind it is, 0 to 1: the row now shown differs
+    /// from its neighbours in this.
+    pub(crate) ground: f32,
     /// How well it can be read (`Person::ease`); above 0 always.
     pub(crate) ease: f64,
 }
@@ -113,8 +116,25 @@ impl Thing {
                     place: None,
                 }
             }
+            (Does::Next, _) => Who {
+                name: self.next_name(),
+                place: None,
+            },
             (_, place) => Who { name, place },
         }
+    }
+
+    /// Of "3 waiting · Fix the login page · Next": the name.
+    fn next_name(&self) -> String {
+        let other = |w: &&Words| {
+            let text = w.text.to_lowercase();
+            !knows::calls(&text) && !text.starts_with("next") && !text.contains(" · ")
+        };
+        let names = self.words.iter().filter(other);
+        names
+            .max_by_key(|w| w.text.chars().count())
+            .map(|w| w.text.trim().to_owned())
+            .unwrap_or_default()
     }
 
     pub(crate) fn text(&self) -> String {
@@ -134,7 +154,7 @@ pub(crate) struct Who {
 }
 
 /// Whether two texts can be the same one, cut at different places.
-fn agree(a: &str, b: &str) -> bool {
+pub(crate) fn agree(a: &str, b: &str) -> bool {
     let short = |t: &str| t.trim_end_matches(['…', '.']).trim_end().to_owned();
     let (cut_a, cut_b) = (a.ends_with('…'), b.ends_with('…'));
     let (a, b) = (short(a), short(b));
@@ -182,6 +202,18 @@ fn holds(outer: &Rect, inner: &Rect) -> bool {
         && outer.bottom() >= inner.bottom() - 0.5
 }
 
+/// The state a group's heading gives its rows, such as "FAILED · 2".
+fn heading_above(words: &[Words], at: Rect) -> Option<State> {
+    let above =
+        |w: &&Words| w.at.bottom() <= at.y + 2.0 && w.at.x >= at.x - 4.0 && w.at.x < at.x + 60.0;
+    let heads = words.iter().filter(above).filter(|w| {
+        let letters = w.text.chars().filter(|c| c.is_alphabetic());
+        letters.clone().count() > 2 && letters.clone().all(|c| !c.is_lowercase())
+    });
+    let nearest = heads.max_by(|a, b| a.at.y.total_cmp(&b.at.y))?;
+    knows::state_in(&nearest.text)
+}
+
 /// The largest full-width band of `at` that no control of `over` lies on.
 fn free_part(at: Rect, over: &[Rect]) -> Rect {
     let mut edges = vec![at.y, at.bottom()];
@@ -227,6 +259,7 @@ impl Picture {
                     contrast: seen.contrast,
                     tint: behind.or(own),
                     filled: behind.is_some(),
+                    ground: (seen.bg.r + seen.bg.g + seen.bg.b) / 3.0,
                     ease,
                 })
             })
@@ -258,9 +291,13 @@ impl Picture {
             };
             let mut mine: Vec<Words> = words.iter().filter(|w| on(w)).cloned().collect();
             in_reading_order(&mut mine);
+            let mine = rejoin(mine);
             let mut state = mine.iter().find_map(|w| knows::state_word(&w.text));
-            if *does == Does::Card {
+            if matches!(does, Does::Card | Does::Next) {
                 state = Some(State::Waiting);
+            }
+            if state.is_none() && *does == Does::Agent {
+                state = heading_above(&words, *at);
             }
             if state.is_none() && matches!(does, Does::Agent | Does::Tab) {
                 state = look
@@ -334,6 +371,10 @@ impl Picture {
         self.things.iter().filter(move |t| t.does == does)
     }
 
+    pub(crate) fn first(&self, does: Does) -> Option<Thing> {
+        self.doing(does).next().cloned()
+    }
+
     /// What the terminal shows, to tell whether it changed.
     pub(crate) fn terminal_text(&self) -> String {
         join(self.lines.iter())
@@ -346,10 +387,17 @@ impl Picture {
             .collect()
     }
 
-    /// Every readable word, for a comparison of two looks.
-    pub(crate) fn all(&self) -> impl Iterator<Item = &Words> {
-        let on = self.things.iter().flat_map(|t| t.words.iter());
-        on.chain(&self.loose).chain(&self.lines)
+    /// The one of its kind that stands out from the others by its ground: the
+    /// space or tab shown now.
+    pub(crate) fn current(&self, does: Does) -> Option<&Thing> {
+        let ground = |t: &Thing| t.words.first().map(|w| w.ground);
+        let mut all: Vec<(&Thing, f32)> = self
+            .doing(does)
+            .filter_map(|t| Some((t, ground(t)?)))
+            .collect();
+        all.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let ((_, usual), (lightest, light)) = (all.first()?, all.last()?);
+        (light - usual > 0.02).then_some(*lightest)
     }
 }
 
@@ -367,6 +415,32 @@ fn in_reading_order(words: &mut [Words]) {
             start = index;
         }
     }
+}
+
+/// Joins neighbours of one print that differ only in their font, such as
+/// Japanese and Latin letters in one name.
+fn rejoin(words: Vec<Words>) -> Vec<Words> {
+    let mut joined: Vec<Words> = Vec::with_capacity(words.len());
+    for next in words {
+        if let Some(last) = joined.last_mut() {
+            let gap = next.at.x - last.at.right();
+            let row = (next.at.centre().1 - last.at.centre().1).abs() < next.size * 0.5;
+            let print = next.size == last.size
+                && next.tint == last.tint
+                && next.filled == last.filled
+                && (next.contrast - last.contrast).abs() < 0.5;
+            if row && print && gap > -next.size && gap < next.size * 0.7 {
+                if gap > next.size * 0.25 {
+                    last.text.push(' ');
+                }
+                last.text.push_str(&next.text);
+                last.at.w = next.at.right() - last.at.x;
+                continue;
+            }
+        }
+        joined.push(next);
+    }
+    joined
 }
 
 /// Joins the runs of one terminal row; a wide gap parts two panes.

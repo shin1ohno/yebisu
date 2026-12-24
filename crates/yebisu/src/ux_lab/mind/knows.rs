@@ -45,7 +45,11 @@ pub(crate) enum Does {
     ClearSearch,
     /// Opens the agent shown before.
     Back,
-    /// Marks the morning summary as read.
+    /// The name of the agent shown, above its terminal.
+    Title,
+    /// Opens the summary of what happened since the last look.
+    Digest,
+    /// Marks that summary as read.
     Seen,
     NewSpace,
     /// Splits the shown tab.
@@ -54,6 +58,8 @@ pub(crate) enum Does {
     More,
     /// One action of an open menu, told by its words.
     MenuItem,
+    /// Shows or hides the software keyboard.
+    Keyboard,
     /// The terminal itself: a tap gives it the keyboard.
     Terminal,
     Reconnect,
@@ -74,12 +80,18 @@ const CONTROLS: &[(&str, Does)] = &[
     ("attention-close", Does::PutAside),
     ("attention-next", Does::Next),
     ("attention-reply-", Does::Reply),
+    ("digest-close", Does::PutAside),
+    ("digest-next", Does::Next),
     ("digest-open-", Does::Agent),
+    ("digest-reconnect-", Does::Reconnect),
     ("digest-seen", Does::Seen),
+    ("digest-show", Does::Digest),
     ("edit-bar-", Does::Edit),
     ("filter-clear", Does::ClearSearch),
+    ("finder-backdrop", Does::Other),
     ("finder-close", Does::ClearSearch),
     ("finder-field", Does::SearchField),
+    ("finder-host-", Does::Host),
     ("finder-open", Does::Search),
     ("finder-row-", Does::Agent),
     ("finder-space-", Does::Space),
@@ -87,11 +99,15 @@ const CONTROLS: &[(&str, Does)] = &[
     ("native-search-close", Does::ClearSearch),
     ("native-search-field", Does::SearchField),
     ("native-search-row-", Does::Agent),
+    ("native-search-space-", Does::Space),
     ("new-space-", Does::MenuItem),
     ("pad-answer-", Does::AnswerShown),
+    ("pad-keyboard", Does::Keyboard),
     ("pad-reply", Does::Reply),
     ("pane-close", Does::Harm),
+    ("pane-next", Does::Next),
     ("pane-resize", Does::Other),
+    ("pane-title", Does::Title),
     ("rail-item-", Does::Agent),
     ("shell-compact-backdrop", Does::CloseList),
     ("shell-compact-close-menu", Does::CloseList),
@@ -117,12 +133,16 @@ const CONTROLS: &[(&str, Does)] = &[
     ("sidebar-core-agent-", Does::Agent),
     ("sidebar-core-space-", Does::Space),
     ("sidebar-host-", Does::Host),
+    ("sidebar-lost-", Does::Other),
     ("sidebar-search", Does::Search),
     ("sidebar-space-", Does::Space),
     ("sidebar-space-name-", Does::Space),
+    ("stale-reconnect", Does::Reconnect),
     ("terminal-input", Does::Terminal),
     ("url-card-", Does::Edit),
     ("waiting-count", Does::ShowWaiting),
+    ("waiting-list-close", Does::PutAside),
+    ("waiting-row-", Does::Card),
     // keep-sorted end
 ];
 

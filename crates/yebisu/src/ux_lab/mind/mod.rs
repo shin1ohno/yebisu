@@ -10,11 +10,14 @@
 //! act.rs       time, eyes, fingers and keys: every act costs seconds
 //! attend.rs    reading one thing while other things change
 //! answer.rs    the main chain: find who waits, read, answer
-//! find.rs      catching up, finding an agent and going back
+//! find.rs      catching up, finding an agent and going back, a lost host
+//! chores.rs    starting, prompting, copying, following a link, comparing
 //! ```
 mod act;
 mod answer;
 mod attend;
+mod chores;
+mod find;
 mod knows;
 mod picture;
 mod question;
@@ -87,6 +90,8 @@ pub(crate) struct Mind<'a> {
     alert: bool,
     /// The list was followed down, and up, to its end without a find.
     scanned: (bool, bool),
+    /// The last tap hit something else; what it says there.
+    missed_tap: Option<String>,
     /// The list was flicked and may still roll.
     rolling: bool,
     /// Flicks it takes to reach the agents, as experienced.
@@ -124,6 +129,7 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
         visited: HashSet::new(),
         alert: false,
         scanned: (false, false),
+        missed_tap: None,
         rolling: false,
         flicks: 1.0,
     };
@@ -133,14 +139,29 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
             reading,
             meant,
         } => mind.answer_all(*count, reading.as_deref(), meant),
-        _ => Err(Stop::Failed("no way to pursue this goal yet".into())),
+        Goal::CatchUp { states } => mind.catch_up(states),
+        Goal::Find { hint, back } => mind.find(hint, *back),
+        Goal::Compare { first, second } => mind.compare(first, second),
+        Goal::Start { host, app } => mind.start(host, app),
+        Goal::Prompt {
+            agent,
+            text,
+            picture,
+        } => mind.prompt(agent, text, *picture),
+        Goal::Copy { agent, marker } => mind.copy(agent, marker),
+        Goal::Link { agent, marker } => mind.follow_link(agent, marker),
+        Goal::Recover { host, meant } => mind.recover(host, meant),
     };
     match ended {
-        Ok(()) => mind.out.belief.done = true,
+        // The other goals say themselves whether they were reached.
+        Ok(()) => {
+            mind.out.belief.done |= matches!(goal, Goal::Answer { .. } | Goal::Recover { .. })
+        }
         Err(Stop::Limit) => mind.note("gave up", String::new()),
         Err(Stop::Failed(why)) => mind.note("failed", why),
     }
     if std::env::var_os("YEBISU_UX_STEPS").is_some() {
+        println!("{}", serde_json::to_string(goal).unwrap_or_default());
         tell(&mind.out);
     }
     mind.out

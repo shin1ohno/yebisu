@@ -200,7 +200,7 @@ impl Mind<'_> {
     // Fingers
 
     /// The hand leaves the hardware keyboard for the glass.
-    fn to_glass(&mut self) -> Go {
+    pub(super) fn to_glass(&mut self) -> Go {
         if std::mem::take(&mut self.on_keys) {
             let seconds = self.person.homing();
             self.spend(seconds, "hand", "to the glass")?;
@@ -258,6 +258,8 @@ impl Mind<'_> {
             Some(hit) if knows::same_effect(hit, &thing.name) => {}
             Some(hit) => {
                 self.out.wrong_taps += 1;
+                let label = self.pic.find(hit).map(|t| t.label().to_owned());
+                self.missed_tap = Some(label.unwrap_or_default());
                 self.note("hit another", format!("{hit} for {}", thing.name));
             }
             None => {
@@ -430,7 +432,7 @@ impl Mind<'_> {
         while !self.screen.hands.keyboard.is_up() {
             if self.now() - start > 0.8 {
                 self.look()?;
-                let Some(terminal) = self.pic.doing(Does::Terminal).next().cloned() else {
+                let Some(terminal) = self.pic.first(Does::Terminal) else {
                     return Ok(false);
                 };
                 self.tap(&terminal)?;
@@ -491,6 +493,15 @@ impl Mind<'_> {
             .chain(beside.into_iter().flatten())
             .find(|k| person::key_rect(*k, window, height).holds(landing));
         Ok(hit)
+    }
+
+    pub(super) fn backspace(&mut self) -> Go {
+        let seconds = self.person.key();
+        self.wait(seconds)?;
+        self.out.keys += 1;
+        let hardware = self.keys() == Keys::Hardware;
+        self.screen.hands.press(keystroke('\u{8}'), hardware);
+        Ok(())
     }
 
     /// Types `text` where the typing goes now.

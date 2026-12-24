@@ -16,6 +16,7 @@ mod mind;
 #[allow(dead_code)]
 mod person;
 mod screen;
+mod search_panel;
 mod sight;
 mod tasks;
 mod world;
