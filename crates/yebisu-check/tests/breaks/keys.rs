@@ -252,6 +252,23 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
         table(
+            json!({"check":"hardware_typing", "min":3}),
+            vec![
+                ("while composing", Pass, start().reading("かなえ")),
+                ("two keys", Pending, start().types("ab")),
+                (
+                    "the software keyboard",
+                    Pending,
+                    from(Origin::Software, start().types("abc")),
+                ),
+                (
+                    "a test",
+                    Pending,
+                    from(Origin::Synthetic, start().types("abc")),
+                ),
+            ],
+        ),
+        table(
             json!({"check":"modifier_first", "chord":"ctrl-g"}),
             vec![
                 (

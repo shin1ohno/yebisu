@@ -62,6 +62,26 @@ pub fn tables() -> Vec<Table> {
                     converted().asks(0, 11).asks(11, 11).confirm(TEXT),
                 ),
                 (
+                    "a caret drawn as a line and offered as a cell",
+                    Pass,
+                    converted()
+                        .add(Event::Candidate {
+                            range: (11, 11),
+                            offered: drawn(11, 11),
+                            painted: Some(Rect {
+                                w: 0.0,
+                                ..drawn(11, 11)
+                            }),
+                            area: AREA,
+                        })
+                        .confirm(TEXT),
+                ),
+                (
+                    "only the first character of the clause",
+                    Fail,
+                    start().mark(TEXT, MIDDLE).asks_and_gets(3, 7, drawn(3, 4)),
+                ),
+                (
                     "at the cursor instead",
                     Fail,
                     start().mark(TEXT, MIDDLE).asks_and_gets(3, 7, cursor()),
@@ -164,6 +184,35 @@ pub fn tables() -> Vec<Table> {
                         .confirm(TEXT),
                 ),
                 ("not turned", Pending, from_portrait().confirm(TEXT)),
+            ],
+        ),
+        table(
+            json!({"check":"candidate_on_clause", "after":{"is":"turned","to":"landscape"}}),
+            vec![
+                (
+                    "asked again in landscape",
+                    Pass,
+                    from_portrait().landscape().asks(3, 7).confirm(TEXT),
+                ),
+                (
+                    "asked again only after turning back",
+                    Pending,
+                    from_portrait()
+                        .landscape()
+                        .portrait()
+                        .asks(3, 7)
+                        .confirm(TEXT),
+                ),
+                (
+                    "at the cursor in landscape",
+                    Fail,
+                    from_portrait().landscape().asks_and_gets(3, 7, cursor()),
+                ),
+                (
+                    "turned to portrait only",
+                    Pending,
+                    from_portrait().confirm(TEXT),
+                ),
             ],
         ),
         table(
@@ -550,8 +599,8 @@ pub fn tables() -> Vec<Table> {
                     converted().got_text("きょうは").confirm(TEXT),
                 ),
                 (
-                    "confirmed twice",
-                    Fail,
+                    "two parts, each once",
+                    Pass,
                     converted()
                         .confirm(TEXT)
                         .mark("二回目", (0, 3))
@@ -631,6 +680,15 @@ fn clause_deleted() -> Vec<(&'static str, crate::support::Want, Tape)> {
             selected().mark("かな変換", (4, 4)),
         ),
         ("lost after the delete", Fail, deleted().discard()),
+        (
+            "typing confirms the rest and starts the next one",
+            Pass,
+            deleted()
+                .commit("かな変換", true, true)
+                .got_text("かな変換")
+                .mark("も", (1, 1))
+                .confirm("も"),
+        ),
         ("not edited yet", Pending, deleted()),
         (
             "confirmed with the emoji",

@@ -289,6 +289,28 @@ pub(super) fn repeats_until_release(
     }
 }
 
+pub(super) fn hardware_typing(seen: &Seen<'_>, min: usize) -> Verdict {
+    let released = seen
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event,
+                Event::Key {
+                    phase: KeyPhase::Up,
+                    origin: Origin::Hardware,
+                    ..
+                }
+            )
+        })
+        .count();
+    if min > 0 && released >= min {
+        Verdict::Pass
+    } else {
+        Verdict::Pending
+    }
+}
+
 /// The hand let go of the modifier while the key of `name` was still down.
 /// Only a stimulus: it never fails.
 pub(super) fn modifier_first(seen: &Seen<'_>, name: &str) -> Verdict {

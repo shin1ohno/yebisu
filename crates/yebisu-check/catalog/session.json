@@ -1,1 +1,994 @@
-{"id":"0","stages":[],"gestures":[]}
+{
+  "id": "first-ten-minutes",
+  "stages": [
+    { "id": "start", "title": "アプリが自分で確かめること", "setup": ["手は使いません。画面を開いたままにします。"] },
+    {
+      "id": "keys",
+      "title": "外付けキーボードで英字と記号を打つ",
+      "setup": [
+        "iPad に外付けキーボードをつなぎます。",
+        "入力を英字に切り替えます。",
+        "Esc キーのないキーボードでは、Esc を使う手順で「今はできない」を選びます。"
+      ],
+      "needs": ["hardware_keyboard"]
+    },
+    {
+      "id": "ime",
+      "title": "外付けキーボードで日本語を変換する",
+      "setup": [
+        "キーボードはつないだまま、入力を日本語のローマ字入力に切り替えます。",
+        "画面の向きのロックを外し、iPad を縦向きにします。"
+      ],
+      "needs": ["hardware_keyboard", "japanese_input"]
+    }
+  ],
+  "gestures": [
+    {
+      "id": "start.build",
+      "stage": "start",
+      "title": "ビルドと機種の記録",
+      "steps": ["何もせずに待ちます。"],
+      "seconds": 5,
+      "prepare": [
+        { "do": "auto", "name": "build_identity" },
+        { "do": "auto", "name": "device_model" },
+        { "do": "auto", "name": "os_version" }
+      ],
+      "claims": [
+        {
+          "items": [
+            "dc-p4/1.4", "dc-log-p8/log-2.3", "dc-log-p8/p8-setup.5", "dc-menu-inactive/153-prep.3", "dc-p0p1/p1.13",
+            "dc-p13/1.3", "dc-p3/8.1", "dc-p5p6/p6-6.10", "dc-p7/8.5", "dc-p9p10/p9-1.4", "p15h/seq-1.3", "pal/record.2",
+            "s156/hw-5.3", "s156/mx-pre.4"
+          ],
+          "say": "機種名の記録",
+          "source": "auto",
+          "checks": [{ "check": "auto", "name": "device_model" }]
+        },
+        {
+          "items": [
+            "dc-p4/1.4", "dc-log-p8/log-2.4", "dc-log-p8/p8-setup.6", "dc-menu-inactive/153-prep.3", "dc-p0p1/p1.14",
+            "dc-p13/1.3", "dc-p3/8.2", "dc-p5p6/p6-6.10", "dc-p7/8.10", "dc-p9p10/p9-1.5", "p15h/seq-1.4",
+            "pal/record.3", "s156/hw-5.4", "s156/mx-pre.5"
+          ],
+          "say": "iPadOS の版の記録",
+          "source": "auto",
+          "checks": [{ "check": "auto", "name": "os_version" }]
+        },
+        {
+          "items": ["dc-p4/1.4", "p15h/seq-1.1", "pal/record.1", "s156/hw-5.6", "s156/sdk-pre.1"],
+          "say": "入れたビルドのコミットの記録",
+          "source": "auto",
+          "checks": [{ "check": "auto", "name": "build_identity" }]
+        }
+      ]
+    },
+    {
+      "id": "keys.printf",
+      "stage": "keys",
+      "title": "コマンドを1行打つ",
+      "steps": [
+        "端末を指で1回タップします。",
+        "下の行を打ちます。打ち間違えたら Backspace で直します。",
+        "行の最後に z を余分に打ち、Backspace を1回押します。",
+        "Return を1回押します。"
+      ],
+      "text": "printf 'M1-once\\n'",
+      "seconds": 50,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/2.3"],
+          "say": "打ったコマンドの行の数",
+          "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "lands_in", "at": "h1/p1" },
+            {
+              "check": "answer", "question": "lines", "is": ["one_each", "output_twice", "no_output"],
+              "unsure": ["unseen"]
+            }
+          ]
+        },
+        {
+          "items": ["dc-p4/2.4"],
+          "say": "コマンドの出力の行の数",
+          "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "lands_in", "at": "h1/p1" },
+            {
+              "check": "answer", "question": "lines", "is": ["one_each", "command_twice", "z_left"],
+              "unsure": ["unseen"]
+            }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.4"],
+          "say": "プロンプトでの Backspace",
+          "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "answer", "question": "lines", "is": ["one_each", "output_twice"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "lines",
+          "ask": "画面に出ている行はどれですか",
+          "choices": [
+            { "id": "command_twice", "label": "printf の行が2行以上ある" },
+            { "id": "output_twice", "label": "M1-once だけの行が2行以上ある" },
+            { "id": "one_each", "label": "printf の行と、M1-once だけの行が1行ずつある" },
+            { "id": "z_left", "label": "printf の行の終わりに z がある" },
+            { "id": "no_output", "label": "M1-once だけの行がない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.text",
+      "stage": "keys",
+      "title": "英字、記号、空白を打つ",
+      "steps": ["下の文字を打ちます。打ち間違えたら Backspace で直します。", "Return は押しません。"],
+      "text": "fresh-156; Kilo (maru), ok?",
+      "seconds": 40,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/2.5", "dc-p4/2.6"],
+          "say": "1打鍵ごとに届いた文字（英字、記号、空白）",
+          "source": "hand",
+          "checks": [
+            { "check": "each_press_once", "min": 24 },
+            { "check": "text_once", "text": "; Kilo (maru), ok?" },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["s156/mx-1.1"],
+          "say": "fresh-156 が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "each_press_once", "min": 9 },
+            { "check": "text_once", "text": "fresh-156" },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.emoji",
+      "stage": "keys",
+      "title": "絵文字を1つ入れる",
+      "steps": ["地球儀キーを押しながら E を押し、絵文字の一覧を開きます。", "好きな絵文字を1つだけ、1回タップします。"],
+      "seconds": 15,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/2.7", "dc-p4/2.8"],
+          "say": "選んだ絵文字が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "text_once" },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.cat",
+      "stage": "keys",
+      "title": "cat の中で行を直す",
+      "steps": [
+        "neko と打ちます。",
+        "続けて x を打ち、Backspace を1回押し、Return を1回押します。",
+        "左、右、上、下の矢印キーを1回ずつ押します。",
+        "Control を押しながら C を1回押します。"
+      ],
+      "text": "neko",
+      "seconds": 50,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "report_keys", "host": "h1", "on": false },
+        { "do": "shell", "host": "h1", "line": "cat" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/3.1"],
+          "say": "cat の中での Backspace",
+          "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 12 },
+            { "check": "line_once", "line": "neko" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "neko", "is": ["two"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.2"],
+          "say": "1打鍵ごとに届いた矢印キー",
+          "source": "hand",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "left", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "right", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "up", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "down", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 12 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.3"],
+          "say": "cat が返した行の数",
+          "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 12 },
+            { "check": "line_once", "line": "neko" },
+            { "check": "answer", "question": "neko", "is": ["two"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.6"],
+          "say": "Control+C のあとの端末",
+          "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "ctrl-c", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "exactly": 1 },
+              "what": { "is": "key_received", "chord": "ctrl-c", "phase": "down" }
+            },
+            { "check": "answer", "question": "after", "is": ["prompt"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["s156/hw-7.29"],
+          "say": "キーの報告を止めた相手に届いた打鍵の数",
+          "source": "hand",
+          "checks": [
+            { "check": "each_press_once", "min": 12 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["s156/hw-7.30"],
+          "say": "キーの報告を止めた相手に、離したことが届かないこと",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 12 },
+            {
+              "check": "never", "what": { "is": "key_received", "phase": "up" },
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "neko",
+          "ask": "neko だけの行は、打った行も入れて何行ありますか",
+          "choices": [
+            { "id": "one", "label": "1行" },
+            { "id": "two", "label": "2行" },
+            { "id": "more", "label": "3行以上" },
+            { "id": "none", "label": "ない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        },
+        {
+          "id": "after",
+          "ask": "Control+C のあと、いちばん下の行はどうなりましたか",
+          "choices": [
+            { "id": "cat", "label": "何も変わらなかった" },
+            { "id": "other", "label": "別の表示になった" },
+            { "id": "prompt", "label": "新しいプロンプトが1つ出た" },
+            { "id": "prompts", "label": "新しいプロンプトが2つ以上出た" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.arrow_held",
+      "stage": "keys",
+      "title": "矢印キーを押し続ける",
+      "steps": ["上の矢印キーを2秒ほど押し続けます。", "離して、そのまま待ちます。"],
+      "seconds": 20,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/3.8", "dc-p4/4.4"],
+          "say": "押している間のくり返し",
+          "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.9"],
+          "say": "離したあとのくり返し",
+          "source": "hand",
+          "checks": [{ "check": "repeats_until_release", "chord": "up", "min": 15 }]
+        },
+        {
+          "items": ["dc-p4/4.3", "s156/hw-7.27", "dc-p4/4.5", "s156/hw-7.28"],
+          "say": "押したことと離したことが届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<up>{repeats}<up:up>" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.ctrl_held",
+      "stage": "keys",
+      "title": "Control を先に離す",
+      "steps": [
+        "Control と G を一緒に、1秒ほど押し続けます。",
+        "Control だけを先に離し、次に G を離します。",
+        "J を1回打ちます。"
+      ],
+      "seconds": 25,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/4.7"],
+          "say": "Control+G のくり返し",
+          "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/4.6", "dc-p4/4.8"],
+          "say": "Control+G を押したことと離したことが届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.10"],
+          "say": "Control を先に離したあとの J",
+          "source": "hand",
+          "checks": [
+            { "check": "modifier_first", "chord": "ctrl-g" },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.escape",
+      "stage": "keys",
+      "title": "エディタで Esc を押す",
+      "steps": ["I を1回押します。", "K を1回打ちます。", "Esc を1回押します。"],
+      "seconds": 25,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "shell", "host": "h1", "line": "edit" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/3.7"],
+          "say": "Esc のあとのエディタのモード",
+          "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 3 },
+            { "check": "receives", "at": "h1/p1", "stream": "ik<escape>" },
+            { "check": "answer", "question": "mode", "is": ["normal"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "mode",
+          "ask": "エディタの下に出ている文字はどれですか",
+          "choices": [
+            { "id": "insert", "label": "INSERT" },
+            { "id": "normal", "label": "NORMAL" },
+            { "id": "neither", "label": "どちらもない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.sentence",
+      "stage": "ime",
+      "title": "文を変換し、途中の文節を選ぶ",
+      "steps": [
+        "下の文を打ち、スペースで変換します。",
+        "右の矢印キーで「日本語を」の文節を選びます。",
+        "スペースで候補を出し、候補ウィンドウの場所を見ます。",
+        "Return を1回押して確定します。"
+      ],
+      "text": "きょうはにほんごをにゅうりょくする",
+      "seconds": 60,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/5.1"],
+          "say": "変換中の文の見え方",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "stays_marked", "field": "terminal" },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "marked", "field": "terminal", "contains": "日本語" }
+            },
+            { "check": "answer", "question": "text", "is": ["whole"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.2"],
+          "say": "候補ウィンドウの場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
+            { "check": "candidate_on_clause" },
+            { "check": "answer", "question": "candidates", "is": ["clause"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.3"],
+          "say": "確定した文と届いた文が同じこと",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "marked", "field": "terminal", "contains": "日本語" }
+            },
+            {
+              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal" },
+              "until": { "is": "committed", "field": "terminal" }
+            },
+            { "check": "confirmed_as_marked", "field": "terminal" },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.4"],
+          "say": "確定した文が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "marked", "field": "terminal", "contains": "日本語" }
+            },
+            { "check": "commits_arrive_once", "times": 1 },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "candidates",
+          "ask": "候補ウィンドウはどこに出ていましたか",
+          "choices": [
+            { "id": "end", "label": "文の終わりのそば" },
+            { "id": "cursor", "label": "カーソルの元の位置" },
+            { "id": "elsewhere", "label": "画面の別の場所" },
+            { "id": "clause", "label": "選んだ文節のそば" },
+            { "id": "missing", "label": "見えなかった" }
+          ]
+        },
+        {
+          "id": "text",
+          "ask": "確定するまで、変換中の文はどう見えていましたか",
+          "choices": [
+            { "id": "partly", "label": "一部が見えないときがあった" },
+            { "id": "whole", "label": "ずっと全部見えていた" },
+            { "id": "gone", "label": "全部が見えないときがあった" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.rotate",
+      "stage": "ime",
+      "title": "変換の途中で iPad を回す",
+      "steps": [
+        "下の文を打って変換し、右の矢印キーで「東京へ」の文節を選びます。",
+        "スペースで候補を出します。まだ確定しません。",
+        "iPad を横向きに回し、2秒待って候補ウィンドウの場所を見ます。",
+        "縦向きに戻し、2秒待って候補ウィンドウの場所を見ます。",
+        "Return を1回押して確定します。"
+      ],
+      "text": "あしたはとうきょうへしゅっちょうする",
+      "seconds": 85,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/6.1"],
+          "say": "iPad を回したあとの変換と、確定した文が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "follows", "first": { "is": "turned", "to": "landscape" },
+              "then": { "is": "turned", "to": "portrait" }
+            },
+            { "check": "composition_survives", "across": { "is": "rotated" }, "times": 2 },
+            { "check": "confirmed_as_marked", "field": "terminal" },
+            { "check": "commits_arrive_once", "times": 1 },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        },
+        {
+          "items": ["dc-p4/6.2"],
+          "say": "iPad を回したあとの選んだ文節",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
+            {
+              "check": "follows", "first": { "is": "turned", "to": "landscape" },
+              "then": { "is": "turned", "to": "portrait" }
+            },
+            { "check": "composition_survives", "across": { "is": "rotated" }, "times": 2 },
+            { "check": "candidate_on_clause", "after": { "is": "rotated" } }
+          ]
+        },
+        {
+          "items": ["dc-p4/6.7"],
+          "say": "横向きでの候補ウィンドウの場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "candidate_on_clause", "after": { "is": "turned", "to": "landscape" } },
+            { "check": "answer", "question": "landscape", "is": ["clause"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/6.8"],
+          "say": "横向きでの変換中の文の場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "candidate_on_clause", "after": { "is": "turned", "to": "landscape" } },
+            { "check": "answer", "question": "text", "is": ["both", "portrait_off"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/6.9"],
+          "say": "縦向きに戻したあとの候補ウィンドウの場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "follows", "first": { "is": "turned", "to": "landscape" },
+              "then": { "is": "turned", "to": "portrait" }
+            },
+            { "check": "candidate_on_clause", "after": { "is": "turned", "to": "portrait" } },
+            { "check": "answer", "question": "portrait", "is": ["clause"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/6.10"],
+          "say": "縦向きに戻したあとの変換中の文の場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "follows", "first": { "is": "turned", "to": "landscape" },
+              "then": { "is": "turned", "to": "portrait" }
+            },
+            { "check": "candidate_on_clause", "after": { "is": "turned", "to": "portrait" } },
+            { "check": "answer", "question": "text", "is": ["both", "landscape_off"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "landscape",
+          "ask": "横向きのとき、候補ウィンドウはどこに出ていましたか",
+          "choices": [
+            { "id": "cursor", "label": "カーソルの元の位置" },
+            { "id": "end", "label": "文の終わりのそば" },
+            { "id": "elsewhere", "label": "画面の別の場所" },
+            { "id": "clause", "label": "選んだ文節のそば" },
+            { "id": "missing", "label": "見えなかった" }
+          ]
+        },
+        {
+          "id": "portrait",
+          "ask": "縦向きに戻したあと、候補ウィンドウはどこに出ていましたか",
+          "choices": [
+            { "id": "cursor", "label": "カーソルの元の位置" },
+            { "id": "end", "label": "文の終わりのそば" },
+            { "id": "elsewhere", "label": "画面の別の場所" },
+            { "id": "clause", "label": "選んだ文節のそば" },
+            { "id": "missing", "label": "見えなかった" }
+          ]
+        },
+        {
+          "id": "text",
+          "ask": "回したあと、変換中の文はどこに出ていましたか",
+          "choices": [
+            { "id": "landscape_off", "label": "横向きのときだけ、プロンプトの続きからずれていた" },
+            { "id": "portrait_off", "label": "縦向きに戻したあとだけ、プロンプトの続きからずれていた" },
+            { "id": "both", "label": "どちらの向きでも、プロンプトのすぐ続き" },
+            { "id": "neither", "label": "どちらの向きでもずれていたか、見えなかった" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.emoji_clause",
+      "stage": "ime",
+      "title": "変換の途中で絵文字だけを消す",
+      "steps": [
+        "かなえがおへんかん と打ち、スペースで変換します。",
+        "右の矢印キーで「えがお」の文節を選び、スペースで顔の絵文字にします。",
+        "その文節を選んだまま、絵文字がなくなるまで Backspace を押します。",
+        "も を打ち、Return を1回押して確定します。"
+      ],
+      "text": "かな😀変換",
+      "seconds": 60,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-r1r2/r2-2.1"],
+          "say": "絵文字を消したあとの残りの変換",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "up", "origin": "hardware" }
+            },
+            { "check": "clause_deleted", "field": "terminal" }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-2.2"],
+          "say": "絵文字を消したあとのカーソルの位置",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "up", "origin": "hardware" }
+            },
+            { "check": "clause_deleted", "field": "terminal", "caret": true }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-2.3"],
+          "say": "確定するまでに届いたもの",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "clause_deleted", "field": "terminal" },
+            {
+              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal" },
+              "until": { "is": "committed", "field": "terminal" }
+            }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-2.4"],
+          "say": "確定した残りの文が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "clause_deleted", "field": "terminal", "then_edited": true },
+            { "check": "stays_marked", "field": "terminal" },
+            { "check": "confirmed_as_marked", "field": "terminal" },
+            { "check": "commits_arrive_once", "times": 1 },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.escape",
+      "stage": "ime",
+      "title": "変換の途中で Esc を押す",
+      "steps": [
+        "下の文をひらがなで打ちます。変換はしません。",
+        "Esc を1回押し、打った文がどうなったかを見ます。",
+        "もう一度 Esc を1回押します。"
+      ],
+      "text": "けしてください",
+      "seconds": 25,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-r1r2/r2-3.1", "dc-r3r4/r3-4.2"],
+          "say": "1回目の Esc のあとの変換中の文",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "cancelled_by", "field": "terminal", "chord": "escape" },
+            { "check": "answer", "question": "text", "is": ["gone"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-3.2", "dc-r3r4/r3-4.3", "dc-r1r2/r2-3.3", "dc-r3r4/r3-4.4"],
+          "say": "1回目の Esc で端末に届いたもの",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "cancelled_by", "field": "terminal", "chord": "escape" },
+            { "check": "receives", "at": "h1/p1", "stream": "<escape>" }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-3.4", "dc-r3r4/r3-4.5"],
+          "say": "2回目の Esc が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "cancelled_by", "field": "terminal", "chord": "escape" },
+            {
+              "check": "seen", "times": { "exactly": 1 },
+              "what": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "receives", "at": "h1/p1", "stream": "<escape>" }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "text",
+          "ask": "1回目の Esc のあと、打った文はどうなりましたか",
+          "choices": [
+            { "id": "stayed", "label": "下線付きのまま残った" },
+            { "id": "typed", "label": "下線のない文字になって残った" },
+            { "id": "gone", "label": "消えた" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.pane_switch",
+      "stage": "ime",
+      "title": "変換の途中で画面のペインが切り替わる",
+      "steps": [
+        "下の文を打って変換し、確定せずに待ちます。",
+        "別のペインに切り替わったら、変換中だった文を見て、Return を1回押します。",
+        "端末を指で1回タップします。",
+        "あたらしいぶんしょう と打って変換し、Return を1回押して確定します。"
+      ],
+      "text": "ふるいきろく",
+      "seconds": 60,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "cues": [
+        {
+          "when": { "is": "marked", "field": "terminal" }, "after_ms": 7000,
+          "act": { "do": "focus_pane", "host": "h1", "pane": "p2" }
+        }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/7.1"],
+          "say": "ペインが切り替わったあとの変換中の文",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "follows", "ms": 1500, "first": { "is": "host", "did": "focus_pane p2" },
+              "then": { "is": "discarded", "field": "terminal" }
+            },
+            { "check": "composition_discarded", "field": "terminal" },
+            { "check": "answer", "question": "text", "is": ["gone"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-r1r2/r2-4.1"],
+          "say": "遅れて確定した前の文が届かないこと",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal" },
+              "until": { "is": "host", "did": "focus_pane p2" }
+            },
+            {
+              "check": "follows", "first": { "is": "host", "did": "focus_pane p2" },
+              "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
+            },
+            { "check": "composition_discarded", "field": "terminal" },
+            { "check": "receives", "at": "h1/p2", "stream": "{maybe:<enter>}{commits}" }
+          ]
+        },
+        {
+          "items": ["dc-p4/7.2"],
+          "say": "遅れて押した Return で新しいペインに届いたもの",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal" },
+              "until": { "is": "host", "did": "focus_pane p2" }
+            },
+            {
+              "check": "follows", "first": { "is": "host", "did": "focus_pane p2" },
+              "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
+            },
+            { "check": "composition_discarded", "field": "terminal" },
+            { "check": "receives", "at": "h1/p2", "stream": "{commits}" }
+          ]
+        },
+        {
+          "items": ["dc-p4/7.3", "dc-r1r2/r2-4.4"],
+          "say": "タップしたあとに打った文が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": {
+                "is": "after",
+                "first": { "is": "host", "did": "focus_pane p2" },
+                "then": {
+                  "is": "after",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "ended" },
+                  "then": { "is": "committed", "field": "terminal" }
+                }
+              }
+            },
+            { "check": "confirmed_as_marked", "field": "terminal" },
+            { "check": "commits_arrive_once", "times": 1 },
+            { "check": "receives", "at": "h1/p2", "stream": "{maybe:<enter>}{commits}" }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "text",
+          "ask": "ペインが切り替わったとき、変換中だった文はどうなりましたか",
+          "choices": [
+            { "id": "old", "label": "前のペインに残った" },
+            { "id": "new", "label": "新しいペインに出た" },
+            { "id": "gone", "label": "消えた" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ime.right_edge",
+      "stage": "ime",
+      "title": "画面の右端で長い文を変換する",
+      "steps": [
+        "下の文を打ち、スペースで変換します。",
+        "右の矢印キーで「長い文を」の文節を選びます。",
+        "スペースで候補を出し、候補ウィンドウの場所を見ます。",
+        "Return を1回押して確定します。"
+      ],
+      "text": "みぎはしまでながいぶんをへんかんしてみる",
+      "seconds": 65,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "indent", "host": "h1", "left": 24 }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/5.9"],
+          "say": "右端での変換中の文の見え方",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "stays_marked", "field": "terminal" },
+            { "check": "candidate_on_clause", "edge": 240.0 },
+            { "check": "answer", "question": "text", "is": ["whole"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.10"],
+          "say": "右端での候補ウィンドウの場所",
+          "source": "eye",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "middle_clause", "field": "terminal" },
+            { "check": "candidate_on_clause", "edge": 240.0 },
+            { "check": "answer", "question": "candidates", "is": ["clause"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.11"],
+          "say": "右端で確定した文と届いた文が同じこと",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "candidate_on_clause", "edge": 240.0 },
+            {
+              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal" },
+              "until": { "is": "committed", "field": "terminal" }
+            },
+            { "check": "confirmed_as_marked", "field": "terminal" },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        },
+        {
+          "items": ["dc-p4/5.12"],
+          "say": "右端で確定した文が届いた回数",
+          "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 8 },
+            { "check": "candidate_on_clause", "edge": 240.0 },
+            { "check": "commits_arrive_once", "times": 1 },
+            { "check": "receives", "at": "h1/p1", "stream": "{commits}" }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "candidates",
+          "ask": "候補ウィンドウはどこに出ていましたか",
+          "choices": [
+            { "id": "clause", "label": "選んだ文節のそば" },
+            { "id": "cursor", "label": "カーソルの元の位置" },
+            { "id": "end", "label": "文の終わりのそば" },
+            { "id": "elsewhere", "label": "画面の別の場所" },
+            { "id": "missing", "label": "見えなかった" }
+          ]
+        },
+        {
+          "id": "text",
+          "ask": "確定するまで、変換中の文はどう見えていましたか",
+          "choices": [
+            { "id": "whole", "label": "ずっと全部見えていた" },
+            { "id": "cut", "label": "右端で切れているときがあった" },
+            { "id": "gone", "label": "全部が見えないときがあった" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    }
+  ]
+}

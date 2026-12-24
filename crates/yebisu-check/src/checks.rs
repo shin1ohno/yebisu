@@ -169,8 +169,8 @@ pub enum Check {
     /// `chord` ended the marked text without a text, and until it was pressed
     /// again no host received anything.
     CancelledBy { field: Field, chord: String },
-    /// `times` confirmations, and the hosts received exactly their text, each
-    /// once, however the wire split it.
+    /// At least `times` confirmations, and the hosts received exactly their
+    /// text, each once, however the wire split it.
     CommitsArriveOnce { times: usize },
     /// Every confirmation was the text that was marked at that moment.
     ConfirmedAsMarked { field: Field },
@@ -189,10 +189,22 @@ pub enum Check {
     /// hosts exactly one character or key, in the same order. It compares the
     /// hand with the host, so a mistyped letter does not fail it.
     EachPressOnce { min: usize },
+    /// At least `min` keys of the hardware keyboard were let go. While marked
+    /// text is open nothing else shows that a hand typed it there.
+    HardwareTyping { min: usize },
     /// The hand let go of the modifier of `chord` before its key.
     ModifierFirst { chord: String },
-    /// This text, which no key types (an emoji), reached a host once.
-    TextOnce { text: String },
+    /// This text reached the hosts once. Without `text` it is the one text
+    /// that no key types: an emoji from the picker.
+    TextOnce {
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// The hosts got this line once, ended with Return, after Backspace took
+    /// back the slips.
+    LineOnce { line: String },
+    /// Every input went to this pane (`h1/p2`).
+    LandsIn { at: String },
     /// The key gave one press and at least `min` repeats while it was held;
     /// each reached a host once, and none came after the release.
     RepeatsUntilRelease {
@@ -281,6 +293,7 @@ impl Check {
             } | Self::CommitsArriveOnce { times: 0 }
                 | Self::CompositionSurvives { times: 0, .. }
                 | Self::EachPressOnce { min: 0 }
+                | Self::HardwareTyping { min: 0 }
                 | Self::RepeatsUntilRelease { min: 0, .. }
         )
     }
@@ -296,6 +309,8 @@ impl Check {
                 | Self::CommitsArriveOnce { .. }
                 | Self::EachPressOnce { .. }
                 | Self::TextOnce { .. }
+                | Self::LineOnce { .. }
+                | Self::LandsIn { .. }
                 | Self::RepeatsUntilRelease { .. }
         )
     }
@@ -313,7 +328,12 @@ impl Check {
                 Received::Key { .. } => true,
                 _ => false,
             },
-            Self::TextOnce { text } => matches!(what, Received::Text(got) if text.contains(got)),
+            Self::TextOnce { text: Some(text) } => {
+                matches!(what, Received::Text(got) if text.contains(got))
+            }
+            Self::TextOnce { text: None } => {
+                matches!(what, Received::Text(got) if !got.is_ascii())
+            }
             Self::RepeatsUntilRelease { chord, .. } => {
                 matches!(what, Received::Key { chord: got, .. }
                     if base(&event::chord(got)) == base(&event::chord(chord)))
@@ -369,8 +389,11 @@ impl Check {
                 then_edited,
             } => composition::clause_deleted(seen, *field, *caret, *then_edited),
             Self::EachPressOnce { min } => keys::each_press_once(seen, *min),
+            Self::HardwareTyping { min } => keys::hardware_typing(seen, *min),
             Self::ModifierFirst { chord } => keys::modifier_first(seen, chord),
-            Self::TextOnce { text } => stream::text_once(seen, text),
+            Self::TextOnce { text } => stream::text_once(seen, text.as_deref()),
+            Self::LineOnce { line } => stream::line_once(seen, line),
+            Self::LandsIn { at } => stream::lands_in(seen, at),
             Self::RepeatsUntilRelease { chord, min, origin } => {
                 keys::repeats_until_release(seen, chord, *min, *origin)
             }

@@ -250,10 +250,10 @@ impl Catalog {
             if gesture.claims.is_empty() || gesture.steps.is_empty() || gesture.seconds == 0 {
                 return refuse(format!("{id}: needs steps, claims and a planned time"));
             }
-            gesture.validate_questions()?;
             for claim in &gesture.claims {
                 gesture.validate_claim(claim)?;
             }
+            gesture.validate_questions()?;
         }
         Ok(())
     }
@@ -275,9 +275,6 @@ impl Gesture {
             let choices: BTreeSet<&str> = question.choices.iter().map(|c| c.id.as_str()).collect();
             if choices.len() != question.choices.len() {
                 return refuse("offers a choice twice");
-            }
-            if choices.len() < 2 {
-                return refuse("offers no choice");
             }
             let read = self.claims.iter().flat_map(|claim| &claim.checks).any(
                 |check| matches!(check, Check::Answer { question: id, .. } if *id == question.id),

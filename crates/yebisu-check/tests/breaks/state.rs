@@ -52,6 +52,52 @@ pub fn tables() -> Vec<Table> {
                 ),
             ],
         ),
+        table(
+            json!({"check":"seen", "times":{"exactly":1}, "what":{"is":"after",
+                "first":{"is":"host","did":"focus_pane p2"},
+                "then":{"is":"after",
+                    "first":{"is":"touched","pointer":"finger"}, "then":{"is":"committed"}}}}),
+            vec![
+                (
+                    "switched, tapped, confirmed",
+                    Pass,
+                    start()
+                        .host("focus_pane p2")
+                        .tap()
+                        .mark("新", (0, 1))
+                        .confirm("新"),
+                ),
+                (
+                    "confirmed twice after the tap",
+                    Fail,
+                    start()
+                        .host("focus_pane p2")
+                        .tap()
+                        .mark("新", (0, 1))
+                        .confirm("新")
+                        .mark("文", (0, 1))
+                        .confirm("文"),
+                ),
+                (
+                    "confirmed before the tap",
+                    Pending,
+                    start()
+                        .host("focus_pane p2")
+                        .mark("新", (0, 1))
+                        .confirm("新")
+                        .tap(),
+                ),
+                (
+                    "tapped before the switch",
+                    Pending,
+                    start()
+                        .tap()
+                        .host("focus_pane p2")
+                        .mark("新", (0, 1))
+                        .confirm("新"),
+                ),
+            ],
+        ),
         // Asking for nothing is no question, so it is never answered.
         table(
             json!({"check":"seen", "what":{"is":"any_request"}, "times":{"at_least":0}}),
@@ -73,6 +119,23 @@ pub fn tables() -> Vec<Table> {
                     Pass,
                     request(start(), "tab.create").presses("ctrl-b"),
                 ),
+            ],
+        ),
+        table(
+            json!({"check":"never", "what":{"is":"key_received","phase":"up"},
+                "given":{"is":"any_key","origin":"hardware"}}),
+            vec![
+                (
+                    "no release without key reports",
+                    Pass,
+                    start().types("ab").presses("left"),
+                ),
+                (
+                    "a release",
+                    Fail,
+                    start().presses("left").got_key("left", KeyPhase::Up),
+                ),
+                ("no key", Pending, start().wait(500)),
             ],
         ),
         table(

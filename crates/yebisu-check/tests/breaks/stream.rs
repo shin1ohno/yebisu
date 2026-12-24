@@ -338,5 +338,121 @@ pub fn tables() -> Vec<Table> {
                 ("only letters", Pending, start().types("ab")),
             ],
         ),
+        table(
+            json!({"check":"text_once"}),
+            vec![
+                (
+                    "any one emoji",
+                    Pass,
+                    start().types("ab").commit("👩‍🌾", false, true).got_text("👩‍🌾"),
+                ),
+                (
+                    "arrived twice",
+                    Fail,
+                    start()
+                        .commit("👩‍🌾", false, true)
+                        .got_text("👩‍🌾")
+                        .got_text("👩‍🌾"),
+                ),
+                (
+                    "handed over twice",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .got_text("🍊")
+                        .commit("🍊", false, true)
+                        .got_text("🍊"),
+                ),
+                (
+                    "only its first part",
+                    Fail,
+                    start().commit("👩‍🌾", false, true).got_text("👩").wait(2000),
+                ),
+                ("only letters", Pending, start().types("ab")),
+            ],
+        ),
+        table(
+            json!({"check":"text_once", "text":"ok-1"}),
+            vec![
+                ("letter by letter", Pass, start().types("a ok-1 b")),
+                (
+                    "with a slip corrected",
+                    Pass,
+                    start().types("okk").presses("backspace").types("-1"),
+                ),
+                ("twice", Fail, start().types("ok-1 ok-1")),
+                ("another text", Pending, start().types("ok-2")),
+            ],
+        ),
+        table(
+            json!({"check":"line_once", "line":"ls -a"}),
+            vec![
+                ("sent once", Pass, start().types("ls -a").presses("enter")),
+                (
+                    "a slip corrected",
+                    Pass,
+                    start()
+                        .types("lss")
+                        .presses("backspace")
+                        .types(" -a")
+                        .presses("enter"),
+                ),
+                (
+                    "a wrong line, then the right one",
+                    Pass,
+                    start()
+                        .types("ks")
+                        .presses("enter")
+                        .types("ls -a")
+                        .presses("enter"),
+                ),
+                (
+                    "sent twice",
+                    Fail,
+                    start()
+                        .types("ls -a")
+                        .presses("enter")
+                        .types("ls -a")
+                        .presses("enter"),
+                ),
+                ("not sent", Pending, start().types("ls -a")),
+                (
+                    "a character missing",
+                    Pending,
+                    start().types("ls a").presses("enter"),
+                ),
+                (
+                    "a character that Backspace did not delete",
+                    Pending,
+                    start().types("ls -ax").presses("enter"),
+                ),
+                (
+                    "an arrow in it",
+                    Pending,
+                    start()
+                        .types("ls")
+                        .presses("left")
+                        .types(" -a")
+                        .presses("enter"),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"lands_in", "at":"h1/p1"}),
+            vec![
+                ("there", Pass, start().types("ab")),
+                (
+                    "the last one elsewhere",
+                    Fail,
+                    start().types("ab").into_pane("h1/p2").types("c"),
+                ),
+                (
+                    "the same pane of another host",
+                    Fail,
+                    start().into_pane("h2/p1").types("ab"),
+                ),
+                ("nothing came", Pending, start().down("a")),
+            ],
+        ),
     ]
 }

@@ -152,7 +152,12 @@ pub(super) fn candidate_on_clause(
     after: Option<&Pattern>,
     edge: Option<f32>,
 ) -> Verdict {
-    let turns = after.map(|after| seen.hits(after)).unwrap_or_default();
+    let afters = after.map(|after| seen.hits(after)).unwrap_or_default();
+    // Each of these begins another grid, which has to be asked about again.
+    let mut turns = seen.hits(&Pattern::Rotated);
+    turns.extend(&afters);
+    turns.sort_unstable();
+    turns.dedup();
     let mut stood: Vec<Stood> = Vec::new();
     for (index, event) in seen.events.iter().enumerate() {
         let close = |stood: &mut Vec<Stood>| {
@@ -189,7 +194,7 @@ pub(super) fn candidate_on_clause(
                 painted,
                 area,
             } => {
-                if let Some(wrong) = misplaced(offered, painted.as_ref(), area, slack) {
+                if let Some(wrong) = misplaced(*range, offered, painted.as_ref(), area, slack) {
                     return Verdict::fail(wrong, [event.seq]);
                 }
                 let Some(painted) = painted else { continue };
@@ -210,16 +215,17 @@ pub(super) fn candidate_on_clause(
     let passed_over = stood
         .iter()
         .any(|stood| !stood.proved && shown(stood) >= STOOD_MS);
-    let asked_again = turns.iter().enumerate().all(|(turn, at)| {
-        let from = seen.events[*at].ms;
-        let to = turns.get(turn + 1).map(|next| seen.events[*next].ms);
+    let asked_again = afters.iter().all(|after| {
+        let from = seen.events[*after].ms;
+        let next = turns.iter().find(|turn| *turn > after);
+        let to = next.map(|next| seen.events[*next].ms);
         stood.iter().any(|stood| {
             stood.proved && stood.since >= from && to.is_none_or(|to| stood.since < to)
         })
     });
     if passed_over
         || !asked_again
-        || (after.is_some() && turns.is_empty())
+        || (after.is_some() && afters.is_empty())
         || !stood.iter().any(|stood| stood.proved && stood.near)
     {
         Verdict::Pending
@@ -228,16 +234,26 @@ pub(super) fn candidate_on_clause(
     }
 }
 
-/// Why an offered place is wrong, whatever range it is for.
-fn misplaced(offered: &Rect, painted: Option<&Rect>, area: &Rect, slack: f32) -> Option<String> {
+/// Why an offered place is wrong, whatever range it is for. A caret has no
+/// width of its own, so only its position counts.
+fn misplaced(
+    range: (usize, usize),
+    offered: &Rect,
+    painted: Option<&Rect>,
+    area: &Rect,
+    slack: f32,
+) -> Option<String> {
     if !area.holds(offered, slack) {
         return Some("the offered place is outside the drawing area".into());
     }
-    let painted = painted?;
-    (!offered.near(painted, slack)).then(|| {
+    let mut painted = *painted?;
+    if range.0 == range.1 {
+        painted.w = offered.w;
+    }
+    (!offered.near(&painted, slack)).then(|| {
         format!(
-            "offered x {:.1} y {:.1}, drawn at x {:.1} y {:.1}",
-            offered.x, offered.y, painted.x, painted.y
+            "offered x {:.1} y {:.1} w {:.1}, drawn at x {:.1} y {:.1} w {:.1}",
+            offered.x, offered.y, offered.w, painted.x, painted.y, painted.w
         )
     })
 }
@@ -499,34 +515,45 @@ pub(super) fn cancelled_by(seen: &Seen<'_>, wanted: Field, name: &str) -> Verdic
     }
 }
 
-/// What a host received is what was confirmed: each confirmation whole, once
-/// and in order, however the wire split it.
+/// What the hosts received is what was confirmed: each confirmation whole,
+/// once and in order, however the wire split it. The input method may confirm
+/// a sentence in parts, so `times` is the least number of confirmations; each
+/// needs its own marked text.
 pub(super) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict {
     let mut confirmed: Vec<(&Stamped, &str)> = Vec::new();
     let mut wanted = String::new();
+    let mut marked = false;
     for (event, step) in steps(seen, Field::Terminal) {
-        match step {
+        let again = match step {
+            Step::Shown { .. } => {
+                marked = true;
+                continue;
+            }
             Step::Confirmed(text) => {
-                confirmed.push((event, text));
+                let again = !marked;
+                marked = false;
                 wanted.push_str(text);
+                confirmed.push((event, text));
+                again.then_some(text)
             }
             Step::Plain(text) => {
-                if let Some((first, _)) = confirmed.iter().find(|(_, earlier)| *earlier == text) {
-                    return Verdict::fail(
-                        format!("{text:?} was handed over twice"),
-                        [first.seq, event.seq],
-                    );
-                }
                 wanted.push_str(text);
+                confirmed
+                    .iter()
+                    .any(|(_, earlier)| *earlier == text)
+                    .then_some(text)
             }
-            _ => {}
+            _ => {
+                marked = false;
+                continue;
+            }
+        };
+        if let Some(text) = again {
+            return Verdict::fail(
+                format!("{text:?} was handed over without being marked"),
+                [event.seq],
+            );
         }
-    }
-    if confirmed.len() > times {
-        return Verdict::fail(
-            format!("{} confirmations, wanted {times}", confirmed.len()),
-            confirmed.iter().map(|(event, _)| event.seq),
-        );
     }
     let mut got = String::new();
     let mut last = 0;
@@ -549,7 +576,7 @@ pub(super) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict {
             confirmed.iter().map(|(event, _)| event.seq),
         );
     }
-    if got == wanted && times > 0 && confirmed.len() == times {
+    if got == wanted && times > 0 && confirmed.len() >= times {
         Verdict::Pass
     } else {
         Verdict::Pending
@@ -592,6 +619,14 @@ fn is_emoji(text: &str) -> bool {
         })
 }
 
+/// The text without a selected emoji clause, and where the clause began.
+fn without_emoji_clause(text: &str, clause: Clause) -> Option<(String, usize)> {
+    let (start, end) = clause.filter(|_| is_middle(text, clause))?;
+    is_emoji(slice(text, start, end)?).then_some(())?;
+    let head = slice(text, 0, start)?;
+    Some((format!("{head}{}", slice(text, end, utf16(text))?), start))
+}
+
 /// An emoji clause in the middle was selected and deleted: the rest is still
 /// marked, with the caret where the clause was. The input method may first
 /// turn the clause back into its reading, so states in between do not count.
@@ -601,70 +636,56 @@ pub(super) fn clause_deleted(
     caret: bool,
     then_edited: bool,
 ) -> Verdict {
-    // The text without the clause, and where the clause began.
     let mut target: Option<(String, usize)> = None;
     let mut deleted = false;
     let mut edited = false;
-    // The clause is still selected: the next thing that happens is the delete.
+    // Marked text is open.
+    let mut open = false;
+    // The clause is still selected: what happens next is what the key did.
     let mut selected = false;
     for (event, step) in steps(seen, wanted) {
-        match step {
+        let wrong = match step {
+            Step::Shown { text, .. } if text.contains('\u{fffd}') => {
+                format!("half an emoji is left in {text:?}")
+            }
             Step::Shown { text, clause } => {
+                open = true;
                 selected = false;
-                if text.contains('\u{fffd}') {
-                    return Verdict::fail(
-                        format!("half an emoji is left in {text:?}"),
-                        [event.seq],
-                    );
-                }
                 if deleted {
                     edited |= target.as_ref().is_some_and(|(rest, _)| rest != text);
-                    continue;
-                }
-                if let Some((rest, start)) = &target
-                    && rest == text
-                {
-                    if caret && clause.is_some_and(|clause| clause != (*start, *start)) {
+                } else if let Some((_, start)) = target.as_ref().filter(|(rest, _)| rest == text) {
+                    if caret && clause != Some((*start, *start)) {
                         return Verdict::fail(
                             format!("the caret is at {clause:?}, the clause was at {start}"),
                             [event.seq],
                         );
                     }
-                    if caret && clause.is_none() {
-                        return Verdict::Pending;
-                    }
                     deleted = true;
-                    continue;
-                }
-                if is_middle(text, clause)
-                    && let Some((start, end)) = clause
-                    && slice(text, start, end).is_some_and(is_emoji)
-                    && let (Some(head), Some(tail)) =
-                        (slice(text, 0, start), slice(text, end, utf16(text)))
-                {
-                    target = Some((format!("{head}{tail}"), start));
+                } else if let Some(found) = without_emoji_clause(text, clause) {
+                    target = Some(found);
                     selected = true;
                 }
+                continue;
             }
-            Step::Confirmed(_) if deleted => break,
-            Step::Confirmed(text) | Step::Plain(text) if !deleted => {
-                if target.as_ref().is_some_and(|(rest, _)| rest == text) {
-                    return Verdict::fail(
-                        "the rest was confirmed instead of staying marked",
-                        [event.seq],
-                    );
+            Step::Confirmed(text) | Step::Plain(text)
+                if !deleted && target.as_ref().is_some_and(|(rest, _)| rest == text) =>
+            {
+                "the rest was confirmed instead of staying marked".to_owned()
+            }
+            Step::Discarded(_) | Step::Refused if open && target.is_some() => {
+                "the whole composition was lost".to_owned()
+            }
+            Step::Cancelled if selected => "the whole composition was lost".to_owned(),
+            _ => {
+                open = false;
+                selected = false;
+                if !deleted {
+                    target = None;
                 }
-                target = None;
+                continue;
             }
-            Step::Discarded(_) | Step::Refused if target.is_some() => {
-                return Verdict::fail("the whole composition was lost", [event.seq]);
-            }
-            Step::Cancelled if selected => {
-                return Verdict::fail("the whole composition was lost", [event.seq]);
-            }
-            Step::Cancelled if !deleted => target = None,
-            _ => {}
-        }
+        };
+        return Verdict::fail(wrong, [event.seq]);
     }
     if deleted && (edited || !then_edited) {
         Verdict::Pass

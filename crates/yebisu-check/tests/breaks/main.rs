@@ -37,15 +37,18 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::ConfirmedAsMarked { .. } => ("confirmed_as_marked", false),
         Check::ClauseDeleted { .. } => ("clause_deleted", false),
         Check::EachPressOnce { .. } => ("each_press_once", false),
+        Check::HardwareTyping { .. } => ("hardware_typing", true),
         Check::ModifierFirst { .. } => ("modifier_first", true),
         Check::TextOnce { .. } => ("text_once", false),
+        Check::LineOnce { .. } => ("line_once", false),
+        Check::LandsIn { .. } => ("lands_in", false),
         Check::RepeatsUntilRelease { .. } => ("repeats_until_release", false),
         Check::Answer { .. } => ("answer", false),
         Check::Auto { .. } => ("auto", false),
         Check::NoStall { .. } => ("no_stall", false),
     }
 }
-const CHECKS: usize = 25;
+const CHECKS: usize = 28;
 
 fn tables() -> Vec<Table> {
     [

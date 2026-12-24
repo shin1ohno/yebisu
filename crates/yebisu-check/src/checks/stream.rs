@@ -316,12 +316,76 @@ pub(super) fn receives_nothing(
     Verdict::Pass
 }
 
-/// A text that no key types (an emoji from the picker) reached one pane once,
-/// however the wire split it, and as often as the input method handed it over.
-pub(super) fn text_once(seen: &Seen<'_>, text: &str) -> Verdict {
+/// Every input went to this pane.
+pub(super) fn lands_in(seen: &Seen<'_>, wanted: &str) -> Verdict {
+    let mut any = false;
+    for (event, at, _) in received(seen.events) {
+        if at.to_string() != wanted {
+            return Verdict::fail(format!("{at} received input"), [event.seq]);
+        }
+        any = true;
+    }
+    if any { Verdict::Pass } else { Verdict::Pending }
+}
+
+/// Stands for a key that moves the cursor or does something else to a line.
+const OTHER_KEY: char = '\u{fffc}';
+
+/// The text the hosts have after Backspace took back what it deletes, one
+/// submitted line a line.
+fn edited(events: &[Stamped]) -> String {
+    let mut text = String::new();
+    for (_, _, what) in received(events) {
+        match what {
+            Received::Text(typed) => text.push_str(typed),
+            Received::Key {
+                phase: KeyPhase::Up,
+                ..
+            } => {}
+            Received::Key { chord: name, .. } => {
+                let name = chord(name);
+                match (typed(&name), name.as_str()) {
+                    (Some(char), _) => text.push(char),
+                    (None, "backspace") if !text.ends_with('\n') => {
+                        text.pop();
+                    }
+                    (None, "enter") => text.push('\n'),
+                    _ => text.push(OTHER_KEY),
+                }
+            }
+            _ => text.push(OTHER_KEY),
+        }
+    }
+    text
+}
+
+/// This line, its slips corrected with Backspace, was sent with Return once.
+/// Another line is a slip of the hand that the hand may repair; a character
+/// lost or doubled on the way is for `each_press_once` to find.
+pub(super) fn line_once(seen: &Seen<'_>, line: &str) -> Verdict {
+    let text = edited(seen.events);
+    let sent = text.rsplit_once('\n').map_or(0, |(lines, _)| {
+        lines.split('\n').filter(|sent| *sent == line).count()
+    });
+    match sent {
+        0 => Verdict::Pending,
+        1 => Verdict::Pass,
+        _ => Verdict::fail(
+            format!("{line:?} was sent {sent} times"),
+            received_seqs(seen.events),
+        ),
+    }
+}
+
+/// The text reached the hosts once, however the wire split it, and as often as
+/// the input method handed it over. Without `text` it is the one text that no
+/// key types: an emoji from the picker.
+pub(super) fn text_once(seen: &Seen<'_>, text: Option<&str>) -> Verdict {
     let mut arrived = String::new();
     let mut handed = String::new();
+    let mut pieces = 0;
     let mut last = None;
+    let mut first_piece = None;
     for event in seen.events {
         match &event.event {
             Event::Received {
@@ -333,16 +397,26 @@ pub(super) fn text_once(seen: &Seen<'_>, text: &str) -> Verdict {
                 text,
                 accepted: true,
                 ..
-            } => handed.push_str(text),
+            } => {
+                handed.push_str(text);
+                if !text.is_ascii() {
+                    pieces += 1;
+                    first_piece.get_or_insert(text.as_str());
+                }
+            }
             _ => continue,
         }
         last = Some(event);
     }
-    let count = |all: &str| all.matches(text).count();
-    let (arrived, handed) = (count(&arrived), count(&handed));
-    let Some(last) = last else {
+    let (Some(last), Some(text)) = (last, text.or(first_piece)) else {
         return Verdict::Pending;
     };
+    let kept = edited(seen.events).matches(text).count();
+    let count = |all: &str| all.matches(text).count();
+    let (arrived, mut handed) = (count(&arrived), count(&handed));
+    if first_piece == Some(text) {
+        handed = handed.max(pieces);
+    }
     let lost = arrived < handed && seen.now > last.ms + LOST_MS;
     if arrived > 1 || handed > 1 || lost {
         return Verdict::fail(
@@ -350,7 +424,7 @@ pub(super) fn text_once(seen: &Seen<'_>, text: &str) -> Verdict {
             [last.seq],
         );
     }
-    if arrived == 1 && !text.is_empty() {
+    if kept == 1 && !text.is_empty() {
         Verdict::Pass
     } else {
         Verdict::Pending

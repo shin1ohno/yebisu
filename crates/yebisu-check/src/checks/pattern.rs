@@ -1,7 +1,8 @@
 //! Patterns name an event in the catalog.
 use super::Seen;
 use crate::event::{
-    Event, Field, KeyPhase, LinkState, Origin, Phase, Placement, Pointer, TouchPhase, base, chord,
+    Event, Field, KeyPhase, LinkState, Origin, Phase, Placement, Pointer, Received, TouchPhase,
+    base, chord,
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,13 @@ pub enum Pattern {
     },
     /// A practice host received input (text, key, paste, image).
     AnyInput,
+    /// A practice host received a key event.
+    KeyReceived {
+        #[serde(default)]
+        chord: Option<String>,
+        #[serde(default)]
+        phase: Option<KeyPhase>,
+    },
     /// A paste of exactly this text reached a host.
     Pasted {
         #[serde(default)]
@@ -130,6 +138,11 @@ pub enum Pattern {
     AnyOf {
         of: Vec<Pattern>,
     },
+    /// Every `then` that came after the first `first`.
+    After {
+        first: Box<Pattern>,
+        then: Box<Pattern>,
+    },
 }
 
 /// A key-up is the key's, whatever modifiers are still held.
@@ -145,12 +158,34 @@ fn is<T: PartialEq>(wanted: Option<&T>, found: &T) -> bool {
 /// The events `pattern` matches. Patterns about a change (`Rotated`) compare
 /// with the last value, which may come from before the gesture.
 pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
-    if let Pattern::AnyOf { of } = pattern {
-        let mut all: Vec<usize> = of.iter().flat_map(|one| hits(seen, one)).collect();
-        all.sort_unstable();
-        all.dedup();
-        return all;
+    hits_after(seen, pattern, None)
+}
+
+/// The same behind the event at `from`, so nested `After` read as a sequence.
+fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<usize> {
+    match pattern {
+        Pattern::AnyOf { of } => {
+            let mut all: Vec<usize> = of
+                .iter()
+                .flat_map(|one| hits_after(seen, one, from))
+                .collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        }
+        Pattern::After { first, then } => hits_after(seen, first, from)
+            .first()
+            .map(|first| hits_after(seen, then, Some(*first)))
+            .unwrap_or_default(),
+        _ => {
+            let mut found = matches(seen, pattern);
+            found.retain(|hit| from.is_none_or(|from| *hit > from));
+            found
+        }
     }
+}
+
+fn matches(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
     let mut size = seen
         .before
         .iter()
@@ -252,11 +287,27 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
                 ..
             },
         ) => origin == from && phase.unwrap_or(KeyPhase::Down) == *now,
+        (
+            Pattern::KeyReceived { chord, phase },
+            Event::Received {
+                what:
+                    Received::Key {
+                        chord: pressed,
+                        phase: now,
+                    },
+                ..
+            },
+        ) => {
+            chord
+                .as_ref()
+                .is_none_or(|chord| same_key(chord, pressed, *now))
+                && is(phase.as_ref(), now)
+        }
         (Pattern::Pasted { text }, Event::Received { what, .. }) => {
-            matches!(what, crate::event::Received::Paste(got) if is(text.as_ref(), got))
+            matches!(what, Received::Paste(got) if is(text.as_ref(), got))
         }
         (Pattern::ImagePasted, Event::Received { what, .. }) => {
-            matches!(what, crate::event::Received::Image { .. })
+            matches!(what, Received::Image { .. })
         }
         (
             Pattern::Request { method, target },
