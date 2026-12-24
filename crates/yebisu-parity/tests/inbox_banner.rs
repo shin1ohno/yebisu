@@ -220,6 +220,19 @@ fn a_host_that_comes_back_is_compared_with_its_last_state() {
 }
 
 #[test]
+fn a_host_that_is_away_is_not_forgotten_when_another_gets_an_agent() {
+    let mut inbox = Inbox::default();
+    news(&mut inbox, two(Word::Working, Some(5)), false);
+    inbox.disconnect("mac", Herdr::Two);
+    let mut other = two(Word::Idle, Some(1));
+    other.host = "vps".into();
+    other.reports[0].key.host = "vps".into();
+    news(&mut inbox, other, false);
+    let back = news(&mut inbox, two(Word::Blocked, Some(6)), false);
+    assert_eq!(back, [(News::NeedsYou, Some(6))]);
+}
+
+#[test]
 fn a_restarted_daemon_starts_quietly() {
     let mut inbox = Inbox::default();
     news(&mut inbox, two(Word::Working, Some(5)), false);
@@ -283,6 +296,22 @@ fn herdr_1_follows_the_daemons_done() {
         let expected: Vec<_> = expected.map(|news| (news, None)).into_iter().collect();
         assert_eq!(got, expected, "step {at}");
     }
+}
+
+#[test]
+fn herdr_1_news_never_goes_by_a_turn() {
+    let at = |word, seq| {
+        let mut batch = one(word, seq);
+        batch.reports[0].turn = Some(5);
+        batch.reports[0].seen_turn = Some(5);
+        batch
+    };
+    let mut inbox = Inbox::default();
+    news(&mut inbox, at(Word::Working, 3), false);
+    assert_eq!(
+        news(&mut inbox, at(Word::Done, 4), false),
+        [(News::Done, None)]
+    );
 }
 
 #[test]

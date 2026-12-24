@@ -394,7 +394,8 @@ fn without_turns_new_work_clears_the_old_finish() {
     inbox.observe(two(Word::Working, None, None), &nobody());
     inbox.observe(two(Word::Idle, None, None), &nobody());
     inbox.observe(two(Word::Working, None, None), &nobody());
-    inbox.observe(two(Word::Error, None, None), &nobody());
+    // This finish was watched; the one before it is no longer news.
+    inbox.observe(two(Word::Idle, None, None), &screen(Herdr::Two));
     inbox.observe(two(Word::Idle, None, None), &nobody());
     assert_eq!(group(&inbox), Some(Group::Idle));
 }
@@ -516,4 +517,58 @@ fn labels_are_read_as_the_official_app_reads_them() {
     assert!(is_pinned(Some("0")));
     assert!(!is_pinned(Some("")));
     assert!(!is_pinned(None));
+}
+
+#[test]
+fn without_turns_a_failure_nobody_watched_stays_unread_when_it_goes_idle() {
+    for before in [Word::Working, Word::Blocked] {
+        let mut inbox = Inbox::default();
+        inbox.observe(two(before, None, None), &nobody());
+        inbox.observe(two(Word::Error, None, None), &nobody());
+        assert_eq!(group(&inbox), Some(Group::NeedsYou));
+        inbox.observe(two(Word::Idle, None, None), &nobody());
+        assert_eq!(group(&inbox), Some(Group::Done), "{before:?}");
+
+        // Watched as it failed, or looked at after that: read.
+        let on = screen(Herdr::Two);
+        let mut watched = Inbox::default();
+        watched.observe(two(before, None, None), &nobody());
+        let mut later = watched.clone();
+        watched.observe(two(Word::Error, None, None), &on);
+        later.observe(two(Word::Error, None, None), &nobody());
+        assert_eq!(later.viewed(&on), [Effect::Save]);
+        // On screen all the time.
+        let mut always = Inbox::default();
+        always.observe(two(before, None, None), &on);
+        always.observe(two(Word::Error, None, None), &on);
+        for mut inbox in [watched, later, always] {
+            inbox.observe(two(Word::Idle, None, None), &nobody());
+            assert_eq!(group(&inbox), Some(Group::Idle), "{before:?}");
+        }
+    }
+}
+
+#[test]
+fn herdr_1_seen_on_another_client_ends_a_mark_unread() {
+    let mut inbox = Inbox::default();
+    inbox.observe(one(Word::Done, 9), &nobody());
+    inbox.mark_read(&key(Herdr::One));
+    inbox.mark_unread(&key(Herdr::One));
+    inbox.observe(one(Word::Done, 9), &nobody());
+    assert_eq!(group(&inbox), Some(Group::Done));
+    // The daemon turns Done into Idle when a client shows it; that is no
+    // state change, so the number stays.
+    assert_eq!(inbox.observe(one(Word::Idle, 9), &nobody()), [Effect::Save]);
+    assert_eq!(group(&inbox), Some(Group::Idle));
+    // A list from before that does not bring it back.
+    let mut stale = Inbox::default();
+    stale.observe(one(Word::Done, 9), &nobody());
+    stale.mark_read(&key(Herdr::One));
+    stale.observe(one(Word::Idle, 9), &nobody());
+    stale.observe(one(Word::Done, 9), &nobody());
+    assert_eq!(group(&stale), Some(Group::Idle));
+    // Marked after that, it holds.
+    inbox.mark_unread(&key(Herdr::One));
+    inbox.observe(one(Word::Idle, 9), &nobody());
+    assert_eq!(group(&inbox), Some(Group::Done));
 }

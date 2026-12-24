@@ -66,7 +66,7 @@ impl Agent {
         let (stopped, again) = match (prev.report.turn, self.report.turn) {
             (Some(before), Some(turn)) => {
                 let rose = turn.saturating_sub(before);
-                self.owed = rose == 0 && word != Word::Working && (left || prev.owed);
+                self.owed = rose == 0 && (left || prev.owed);
                 self.stops = turn.saturating_add(u64::from(self.owed));
                 self.told = prev.told;
                 (rose > 0, rose > u64::from(prev.owed))
@@ -118,10 +118,11 @@ impl Agent {
         }
     }
 
-    /// Its message, or what it waits for while it waits.
+    /// Its message, or what it waits for while it is blocked.
     pub(super) fn detail(&self) -> Option<String> {
         self.report.message.clone().or_else(|| {
-            let blocker = self.report.blocker.filter(|_| self.report.word.needs_you());
+            let blocked = self.report.word == Word::Blocked;
+            let blocker = self.report.blocker.filter(|_| blocked);
             blocker?.label().map(str::to_owned)
         })
     }

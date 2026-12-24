@@ -336,3 +336,49 @@ fn a_deleted_host_is_gone() {
     assert_eq!(sections(&inbox), []);
     assert_eq!(inbox.unread(), 0);
 }
+
+#[test]
+fn one_row_can_be_asked_for_by_its_agent() {
+    let mut inbox = Inbox::default();
+    let all = vec![
+        report("mac", "t1", Word::Idle, 4),
+        report("mac", "t2", Word::Working, 5),
+    ];
+    observe(&mut inbox, list("mac", 1, all));
+    let listed = inbox.sections(&|key| (key.pane == "t1").then_some(0), &|_| 0);
+    let t1 = inbox.row(&key("mac", "t1"), true);
+    assert_eq!(t1.as_ref(), listed[0].1.first());
+    assert_eq!(t1.map(|row| (row.unread, row.pinned)), Some((true, true)));
+    let t2 = inbox.row(&key("mac", "t2"), false);
+    assert_eq!(t2.map(|row| (row.unread, row.pinned)), Some((false, false)));
+    assert_eq!(inbox.row(&key("mac", "t3"), false), None);
+    inbox.disconnect("mac", Herdr::Two);
+    assert_eq!(inbox.row(&key("mac", "t1"), true), None);
+}
+
+#[test]
+fn a_failed_agent_asks_for_nothing() {
+    let mut inbox = Inbox::default();
+    let mut failed = report("mac", "t1", Word::Error, 5);
+    failed.blocker = Some(Blocker::Permission);
+    observe(&mut inbox, list("mac", 1, vec![failed]));
+    assert_eq!(sections(&inbox)[0].1[0].detail, None);
+}
+
+#[test]
+fn the_late_turn_of_a_question_is_not_new_work() {
+    let at = |word, turn| {
+        let mut report = report("mac", "t1", word, 5);
+        report.turn = Some(turn);
+        vec![report]
+    };
+    let mut inbox = Inbox::default();
+    observe(&mut inbox, list("mac", 10, at(Word::Working, 5)));
+    observe(&mut inbox, list("mac", 20, at(Word::Blocked, 5)));
+    observe(&mut inbox, list("mac", 30, at(Word::Working, 5)));
+    observe(&mut inbox, list("mac", 40, at(Word::Working, 6)));
+    assert_eq!(sections(&inbox)[0].1[0].since_ms, 30);
+    // One more turn is.
+    observe(&mut inbox, list("mac", 50, at(Word::Working, 7)));
+    assert_eq!(sections(&inbox)[0].1[0].since_ms, 50);
+}
