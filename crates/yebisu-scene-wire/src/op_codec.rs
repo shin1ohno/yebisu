@@ -1,5 +1,26 @@
-//! One paint operation: `u8 kind, u8 flags, u16 mask index`, then its values.
-//! Positions are `i16` and sizes `u16`; flag `WIDE` makes them `i32` and `u32`.
+//! One paint operation: `u8 kind, u8 flags, u16 mask index`, then its values:
+//!
+//! ```text
+//! 1 FILL    rect, rgba
+//! 2 QUAD    rect, background, border rgba, 4 radii, 4 widths      1 DASHED
+//! 3 SHADOW  shape rect, 4 radii, sigma, rgba                      1 INSET: rect, 4 radii
+//! 4 PATH    u32 path, x, y, background
+//! 5 LINE    x, y, width, u16 thickness, rgba                      1 WAVY
+//! 6 MASK    u32 tile, x, y, rgba       1 SIZED: width, height     2 MATRIX: 6 f32
+//! 7 IMAGE   u32 tile, rect, u8 opacity                            1 GRAY
+//!                                      2 SOURCE: 4 u16 in the tile, 4 ROUND: 4 radii
+//! 8 HOLE    rect, rgba, u32 id
+//!
+//! background: 0 rgba
+//!             1 u8 Oklab, f32 angle, 2 * (rgba, f32 stop)
+//!             2 rgba, f32 stripe width, f32 interval
+//!             3 rgba, f32 cell
+//! ```
+//!
+//! A rect is x, y, width, height. Positions are `i16` and sizes `u16`; flag
+//! `WIDE` (0x40) makes them `i32` and `u32`. Flag 0x80 starts a group. Radii,
+//! border widths and sigma are `u16` in 1/16 px; radii go clockwise from the top
+//! left, widths from the top. Without `SIZED` a mask is as large as its tile.
 
 use crate::{
     Error, Result,

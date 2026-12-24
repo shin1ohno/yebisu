@@ -217,8 +217,7 @@ impl FrameEncoder {
         if !self.windows.contains_key(&scene.window) {
             at_most("windows", self.windows.len() + 1, MAX_WINDOWS)?;
         }
-        let notes = notes.fitted();
-        notes.check(scene.area())?;
+        let notes = notes.fitted(scene.area());
         let tidy = tidy(scene);
         let mut ops = tidy.ops;
         at_most("operations", ops.len(), MAX_OPERATIONS)?;

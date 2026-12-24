@@ -1,4 +1,11 @@
-//! `PATH`: closed outlines of lines and quadratic curves, sent once by id.
+//! `PATH`: closed outlines of lines and quadratic curves, sent once by id. One
+//! or more of:
+//!
+//! ```text
+//! u32 id, u8 fill rule (0 non-zero, 1 even-odd), 4 f32 box (x, y, width, height)
+//! u16 contours, each: f32 x, y, u16 segments, each: 0 LINE  f32 x, y
+//!                                                   1 CURVE f32 control x, y, x, y
+//! ```
 
 use std::hash::{Hash, Hasher};
 

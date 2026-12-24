@@ -1,5 +1,13 @@
 //! `NOTES`: what is under the picture. Touch correction, VoiceOver and the
 //! software keyboard use it; painting does not.
+//!
+//! ```text
+//! u32 window, u32 frame, u8 flags (1: caret follows, 2: accepts text), [area]
+//! u16 regions, each: area, u16 kinds
+//! u16 lines, each: area, u16 bytes, UTF-8
+//! ```
+//!
+//! An area is `u16 x, y, width, height` in device pixels.
 
 use crate::{
     Error, Result,
@@ -76,33 +84,42 @@ const REGION_BYTES: usize = 10;
 const LINE_HEAD_BYTES: usize = 10;
 
 impl Notes {
-    /// Shortens what does not fit. The entries painted last stay: they are on top.
-    pub(crate) fn fitted(&self) -> Self {
-        let keep_last = |len: usize, max: usize| len.saturating_sub(max);
-        let mut notes = Self {
-            regions: self
-                .regions
-                .iter()
-                .skip(keep_last(self.regions.len(), MAX_REGIONS))
-                .copied()
-                .collect(),
-            lines: Vec::new(),
-            ..*self
-        };
-        let mut room = MAX_NOTES_MESSAGE - HEAD_BYTES - notes.regions.len() * REGION_BYTES;
-        for line in self.lines.iter().rev().take(MAX_LINES) {
-            let text = shortened(&line.text);
-            let Some(rest) = room.checked_sub(LINE_HEAD_BYTES + text.len()) else {
-                break;
-            };
-            room = rest;
-            notes.lines.push(TextLine {
-                area: line.area,
-                text: text.to_owned(),
-            });
+    /// Cuts what does not fit: areas to the window, texts and lists to their
+    /// limits. The entries painted last stay: they are on top.
+    pub(crate) fn fitted(&self, window: Area) -> Self {
+        let seen = |area: Area| Some(area.clamped(window)).filter(|area| !area.is_empty());
+        let mut room = MAX_NOTES_MESSAGE - HEAD_BYTES;
+        let mut regions: Vec<Region> = self
+            .regions
+            .iter()
+            .rev()
+            .filter_map(|region| {
+                let area = seen(region.area)?;
+                Some(Region { area, ..*region })
+            })
+            .take(MAX_REGIONS)
+            .collect();
+        regions.reverse();
+        room -= regions.len() * REGION_BYTES;
+        let mut lines: Vec<TextLine> = self
+            .lines
+            .iter()
+            .rev()
+            .filter_map(|line| Some((seen(line.area)?, shortened(&line.text))))
+            .take(MAX_LINES)
+            .map_while(|(area, text)| {
+                room = room.checked_sub(LINE_HEAD_BYTES + text.len())?;
+                let text = text.to_owned();
+                Some(TextLine { area, text })
+            })
+            .collect();
+        lines.reverse();
+        Self {
+            regions,
+            lines,
+            caret: self.caret.map(|caret| caret.clamped(window)),
+            accepts_text: self.accepts_text,
         }
-        notes.lines.reverse();
-        notes
     }
 
     /// Refuses rectangles outside a window of this size.

@@ -87,6 +87,18 @@ impl Area {
         }
     }
 
+    /// `self` with its edges moved into the window; it may be a line or a
+    /// point, and keeps its place.
+    pub(crate) fn clamped(self, window: Self) -> Self {
+        let (x, y) = (self.x.min(window.w), self.y.min(window.h));
+        Self {
+            x,
+            y,
+            w: self.w.min(window.w - x),
+            h: self.h.min(window.h - y),
+        }
+    }
+
     pub(crate) fn pixels(self) -> u64 {
         u64::from(self.w) * u64::from(self.h)
     }

@@ -46,6 +46,14 @@ pub(crate) struct List {
     pub index: Vec<u16>,
 }
 
+/// The list that copies refer to.
+#[derive(Clone, Copy)]
+pub(crate) struct Base<'a> {
+    pub ops: &'a [Op],
+    pub masks: &'a [Area],
+    pub index: &'a [u16],
+}
+
 /// Where the next operations of a list come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Segment {
@@ -149,7 +157,7 @@ pub(crate) fn read_head(reader: &mut Reader<'_>) -> Result<FrameHead> {
 pub(crate) fn read_list(
     mut reader: Reader<'_>,
     head: &FrameHead,
-    base: Option<&List>,
+    base: Option<Base<'_>>,
     resources: &impl Resources,
 ) -> Result<List> {
     let window = Area::window(head.viewport.width, head.viewport.height);
@@ -202,10 +210,10 @@ pub(crate) fn check_shadows(pixels: u64, window: Area) -> Result<()> {
     Ok(())
 }
 
-fn read_masks(reader: &mut Reader<'_>, window: Area, base: Option<&List>) -> Result<Vec<Area>> {
+fn read_masks(reader: &mut Reader<'_>, window: Area, base: Option<Base<'_>>) -> Result<Vec<Area>> {
     let len = usize::from(reader.u16()?);
     at_most("masks", len, MAX_MASKS)?;
-    let mut masks = base.map(|base| base.masks.clone()).unwrap_or_default();
+    let mut masks = base.map(|base| base.masks.to_vec()).unwrap_or_default();
     // An entry that no run fills is empty and hides what uses it.
     masks.resize(len, Area::default());
     let runs = usize::from(reader.u16()?);
@@ -223,7 +231,7 @@ fn read_masks(reader: &mut Reader<'_>, window: Area, base: Option<&List>) -> Res
     Ok(masks)
 }
 
-fn read_copy(reader: &mut Reader<'_>, base: Option<&List>, list: &mut List) -> Result<()> {
+fn read_copy(reader: &mut Reader<'_>, base: Option<Base<'_>>, list: &mut List) -> Result<()> {
     let from = long_count(reader)?;
     let count = long_count(reader)?;
     let (dx, dy) = (reader.i16()?.into(), reader.i16()?.into());

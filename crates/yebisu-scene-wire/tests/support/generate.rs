@@ -294,7 +294,11 @@ pub fn scene(random: &mut Random, width: u16, height: u16, count: usize) -> Outc
 }
 
 pub fn notes(random: &mut Random, window: Area) -> Notes {
-    let area = |random: &mut Random| window.crop(random.rect(window));
+    let area = |random: &mut Random| {
+        // Never empty: such notes are not sent.
+        let area = window.crop(random.rect(window));
+        if area.is_empty() { window } else { area }
+    };
     Notes {
         regions: (0..random.below(20))
             .map(|_| Region {

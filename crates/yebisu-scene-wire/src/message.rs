@@ -1,4 +1,6 @@
 //! Whole messages other than frames: what each side sends and may receive.
+//! `ACK` is a `u32` frame id, `RESYNC` a `u8` reason, `DROP` a `u16` count and
+//! `u32` ids of tiles, then the same of paths.
 
 use crate::{
     Error, Result,

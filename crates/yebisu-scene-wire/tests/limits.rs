@@ -277,7 +277,7 @@ fn dropped_ids() -> Outcome {
     // Still on screen.
     let mask = op(6, 0).u32(1).i16(0).i16(0).u32(u32::MAX);
     apply(&mut decoder, &keyframe(1, 1, mask))?;
-    refuses(&mut decoder, &drop(&[1], &[]), "unused id 1")?;
+    refuses(&mut decoder, &drop(&[1], &[]), "still on screen")?;
     apply(&mut decoder, &drop(&[2], &[1]))?;
     apply(&mut decoder, &keyframe(2, 0, bytes()))?;
     apply(&mut decoder, &drop(&[1], &[]))?;

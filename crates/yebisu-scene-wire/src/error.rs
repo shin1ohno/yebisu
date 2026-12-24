@@ -38,6 +38,9 @@ pub enum Error {
         id: u32,
         last: u32,
     },
+    /// `DROP` names something the last frame of a window still uses.
+    #[error("dropped id {0} is still on screen")]
+    InUse(u32),
     /// The compressed body is damaged or does not have its declared length.
     #[error("compressed body is damaged")]
     Deflate,

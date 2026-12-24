@@ -6,12 +6,12 @@ use std::{
 };
 
 use crate::{
-    ClientMessage, Error, Frame, HostControl, Notes, PathShape, RawMessage, Result, ResyncReason,
-    Scene, Tile, Viewport,
+    ClientMessage, Error, Frame, HostControl, Notes, Op, PathShape, RawMessage, Result,
+    ResyncReason, Scene, Tile, Viewport,
     bytes::Reader,
     envelope::MessageType,
     error::at_most,
-    frame_body::{FrameHead, List, read_head, read_list},
+    frame_body::{Base, FrameHead, List, read_head, read_list},
     geometry::Area,
     limits::{
         KEPT_LISTS, MAX_LIVE_PATH_SEGMENTS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES, MAX_WINDOWS,
@@ -86,7 +86,19 @@ struct Shown {
 struct Recent {
     frame: u32,
     scene: Arc<Scene>,
-    list: List,
+    /// The mask table of its message, and the mask of each operation.
+    masks: Vec<Area>,
+    index: Vec<u16>,
+}
+
+impl Recent {
+    fn as_base(&self) -> Base<'_> {
+        Base {
+            ops: &self.scene.ops,
+            masks: &self.masks,
+            index: &self.index,
+        }
+    }
 }
 
 impl Resources for Held {
@@ -204,10 +216,7 @@ impl FrameDecoder {
         };
         let newest = self.shown.values().filter_map(|shown| shown.recent.back());
         if let Some(id) = newest.filter_map(|recent| used(&recent.scene)).next() {
-            return Err(Error::Missing {
-                what: "unused id",
-                id,
-            });
+            return Err(Error::InUse(id));
         }
         self.held.remove(&tiles, &paths)?;
         // An older list with a dropped id can be no base any more, and must
@@ -238,7 +247,7 @@ impl FrameDecoder {
                     })?,
             ),
         };
-        let list = read_list(reader, &head, base.map(|base| &base.list), &self.held)?;
+        let list = read_list(reader, &head, base.map(Recent::as_base), &self.held)?;
         let notes = match shown {
             Some(Shown {
                 ahead: Some((frame, notes)),
@@ -251,13 +260,14 @@ impl FrameDecoder {
                         last: *frame,
                     });
                 }
-                notes.check(Area::window(head.viewport.width, head.viewport.height))?;
                 notes.clone()
             }
             Some(shown) => shown.notes.clone(),
             None => Arc::default(),
         };
-        let scene = Arc::new(self.held.scene(&head, &list)?);
+        notes.check(Area::window(head.viewport.width, head.viewport.height))?;
+        let List { ops, masks, index } = list;
+        let scene = Arc::new(self.held.scene(&head, ops)?);
 
         self.last_frame = head.frame;
         let shown = self.shown.entry(head.window).or_default();
@@ -269,7 +279,8 @@ impl FrameDecoder {
         shown.recent.push_back(Recent {
             frame: head.frame,
             scene: scene.clone(),
-            list,
+            masks,
+            index,
         });
         Ok(Frame {
             id: head.frame,
@@ -382,16 +393,15 @@ impl Held {
     }
 
     /// The scene with exactly the tiles and paths it uses.
-    fn scene(&self, head: &FrameHead, list: &List) -> Result<Scene> {
+    fn scene(&self, head: &FrameHead, ops: Vec<Op>) -> Result<Scene> {
         let mut scene = Scene {
             window: head.window,
             width: head.viewport.width,
             height: head.viewport.height,
             scale: head.viewport.scale,
-            ops: list.ops.clone(),
             ..Scene::default()
         };
-        for used in list.ops.iter().filter_map(|op| op.paint.uses()) {
+        for used in ops.iter().filter_map(|op| op.paint.uses()) {
             match used {
                 Used::Tile(id) if !scene.tiles.contains_key(&id) => {
                     let missing = Error::Missing { what: "tile", id };
@@ -406,6 +416,7 @@ impl Held {
                 _ => {}
             }
         }
+        scene.ops = ops;
         Ok(scene)
     }
 }

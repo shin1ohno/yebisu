@@ -1,4 +1,5 @@
-//! `TILE`: glyph masks, icons and pictures, sent once by id.
+//! `TILE`: glyph masks, icons and pictures, sent once by id. One or more of
+//! `u32 id, u8 format, u16 width, u16 height`, then the pixels.
 
 use crate::{
     Error, Result,
