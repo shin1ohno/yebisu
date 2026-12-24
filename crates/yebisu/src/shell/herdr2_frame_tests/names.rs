@@ -77,3 +77,50 @@ fn the_script_is_valid_python() {
         .unwrap_or_else(|e| panic!("python3: {e}"));
     assert!(checked.success());
 }
+
+/// A non-login SSH shell does not have the PATH that .zshrc adds: git is
+/// found where Homebrew and the user put it, past one that cannot run.
+#[test]
+fn issue_227_a_git_outside_the_ssh_path_still_names_the_space() -> std::io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let find = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("{name} is needed"))
+    };
+    let base = std::fs::canonicalize(std::env::temp_dir())?;
+    let dir = base.join(format!("yn{:x}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for made in ["home/.local/bin", "bin", "repo/src"] {
+        std::fs::create_dir_all(dir.join(made))?;
+    }
+    symlink(find("git"), dir.join("home/.local/bin/git"))?;
+    symlink(find("python3"), dir.join("bin/python3"))?;
+    let made = std::process::Command::new(find("git"))
+        .args(["init", "-q"])
+        .arg(dir.join("repo"))
+        .status()?;
+    assert!(made.success());
+    let folder = dir.join("repo/src").to_string_lossy().into_owned();
+    let script = command(std::slice::from_ref(&folder));
+    let named = || -> std::io::Result<String> {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env_clear()
+            .env("HOME", dir.join("home"))
+            .env("PATH", dir.join("bin"))
+            .output()?;
+        assert!(output.status.success());
+        Ok(display(&folder, &parse(&output.stdout)))
+    };
+    let absent = named()?;
+    // As macOS's /usr/bin/git without the developer tools.
+    let stub = dir.join("bin/git");
+    std::fs::write(&stub, "#!/bin/sh\nexit 1\n")?;
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))?;
+    let broken = named()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!((absent.as_str(), broken.as_str()), ("repo", "repo"));
+    Ok(())
+}
