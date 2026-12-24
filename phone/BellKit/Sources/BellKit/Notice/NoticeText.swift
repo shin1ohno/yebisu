@@ -29,14 +29,18 @@ enum NoticeText {
         default:
             // The question comes first: it carries the warning about a dangerous
             // call, which a long command could push out of sight.
-            for part in card.parts {
-                lines.append(part.header.isEmpty || card.parts.count == 1 ? part.text : "【\(part.header)】\(part.text)")
-            }
-            lines.append(card.body)
+            lines = questions(card) + [card.body]
             if category == .open, card.kind == .choice, card.body.isEmpty { lines.append(labels(card.choices)) }
         }
         lines.append(hint(card))
         return lines.filter { !$0.isEmpty }.map(SafeText.withoutGaps).joined(separator: "\n")
+    }
+
+    /// What each part asks. Its header is needed only beside others.
+    static func questions(_ card: Card) -> [String] {
+        card.parts.map { part in
+            part.header.isEmpty || card.parts.count == 1 ? part.text : "【\(part.header)】\(part.text)"
+        }
     }
 
     /// The options by number, as the actions count them.
@@ -72,12 +76,7 @@ enum NoticeText {
     }
 
     private static func hint(_ card: Card) -> String {
-        switch Offers.of(card, on: .notice).note {
-        case .terminalOnly: "端末で回答してください。"
-        case .allowInApp: "許可するにはアプリを開いてください。"
-        case .answerInApp: "アプリで回答してください。"
-        case nil: ""
-        }
+        Offers.of(card, on: .notice).note?.message ?? ""
     }
 
     static func ended(_ reason: ClosedReason) -> String {

@@ -47,7 +47,7 @@ enum NoticeBoard {
     /// open ones on the app's icon.
     static func follow(_ inbox: QuestionInbox) async {
         let ended = Set(inbox.ended.map(\.question))
-        await clear { ended.contains($0) }
+        await DeliveredNotices.remove { ended.contains($0) }
         try? await UNUserNotificationCenter.current().setBadgeCount(inbox.open.count)
     }
 
@@ -55,18 +55,5 @@ enum NoticeBoard {
         let center = UNUserNotificationCenter.current()
         center.removeAllDeliveredNotifications()
         try? await center.setBadgeCount(0)
-    }
-
-    /// A result says more than that its question has ended, so it stays.
-    private static func clear(_ isOver: (QuestionId) -> Bool) async {
-        let center = UNUserNotificationCenter.current()
-        let over = await center.deliveredNotifications().map(\.request).filter { request in
-            guard !request.identifier.hasPrefix(NoticeContent.resultPrefix),
-                  let question = NoticeTicket(userInfo: request.content.userInfo).question
-            else { return false }
-            return isOver(question)
-        }
-        guard !over.isEmpty else { return }
-        center.removeDeliveredNotifications(withIdentifiers: over.map(\.identifier))
     }
 }

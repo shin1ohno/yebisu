@@ -31,4 +31,23 @@ enum ExtensionHub {
         }
         if let clock = await client.clock { try? stores.hub.save(clock, for: client.device) }
     }
+
+    /// The hub's state now, for a widget whose picture is old. It is only drawn: the
+    /// app alone writes the list of questions. `nil` when the hub does not answer
+    /// within `limit`.
+    static func look(_ stores: BellStores, within limit: Duration) async -> (state: HubState, clock: ClockSample?)? {
+        guard let client = try? client(stores) else { return nil }
+        let state = await withTaskGroup(of: HubState?.self) { group in
+            group.addTask { try? await client.call(HubAPI.state(since: nil, wait: .zero)) }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let state else { return nil }
+        return (state, await client.clock)
+    }
 }

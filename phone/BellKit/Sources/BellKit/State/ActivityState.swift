@@ -104,7 +104,18 @@ public struct FleetDetail: Decodable, Hashable, Sendable {
 
 /// What the activity shows now.
 public struct FleetView: Hashable, Sendable {
+    /// What the activity is about.
+    public enum Subject: Hashable, Sendable {
+        case card(Card)
+        /// The start of a question whose card did not fit. Only the app can answer it.
+        case brief(Brief)
+        /// Nothing but numbers: nobody asks, the question has ended, or the sealed
+        /// part does not open.
+        case numbers
+    }
+
     public let counts: FleetCounts
+    public let subject: Subject
     /// `nil` when the sealed part does not open: then only the numbers are shown.
     public let detail: FleetDetail?
     /// What can be pressed. Empty for an outdated state, for a question that has
@@ -114,6 +125,13 @@ public struct FleetView: Hashable, Sendable {
     public let note: Offers.Note?
     public let isStale: Bool
 
+    /// What may still be pressed where the text has no room in full: only what
+    /// refuses. Whoever picks or allows must have seen everything that the answer
+    /// covers, and an activity cannot be scrolled.
+    public var buttonsBesideCutText: [Offers.Button] {
+        buttons.filter { if case let .choice(choice) = $0 { choice.effect == .deny } else { false } }
+    }
+
     /// `ended` says whether this device already knows that a question ended.
     /// Activity buttons run only after an unlock, so their gate is
     /// `Gate.unlockedDevice`. `hubNowMs` is the hub's time now, when it is known.
@@ -121,15 +139,42 @@ public struct FleetView: Hashable, Sendable {
         _ content: FleetContent, keys: [any SealKey], isStale: Bool, hubNowMs: UInt64? = nil,
         ended: (QuestionId) -> Bool = { _ in false }
     ) -> Self {
-        let counts = FleetCounts(waiting: content.waiting, working: content.working, finished: content.finished)
-        let detail = keys.lazy.compactMap { key in
-            (try? Seal.open(content.sealed, purpose: .activity, with: key))
+        let detail = content.detail(keys: keys)
+        let subject: Subject = if let card = detail?.card {
+            ended(card.question) || card.hasExpired(hubNowMs: hubNowMs ?? 0) ? .numbers : .card(card)
+        } else {
+            detail?.brief.map(Subject.brief) ?? .numbers
+        }
+        let offers: Offers? = if case let .card(card) = subject, !isStale { Offers.of(card, on: .activity) } else { nil }
+        return Self(
+            counts: FleetCounts(waiting: content.waiting, working: content.working, finished: content.finished),
+            subject: subject, detail: detail, buttons: offers?.buttons ?? [], note: offers?.note, isStale: isStale
+        )
+    }
+}
+
+extension FleetContent {
+    /// The sealed part; `nil` when no key of this device opens it.
+    func detail(keys: [any SealKey]) -> FleetDetail? {
+        keys.lazy.compactMap { key in
+            (try? Seal.open(sealed, purpose: .activity, with: key))
                 .flatMap { try? BoundedJSON.decode(FleetDetail.self, from: $0, limit: Seal.maxText) }
         }.first
-        guard !isStale, let card = detail?.card, !ended(card.question), !card.hasExpired(hubNowMs: hubNowMs ?? 0) else {
-            return Self(counts: counts, detail: detail, buttons: [], note: nil, isStale: isStale)
-        }
-        let offers = Offers.of(card, on: .activity)
-        return Self(counts: counts, detail: detail, buttons: offers.buttons, note: offers.note, isStale: isStale)
+    }
+
+    /// The state to show once this device knows that `question` has ended, until
+    /// the hub sends the next one; `nil` when this state is not about it.
+    ///
+    /// `date` is the time to give the change. ActivityKit drops whatever is older
+    /// than what it shows, so the change is dated just after the state it replaces
+    /// and before anything the hub sends from the next second on: a later date
+    /// could make ActivityKit drop the hub's next question.
+    public func without(_ question: QuestionId, keys: [any SealKey]) -> (state: Self, date: Date)? {
+        guard let detail = detail(keys: keys), detail.card?.question == question else { return nil }
+        var state = self
+        state.sealed = ""
+        state.waiting = max(0, waiting - 1)
+        // The hub dates its pushes in whole seconds.
+        return (state, Date(timeIntervalSince1970: Double(detail.nowMs / 1_000) + 0.5))
     }
 }

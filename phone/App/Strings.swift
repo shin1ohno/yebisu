@@ -52,6 +52,13 @@ enum Strings {
 
     // MARK: Watch link (part NOTICES)
 
+    static let enrolWatch = "Apple Watchを登録しますか？"
+    static func enrolWatchMessage(_ name: String) -> String {
+        "「\(name)」から質問に回答できるようになります。自分のApple Watchで登録を始めたときだけ登録してください。"
+    }
+    static let enrol = "登録"
+    static let doNotEnrol = "登録しない"
+
     // MARK: Terminal and changes (part TERMINAL)
 
     static let terminal = "端末"

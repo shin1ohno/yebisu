@@ -14,6 +14,7 @@ enum AnswerService {
         await BackgroundTime.during("answer") {
             let report = await onHub { await $0.answers.answer(press) }
             await tell(report, about: press.card.question, pressedOn: press.surface)
+            await updateActivity(report, press.card.question)
             // Behind a closed app this is the last chance for days. A person who
             // looks at the screen waits for the result, not for this.
             if press.surface != .app { await sendReceipts() }
@@ -31,7 +32,9 @@ enum AnswerService {
     /// goes back to the watch, which shows it.
     static func carry(_ envelope: AnswerEnvelope) async -> AnswerReport {
         await BackgroundTime.during("watch answer") {
-            await onHub { await $0.answers.carry(envelope) }
+            let report = await onHub { await $0.answers.carry(envelope) }
+            await updateActivity(report, envelope.question)
+            return report
         }
     }
 
@@ -59,6 +62,11 @@ enum AnswerService {
         case .watchApp: false
         }
         if isUnseen { await NoticeBoard.post(report, about: question) }
+    }
+
+    private static func updateActivity(_ report: AnswerReport, _ question: QuestionId) async {
+        guard case let .decided(outcome) = report.end, outcome.endsQuestion != nil else { return }
+        await ActivityKeeper.remove(question)
     }
 
     private static func sendReceipts() async {

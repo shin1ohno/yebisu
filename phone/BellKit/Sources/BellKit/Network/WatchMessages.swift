@@ -26,12 +26,18 @@ public enum WatchRefusal: String, Codable, Hashable, Sendable {
     case notPaired
     /// The person must open the iPhone app first.
     case needsPhone
+    /// The person said no on the iPhone.
+    case declined
+    /// The phone could not have the watch enrolled now.
+    case failed
     case unreadable
 
     public var message: String {
         switch self {
         case .notPaired: "iPhoneのアプリでホストとペアリングしてください。"
         case .needsPhone: "iPhoneのアプリを開いてください。"
+        case .declined: "iPhoneで確認が完了しませんでした。"
+        case .failed: "iPhoneとホストの接続を確認して、もう一度試してください。"
         case .unreadable: "iPhoneと通信できませんでした。両方のアプリを更新してください。"
         }
     }
@@ -44,6 +50,10 @@ public struct WatchResult: Codable, Hashable, Sendable {
     public let body: String
     public let succeeded: Bool
     public let mayAnswerAgain: Bool
+    /// Nobody knows how it ended. The same envelope may be sent once more to ask.
+    public let mayAskAgain: Bool
+    /// The hub does not know this watch, or not any more.
+    public let needsEnrolment: Bool
 
     public init(_ report: AnswerReport, for question: QuestionId) {
         self.question = question
@@ -51,6 +61,19 @@ public struct WatchResult: Codable, Hashable, Sendable {
         body = report.body
         succeeded = report.tone == .success
         mayAnswerAgain = report.mayAnswerAgain
+        mayAskAgain = report.end == .undecided
+        needsEnrolment = report.end == .decided(.unauthorized)
+    }
+
+    /// Nothing left the watch, for a reason that only a watch knows.
+    init(notSent reason: String, for question: QuestionId) {
+        self.question = question
+        title = AnswerReport(.notSent).title
+        body = reason
+        succeeded = false
+        mayAnswerAgain = true
+        mayAskAgain = false
+        needsEnrolment = false
     }
 }
 
@@ -65,14 +88,18 @@ public struct WatchQuestions: Codable, Hashable, Sendable {
 
     /// Open questions the watch can show, oldest first.
     public var entries: [Entry]
-    /// Open questions there was no room for.
+    /// Open questions that the watch cannot show: there was no room for them, or
+    /// only the phone can answer them now.
     public var more: Int
+    /// The phone's hub. A watch that was enrolled with another one must enrol again.
+    public let hub: HostId
     public let counts: FleetCounts
     /// How old the phone's knowledge was when it sent this.
     public let ageMs: UInt64?
 
     /// Takes as many questions as fit into one message.
-    public init(_ inbox: QuestionInbox, hubNowMs: UInt64) {
+    public init(_ inbox: QuestionInbox, of hub: HostId, hubNowMs: UInt64) {
+        self.hub = hub
         let open = inbox.open
         entries = []
         more = open.count
