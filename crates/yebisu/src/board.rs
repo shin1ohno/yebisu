@@ -1,8 +1,17 @@
 //! Snapshot-only board. Hidden hosts retain their sole event reader and mailbox.
-use crate::{app::Smoke, live::Live, shell::HerdrKind, terminal_view::TerminalView};
+use crate::{
+    app::Smoke,
+    input_target::{Switch, Until},
+    live::{Barrier, Live},
+    shell::HerdrKind,
+    terminal_view::TerminalView,
+};
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
-use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
-use std::collections::BTreeMap;
+use sheprd_client::{
+    ClientHandle, Method,
+    protocol::{AgentStatus, ClientShellSnapshot},
+};
+use std::{collections::BTreeMap, time::Instant};
 
 /// The board keeps one height; the Dense / Roomy toggle is gone (q7).
 pub(crate) const BOARD_HEIGHT: f32 = 180.;
@@ -48,6 +57,8 @@ impl TerminalView {
 pub(crate) enum Target {
     Space(String),
     Agent(String),
+    Tab(String),
+    /// Any other command. No snapshot field says that its result is shown.
     Command,
 }
 #[derive(Clone)]
@@ -64,9 +75,51 @@ impl Navigation {
             && match &self.target {
                 Target::Space(id) => s.focused_workspace_id.as_ref() == Some(id),
                 Target::Agent(id) => s.focused_pane_id.as_ref() == Some(id),
+                Target::Tab(id) => s.focused_tab_id.as_ref() == Some(id),
                 Target::Command => false,
             }
     }
+
+    /// Registers this request, sent just now under the reader's lock `live`,
+    /// so that its answer cannot come first. `moves`: another terminal may
+    /// have the focus after it, and what is typed until then is for that one.
+    pub fn begin(
+        self,
+        handle: &ClientHandle,
+        live: &mut Live,
+        (navigating, switch): (&mut Option<Self>, &mut Switch),
+        moves: bool,
+    ) {
+        live.begin_navigation(Some(self.clone()));
+        if moves {
+            if self.target == Target::Command {
+                live.barrier = barrier(handle, live, &self);
+            }
+            switch.ask(Until::Projection, Instant::now());
+        }
+        *navigating = Some(self);
+    }
+}
+
+/// Herdr answers a command before or after the snapshot that shows its
+/// result. An activation of the surface that is active already is processed
+/// behind the command, and its answer names a projection that shows both;
+/// Herdr's own client waits for it in the same way. `None` when the host
+/// does not offer it.
+fn barrier(handle: &ClientHandle, live: &Live, behind: &Navigation) -> Option<Barrier> {
+    let offered = ["surface_interest", "presentation_effects_fence"]
+        .iter()
+        .all(|name| live.capabilities.iter().any(|offer| offer == name))
+        && Method::ClientShellSurfaceSet.advertised_in(&live.methods);
+    let request = offered
+        .then(|| handle.set_surface_active(&behind.boot, true))?
+        .inspect_err(|error| tracing::warn!(%error, "surface barrier"))
+        .ok()?;
+    Some(Barrier {
+        behind: behind.request.clone(),
+        request,
+        projection: None,
+    })
 }
 #[derive(Clone)]
 pub(crate) struct Row {
@@ -137,10 +190,13 @@ fn status(status: AgentStatus) -> (&'static str, u32) {
         AgentStatus::Unknown => ("Unknown", 0xb48ead),
     }
 }
+/// Ends the navigation once the drawn state shows its result, or it failed.
+/// The reply alone does not say that the result is shown.
 pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
     let Some(nav) = &terminal.navigating else {
         return;
     };
+    let acknowledged = terminal.live.completed_request.as_ref() == Some(&nav.request);
     let coherent = terminal
         .live
         .snapshot
@@ -156,21 +212,60 @@ pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
             .map(|(_, revision)| *revision);
         let current = nav.matches(s).then_some(s.revision);
         observed.or(current).is_some_and(|revision| {
-            s.revision >= revision
-                && (revision > nav.revision
-                    || terminal.live.completed_request.as_ref() == Some(&nav.request))
+            s.revision >= revision && (revision > nav.revision || acknowledged)
         })
     });
-    // P7 commands have no board target; retain their correlated receipt contract.
-    let command_ack = nav.target == Target::Command
-        && terminal.live.completed_request.as_ref() == Some(&nav.request);
-    if confirmed
-        || command_ack
-        || !terminal.live.connected
-        || terminal.live.failed_request.as_ref() == Some(&nav.request)
-    {
-        terminal.navigating = None;
-        terminal.restore_keys = true;
+    let command = nav.target == Target::Command
+        && acknowledged
+        && (!terminal.switch.awaits_projection()
+            || coherent.is_some_and(|(s, _)| {
+                match terminal
+                    .live
+                    .barrier
+                    .as_ref()
+                    .filter(|barrier| barrier.behind == nav.request)
+                    .map(|barrier| barrier.projection)
+                {
+                    Some(None) => false,
+                    Some(Some(Some(revision))) => s.revision >= revision,
+                    // The host names no projection: the next one is taken
+                    // for it (`expire_navigation` if there is none).
+                    Some(Some(None)) | None => s.revision > nav.revision,
+                }
+            }));
+    let failed =
+        !terminal.live.connected || terminal.live.failed_request.as_ref() == Some(&nav.request);
+    if confirmed || command || failed {
+        end_navigation(terminal, confirmed || command);
+    }
+}
+
+/// A host that does not show the result in time ends the navigation too. If
+/// it had acknowledged the request, what is drawn is the result.
+pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
+    let Some(nav) = &terminal.navigating else {
+        // Its request ended with the connection.
+        if terminal.switch.awaits_projection() {
+            terminal.switch.fail();
+        }
+        return;
+    };
+    if terminal.switch.awaits_projection() && terminal.switch.expired(now) {
+        let acknowledged = terminal.live.completed_request.as_ref() == Some(&nav.request)
+            && nav.target == Target::Command;
+        end_navigation(terminal, acknowledged);
+    }
+}
+
+fn end_navigation(terminal: &mut TerminalView, shown: bool) {
+    terminal.navigating = None;
+    terminal.restore_keys = true;
+    if terminal.switch.awaits_projection() {
+        if shown {
+            terminal.switch.answer();
+        } else {
+            terminal.switch.fail();
+        }
     }
 }
 
@@ -286,6 +381,9 @@ impl Smoke {
         self.terminal.open = true;
         self.terminal.needs_focus = true;
         self.terminal.restore_keys = true;
+        // What is typed from here on is for the host the person chose, once
+        // it shows a terminal.
+        self.terminal.switch.ask(Until::Frame, Instant::now());
         self.board.selection = self.board.selection.wrapping_add(1);
     }
     /// The app-wide settings a terminal view takes from the one it replaces.
@@ -387,17 +485,20 @@ impl Smoke {
         let request = match &target {
             Target::Space(id) => handle.focus_workspace(&s.boot_id, id),
             Target::Agent(id) => handle.focus_pane(&s.boot_id, id),
-            Target::Command => return Err(crate::Error::Ssh("Not a board target".into())),
+            Target::Tab(_) | Target::Command => {
+                return Err(crate::Error::Ssh("Not a board target".into()));
+            }
         }
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        self.observation.record(serde_json::json!({"kind":"navigation", "host":host, "boot":s.boot_id, "generation":generation, "revision":s.revision, "pane": match &target { Target::Space(id) => s.panes.iter().find(|p| &p.workspace_id == id).map(|p| p.pane_id.as_str()).unwrap_or_default(), Target::Agent(id) => id.as_str(), Target::Command => "" }}));
-        terminal.navigating = Some(Navigation {
+        self.observation.record(serde_json::json!({"kind":"navigation", "host":host, "boot":s.boot_id, "generation":generation, "revision":s.revision, "pane": match &target { Target::Space(id) => s.panes.iter().find(|p| &p.workspace_id == id).map(|p| p.pane_id.as_str()).unwrap_or_default(), Target::Agent(id) => id.as_str(), Target::Tab(_) | Target::Command => "" }}));
+        let navigation = Navigation {
             boot: s.boot_id.clone(),
             revision: s.revision,
             target,
-            request: request.clone(),
-        });
-        live.begin_navigation(terminal.navigating.clone());
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, true);
         Ok(())
     }
     pub(crate) fn render_board(&self, cx: &mut Context<Self>) -> AnyElement {

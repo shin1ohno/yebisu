@@ -561,6 +561,9 @@ impl Smoke {
             self.select_host_kind(&target.host, target.herdr);
             self.terminal.input.detach();
             self.terminal.navigating = Some(navigation);
+            self.terminal
+                .switch
+                .ask(crate::input_target::Until::Projection, Instant::now());
             Ok(())
         })();
         if let Err(error) = result {

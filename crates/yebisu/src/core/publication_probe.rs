@@ -104,11 +104,11 @@ pub(crate) struct AfterCompare {
 impl AfterCompare {
     pub fn hold(
         self,
-        destination: &Destination,
+        destination: &crate::input_target::Target,
         event: &ClientPaneInputEvent,
         epoch: u64,
     ) -> crate::Result<()> {
-        if destination != &self.key.destination
+        if destination != &(&self.key.destination).into()
             || event != &self.event
             || epoch != self.key.input_epoch
         {

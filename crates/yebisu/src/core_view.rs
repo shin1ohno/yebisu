@@ -398,6 +398,7 @@ impl TerminalView {
             .map(|core| core.retire_for_switch(&target))
             .unwrap_or_default();
         self.navigating = None;
+        self.switch.disconnected();
         let generation = self.link.reset_for_core();
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());

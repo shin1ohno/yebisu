@@ -112,7 +112,7 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
                     .unwrap_or_else(|| panic!("session"));
                 session
                     .send(crate::core::Command::Input(
-                        old,
+                        old.into(),
                         ClientPaneInputEvent::TextCommit("stale".into()),
                     ))
                     .unwrap_or_else(|e| panic!("send: {e}"));

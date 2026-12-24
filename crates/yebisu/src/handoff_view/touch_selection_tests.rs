@@ -344,7 +344,7 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("core session"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::TextCommit(text.into()),
             ))
             .unwrap_or_else(|e| panic!("command: {e}"));

@@ -744,6 +744,8 @@ impl Smoke {
             return Err(crate::Error::Ssh("Tab unavailable".into()));
         }
         let revision = s.revision;
+        // Closing another tab leaves the focus where it is.
+        let moves = s.focused_tab_id.as_deref() == Some(id);
         let handle = terminal
             .link
             .handle
@@ -752,16 +754,15 @@ impl Smoke {
         let request = handle
             .request(boot, Method::TabClose, serde_json::json!({ "tab_id": id }))
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(crate::board::Navigation {
+        let navigation = crate::board::Navigation {
             boot: boot.into(),
             revision,
             target: Target::Command,
-            request: request.clone(),
-        });
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
         Ok(())
     }
 }

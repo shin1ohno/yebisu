@@ -20,6 +20,8 @@ mod app;
 mod app_setup;
 #[cfg(any(target_os = "ios", test))]
 mod input;
+#[cfg(any(target_os = "ios", test))]
+mod input_target;
 
 fn main() {
     #[cfg(target_os = "ios")]

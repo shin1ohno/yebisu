@@ -94,7 +94,7 @@ fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire,
             .as_ref()
             .unwrap_or_else(|| panic!("core session"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::TextCommit(text.into()),
             ))
             .unwrap_or_else(|e| panic!("command: {e}"));

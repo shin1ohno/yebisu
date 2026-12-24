@@ -14,6 +14,7 @@ use crate::{
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
+use sheprd_client::Method;
 use sheprd_commands::{Command, CommandInfo};
 use std::collections::BTreeSet;
 
@@ -635,19 +636,26 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
-        let request = handle
-            .request(&current.boot_id, method, params)
-            .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(Navigation {
+        let named = |field: &str| params[field].as_str().map(str::to_owned);
+        let target = match method {
+            Method::PaneFocus => named("pane_id").map(Target::Agent),
+            Method::TabFocus => named("tab_id").map(Target::Tab),
+            _ => None,
+        }
+        .unwrap_or(Target::Command);
+        // A zoom leaves the focus where it is.
+        let moves = method != Method::PaneZoom;
+        let navigation = Navigation {
             boot: current.boot_id.clone(),
             revision: current.revision,
-            target: Target::Command,
-            request: request.clone(),
-        });
+            target,
+            request: handle
+                .request(&current.boot_id, method, params)
+                .map_err(|e| crate::Error::Ssh(e.to_string()))?,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())

@@ -52,6 +52,7 @@ impl Smoke {
             }
             terminal.reconnect.suspended = true;
             terminal.navigating = None;
+            terminal.switch.disconnected();
             terminal.link.inbox = Arc::new(Mutex::new(terminal.live.clone()));
         }
     }
@@ -86,6 +87,7 @@ impl Smoke {
         self.terminal.restore_stop_reason();
         self.terminal.link.inbox = Arc::new(Mutex::new(self.terminal.live.clone()));
         self.terminal.size = None;
+        self.terminal.switch.disconnected();
     }
 }
 

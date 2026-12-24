@@ -47,6 +47,9 @@ pub(crate) struct TerminalView {
     pub(crate) restore_keys: bool,
     pub reconnect_pending: bool,
     pub navigating: Option<crate::board::Navigation>,
+    /// The switch the person asked for: what is typed until it is answered
+    /// is for its answer (`input_target`).
+    pub(crate) switch: crate::input_target::Switch,
     /// L66: the pointer's rest over the terminal, for the Command underline.
     pub(crate) link_hover: crate::terminal_links::Hover,
     /// Touch and hold a link: the card and its ticket (option B).
@@ -174,6 +177,7 @@ impl Smoke {
         self.observation.record(serde_json::json!({"kind":"reconnect","host":host,"selected":selected,"generation":generation,"automatic":terminal.reconnect.automatic}));
         terminal.live = Live::default();
         terminal.navigating = None;
+        terminal.switch.disconnected();
         terminal.size = None;
         terminal.open = true;
         terminal.needs_focus = true;
@@ -268,6 +272,7 @@ impl Smoke {
             self.start_herdr1_connection(host, cx);
         }
         self.poll_hidden(cx);
+        self.poll_input_transport(std::time::Instant::now());
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);

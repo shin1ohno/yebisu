@@ -134,6 +134,16 @@ const CODES: &[&str] = &[
     "key_dropped_no_destination",
     "key_dropped_size_hold",
     // keep-sorted end
+    // Something typed that reached no place, and why (`yebisu_input::Why`):
+    // never what it was.
+    // keep-sorted start
+    "input_refused_field",
+    "input_refused_field_closed",
+    "input_refused_no_cursor",
+    "input_refused_queue_full",
+    "input_refused_switch_failed",
+    "input_refused_terminal_gone",
+    // keep-sorted end
     "panic",
 ];
 /// `herdr_uikit::DIAGNOSTIC_CODES`, repeated here because the host build of

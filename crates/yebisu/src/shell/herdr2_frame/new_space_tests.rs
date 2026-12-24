@@ -540,7 +540,7 @@ fn new_space_blocks_direct_core_paste_before_the_peer_fence(cx: &mut gpui::TestA
             .as_ref()
             .unwrap_or_else(|| panic!("core"));
         core.send(Command::Input(
-            destination,
+            destination.into(),
             ClientPaneInputEvent::Paste("core FIFO fence".into()),
         ))
         .unwrap_or_else(|error| panic!("queue peer fence: {error}"));

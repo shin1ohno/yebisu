@@ -122,7 +122,7 @@ fn rail_new_space_blocks_keys_and_paste_on_herdr2(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("live core handle"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::Paste(FENCE.into()),
             ))
             .unwrap_or_else(|error| panic!("queue peer fence: {error}"));

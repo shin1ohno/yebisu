@@ -220,7 +220,7 @@ impl Smoke {
         let text = format!("sh1-152-{edge}-{}-{}", case(), self.menu_qa.stage);
         let event = sheprd_client::protocol::ClientPaneInputEvent::Paste(text);
         let result = if let Some(core) = &self.terminal.core {
-            core.send(crate::core::Command::Input(destination, event))
+            core.send(crate::core::Command::Input((&destination).into(), event))
         } else {
             self.terminal.link.send_verified(&destination, event)
         };

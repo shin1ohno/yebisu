@@ -51,6 +51,7 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
             this.terminal.core.replace(Session {
                 queue,
                 input_epoch: Arc::new(AtomicU64::new(0)),
+                refused: Default::default(),
                 stop: Arc::new(AtomicBool::new(false)),
                 statuses: Default::default(),
                 host: this.terminal.reconnect.target.clone(),

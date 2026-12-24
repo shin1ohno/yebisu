@@ -284,14 +284,15 @@ impl Smoke {
         let request = handle
             .focus_pane(&shown.boot, id)
             .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-        terminal.navigating = Some(Navigation {
+        let navigation = Navigation {
             boot: shown.boot.clone(),
             revision: current.revision,
             target: Target::Agent(id.to_owned()),
             request,
-        });
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, true);
         terminal.input.detach();
-        live.begin_navigation(terminal.navigating.clone());
         Ok(())
     }
 }

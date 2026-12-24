@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_backend::ClientPaneInputEvent;
 
 #[test]
 fn saved_workspace_rejects_another_host() -> crate::Result<()> {
@@ -347,7 +348,7 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
                 core.send(Command::Orientation)
                     .unwrap_or_else(|e| panic!("layout {e}"));
                 core.send(Command::Input(
-                    old,
+                    old.into(),
                     ClientPaneInputEvent::TextCommit("STALE".into()),
                 ))
                 .unwrap_or_else(|e| panic!("input {e}"));

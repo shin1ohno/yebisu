@@ -75,7 +75,10 @@ fn typed(
     command(
         view,
         cx,
-        Command::Input(destination, ClientPaneInputEvent::TextCommit(text.into())),
+        Command::Input(
+            destination.into(),
+            ClientPaneInputEvent::TextCommit(text.into()),
+        ),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();

@@ -426,7 +426,7 @@ fn reopen_second_space(cx: &mut TestAppContext, beta_core: bool) {
             .as_ref()
             .unwrap_or_else(|| panic!("core"))
             .send(crate::core::Command::Input(
-                destination,
+                destination.into(),
                 sheprd_backend::ClientPaneInputEvent::TextCommit("offline-marker".into()),
             ))
             .unwrap_or_else(|e| panic!("input: {e}"));

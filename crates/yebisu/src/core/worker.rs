@@ -284,7 +284,9 @@ pub(super) fn run(
                     );
                     if queued_epoch == input_epoch.load(Ordering::Acquire)
                         && !active.screens[saved.active].ended
-                        && crate::terminal_input::destination(&current, generation).as_ref()
+                        && crate::terminal_input::destination(&current, generation)
+                            .map(crate::input_target::Target::from)
+                            .as_ref()
                             == Some(&destination)
                     {
                         #[cfg(test)]

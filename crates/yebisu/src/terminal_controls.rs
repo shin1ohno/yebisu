@@ -259,7 +259,7 @@ impl Smoke {
                 break;
             };
             let result = if let Some(core) = &self.terminal.core {
-                core.send(crate::core::Command::Input(target.clone(), event))
+                core.send(crate::core::Command::Input(target.into(), event))
             } else {
                 self.terminal.link.send_verified(target, event)
             };
