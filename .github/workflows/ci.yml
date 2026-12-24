@@ -7,9 +7,9 @@ on:
     inputs:
       # A dispatch without this input runs every job, like the nightly run.
       scope:
-        description: 'all: every job; mutations: only the two source mutation jobs, every case'
+        description: 'all: every job; mutations: only the two source mutation jobs, every case; deck: only deck-check'
         type: choice
-        options: [all, mutations]
+        options: [all, mutations, deck]
         default: all
   schedule:
     - cron: '0 18 * * *' # 03:00 JST
@@ -364,15 +364,16 @@ jobs:
               echo "$1: skip"
             fi
           }
-          # A manual dispatch with scope=mutations runs only the two mutation jobs.
-          only_mutations=false
-          if [[ "$EVENT_NAME" == workflow_dispatch && "${SCOPE:-all}" == mutations ]]; then
-            only_mutations=true
+          # A manual dispatch with scope=mutations runs only the two mutation jobs,
+          # and one with scope=deck only deck-check, which no filter selects.
+          only=''
+          if [[ "$EVENT_NAME" == workflow_dispatch && "${SCOPE:-all}" != all ]]; then
+            only=$SCOPE
           fi
           decide() {
-            if [[ "$only_mutations" == true ]]; then
+            if [[ -n "$only" ]]; then
               emit "$1" false
-              echo "  $1: not in this dispatch's scope (mutations)"
+              echo "  $1: not in this dispatch's scope ($only)"
             elif [[ "$EVENT_NAME" == push && " $SKIPPED_JOBS " == *" $1 "* ]]; then
               emit "$1" false
             elif [[ "$all" == true ]] || grep -Eq "$2" "$changed"; then
@@ -415,6 +416,9 @@ jobs:
             if [[ "$EVENT_NAME" == push ]]; then
               emit "$job" false
               echo "  a main push runs no $job; the nightly run runs every case"
+            elif [[ "$only" == deck ]]; then
+              emit "$job" false
+              echo "  $job: not in this dispatch's scope (deck)"
             elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
               run_all=true
               emit "$job" true
@@ -1083,6 +1087,83 @@ jobs:
             target/ios-p10/
             target/sim-resends.jsonl
             target/disk.log
+  # The answer deck (docs/answer-deck-screen.md) on two disposable iPads: a picture
+  # of every state, and whole nights answered by finger and by keys, judged by what
+  # arrived at the mock host. Only a manual dispatch with scope=deck runs it, so no
+  # path filter names it.
+  deck-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'deck'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # simulator-smoke builds the same app, so its cargo cache fits. This job only reads it: an entry of
+      # its own would evict others from the repository's 10 GB.
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache (restore only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install simulator tools
+        run: brew install just xcodegen
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Answer deck on two iPads
+        run: just guarded python3 scripts/ios/deck-check.py
+      # Issue #142 stage 4 (Owner decision 5): more than 3 proven resends in this job fail it.
+      - name: Simulator input resend budget
+        if: always()
+        run: python3 scripts/ios/resend_budget.py judge target/sim-resends.jsonl
+      - name: Upload answer deck pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-evidence
+          path: |
+            target/ios-deck/
+            !target/ios-deck/*/result.xcresult/
+            !target/ios-deck/*/first-result.xcresult/
+            target/sim-resends.jsonl
+            target/disk.log
+      - name: Upload answer deck result bundles
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-result-bundles
+          path: target/ios-deck/*/*.xcresult/
   # Layout geometry source mutations, moved out of check (owner decision
   # 2026-12-04). The changes job selects the cases: the ones a pull request's
   # diff touches, every case on a pull request without a usable diff or one that

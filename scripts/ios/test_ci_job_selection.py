@@ -582,7 +582,7 @@ class DispatchScopeTests(unittest.TestCase):
 
     def test_the_input_defaults_to_every_job(self):
         self.assertIn("  workflow_dispatch:\n    inputs:\n", WORKFLOW)
-        self.assertIn("        type: choice\n        options: [all, mutations]\n        default: all\n", WORKFLOW)
+        self.assertIn("        type: choice\n        options: [all, mutations, deck]\n        default: all\n", WORKFLOW)
         self.assertIn("          SCOPE: ${{ inputs.scope }}\n", WORKFLOW)
 
     def test_a_dispatch_without_the_input_runs_every_job(self):
@@ -598,9 +598,19 @@ class DispatchScopeTests(unittest.TestCase):
                          {job: job in MUTATION_JOBS for job in JOBS})
         self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1,2,3,4]", ""))
 
-    def test_the_nightly_run_ignores_the_input(self):
+    def test_scope_deck_runs_only_deck_check(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(JOBS, True))
+            self.assertEqual(decisions_with_scope("workflow_dispatch", tmp, "deck"), dict.fromkeys(JOBS, False))
+        job = WORKFLOW.split("\n  deck-check:\n", 1)[1]
+        # No filter selects it and no other event starts it: a pull request runs no Simulator job.
+        self.assertTrue(job.startswith("    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'deck'\n"
+                                       "    runs-on: xcode-27\n"), job[:200])
+        self.assertIn("        run: just guarded python3 scripts/ios/deck-check.py\n", job)
+
+    def test_the_nightly_run_ignores_the_input(self):
+        for scope in ("mutations", "deck"):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(decisions_with_scope("schedule", tmp, scope), dict.fromkeys(JOBS, True))
 
 
 def decisions_with_scope(event, tmp, scope):
