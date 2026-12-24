@@ -37,6 +37,9 @@ pub(crate) const PINNED_ACTIONS: [TabHit; 3] = [TabHit::NewTab, TabHit::Split, T
 /// A tab never grows past this; a longer name is cut with an ellipsis so it
 /// cannot push its own × out.
 pub(crate) const MAX_TAB_WIDTH: f32 = 240.0;
+/// A tab never gets narrower than this: a finger's width for its name and
+/// the × beside it (#377).
+pub(crate) const MIN_TAB_WIDTH: f32 = metric::TOUCH + CLOSE_WIDTH;
 /// The refusal while the host is suspended or speaks another version.
 pub(crate) const HOST_UNAVAILABLE: &str = "Host unavailable or command pending";
 /// Left padding before a tab's label.
@@ -138,7 +141,7 @@ pub(crate) fn tab_hit(
     }
     let tabs_width = tab_widths
         .iter()
-        .map(|w| w.clamp(0., MAX_TAB_WIDTH))
+        .map(|w| w.clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH))
         .sum::<f32>();
     let new_left = tabs_width.min((content_right - pinned_width()).max(0.));
     if (new_left..new_left + PINNED_ACTION_WIDTH).contains(&x) {
@@ -149,7 +152,7 @@ pub(crate) fn tab_hit(
     }
     let mut left = 0.0;
     for (index, width) in tab_widths.iter().enumerate() {
-        let width = width.clamp(0.0, MAX_TAB_WIDTH);
+        let width = width.clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH);
         let right = left + width;
         if x < right {
             let close_left = right - CLOSE_WIDTH.min(width);
@@ -432,6 +435,7 @@ impl Smoke {
             .flex()
             .flex_none()
             .items_center()
+            .min_w(px(MIN_TAB_WIDTH))
             .max_w(px(MAX_TAB_WIDTH))
             // The field covers the name: the tab is as wide as it may get.
             .when(editing, |tab| tab.w(px(MAX_TAB_WIDTH)))
@@ -800,6 +804,9 @@ impl Smoke {
     }
 }
 
+#[cfg(test)]
+#[path = "tab_row_strip_tests.rs"]
+mod strip_tests;
 #[cfg(test)]
 #[path = "tab_row_tests.rs"]
 mod tests;
