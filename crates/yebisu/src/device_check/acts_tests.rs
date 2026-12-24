@@ -1,8 +1,7 @@
 use super::*;
-use crate::device_check::bench_tests::{Bench, catalog, poll_ahead, received};
+use crate::device_check::bench_tests::{Bench, catalog, turn};
 use gpui::{ClipboardEntry, TestAppContext};
 use serde_json::json;
-use std::time::Duration;
 
 #[test]
 fn every_option_of_the_settings_file_can_be_set_and_nothing_else() {
@@ -75,12 +74,13 @@ fn a_host_name_says_its_herdr() {
 #[gpui::test]
 fn an_act_no_host_took_is_an_error(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (turn, _alive) = turn();
     view.update(cx, |this, cx| {
         let act = Act::Popup {
             host: "h1".into(),
             show: true,
         };
-        let error = perform(this, &act, SystemTime::now(), cx).err();
+        let error = perform(this, &act, &turn, cx).err();
         assert!(error.is_some_and(|error| error.to_string().contains("popup")));
     });
 }
@@ -88,23 +88,25 @@ fn an_act_no_host_took_is_an_error(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (turn, alive) = turn();
     let act = |view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, act: Act| {
-        view.update(cx, |this, cx| perform(this, &act, SystemTime::now(), cx))
+        let copying = view
+            .update(cx, |this, cx| perform(this, &act, &turn, cx))
             .unwrap_or_else(|error| panic!("{error}"));
         cx.run_until_parked();
+        copying.map(|done| done.try_recv().is_ok_and(|copied| copied.is_ok()))
     };
     let text = "貼り付ける文".to_owned();
-    act(&view, cx, Act::CopyText { text: text.clone() });
+    let copied = act(&view, cx, Act::CopyText { text: text.clone() });
+    assert_eq!(copied, None, "at once");
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied, Some(text));
-    act(
-        &view,
-        cx,
-        Act::CopyImage {
-            width: 60,
-            height: 40,
-        },
-    );
+    assert_eq!(copied, Some(text.clone()));
+    let copy_picture = Act::CopyImage {
+        width: 60,
+        height: 40,
+    };
+    let copied = act(&view, cx, copy_picture.clone());
+    assert_eq!(copied, Some(true), "it says when it is there");
     let item = cx.update(|_, cx| cx.read_from_clipboard());
     let Some(ClipboardEntry::Image(picture)) =
         item.and_then(|item| item.entries.into_iter().next())
@@ -121,9 +123,17 @@ fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContex
     view.update(cx, |this, cx| {
         for (width, height) in [(0, 1), (1, 0), (MAX_SIDE + 1, 1)] {
             let act = Act::CopyImage { width, height };
-            assert!(perform(this, &act, SystemTime::now(), cx).is_err());
+            assert!(perform(this, &act, &turn, cx).is_err());
         }
     });
+    // The session moved on while the picture was made.
+    act(&view, cx, Act::CopyText { text: text.clone() });
+    let late = view.update(cx, |this, cx| perform(this, &copy_picture, &turn, cx));
+    drop(alive);
+    cx.run_until_parked();
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied, Some(text), "the pasteboard is the next gesture's");
+    assert!(matches!(late, Ok(Some(done)) if done.try_recv().is_err()));
 }
 
 #[gpui::test]
@@ -131,9 +141,10 @@ fn a_practice_host_stays_in_memory_and_the_owners_hosts_are_not_dialed(cx: &mut 
     let bench = Bench::new("acts-list");
     let (view, cx) = bench.launch(catalog(), cx);
     let own = "owner@own-host".to_owned();
+    let (turn, _alive) = turn();
     view.update(cx, |this, cx| {
         let act = Act::Open { host: "h1".into() };
-        perform(this, &act, SystemTime::now(), cx).unwrap_or_else(|error| panic!("{error}"));
+        perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(this.setup.hosts, [own.clone(), practice::address("h1")]);
         assert_eq!(this.terminal.reconnect.target, practice::address("h1"));
         assert!(!this.board.hidden.contains_key(&own), "not dialed");
@@ -142,6 +153,4 @@ fn a_practice_host_stays_in_memory_and_the_owners_hosts_are_not_dialed(cx: &mut 
         assert_eq!(this.setup.hosts, [own]);
         assert!(!this.terminal.open, "the host list");
     });
-    received("nothing records here");
-    poll_ahead(&view, cx, Duration::ZERO);
 }

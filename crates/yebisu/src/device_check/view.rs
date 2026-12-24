@@ -135,10 +135,7 @@ pub(crate) fn over(
     let Some(card) = app.device_check.card.clone() else {
         return screen;
     };
-    let warning = app
-        .device_check
-        .warning()
-        .map(|why| format!("記録に問題があります：{why}"));
+    let warning = app.device_check.warning();
     let overlay = match card {
         Card::Start(start) => sheet(app, start_page(&start, cx), warning, window),
         Card::Summary(summary) => sheet(app, summary_page(&summary, cx), warning, window),

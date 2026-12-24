@@ -63,14 +63,20 @@ the middle clause, turn the iPad twice, confirm". It has
 
 What `prepare` causes is no evidence. The app arranges the gesture, waits until
 nothing moves (0.4 s, at most 3 s), and only then begins the owner's turn: the
-session begins the gesture again under the same attempt, so the record has two
-`gesture` events and only what follows the second one is judged. The same holds
-for whatever happens while a stage's setup page is shown. The app's own checks
-(`auto`) run in the owner's turn, and an option set for one gesture goes back
+session begins the gesture again under the same attempt, so the record has more
+than one `gesture` event for it and only what follows the last one is judged.
+The same holds for whatever happens while a stage's setup page is shown. One
+thing is not forgotten: text, a paste or a key that a practice host receives
+while the app arranges was asked for by nobody, so it fails the attempt.
+
+The app's own checks (`auto`) run in the owner's turn, and a result that comes
+after the attempt is over is dropped. An option set for one gesture goes back
 before the next. An option that is not set has the owner's value, so a gesture
-that depends on one sets it, also to its default. A practice host that does not
-open within 20 seconds, or an act that cannot be done, ends the attempt as
-something the app could not arrange: it is neither a pass nor a failure.
+that depends on one sets it, also to its default. An act that cannot be done,
+or whose effect is not there within 20 seconds (a practice host on the screen, a
+picture on the pasteboard), ends the attempt as something the app could not
+arrange: nothing of it passes, and only what had failed before in the owner's
+turn stays failed.
 
 A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not
@@ -98,7 +104,8 @@ On the Mac, with the iPad connected and unlocked:
 3. `just ipad-session-results` copies every session on the iPad into
    `target/device-check/<start time>/` and prints one line for each. It can run
    at any time, also in the middle of a session.
-4. `just ipad` puts the normal app back.
+4. `just ipad` puts the normal app back. Finish or pause the session first: only
+   a build with the session can give back the settings one still holds.
 
 On the card:
 
@@ -108,8 +115,8 @@ On the card:
 - A gesture closes by itself once every claim was seen. When one is wrong the
   card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
-- The first answer to a question counts. The card then says what it meant, so
-  only 「もう一度」 asks again.
+- The first answer to a question counts. What a claim about it says is on the
+  card only after the answer, so only 「もう一度」 asks again.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
   where text is being composed by itself, and becomes a pill when neither edge
   has room.
@@ -119,9 +126,13 @@ On the card:
 
 A gesture that asks for a relaunch (its catalog entry names `relaunched`) goes
 on by itself when the app is opened again within ten minutes, without the start
-page. After any other end of the process the start page asks. A new build never
-goes on in the old record: its results name one commit, so it begins a new
-session at the gesture where the old one stopped.
+page. After any other end of the process the start page asks: after a pause, or
+when the app ended while it was on the screen, which no owner does by closing
+it. Such an end is a crash: when the session goes on, the attempt is recorded as
+a failure of every claim that was still open, and the gesture begins again. A
+window that is closed and opened again in the same process is no relaunch
+either. A new build never goes on in the old record: its results name one
+commit, so it begins a new session at the gesture where the old one stopped.
 
 ### Files
 
@@ -131,7 +142,7 @@ session at the gesture where the old one stopped.
 |---|---|
 | `events.jsonl` | every event, in order, without a gap |
 | `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session`, `catalog`, `finished`, `claims`, `items`, and `hands` (the running gesture had come to the owner's turn) |
+| `results.json` | `build`, `session`, `catalog`, `finished`, `claims`, `items`, and for the next launch `hands` (the running gesture had come to the owner's turn) and `left` (the app had left the screen) |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS
@@ -154,8 +165,8 @@ the result (`{"check":"auto","name":"log"}`):
 | `device` | it is a real device, with a model identifier and a system version |
 | `fonts` | the bundled family is registered with four different faces, and each has the Nerd Font symbols the terminal draws |
 | `hosts_file` | the saved hosts are the listed ones, and no practice host is among them |
-| `log` | the diagnostics log holds this launch's `startup` and `window_opened`, no `panic`, and nothing but its four documented fields and static codes |
-| `log_has:CODE`, `log_lacks:CODE` | this process logged CODE, or did not, since the owner's turn began; judged after 1.5 s |
+| `log` | the diagnostics log, with its rotated half, holds this launch's `startup` and `window_opened`, no `panic`, and nothing but its four documented fields and static codes |
+| `log_has:CODE`, `log_lacks:CODE` | this process logged CODE, or did not, since the owner's turn began; judged after 1.5 s. Only in a cue: in `prepare` it would look before the hand did anything. The log names no host, so CODE may come from a saved host that is connected in the background; what is about one practice host reads its `link` events instead |
 | `option:NAME=VALUE` | the setting NAME of the settings file has VALUE in force and in the file, for example after a relaunch |
 | `settings_file` | the settings file holds exactly the settings in force |
 | `settings_round_trip` | settings that differ from every default come back from a file unchanged |

@@ -8,10 +8,10 @@
 //! are back.
 use super::{
     acts, auto, practice,
-    runner_step::{Clock, Hosts, Kit, Run, expects_relaunch},
+    runner_step::{Clock, Hosts, Kit, Phase, Run, expects_relaunch},
     store::{OwnersCopy, Reply, Store, Unfinished},
     tap::Tape,
-    view_model::{Card, Start, card},
+    view_model::{Card, Left, Start, card},
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context, Window};
@@ -22,6 +22,7 @@ use std::{
 use yebisu_check::{
     catalog::Catalog,
     event::Event,
+    result::Environment,
     session::{Saved, Session},
 };
 
@@ -102,7 +103,12 @@ pub(crate) struct DeviceCheck {
     owners_view: Option<(String, HerdrKind)>,
     /// The last event of every screen fact, so each is recorded on change.
     facts: Vec<Event>,
+    /// Why the disk or the catalog refused.
     warning: Option<String>,
+    /// Records were lost, so nothing of this attempt can pass any more.
+    gap: bool,
+    /// This process, as `launch` events name it.
+    pub(super) pid: u32,
     /// Ends with the view.
     _lifecycle: Option<gpui::Subscription>,
     /// Time to finish writing after the app left the screen.
@@ -188,26 +194,45 @@ impl DeviceCheck {
         let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) else {
             return;
         };
+        let mut gap = false;
         for (at, event) in events {
+            gap |= matches!(event, Event::Lost { .. });
             run.record(store, event, at);
         }
         let lost = store.take_lost();
         if lost > 0 {
+            gap = true;
             run.record(store, Event::Lost { count: lost }, now);
-            self.warning = Some(format!("{lost} records were not written"));
+        }
+        if gap {
+            self.gap = true;
+            // A screen fact may be among them: the next draw records all.
+            self.facts.clear();
+            cx.notify();
         }
         let owner = match &self.owner {
             Owner::Kept { values, safe: true } => Some(&**values),
             _ => None,
         };
-        let changed = run.poll(app, store, owner, now, cx);
+        let drawn = run.drawn();
+        let broken = matches!(run.phase, Phase::Broken(_));
+        run.poll(app, store, owner, now, cx);
         for host in &run.opened {
             acts::list(app, &practice::address(host));
         }
-        if changed {
-            self.look.reset();
+        if run.drawn() != drawn {
+            self.fresh();
+        } else if !broken && matches!(run.phase, Phase::Broken(_)) {
+            // The owner has to see that; an open list of reasons stays.
+            self.look.pill = false;
         }
         self.end_if_finished(app, cx);
+    }
+
+    /// Another gesture or attempt is on the card.
+    fn fresh(&mut self) {
+        self.look.reset();
+        self.gap = false;
     }
 
     fn end_if_finished(&mut self, app: &mut Smoke, cx: &mut Context<Smoke>) {
@@ -271,7 +296,8 @@ impl DeviceCheck {
         });
         let goes_on = launch
             && unfinished.as_ref().is_some_and(|found| {
-                found.hands
+                found.at.hands
+                    && left(found)
                     && found.idle < RELAUNCH_LIMIT
                     && found.build.as_ref() == Some(&auto::build())
                     && self
@@ -288,6 +314,9 @@ impl DeviceCheck {
                 });
                 if let Err(error) = self.go_on_inside(app, &found, now) {
                     self.warning = Some(error.to_string());
+                    if let Owner::Kept { values, .. } = std::mem::take(&mut self.owner) {
+                        self.owner = Owner::Due(found.dir.clone(), values);
+                    }
                     self.mode = Mode::Start(Some(found));
                 }
             }
@@ -329,6 +358,7 @@ impl DeviceCheck {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             clock: Clock { origin: now, base },
+            pid: self.pid,
         })
     }
 
@@ -362,11 +392,13 @@ impl DeviceCheck {
     ) -> Result<()> {
         let mut base = 0;
         let mut go_on = None;
+        let mut ended = false;
         let session = match found {
             None => Session::new(self.catalog()?.clone(), 0),
             Some(found) if found.build.as_ref() == Some(&auto::build()) => {
                 let session = self.session_of(&found)?;
                 base = base_after(&session, &found);
+                ended = crashed(&found);
                 go_on = Some((found.dir, found.length));
                 session
             }
@@ -418,8 +450,8 @@ impl DeviceCheck {
             safe: false,
         };
         self.owners_view = acts::owners_view(app);
-        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, store)));
-        self.look.reset();
+        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, ended, store)));
+        self.fresh();
         cx.notify();
         Ok(())
     }
@@ -490,14 +522,14 @@ impl DeviceCheck {
                 return run.answer(store, &question, &choice, now);
             }
             Press::Pause => {
-                run.save(store);
+                run.pause(store);
                 store.find();
                 self.mode = Mode::Loading { launch: false };
                 self.leave(app, cx);
             }
             Press::Begin | Press::GoOn | Press::Normal | Press::Close => {}
         }
-        self.look.reset();
+        self.fresh();
         Ok(())
     }
 
@@ -519,9 +551,11 @@ impl DeviceCheck {
             Mode::Loading { .. } => self.card.clone(),
             Mode::Start(found) => Some(Card::Start(Start::new(
                 self.catalog.as_ref(),
-                found
-                    .as_deref()
-                    .map(|found| (&found.saved, found.build.as_ref() == Some(&auto::build()))),
+                found.as_deref().map(|found| Left {
+                    saved: &found.saved,
+                    same_build: found.build.as_ref() == Some(&auto::build()),
+                    crashed: crashed(found),
+                }),
                 self.can_begin(app),
             ))),
             Mode::Running(run) => card(run),
@@ -545,8 +579,13 @@ impl DeviceCheck {
         }
     }
 
-    pub(super) fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+    /// What is wrong with the record, for the card.
+    pub(super) fn warning(&self) -> Option<String> {
+        if self.gap {
+            return Some("記録が一部欠けました。「もう一度」でやり直してください。".to_owned());
+        }
+        let why = self.warning.as_deref()?;
+        Some(format!("記録に問題があります：{why}"))
     }
 
     /// Records the facts that differ from the last recorded ones.
@@ -565,20 +604,38 @@ impl DeviceCheck {
     }
 
     fn lifecycle(&mut self, phase: AppLifecyclePhase) {
-        if matches!(
-            phase,
-            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground
-        ) {
-            return;
-        }
+        let left = match phase {
+            AppLifecyclePhase::Active => false,
+            // On the way back, and `left` stays until the app is there.
+            AppLifecyclePhase::Foreground => return,
+            _ => true,
+        };
         if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) {
+            if !left && !run.left {
+                return;
+            }
+            run.left = left;
             run.save(store);
+            if !left {
+                return;
+            }
             #[cfg(target_os = "ios")]
             if self.background.is_none() {
                 self.background = herdr_uikit::BackgroundTask::begin("Saving the device session");
             }
         }
     }
+}
+
+/// Whether the last process ended the way an owner ends it: after the app had
+/// left the screen. A Mac window can end while it is in front.
+fn left(found: &Unfinished) -> bool {
+    found.at.left || auto::environment() == Environment::Mac
+}
+
+/// Whether it ended by itself in the owner's turn.
+fn crashed(found: &Unfinished) -> bool {
+    found.at.hands && !left(found)
 }
 
 /// Whether two events state the same fact, so the newer one replaces it.
@@ -681,6 +738,7 @@ impl Smoke {
             catalog,
             start_hosts: hosts,
             warning,
+            pid: std::process::id(),
             _lifecycle: Some(lifecycle),
             ..DeviceCheck::default()
         };
@@ -715,11 +773,17 @@ impl Smoke {
 
     /// Called from the draw, which knows the window.
     pub(super) fn note_device_facts(&mut self, window: &Window) {
+        if !matches!(self.device_check.mode, Mode::Running(_)) {
+            return;
+        }
         let events = snapshot(self, window);
         self.device_check.note_facts(events);
     }
 }
 
+#[cfg(test)]
+#[path = "runner_relaunch_tests.rs"]
+mod relaunch_tests;
 #[cfg(test)]
 #[path = "runner_tests.rs"]
 mod tests;

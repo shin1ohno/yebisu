@@ -41,6 +41,17 @@ const BACKLOG: usize = 16_384;
 /// Lines kept while the disk refuses them.
 const UNWRITTEN: usize = 1024 * 1024;
 
+/// Where the process stood when it last wrote, for the next one to tell what
+/// its end was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct At {
+    /// The owner's turn in the running gesture had begun.
+    pub(super) hands: bool,
+    /// The app had left the screen, as it does before the owner closes it. An
+    /// end without that is a crash.
+    pub(super) left: bool,
+}
+
 /// A session that ended without its summary.
 #[derive(Debug)]
 pub(super) struct Unfinished {
@@ -53,8 +64,7 @@ pub(super) struct Unfinished {
     pub(super) length: u64,
     /// The build its results belong to, if that can be read.
     pub(super) build: Option<Build>,
-    /// The owner's turn in the running gesture had begun.
-    pub(super) hands: bool,
+    pub(super) at: At,
     /// Time since its last event.
     pub(super) idle: Duration,
 }
@@ -210,14 +220,13 @@ impl Store {
     }
 }
 
-/// `results.json`. `scripts/device_check` reads it. `hands` says whether the
-/// running gesture had come to the owner's turn, for a relaunch.
+/// `results.json`. `scripts/device_check` reads it.
 pub(super) fn results(
     build: &Build,
     session: &str,
     catalog: &str,
     finished: bool,
-    hands: bool,
+    at: At,
     claims: &[ClaimResult],
 ) -> Value {
     json!({
@@ -225,7 +234,8 @@ pub(super) fn results(
         "session": session,
         "catalog": catalog,
         "finished": finished,
-        "hands": hands,
+        "hands": at.hands,
+        "left": at.left,
         "claims": claims,
         "items": items(claims),
     })
@@ -293,6 +303,7 @@ impl Disk {
             }
             Job::Begin(name) => self.begin(&name)?,
             Job::Continue(dir, length) => {
+                self.close();
                 let log = OpenOptions::new().write(true).open(dir.join(EVENTS))?;
                 log.set_len(length)?;
                 self.open(dir, log, length);
@@ -332,7 +343,17 @@ impl Disk {
         Ok(None)
     }
 
+    /// Ends the session before. When the next one cannot be opened, nothing of
+    /// it may be written over the files of this one.
+    fn close(&mut self) {
+        self.dir = None;
+        self.log = None;
+        self.length = 0;
+        self.unwritten.clear();
+    }
+
     fn begin(&mut self, name: &str) -> Result<()> {
+        self.close();
         fs::create_dir_all(&self.root)?;
         let dir = self.root.join(name);
         fs::create_dir(&dir)?;
@@ -345,7 +366,6 @@ impl Disk {
         self.dir = Some(dir);
         self.log = Some(log);
         self.length = length;
-        self.unwritten.clear();
     }
 
     fn dir(&self) -> Result<&Path> {
@@ -357,13 +377,13 @@ impl Disk {
     /// Appends whole lines only: what a failed write left behind is written
     /// over by the next one.
     fn append(&mut self, line: &[u8]) -> Result<()> {
+        let Some(log) = &mut self.log else {
+            return Err(std::io::Error::other("no event log").into());
+        };
         if self.unwritten.len() + line.len() > UNWRITTEN {
             return Err(std::io::Error::other("the event log is behind").into());
         }
         self.unwritten.extend_from_slice(line);
-        let Some(log) = &mut self.log else {
-            return Err(std::io::Error::other("no event log").into());
-        };
         log.seek(SeekFrom::Start(self.length))?;
         log.write_all(&self.unwritten)?;
         self.length += self.unwritten.len() as u64;
@@ -409,7 +429,10 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let hands = results["hands"] == true;
+    let at = At {
+        hands: results["hands"] == true,
+        left: results["left"] == true,
+    };
     let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {
         dir,
@@ -417,7 +440,7 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         tail,
         length,
         build,
-        hands,
+        at,
         idle,
     }))
 }

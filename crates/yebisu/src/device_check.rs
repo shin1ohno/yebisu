@@ -11,6 +11,8 @@ mod auto;
 mod auto_native;
 #[cfg(test)]
 mod bench_tests;
+#[cfg(test)]
+mod catalog_tests;
 pub(crate) mod practice;
 pub(crate) mod runner;
 mod runner_step;

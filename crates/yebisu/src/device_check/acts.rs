@@ -15,14 +15,45 @@ use crate::{
 };
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
 use serde_json::Value;
-use std::{collections::BTreeSet, time::SystemTime};
-use yebisu_check::{catalog::Act, event::Event};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Weak,
+        mpsc::{Receiver, sync_channel},
+    },
+    time::SystemTime,
+};
+use yebisu_check::catalog::Act;
 
 /// The largest side of a generated image.
 const MAX_SIDE: u32 = 8192;
 
+/// The attempt an act belongs to. Its checks and copies run on their own; one
+/// that ends after the session moved on must not speak in a later attempt.
+#[derive(Clone)]
+pub(super) struct Turn {
+    /// When the owner's turn began.
+    pub(super) since: SystemTime,
+    alive: Weak<()>,
+}
+
+impl Turn {
+    pub(super) fn new(since: SystemTime, alive: &Arc<()>) -> Self {
+        Self {
+            since,
+            alive: Arc::downgrade(alive),
+        }
+    }
+    pub(super) fn over(&self) -> bool {
+        self.alive.strong_count() == 0
+    }
+}
+
+/// Answers once a picture is on the pasteboard.
+pub(super) type Copying = Receiver<Result<()>>;
+
 /// The Herdr a practice host speaks, from its name (`h1`, `h1b`, `h2`, `h2b`).
-fn kind(host: &str) -> Result<HerdrKind> {
+pub(super) fn kind(host: &str) -> Result<HerdrKind> {
     if host.starts_with("h1") {
         Ok(HerdrKind::Herdr1)
     } else if host.starts_with("h2") {
@@ -34,32 +65,42 @@ fn kind(host: &str) -> Result<HerdrKind> {
 
 /// Does `act`, or says why it cannot. An act of a practice host that came
 /// back here is one the host does not know.
-/// `since` is when the running gesture began.
 pub(super) fn perform(
     app: &mut Smoke,
     act: &Act,
-    since: SystemTime,
+    turn: &Turn,
     cx: &mut Context<Smoke>,
-) -> Result<()> {
+) -> Result<Option<Copying>> {
     match act {
-        Act::Open { host } => open(app, host, cx),
+        Act::Open { host } => open(app, host, cx)?,
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
             app.apply_settings(values.clone(), cx);
-            if app.settings_values() == values {
-                Ok(())
-            } else {
-                Err(Error::DeviceCheck(format!("{option} was not applied")))
+            if app.settings_values() != values {
+                return Err(Error::DeviceCheck(format!("{option} was not applied")));
             }
         }
         Act::CopyText { text } => {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-            Ok(())
         }
-        Act::CopyImage { width, height } => copy_image(*width, *height, cx),
-        Act::Auto { name } => super::auto::start(app, name, since, cx),
-        other => Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
+        Act::CopyImage { width, height } => {
+            return copy_image(*width, *height, turn.clone(), cx).map(Some);
+        }
+        Act::Auto { name } => super::auto::start(app, name, turn, cx)?,
+        other => return Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
+    }
+    Ok(None)
+}
+
+/// What the app could not do, for the owner.
+pub(super) fn undone(act: &Act) -> &'static str {
+    match act {
+        Act::Open { .. } => "練習用のホストを開けませんでした",
+        Act::Set { .. } => "設定を変えられませんでした",
+        Act::CopyText { .. } | Act::CopyImage { .. } => "クリップボードに入れられませんでした",
+        Act::Auto { .. } => "アプリだけの確認を始められませんでした",
+        _ => "練習用のホストが動きませんでした",
     }
 }
 
@@ -241,29 +282,29 @@ pub(super) fn revert(
 }
 
 /// Encodes the image off the UI thread; the pasteboard itself is UIKit's.
-fn copy_image(width: u32, height: u32, cx: &mut Context<Smoke>) -> Result<()> {
+fn copy_image(width: u32, height: u32, turn: Turn, cx: &mut Context<Smoke>) -> Result<Copying> {
     if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
         return Err(Error::DeviceCheck(format!("no image {width} x {height}")));
     }
+    let (sender, copying) = sync_channel(1);
     let work = cx
         .background_executor()
         .spawn(async move { encode(width, height) });
     cx.spawn(async move |weak, cx| {
         let encoded = work.await;
-        let _ = weak.update(cx, |_, cx| match encoded {
-            Ok(bytes) => {
+        let _ = weak.update(cx, |_, cx| {
+            if turn.over() {
+                return;
+            }
+            let copied = encoded.map(|bytes| {
                 let image = Image::from_bytes(ImageFormat::Png, bytes);
                 cx.write_to_clipboard(ClipboardItem::new_image(&image));
-            }
-            Err(error) => super::tap::record(|| Event::Auto {
-                name: "copy_image".into(),
-                ok: false,
-                detail: error.to_string(),
-            }),
+            });
+            let _ = sender.try_send(copied);
         });
     })
     .detach();
-    Ok(())
+    Ok(copying)
 }
 
 /// Stripes of three colours, so a picture that arrives turned, cut or empty

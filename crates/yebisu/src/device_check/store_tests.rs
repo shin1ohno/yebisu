@@ -61,7 +61,11 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
         ms: known,
         ..saved()
     });
-    store.results(results(&build(), name, "bench", false, true, &[]));
+    let at = At {
+        hands: true,
+        left: true,
+    };
+    store.results(results(&build(), name, "bench", false, at, &[]));
     for seq in known + 1..=logged {
         store.event(launch(seq));
     }
@@ -83,7 +87,7 @@ fn an_unfinished_session_comes_back_with_the_events_its_state_missed() {
     let found = unfinished_of(start(&root).1).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, dir);
     assert_eq!(found.build, Some(build()));
-    assert!(found.hands);
+    assert!(found.at.hands && found.at.left);
     let seqs: Vec<u64> = found.tail.iter().map(|event| event.seq).collect();
     assert_eq!(seqs, [4001, 4002, 4003]);
     assert_eq!(found.length, read(&dir.join(EVENTS)).len() as u64);
@@ -139,7 +143,7 @@ fn only_the_newest_session_goes_on_and_a_finished_one_does_not() {
     let found = unfinished_of(replies).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, second);
     store.go_on(found.dir, found.length);
-    store.finish(results(&build(), "2", "bench", true, false, &[]));
+    store.finish(results(&build(), "2", "bench", true, At::default(), &[]));
     wait(&mut store);
     assert_eq!(json(&second.join(RESULTS))["finished"], true);
     assert!(
@@ -211,6 +215,36 @@ fn a_disk_that_refuses_is_reported_and_lines_wait_for_it() {
     disk.append(b"two\n")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read(&log), "one\ntwo\n");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_session_that_cannot_begin_leaves_the_one_before_alone() {
+    let root = scratch("store-overwrite");
+    let dir = session(&root, "1", 2, 2);
+    let all = || [EVENTS, STATE, RESULTS].map(|name| read(&dir.join(name)));
+    let before = all();
+    for next in ["begin", "go on"] {
+        let (mut store, _) = start(&root);
+        store.go_on(dir.clone(), before[0].len() as u64);
+        if next == "begin" {
+            // The name is taken, as when the disk refuses the directory.
+            store.begin("1".into());
+        } else {
+            store.go_on(root.join("gone"), 0);
+        }
+        store.event(launch(3));
+        store.state(saved());
+        store.keep_owner(Values::default());
+        store.finish(results(&build(), "x", "bench", true, At::default(), &[]));
+        let refused = wait(&mut store)
+            .iter()
+            .filter(|reply| matches!(reply, Reply::Failed(_)))
+            .count();
+        assert_eq!(refused, 5, "{next}: each is said");
+        assert_eq!(all(), before, "{next}");
+        assert!(!dir.join(OWNER).exists());
+    }
     let _ = fs::remove_dir_all(root);
 }
 

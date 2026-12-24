@@ -5,8 +5,9 @@
 //! `log_has:CODE` and `log_lacks:CODE` look for a code the diagnostics log got
 //! since the gesture began; `option:NAME=VALUE` compares a setting in force
 //! and in the file, for example after a relaunch.
+use super::acts::Turn;
 use crate::{Error, Result, app::Smoke, settings::Values};
-use gpui::{App, Context, FontId, FontStyle, FontWeight, px};
+use gpui::{Context, FontId, FontStyle, FontWeight, TextSystem, px};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -36,9 +37,8 @@ mod native {
     }
 }
 
-/// Every check without an argument, for the tests of the catalog.
-#[cfg(test)]
-pub(super) const NAMES: &[&str] = &[
+/// Every check without an argument.
+const NAMES: &[&str] = &[
     // keep-sorted start
     "build",
     "bundle_files",
@@ -127,21 +127,94 @@ pub(super) fn build() -> Build {
     }
 }
 
+/// A check by its name in the catalog.
+#[derive(Debug)]
+enum Named<'a> {
+    Plain,
+    Log { code: &'a str, wanted: bool },
+    Option { option: &'a str, wanted: &'a str },
+}
+
+/// Refuses a name no check has: that is a mistake of the catalog, not a
+/// failed check.
+fn named(name: &str) -> Result<Named<'_>> {
+    if NAMES.contains(&name) {
+        return Ok(Named::Plain);
+    }
+    if let Some(rest) = name.strip_prefix(OPTION) {
+        let Some((option, wanted)) = rest.split_once('=') else {
+            return refuse(format!("{name} has no value"));
+        };
+        if super::acts::get(&Values::default(), option).is_none() {
+            return refuse(format!("no option {option}"));
+        }
+        return Ok(Named::Option { option, wanted });
+    }
+    let (code, wanted) = if let Some(code) = name.strip_prefix(LOG_HAS) {
+        (code, true)
+    } else if let Some(code) = name.strip_prefix(LOG_LACKS) {
+        (code, false)
+    } else {
+        return refuse(format!("no check {name}"));
+    };
+    if !crate::diagnostics::is_code(code) {
+        return refuse(format!("the log has no code {code}"));
+    }
+    Ok(Named::Log { code, wanted })
+}
+
+/// Why the catalog must not name the check `name`; `first` says that it runs
+/// at the beginning of the owner's turn, where a look into the log would say
+/// something about nothing.
+#[cfg(test)]
+pub(super) fn misnamed(name: &str, first: bool) -> Option<String> {
+    match named(name) {
+        Err(error) => Some(error.to_string()),
+        Ok(Named::Log { .. }) if first => Some(format!("{name} runs before the hand did anything")),
+        Ok(_) => None,
+    }
+}
+
 /// Starts the check `name`; its result is recorded as an event when it is
-/// there. `since` is when the running gesture began.
+/// there, unless the attempt it belongs to (`turn`) is over by then.
 pub(super) fn start(
     app: &mut Smoke,
     name: &str,
-    since: SystemTime,
+    turn: &Turn,
     cx: &mut Context<Smoke>,
 ) -> Result<()> {
-    let label = name.to_owned();
-    let now = |outcome: Outcome| record(label.clone(), outcome);
-    match name {
-        "build" => now(commit(COMMIT)),
-        "device" => now(device(&build())),
-        "bundle_id" => now(bundle_id(native::bundle_id().as_deref())),
-        "fonts" => now(fonts(&app.terminal.font.family, cx)),
+    let label = Label {
+        name: name.to_owned(),
+        turn: turn.clone(),
+    };
+    match named(name)? {
+        Named::Option { option, wanted } => {
+            let (option, wanted) = (option.to_owned(), wanted.to_owned());
+            let shown = app.settings_values();
+            let root = state_dir()?;
+            later(label, cx, move || {
+                Outcome::of(option_is(&root, &shown, &option, &wanted))
+            });
+        }
+        Named::Log { code, wanted } => {
+            log_code(label, log_path()?, code.to_owned(), wanted, cx);
+        }
+        Named::Plain => plain(app, label, cx)?,
+    }
+    Ok(())
+}
+
+fn plain(app: &Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
+    match label.name.as_str() {
+        "build" => label.record(commit(COMMIT)),
+        "device" => label.record(device(&build())),
+        "bundle_id" => label.record(bundle_id(native::bundle_id().as_deref())),
+        "fonts" => {
+            // The system lists its fonts slowly, as the font page knows.
+            let system = cx.text_system().clone();
+            let shown = app.terminal.font.family.clone();
+            later(label, cx, move || fonts(&shown, &system));
+        }
         "bundle_files" => later(label, cx, || match native::bundle_path() {
             Some(bundle) => bundle_files(&bundle),
             None => Outcome::new(false, "no app bundle"),
@@ -168,50 +241,36 @@ pub(super) fn start(
                 Outcome::of(log(&path, std::process::id()))
             });
         }
-        _ if name.starts_with(OPTION) => {
-            let (option, wanted) = name[OPTION.len()..]
-                .split_once('=')
-                .ok_or_else(|| Error::DeviceCheck(format!("{name} has no value")))?;
-            let (option, wanted) = (option.to_owned(), wanted.to_owned());
-            let shown = app.settings_values();
-            // Refused now, not as a failed check: the catalog is wrong.
-            if super::acts::get(&shown, &option).is_none() {
-                return refuse(format!("no option {option}"));
-            }
-            let root = state_dir()?;
-            later(label, cx, move || {
-                Outcome::of(option_is(&root, &shown, &option, &wanted))
-            });
-        }
-        _ => {
-            let (code, wanted) = if let Some(code) = name.strip_prefix(LOG_HAS) {
-                (code, true)
-            } else if let Some(code) = name.strip_prefix(LOG_LACKS) {
-                (code, false)
-            } else {
-                return refuse(format!("no check {name}"));
-            };
-            if !crate::diagnostics::is_code(code) {
-                return refuse(format!("the log has no code {code}"));
-            }
-            log_code(label, log_path()?, code.to_owned(), wanted, since, cx);
-        }
+        other => return refuse(format!("no check {other}")),
     }
     Ok(())
 }
 
-fn record(name: String, outcome: Outcome) {
-    super::tap::record(|| Event::Auto {
-        name,
-        ok: outcome.ok,
-        detail: outcome.detail,
-    });
+/// A running check: the name its result gets and the attempt that waits for
+/// it.
+struct Label {
+    name: String,
+    turn: Turn,
 }
 
-/// Runs a check that reads files off the UI thread.
-fn later(name: String, cx: &mut Context<Smoke>, check: impl FnOnce() -> Outcome + Send + 'static) {
+impl Label {
+    fn record(self, outcome: Outcome) {
+        if self.turn.over() {
+            return;
+        }
+        super::tap::record(|| Event::Auto {
+            name: self.name,
+            ok: outcome.ok,
+            detail: outcome.detail,
+        });
+    }
+}
+
+/// Runs a check that reads files or asks the system for long off the UI
+/// thread.
+fn later(label: Label, cx: &mut Context<Smoke>, check: impl FnOnce() -> Outcome + Send + 'static) {
     cx.background_executor()
-        .spawn(async move { record(name, check()) })
+        .spawn(async move { label.record(check()) })
         .detach();
 }
 
@@ -248,8 +307,7 @@ fn bundle_files(bundle: &Path) -> Outcome {
 
 /// The bundled family is registered with four faces of its own, and each
 /// draws the symbols and letters a terminal needs.
-fn fonts(shown: &str, cx: &App) -> Outcome {
-    let system = cx.text_system();
+fn fonts(shown: &str, system: &TextSystem) -> Outcome {
     let family = crate::settings_pages::fonts::TERMINAL_FAMILY;
     if !system.all_font_names().iter().any(|name| name == family) {
         return Outcome::new(false, format!("{family} is not registered"));
@@ -353,7 +411,9 @@ fn hosts_file(root: &Path, listed: &[String]) -> Result<String> {
     let saved = crate::hosts::Store {
         root: root.to_owned(),
     }
-    .load_hosts()?
+    .load_hosts()
+    // The reason can name a saved host, which is never recorded.
+    .map_err(|_| Error::DeviceCheck("the saved hosts cannot be read".into()))?
     .targets;
     if saved.iter().any(practice) {
         return refuse("a practice host is in the saved hosts");
@@ -383,12 +443,26 @@ fn is_static_code(code: &str) -> bool {
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
 }
 
-/// Reads the log's lines and refuses any other field and, from the process
-/// `pid`, any code this build does not list, so no typed, received or copied
-/// text can hide in it.
+/// Reads the log's lines, those of the rotated file first, and refuses any
+/// other field and, from the process `pid`, any code this build does not
+/// list, so no typed, received or copied text can hide in it.
 fn log_lines(path: &Path, own: u32) -> Result<Vec<Line>> {
+    // The current file first: one that is rotated in between is then read
+    // twice and not missed.
+    let current = std::fs::read_to_string(path);
+    let rotated = match std::fs::read_to_string(crate::diagnostics::rotated(path)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        rotated => rotated?,
+    };
+    let current = match current {
+        // In the moment of the rotation there is no current one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !rotated.is_empty() => {
+            String::new()
+        }
+        current => current?,
+    };
     let mut lines = Vec::new();
-    for (index, text) in std::fs::read_to_string(path)?.lines().enumerate() {
+    for (index, text) in rotated.lines().chain(current.lines()).enumerate() {
         let line: Value = serde_json::from_str(text).map_err(yebisu_check::Error::from)?;
         let documented = line.as_object().is_some_and(|line| {
             line.keys()
@@ -456,14 +530,8 @@ fn codes_since(path: &Path, pid: u32, since: SystemTime) -> Result<Vec<String>> 
 
 /// Looks for `code` until it is there or the writer had its time. A code that
 /// must be missing is judged only at the end.
-fn log_code(
-    name: String,
-    path: PathBuf,
-    code: String,
-    wanted: bool,
-    since: SystemTime,
-    cx: &mut Context<Smoke>,
-) {
+fn log_code(label: Label, path: PathBuf, code: String, wanted: bool, cx: &mut Context<Smoke>) {
+    let since = label.turn.since;
     let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
@@ -473,13 +541,13 @@ fn log_code(
                     .map(|codes| codes.contains(&code));
                 match found {
                     Ok(true) => {
-                        return record(name, Outcome::new(wanted, format!("{code} is there")));
+                        return label.record(Outcome::new(wanted, format!("{code} is there")));
                     }
                     Ok(false) if Instant::now() >= end => {
-                        return record(name, Outcome::new(!wanted, format!("{code} is not there")));
+                        return label.record(Outcome::new(!wanted, format!("{code} is not there")));
                     }
                     Err(error) if Instant::now() >= end => {
-                        return record(name, Outcome::new(false, error.to_string()));
+                        return label.record(Outcome::new(false, error.to_string()));
                     }
                     _ => executor.timer(Duration::from_millis(100)).await,
                 }

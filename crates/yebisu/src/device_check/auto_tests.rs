@@ -1,6 +1,6 @@
 use super::*;
 use crate::device_check::{
-    bench_tests::{Bench, scratch},
+    bench_tests::{Bench, scratch, turn},
     tap::Tape,
 };
 use gpui::TestAppContext;
@@ -127,6 +127,17 @@ fn a_practice_host_in_the_saved_hosts_is_found() {
     );
     save(&["me@first", &practice]);
     assert!(why(hosts_file(&root, &shown)).contains("practice host"));
+    // A file the store refuses, with a reason that names a saved host.
+    let text = serde_json::json!({"version": 1, "targets": ["me@first"], "selected": "me@first",
+        "names": {}, "ssh_options": {"me@first": {"jumps": ["me@secret"]}}});
+    write(&root.join("yebisu-hosts.json"), &text.to_string());
+    let store = crate::hosts::Store { root: root.clone() };
+    assert!(
+        store
+            .load_hosts()
+            .is_err_and(|error| error.to_string().contains("me@"))
+    );
+    assert!(!why(hosts_file(&root, &shown)).contains("me@"));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -182,13 +193,30 @@ fn a_code_counts_from_the_gestures_beginning_and_this_process() {
     let _ = path.parent().map(std::fs::remove_dir_all);
 }
 
+#[test]
+fn a_log_rotated_during_the_session_is_read_whole() {
+    let path = scratch("auto-rotated").join("log.jsonl");
+    write(&crate::diagnostics::rotated(&path), LOG);
+    let since = UNIX_EPOCH + Duration::from_secs(25);
+    let codes = |path: &Path| codes_since(path, 7, since).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(codes(&path), ["grace_held"], "just rotated away");
+    write(
+        &path,
+        "{\"event\":\"grace_return\",\"time\":31.0,\"pid\":7,\"ms\":10500}\n",
+    );
+    assert_eq!(codes(&path), ["grace_held", "grace_return"]);
+    assert!(log(&path, 7).is_ok(), "its start is in the older file");
+    let _ = path.parent().map(std::fs::remove_dir_all);
+}
+
 #[gpui::test]
 fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
     let _bench = Bench::new("auto-names");
     let tape = Tape::start();
+    let (turn, alive) = turn();
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     for name in NAMES {
-        view.update(cx, |this, cx| start(this, name, SystemTime::now(), cx))
+        view.update(cx, |this, cx| start(this, name, &turn, cx))
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
     cx.run_until_parked();
@@ -215,14 +243,22 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
             "option:theme",
             "option:no_such=1",
         ] {
-            assert!(start(this, name, SystemTime::now(), cx).is_err(), "{name}");
+            assert!(start(this, name, &turn, cx).is_err(), "{name}");
         }
         for name in [
             "log_has:grace_held",
             "log_lacks:panic",
             "option:theme=owner-default",
         ] {
-            assert!(start(this, name, SystemTime::now(), cx).is_ok(), "{name}");
+            assert!(start(this, name, &turn, cx).is_ok(), "{name}");
         }
+        // The session moves on before any of them has its result: in the next
+        // attempt it would stand for a check that has not run.
+        drop(alive);
     });
+    cx.executor().advance_clock(LOG_WAIT * 2);
+    std::thread::sleep(LOG_WAIT);
+    cx.executor().advance_clock(LOG_WAIT * 2);
+    cx.run_until_parked();
+    assert!(tape.take().is_empty(), "a late result is dropped");
 }

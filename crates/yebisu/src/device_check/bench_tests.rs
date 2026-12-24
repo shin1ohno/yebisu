@@ -2,6 +2,7 @@
 //! that only write down their acts, and an app whose files are in a scratch
 //! directory. Nothing here proves a keyboard or an input method.
 use super::{
+    acts::Turn,
     practice,
     runner::Press,
     runner_step::Hosts,
@@ -13,8 +14,12 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::ClientMessage;
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError, mpsc},
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime},
 };
 use yebisu_check::{
     catalog::{Act, Catalog},
@@ -80,6 +85,15 @@ pub(super) fn catalog_from(first: &str) -> Catalog {
     catalog().select(|gesture| kept.contains(&gesture.id))
 }
 
+/// An attempt that lasts as long as the second value.
+pub(super) fn turn() -> (Turn, Arc<()>) {
+    let alive = Arc::new(());
+    (Turn::new(SystemTime::now(), &alive), alive)
+}
+
+/// Each launch of a test is a process of its own.
+static PID: AtomicU32 = AtomicU32::new(1);
+
 static ACTS: Mutex<Vec<Act>> = Mutex::new(Vec::new());
 
 /// The acts the hosts did since the last call.
@@ -109,7 +123,7 @@ impl Hosts for Double {
     }
 }
 
-fn hosts() -> Result<Box<dyn Hosts>> {
+pub(super) fn hosts() -> Result<Box<dyn Hosts>> {
     Ok(Box::new(Double))
 }
 
@@ -165,6 +179,15 @@ impl Bench {
         catalog: Catalog,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Smoke>, &'a mut VisualTestContext) {
+        self.launch_with(catalog, hosts, cx)
+    }
+
+    pub(super) fn launch_with<'a>(
+        &self,
+        catalog: Catalog,
+        hosts: fn() -> Result<Box<dyn Hosts>>,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Smoke>, &'a mut VisualTestContext) {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         cx.simulate_resize(size(px(1200.), px(1000.)));
         let settings = SettingsHost::open(self.root.join("state"))
@@ -174,6 +197,7 @@ impl Bench {
             this.setup.hosts = vec!["owner@own-host".into()];
             this.setup.loaded = true;
             this.start_device_check_in(self.root.join("sessions"), Some(catalog), Some(hosts), cx);
+            this.device_check.pid = PID.fetch_add(1, Ordering::Relaxed);
         });
         wait(&view, cx, "the launch", |this| {
             !this.device_check.deciding() && this.settings.as_ref().is_some_and(SettingsHost::ready)

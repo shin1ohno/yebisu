@@ -7,8 +7,8 @@ use super::{
 };
 use std::collections::BTreeSet;
 use yebisu_check::{
-    catalog::{Catalog, Gesture, Need, Source},
-    checks::Verdict,
+    catalog::{self, Catalog, Gesture, Need, Source},
+    checks::{Check, Verdict},
     result::{ItemResult, Status, items},
     session::{ClaimProgress, Saved, Standing},
 };
@@ -149,11 +149,19 @@ fn need(need: Need) -> &'static str {
     }
 }
 
+/// The unfinished session the start page offers.
+pub(super) struct Left<'a> {
+    pub(super) saved: &'a Saved,
+    /// This very build recorded it.
+    pub(super) same_build: bool,
+    /// The app ended by itself in the middle of a gesture.
+    pub(super) crashed: bool,
+}
+
 impl Start {
-    /// `unfinished` comes with whether this very build recorded it.
     pub(super) fn new(
         catalog: Option<&Catalog>,
-        unfinished: Option<(&Saved, bool)>,
+        unfinished: Option<Left<'_>>,
         ready: bool,
     ) -> Self {
         let (gestures, seconds) = catalog.map_or((0, 0), |catalog| {
@@ -167,24 +175,32 @@ impl Start {
                 minutes(seconds)
             )
         };
-        let unfinished = catalog.zip(unfinished).map(|(catalog, (saved, same))| {
+        let unfinished = catalog.zip(unfinished).map(|(catalog, left)| {
             let done = catalog
                 .gestures
                 .iter()
-                .position(|gesture| gesture.id == saved.gesture)
+                .position(|gesture| gesture.id == left.saved.gesture)
                 .unwrap_or(0);
-            let left: u32 = catalog
+            let seconds: u32 = catalog
                 .gestures
                 .iter()
                 .skip(done)
                 .map(|gesture| gesture.seconds)
                 .sum();
-            let note = if same {
+            let build = if left.same_build {
                 ""
             } else {
                 "ビルドが変わったので、別の記録になります。"
             };
-            format!("{done}個まで済み、残り約{}分です。{note}", minutes(left))
+            let end = if left.crashed && left.same_build {
+                "前回は操作の途中でアプリが自分で終了しました。その操作は失敗として残ります。"
+            } else {
+                ""
+            };
+            format!(
+                "{done}個まで済み、残り約{}分です。{build}{end}",
+                minutes(seconds)
+            )
         });
         Self {
             ready,
@@ -238,7 +254,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         },
     };
     // Before the owner's turn nothing is evidence, so nothing is shown as it.
-    let judged = matches!(run.phase, Phase::Doing);
+    let judged = matches!(run.phase, Phase::Doing | Phase::Broken(_));
     let questions: Vec<Question> = gesture
         .questions
         .iter()
@@ -264,7 +280,8 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         .session
         .progress()
         .into_iter()
-        .map(|claim| claim_line(claim, judged, &questions))
+        .zip(&gesture.claims)
+        .map(|(progress, claim)| claim_line(progress, claim, judged, &questions))
         .collect();
     Step {
         drawn: run.drawn(),
@@ -281,14 +298,27 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
     }
 }
 
-fn claim_line(claim: ClaimProgress, judged: bool, questions: &[Question]) -> Claim {
-    let state = match claim.verdict {
+fn claim_line(
+    progress: ClaimProgress,
+    claim: &catalog::Claim,
+    judged: bool,
+    questions: &[Question],
+) -> Claim {
+    let asked: Vec<&Question> = questions
+        .iter()
+        .filter(|question| {
+            claim.checks.iter().any(
+                |check| matches!(check, Check::Answer { question: id, .. } if *id == question.id),
+            )
+        })
+        .collect();
+    let state = match progress.verdict {
         _ if !judged => State::Waiting,
         Verdict::Pending => State::Waiting,
         Verdict::Pass => State::Seen,
         // The owner's own words say more than the choice's id.
-        Verdict::Fail { why, .. } if claim.source == Source::Eye => {
-            let answers: Vec<&str> = questions
+        Verdict::Fail { why, .. } if progress.source == Source::Eye => {
+            let answers: Vec<&str> = asked
                 .iter()
                 .flat_map(|question| &question.choices)
                 .filter(|choice| choice.chosen)
@@ -302,10 +332,15 @@ fn claim_line(claim: ClaimProgress, judged: bool, questions: &[Question]) -> Cla
         }
         Verdict::Fail { why, .. } => State::Wrong(why),
     };
-    Claim {
-        say: claim.say,
-        state,
-    }
+    // What the claim says is the right answer: it stays unsaid until the
+    // owner has given one.
+    let say = if state == State::Waiting && !asked.is_empty() {
+        let asks: Vec<&str> = asked.iter().map(|question| question.ask.as_str()).collect();
+        format!("質問への答え：{}", asks.join("、"))
+    } else {
+        progress.say
+    };
+    Claim { say, state }
 }
 
 fn summary(run: &Run) -> Summary {
@@ -338,10 +373,12 @@ fn summary(run: &Run) -> Summary {
                 .iter()
                 .any(|item| failed.contains(item.as_str()))
     }) {
-        let line = (
-            title(&claim.gesture),
-            format!("{}：{}", claim.say, claim.why),
-        );
+        let line = match claim.source {
+            // Its reason names the choice only by its id.
+            Source::Eye => claim.say.clone(),
+            Source::Hand | Source::Auto => format!("{}：{}", claim.say, claim.why),
+        };
+        let line = (title(&claim.gesture), line);
         if !failures.contains(&line) {
             failures.push(line);
         }

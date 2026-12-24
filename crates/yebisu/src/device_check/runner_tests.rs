@@ -2,7 +2,7 @@ use super::*;
 use crate::device_check::{
     bench_tests::*,
     runner_step::Phase,
-    store::{EVENTS, OWNER, STATE},
+    store::{OWNER, STATE},
     tap,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -13,9 +13,9 @@ use yebisu_check::{
     session::Standing,
 };
 
-const QUIET: Duration = Duration::from_secs(5);
+pub(super) const QUIET: Duration = Duration::from_secs(5);
 
-fn gesture(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, u32) {
+pub(super) fn gesture(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, u32) {
     view.update(cx, |this, _| {
         this.device_check
             .run()
@@ -24,7 +24,7 @@ fn gesture(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, u32) {
     })
 }
 
-fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Phase {
+pub(super) fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Phase {
     view.update(cx, |this, _| {
         this.device_check
             .run()
@@ -33,7 +33,7 @@ fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Phase {
     })
 }
 
-fn standing(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Standing {
+pub(super) fn standing(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Standing {
     view.update(cx, |this, _| {
         this.device_check
             .run()
@@ -42,11 +42,11 @@ fn standing(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Standing {
     })
 }
 
-fn option_key(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn option_key(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
     view.update(cx, |this, _| this.settings_values().option_alt)
 }
 
-fn statuses(results: &serde_json::Value) -> Vec<(String, String)> {
+pub(super) fn statuses(results: &serde_json::Value) -> Vec<(String, String)> {
     results["items"]
         .as_array()
         .into_iter()
@@ -58,11 +58,11 @@ fn statuses(results: &serde_json::Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn pair(item: &str, status: &str) -> (String, String) {
+pub(super) fn pair(item: &str, status: &str) -> (String, String) {
     (item.to_owned(), status.to_owned())
 }
 
-fn files_written(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn files_written(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(view, cx, "the files", |this| {
         this.device_check.store.as_ref().is_none_or(Store::idle)
     });
@@ -208,12 +208,7 @@ fn an_answer_counts_once_and_a_cue_is_followed_once(cx: &mut TestAppContext) {
     first_turn(&view, cx);
     host_acts();
     for text in ["に", "にほん"] {
-        tap::record(|| Event::Mark {
-            field: Field::Terminal,
-            text: text.into(),
-            selected: None,
-            accepted: true,
-        });
+        marked(text);
         poll_ahead(&view, cx, Duration::ZERO);
     }
     assert_eq!(
@@ -323,115 +318,6 @@ fn a_host_that_does_not_open_proves_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_pause_gives_everything_back_and_goes_on_from_the_gesture(cx: &mut TestAppContext) {
-    let bench = Bench::new("pause");
-    let (view, cx) = bench.launch(catalog(), cx);
-    let _wire = answer_dials(&view, cx);
-    first_turn(&view, cx);
-    received("ab");
-    poll_ahead(&view, cx, Duration::ZERO);
-    assert!(option_key(&view, cx));
-    press(&view, cx, Press::Pause);
-    wait(&view, cx, "the start page", |this| {
-        matches!(&this.device_check.card, Some(Card::Start(start))
-            if start.ready && start.unfinished.is_some())
-    });
-    assert!(!option_key(&view, cx), "the owner's option is back");
-    assert_eq!(bench.settings().get("option_key"), None);
-    files_written(&view, cx);
-    assert!(!bench.session().join(OWNER).exists());
-    view.update(cx, |this, _| {
-        assert_eq!(this.setup.hosts, ["owner@own-host"]);
-        assert!(!this.terminal.open);
-    });
-    let before = bench.log().len();
-
-    let _wire = answer_dials(&view, cx);
-    press(&view, cx, Press::GoOn);
-    assert_eq!(gesture(&view, cx), ("type".into(), 1));
-    assert_eq!(
-        phase(&view, cx),
-        Phase::Setup,
-        "the hardware may differ now"
-    );
-    press(&view, cx, Press::Ready);
-    owners_turn(&view, cx);
-    assert_eq!(standing(&view, cx), Standing::Open, "it begins again");
-    received("abc");
-    poll_ahead(&view, cx, Duration::ZERO);
-    assert_eq!(standing(&view, cx), Standing::Settled);
-    files_written(&view, cx);
-    assert_eq!(bench.sessions().len(), 1);
-    assert!(bench.log().len() > before, "the same unbroken record");
-}
-
-#[gpui::test]
-fn a_relaunch_the_gesture_asks_for_is_part_of_it(cx: &mut TestAppContext) {
-    let bench = Bench::new("relaunch");
-    let mut second = cx.clone();
-    {
-        let (view, cx) = bench.launch(catalog_from("restart"), cx);
-        let _wire = answer_dials(&view, cx);
-        first_turn(&view, cx);
-        received("before");
-        poll_ahead(&view, cx, Duration::ZERO);
-        assert!(matches!(host_acts().as_slice(), [.., Act::Print { .. }]));
-        // The process ends without a word: the state is older than the log.
-        files_written(&view, cx);
-        view.update(cx, |this, _| this.device_check = DeviceCheck::default());
-    }
-    host_acts();
-    let (view, cx) = bench.launch(catalog_from("restart"), &mut second);
-    assert_eq!(gesture(&view, cx), ("restart".into(), 1));
-    assert_eq!(phase(&view, cx), Phase::Doing, "without the start page");
-    assert_eq!(standing(&view, cx), Standing::Settled);
-    view.update(cx, |this, _| {
-        assert!(this.setup.hosts.contains(&practice::address("h1")));
-        assert!(!this.terminal.open, "opening it again is the app's part");
-    });
-    assert_eq!(
-        host_acts(),
-        [Act::Delay {
-            host: "h1".into(),
-            ms: 5
-        }],
-        "the new hosts take their part again"
-    );
-    poll_ahead(&view, cx, QUIET);
-    assert!(host_acts().is_empty(), "the cue was followed before");
-    assert_eq!(gesture(&view, cx).0, "alone");
-    files_written(&view, cx);
-    let log = bench.log();
-    let launches = log
-        .iter()
-        .filter(|event| matches!(event.event, Event::Launch { .. }))
-        .count();
-    assert_eq!(launches, 2);
-    assert_eq!(
-        statuses(&bench.results()),
-        [pair("t/3", "pass"), pair("t/4", "pass")]
-    );
-}
-
-#[gpui::test]
-fn a_relaunch_before_the_owners_turn_is_no_evidence(cx: &mut TestAppContext) {
-    let bench = Bench::new("early-relaunch");
-    let mut second = cx.clone();
-    {
-        let (view, cx) = bench.launch(catalog_from("restart"), cx);
-        press(&view, cx, Press::Begin);
-        assert_eq!(phase(&view, cx), Phase::Setup);
-        files_written(&view, cx);
-        view.update(cx, |this, _| this.device_check = DeviceCheck::default());
-    }
-    let (view, cx) = bench.launch(catalog_from("restart"), &mut second);
-    view.update(cx, |this, _| {
-        assert!(this.device_check.run().is_none());
-        assert!(matches!(this.device_check.card, Some(Card::Start(_))));
-    });
-}
-
-#[gpui::test]
 fn a_check_of_the_app_alone_closes_its_gesture(cx: &mut TestAppContext) {
     let bench = Bench::new("alone");
     let text = r#"{"id": "auto", "stages": [{"id": "s", "title": "アプリだけ", "setup": []}], "gestures": [
@@ -469,77 +355,6 @@ fn a_check_of_the_app_alone_closes_its_gesture(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn after_another_end_the_owner_chooses_and_has_the_settings_back(cx: &mut TestAppContext) {
-    let bench = Bench::new("killed");
-    let mut second = cx.clone();
-    {
-        let (view, cx) = bench.launch(catalog(), cx);
-        let _wire = answer_dials(&view, cx);
-        first_turn(&view, cx);
-        files_written(&view, cx);
-        wait(&view, cx, "the settings file", |this| {
-            this.settings.as_ref().is_some_and(|host| host.ready())
-        });
-        view.update(cx, |this, _| this.device_check = DeviceCheck::default());
-    }
-    assert_eq!(bench.settings()["option_key"], "alt");
-    let (view, cx) = bench.launch(catalog(), &mut second);
-    wait(
-        &view,
-        cx,
-        "the start page",
-        |this| matches!(&this.device_check.card, Some(Card::Start(start)) if start.ready),
-    );
-    assert!(!option_key(&view, cx));
-    assert_eq!(bench.settings().get("option_key"), None);
-    view.update(cx, |this, _| {
-        assert_eq!(this.setup.hosts, ["owner@own-host"]);
-        let Some(Card::Start(start)) = &this.device_check.card else {
-            panic!("no start page");
-        };
-        assert!(start.unfinished.is_some());
-    });
-}
-
-#[gpui::test]
-fn another_build_begins_its_own_record_at_the_same_gesture(cx: &mut TestAppContext) {
-    let bench = Bench::new("other-build");
-    let mut second = cx.clone();
-    {
-        let (view, cx) = bench.launch(catalog(), cx);
-        press(&view, cx, Press::Begin);
-        press(&view, cx, Press::Cannot("今日は時間がない"));
-        files_written(&view, cx);
-        view.update(cx, |this, _| this.device_check = DeviceCheck::default());
-    }
-    let first = bench.session();
-    let mut results = json(&first.join("results.json"));
-    results["build"]["commit"] = "another".into();
-    std::fs::write(first.join("results.json"), results.to_string())
-        .unwrap_or_else(|error| panic!("{error}"));
-    // A name of its own needs another second.
-    let renamed = first.with_file_name("20200101T000000Z");
-    std::fs::rename(&first, &renamed).unwrap_or_else(|error| panic!("{error}"));
-
-    let (view, cx) = bench.launch(catalog(), &mut second);
-    wait(
-        &view,
-        cx,
-        "the start page",
-        |this| matches!(&this.device_check.card, Some(Card::Start(start)) if start.ready),
-    );
-    press(&view, cx, Press::GoOn);
-    assert_eq!(gesture(&view, cx).0, "look");
-    files_written(&view, cx);
-    assert_eq!(bench.sessions().len(), 2);
-    assert!(
-        statuses(&bench.results()).is_empty(),
-        "no result of the old build"
-    );
-    assert_eq!(bench.log().first().map(|event| event.seq), Some(1));
-}
-
-#[gpui::test]
 fn the_end_gives_everything_back_and_leaves_the_results(cx: &mut TestAppContext) {
     let bench = Bench::new("end");
     let (view, cx) = bench.launch(catalog(), cx);
@@ -574,29 +389,6 @@ fn the_end_gives_everything_back_and_leaves_the_results(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn leaving_the_screen_writes_the_state(cx: &mut TestAppContext) {
-    let bench = Bench::new("inactive");
-    let (view, cx) = bench.launch(catalog(), cx);
-    let _wire = answer_dials(&view, cx);
-    first_turn(&view, cx);
-    files_written(&view, cx);
-    let state = bench.session().join(STATE);
-    let before = json(&state)["next_seq"].as_u64();
-    received("a");
-    view.update(cx, |this, cx| {
-        this.poll_device_check(cx);
-        this.device_check.lifecycle(AppLifecyclePhase::Foreground);
-    });
-    files_written(&view, cx);
-    assert_eq!(json(&state)["next_seq"].as_u64(), before);
-    view.update(cx, |this, _| {
-        this.device_check.lifecycle(AppLifecyclePhase::Inactive);
-    });
-    files_written(&view, cx);
-    assert_eq!(json(&state)["next_seq"].as_u64(), before.map(|seq| seq + 1));
-}
-
-#[gpui::test]
 fn a_refused_file_is_said_and_never_a_silent_gap(cx: &mut TestAppContext) {
     let bench = Bench::new("refused");
     // A file where the directory should be.
@@ -619,6 +411,11 @@ fn a_refused_file_is_said_and_never_a_silent_gap(cx: &mut TestAppContext) {
     poll_ahead(&view, cx, QUIET * 2);
     assert!(!option_key(&view, cx));
     assert_eq!(phase(&view, cx), Phase::Preparing, "it waits for the disk");
+    poll_ahead(&view, cx, Duration::from_secs(60));
+    assert!(
+        matches!(phase(&view, cx), Phase::Broken(_)),
+        "and not for ever"
+    );
 }
 
 #[gpui::test]
@@ -630,13 +427,201 @@ fn what_the_arranging_causes_is_not_taken_for_the_hand(cx: &mut TestAppContext) 
     press(&view, cx, Press::Ready);
     poll_ahead(&view, cx, Duration::ZERO);
     assert!(option_key(&view, cx), "the option is set");
-    // Something of it arrives a little later.
+    // Input nobody asked for: the end of the gesture before, sent twice.
     received("abc");
     poll_ahead(&view, cx, Duration::from_millis(100));
     assert_eq!(phase(&view, cx), Phase::Preparing);
     poll_ahead(&view, cx, QUIET);
     assert_eq!(phase(&view, cx), Phase::Doing);
+    assert_eq!(standing(&view, cx), Standing::Failed, "said at once");
+    received("abc");
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(standing(&view, cx), Standing::Failed);
+    press(&view, cx, Press::Again);
+    owners_turn(&view, cx);
     assert_eq!(standing(&view, cx), Standing::Open);
+}
+
+/// `look`, whose cue follows `when` after `after_ms`.
+fn cued(when: &str, after_ms: u64) -> Catalog {
+    let mut catalog = catalog_from("look");
+    for cue in catalog.gestures.iter_mut().flat_map(|g| &mut g.cues) {
+        cue.when = serde_json::from_value(serde_json::json!({"is": when}))
+            .unwrap_or_else(|error| panic!("{error}"));
+        cue.after_ms = after_ms;
+    }
+    catalog
+}
+
+fn marked(text: &str) {
+    tap::record(|| Event::Mark {
+        field: Field::Terminal,
+        text: text.into(),
+        selected: None,
+        accepted: true,
+    });
+}
+
+#[gpui::test]
+fn a_cue_is_followed_however_late_the_poll_is(cx: &mut TestAppContext) {
+    let bench = Bench::new("late-cue");
+    let (view, cx) = bench.launch(cued("marked", 300), cx);
+    first_turn(&view, cx);
+    marked("に");
+    poll_ahead(&view, cx, Duration::from_millis(50));
+    assert!(host_acts().is_empty(), "not yet");
+    // The app stood still over the moment the cue was due.
+    poll_ahead(&view, cx, Duration::from_secs(4));
+    assert_eq!(host_acts().len(), 1);
+    poll_ahead(&view, cx, Duration::from_secs(5));
+    assert!(host_acts().is_empty(), "once");
+}
+
+#[gpui::test]
+fn a_cue_counts_from_the_gestures_beginning(cx: &mut TestAppContext) {
+    let bench = Bench::new("start-cue");
+    let (view, cx) = bench.launch(cued("start", 2000), cx);
+    first_turn(&view, cx);
+    // Nothing is recorded meanwhile: the owner reads the card.
+    for (ahead, acts) in [(1000, 0), (1900, 0), (2500, 1), (3000, 0)] {
+        poll_ahead(&view, cx, Duration::from_millis(ahead));
+        assert_eq!(host_acts().len(), acts, "after {ahead} ms");
+    }
+}
+
+#[gpui::test]
+fn a_part_the_app_could_not_do_leaves_no_pass_behind(cx: &mut TestAppContext) {
+    let bench = Bench::new("broken-cue");
+    let mut catalog = catalog_from("look");
+    for gesture in &mut catalog.gestures {
+        gesture.cues.iter_mut().for_each(|cue| {
+            cue.act = Act::Refuse { host: "h1".into() };
+        });
+    }
+    let (view, cx) = bench.launch(catalog, cx);
+    first_turn(&view, cx);
+    let answer = |choice: &str| Press::Answer {
+        question: "where".into(),
+        choice: choice.into(),
+    };
+    press(&view, cx, answer("below"));
+    assert_eq!(standing(&view, cx), Standing::Settled);
+    marked("に");
+    poll_ahead(&view, cx, Duration::ZERO);
+    assert!(matches!(phase(&view, cx), Phase::Broken(_)));
+    press(&view, cx, Press::Again);
+    // Seen before the app failed, a wrong answer stays wrong.
+    press(&view, cx, answer("corner"));
+    marked("に");
+    poll_ahead(&view, cx, Duration::ZERO);
+    assert!(matches!(phase(&view, cx), Phase::Broken(_)));
+    press(&view, cx, Press::Again);
+    files_written(&view, cx);
+    let claims = bench.results()["claims"].clone();
+    assert_eq!(claims[0]["status"], "not_observed");
+    assert_eq!(claims[1]["status"], "fail");
+    bench.log();
+}
+
+#[gpui::test]
+fn a_gap_in_the_record_is_said_and_the_facts_are_recorded_again(cx: &mut TestAppContext) {
+    let bench = Bench::new("gap");
+    let (view, cx) = bench.launch(catalog_from("look"), cx);
+    first_turn(&view, cx);
+    let fact = || {
+        vec![Event::Screen {
+            key: "tab".into(),
+            value: 1.into(),
+        }]
+    };
+    let facts = |bench: &Bench| {
+        let log = bench.log();
+        log.iter()
+            .filter(|event| matches!(event.event, Event::Screen { .. }))
+            .count()
+    };
+    view.update(cx, |this, _| this.device_check.note_facts(fact()));
+    tap::record(|| Event::Lost { count: 3 });
+    poll_ahead(&view, cx, Duration::ZERO);
+    let warning = view.update(cx, |this, _| this.device_check.warning());
+    assert!(warning.is_some_and(|line| line.contains("もう一度")));
+    view.update(cx, |this, _| this.device_check.note_facts(fact()));
+    press(&view, cx, Press::Again);
+    files_written(&view, cx);
+    assert_eq!(facts(&bench), 2);
+    assert!(view.update(cx, |this, _| this.device_check.warning().is_none()));
+}
+
+#[gpui::test]
+fn the_owners_turn_does_not_close_the_list_of_reasons(cx: &mut TestAppContext) {
+    let bench = Bench::new("reasons");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    press(&view, cx, Press::Begin);
+    press(&view, cx, Press::Ready);
+    view.update(cx, |this, _| this.device_check.look.reasons = true);
+    owners_turn(&view, cx);
+    // A finger on its way to a reason must not land on an answer.
+    view.update(cx, |this, _| assert!(this.device_check.look.reasons));
+    press(&view, cx, Press::Again);
+    view.update(cx, |this, _| assert!(!this.device_check.look.reasons));
+}
+
+#[gpui::test]
+fn the_card_does_not_say_which_answer_is_right(cx: &mut TestAppContext) {
+    use crate::device_check::view_model::State;
+    let bench = Bench::new("neutral");
+    let (view, cx) = bench.launch(catalog_from("look"), cx);
+    first_turn(&view, cx);
+    let claim = |cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            let Some(Card::Step(step)) = &this.device_check.card else {
+                panic!("no step card");
+            };
+            step.claims[0].clone()
+        })
+    };
+    let open = claim(cx);
+    assert_eq!(open.state, State::Waiting);
+    assert!(!open.say.contains("候補の場所"), "{open:?}");
+    press(
+        &view,
+        cx,
+        Press::Answer {
+            question: "where".into(),
+            choice: "corner".into(),
+        },
+    );
+    let judged = claim(cx);
+    assert_eq!(judged.say, "候補の場所");
+    assert_eq!(judged.state, State::Wrong("答え：画面の隅".into()));
+}
+
+#[gpui::test]
+fn the_owners_turn_waits_for_the_picture_on_the_pasteboard(cx: &mut TestAppContext) {
+    let bench = Bench::new("picture");
+    let mut catalog = catalog_from("look");
+    for gesture in &mut catalog.gestures {
+        gesture.prepare = vec![Act::CopyImage {
+            width: 6,
+            height: 4,
+        }];
+    }
+    let (view, cx) = bench.launch(catalog, cx);
+    press(&view, cx, Press::Begin);
+    view.update(cx, |this, cx| {
+        let drawn = this.device_check.run().and_then(Run::drawn);
+        this.press_device_check(drawn, Press::Ready, cx);
+        // Nothing of the encoder ran yet.
+        for ahead in [0, 5, 10] {
+            this.poll_device_check_at(Instant::now() + Duration::from_secs(ahead), cx);
+        }
+        let phase = this.device_check.run().map(|run| run.phase.clone());
+        assert_eq!(phase, Some(Phase::Preparing));
+    });
+    cx.run_until_parked();
+    owners_turn(&view, cx);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard());
+    assert!(copied.is_some_and(|item| !item.entries.is_empty()));
 }
 
 #[gpui::test]
@@ -743,5 +728,4 @@ fn only_a_gesture_about_a_relaunch_goes_on_by_itself() {
     let expected = [false, false, true, false];
     let found: Vec<bool> = catalog().gestures.iter().map(expects_relaunch).collect();
     assert_eq!(found, expected);
-    let _ = EVENTS;
 }
