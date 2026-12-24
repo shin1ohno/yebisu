@@ -1,0 +1,214 @@
+//! The deck's hardware keys (docs/answer-deck-screen.md, section 5). They
+//! act on the card, and only while the card has the keys: with the text
+//! field open every key is text, and an IME that composes there keeps even
+//! Return and Escape.
+use crate::{
+    app::Smoke,
+    ask::{
+        deck::{Content, Standing, press::Press},
+        model::Then,
+    },
+};
+use gpui::{Context, KeyDownEvent, KeyUpEvent, Window, px};
+
+/// How far one press of an arrow and of Space scrolls the card.
+const LINE: f32 = 40.;
+const PAGE: f32 = 0.85;
+
+/// The digit of a key, a full-width one too.
+fn digit(key: &str) -> Option<u8> {
+    let mut chars = key.chars();
+    let (ch, None) = (chars.next()?, chars.next()) else {
+        return None;
+    };
+    let ascii = match ch {
+        '\u{ff11}'..='\u{ff19}' => char::from_u32(ch as u32 - 0xfee0)?,
+        ch => ch,
+    };
+    ascii
+        .to_digit(10)
+        .and_then(|digit| u8::try_from(digit).ok())
+        .filter(|digit| *digit > 0)
+}
+
+impl Smoke {
+    pub(super) fn deck_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(visit) = &mut self.shell.deck.visit else {
+            return;
+        };
+        let key = event.keystroke.key.as_str();
+        visit.keys.insert(key.to_owned());
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.platform && !modifiers.control && !modifiers.alt {
+            let mine = matches!(key, "j" | "z");
+            if mine && !event.is_held && !visit.field.read(cx).composing() {
+                match key {
+                    "j" => self.close_answer_deck(window, cx),
+                    _ => self.undo_deck_answer(cx),
+                }
+            }
+            if mine {
+                self.end_deck_key(window, cx);
+            }
+            return;
+        }
+        if !visit.focus.is_focused(window) || visit.field.read(cx).composing() {
+            return;
+        }
+        if modifiers.control || modifiers.alt || modifiers.function {
+            return;
+        }
+        let page = f32::from(visit.rows.viewport_bounds().size.height) * PAGE;
+        let scroll = match key {
+            "down" => Some(LINE),
+            "up" => Some(-LINE),
+            "space" if modifiers.shift => Some(-page),
+            "space" | "pagedown" => Some(page),
+            "pageup" => Some(-page),
+            _ => None,
+        };
+        if let Some(distance) = scroll {
+            visit.rows.scroll_by(px(distance));
+            self.end_deck_key(window, cx);
+            return;
+        }
+        // One press of a key is one step: a held key does nothing more.
+        if !event.is_held {
+            self.fresh_deck_key(key, modifiers.shift, window, cx);
+        }
+        self.end_deck_key(window, cx);
+    }
+
+    fn fresh_deck_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(digit) = digit(key) {
+            match self.shell.deck.deck.number(digit) {
+                Some(press) => self.deck_key_press(press, window, cx),
+                None => self.ignore_deck_press(crate::ask::deck::press::Ignored::Nothing, cx),
+            }
+            return;
+        }
+        let standing = self.shell.deck.deck.front().map(|front| front.standing);
+        match key {
+            "enter" => match standing {
+                None | Some(Standing::Void(_)) => self.next_deck_card(cx),
+                Some(_) => self.deck_key_press(Press::Suggested, window, cx),
+            },
+            "r" => self.open_deck_field(window, cx),
+            "t" => self.open_deck_terminal(window, cx),
+            "u" => self.undo_deck_answer(cx),
+            "x" => {
+                if let Some(press) = self.deck_cancel() {
+                    self.deck_key_press(press, window, cx);
+                }
+            }
+            "d" => self.dismiss_deck_card(cx),
+            "j" => self.go_to_deck_mark(true, cx),
+            "k" => self.go_to_deck_mark(false, cx),
+            "right" => self.step_deck(true, cx),
+            "left" => self.step_deck(false, cx),
+            "tab" => {
+                self.shell.deck.deck.turn_ask(!shift);
+                self.shown_other_choices(0);
+            }
+            "escape" => {
+                let reading = self
+                    .shell
+                    .deck
+                    .visit
+                    .as_mut()
+                    .is_some_and(|visit| std::mem::take(&mut visit.reading_reason));
+                if !self.shell.deck.deck.disarm() && !reading {
+                    self.close_answer_deck(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn deck_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.keys.remove(&event.keystroke.key);
+        }
+    }
+
+    fn end_deck_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        window.prevent_default();
+        cx.notify();
+    }
+
+    /// What answers a set of questions with nothing: its choice that stops
+    /// the agent, or else the one that only refuses.
+    pub(super) fn deck_cancel(&self) -> Option<Press> {
+        let Content::Question { card, .. } = &self.shell.deck.deck.current()?.content else {
+            return None;
+        };
+        let refusals = || card.drawn_choices().filter(|choice| !choice.text);
+        let choice = refusals()
+            .find(|choice| choice.then == Then::Stops)
+            .or_else(|| refusals().find(|choice| !choice.approves()))
+            .filter(|_| card.is_form())?;
+        Some(Press::Choice(choice.key.clone()))
+    }
+
+    /// Scrolls to the next (or previous) line that something points at.
+    fn go_to_deck_mark(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(item) = self.shell.deck.deck.current() else {
+            return;
+        };
+        let Some(card) = item.card() else {
+            return;
+        };
+        let mut rows = card
+            .evidence
+            .marks
+            .iter()
+            .map(|mark| mark.row)
+            .collect::<Vec<_>>();
+        if let Some(made) = item.recommendation() {
+            rows.extend(
+                made.look
+                    .iter()
+                    .filter_map(|look| card.evidence.place(look)),
+            );
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        let Some(visit) = &self.shell.deck.visit else {
+            return;
+        };
+        let top = visit.rows.logical_scroll_top().item_ix;
+        let next = if forward {
+            rows.iter().find(|row| **row > top)
+        } else {
+            rows.iter().rev().find(|row| **row < top)
+        };
+        if let Some(row) = next {
+            visit.rows.scroll_to(gpui::ListOffset {
+                item_ix: *row,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;

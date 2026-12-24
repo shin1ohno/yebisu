@@ -83,7 +83,7 @@ mod running;
 mod saved_space_tests;
 mod screen;
 #[cfg(all(test, unix))]
-mod space_fleet;
+pub(crate) mod space_fleet;
 #[cfg(target_os = "ios")]
 mod ssh_stream;
 pub(crate) mod status;
@@ -103,6 +103,7 @@ mod vacate_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
+pub(crate) use attach::views as attach_views;
 pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,

@@ -12,6 +12,10 @@ fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::Cor
         return crate::core_mock::connect_offline_qa(host);
     }
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    if crate::shell::deck::qa::enabled() {
+        return crate::shell::deck::qa::connect();
+    }
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
     if std::env::var_os("YEBISU_CORE_QA").is_some() {
         return crate::core_mock::connect();
     }

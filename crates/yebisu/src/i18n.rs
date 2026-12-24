@@ -1,7 +1,12 @@
 //! English-only strings. The sheet can reuse the pinned Fluent engine in P11.
-use sheprd_i18n::{Catalog, File, FluentArgs};
+use sheprd_i18n::{Catalog, File, FluentArgs, FluentValue};
 use std::sync::LazyLock;
 const FILES: &[File] = &[
+    File {
+        language: "en-US",
+        feature: "answer-deck",
+        source: include_str!("locales/answer-deck.ftl"),
+    },
     File {
         language: "en-US",
         feature: "commands",
@@ -44,6 +49,25 @@ pub(crate) fn command(info: &sheprd_commands::CommandInfo) -> String {
     } else {
         catalog.text(info.message)
     }
+}
+
+/// The message `id`; its own name when the catalog did not load.
+pub(crate) fn text(id: &str) -> String {
+    ENGLISH
+        .as_ref()
+        .map_or_else(|| id.to_owned(), |catalog| catalog.text(id))
+}
+
+/// The message `id` with its variables.
+pub(crate) fn text_with(id: &str, args: &[(&'static str, FluentValue<'_>)]) -> String {
+    let Some(catalog) = ENGLISH.as_ref() else {
+        return id.to_owned();
+    };
+    let mut set = FluentArgs::new();
+    for (name, value) in args {
+        set.set(*name, value.clone());
+    }
+    catalog.text_with(id, &set)
 }
 
 #[cfg(test)]

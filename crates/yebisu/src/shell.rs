@@ -8,6 +8,7 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod deck;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
@@ -159,6 +160,8 @@ pub(crate) struct ShellState {
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    /// The answer deck (docs/answer-deck.md) and the hosts it reads.
+    pub(crate) deck: deck::AnswerDeckState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.

@@ -185,6 +185,7 @@ impl Smoke {
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
+                        this.poll_answer_deck(cx);
                         this.collect_notifications(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
@@ -358,6 +359,7 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_answer_deck(window, cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()
@@ -624,8 +626,8 @@ fn open_main_window(cx: &mut App) {
                 this.history_qa = history_qa;
             }
             #[cfg(target_abi = "sim")]
-            if std::env::var_os("YEBISU_P12_QA").is_some() {
-                // This fixture never loads saved hosts/settings or accesses keys.
+            if std::env::var_os("YEBISU_P12_QA").is_some() || crate::shell::deck::qa::enabled() {
+                // These fixtures never load saved hosts/settings or access keys.
                 return;
             }
             #[cfg(all(target_abi = "sim", feature = "test-support"))]
@@ -755,6 +757,12 @@ fn open_main_window(cx: &mut App) {
                 this.setup.busy = false;
                 this.setup_input.set_text("qa@private-core".into());
                 this.connect_core(cx);
+            });
+        }
+        #[cfg(target_abi = "sim")]
+        if crate::shell::deck::qa::enabled() {
+            entity.update(cx, |this, cx| {
+                crate::shell::deck::qa::launch(this, window, cx)
             });
         }
         let focus = entity.read(cx).focus.clone();
