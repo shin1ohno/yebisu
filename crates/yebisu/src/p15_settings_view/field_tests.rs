@@ -1,213 +1,199 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-use super::PathField;
-use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration};
+//! The Settings file path field, in the Settings sheet over a connected
+//! terminal. The settings root is the process's, so each test runs alone in
+//! a child process.
+use super::*;
+use crate::{
+    hosts::Store,
+    input_port::tests::support::{self, Desk},
+};
+use gpui::{EntityInputHandler, TestAppContext, size};
+use std::{fs, path::PathBuf};
 
-#[gpui::test]
-fn utf16_marked_text_and_retired_commit_are_local(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.focus.focus(window, cx);
-            field.replace_text_in_range(None, "/tmp/a  b-c", window, cx);
-            assert_eq!(field.input.text, "/tmp/a  b-c");
-            field.replace_and_mark_text_in_range(None, "変😀中", Some(1..3), window, cx);
-            assert!(field.marked());
-            assert_eq!(field.input.selected.end - field.input.selected.start, 2);
-            let before = field.input.text.clone();
-            field.retire(cx);
-            field.replace_text_in_range(None, "late", window, cx);
-            assert_eq!(field.input.text, before);
-            assert!(!field.accepts_text_input(window, cx));
-            assert!(!field.marked());
-        });
-    });
-}
+const PATH: &str = "host-settings-path";
+const HOST: &str = "qa@localhost:2222";
 
-#[gpui::test]
-fn oversized_replacement_is_refused_before_mutating_the_field(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.focus.focus(window, cx);
-            field.replace_text_in_range(None, "/tmp", window, cx);
-            field.replace_text_in_range(None, &"x".repeat(4096), window, cx);
-            assert_eq!(field.input.text, "/tmp");
-            let config = field.text_input_configuration(window, cx);
-            assert_eq!(config, TextInputConfiguration::default());
-        });
-    });
-}
-
-#[gpui::test]
-fn closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input(
-    cx: &mut TestAppContext,
-) {
-    const CHILD: &str = "YEBISU_FIELD_RETIRE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let executable = match std::env::current_exe() {
-            Ok(path) => path,
-            Err(error) => panic!("test executable: {error}"),
-        };
-        let status = std::process::Command::new(executable)
-            .arg("--exact")
-            .arg("p15_settings_view::field::tests::closing_a_marked_field_rejects_late_commit_and_allows_fresh_terminal_input")
-            .env(CHILD, "1")
-            .status();
-        assert!(status.is_ok_and(|status| status.success()));
-        return;
+/// Whether this is the child process of `test`; else it was run and passed.
+fn alone(test: &str) -> bool {
+    const CHILD: &str = "YEBISU_PATH_FIELD_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
     }
-    use crate::{app::Smoke, hosts::Store, mock_peer, settings_pages::Page};
-    use gpui::{px, size};
-    use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
-    use std::{
-        fs,
-        time::{Duration, Instant},
-    };
-    let root = std::env::temp_dir().join(format!("p15-field-retire-{}", std::process::id()));
+    let executable = std::env::current_exe().unwrap_or_else(|e| panic!("test executable: {e}"));
+    let status = std::process::Command::new(executable)
+        .args(["--exact", &format!("{}::{test}", module())])
+        .env(CHILD, "1")
+        .status();
+    assert!(status.is_ok_and(|status| status.success()), "{test}");
+    false
+}
+
+/// This module as the test runner names it.
+fn module() -> &'static str {
+    let path = module_path!();
+    path.split_once("::").map_or(path, |(_, module)| module)
+}
+
+struct Root(PathBuf);
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Settings › Appearance of a saved host over its terminal, the path field
+/// tapped.
+fn path_field(cx: &mut TestAppContext) -> (Desk<'_>, Root) {
+    let root = std::env::temp_dir().join(format!("p15-path-field-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let store = Store { root: root.clone() };
-    assert!(store.save_with_name("qa@localhost:2222", None).is_ok());
-    if let Ok(mut selected) = crate::p15_settings_view::TEST_ROOT.lock() {
-        *selected = Some(root.clone());
-    } else {
-        panic!("root lock");
+    assert!(store.save_with_name(HOST, None).is_ok());
+    match crate::p15_settings_view::TEST_ROOT.lock() {
+        Ok(mut selected) => *selected = Some(root.clone()),
+        Err(error) => panic!("root lock: {error}"),
     }
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.simulate_resize(size(px(1200.), px(1000.)));
-    let (client, wire) = match mock_peer::connect_recorded(1) {
-        Ok(value) => value,
-        Err(error) => panic!("{error}"),
-    };
-    view.update(cx, |this, _| {
-        this.select_host("qa@localhost:2222");
-        let generation = this.terminal.link.reset();
-        this.terminal.link.install(generation, Ok(client));
-        this.terminal.open = true;
+    let mut desk = support::terminal(cx);
+    desk.update(|this, window, cx| {
+        this.terminal.reconnect.target = HOST.into();
         this.settings_page = Page::Appearance;
+        this.begin_settings_modal(window, cx);
     });
-    let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |this, cx| {
-            this.poll_terminal(cx);
-            this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
-        }) {
-            break;
-        }
-        assert!(Instant::now() < until);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    cx.run_until_parked();
-    cx.update(|window, cx| view.update(cx, |this, cx| this.begin_settings_modal(window, cx)));
-    cx.run_until_parked();
-    let Some(path) = cx.debug_bounds("host-settings-path") else {
-        panic!("path")
-    };
-    cx.simulate_click(path.center(), Default::default());
-    cx.run_until_parked();
-    let field = view.update(cx, |this, _| this.host_entry_field.clone());
-    let Some(field) = field else {
-        panic!("field entity")
-    };
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.replace_and_mark_text_in_range(None, "変😀中", Some(1..3), window, cx);
-            assert!(field.marked());
-        })
-    });
-    cx.update(|window, cx| view.update(cx, |this, cx| this.end_settings_modal(window, cx)));
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.replace_text_in_range(None, "late-native-commit", window, cx);
-            assert!(!field.accepts_text_input(window, cx));
-        })
-    });
-    cx.run_until_parked();
-    let Some(terminal) = cx.debug_bounds("terminal-input") else {
-        panic!("terminal")
-    };
-    cx.simulate_click(terminal.center(), Default::default());
-    cx.run_until_parked();
-    cx.simulate_input("fresh-only");
-    view.update(cx, |this, _| {
-        this.terminal.size = None;
-        this.sync_input(None, cx);
-        this.flush_terminal();
-    });
-    cx.run_until_parked();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut inputs = Vec::new();
-    while let Ok(message) = wire.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
-            inputs.extend(events);
-        }
-    }
-    let text: String = inputs
-        .into_iter()
-        .filter_map(|event| match event {
-            ClientPaneInputEvent::TextCommit(text) => Some(text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(text, "fresh-only");
-    if let Ok(mut selected) = crate::p15_settings_view::TEST_ROOT.lock() {
-        *selected = None;
-    }
-    let _ = fs::remove_dir_all(root);
+    desk.click_on(PATH);
+    (desk, Root(root))
 }
 
+fn text(desk: &mut Desk<'_>) -> Option<String> {
+    desk.update(|this, _, _| this.field_text(field::SETTINGS_PATH).map(str::to_owned))
+}
+
+/// Typing edits the draft; Escape and Return keep the field and Settings.
 #[gpui::test]
-fn candidate_bounds_and_hit_testing_use_the_painted_line(cx: &mut TestAppContext) {
-    use gpui::{Bounds, point, px};
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.focus.focus(window, cx);
-            field.replace_text_in_range(None, "/tmp/a  b-c", window, cx);
-        });
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            let first = field.bounds_for_range(0..1, Bounds::default(), window, cx);
-            let next = field.bounds_for_range(1..2, Bounds::default(), window, cx);
-            let (Some(first), Some(next)) = (first, next) else {
-                panic!("painted line bounds missing");
-            };
-            assert!(first.size.width > px(0.));
-            assert!(next.left() > first.left());
-            let origin = point(first.left(), first.top());
-            assert_eq!(field.character_index_for_point(origin, window, cx), Some(0));
-        });
+fn typing_edits_the_draft_and_escape_keeps_settings(cx: &mut TestAppContext) {
+    if !alone("typing_edits_the_draft_and_escape_keeps_settings") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    desk.insert("/tmp/a  b-c");
+    desk.press("left");
+    desk.press("x");
+    desk.press("escape");
+    desk.press("enter");
+    desk.press("y");
+    assert_eq!(text(&mut desk).as_deref(), Some("/tmp/a  b-xyc"));
+    desk.update(|this, _, _| {
+        assert!(this.settings_modal, "Escape closed Settings");
+        assert_eq!(this.host_entry_path(), "/tmp/a  b-xyc");
+        assert!(!this.host_entry_invalid);
     });
 }
 
+/// Nothing is saved or read from half a composition, and its offsets are
+/// UTF-16.
+#[gpui::test]
+fn a_composition_in_the_path_waits(cx: &mut TestAppContext) {
+    if !alone("a_composition_in_the_path_waits") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    desk.insert("/tmp/");
+    desk.mark("変😀中");
+    desk.update(|this, window, cx| {
+        assert!(this.host_entry_marked());
+        assert_eq!(this.marked_text_range(window, cx), Some(5..9));
+        assert_eq!(this.host_entry_path(), "/tmp/変😀中");
+    });
+    desk.insert("変");
+    desk.update(|this, _, _| {
+        assert!(!this.host_entry_marked());
+        assert_eq!(this.host_entry_path(), "/tmp/変");
+    });
+}
+
+/// A text the field cannot take leaves it as it was, says so, and nothing is
+/// saved until the person edits the path.
+#[gpui::test]
+fn a_refused_text_makes_the_entry_invalid(cx: &mut TestAppContext) {
+    if !alone("a_refused_text_makes_the_entry_invalid") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    desk.insert("/tmp");
+    for refused in ["x".repeat(4096), "two\nlines".to_owned()] {
+        desk.insert(&refused);
+        assert_eq!(text(&mut desk).as_deref(), Some("/tmp"));
+        assert!(desk.notice().is_some(), "refused in silence");
+        desk.update(|this, _, _| assert!(this.host_entry_invalid));
+        desk.press("a");
+        desk.press("backspace");
+        desk.update(|this, _, _| assert!(!this.host_entry_invalid));
+    }
+}
+
+/// A composition in the path when Settings closes ends with it: what UIKit
+/// still says about it goes nowhere, and the next key is the terminal's,
+/// without a tap.
+#[gpui::test]
+fn closing_a_marked_field_drops_its_late_commit_and_types_on(cx: &mut TestAppContext) {
+    if !alone("closing_a_marked_field_drops_its_late_commit_and_types_on") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    desk.mark("変😀中");
+    desk.update(|this, window, cx| this.end_settings_modal(window, cx));
+    desk.insert("変😀中");
+    desk.press("f");
+    desk.insert("resh");
+    assert_eq!(desk.received().concat(), "w1:p1:fw1:p1:resh");
+}
+
+/// Another connection reloads the path: what was typed for the old one is
+/// not the new one's, and the cursor stays in the field.
+#[gpui::test]
+fn another_connection_reloads_the_path(cx: &mut TestAppContext) {
+    if !alone("another_connection_reloads_the_path") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    desk.insert("/tmp/typed");
+    desk.update(|this, _, cx| {
+        this.terminal.live.connected = false;
+        cx.notify();
+    });
+    assert_eq!(text(&mut desk).as_deref(), Some(""));
+    desk.update(|this, _, _| {
+        assert!(this.field_has_cursor(field::SETTINGS_PATH));
+        assert_eq!(this.host_entry_path(), "");
+    });
+}
+
+/// AGENTS.md: the candidate window and the drawing share coordinates, also
+/// when a long path scrolled.
 #[gpui::test]
 fn candidate_bounds_follow_the_scrolled_caret(cx: &mut TestAppContext) {
-    use gpui::{Bounds, point, px, size};
-    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
-    cx.simulate_resize(size(px(120.), px(60.)));
-    let path = format!("/tmp/{}", "x".repeat(100));
+    if !alone("candidate_bounds_follow_the_scrolled_caret") {
+        return;
+    }
+    let (mut desk, _root) = path_field(cx);
+    let path = format!("/tmp/{}", "x".repeat(400));
     let length = path.encode_utf16().count();
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.focus.focus(window, cx);
-            field.replace_text_in_range(None, &path, window, cx);
-        });
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            let Some(caret) = field.bounds_for_range(length..length, Bounds::default(), window, cx)
-            else {
-                panic!("scrolled caret bounds missing");
-            };
-            assert!(caret.left() >= px(0.));
-            assert!(caret.right() <= px(120.));
-            assert_eq!(
-                field.character_index_for_point(point(caret.left(), caret.top()), window, cx),
-                Some(length)
-            );
-        });
+    desk.insert(&path);
+    let drawn = desk
+        .cx
+        .debug_bounds(PATH)
+        .unwrap_or_else(|| panic!("no path field"));
+    desk.update(|this, window, cx| {
+        let caret = this
+            .bounds_for_range(length..length, drawn, window, cx)
+            .unwrap_or_else(|| panic!("no caret bounds"));
+        assert!(caret.left() >= drawn.left() && caret.right() <= drawn.right());
+        let first = this
+            .bounds_for_range(0..1, drawn, window, cx)
+            .unwrap_or_else(|| panic!("no bounds of the start"));
+        assert!(first.left() < drawn.left(), "it did not scroll");
+        assert_eq!(first.size, size(first.size.width, caret.size.height));
+        assert_eq!(
+            this.character_index_for_point(caret.origin, window, cx),
+            Some(length)
+        );
     });
 }

@@ -323,7 +323,7 @@ impl Smoke {
             }
             // The left host's key copy stays bound, so its settings read
             // stops here rather than at the next draw.
-            if self.host_entry_field.is_some() {
+            if self.host_entry_open() {
                 self.invalidate_host_entry();
             }
         }

@@ -46,6 +46,7 @@ pub(crate) mod field {
     pub(crate) const HOST_ET: FieldId = FieldId(12);
     pub(crate) const HOST_NAME: FieldId = FieldId(13);
     pub(crate) const PORT: FieldId = FieldId(14);
+    pub(crate) const SETTINGS_PATH: FieldId = FieldId(15);
     pub(crate) const RENAME: FieldId = FieldId(16);
 }
 
@@ -145,6 +146,11 @@ impl Smoke {
             }
             Surface::Forward => Layer::with_field(id, forward_sheet::PORT_FIELD),
             Surface::Rename => Layer::with_field(id, rename::NAME_FIELD),
+            Surface::Settings => Layer {
+                id,
+                fields: self.host_entry_input().into_iter().collect(),
+                start: None,
+            },
             _ => Layer::without_text(id),
         }
     }
@@ -160,6 +166,7 @@ impl Smoke {
         match id {
             field::HOST => &self.setup_target,
             field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME => self.host_field_opens(id),
+            field::SETTINGS_PATH => self.host_entry_path(),
             field::RENAME => self.rename_opens_with(),
             _ => "",
         }

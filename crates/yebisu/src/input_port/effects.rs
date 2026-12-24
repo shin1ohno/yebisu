@@ -91,6 +91,9 @@ impl Smoke {
     /// counted, never with what it was.
     pub(super) fn refuse_input(&mut self, why: Why) {
         self.show_refused(why);
+        if why == Why::FieldRefused && self.field_takes_text(field::SETTINGS_PATH) {
+            self.refuse_host_entry_input();
+        }
         self.observation
             .record(serde_json::json!({"kind": "input-dropped", "reason": why.code()}));
         self.forget_refused_pastes();
@@ -142,6 +145,7 @@ impl Smoke {
             }
             (field::PORT, event) => self.port_field_event(event, window, cx),
             (field::RENAME, event) => self.rename_field_event(event, window, cx),
+            (field::SETTINGS_PATH, event) => self.host_entry_event(event, window),
             (field::SMOKE, FieldEvent::Changed) => self.record_field(id),
             _ => {}
         }

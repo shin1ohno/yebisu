@@ -82,7 +82,7 @@ impl Smoke {
         if let Some(window) = window.as_deref_mut() {
             // In order: what waited comes before what is new.
             self.carry_out(effects::Effects::new(), Some(window), cx);
-            self.input_port.foreign = self.foreign_field(window).is_some();
+            self.input_port.foreign = self.foreign_field().is_some();
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
@@ -123,7 +123,7 @@ impl Smoke {
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.before_input(window, cx);
         let focus = self
-            .foreign_field(window)
+            .foreign_field()
             .unwrap_or_else(|| self.input_port.focus.clone());
         if !focus.is_focused(window) {
             focus.focus(window, cx);

@@ -92,7 +92,7 @@ impl Smoke {
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
         }
-        self.retire_host_entry(cx);
+        self.retire_host_entry();
         self.poll_settings(cx);
         self.settings_modal = false;
         self.sync_input(Some(window), cx);

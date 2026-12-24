@@ -5,11 +5,11 @@
 //! one this file, `Surface::Foreign` and `InputPort::foreign` go.
 use super::Surface;
 use crate::app::Smoke;
-use gpui::{FocusHandle, Window};
+use gpui::FocusHandle;
 
 impl Smoke {
     /// The focus of the entity field that has the cursor, if one has.
-    pub(super) fn foreign_field(&self, window: &Window) -> Option<FocusHandle> {
+    pub(super) fn foreign_field(&self) -> Option<FocusHandle> {
         let top = self
             .open_surfaces()
             .into_iter()
@@ -23,11 +23,6 @@ impl Smoke {
                 .session
                 .as_ref()
                 .map(|session| session.focus.clone()),
-            // A field the person taps.
-            Surface::Settings => self
-                .host_entry_focus
-                .clone()
-                .filter(|focus| focus.is_focused(window)),
             Surface::Smoke
             | Surface::Search
             | Surface::Rename
@@ -36,6 +31,7 @@ impl Smoke {
             | Surface::DeleteHost
             | Surface::Forward
             | Surface::NewSpace
+            | Surface::Settings
             | Surface::Foreign => None,
         }
     }
