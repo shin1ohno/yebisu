@@ -482,14 +482,26 @@ impl Smoke {
     }
 
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        actions::presentation::command_rows(
+        let mut rows = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {
                 focused: true,
                 sidebar_forced: self.chrome_state().sidebar_forced,
             },
-        )
+        );
+        // A tab is found by what it is called too, not only by its number.
+        let titles = self.tab_titles();
+        for row in &mut rows {
+            if let Command::TabNumber(number) = row.info.command
+                && let Some(title) = usize::from(number)
+                    .checked_sub(1)
+                    .and_then(|index| titles.get(index)?.as_ref())
+            {
+                row.label = format!("{} · {title}", row.label);
+            }
+        }
+        rows
     }
 }
 

@@ -333,8 +333,8 @@ impl Editor {
                 if text.is_empty() {
                     return Err("Type or paste the text that the key sends.");
                 }
-                if texts.label.trim().is_empty() {
-                    // Never made from the text, which can be private.
+                if texts.label.trim().is_empty() && (self.enter || text.chars().count() > 1) {
+                    // Never made from a longer text, which can be private.
                     return Err("Type a label for the key.");
                 }
                 Sends::Text {

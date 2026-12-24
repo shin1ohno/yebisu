@@ -3,6 +3,7 @@ use super::{
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
+    keep::{self, Keep},
     screen, sort_sessions,
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
@@ -28,12 +29,14 @@ mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
 mod poll;
+mod removal;
 mod tab_commands;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
 use panes::{Done, Panes};
+use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -52,6 +55,8 @@ pub(super) fn run(
         initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
+    let previews = super::preview::mailbox(session_list);
+    let statuses = keep::statuses(session_list);
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let qa = crate::history_device::current();
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -161,7 +166,9 @@ pub(super) fn run(
     }
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
+    workspace.keep = Keep::new(&host, &available);
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+    workspace.keep.attached();
     if workspace.tabs.is_empty() && !doc.drawing_space() {
         workspace.tabs.push(spawn_tab(&backend)?);
         active = Active::attach(&backend, &mut workspace, size, column.latest())?;
@@ -293,7 +300,19 @@ pub(super) fn run(
                             // observes the existing race; it adds no cancellation check.
                             probe.hold(&destination, &event, queued_epoch)?;
                         }
-                        active.terminals[saved.active].input(&event)?;
+                        let index = saved.active;
+                        let room = (size, column.latest());
+                        let target = (index, &event);
+                        changed |= keep::before_input(
+                            &backend,
+                            &mut workspace,
+                            &mut active,
+                            target,
+                            room,
+                        )?;
+                        if let Some(terminal) = active.terminals.get_mut(index) {
+                            terminal.input(&event)?;
+                        }
                     }
                 }
                 Command::Wheel {
@@ -321,9 +340,19 @@ pub(super) fn run(
                             .screens
                             .get(index)
                             .is_some_and(|screen| !screen.ended)
-                        && let Some(terminal) = active.terminals.get_mut(index)
                     {
-                        terminal.input(&event)?;
+                        let room = (size, column.latest());
+                        let target = (index, &event);
+                        changed |= keep::before_input(
+                            &backend,
+                            &mut workspace,
+                            &mut active,
+                            target,
+                            room,
+                        )?;
+                        if let Some(terminal) = active.terminals.get_mut(index) {
+                            terminal.input(&event)?;
+                        }
                     }
                 }
                 #[cfg(test)]
@@ -370,17 +399,18 @@ pub(super) fn run(
                         && crate::terminal_input::destination(&current, generation).as_ref()
                             == Some(&destination)
                     {
-                        uploads.start(
-                            &backend,
-                            destination,
-                            saved.ids[saved.active].as_str().to_owned(),
-                            upload,
-                            ticket,
-                            reply,
-                        );
+                        let address = saved.ids[saved.active].as_str().to_owned();
+                        // Its path is typed there: that takes the size too.
+                        let room = (size, column.latest());
+                        changed |= keep::take(&backend, &mut workspace, &mut active, room)?;
+                        uploads.start(&backend, destination, address, upload, ticket, reply);
                     } else {
                         super::paste::reject(ticket, reply, "Paste cancelled: target changed");
                     }
+                }
+                Command::TakeSize => {
+                    let room = (size, column.latest());
+                    changed |= keep::take(&backend, &mut workspace, &mut active, room)?;
                 }
                 Command::Resize(next) => {
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -543,6 +573,12 @@ pub(super) fn run(
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
                 | Command::ClosePane(_) => {
+                    // Whoever lays the tab out here works here, so it takes the
+                    // size. Zoom only changes what this iPad draws.
+                    if !matches!(command.command, Command::ToggleZoom | Command::ClosePane(_)) {
+                        let room = (size, column.latest());
+                        keep::take(&backend, &mut workspace, &mut active, room)?;
+                    }
                     let panes = Panes {
                         backend: &backend,
                         doc: &doc,
@@ -611,6 +647,10 @@ pub(super) fn run(
                 _ => {}
             }
         }
+        let room = (size, column.latest());
+        if !qa_active && keep::follow(&backend, &mut workspace, &mut active, &statuses, room)? {
+            changed = true;
+        }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
@@ -660,6 +700,9 @@ pub(super) fn run(
             } else {
                 active::retain_fixture(qa, &backend, &host, &workspace, lease, generation, size)?;
             }
+        }
+        if let Some(saved) = active_layout_mut(&mut workspace) {
+            changed |= active.note_sizes(saved);
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)
@@ -762,6 +805,12 @@ pub(super) fn run(
             inbox.status = error;
             inbox.dirty = true;
         }
+        if let Some(saved) = active_layout(&workspace)
+            && previews.offer(&saved.ids, &active.screens)
+            && let Ok(mut inbox) = inbox.lock()
+        {
+            inbox.dirty = true;
+        }
         // New rows for the epoch already published (see `rows_changed`).
         if rows_changed
             && published_epoch == Some(epoch)
@@ -772,118 +821,6 @@ pub(super) fn run(
         }
     }
     Ok(())
-}
-
-enum Vacated {
-    /// A terminal still runs in the space: it stays.
-    Busy,
-    /// The server could not be stopped: the space stays, with this error.
-    Failed(String),
-    /// The server is stopped.
-    Removed,
-}
-
-/// Stops the space's server when, in a list taken just now, no terminal has a
-/// state other than finished. Only a lost connection is an error here.
-fn vacate_space(
-    backend: &CoreBackend,
-    stopper: &vacate::Stopper,
-    name: &str,
-    connected_at: Instant,
-) -> crate::Result<Vacated> {
-    let list = backend.core().list(false)?;
-    if !vacate::vacant(0, &list.terminals) {
-        return Ok(Vacated::Busy);
-    }
-    // The stop asks the server again, in the connection it stops through, for
-    // its id, its age (a server that restarted since this connection was made
-    // is younger) and its live terminals.
-    let age = u64::try_from(connected_at.elapsed().as_millis())
-        .unwrap_or(u64::MAX)
-        .saturating_sub(1000);
-    let expect = vacate::Expect {
-        core_id: backend.core().hello().core.id.clone(),
-        pid: None,
-        min_uptime_ms: Some(age),
-        end: Vec::new(),
-    };
-    Ok(match stopper(name, &expect) {
-        Ok(vacate::Stopped::Done) => Vacated::Removed,
-        Ok(vacate::Stopped::Busy) => Vacated::Busy,
-        Err(error) => {
-            tracing::warn!(%error, %name, "Herdr 2 space did not stop");
-            Vacated::Failed(format!("Could not remove Herdr 2 space {name}: {error}"))
-        }
-    })
-}
-
-fn notice(lists: &SessionList) -> Option<String> {
-    lists
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .notice
-        .clone()
-}
-
-fn set_notice(lists: &SessionList, message: &str) {
-    lists
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .notice = Some(message.to_owned());
-}
-
-fn clear_notice(lists: &SessionList) {
-    lists
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .notice = None;
-}
-
-/// The space's server is stopped: its saved layout and rows go, the view is
-/// told (`Session::removal`), and the worker ends.
-fn forget_space(
-    (root, host, name): (Option<&Path>, &str, &str),
-    (inbox, session_list, removal): (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    sessions: &mut Vec<SessionInfo>,
-    epoch: u64,
-) {
-    crate::diagnostics::record("herdr2_space_removed");
-    {
-        let _storage = store::LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Err(error) = store::remove_workspace(root, host, name) {
-            tracing::warn!(%error, %name, "Forget a removed Herdr 2 space");
-        }
-    }
-    let next = {
-        let mut lists = session_list
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let next = vacate::next_space(&super::merged_sessions(&lists, name, sessions), name);
-        lists.discovery.vacancies.done(name);
-        lists.discovery.removed.insert(name.to_owned(), None);
-        lists.notice = None;
-        if let Some(rows) = &mut lists.discovery.rows {
-            rows.retain(|row| row.name != name);
-        }
-        next
-    };
-    sessions.retain(|row| row.name != name);
-    *removal
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Removal {
-        name: name.to_owned(),
-        next,
-    });
-    let mut live = Live::default();
-    live.status = format!("Herdr 2 · space {name} removed");
-    live.input_epoch = epoch;
-    live.dirty = true;
-    if let Ok(mut inbox) = inbox.lock() {
-        publish_sessions(session_list, epoch, sessions);
-        *inbox = live;
-    }
 }
 
 /// Saves the layout and refreshes the session's catalog row. False when the

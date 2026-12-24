@@ -5,6 +5,7 @@ use crate::{
     board::snapshot,
     layout::{RULE, SIDEBAR_HEADER_HEIGHT, SIDEBAR_WIDTH},
     shell::{
+        pane_map::mini::mini,
         sidebar::icons::Icon,
         style::{color, metric, radius, shadow, text, tint, weight},
     },
@@ -65,6 +66,10 @@ impl Smoke {
                             .track_scroll(self.shell.indicators.compact_sidebar.handle())
                             // A sideways swipe on a row is the row's own.
                             .restrict_scroll_to_axis()
+                            .on_scroll(cx.listener(|this, event, window, cx| {
+                                this.pull_sidebar(event, true, window, cx);
+                            }))
+                            .children(self.render_pull_hint())
                             .child(list)
                             .child(self.shell.indicators.compact_sidebar.thumb())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -123,6 +128,7 @@ impl Smoke {
         let generation = self.terminal.link.generation;
         let core = self.terminal.core_mode;
         let boot = snapshot(&self.terminal.live).map(|s| s.boot_id.clone());
+        let mut maps = self.tab_maps().into_iter();
         let rows = self
             .row_tabs()
             .into_iter()
@@ -130,18 +136,25 @@ impl Smoke {
             .map(|(index, (id, name, active))| {
                 let host = host.clone();
                 let boot = boot.clone();
+                let map = maps.next();
+                let label = map.as_ref().map_or_else(
+                    || name.clone(),
+                    |map| format!("{name}, {}", yebisu_parity::map::spoken(map)),
+                );
                 div()
                     .id(("shell-compact-tab", index))
                     .debug_selector(move || format!("shell-compact-tab-{index}"))
                     .role(Role::Tab)
-                    .aria_label(name.clone())
+                    .aria_label(label)
                     .aria_selected(active)
                     .h(px(metric::TOUCH))
                     .flex_none()
                     .flex()
                     .items_center()
+                    .gap(px(metric::INLINE_GAP))
                     .px(px(metric::INSET))
                     .when(active, |row| row.bg(gpui::Rgba::from(tint::SELECTED)))
+                    .children(map.map(|map| mini(&map, active)))
                     .child(div().truncate().child(name))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.terminal.core_mode != core || this.input_modal() {

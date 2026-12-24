@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "header_swipe_tests/busy.rs"]
+mod busy;
+
 const TAB_ROW: &str = "shell-tab-row";
 const TOP_BAR: &str = "shell-compact-top-bar";
 

@@ -190,6 +190,12 @@ fn the_editor_saves_a_text_and_asks_for_its_label() {
     // The reason has no text: it can be private.
     let refused = editor.draft(texts(" ", "hunter2"));
     assert_eq!(refused.err(), Some("Type a label for the key."));
+    // One character is its own label.
+    let one = Editor {
+        enter: false,
+        ..editor.clone()
+    };
+    assert!(one.draft(texts("", "~")).is_ok());
     assert_eq!(
         editor.take_paste("one line".into()).as_deref(),
         Some("one line")

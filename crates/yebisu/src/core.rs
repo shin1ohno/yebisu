@@ -53,6 +53,9 @@ mod history_tests;
 mod history_transport;
 #[cfg(test)]
 mod image_tests;
+mod keep;
+pub(crate) use keep::rule as size_rule;
+pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
@@ -75,6 +78,7 @@ mod paste_path;
 pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
+pub(crate) mod preview;
 #[cfg(test)]
 pub(crate) mod publication_probe;
 #[cfg(test)]
@@ -132,6 +136,8 @@ pub(crate) enum Command {
         reply: SyncSender<PasteOutcome>,
     },
     Resize(Size),
+    /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
+    TakeSize,
     Split,
     SplitInDirection(bool),
     NewTab,
@@ -333,6 +339,9 @@ struct SessionLists {
     /// A failed stop, shown until the space is removed or the user acts: the
     /// worker puts it over every screen it publishes (`worker.rs`).
     notice: Option<String>,
+    /// The live screens of the pane map and the peek (`preview.rs`).
+    previews: preview::PreviewMailbox,
+    statuses: status::StatusMailbox,
 }
 
 impl SessionLists {
@@ -383,6 +392,8 @@ pub(crate) struct Discovery {
     unanswered: std::collections::BTreeSet<String>,
     /// The answering `space-<ms>` spaces, for Close Space (#249 B).
     listed: std::collections::BTreeMap<String, Listed>,
+    /// What the last list of each answering space says of its terminals.
+    facts: kin::SessionFacts,
 }
 
 pub(crate) struct Session {
@@ -524,11 +535,15 @@ impl Session {
     ) -> crate::Result<Self> {
         let host = target.host.clone();
         let name = target.name.clone();
+        let screens = preview::PreviewMailbox::default();
+        let statuses = status::StatusMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
+            previews: screens.clone(),
+            statuses: statuses.clone(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -543,7 +558,6 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();
@@ -595,6 +609,14 @@ impl Session {
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 status poll"))
                         .ok()
                     });
+                    let _previews = preview::PreviewThread::start(
+                        &backend,
+                        screens.clone(),
+                        shared.clone(),
+                        stopped.clone(),
+                    )
+                    .inspect_err(|error| tracing::warn!(%error, "Herdr 2 previews"))
+                    .ok();
                     // The official app's document is the `default` core's
                     // (#144 Design A); its reader is dropped with the worker.
                     let use_doc = target.name == "default";

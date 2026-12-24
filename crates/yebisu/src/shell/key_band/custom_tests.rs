@@ -170,6 +170,11 @@ fn the_shift_latch_types_one_capital(cx: &mut TestAppContext) {
         received(&replies),
         down(ClientKeyCode::Char('p'), SHIFT | CTRL)
     );
+    // The bar's own [ becomes Ctrl-{, as a hardware keyboard presses it.
+    press_row_key(&view, cx, "shift");
+    press_row_key(&view, cx, "ctrl");
+    press_row_key(&view, cx, "bracket-left");
+    assert_eq!(received(&replies), down(ClientKeyCode::Char('{'), CTRL));
 }
 
 /// "Option key: Native", the default, is for the hardware key: a key that

@@ -184,8 +184,23 @@ fn reduce_motion_follows_the_system_when_the_app_comes_to_the_front(cx: &mut Tes
         (false, Phase::Background, true),
         (false, Phase::Foreground, false),
     ] {
-        SYSTEM.set(system);
+        SYSTEM.set(Some(system));
         view.update(cx, |this, cx| this.lifecycle(phase, cx));
         assert_eq!(cx.update(|cx| cx.reduce_motion()), expected, "{phase:?}");
+    }
+}
+
+/// Settings and yebisu side by side in Split View: neither leaves the front
+/// when the switch is turned, so no phase says so.
+#[gpui::test]
+fn reduce_motion_follows_a_change_made_beside_the_app(cx: &mut TestAppContext) {
+    use super::motion::SYSTEM;
+    let (_view, cx) = cx.add_window_view(|_, cx| crate::app::Smoke::new(cx));
+    for system in [true, false] {
+        SYSTEM.set(Some(system));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| cx.reduce_motion()), system);
     }
 }

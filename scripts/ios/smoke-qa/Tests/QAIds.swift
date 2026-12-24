@@ -87,6 +87,14 @@ enum QAIds {
     static let menuZoomPane = "qa.menu.zoom-pane"
     static let menuClosePane = "qa.menu.close-pane"
     static let menuResizePanes = "qa.menu.resize-panes"
+    // The pane map: every pane of the tab, live.
+    static let menuPaneMap = "qa.menu.pane-map"
+    static let paneMapClose = "qa.pane-map.close"
+    static let paneMapOpenTab = "qa.pane-map.open-tab"
+    // The size of a tab that is open on the computer too.
+    static let menuFitTab = "qa.menu.fit-tab"
+    static let menuKeepSize = "qa.menu.keep-size"
+    static let fitTab = "qa.terminal.fit-tab"
     static let paneCloseConfirm = "qa.pane.close.confirm"
     static let paneCloseCancel = "qa.pane.close.cancel"
     static let resizeRight = "qa.resize.right"

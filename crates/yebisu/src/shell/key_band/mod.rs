@@ -343,7 +343,16 @@ pub(crate) fn apply_latch(
         let event = key_rows::shifted(text).map_or_else(|| input.event.clone(), TextCommit);
         return [Some(GeneratedInput { event, ..input }), None];
     }
-    let key = if ch == ' ' { "space" } else { text.as_str() };
+    // With Shift too, the key is the one that a hardware press names.
+    let shifted = modifiers
+        .shift
+        .then(|| key_rows::latched(text, keys::mods(modifiers)))
+        .flatten();
+    let (key, modifiers) = match &shifted {
+        Some(chord) => (chord.key(), keys::modifiers(chord.mods())),
+        None if ch == ' ' => ("space", modifiers),
+        None => (text.as_str(), modifiers),
+    };
     // An explicit Alt latch represents intent even if hardware Option types text.
     let Some(event) = crate::terminal::key_input(&stroke(key, modifiers), true) else {
         return [Some(input), None];
@@ -374,7 +383,6 @@ fn typed_keystroke(text: &str, latch: Modifiers) -> Option<Keystroke> {
     };
     let mut modifiers = latch;
     let key = match ch {
-        ' ' => "space".into(),
         '\n' | '\r' => "enter".into(),
         '\t' => "tab".into(),
         '\u{1b}' => "escape".into(),
@@ -382,12 +390,11 @@ fn typed_keystroke(text: &str, latch: Modifiers) -> Option<Keystroke> {
             modifiers.control = true;
             char::from_u32(u32::from(ch) + 0x60)?.to_string()
         }
-        _ if ch.is_control() => return None,
-        _ if ch.is_ascii_uppercase() => {
-            modifiers.shift = true;
-            ch.to_ascii_lowercase().to_string()
+        _ => {
+            let chord = key_rows::latched(text, keys::mods(latch))?;
+            modifiers = keys::modifiers(chord.mods());
+            chord.key().to_owned()
         }
-        _ => ch.to_string(),
     };
     Some(Keystroke {
         key,

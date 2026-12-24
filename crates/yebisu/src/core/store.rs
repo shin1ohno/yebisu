@@ -27,6 +27,9 @@ pub(super) struct Saved {
     /// root block): it is drawn one pane at a time and never changed.
     /// Never saved; the document says it again on every read.
     pub protected: bool,
+    /// The size each pane has on the computer, while the tab is drawn at it
+    /// (`keep.rs`). Never saved.
+    pub watched: Option<Vec<(u16, u16)>>,
 }
 
 impl Saved {
@@ -135,6 +138,8 @@ pub(super) struct Workspace {
     /// The document version the saved `default` tabs moved in at (#144
     /// Design G); `None` until then. Never migrated twice (AC12).
     pub migrated: Option<u64>,
+    /// Whose size the drawn tab has. Never saved.
+    pub keep: super::keep::Keep,
 }
 
 /// The iPad's own view of the `herdr-app` document (#144 decision 11): the
@@ -257,6 +262,7 @@ fn layout(value: &serde_json::Value) -> crate::Result<Saved> {
         tree,
         zoomed: value["zoomed"].as_bool().unwrap_or(false),
         protected: false,
+        watched: None,
     })
 }
 
@@ -316,8 +322,7 @@ pub(super) fn load_workspace(
             created: legacy_created,
             tabs: tabs.into_iter().collect(),
             active: 0,
-            doc_view: DocView::default(),
-            migrated: None,
+            ..Workspace::default()
         });
     }
     if value["version"] != 2 && value["version"] != 3 {
@@ -354,6 +359,7 @@ pub(super) fn load_workspace(
         active,
         doc_view: DocView::read(&value),
         migrated: value["migrated"].as_u64(),
+        ..Workspace::default()
     })
 }
 

@@ -40,6 +40,7 @@ enum Panel {
 
 #[derive(Debug, Default)]
 pub(super) struct CompactState {
+    waiting: Option<pager::Waiting>,
     panel: Option<Panel>,
     active: bool,
     pager: Option<Pager>,
@@ -234,6 +235,7 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_size_chip(cx))
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))
@@ -258,6 +260,7 @@ impl Smoke {
         let name = selected.map_or_else(|| "Tabs".to_owned(), |index| tabs[index].1.clone());
         let index = selected.map_or(0, |index| index + 1);
         let count = tabs.len();
+        let map = selected.and_then(|index| self.tab_maps().into_iter().nth(index));
         let status = selected
             .and_then(|index| {
                 crate::board::snapshot(&self.terminal.live)?
@@ -319,6 +322,7 @@ impl Smoke {
                     .px(px(HEADER_SPACING))
                     .rounded(px(radius::CONTROL))
                     .child(dot(status))
+                    .children(map.map(|map| self.compact_map_button(&map, cx)))
                     .child(
                         div()
                             .min_w_0()
