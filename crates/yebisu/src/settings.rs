@@ -6,6 +6,7 @@ pub(crate) mod key_memory;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod look;
+pub(crate) mod nav_order;
 pub(crate) mod sidebar_density;
 pub(crate) mod sidebar_view;
 mod store;
@@ -48,6 +49,7 @@ pub(crate) struct Values {
     pub hosts_folded: bool,
     /// Settings › Sidebar: closing a plain idle shell asks first (F25).
     pub ask_idle_shell: bool,
+    pub nav_order: nav_order::NavOrder,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -76,6 +78,7 @@ impl Default for Values {
             agent_groups: Default::default(),
             hosts_folded: false,
             ask_idle_shell: true,
+            nav_order: Default::default(),
             text_scale: Default::default(),
             look: Default::default(),
         }

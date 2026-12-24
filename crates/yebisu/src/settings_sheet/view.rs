@@ -4,7 +4,10 @@ use crate::{
     app::Smoke,
     input_geometry::TerminalMargin,
     settings::{
-        SaveStatus, Values, agent_groups::AgentGroups, input_options::TERMINAL_MARGIN,
+        SaveStatus, Values,
+        agent_groups::AgentGroups,
+        input_options::TERMINAL_MARGIN,
+        nav_order::{NAV_ORDER, NavOrder},
         sidebar_density::SidebarDensity,
     },
     settings_pages::{
@@ -648,8 +651,34 @@ impl Smoke {
             .child(choice_row("Board", None, options))
             .child(choice_row("Group agents", None, groups))
             .child(self.settings_sidebar_side(values, enabled, cx))
+            .child(self.settings_nav_order(values, enabled, cx))
             .child(self.settings_choices(&[(None, &choices::CLOSING)], values, enabled, cx))
             .into_any_element()
+    }
+
+    fn settings_nav_order(
+        &self,
+        values: &Values,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut options = segments("Buttons");
+        for (index, (order, label)) in NavOrder::ALL.into_iter().enumerate() {
+            let id = format!("settings-nav-order-{index}");
+            options = options.child(
+                segment(id, label, values.nav_order == order, enabled).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let mut values = this.settings_values();
+                        values.nav_order = order;
+                        if let Some(host) = &mut this.settings {
+                            host.edit_choice(values.clone(), &NAV_ORDER);
+                        }
+                        this.apply_settings(values, cx);
+                    },
+                )),
+            );
+        }
+        choice_row("Buttons", None, options).into_any_element()
     }
 
     /// The build, zoom and window sizes at the top of About. Read each time

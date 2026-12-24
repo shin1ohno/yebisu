@@ -133,6 +133,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::sidebar_view::HOSTS_SECTION,
     &CLOSE_IDLE_SHELL,
     &TERMINAL_MARGIN,
+    &super::nav_order::NAV_ORDER,
 ];
 
 /// Reads every field of `document` into `values`.

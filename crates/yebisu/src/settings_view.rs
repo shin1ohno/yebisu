@@ -117,6 +117,7 @@ impl Smoke {
             agent_groups: self.shell.sidebar.agent_groups,
             hosts_folded: self.shell.sidebar.hosts_folded,
             ask_idle_shell: !self.shell.close.shells_at_once,
+            nav_order: self.shell.nav_order,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
         }
@@ -193,6 +194,7 @@ impl Smoke {
             self.shell.sidebar.view = host.draft.sidebar_view;
             self.shell.sidebar.agent_groups = host.draft.agent_groups;
             self.shell.sidebar.hosts_folded = host.draft.hosts_folded;
+            self.shell.nav_order = host.draft.nav_order;
             self.text_scale.chosen = host.draft.text_scale;
             self.look = host.draft.look.clone();
             self.adopt_input_settings(&values);
@@ -398,6 +400,7 @@ impl Smoke {
         self.shell.sidebar.agent_groups = values.agent_groups;
         self.shell.sidebar.hosts_folded = values.hosts_folded;
         self.shell.close.shells_at_once = !values.ask_idle_shell;
+        self.shell.nav_order = values.nav_order;
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
         self.adopt_input_settings(&values);

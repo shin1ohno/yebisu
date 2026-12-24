@@ -162,6 +162,8 @@ pub(crate) struct EntryPoint {
 pub(crate) struct ShellState {
     pub(crate) frame: frame::FrameState,
     pub(crate) sidebar: sidebar::SidebarState,
+    /// Settings › Sidebar, Buttons (#1179).
+    pub(crate) nav_order: crate::settings::nav_order::NavOrder,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,
