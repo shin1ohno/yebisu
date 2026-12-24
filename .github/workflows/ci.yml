@@ -60,7 +60,7 @@ jobs:
           import re
           import subprocess
 
-          REUSABLE_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+          MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke")
           SHA = re.compile(r"[0-9a-f]{40}")
           VERIFIED_CHECKOUT = re.compile(r"Verify tested commit ([0-9a-f]{40})")
 
@@ -130,7 +130,7 @@ jobs:
               require(result["total_count"] == len(jobs), "incomplete job listing")
 
               reused = {}
-              for name in REUSABLE_JOBS:
+              for name in MACOS_JOBS:
                   matches = [job for job in jobs if job["name"] == name]
                   if len(matches) != 1 or not complete(matches[0], run_id, head):
                       continue

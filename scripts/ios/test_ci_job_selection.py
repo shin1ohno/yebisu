@@ -17,11 +17,12 @@ from test_ci_sh1_152 import (NO_CASES, WORKFLOW, assert_real_selectors_pass, dec
                              pr_areas, run_filter_step)
 
 
-REUSABLE_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations")
+MACOS_JOBS = ("check-ios", "simulator-smoke", "edit-menu", "layout-smoke")
 MUTATION_JOBS = ("p12-mutations", "layout-mutations")
 # The unit tests: on Linux for every selected event, on macOS only after the merge. A pull request's evidence
-# replaces neither, so REUSABLE_JOBS names neither.
+# replaces neither, so MACOS_JOBS names neither.
 TEST_JOBS = ("check-linux", "check-mac-tests")
+JOBS = MACOS_JOBS + MUTATION_JOBS + TEST_JOBS
 REPOSITORY = "shin1ohno/yebisu"
 MAIN = "1" * 40
 HEAD = "2" * 40
@@ -82,8 +83,8 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertIn("range=HEAD^..HEAD", WORKFLOW)
         self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", WORKFLOW)
         with tempfile.TemporaryDirectory() as tmp:
-            selected = decisions("schedule", ["docs/ci-simulator.md"], tmp, skipped_jobs=" ".join(REUSABLE_JOBS))
-        self.assertEqual(selected, dict.fromkeys(REUSABLE_JOBS + TEST_JOBS, True))
+            selected = decisions("schedule", ["docs/ci-simulator.md"], tmp, skipped_jobs=" ".join(MACOS_JOBS + MUTATION_JOBS))
+        self.assertEqual(selected, dict.fromkeys(JOBS, True))
 
     def test_main_push_omits_only_the_jobs_named_by_evidence(self):
         # The push touches one of edit-menu's own files, so only the evidence decides here; a push outside
@@ -93,7 +94,7 @@ class WorkflowSelectionTests(unittest.TestCase):
                 selected = decisions("push", ["crates/yebisu/src/edit_menu.rs"], tmp, skipped_jobs=skipped_jobs)
                 # A main push runs no mutation job (owner decision 2026-12-04), whatever the evidence says.
                 expected = {name: name not in skipped_jobs.split() and name not in MUTATION_JOBS
-                            for name in REUSABLE_JOBS + TEST_JOBS}
+                            for name in JOBS}
                 self.assertEqual(selected, expected)
         self.assertIn("        continue-on-error: true\n        env:\n          GH_TOKEN:", WORKFLOW)
         self.assertIn("SKIPPED_JOBS: ${{ steps.reuse.outcome == 'success' && steps.reuse.outputs.jobs || '' }}", WORKFLOW)
@@ -588,18 +589,18 @@ class DispatchScopeTests(unittest.TestCase):
         for scope in ("", "all"):
             with self.subTest(scope=scope), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions_with_scope("workflow_dispatch", tmp, scope)
-                self.assertEqual(selected, dict.fromkeys(REUSABLE_JOBS + TEST_JOBS, True))
+                self.assertEqual(selected, dict.fromkeys(JOBS, True))
 
     def test_scope_mutations_runs_only_the_two_mutation_jobs_in_full(self):
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("workflow_dispatch", ["docs/ci-simulator.md"], tmp, scope="mutations")
-        self.assertEqual({job: outputs[job] == "true" for job in REUSABLE_JOBS + TEST_JOBS},
-                         {job: job in MUTATION_JOBS for job in REUSABLE_JOBS + TEST_JOBS})
+        self.assertEqual({job: outputs[job] == "true" for job in JOBS},
+                         {job: job in MUTATION_JOBS for job in JOBS})
         self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1,2,3,4]", ""))
 
     def test_the_nightly_run_ignores_the_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(REUSABLE_JOBS + TEST_JOBS, True))
+            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(JOBS, True))
 
 
 def decisions_with_scope(event, tmp, scope):
@@ -618,7 +619,7 @@ def successful_jobs():
                 "Complete job",
             )],
         }
-        for index, name in enumerate(REUSABLE_JOBS, 1)
+        for index, name in enumerate(MACOS_JOBS + MUTATION_JOBS, 1)
     ]
 
 
@@ -682,7 +683,7 @@ class EvidenceTests(unittest.TestCase):
         return value.removeprefix("jobs=").split()
 
     def test_exact_tree_and_complete_latest_attempt_give_per_job_receipts(self):
-        self.assertEqual(self.run_step(), list(REUSABLE_JOBS))
+        self.assertEqual(self.run_step(), list(MACOS_JOBS))
         self.assertIn(TREE, self.summary)
         self.assertNotIn(LOG, self.requests)
         self.assertIn(f"[edit-menu](https://github.com/{REPOSITORY}/actions/runs/{RUN}/job/3)", self.summary)
@@ -692,18 +693,18 @@ class EvidenceTests(unittest.TestCase):
         self.jobs[1]["conclusion"] = "failure"
         self.jobs[3]["steps"] = []
         self.jobs[3]["runner_id"] = 0
-        self.assertEqual(self.run_step(), ["edit-menu", "p12-mutations", "layout-mutations"])
+        self.assertEqual(self.run_step(), ["edit-menu"])
 
     def test_absent_job_in_latest_attempt_runs_again(self):
         # check no longer runs layout mutations (they have their own job), so its own steps are the evidence.
         del self.jobs[0]["steps"][1]
         self.jobs.pop(1)
         self.responses[JOB_LIST]["total_count"] -= 1
-        self.assertEqual(self.run_step(), ["check-ios", "edit-menu", "layout-smoke", "p12-mutations", "layout-mutations"])
+        self.assertEqual(self.run_step(), ["check-ios", "edit-menu", "layout-smoke"])
 
     def test_checkout_tree_mismatch_runs_edit_menu_again(self):
         self.responses[f"git/commits/{MERGE}"]["tree"]["sha"] = OTHER_TREE
-        self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
+        self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke"])
 
     def test_missing_or_ambiguous_checkout_proof_runs_edit_menu_again(self):
         steps = self.jobs[2]["steps"]
@@ -716,7 +717,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(checkout_steps=checkout_steps), patch.dict(
                 self.jobs[2], {"steps": [steps[0], *checkout_steps, steps[-1]]}
             ):
-                self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke", "p12-mutations", "layout-mutations"])
+                self.assertEqual(self.run_step(), ["check-ios", "simulator-smoke", "layout-smoke"])
 
     def test_gh_denial_puts_the_status_and_message_in_the_log_and_summary(self):
         token = "example-workflow-token"
@@ -753,8 +754,7 @@ class EvidenceTests(unittest.TestCase):
     def test_duplicate_job_is_ambiguous_even_when_both_pass(self):
         self.jobs.append(copy.deepcopy(self.jobs[0]))
         self.responses[JOB_LIST]["total_count"] += 1
-        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke", "p12-mutations",
-                                           "layout-mutations"])
+        self.assertEqual(self.run_step(), ["simulator-smoke", "edit-menu", "layout-smoke"])
 
 
 if __name__ == "__main__":
