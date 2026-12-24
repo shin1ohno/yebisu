@@ -49,7 +49,6 @@ impl Mind<'_> {
             }
             if !knows {
                 self.attend(reading)?;
-                self.alert = true;
                 self.scanned = (false, false);
                 self.think("how to answer")?;
             }
@@ -101,10 +100,12 @@ impl Mind<'_> {
     /// One step towards the next answer. `false`: nobody is known to wait.
     fn serve(&mut self, meant: &[Meant]) -> Go<bool> {
         self.look()?;
+        self.takes_note(0.0);
         let mut ways = self.ways(meant);
         ways.sort_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, way)) = ways.into_iter().next() else {
-            self.alert = false;
+            // The whole list was gone through: nobody waits after all.
+            self.waiting.iter_mut().for_each(|(_, open)| *open = false);
             return Ok(false);
         };
         match way {
@@ -189,7 +190,7 @@ impl Mind<'_> {
         }
         // What only says that somebody waits, but not who; the person knows it
         // still when it has left the screen.
-        if self.cues(pic).is_empty() && !self.alert {
+        if self.cues(pic).is_empty() && !self.remembers_waiting() {
             return ways;
         }
         for space in pic.doing(Does::Space).filter(waits) {
@@ -282,7 +283,9 @@ impl Mind<'_> {
     /// Reads and answers a card without opening its agent.
     fn answer_card(&mut self, card: &Thing, meant: &[Meant]) -> Go {
         self.search(card)?;
-        self.read(&card.words, "read")?;
+        let answers = self.pic.answers_on(card);
+        let labels: Vec<String> = answers.iter().map(|a| a.text()).collect();
+        let read = self.read_card(card, &labels, meant)?;
         self.look()?;
         let Some(card) = self.pic.find(&card.name).cloned() else {
             return Ok(());
@@ -294,7 +297,7 @@ impl Mind<'_> {
             .iter()
             .map(|label| question::key_and_words(label).1)
             .collect();
-        let decision = self.decide(&card.text(), options.iter().copied(), meant);
+        let decision = self.decide(&read, options.iter().copied(), meant);
         let words: Vec<Words> = answers.iter().flat_map(|a| a.words.clone()).collect();
         self.read_options(&words, &options, &decision)?;
         match decision {
@@ -302,7 +305,7 @@ impl Mind<'_> {
                 self.cards.0 += 1.0;
                 self.think(format!("answer {}", card.who()))?;
                 if self.tap(&answers[index])? == Touched::Down {
-                    self.handled(card.who(), card.text());
+                    self.handled(card.who(), read);
                 }
                 Ok(())
             }
@@ -316,6 +319,29 @@ impl Mind<'_> {
                 }
             }
         }
+    }
+
+    /// Reads a card as the terminal is read: from the line next to the answers
+    /// upwards until it is clear what to answer; place and name come last.
+    fn read_card(&mut self, card: &Thing, labels: &[String], meant: &[Meant]) -> Go<String> {
+        let who = card.who();
+        let telling = |w: &&Words| w.text.chars().any(char::is_alphanumeric);
+        let (about, mut lines): (Vec<Words>, Vec<Words>) =
+            card.words.iter().filter(telling).cloned().partition(|w| {
+                let text = w.text.trim();
+                text == who.name || Some(text) == who.place.as_deref()
+            });
+        let mut read = String::new();
+        let options = || labels.iter().map(|l| question::key_and_words(l).1);
+        lines.splice(0..0, about);
+        for line in lines.iter().rev() {
+            self.read(std::slice::from_ref(line), "read")?;
+            read = format!("{} {read}", line.text.trim());
+            if !matches!(self.decide(&read, options(), meant), Decision::Unclear) {
+                break;
+            }
+        }
+        Ok(read)
     }
 
     /// What the owner means to answer, by the words read so far.
@@ -449,9 +475,19 @@ impl Mind<'_> {
         // A second answer to the same question is not a second agent.
         self.handled
             .retain(|h| !(h.who.is(&who) && question::same(&h.question, &question)));
+        let known = self
+            .waiting
+            .iter()
+            .position(|(w, open)| *open && w.is(&who));
+        let known = known.or_else(|| {
+            // One of those known by their count alone.
+            let unnamed = |(w, open): &(Who, bool)| *open && w.name.is_empty();
+            self.waiting.iter().position(unnamed)
+        });
+        if let Some(known) = known {
+            self.waiting[known].1 = false;
+        }
         self.handled.push(Handled { who, question, at });
-        // Whether another one waits, the next look tells.
-        self.alert = false;
         self.scanned = (false, false);
     }
 }

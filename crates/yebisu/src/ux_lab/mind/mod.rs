@@ -86,8 +86,11 @@ pub(crate) struct Mind<'a> {
     fruitless: Vec<(Who, f64)>,
     /// Agents looked at one by one because nothing says who waits.
     visited: HashSet<String>,
-    /// Somebody is known to wait, seen but not yet found in the list.
-    alert: bool,
+    /// Everybody seen or counted to wait, and whether they still do as far as
+    /// the person knows.
+    waiting: Vec<(Who, bool)>,
+    /// How often the whole list was gone through without a find.
+    scans: usize,
     /// The list was followed down, and up, to its end without a find.
     scanned: (bool, bool),
     /// The last tap hit something else; what it says there.
@@ -127,7 +130,8 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
         opened_at: 0.0,
         fruitless: Vec::new(),
         visited: HashSet::new(),
-        alert: false,
+        waiting: Vec::new(),
+        scans: 0,
         scanned: (false, false),
         missed_tap: None,
         rolling: false,

@@ -163,8 +163,9 @@ impl Mind<'_> {
     pub(super) fn attend(&mut self, reading: Option<&str>) -> Go {
         let mut start = self.now();
         self.look()?;
-        // Nothing to read: the person watches for it.
-        if reading.is_none() && self.look_over(false)? {
+        // Nothing to read: the person looks for it.
+        if reading.is_none() && self.look_over(true)? {
+            self.takes_note(0.0);
             return Ok(());
         }
         let mut known: HashMap<String, Seen> = HashMap::new();
@@ -234,7 +235,7 @@ impl Mind<'_> {
             if now >= check {
                 self.note_since(start, "read", reading.unwrap_or_default().into());
                 checks += 1;
-                if self.look_over(checks > 1)? {
+                if self.look_over(checks % 3 == 2)? {
                     let key = self.cues(&self.pic).first().map(|c| c.key.clone());
                     let now = self.now();
                     return self.noticed(now, now, &known, key.unwrap_or_default(), None);
@@ -279,9 +280,45 @@ impl Mind<'_> {
             self.note_since(start, "read", reading.into());
         }
         let first = known.get(&key).map_or(now, |seen| seen.first);
-        self.out.noticed.push(self.now() - first);
-        self.note("notice", key);
+        self.takes_note(self.now() - first);
         Ok(())
+    }
+
+    /// The eyes are on the app now: whoever is seen to wait is known from here
+    /// on. `after` is how long the news had been on the screen. A count tells
+    /// that others wait whose names are not in sight.
+    pub(super) fn takes_note(&mut self, after: f64) {
+        let asks: Vec<Who> = self
+            .pic
+            .things
+            .iter()
+            .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space | Does::Next))
+            .filter(|t| t.asks() || t.words.iter().any(|w| knows::calls(&w.text)))
+            .map(Thing::who)
+            .filter(|who| !who.name.is_empty() && !self.just_handled(who))
+            .collect();
+        for who in asks {
+            if self.waiting.iter().any(|(known, _)| known.is(&who)) {
+                continue;
+            }
+            self.out.noticed.push(after);
+            self.note("notice", who.to_string());
+            self.waiting.push((who, true));
+        }
+        let told = |w: &Words| knows::calls(&w.text).then(|| number(&w.text)).flatten();
+        let words = self.pic.things.iter().filter(|t| t.does != Does::Card);
+        let all = words.flat_map(|t| t.words.iter()).chain(&self.pic.loose);
+        let count = all.filter_map(told).max().unwrap_or(0);
+        while self.waiting.iter().filter(|(_, open)| *open).count() < count {
+            self.out.noticed.push(after);
+            self.note("notice", "one more".into());
+            self.waiting.push((Who::default(), true));
+        }
+    }
+
+    /// Somebody is known to wait still, in sight or not.
+    pub(super) fn remembers_waiting(&self) -> bool {
+        self.waiting.iter().any(|(_, open)| *open)
     }
 
     /// Looks the app over for somebody who waits. `thorough` goes through the
@@ -305,6 +342,11 @@ impl Mind<'_> {
                     return Ok(true);
                 }
             }
+        }
+        // Twice through the whole list for nothing: it does not say who waits.
+        self.scans += 1;
+        if self.scans < 2 {
+            return Ok(false);
         }
         self.patrol()
     }
