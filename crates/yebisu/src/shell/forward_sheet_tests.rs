@@ -244,3 +244,15 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn issue_403_selected_text_stays_readable_in_the_port_field(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| PortField::new(cx));
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus_handle().focus(window, cx);
+            field.set_text("45001".into(), cx);
+        })
+    });
+    crate::shell::field_mark_tests::assert_selection_is_readable("port", &field, "45001", cx);
+}
