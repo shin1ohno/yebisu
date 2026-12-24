@@ -91,13 +91,14 @@ impl Smoke {
 
     /// The panes that a header swipe goes through; `None` while it must do
     /// nothing: text is being composed (a turn would drop it), a pane change
-    /// is on its way, lines are being moved, or a question, a field, a sheet
-    /// or a popup is open.
+    /// is on its way, lines are being moved, or a question, a field, Find
+    /// (which searches one pane), a sheet or a popup is open.
     fn header_pager(&self) -> Option<Pager> {
         let busy = self.terminal.input.composition.marked.is_some()
             || self.terminal.navigating.is_some()
             || self.shell.panes.resize.is_some()
             || self.shell.panes.close.is_some()
+            || self.find.is_some()
             || self.native_field_open()
             || self.new_space_open();
         if busy { None } else { self.pager() }

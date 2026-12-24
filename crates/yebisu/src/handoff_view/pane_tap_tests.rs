@@ -3,17 +3,20 @@
 use crate::{
     app::Smoke,
     mock_peer,
-    shell::swipe::touch::{Wire, drag, pump, tap, three_panes},
+    shell::swipe::touch::{drag, pane, pump, tap, three_panes, typed},
 };
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     TestAppContext, TouchPhase, VisualTestContext, point, px, size,
 };
-use sheprd_client::protocol::{ClientMessage, PaneSurfacePane, SurfaceRect};
+use sheprd_client::protocol::ClientMessage;
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+
+#[path = "pane_tap_tests/held.rs"]
+mod held;
 
 fn focused(this: &Smoke) -> Option<usize> {
     let tab = this.core_tabs().into_iter().find(|tab| tab.active)?;
@@ -61,35 +64,6 @@ fn stays(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: usize, what: &s
         Some(pane),
         "{what}"
     );
-}
-
-/// Types `text` as UIKit does and returns the channel it is written to; no
-/// other terminal may get anything meanwhile.
-fn typed(
-    view: &Entity<Smoke>,
-    cx: &mut VisualTestContext,
-    wire: &Wire,
-    text: &str,
-) -> (u32, Vec<(u32, Vec<u8>)>) {
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            gpui::EntityInputHandler::replace_text_in_range(this, None, text, window, cx);
-        });
-    });
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut seen = Vec::new();
-    loop {
-        cx.run_until_parked();
-        view.update(cx, |this, cx| this.poll_terminal(cx));
-        if let Ok((channel, bytes)) = wire.recv_timeout(Duration::from_millis(5)) {
-            let found = String::from_utf8_lossy(&bytes).contains(text);
-            seen.push((channel, bytes));
-            if found {
-                return (channel, seen);
-            }
-        }
-        assert!(Instant::now() < deadline, "{text:?} not written: {seen:?}");
-    }
 }
 
 fn click(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
@@ -143,7 +117,7 @@ fn a_tap_focuses_the_pane_wherever_it_lands_and_however_selections_start(cx: &mu
     let (view, cx, _wire) = three_panes(cx, "pane-tap-places");
     arrives(&view, cx, 2, "the new pane has the focus");
     let corner = places(&view, cx, 0).1;
-    tap(cx, corner + point(px(40.), px(3.)));
+    tap(cx, corner + point(px(3.), px(300.)));
     arrives(&view, cx, 0, "its border");
     let name = places(&view, cx, 1).1;
     tap(cx, name + point(px(40.), px(-6.)));
@@ -164,7 +138,7 @@ fn a_tap_focuses_the_pane_wherever_it_lands_and_however_selections_start(cx: &mu
 fn selecting_and_scrolling_in_another_pane_keep_the_focus(cx: &mut TestAppContext) {
     let (view, cx, _wire) = three_panes(cx, "pane-tap-select");
     arrives(&view, cx, 2, "the new pane has the focus");
-    let (at, _) = places(&view, cx, 0);
+    let (at, corner) = places(&view, cx, 0);
     let end = at + point(px(120.), px(0.));
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
@@ -205,6 +179,9 @@ fn selecting_and_scrolling_in_another_pane_keep_the_focus(cx: &mut TestAppContex
     cx.run_until_parked();
     tap(cx, at);
     stays(&view, cx, 2, "Select mode");
+    // A pointer's press reaches the border; Select mode claims a finger's.
+    click(cx, corner + point(px(3.), px(300.)), 1);
+    stays(&view, cx, 2, "Select mode, on a pane's border");
     view.update(cx, |this, _| this.toggle_selection());
     cx.run_until_parked();
     drag(cx, at, 0., 90., TouchPhase::Ended);
@@ -250,7 +227,7 @@ fn herdr1(
             .pane_id
             .clone();
         let mut surface = (**live.surface.as_ref().unwrap_or_else(|| panic!("surface"))).clone();
-        surface.panes = vec![pane(FOCUSED, 0, 40), pane(&other, 41, 39)];
+        surface.panes = vec![pane(FOCUSED, true, 0, 40), pane(&other, false, 41, 39)];
         let surface = Arc::new(surface);
         live.surface = Some(surface.clone());
         match this.terminal.link.inbox.lock() {
@@ -261,29 +238,6 @@ fn herdr1(
     });
     cx.run_until_parked();
     (view, cx, receipts, other)
-}
-
-fn pane(id: &str, x: u16, width: u16) -> PaneSurfacePane {
-    let rect = SurfaceRect {
-        x,
-        y: 0,
-        width,
-        height: 24,
-    };
-    PaneSurfacePane {
-        pane_id: id.into(),
-        content_revision: 1,
-        rect,
-        inner_rect: rect,
-        scrollbar_rect: None,
-        scroll: None,
-        focused: id == FOCUSED,
-        mouse_reporting: true,
-        sgr_pixel_mouse: false,
-        alternate_screen_active: true,
-        pixel_width: 0,
-        pixel_height: 0,
-    }
 }
 
 /// The panes asked to focus until the peer is quiet; input to a pane fails.
