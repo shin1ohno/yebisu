@@ -60,6 +60,11 @@ pub fn decode(bytes: &[u8]) -> Result<KeyRows> {
         };
     }
     rows.next_id = read_next_id(&rows, next_id)?;
+    rows.check_lists()?;
+    for surface in Surface::ALL {
+        rows.move_surplus_to_menu(surface);
+    }
+    rows.forget_defaults();
     rows.check()?;
     Ok(rows)
 }
