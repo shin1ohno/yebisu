@@ -5,8 +5,10 @@ use core::prelude::v1::test;
 mod backdrop;
 mod cells;
 mod composition;
+#[path = "../../terminal_view/painter_tests/contrast.rs"]
 mod contrast;
 mod diagnostics;
+#[path = "../../terminal_view/painter_tests/fitting.rs"]
 mod fitting;
 mod font_weight;
 mod glyph_cache;
@@ -22,6 +24,7 @@ mod link_underline;
 pub(super) mod painted;
 mod placed_images;
 mod prompt_geometry;
+#[path = "../../terminal_view/painter_tests/stub_text.rs"]
 mod stub_text;
 
 /// One thing the painter drew, in the order it drew it.

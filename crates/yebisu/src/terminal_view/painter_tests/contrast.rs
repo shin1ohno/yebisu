@@ -1,8 +1,8 @@
 //! Issue 173: terminal text is readable in every theme.
 use super::*;
 use crate::{
+    terminal_contrast::{MINIMUM, ratio},
     theme_picker::SUPPORTED,
-    upstream::contrast::{MINIMUM, ratio},
 };
 
 fn colored(fg: u32, bg: u32, modifier: u16) -> CellData {
@@ -76,7 +76,7 @@ fn issue_173_every_theme_draws_coloured_text_readably() {
 
 #[test]
 fn issue_173_text_keeps_its_side_of_the_background() {
-    use crate::upstream::contrast::readable;
+    use crate::terminal_contrast::readable;
     // Darker than its light background stays darker, and the reverse.
     let blue = readable(0x81a1c1, 0xa3be8c);
     assert!(blue & 0xff < 0xc1 && blue != 0, "{blue:06x} lost its hue");

@@ -130,10 +130,10 @@ pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     let (fg, bg) = chosen_colors(cell, theme);
     let concealed =
         cell.modifier & HIDDEN != 0 || (fg == bg && !is_default(cell.fg) && !is_default(cell.bg));
-    if concealed || super::contrast::is_drawing(&cell.symbol) {
+    if concealed || crate::terminal_contrast::is_drawing(&cell.symbol) {
         return (fg, bg);
     }
-    (super::contrast::readable(fg, bg), bg)
+    (crate::terminal_contrast::readable(fg, bg), bg)
 }
 
 fn chosen_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {

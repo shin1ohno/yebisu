@@ -3,6 +3,7 @@ mod area;
 #[path = "../terminal_view/cursor.rs"]
 mod cursor;
 mod decorations;
+#[path = "../terminal_view/glyph_fit.rs"]
 mod fit;
 mod glyphs;
 mod graphics;

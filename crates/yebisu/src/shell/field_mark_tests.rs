@@ -1,6 +1,6 @@
 //! Issue 403: the check that a text field's selected text stays readable.
 use super::style::color;
-use crate::upstream::contrast::ratio;
+use crate::terminal_contrast::ratio;
 use gpui::{
     Bounds, Entity, EntityInputHandler, Pixels, Point, Rgba, VisualTestContext, Window, px,
 };
