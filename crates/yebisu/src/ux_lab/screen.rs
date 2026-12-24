@@ -4,6 +4,7 @@ use super::{
     fleet::FleetSpec,
     fonts,
     hands::Hands,
+    search_view::Desk,
     sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenMark, SeenText},
     world::World,
 };
@@ -223,10 +224,11 @@ impl Screen {
             ..Default::default()
         };
         let bounds = size(px(device.width), px(device.height));
-        let window = outside(|| cx.open_window(bounds, |_, cx| cx.new(Smoke::new)))
-            .map_err(|e| failed("window", e))?;
+        let window =
+            outside(|| cx.open_window(bounds, |window, cx| cx.new(|cx| Desk::new(window, cx))))
+                .map_err(|e| failed("window", e))?;
         let view = cx
-            .update(|cx| window.entity(cx))
+            .update(|cx| window.read_with(cx, |desk, _| desk.app.clone()))
             .map_err(|e| failed("root view", e))?;
         let atlas = atlas.borrow().clone();
         let atlas = atlas.ok_or_else(|| failed("window", "no renderer"))?;
@@ -337,16 +339,11 @@ impl Screen {
                 marks,
             }
         });
-        let mut look = look.map_err(|e| failed("look", e))?;
-        self.hands.search.cover(&mut look);
-        Ok(look)
+        look.map_err(|e| failed("look", e))
     }
 
     /// The control a touch at `at` would press, by the app's own hit test.
     pub(crate) fn control_at(&mut self, at: Point<Pixels>) -> Option<String> {
-        if self.hands.search.is_up() {
-            return self.hands.search.name_at(at);
-        }
         let window = self.hands.window;
         let found = self.hands.cx.update_window(window, |_, window, _| {
             window.drawn_hits_at(at).iter().find_map(|id| {

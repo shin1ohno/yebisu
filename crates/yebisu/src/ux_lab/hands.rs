@@ -1,14 +1,10 @@
 //! A person's hands on the complete app: touches, the software keyboard as
 //! iPadOS shows it, its Japanese input, a hardware keyboard, and the keys on
 //! UIKit's own accessory row.
-use super::search_panel::SearchPanel;
 use crate::{
     app::Smoke,
     edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
-    shell::{
-        key_band::{bar::Placement, keys},
-        search::DismissReason,
-    },
+    shell::key_band::{bar::Placement, keys},
 };
 use gpui::{
     AnyWindowHandle, Edges, Entity, HeadlessAppContext, KeyDownEvent, KeyUpEvent, Keystroke,
@@ -46,8 +42,6 @@ pub(crate) struct SoftKeyboard {
     pub(crate) hardware: bool,
     dismissal: Dismissal,
     focused: bool,
-    /// A field of UIKit's own has the keyboard.
-    pub(crate) foreign: bool,
     seen: (usize, usize, usize),
     up: bool,
     from: f32,
@@ -92,7 +86,7 @@ impl SoftKeyboard {
     }
     /// One frame of the show or hide animation; whether the inset moved.
     fn step(&mut self) -> bool {
-        let up = (self.takes_text() || self.foreign) && !self.hardware;
+        let up = self.takes_text() && !self.hardware;
         if up != self.up {
             self.up = up;
             self.from = self.inset;
@@ -150,7 +144,6 @@ pub(crate) struct Hands {
     pub(crate) app: Entity<Smoke>,
     pub(crate) keyboard: SoftKeyboard,
     pub(crate) menu: EditMenu,
-    pub(crate) search: SearchPanel,
     /// Off, the fence herdr-uikit would end stays shut (a check only).
     pub(crate) native: bool,
     contacts: u64,
@@ -166,14 +159,10 @@ impl Hands {
         device: &super::screen::Device,
     ) -> gpui::Result<Self> {
         let menu = EditMenu::default();
-        let search = SearchPanel::default();
-        let (presenter, panel) = (menu.clone(), search.presenter.clone());
+        let presenter = menu.clone();
         cx.update_window(window, |_, window, cx| {
             window.activate_window();
-            app.update(cx, |this, _| {
-                this.edit_menu.presenter = Box::new(presenter);
-                this.shell.search.set_presenter(Box::new(panel));
-            });
+            app.update(cx, |this, _| this.edit_menu.presenter = Box::new(presenter));
         })?;
         cx.run_until_parked();
         let mut hands = Self {
@@ -186,7 +175,6 @@ impl Hands {
                 ..SoftKeyboard::default()
             },
             menu,
-            search,
             native: true,
             contacts: 0,
             safe: (device.safe_top, device.safe_bottom),
@@ -227,9 +215,6 @@ impl Hands {
             self.retire_native_text();
         }
         self.keyboard.read(&self.platform());
-        let height = f32::from(self.platform().content_size().height);
-        self.search.step(FRAME, height - self.keyboard.inset);
-        self.keyboard.foreign = self.search.is_up();
         if self.keyboard.step() {
             self.lay_out_keyboard();
         }
@@ -346,12 +331,6 @@ impl Hands {
         if at.y >= height - px(self.keyboard.inset) {
             return false;
         }
-        if self.search.is_up() {
-            self.wait(contact);
-            self.search.tap(at);
-            self.cx.run_until_parked();
-            return true;
-        }
         let id = self.finger_down(at);
         self.wait(contact);
         self.finger_up(id, at);
@@ -384,11 +363,6 @@ impl Hands {
 
     /// `insertText:` of one key of the software keyboard, or a commit.
     pub(crate) fn insert(&mut self, text: &str) -> bool {
-        if self.search.is_up() {
-            self.search.type_text(Some(text));
-            self.cx.run_until_parked();
-            return true;
-        }
         self.keyboard.read(&self.platform());
         self.keyboard.takes_text()
             && self
@@ -398,10 +372,6 @@ impl Hands {
 
     /// `setMarkedText:selectedRange:` of the Japanese keyboard.
     pub(crate) fn mark(&mut self, text: &str) -> bool {
-        // The panel searches for committed text only.
-        if self.search.is_up() {
-            return true;
-        }
         self.keyboard.read(&self.platform());
         let end = text.encode_utf16().count();
         self.keyboard.takes_text()
@@ -414,9 +384,6 @@ impl Hands {
 
     /// Return on the software keyboard: ends a composition, else is a key.
     pub(crate) fn return_key(&mut self) {
-        if self.search.is_up() {
-            return self.search.dismiss(DismissReason::Return);
-        }
         let committed = self.handler(|handler| {
             let marked = handler.marked_text_range()?;
             let mut adjusted = None;
@@ -439,16 +406,6 @@ impl Hands {
     /// A key press and release. A hardware key the app declines is typed by
     /// UIKit through the text view.
     pub(crate) fn press(&mut self, keystroke: Keystroke, hardware: bool) -> bool {
-        if self.search.is_up() {
-            match (keystroke.key.as_str(), &keystroke.key_char) {
-                ("backspace", _) => self.search.type_text(None),
-                ("enter", _) => self.search.dismiss(DismissReason::Return),
-                (_, Some(text)) => self.search.type_text(Some(text)),
-                _ => {}
-            }
-            self.cx.run_until_parked();
-            return true;
-        }
         let modifiers = keystroke.modifiers;
         if hardware && modifiers.modified() {
             self.modifiers(modifiers);

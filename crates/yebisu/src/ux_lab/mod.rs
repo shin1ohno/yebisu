@@ -19,7 +19,7 @@ mod pane_tests;
 #[allow(dead_code)]
 mod person;
 mod screen;
-mod search_panel;
+mod search_view;
 mod sight;
 mod tasks;
 mod world;
