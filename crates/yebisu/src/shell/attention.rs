@@ -18,6 +18,7 @@ use gpui::Context;
 use std::time::{Duration, Instant};
 
 mod bar;
+mod buttons;
 mod inbox;
 mod label;
 mod state;
@@ -101,12 +102,15 @@ impl Smoke {
         let core = (id.kind == HerdrKind::Herdr2)
             .then(|| self.terminal_for(&id.host, id.kind)?.core.as_ref())
             .flatten();
-        let report = core
-            .and_then(crate::core::Session::statuses)
-            .and_then(|all| all.into_iter().find(|s| s.address == address))
-            .and_then(|status| status.status)
-            .map(|status| sheprd_client::text::safe_text(&status.msg, 200))
-            .unwrap_or_default();
+        let report = match id.kind {
+            HerdrKind::Herdr1 => self.herdr1_reason(id),
+            HerdrKind::Herdr2 => core
+                .and_then(crate::core::Session::statuses)
+                .and_then(|all| all.into_iter().find(|s| s.address == address))
+                .and_then(|status| status.status)
+                .map(|status| status.msg),
+        };
+        let report = sheprd_client::text::safe_text(&report.unwrap_or_default(), 200);
         Some(Waiting {
             boot: host.boot.clone(),
             generation: host.generation,
@@ -116,6 +120,19 @@ impl Smoke {
             report,
             line,
         })
+    }
+
+    /// Why a Herdr 1 agent waits, in the words of its integration. Its
+    /// terminal cannot be read from here, so its card only opens it.
+    fn herdr1_reason(&self, id: &AgentIdentity) -> Option<String> {
+        let live = &self.terminal_for(&id.host, id.kind)?.live;
+        let agents = &crate::board::snapshot(live)?.agents;
+        let agent = agents.iter().find(|agent| agent.pane_id == id.pane)?;
+        let blocked = agent
+            .state_labels
+            .iter()
+            .find(|(state, _)| state == "blocked");
+        blocked.map(|(_, reason)| reason.clone())
     }
 
     /// The cards to draw, top to bottom: who waits, and answered cards that

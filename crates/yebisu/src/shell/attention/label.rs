@@ -122,7 +122,7 @@ pub(super) fn widths(
         let (words, around): &(String, f32) = &words[index];
         rows(words, size, width - around)
     };
-    let mut widths = vec![super::view::BUTTON; words.len()];
+    let mut widths = vec![super::buttons::BUTTON; words.len()];
     let mut spare = room - widths.iter().sum::<f32>();
     while spare >= STEP {
         let high = (0..words.len()).map(|index| (fits(index, widths[index]), index));

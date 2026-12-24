@@ -113,7 +113,7 @@ def seams(tree):
                 f' else {{ {kind}Source::Off }},')
 
 
-def prepare(name, commit, app_level):
+def prepare(name, commit, app_level, tests=False):
     base = WORK / name
     tree = base / 'tree'
     if not (base / 'build').exists():
@@ -133,7 +133,7 @@ def prepare(name, commit, app_level):
             sys.exit(f'no such commit: {commit}')
         seams(fresh)
     for path in (fresh / APP / 'src').rglob('*.rs'):
-        if not any(kept in str(path) for kept in KEEP):
+        if not tests and not any(kept in str(path) for kept in KEEP):
             text = path.read_text()
             slim = TESTS.sub(r'#[cfg(all(test, not(ux_lab)))]\2', text)
             if slim != text:
@@ -173,7 +173,7 @@ def build(arguments):
         ['git', 'rev-parse', '--verify', f'{arguments.commit}^{{commit}}'], cwd=ROOT, text=True).strip()
     name = arguments.name or ('work' if commit is None else commit[:12])
     (WORK / name).mkdir(parents=True, exist_ok=True)
-    base, tree = prepare(name, commit, 2 if arguments.fast else 0)
+    base, tree = prepare(name, commit, 2 if arguments.fast else 0, arguments.tests)
     environment = dict(os.environ, RUSTFLAGS='--cfg ux_lab', CARGO_TARGET_DIR=str(base / 'build'))
     action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
     command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', *action, '-p', 'yebisu', '--bin', 'yebisu',
@@ -220,6 +220,7 @@ def main():
     command.add_argument('--name', help='the folder under target/ux-lab')
     command.add_argument('--fast', action='store_true', help='optimise the app too, for long runs')
     command.add_argument('--check', action='store_true', help='type-check only')
+    command.add_argument('--tests', action='store_true', help="keep all of the app's own tests, to run them")
     command.set_defaults(run=build)
     command = commands.add_parser('run')
     command.add_argument('--lab', required=True)

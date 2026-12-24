@@ -63,9 +63,15 @@ impl Smoke {
     /// "3 waiting · name · Next": who has waited longest, one tap away at any
     /// width.
     pub(crate) fn render_next_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // An inbox put aside leaves the bar as the way back to it.
-        let aside = design::current().inbox == design::Inbox::Main;
-        if !(design::current().next_bar || aside) || self.inbox_covers_terminal() {
+        let design = design::current();
+        let bar = match design.inbox {
+            // An inbox put aside leaves the bar as the way back to it.
+            design::Inbox::Main => true,
+            // The dock has the count and the next question itself.
+            design::Inbox::Dock => false,
+            design::Inbox::None | design::Inbox::Sidebar => design.next_bar,
+        };
+        if !bar || self.inbox_covers_terminal() {
             return None;
         }
         let waiting: Vec<Waiting> = self.waiting_agents();

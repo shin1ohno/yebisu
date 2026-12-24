@@ -24,6 +24,8 @@ const CARD_WIDTH: f32 = 720.;
 const COLUMN_WIDTH: f32 = 400.;
 /// Lines of the question the docked card keeps room for when it shows all.
 const DOCK_LINES: usize = 4;
+/// How far a longer question may make the docked card rise.
+const DOCK_RISE: f32 = 2.;
 
 impl Smoke {
     /// Opens and closes the inbox over the terminal before a frame is built.
@@ -108,7 +110,7 @@ impl Smoke {
         }
         let cards = self.listed_cards();
         let count = open(&cards);
-        let cards = self.cards(&cards, SIDEBAR_WIDTH - 2. * metric::INLINE_GAP, cx);
+        let cards = self.draw_cards(&cards, SIDEBAR_WIDTH - 2. * metric::INLINE_GAP, cx);
         if cards.is_empty() {
             return None;
         }
@@ -170,7 +172,7 @@ impl Smoke {
         let columns = if two { 2. } else { 1. };
         let list = (width - 2. * gap).min(CARD_WIDTH * if two { 1.5 } else { 1. });
         let card = (list - gap * (columns - 1.)) / columns;
-        let cards = self.cards(&cards, card, cx);
+        let cards = self.draw_cards(&cards, card, cx);
         let close = div()
             .id("attention-close")
             .debug_selector(|| "attention-close".into())
@@ -272,7 +274,11 @@ impl Smoke {
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
-        let drawn = self.cards(std::slice::from_ref(card), width - 2. * gap, cx);
+        let drawn = self.draw_cards(
+            std::slice::from_ref(card),
+            (width - 2. * gap).min(CARD_WIDTH),
+            cx,
+        );
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
@@ -301,40 +307,56 @@ impl Smoke {
             + (lines as f32 + 2.) * (line + metric::TIGHT_GAP)
             + design.button_height * if design.stacked_buttons { 3.4 } else { 1. }
             + gap;
+        // A longer question rises over the terminal; its answers keep their
+        // place at the bottom.
+        let panel = div()
+            .id("attention-dock")
+            .debug_selector(|| "attention-dock".into())
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_h(px(height))
+            .max_h(px(height * DOCK_RISE))
+            .px(px(gap))
+            .pb(px(gap))
+            .bg(rgb(color::SURFACE))
+            .border_t_1()
+            .border_color(rgb(color::RAISED))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(gap))
+                    .child(self.waiting_count(count, cx))
+                    .children(undo)
+                    .when(count > 1, |row| row.child(later)),
+            )
+            .child(
+                div()
+                    .id("attention-dock-card")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_end()
+                    .overflow_y_scroll()
+                    .children(drawn),
+            )
+            .child(view::finger_layer(cx));
         Some(
             div()
-                .id("attention-dock")
-                .debug_selector(|| "attention-dock".into())
                 .relative()
-                .flex()
                 .flex_none()
-                .flex_col()
                 .w_full()
                 .h(px(height))
-                .px(px(gap))
-                .bg(rgb(color::SURFACE))
-                .border_t_1()
-                .border_color(rgb(color::RAISED))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(gap))
-                        .child(self.waiting_count(count, cx))
-                        .children(undo)
-                        .when(count > 1, |row| row.child(later)),
-                )
-                .child(
-                    div()
-                        .id("attention-dock-card")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .children(drawn),
-                )
-                .child(view::finger_layer(cx))
+                .child(panel)
                 .into_any_element(),
         )
     }

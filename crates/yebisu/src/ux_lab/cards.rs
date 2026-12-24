@@ -441,3 +441,64 @@ fn a_question_cut_by_its_card_is_shown_before_it_is_answered() {
         assert_eq!(reached(&screen), ["t2 1"]);
     }
 }
+
+/// The middle of the control called `name`.
+fn middle(screen: &mut Screen, name: &str) -> gpui::Point<gpui::Pixels> {
+    let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
+    let control = look
+        .controls
+        .into_iter()
+        .find(|control| control.name == name);
+    let control = control.unwrap_or_else(|| panic!("{name} is not on the screen"));
+    control.at.center()
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn nothing_moves_under_a_finger_that_is_down() {
+    // The status list comes once a second: some of these fall into it.
+    for early in [100, 350, 600, 850] {
+        let asks = vec![vec![run("  cargo test")], vec![run("  cargo doc")]];
+        let mut screen = at_work(cards(), asks);
+        let at = middle(&mut screen, "attention-answer-studio-t3-1");
+        screen.world.type_at("studio", "t2", "1");
+        screen.hands.wait(Duration::from_millis(early));
+        if names(&mut screen, "attention-card").len() < 2 {
+            continue; // It moved before the finger came down.
+        }
+        screen.hands.tap(at, Duration::from_millis(420));
+        screen.hands.wait(Duration::from_secs(3));
+        assert_eq!(reached(&screen), ["t2 1", "t3 1"], "{early} ms");
+        assert!(names(&mut screen, "attention-card").is_empty());
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_agent_on_the_screen_is_answered_from_its_card_too() {
+    let mut screen = at_work(cards(), vec![vec![run("  cargo test")]]);
+    press(&mut screen, "attention-card-studio-t2", 1.0);
+    assert!(says(&mut screen, "1. Yes"), "its terminal");
+    press(&mut screen, "attention-answer-studio-t2-1", 1.5);
+    assert_eq!(reached(&screen), ["t2 1"]);
+    assert!(!says(&mut screen, "1. Yes"), "the terminal went on");
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_dock_keeps_the_answers_in_one_place() {
+    let design = Design {
+        inbox: Inbox::Dock,
+        ..cards()
+    };
+    let asks = ["  cargo test", "  cargo doc", "  cargo fmt"];
+    let mut screen = at_work(design, asks.map(|ask| vec![run(ask)]).into());
+    let place = middle(&mut screen, "attention-answer-studio-t2-1");
+    for agent in ["t2", "t3", "t4"] {
+        let name = format!("attention-answer-studio-{agent}-1");
+        assert_eq!(middle(&mut screen, &name), place);
+        press(&mut screen, &name, 1.0);
+    }
+    assert_eq!(reached(&screen), ["t2 1", "t3 1", "t4 1"]);
+    assert!(names(&mut screen, "attention-").is_empty());
+}
