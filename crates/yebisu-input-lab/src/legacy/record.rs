@@ -104,6 +104,8 @@ impl Recorded {
             "closing_press": legacy.find_handoff.closing_press.is_some(),
             "retiring": legacy.palette.retiring.is_some(),
             "reason": legacy.retirement.reason,
+            "asks_view": legacy.tasks.contains(&Task::Retire),
+            "status": legacy.terminal_status(app),
             "navigating": legacy.view().navigating,
             "restore_keys": legacy.view().restore_keys,
             "needs_focus": legacy.view().needs_focus,

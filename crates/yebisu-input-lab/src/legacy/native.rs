@@ -94,8 +94,7 @@ impl Legacy {
     /// The field goes. `commit`: Return.
     pub(super) fn close_native(&mut self, commit: bool, w: &mut World<'_>) {
         // rename.rs:643-684: a name that cannot be sent holds the terminal.
-        let refused =
-            (w.app.link == Link::Down).then_some("Rename failed: the host is not connected");
+        let refused = (w.app.link == Link::Down).then_some("Not connected");
         let Some(native) = &mut self.native else {
             return;
         };

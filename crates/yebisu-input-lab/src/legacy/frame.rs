@@ -138,5 +138,8 @@ impl Legacy {
             view.generation = 1;
         }
         self.selection = 1;
+        if self.clicking != Some(self.focus) {
+            self.clicking = None;
+        }
     }
 }

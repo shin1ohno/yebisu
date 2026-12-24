@@ -157,6 +157,9 @@ pub struct Legacy {
     native: Option<Native>,
     /// `Actions::consumed`: names of keys whose press the UI took.
     consumed: BTreeSet<String>,
+    /// GPUI's `pending_keyboard_down` of the focused field: Return went down
+    /// on it, and its release is a click (gpui elements/div.rs:3081-3150).
+    clicking: Option<Focus>,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -238,7 +241,9 @@ impl Legacy {
             return None;
         }
         if self.input().held_until_tap().is_some() {
-            return Some("Rename closed · tap terminal to type");
+            // `format!("{reason} · tap terminal to type")`; the lab has one
+            // reason (native.rs).
+            return Some("Not connected · tap terminal to type");
         }
         if self.input().requires_gesture() {
             return Some(
@@ -298,6 +303,7 @@ impl Machine for Legacy {
             handoff: Handoff::default(),
             native: None,
             consumed: BTreeSet::new(),
+            clicking: None,
             band: Band::default(),
             tasks: VecDeque::new(),
         };

@@ -35,6 +35,10 @@ impl Legacy {
         if self.native.is_some() {
             return self.native_key(stroke, repeat, w);
         }
+        // These three have an `on_click` on the element that has the focus.
+        let clickable = matches!(self.focus, Focus::Port | Focus::Name | Focus::Path);
+        self.clicking =
+            (clickable && stroke.key == "enter" && stroke.mods.is_empty()).then_some(self.focus);
         match self.focus {
             // The Host field and the Hosts list have no key listener. UIKit
             // then deletes in the handler (herdr-uikit editing.rs:80-95),
@@ -74,6 +78,16 @@ impl Legacy {
     pub(super) fn dispatch_key_up(&mut self, key: &str, w: &mut World<'_>) {
         if self.native.is_some() {
             return;
+        }
+        // The click asks for the keyboard that Return just lowered
+        // (name_field.rs:169-174, forward_sheet/field.rs:226-229, p15
+        // field.rs:296-301).
+        let clicked = self.clicking.take();
+        if key == "enter"
+            && clicked == Some(self.focus)
+            && (self.focus != Focus::Path || self.host_entry_current(w.app))
+        {
+            w.keyboard();
         }
         match self.focus {
             Focus::Terminal => self.terminal_key_up(key, w),
