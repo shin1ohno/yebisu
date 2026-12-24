@@ -240,6 +240,7 @@ impl Smoke {
             .max_h(px(ROW_HEIGHT * 4.5))
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.nearby.handle())
+            .on_scroll(self.shell.indicators.nearby.contain())
             .children(rows.into_iter().enumerate().map(|(index, device)| {
                 let selected = nearby.chosen.as_ref().is_some_and(|chosen| {
                     chosen.address == device.address

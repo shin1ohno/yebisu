@@ -1,5 +1,8 @@
 use super::{super::nearby::MAX_DEVICES, *};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
+use gpui::{
+    Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext,
+    TouchPhase, VisualTestContext, point, size,
+};
 use std::{
     sync::mpsc::{self, Sender},
     thread,
@@ -197,4 +200,114 @@ fn nearby_snapshot_caps_rows_and_excludes_saved_hosts(cx: &mut TestAppContext) {
             MAX_DEVICES - 1
         );
     });
+}
+
+/// Add host in a short window with `count` devices found.
+fn scrolling<'a>(
+    cx: &'a mut TestAppContext,
+    count: usize,
+) -> (FakeBrowser, Entity<Smoke>, &'a mut VisualTestContext) {
+    let (fake, view, cx) = open(cx);
+    cx.simulate_resize(size(px(1032.), px(600.)));
+    let devices = (0..count)
+        .map(|index| device(&format!("Mac {index:02}"), &format!("mac-{index:02}.local")))
+        .collect();
+    fake.snapshots
+        .send((Status::Finished, devices))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-0").is_some());
+    // The list lies below the fold of a short sheet: bring it into view.
+    view.update(cx, |this, cx| {
+        let sheet = this.shell.indicators.add_host.handle();
+        let list = this.shell.indicators.nearby.handle().bounds();
+        let below = (list.bottom() - sheet.bounds().bottom()).max(px(0.));
+        sheet.set_offset(point(px(0.), -below));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (fake, view, cx)
+}
+
+/// How far down the devices and the sheet around them are scrolled.
+fn scrolled(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    view.read_with(cx, |this, _| {
+        let indicators = &this.shell.indicators;
+        (
+            -indicators.nearby.handle().offset().y,
+            -indicators.add_host.handle().offset().y,
+        )
+    })
+}
+
+fn pan(cx: &mut VisualTestContext, at: Point<Pixels>, y: f32) {
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Touch,
+    });
+    cx.run_until_parked();
+}
+
+/// The part of the sheet above the devices: the list's top, less a little.
+fn above(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    view.read_with(cx, |this, _| {
+        let list = this.shell.indicators.nearby.handle().bounds();
+        let sheet = this.shell.indicators.add_host.handle().bounds();
+        let at = point(list.center().x, (sheet.top() + list.top()) / 2.);
+        assert!(sheet.contains(&at) && !list.contains(&at), "{at:?}");
+        at
+    })
+}
+
+/// herdr-app #1157: one swipe over a list moved the page around it too.
+#[gpui::test]
+fn issue_1157_a_swipe_over_the_devices_leaves_the_sheet_alone(cx: &mut TestAppContext) {
+    let (_fake, view, cx) = scrolling(cx, 12);
+    let (_, sheet) = scrolled(&view, cx);
+    let at = view.read_with(cx, |this, _| {
+        let indicators = &this.shell.indicators;
+        assert!(indicators.nearby.handle().max_offset().y > px(60.));
+        assert!(indicators.add_host.handle().max_offset().y > px(60.));
+        indicators.nearby.handle().bounds().center()
+    });
+    pan(cx, at, -60.);
+    assert_eq!(scrolled(&view, cx), (px(60.), sheet), "only the devices");
+    // Beside the list the sheet scrolls as before.
+    let outside = above(&view, cx);
+    pan(cx, outside, 60.);
+    assert_eq!(scrolled(&view, cx), (px(60.), sheet - px(60.)));
+}
+
+/// herdr-app #52: at the list's end the page behind it moved.
+#[gpui::test]
+fn issue_52_the_sheet_stays_when_the_devices_reach_their_end(cx: &mut TestAppContext) {
+    let (_fake, view, cx) = scrolling(cx, 12);
+    let (_, sheet) = scrolled(&view, cx);
+    let (at, end) = view.read_with(cx, |this, _| {
+        let list = this.shell.indicators.nearby.handle();
+        (list.bounds().center(), list.max_offset().y)
+    });
+    pan(cx, at, 60.);
+    assert_eq!(scrolled(&view, cx), (px(0.), sheet), "past the top");
+    pan(cx, at, -f32::from(end));
+    pan(cx, at, -60.);
+    assert_eq!(scrolled(&view, cx), (end, sheet), "past the bottom");
+}
+
+/// A list that shows all its devices has nothing to scroll: a swipe that
+/// starts on it still moves the sheet.
+#[gpui::test]
+fn issue_1157_a_swipe_over_two_devices_scrolls_the_sheet(cx: &mut TestAppContext) {
+    let (_fake, view, cx) = scrolling(cx, 2);
+    let (_, sheet) = scrolled(&view, cx);
+    let at = view.read_with(cx, |this, _| {
+        let list = this.shell.indicators.nearby.handle();
+        assert_eq!(list.max_offset().y, px(0.));
+        list.bounds().center()
+    });
+    let step = if sheet >= px(20.) { 20. } else { -20. };
+    pan(cx, at, step);
+    assert_eq!(scrolled(&view, cx), (px(0.), sheet - px(step)));
 }
