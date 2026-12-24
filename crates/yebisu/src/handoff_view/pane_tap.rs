@@ -29,7 +29,15 @@ impl Smoke {
                     .map(|placement| placement.pane.pane_id.clone())
             })
         });
-        if pane.is_some_and(|id| self.focus_drawn_pane(&id, cx)) {
+        let Some(id) = pane else {
+            return;
+        };
+        // This is the tap that a hold ("tap terminal to type") waits for. A
+        // composition that the move drops is fenced again after it.
+        if !self.find_handoff.paused {
+            self.terminal.input.fresh_gesture();
+        }
+        if self.focus_drawn_pane(&id, cx) {
             window.request_virtual_keyboard();
         }
     }

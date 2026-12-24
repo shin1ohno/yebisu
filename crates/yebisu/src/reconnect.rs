@@ -70,7 +70,7 @@ impl Smoke {
         // An iPad's Background holds the links for a grace, as Inactive.
         let entered = self.enter_grace(phase, connection_phase(phase, self.on_mac), cx);
         let connections = entered.connections;
-        crate::shell::swipe::motion::follow_reduce_motion(phase, cx);
+        crate::shell::swipe::motion::reduce_motion_at(phase, cx);
         // An inactive scene (app switcher, Control Center) may never deliver
         // the finger's end: drop a claimed touch range without copying. Here,
         // since `lifecycle_inner` returns early while suspended.

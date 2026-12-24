@@ -10,6 +10,7 @@ use gpui::{
     TouchPhase, WeakEntity, Window, canvas, div, prelude::*, px, rgb,
 };
 use sheprd_client::protocol::ClientShellSnapshot;
+use std::sync::TryLockError;
 use yebisu_parity::gesture::PageTurn;
 
 // PanePager.dc.html:122 and Compact.dc.html:35.
@@ -83,6 +84,13 @@ pub(in crate::shell) struct Pager {
     boot: String,
     core: bool,
     panes: Panes,
+}
+
+/// A pane change that met the reader thread's lock on the mailbox.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    shown: Pager,
+    index: usize,
 }
 
 impl Smoke {
@@ -276,6 +284,8 @@ impl Smoke {
     }
 
     fn focus_page(&mut self, shown: &Pager, page: Page, cx: &mut Context<Self>) -> bool {
+        // Only the latest request counts.
+        self.shell.single_pane.compact.waiting = None;
         if self.pager().as_ref() != Some(shown) {
             return false;
         }
@@ -295,7 +305,7 @@ impl Smoke {
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
-            self.input_transition(|this| this.focus_herdr1_page(shown, pane))
+            self.input_transition(|this| this.focus_herdr1_page(shown, index))
         };
         let sent = result.is_ok();
         if let Err(error) = result {
@@ -305,10 +315,42 @@ impl Smoke {
         sent
     }
 
-    fn focus_herdr1_page(&mut self, shown: &Pager, id: &str) -> crate::Result<()> {
+    /// Asks again, once the current effects settle, for the pane change that
+    /// met a busy mailbox. Called from every draw, as Find's own retry is
+    /// (issue #160). A tab that changed meanwhile refuses it (`focus_page`),
+    /// and it never drops text that is being composed.
+    pub(crate) fn schedule_page_retry(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.shell.single_pane.compact.waiting.is_none() {
+            return;
+        }
+        cx.defer_in(window, |this, _, cx| {
+            let Some(Waiting { shown, index }) = this.shell.single_pane.compact.waiting.take()
+            else {
+                return;
+            };
+            if this.terminal.input.composition.marked.is_none() {
+                this.focus_page(&shown, Page::At(index), cx);
+            }
+        });
+    }
+
+    fn focus_herdr1_page(&mut self, shown: &Pager, index: usize) -> crate::Result<()> {
         let unavailable = || crate::Error::Ssh("Pane unavailable; try again".into());
+        let id = shown.panes.ids.get(index).ok_or_else(unavailable)?;
         let terminal = &mut self.terminal;
-        let mut live = terminal.link.inbox.try_lock().map_err(|_| unavailable())?;
+        let mut live = match terminal.link.inbox.try_lock() {
+            Ok(live) => live,
+            // The reader applies a publication. The UI thread never waits for
+            // it, and a tap or a swipe is not lost to it.
+            Err(TryLockError::WouldBlock) => {
+                self.shell.single_pane.compact.waiting = Some(Waiting {
+                    shown: shown.clone(),
+                    index,
+                });
+                return Ok(());
+            }
+            Err(TryLockError::Poisoned(_)) => return Err(unavailable()),
+        };
         let current = snapshot(&live).ok_or_else(unavailable)?;
         if !live.connected
             || live.version_mismatch.get().is_some()
@@ -329,7 +371,7 @@ impl Smoke {
         terminal.navigating = Some(Navigation {
             boot: shown.boot.clone(),
             revision: current.revision,
-            target: Target::Agent(id.to_owned()),
+            target: Target::Agent(id.clone()),
             request,
         });
         terminal.input.detach();

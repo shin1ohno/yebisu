@@ -42,6 +42,7 @@ pub(super) struct CompactState {
     panel: Option<Panel>,
     active: bool,
     pager: Option<Pager>,
+    waiting: Option<pager::Waiting>,
 }
 
 #[derive(Clone, Copy, Debug)]
