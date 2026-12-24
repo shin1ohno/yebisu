@@ -161,6 +161,8 @@ mod core_redial;
 #[cfg(any(target_os = "ios", test))]
 mod core_view;
 #[cfg(any(target_os = "ios", test))]
+mod deep_link;
+#[cfg(any(target_os = "ios", test))]
 mod et;
 
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]

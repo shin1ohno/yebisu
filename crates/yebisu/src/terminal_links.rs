@@ -30,6 +30,7 @@ pub(crate) mod touch;
 mod wrap;
 
 use crate::handoff::cells::continuations;
+pub(crate) use copy::{all_shown, percent_decoded};
 pub(crate) use hover::Hover;
 pub(crate) use list::ScreenLink;
 pub(crate) use touch::UrlActions;

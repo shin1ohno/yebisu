@@ -10,6 +10,7 @@ use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
+    deep_link::copy_link_row,
     shell::{
         HerdrKind,
         herdr2_frame::sidebar::CoreRow,
@@ -273,7 +274,9 @@ impl Smoke {
                 }
             });
         }
-        let list = list.child(self.agent_close_item(menu, cx));
+        let list = list
+            .child(copy_link_row(menu.id.clone(), cx))
+            .child(self.agent_close_item(menu, cx));
         let list = list.children(unavailable.map(|why| {
             div()
                 .px(px(metric::SIDE))

@@ -105,6 +105,31 @@ The list is read when the palette opens, and what opens is the address the row
 shows. An address whose end is not proven is not listed: Herdr 1 is asked only
 about a press.
 
+## Links into yebisu
+
+`yebisu://open?machine=<saved host>&terminal=<address or name>` brings one
+terminal to the front, for an alert, a note or a shortcut. Copy Link in an
+AGENTS row's menu makes one, by the names a person gave when each names one
+thing. `machine` is a saved host's name or destination; `session` names a
+Herdr 2 session other than `default`; anything else in a link is not read
+(`deep_link.rs`).
+
+Any app or web page can open such a link, so all it can do is show a terminal
+that already exists on a saved host that is already connected. It never
+connects, trusts or saves a host, opens another session, types, pastes, runs
+or closes anything. It is refused, with the reason in the status overlay and
+the view unmoved, for an unknown or unconnected host, an unknown terminal, a
+name two of them share, an open panel, or a value that is empty, given twice,
+over 256 bytes or not wholly visible. The title a program gives itself is no
+name.
+
+After a cold launch or a return to the app its hosts connect on their own. A
+link then waits up to 20 s for its host, but only while the shown terminal is
+itself not connected, so a view someone can type in is never taken away late.
+
+The scheme is yebisu's own; the official app's `herdr://` is not claimed. A
+`yebisu://` link printed in a terminal is refused like any other scheme.
+
 ## The Command underline
 
 While Command is held and the pointer rests on a web address that would
@@ -246,6 +271,9 @@ its own pane's target.
   once its point and frame (`url_targets.surface`) held for two seconds, and
   `qa.state` `url_press` records the cell and row text each press read.
 
+- `yebisu://` links: `cargo test --locked -p yebisu deep_link`. The system
+  handing a link over is not tested here: O7 and O8 below.
+
 ## Device checks (owner)
 
 Hardware keyboard and trackpad on the owner's iPad; Simulator checks do not
@@ -259,4 +287,7 @@ first row, as an address from its top-left cell stays refused.
 | O3 | Rotate the iPad (width change), then O1 and O2 again | | | | 2 | not run |
 | O4 | An address with Japanese (wide) characters that meets the row edge opens whole, with no stray space | | | | 2 | not run |
 | O5 | Back from Safari, a tap without Command opens nothing (focus and selection as before) | | | | 2 | not run |
+| O7 | Copy Link on an AGENTS row, paste it in Notes, tap it with yebisu in the background: that terminal is in front | | | | 2 | not run |
+| O8 | The same with yebisu closed: it starts, connects as always, then shows the terminal | | | | 2 | not run |
+| O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |

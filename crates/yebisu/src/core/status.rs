@@ -151,6 +151,8 @@ struct Listing {
     /// Each live terminal, and what it says it is; empty when it says
     /// nothing (parity #15).
     titles: BTreeMap<String, String>,
+    /// The name a person gave a live terminal, for those that have one.
+    names: BTreeMap<String, String>,
     /// Counts the lists.
     serial: u64,
     /// The terminals that a Herdr client pinned (`agent_labels`).
@@ -314,6 +316,28 @@ impl StatusMailbox {
             .cloned()
     }
 
+    /// The name a person gave live terminal `address`.
+    pub(crate) fn name(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .get(address)
+            .cloned()
+    }
+
+    /// The live terminals a person named `name`.
+    pub(crate) fn named(&self, name: &str) -> Vec<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .iter()
+            .filter(|(_, given)| *given == name)
+            .map(|(address, _)| address.clone())
+            .collect()
+    }
+
     /// The folder of the program in terminal `address`, if the last list
     /// said one.
     pub(crate) fn folder(&self, address: &str) -> Option<String> {
@@ -393,6 +417,11 @@ impl StatusMailbox {
             .iter()
             .filter(|terminal| terminal.state == TerminalState::Live)
             .map(|terminal| (terminal.address.clone(), title(terminal)))
+            .collect();
+        listing.names = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .filter_map(|terminal| Some((terminal.address.clone(), terminal.name.clone()?)))
             .collect();
         listing.lives(terminals);
         listing.lost = terminals

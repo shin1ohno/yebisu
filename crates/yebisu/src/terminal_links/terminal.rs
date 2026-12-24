@@ -76,7 +76,7 @@ impl TerminalView {
 
     fn terminal_word(&self, surface: &PaneSurfaceFrame, column: u16, row: u16) -> Option<Link> {
         let (address, columns) = word_at(surface, column, row)?;
-        self.core.as_ref()?.terminal_title(&address)?;
+        self.core.as_ref()?.terminals().title(&address)?;
         let here = surface.panes.iter().find(|pane| pane.pane_id == address);
         // The address of the pane it stands in goes nowhere.
         if here.is_some_and(|pane| crate::terminal::in_rect(pane.inner_rect, column, row)) {
@@ -93,7 +93,11 @@ impl TerminalView {
 
     /// The card's line for terminal `address`: its title, when it has one.
     pub(super) fn terminal_line(&self, address: &str) -> String {
-        match self.core.as_ref().and_then(|c| c.terminal_title(address)) {
+        match self
+            .core
+            .as_ref()
+            .and_then(|c| c.terminals().title(address))
+        {
             Some(title) if !title.is_empty() => format!("{address} · {title}"),
             _ => address.to_owned(),
         }

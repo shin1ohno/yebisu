@@ -80,10 +80,12 @@ pub(super) fn path(text: &str, folder: Option<&str>) -> Option<String> {
         }
         _ => path,
     };
-    (!path.is_empty()
-        && path.len() <= MAX_PATH_BYTES
-        && !path.chars().any(|c| c.is_control() || plain::unseen(c)))
-    .then_some(path)
+    (!path.is_empty() && path.len() <= MAX_PATH_BYTES && all_shown(&path)).then_some(path)
+}
+
+/// Whether every character of `text` shows, blanks included.
+pub(crate) fn all_shown(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() || plain::unseen(c))
 }
 
 /// `text` without the line and column after it: `a.rs:12`, `a.rs:12:3`.
@@ -112,8 +114,13 @@ fn file_address(text: &str) -> Option<String> {
         Some(rest) => &rest[rest.find('/')?..],
         None => rest,
     };
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut left = path.as_bytes();
+    percent_decoded(path).filter(|path| path.starts_with('/'))
+}
+
+/// `text` with its percent escapes read; `None` when that is no UTF-8.
+pub(crate) fn percent_decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut left = text.as_bytes();
     while let Some((&byte, rest)) = left.split_first() {
         let escaped = (byte == b'%')
             .then(|| rest.get(..2))
@@ -132,9 +139,7 @@ fn file_address(text: &str) -> Option<String> {
             }
         }
     }
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|path| path.starts_with('/'))
+    String::from_utf8(bytes).ok()
 }
 
 impl Smoke {
@@ -144,7 +149,7 @@ impl Smoke {
     pub(super) fn link_folder(&self, context: &CardContext) -> Option<String> {
         let pane = context.pane.as_ref().map(|(pane, ..)| pane.as_str());
         if self.terminal.core_mode {
-            return self.terminal.core.as_ref()?.folder(pane?);
+            return self.terminal.core.as_ref()?.terminals().folder(pane?);
         }
         let snapshot = self.terminal.live.snapshot.as_ref()?;
         let pane = pane.or(snapshot.focused_pane_id.as_deref())?;

@@ -108,6 +108,8 @@ pub(crate) struct Smoke {
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+    /// Links other apps ask yebisu to open (`deep_link.rs`).
+    pub(crate) deep_links: crate::deep_link::DeepLinks,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
     /// `follow_lifecycle`; ends with the view.
@@ -195,6 +197,7 @@ impl Smoke {
                         #[cfg(any(target_os = "ios", test))]
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
+                        this.poll_deep_link(cx);
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
                         this.poll_inbox(cx);
@@ -297,6 +300,7 @@ impl Smoke {
             #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
             history_qa: None,
             launch: Default::default(),
+            deep_links: Default::default(),
             redial: Default::default(),
             _lifecycle_events: None,
         }
@@ -656,6 +660,8 @@ fn open_main_window(cx: &mut App) {
                 this.open_notification(&response.tag, response.action_id.is_some(), cx)
             });
         });
+        let links = entity.read(cx).deep_links.inbox();
+        cx.on_open_urls(move |urls| links.put(urls));
         entity.update(cx, Smoke::follow_lifecycle);
         entity.update(cx, |this, cx| {
             #[cfg(not(target_abi = "sim"))]
