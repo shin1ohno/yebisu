@@ -354,6 +354,16 @@ pub(crate) fn scan_reply(
     }
 }
 
+/// The error of a Herdr check whose shell command the host refused: its exit
+/// says that the command did not run, not what is installed.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm asks")
+)]
+pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
+    matches!(error, sheprd_client::Error::RemoteCommand(_)).then_some(Error::HerdrCheck)
+}
+
 /// A refused route, with its diagnostic code.
 fn refused(error: RouteError) -> Error {
     crate::diagnostics::record("route_options_invalid");
@@ -406,8 +416,10 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 .map(RoutedFound::from)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
             authentication_gate(&found.into_scan())?;
-            let probe = ssh::probe_host_routed("default", &spec)
-                .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
+            let probe = ssh::probe_host_routed("default", &spec).map_err(|error| {
+                check_refused(&error)
+                    .unwrap_or_else(|| ScanStop::from(error).into_error(&hops, &target))
+            })?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
                 let failure = Error::Ssh(failure.to_string());
                 return Err(crate::shell::hosts_sheet::stop_error(

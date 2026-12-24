@@ -68,6 +68,13 @@ pub enum Error {
     RouteFailed { text: String },
     #[error("could not save or read the connection: {0}")]
     Storage(#[from] std::io::Error),
+    /// The sign-in worked and the shell refused the check: nothing is known
+    /// about Herdr on the host, so it is not called missing.
+    #[error(
+        "Signed in, but this host could not run the Herdr check. It needs /bin/sh, \
+         so a Windows host cannot be used yet."
+    )]
+    HerdrCheck,
     #[error("SSH operation failed: {0}")]
     Ssh(String),
     /// An ET start or session failed (et/client.rs); no yebisu-et error

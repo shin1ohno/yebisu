@@ -139,3 +139,18 @@ fn loaded_hosts_keep_their_options_and_a_job_reads_its_pending_options() {
         SshOptions::default()
     );
 }
+
+/// A Windows host answers the `/bin/sh` check with its shell's own exit: the
+/// message must not call Herdr missing, nor the sign-in failed.
+#[test]
+fn issue_440_a_check_the_host_cannot_run_is_not_a_missing_herdr() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let refused = sheprd_client::Error::RemoteCommand(std::process::ExitStatus::from_raw(1 << 8));
+    let text = check_refused(&refused)
+        .unwrap_or_else(|| panic!("the exit reads as any SSH error"))
+        .to_string();
+    assert!(text.contains("could not run the Herdr check"), "{text}");
+    assert!(text.contains("Signed in"), "{text}");
+    assert!(!text.contains("missing") && !text.contains("not installed"));
+    assert!(check_refused(&sheprd_client::Error::RemoteOutput).is_none());
+}

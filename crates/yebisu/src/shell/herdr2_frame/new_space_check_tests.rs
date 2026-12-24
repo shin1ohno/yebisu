@@ -1,6 +1,9 @@
 //! Issues 186 and 250: what New space shows while and after it asks a host
 //! for its Herdr versions.
-use super::{check::checked, *};
+use super::{
+    check::{checked, probe_reason},
+    *,
+};
 use gpui::{Entity, Task, TestAppContext, VisualTestContext};
 use sheprd_client::ssh::{HostProbe, SshFailure};
 use std::{
@@ -188,4 +191,18 @@ fn issue_250_the_known_versions_show_at_once_on_every_open(cx: &mut TestAppConte
     );
     answer(cx, &answers, Ok(Vec::new()));
     assert!(cx.debug_bounds("new-space-no-herdr").is_some());
+}
+
+#[test]
+fn issue_440_a_check_the_host_cannot_run_says_so() {
+    use std::os::unix::process::ExitStatusExt as _;
+    // A Windows host answers `/bin/sh` with its own shell's exit.
+    let exit = std::process::ExitStatus::from_raw(1 << 8);
+    let reason = probe_reason(&sheprd_client::Error::RemoteCommand(exit));
+    let answer = checked("qa@windows", Err(reason), || {
+        panic!("nothing else runs there")
+    });
+    let text = answer.err().unwrap_or_default();
+    assert!(text.contains("could not run the Herdr check"), "{text}");
+    assert!(!text.contains("No Herdr"), "{text}");
 }

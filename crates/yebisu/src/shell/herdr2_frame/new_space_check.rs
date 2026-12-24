@@ -49,6 +49,17 @@ pub(super) fn checked(
     Ok(kinds)
 }
 
+/// Why the probe gave no answer. A host without `/bin/sh` refused the command
+/// itself (issue 440): its exit status alone would tell the user nothing.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "only the iPad checks a host")
+)]
+pub(super) fn probe_reason(error: &sheprd_client::Error) -> String {
+    crate::setup::check_refused(error)
+        .map_or_else(|| error.to_string(), |refused| refused.to_string())
+}
+
 /// One bounded line without control characters.
 fn shown(reason: &str) -> String {
     reason
@@ -119,7 +130,7 @@ pub(super) fn start(
             checked(
                 &host,
                 sheprd_client::ssh::probe_host(&host, super::super::HERDR2_SESSION)
-                    .map_err(|error| error.to_string()),
+                    .map_err(|error| probe_reason(&error)),
                 || {
                     crate::core::discover_host(&host, || false)
                         .map(|found| found.installed)
