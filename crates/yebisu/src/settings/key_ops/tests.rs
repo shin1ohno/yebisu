@@ -206,7 +206,7 @@ fn f09_f12_lost_or_wrong_reply_is_unknown_after_join() {
         owner.key = 7;
         owner.display = KeyView::loading();
         let (send, receiver) = mpsc::sync_channel(1);
-        let handle = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             if wrong != 0 {
                 let _ = send.send(Reply {
                     op: 99,
@@ -220,7 +220,6 @@ fn f09_f12_lost_or_wrong_reply_is_unknown_after_join() {
             }
         });
         owner.worker = Some(Worker {
-            handle,
             receiver,
             op: 2,
             key: 7,

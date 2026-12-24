@@ -166,6 +166,10 @@ impl Search {
         self.query.clear();
         self.state = State::Closed;
     }
+    /// When the request in flight times out.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.flight.as_ref().map(|flight| flight.sent + TIMEOUT)
+    }
     /// Timeout never replays a flight, even if the text changed while waiting.
     pub fn expire(&mut self, now: Instant) -> bool {
         if !self

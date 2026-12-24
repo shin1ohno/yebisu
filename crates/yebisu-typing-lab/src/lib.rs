@@ -3,10 +3,12 @@
 //! README.md how to use this.
 
 pub mod caret;
+pub mod derived;
 mod error;
 pub mod explain;
 pub mod keys;
 pub mod net;
+pub mod numbers;
 pub mod predictor;
 pub mod record;
 pub mod recording;

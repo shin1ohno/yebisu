@@ -7,8 +7,8 @@ lab_text_files
 case ${variant:=default} in
 default) lab_exec /usr/bin/nano --ignorercfiles prose.md ;;
 softwrap)
-  printf 'include /usr/share/nano/*.nanorc\nset softwrap\nset linenumbers\n' >"$home/.nanorc"
-  lab_exec /usr/bin/nano code.py
+  # Options, not a nanorc: for root nano takes the home of the password file.
+  lab_exec /usr/bin/nano --softwrap --linenumbers code.py
   ;;
 *) lab_unknown ;;
 esac

@@ -309,6 +309,9 @@ impl Smoke {
 
     fn record_board_connection(&self, host: &str, kind: HerdrKind, live: &Live) {
         crate::shell::sidebar::model::record_live(&self.shell.sidebar, host, kind, live);
+        if !self.observation.enabled() {
+            return;
+        }
         self.observation.record(serde_json::json!({"kind":"board", "host":host, "selected":host == self.terminal.reconnect.target && kind == self.terminal.herdr_kind(), "revision":snapshot(live).map(|s|s.revision), "rows":rows(live).iter().map(|r|r.label.clone()).collect::<Vec<_>>(), "states":rows(live).iter().map(|r|status(r.status).0).collect::<Vec<_>>() }));
     }
     pub(crate) fn poll_hidden(&mut self, cx: &mut Context<Self>) {

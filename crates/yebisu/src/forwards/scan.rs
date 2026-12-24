@@ -113,7 +113,9 @@ impl Scanner {
         let (mailbox, stop) = (Arc::clone(&latest), Arc::clone(&cancelled));
         thread::Builder::new()
             .name("yebisu-port-scan".into())
-            .spawn(move || scan_loop(&host, &run, &mailbox, &stop))
+            .spawn(crate::wake::inherit(move || {
+                scan_loop(&host, &run, &mailbox, &stop)
+            }))
             .ok()?;
         Some(Self { latest, cancelled })
     }
@@ -147,6 +149,7 @@ fn scan_loop(
         match run(host, &stopped) {
             Ok(output) => {
                 *latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(parse(&output));
+                crate::wake::raise();
             }
             Err(_) => tracing::debug!("listening port scan failed"),
         }

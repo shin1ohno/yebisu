@@ -298,3 +298,33 @@ fn a_trust_or_key_revocation_stops_the_read_in_flight() {
         assert_eq!(connector.opens(), 1);
     }
 }
+
+/// The page has nothing to look at on an interval: a result raises the wake
+/// of whoever asked last, and a read without one has a deadline.
+#[test]
+fn a_result_raises_and_a_stalled_read_has_a_deadline() {
+    let owner = ready_owner();
+    let connector = FakeConnector::with(vec![
+        FakeChannel::exits(Some(0), TOML),
+        FakeChannel::stalled(),
+    ]);
+    let service = service(owner, &connector);
+    let earlier = crate::wake::tests::installed();
+    assert_eq!(service.deadline(), None);
+    service.begin(5, Instant::now());
+    crate::wake::tests::wait_raised(&earlier);
+    assert!(finished(&service.status(Instant::now())));
+    assert_eq!(service.deadline(), None, "nothing is awaited any more");
+    // The same worker thread, asked from a window opened later.
+    let later = crate::wake::tests::installed();
+    let asked = Instant::now();
+    service.begin(5, asked);
+    assert_eq!(service.deadline(), Some(asked + TIMEOUT));
+    // Expiry stops a read that runs, so let the worker start it first.
+    wait_for(|| connector.opens() == 2);
+    assert!(service.status(asked).loading());
+    assert!(!service.status(asked + TIMEOUT).loading());
+    assert_eq!(service.deadline(), None);
+    crate::wake::tests::wait_raised(&later);
+    assert!(!earlier.lower());
+}

@@ -116,14 +116,23 @@ impl Desk {
     }
     fn show_in(&mut self, ms: u64, top: usize, rows: &[&str]) -> &mut Self {
         self.now += Duration::from_millis(ms);
+        self.show_as(Hint::default(), top, rows)
+    }
+    fn show_as(&mut self, hint: Hint<'_>, top: usize, rows: &[&str]) -> &mut Self {
         self.page = Page::new(top, rows, self.painted);
         self.engine.tick(self.now);
-        assert!(
-            self.engine
-                .frame(self.now, &self.page, Hint::default())
-                .is_ok()
-        );
+        assert!(self.engine.frame(self.now, &self.page, hint).is_ok());
         self
+    }
+    /// A full-screen program after 50 ms.
+    fn show_whole(&mut self, program: &'static str, top: usize, rows: &[&str]) -> &mut Self {
+        self.now += Duration::from_millis(50);
+        let hint = Hint {
+            program: Some(program),
+            bracketed_paste: Some(true),
+            alternate_screen: Some(true),
+        };
+        self.show_as(hint, top, rows)
     }
     fn wait(&mut self, ms: u64) -> &mut Self {
         self.now += Duration::from_millis(ms);
@@ -691,4 +700,33 @@ fn an_old_codex_is_told_by_its_full_row() {
         desk.seen(26, 1).0,
         ["› aaaaaaaaaa bbbbbbbbbb cccccccccc ddd"]
     );
+}
+
+#[test]
+fn a_box_right_after_an_editor_is_a_box() {
+    let mut desk = Desk::new(true);
+    desk.show_whole("vim", 26, &["|one", "~", "~", "~"]);
+    desk.text(":q");
+    assert_eq!(desk.engine.waiting(), 2);
+    // No shell's screen was seen between them; what was meant for the editor
+    // or the shell is not drawn in the box.
+    desk.show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    assert!(desk.silent());
+    desk.wait(5000)
+        .show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("he");
+    assert_eq!(desk.seen(27, 1), (vec!["❯ he".into()], Some((4, 27))));
+}
+
+#[test]
+fn an_editor_over_a_box_takes_its_keys() {
+    let mut desk = Desk::new(true);
+    desk.show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("he");
+    assert!(!desk.silent());
+    // Ctrl+G opens the text in an editor, in its normal mode.
+    desk.show_whole("vim", 26, &["|one", "~", "~", "~"]);
+    desk.text("dw");
+    let (rows, _) = desk.seen(26, 1);
+    assert!(!rows.iter().any(|row| row.contains("dw")), "{rows:?}");
 }

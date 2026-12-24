@@ -188,10 +188,12 @@ impl Handle {
             pause_at: None,
         };
         let finished = Done(Arc::clone(&done));
-        thread::Builder::new().name(name).spawn(move || {
-            let _finished = finished;
-            control.run();
-        })?;
+        thread::Builder::new()
+            .name(name)
+            .spawn(crate::wake::inherit(move || {
+                let _finished = finished;
+                control.run();
+            }))?;
         Ok(Self {
             commands,
             pending: None,
@@ -215,6 +217,12 @@ impl Handle {
             Ok(()) | Err(TrySendError::Disconnected(_)) => self.pending = None,
             Err(TrySendError::Full(command)) => self.pending = Some(command),
         }
+    }
+
+    /// Whether a refused command waits for [`Handle::resend`]. The worker
+    /// reads its queue without saying so.
+    pub(crate) fn resends(&self) -> bool {
+        self.pending.is_some()
     }
 
     /// Sends a command the queue refused before.
@@ -376,6 +384,7 @@ impl Control {
             ),
         }
         *self.mailbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(report);
+        crate::wake::raise();
     }
 }
 

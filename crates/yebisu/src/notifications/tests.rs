@@ -276,3 +276,16 @@ fn a_decided_mismatch_in_a_snapshot_waiting_for_its_surface_is_invalid_not_undec
         Verdict::Undecided
     );
 }
+
+#[test]
+fn a_sound_raises_with_its_result() {
+    let wake = crate::wake::tests::installed();
+    let service = sound::Service::start().unwrap_or_else(|e| panic!("{e:?}"));
+    for current in [true, false] {
+        let answer = Arc::new(move || current);
+        assert_eq!(service.submit(Sound::Done, 50, answer), Ok(()));
+        crate::wake::tests::wait_raised(&wake);
+        // Host builds play nothing (`Native`); a stale one is not tried.
+        assert!(matches!(service.result(), Some(Err(_))));
+    }
+}

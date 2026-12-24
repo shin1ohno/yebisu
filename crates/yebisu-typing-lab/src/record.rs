@@ -7,7 +7,7 @@ use crate::{
     recording::{Entry, Header, Note, Recording, Tty, VERSION},
     sandbox::{Kick, Sandbox},
     script::{Action, Script, Step},
-    session::Reader,
+    session::{Reader, SHORTEST_SECRET},
     tty,
 };
 use regex::RegexBuilder;
@@ -31,8 +31,6 @@ const LOOK: u64 = 5_000;
 /// The end: this long without output, but no longer than the second.
 const QUIET: u64 = 600_000;
 const RESTLESS: u64 = 5_000_000;
-/// One key in twenty sent later than this makes a recording doubtful.
-const BUSY: u64 = 5_000;
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -60,6 +58,8 @@ struct Recorder<'a> {
     start: Instant,
     pid: i32,
     size: (u16, u16),
+    /// Every size this client asked for: the server's reports come later.
+    sizes: Vec<(u16, u16)>,
     timeout_ms: u64,
     reader: Reader,
     entries: Vec<Entry>,
@@ -73,6 +73,9 @@ struct Recorder<'a> {
     uplink: Option<Link>,
     /// When the human pressed the last key.
     last_press: u64,
+    /// What steps marked secret typed, and how often it was on the screen
+    /// before.
+    secrets: Vec<(usize, String, usize)>,
     /// `hc send` commands under way.
     hosts: Vec<Child>,
 }
@@ -137,6 +140,7 @@ pub fn record(script: &Script, options: &Options) -> Result<Recording> {
             .pid
             .ok_or_else(|| Error::Ended("the terminal has no process".to_owned()))?,
         size: (script.cols, script.rows),
+        sizes: vec![(script.cols, script.rows)],
         timeout_ms: script.timeout_ms,
         reader: Reader::new(Size::new(script.cols, script.rows)?),
         entries: Vec::new(),
@@ -151,6 +155,7 @@ pub fn record(script: &Script, options: &Options) -> Result<Recording> {
             .as_ref()
             .map(|profile| Link::uplink_extra(profile, &script.name)),
         last_press: 0,
+        secrets: Vec::new(),
         hosts: Vec::new(),
     };
     std::fs::write(&go, "").map_err(Error::at(go))?;
@@ -160,6 +165,7 @@ pub fn record(script: &Script, options: &Options) -> Result<Recording> {
     for (index, (action, step)) in actions.iter().zip(&script.steps).enumerate() {
         recorder
             .act(action, step, index)
+            .and_then(|()| recorder.check_secrets())
             .map_err(|error| match error {
                 Error::Timeout(what) => Error::Timeout(format!("step {index}: {what}")),
                 Error::Ended(what) => Error::Ended(format!("step {index}: {what}")),
@@ -167,7 +173,11 @@ pub fn record(script: &Script, options: &Options) -> Result<Recording> {
             })?;
     }
     recorder.drain()?;
-    let screen = recorder.last_screen()?;
+    let checked = recorder.last_screen().and_then(|screen| {
+        recorder.check_secrets()?;
+        Ok(screen)
+    });
+    let screen = checked?;
     // Ask while attached: the size is this client's only until it leaves.
     let now = core.get(&terminal.address)?;
     if now.state == TerminalState::Live && (now.cols, now.rows) != recorder.size {
@@ -194,6 +204,7 @@ pub fn record(script: &Script, options: &Options) -> Result<Recording> {
             typist,
             server: format!("herdr-core {}", core.hello().version),
             uplink: options.uplink.as_ref().map(|profile| profile.name.clone()),
+            busy_ms: None,
         },
         entries,
     })
@@ -275,6 +286,18 @@ impl Recorder<'_> {
         let timeout_ms = step.timeout_ms.unwrap_or(self.timeout_ms);
         match action {
             Action::Press(presses) => {
+                let typed: String = presses
+                    .iter()
+                    .filter_map(|(_, event)| match event {
+                        ClientPaneInputEvent::TextCommit(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                if step.secret && typed.trim().chars().count() >= SHORTEST_SECRET {
+                    let secret = typed.trim().to_owned();
+                    let before = self.text().matches(secret.as_str()).count();
+                    self.secrets.push((index, secret, before));
+                }
                 for (gap, event) in presses {
                     // A person goes on from the last key, or from now after
                     // a wait.
@@ -315,6 +338,22 @@ impl Recorder<'_> {
                 self.last_press = self.last_press.max(self.now()) + ms * 1000;
                 self.run_until(self.last_press)
             }
+            Action::Resize(cols, rows) => {
+                self.drain()?;
+                self.read(Duration::ZERO)?;
+                let size = Size::new(*cols, *rows)?;
+                self.size = (*cols, *rows);
+                self.sizes.push(self.size);
+                self.attachment.resize(*cols, *rows)?;
+                self.kick.wake();
+                self.reader.emulator.resize(size);
+                self.entries.push(Entry::Size {
+                    t: self.now(),
+                    cols: *cols,
+                    rows: *rows,
+                });
+                Ok(())
+            }
             Action::HostSend(text) => {
                 let host = self
                     .sandbox
@@ -328,6 +367,23 @@ impl Recorder<'_> {
                 Ok(())
             }
         }
+    }
+
+    /// A program that shows what a step marked secret types was not asking
+    /// for a secret: the script is wrong, and scoring it would be too.
+    fn check_secrets(&self) -> Result<()> {
+        if self.secrets.is_empty() {
+            return Ok(());
+        }
+        let text = self.text();
+        for (step, secret, before) in &self.secrets {
+            if text.matches(secret.as_str()).count() > *before {
+                return Err(Error::Script(format!(
+                    "step {step} is marked secret, but the terminal shows what it types"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn quiet_since(&self, from: u64) -> u64 {
@@ -436,7 +492,7 @@ impl Recorder<'_> {
                     let t = self.since(at);
                     self.entries.push(Entry::Foreground { t, name });
                 }
-                Told::Size(cols, rows) if (cols, rows) == self.size => {}
+                Told::Size(cols, rows) if self.sizes.contains(&(cols, rows)) => {}
                 Told::Size(cols, rows) => return Err(resized(cols, rows)),
             }
         }
@@ -535,7 +591,8 @@ impl Drop for Recorder<'_> {
 /// Records and writes `out`, and says what came of it.
 pub fn record_to(script: &Path, out: &Path, options: &Options) -> Result<String> {
     let script = Script::read(script)?;
-    let recording = record(&script, options)?;
+    let mut recording = record(&script, options)?;
+    recording.header.busy_ms = recording.lateness();
     recording.write(out)?;
     let count = |wanted: fn(&Entry) -> bool| {
         recording
@@ -544,23 +601,11 @@ pub fn record_to(script: &Path, out: &Path, options: &Options) -> Result<String>
             .filter(|entry| wanted(entry))
             .count()
     };
-    // On a busy host the program sees keys late and answers late, and what
-    // is recorded is the host.
-    let mut late: Vec<u64> = recording
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Input { t, note, .. } => Some(t.saturating_sub(note.press)),
-            _ => None,
-        })
-        .collect();
-    late.sort_unstable();
-    let late = late.get(late.len() * 95 / 100).copied().unwrap_or(0);
-    let warning = if options.uplink.is_none() && late > BUSY {
-        format!(" BUSY HOST: keys were sent {} ms late", late / 1000)
-    } else {
-        String::new()
-    };
+    let warning = recording
+        .header
+        .busy_ms
+        .map(|late| format!(" BUSY HOST: keys were sent {late} ms late"))
+        .unwrap_or_default();
     Ok(format!(
         "{}: {} keys, {} outputs, {:.0} s{warning}",
         script.name,

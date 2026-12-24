@@ -36,6 +36,10 @@ pub struct Header {
     /// recording: `t - press` then holds that delay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uplink: Option<String>,
+    /// One key in twenty was written later than this after its press (ms),
+    /// because the recording host was busy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_ms: Option<u64>,
 }
 
 fn yes() -> bool {
@@ -95,6 +99,12 @@ pub enum Entry {
         t: u64,
         name: String,
     },
+    /// The viewer changed the terminal's size.
+    Size {
+        t: u64,
+        cols: u16,
+        rows: u16,
+    },
     /// The server's own final screen (`hc read`): right-trimmed lines without
     /// the empty ones at the end. A line the terminal wrapped is one.
     Screen {
@@ -111,6 +121,7 @@ impl Entry {
             | Self::Input { t, .. }
             | Self::Tty { t, .. }
             | Self::Foreground { t, .. }
+            | Self::Size { t, .. }
             | Self::Screen { t, .. } => *t,
         }
     }
@@ -123,7 +134,28 @@ pub struct Recording {
     pub entries: Vec<Entry>,
 }
 
+/// One key in twenty written this many ms late or later marks a recording.
+const BUSY: u64 = 5;
+
 impl Recording {
+    /// How late one key in twenty was written, if that is late (ms). On a
+    /// busy host the program sees keys late and answers late, and what is
+    /// recorded is the host. A recorded network makes keys late on purpose.
+    pub fn lateness(&self) -> Option<u64> {
+        if self.header.uplink.is_some() {
+            return None;
+        }
+        let keys = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Input { t, note, .. } => Some(t.saturating_sub(note.press) / 1000),
+            _ => None,
+        });
+        let mut late: Vec<u64> = keys.collect();
+        late.sort_unstable();
+        late.get(late.len() * 95 / 100)
+            .copied()
+            .filter(|late| *late >= BUSY)
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(Error::at(path))?;
         Self::parse(&text, path)
@@ -176,6 +208,7 @@ impl Recording {
                 Entry::Input { t, event, note } => json!(["i", t, event, note]),
                 Entry::Tty { t, tty } => json!(["t", t, tty]),
                 Entry::Foreground { t, name } => json!(["f", t, name]),
+                Entry::Size { t, cols, rows } => json!(["s", t, cols, rows]),
                 Entry::Screen { t, sha256, rows } => json!(["z", t, sha256, rows]),
             };
             // Writing to a string cannot fail.
@@ -215,6 +248,11 @@ fn parse_entry(value: &Value) -> Result<Entry, String> {
             tty: read(part(2)?)?,
         },
         "f" => Entry::Foreground { t, name: text(2)? },
+        "s" => Entry::Size {
+            t,
+            cols: read(part(2)?)?,
+            rows: read(part(3)?)?,
+        },
         "z" => Entry::Screen {
             t,
             sha256: text(2)?,

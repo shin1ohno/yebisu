@@ -292,6 +292,17 @@ impl HostKeys {
     }
 }
 
+impl HostKeys {
+    /// When the read in flight times out. None once its result is known: a
+    /// cancelled read then only waits for its thread, which raises.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.pending
+            .as_ref()
+            .filter(|_| self.connection.is_some() && self.result.is_none())
+            .map(|pending| pending.deadline)
+    }
+}
+
 impl Smoke {
     pub(crate) fn poll_host_keys(&mut self, cx: &mut Context<Self>) {
         let needed = self.actions.herdr_prefix
@@ -305,10 +316,12 @@ fn start(target: String, cx: &mut Context<Smoke>) -> Pending {
     let stop = Arc::new(AtomicBool::new(false));
     let cancelled = stop.clone();
     let (send, receive) = mpsc::sync_channel(1);
+    let wake = crate::wake::current();
     cx.background_executor()
         .spawn(async move {
             let result = read(&target, &cancelled);
             let _ = send.try_send(result);
+            wake.raise();
         })
         .detach();
     Pending {
@@ -353,6 +366,9 @@ fn read(_: &str, _: &AtomicBool) -> Result<Profile, Fallback> {
     Err(Fallback::Unavailable)
 }
 
+#[cfg(test)]
+#[path = "host_deadline_tests.rs"]
+mod deadline_tests;
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;

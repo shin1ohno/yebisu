@@ -84,6 +84,9 @@ pub struct Step {
     pub wait_quiet_ms: Option<u64>,
     #[serde(default)]
     pub pause_ms: Option<u64>,
+    /// The viewer's new columns and rows.
+    #[serde(default)]
+    pub resize: Option<(u16, u16)>,
     /// Text the host types with `hc send`, beside the user.
     #[serde(default)]
     pub host_send: Option<String>,
@@ -112,6 +115,7 @@ pub enum Action {
     WaitQuiet(u64),
     Pause(u64),
     HostSend(String),
+    Resize(u16, u16),
 }
 
 impl Script {
@@ -128,6 +132,7 @@ impl Script {
             read: BTreeMap::new(),
             first: None,
             rhythm: BTreeMap::new(),
+            random: None,
         };
         let mut actions = Vec::new();
         for (index, step) in self.steps.iter().enumerate() {
@@ -146,7 +151,12 @@ struct People {
     first: Option<String>,
     /// Where in each person's intervals the next key is.
     rhythm: BTreeMap<String, usize>,
+    /// For intervals that nobody typed.
+    random: Option<Random>,
 }
+
+/// `lognormal:<median ms>:<sigma>` stands for a typist without a file.
+const MADE_UP: &str = "lognormal:";
 
 impl People {
     fn person(&mut self, name: &str) -> Result<&Typist> {
@@ -169,6 +179,9 @@ impl People {
     /// The person's next `count` real intervals. Where in the file they begin
     /// depends only on `seed`.
     fn intervals(&mut self, name: &str, count: usize, seed: &str) -> Result<Vec<u64>> {
+        if let Some(rhythm) = name.strip_prefix(MADE_UP) {
+            return self.made_up(rhythm, count, seed);
+        }
         let all = self.person(name)?.intervals();
         if all.is_empty() {
             return Err(Error::Script(format!("typist {name} pressed one key")));
@@ -186,6 +199,35 @@ impl People {
             .collect();
         *next = (*next + count) % all.len();
         Ok(taken)
+    }
+
+    /// Intervals that nobody typed, for recordings that are published: the
+    /// logarithm of a person's intervals is close to a normal distribution.
+    fn made_up(&mut self, rhythm: &str, count: usize, seed: &str) -> Result<Vec<u64>> {
+        let numbers = rhythm
+            .split_once(':')
+            .and_then(|(median, spread)| Some((median.parse().ok()?, spread.parse().ok()?)))
+            .filter(|(median, spread): &(f64, f64)| *median > 0.0 && (0.0..=2.0).contains(spread));
+        let Some((median, spread)) = numbers else {
+            return Err(Error::Script(format!(
+                "{MADE_UP}{rhythm} is not {MADE_UP}<median ms>:<sigma>"
+            )));
+        };
+        self.first.get_or_insert_with(|| {
+            format!(
+                "nobody: key intervals drawn from a log-normal distribution \
+                 (median {median} ms, sigma {spread})"
+            )
+        });
+        let random = self
+            .random
+            .get_or_insert_with(|| Random::stream(0, &format!("rhythm/{seed}")));
+        Ok((0..count)
+            .map(|_| {
+                let ms = median * (spread * random.normal()).exp();
+                (ms.clamp(25.0, 2_000.0) * 1000.0) as u64
+            })
+            .collect())
     }
 
     fn sentence(&mut self, name: &str, number: usize) -> Result<Sentence> {
@@ -215,11 +257,12 @@ impl Step {
             self.wait_quiet_ms.is_some(),
             self.pause_ms.is_some(),
             self.host_send.is_some(),
+            self.resize.is_some(),
         ];
         if kinds.into_iter().filter(|set| *set).count() != 1 {
             return Err(Error::Script(
                 "needs exactly one of type, keys, commit, paste, wait_screen, \
-                 wait_quiet_ms, pause_ms, host_send"
+                 wait_quiet_ms, pause_ms, host_send, resize"
                     .to_owned(),
             ));
         }
@@ -231,6 +274,9 @@ impl Step {
         }
         if let Some(ms) = self.pause_ms {
             return Ok(Action::Pause(ms));
+        }
+        if let Some((cols, rows)) = self.resize {
+            return Ok(Action::Resize(cols, rows));
         }
         if let Some(text) = &self.host_send {
             return Ok(Action::HostSend(text.clone()));

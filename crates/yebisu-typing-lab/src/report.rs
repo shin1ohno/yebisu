@@ -19,18 +19,57 @@ pub struct Loaded {
     pub path: PathBuf,
     pub session: Session,
     pub truths: Truths,
+    /// Steps marked secret that the server showed: the script is wrong there.
+    pub shown_secrets: Vec<u32>,
 }
 
 impl Loaded {
     pub fn read(path: &Path) -> Result<Self> {
-        let session = Session::new(&Recording::read(path)?)?;
-        let truths = Truths::new(&session);
-        Ok(Self {
-            path: path.to_owned(),
+        Ok(Self::new(
+            path.to_owned(),
+            Session::new(&Recording::read(path)?)?,
+        ))
+    }
+
+    /// Finds the truths. Where the server showed what a step marked secret
+    /// typed, the mark is wrong: that step is not scored, and only the
+    /// terminal's own flags say which of its keys are secret.
+    pub fn new(path: PathBuf, mut session: Session) -> Self {
+        let mut truths = Truths::new(&session);
+        let shown = shown_secrets(&session, &truths);
+        if !shown.is_empty() {
+            for key in &mut session.keys {
+                if shown.contains(&key.note.step) {
+                    key.note.secret = false;
+                    key.note.input = false;
+                }
+            }
+            truths = Truths::new(&session);
+        }
+        Self {
+            path,
             session,
             truths,
-        })
+            shown_secrets: shown,
+        }
     }
+}
+
+fn shown_secrets(session: &Session, truths: &Truths) -> Vec<u32> {
+    let timeline = &session.timeline;
+    let mut steps = Vec::new();
+    for (last, run) in session.secrets() {
+        let truth = truths.keys[last];
+        let (before, after) = (timeline.state(truth.before), timeline.state(truth.state));
+        let Some((row, _)) = after.line() else {
+            continue;
+        };
+        let line = crate::shown::line_text(timeline, &row.cells);
+        if after.caret != before.caret && line.contains(run.trim()) {
+            steps.push(session.keys[last].note.step);
+        }
+    }
+    steps
 }
 
 /// How to replay.
@@ -55,7 +94,13 @@ pub struct Totals {
     pub wrong: usize,
     pub wrong_cells: usize,
     pub wrong_caret: usize,
+    /// Keys inside a group for which nothing says what the screen was.
     pub unjudged: usize,
+    /// Wrong letters drawn on purpose, those found, and those not found
+    /// because their key is unjudged.
+    pub lies_told: usize,
+    pub lies_found: usize,
+    pub lies_unjudged: usize,
     pub secret: usize,
     pub leaked: usize,
     pub stray: usize,
@@ -123,6 +168,9 @@ impl Totals {
         self.wrong_cells += other.wrong_cells;
         self.wrong_caret += other.wrong_caret;
         self.unjudged += other.unjudged;
+        self.lies_told += other.lies_told;
+        self.lies_found += other.lies_found;
+        self.lies_unjudged += other.lies_unjudged;
         self.secret += other.secret;
         self.leaked += other.leaked;
         self.stray += other.stray;
@@ -176,6 +224,9 @@ impl Totals {
             "judged": self.judged,
             "keys": self.keys,
             "leaked": self.leaked,
+            "lies_found": self.lies_found,
+            "lies_told": self.lies_told,
+            "lies_unjudged": self.lies_unjudged,
             "never": self.never,
             "repair_frames_max": self.repair_frames,
             "repair_ms_max": self.repair_longest as f64 / 1000.0,
@@ -186,6 +237,7 @@ impl Totals {
             "stale_suggestions": self.stale_suggestions,
             "stray": self.stray,
             "unjudged": self.unjudged,
+            "unjudged_percent": share(self.unjudged, self.keys),
             "visible": self.visible,
             "visible_percent": self.visible_share(),
             "withheld": self.withheld,
@@ -212,7 +264,9 @@ pub fn score(loaded: &Loaded, profile: &Profile, setup: &Setup) -> Totals {
     let session = &loaded.session;
     let schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
     let mut scorer = Scorer::new(session, &loaded.truths, &schedule, setup.app.draw, false);
-    let mut engine = setup.engine.start(&session.timeline, &loaded.truths);
+    let mut engine = setup
+        .engine
+        .start(&session.timeline, &loaded.truths, &session.header.name);
     let faults = replay::run(session, &schedule, &mut *engine, &mut scorer);
     let end = schedule.steps.last().map_or(ORIGIN, |(time, _)| *time);
     let ending = scorer.finish(end);
@@ -228,6 +282,15 @@ pub fn score(loaded: &Loaded, profile: &Profile, setup: &Setup) -> Totals {
     for (score, key) in scorer.keys.iter().zip(&session.keys) {
         totals.key(score, key.is_secret());
     }
+    for lie in engine.lies() {
+        let score = &scorer.keys[lie.key];
+        totals.lies_told += 1;
+        if score.wrong > 0 {
+            totals.lies_found += 1;
+        } else if score.unjudged {
+            totals.lies_unjudged += 1;
+        }
+    }
     totals
 }
 
@@ -242,12 +305,13 @@ pub fn title(header: &Header) -> String {
 
 pub fn headings() -> String {
     format!(
-        "{:<30} {:>5} {:>6} {:>8} {:>8} {:>7} {:>5} {:>17} {:>9} {:>6} {:>6} {:>8} {:>5}",
+        "{:<30} {:>5} {:>6} {:>8} {:>8} {:>13} {:>7} {:>5} {:>17} {:>9} {:>6} {:>6} {:>8} {:>5}",
         "",
         "keys",
         "input",
         "vis<10ms",
         "wrong/k",
+        "unjudged",
         "caret/k",
         "leak",
         "first p50/p95 ms",
@@ -263,11 +327,13 @@ pub fn headings() -> String {
 pub fn line(name: &str, totals: &Totals) -> String {
     let name: String = name.chars().take(30).collect();
     let mut line = format!(
-        "{name:<30} {:>5} {:>6} {:>7.2}% {:>8.2} {:>7.2} {:>5} {:>8.1}/{:<8.1} {:>2}f{:>4}ms {:>5.1}% {:>6} {:>8} {:>5}",
+        "{name:<30} {:>5} {:>6} {:>7.2}% {:>8.2} {:>5} {:>6.2}% {:>7.2} {:>5} {:>8.1}/{:<8.1} {:>2}f{:>4}ms {:>5.1}% {:>6} {:>8} {:>5}",
         totals.keys,
         totals.input,
         totals.visible_share(),
         totals.per_thousand(totals.wrong),
+        totals.unjudged,
+        share(totals.unjudged, totals.keys),
         totals.per_thousand(totals.wrong_caret),
         totals.leaked,
         totals.first_at(0.50),
@@ -281,7 +347,6 @@ pub fn line(name: &str, totals: &Totals) -> String {
     );
     let count = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
     let notes = [
-        ("unjudged", totals.unjudged),
         ("stale-suggestion", totals.stale_suggestions),
         ("stray", totals.stray),
         ("never", totals.never),
@@ -294,6 +359,12 @@ pub fn line(name: &str, totals: &Totals) -> String {
         if count > 0 {
             line.push_str(&format!(" {name}={count}"));
         }
+    }
+    if totals.lies_told > 0 {
+        line.push_str(&format!(
+            " LIES found {} of {} told, {} more in unjudged keys",
+            totals.lies_found, totals.lies_told, totals.lies_unjudged
+        ));
     }
     line
 }

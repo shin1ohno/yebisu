@@ -4,9 +4,11 @@ use crate::settings_pages::device_key::KeyView;
 pub(crate) use provider::{Failure, Provider};
 use std::{
     sync::{Arc, mpsc},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+/// How long an operation may take before its outcome is called unknown.
+const LOST_AFTER: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ticket {
@@ -37,7 +39,6 @@ struct Reply {
     value: Result<String, Failure>,
 }
 struct Worker {
-    handle: JoinHandle<()>,
     receiver: mpsc::Receiver<Reply>,
     op: u64,
     key: u64,
@@ -182,7 +183,7 @@ impl Owner {
         } else {
             std::thread::Builder::new()
                 .name("device-key".into())
-                .spawn(move || {
+                .spawn(crate::wake::inherit(move || {
                     if let Ok(request) = receive.recv() {
                         let value = match request {
                             Operation::Read => provider.read_or_initialize(),
@@ -193,16 +194,13 @@ impl Owner {
                         });
                         let _ = done.send(Reply { op, key, value });
                     }
-                })
+                }))
         };
-        let handle = match spawned {
-            Ok(handle) => handle,
-            Err(_) => {
-                self.state = State::NotStarted;
-                self.failure = Some(Failure::Worker);
-                return false;
-            }
-        };
+        if spawned.is_err() {
+            self.state = State::NotStarted;
+            self.failure = Some(Failure::Worker);
+            return false;
+        }
         #[cfg(test)]
         let send = if self.refuse == Some(Refusal::Queue) {
             // A channel whose receiver is gone refuses every submission.
@@ -214,7 +212,6 @@ impl Owner {
         };
         let submitted = self.enqueue(&send, kind, key);
         self.worker = Some(Worker {
-            handle,
             receiver,
             op,
             key,
@@ -246,36 +243,43 @@ impl Owner {
         }
         submitted
     }
+    /// When the running operation counts as lost, unless it already does.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.worker
+            .as_ref()
+            .filter(|_| self.state != State::Unknown)
+            .map(|worker| worker.started + LOST_AFTER)
+    }
     pub fn poll(&mut self, now: Instant) -> bool {
         let Some(worker) = &self.worker else {
             return false;
         };
-        if !worker.handle.is_finished() {
-            if now.saturating_duration_since(worker.started) >= Duration::from_secs(15)
-                && self.state != State::Unknown
-            {
-                self.state = State::Unknown;
-                self.failure = Some(Failure::Timeout);
-                self.display = KeyView::failed();
-                return true;
+        // The reply is the provider call's end, and a closed channel that of
+        // a worker without one. The thread itself may still be returning when
+        // the wake it raised gets here.
+        let reply = match worker.receiver.try_recv() {
+            Ok(reply) => Some(reply),
+            Err(mpsc::TryRecvError::Disconnected) => None,
+            Err(mpsc::TryRecvError::Empty) => {
+                if self.deadline().is_some_and(|deadline| now >= deadline) {
+                    self.state = State::Unknown;
+                    self.failure = Some(Failure::Timeout);
+                    self.display = KeyView::failed();
+                    return true;
+                }
+                return false;
             }
-            return false;
-        }
+        };
         let Some(worker) = self.worker.take() else {
             return false;
         };
-        let joined = worker.handle.join().is_ok();
         // A waiting read is for the view current when it was asked; any
         // reply settles it, so it never outlives the worker it waited for.
         let waiting = self.waiting_read.take();
         if !worker.admitted {
             return true;
         }
-        let reply = worker
-            .receiver
-            .try_recv()
-            .ok()
-            .filter(|r| r.op == worker.op && r.key == worker.key && r.key == self.key);
+        let reply = reply.filter(|r| r.op == worker.op && r.key == worker.key && r.key == self.key);
         if worker.kind == Operation::Read && worker.view != self.view {
             self.display = KeyView::failed();
             self.state = if self.unresolved {
@@ -289,20 +293,20 @@ impl Owner {
             }
             return true;
         }
-        match (joined, worker.kind, reply.map(|r| r.value)) {
-            (true, Operation::Read, Some(Ok(line))) => {
+        match (worker.kind, reply.map(|r| r.value)) {
+            (Operation::Read, Some(Ok(line))) => {
                 self.display = KeyView::from_formatted_worker_line(line);
                 self.unresolved = false;
                 self.state = State::Ready;
                 self.failure = None;
             }
-            (true, Operation::Replace, Some(Ok(_))) => {
+            (Operation::Replace, Some(Ok(_))) => {
                 // Even successful mutation needs an explicit current-key reconciliation.
                 self.display = KeyView::failed();
                 self.state = State::Unknown;
                 self.failure = None;
             }
-            (_, _, result) => {
+            (_, result) => {
                 self.display = KeyView::failed();
                 self.state = if self.unresolved {
                     State::Unknown
@@ -331,5 +335,7 @@ impl Owner {
         }
     }
 }
+#[cfg(test)]
+mod deadline_tests;
 #[cfg(test)]
 mod tests;

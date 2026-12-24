@@ -148,6 +148,9 @@ impl Smoke {
                 match result {
                     Ok(_) => {
                         this.terminal.live.status = "Paste queued".into();
+                        if let Some(stamp) = this.handoff.stamp.clone() {
+                            this.input_bypassed(&stamp.destination);
+                        }
                         for event in std::mem::take(&mut this.handoff.held) {
                             this.send_terminal(event);
                         }

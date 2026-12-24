@@ -51,6 +51,8 @@ pub(crate) enum Tint {
     CurrentMatch,
     /// The copy-mode cursor, drawn as a block over its cell.
     CopyCursor,
+    /// Typed, and not confirmed by the server for a while (`predict`).
+    Unconfirmed,
 }
 
 impl Tint {
@@ -64,6 +66,19 @@ impl Tint {
             Self::Match => rgba((theme.palette[3] << 8) | MATCH_ALPHA),
             Self::CurrentMatch => rgba((theme.palette[3] << 8) | CURRENT_MATCH_ALPHA),
             Self::CopyCursor => rgba((theme.cursor << 8) | CURRENT_MATCH_ALPHA),
+            Self::Unconfirmed => rgb(theme.muted),
+        }
+    }
+
+    /// The part of `row` it covers, in rows: all of it, or the one line where
+    /// marked text has its own underline.
+    fn rows(self, row: f32, cell_height: f32) -> (f32, f32) {
+        match self {
+            Self::Unconfirmed => {
+                let top = row + underline_offset(cell_height) / cell_height;
+                (top, top + 1. / cell_height)
+            }
+            _ => (row, row + 1.),
         }
     }
 }
@@ -590,7 +605,7 @@ impl TerminalPainter {
                     if *row >= frame.height || start >= end {
                         continue;
                     }
-                    let (top, bottom) = (f32::from(*row), f32::from(*row) + 1.);
+                    let (top, bottom) = tint.rows(f32::from(*row), self.cell_height);
                     window.paint_quad(fill(
                         grid_rect(
                             window,
