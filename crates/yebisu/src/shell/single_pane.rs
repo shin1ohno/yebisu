@@ -12,6 +12,7 @@ use crate::{
     shell::herdr2_frame::panes::pane_rects,
 };
 use gpui::{Bounds, Context, Point, Window, px, size};
+use sheprd_backend::Size as TerminalSize;
 use sheprd_client::protocol::ClientShellSnapshot;
 use sheprd_commands::Command;
 use std::{
@@ -311,6 +312,31 @@ impl ColumnMetrics {
             })
     }
 
+    /// The cells of one terminal over the whole column, as paint asks for;
+    /// `None` until the column and the font were measured.
+    fn whole(&self) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let grid = InputGeometry::from_canvas(
+            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
+            self.cell_width,
+            self.cell_height,
+        )
+        .grid
+        .size;
+        if grid.width < px(self.cell_width) || grid.height < px(self.cell_height) {
+            return None;
+        }
+        let cells = crate::terminal::viewport(
+            grid.width.into(),
+            grid.height.into(),
+            self.cell_width,
+            self.cell_height,
+        );
+        TerminalSize::new(cells.cols, cells.rows).ok()
+    }
+
     /// The least columns and rows one pane may be given.
     pub(crate) fn minimum_cells(&self) -> (u16, u16) {
         let cells = |points: f32, cell: f32| {
@@ -332,8 +358,14 @@ impl ColumnMetrics {
 /// (`Session::start`), and the worker reads only that one. Production code
 /// uses the one process-wide mailbox. In tests each view has its own: tests
 /// run side by side, and another one's column would rearrange the panes.
+///
+/// Each connection has its own `viewport` beside the shared column: the size
+/// its worker attaches with, known before the first frame (`first_size`).
 #[derive(Clone, Debug)]
-pub(crate) struct Mailbox(Arc<Mutex<Option<ColumnMetrics>>>);
+pub(crate) struct Mailbox {
+    column: Arc<Mutex<Option<ColumnMetrics>>>,
+    viewport: Arc<Mutex<Option<TerminalSize>>>,
+}
 
 impl Mailbox {
     #[cfg(not(test))]
@@ -343,15 +375,40 @@ impl Mailbox {
     }
 
     pub(crate) fn detached() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self {
+            column: Arc::new(Mutex::new(None)),
+            viewport: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// The mailbox of a new connection: the same column, and a viewport of
+    /// its own that starts at the size its view sent last, if any.
+    pub(crate) fn for_connection(&self, last: Option<TerminalSize>) -> Self {
+        Self {
+            column: self.column.clone(),
+            viewport: Arc::new(Mutex::new(last)),
+        }
+    }
+
+    /// The view asked for `size`.
+    pub(crate) fn note_size(&self, size: TerminalSize) {
+        *self.viewport.lock().unwrap_or_else(PoisonError::into_inner) = Some(size);
+    }
+
+    /// The size to attach with: the one the view asked for, or the whole
+    /// column's for a view that has not been drawn. A terminal attached at
+    /// any other size reflows twice, on the computer too.
+    pub(crate) fn first_size(&self) -> Option<TerminalSize> {
+        let asked = *self.viewport.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.or_else(|| self.latest()?.whole())
     }
 
     pub(crate) fn publish(&self, metrics: Option<ColumnMetrics>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
     }
 
     pub(crate) fn latest(&self) -> Option<ColumnMetrics> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

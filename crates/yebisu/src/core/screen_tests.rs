@@ -18,6 +18,8 @@ mod recolour;
 mod rows;
 #[path = "screen_tests/scroll.rs"]
 mod scroll;
+#[path = "screen_tests/size_reports.rs"]
+mod size_reports;
 #[path = "screen_tests/support.rs"]
 mod support;
 #[path = "screen_tests/tree.rs"]

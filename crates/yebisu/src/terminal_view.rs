@@ -1,3 +1,4 @@
+mod core_size;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod pane_names;
@@ -30,6 +31,8 @@ pub(crate) struct TerminalView {
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
     pub size: Option<ConnectOptions>,
+    /// The size a Herdr 2 space's worker was sent last (`core_size.rs`).
+    pub(crate) core_size: Option<core_size::CoreSize>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
@@ -86,7 +89,10 @@ impl TerminalView {
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
                 match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
+                    Ok(()) => {
+                        self.size = Some(options);
+                        self.note_core_size(options);
+                    }
                     Err(e) => self.live.status = e.to_string(),
                 }
             }
@@ -350,6 +356,7 @@ impl Smoke {
                         cell_width_px: (cell_width*window.scale_factor()).round() as u32,
                         cell_height_px: (line_height*window.scale_factor()).round() as u32,
                     };
+                    let options = terminal.core_options(options, shown.is_some());
                     if viewport.width >= gpui::px(cell_width)
                         && viewport.height >= gpui::px(line_height)
                     {

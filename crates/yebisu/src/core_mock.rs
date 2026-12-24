@@ -5,6 +5,7 @@ pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
+pub(crate) mod sizes;
 #[cfg(test)]
 pub(crate) mod transport;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -26,6 +27,7 @@ pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
     history: history::Store,
+    sizes: sizes::Store,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -43,6 +45,7 @@ impl Default for Host {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
             history: history::Store::default(),
+            sizes: sizes::Store::default(),
         }
     }
 }
@@ -138,6 +141,7 @@ impl Host {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
+        let sizes = self.sizes.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -173,7 +177,7 @@ impl Host {
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
                 let mut next_channel = 1;
-                let mut channels = std::collections::BTreeMap::new();
+                let mut channels = std::collections::BTreeMap::<u32, String>::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
@@ -264,6 +268,13 @@ impl Host {
                             // A detached channel gets no more live output.
                             channels.remove(&frame.channel);
                         }
+                        if frame.kind == Kind::Resize
+                            && let [a, b, c, d] = frame.payload[..]
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            let size = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                            sizes.ask(terminal, size, false);
+                        }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
                                 channels.get(&frame.channel).cloned().unwrap_or_default(),
@@ -331,7 +342,7 @@ impl Host {
                     );
                     let mut channel = None;
                     let terminal = |id: &str| {
-                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":80,"rows":24});
+                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {
@@ -444,6 +455,13 @@ impl Host {
                             let number = next_channel;
                             next_channel += 1;
                             channels.insert(number, id.to_owned());
+                            let side = |name: &str| {
+                                let cells = request["params"][name].as_u64().unwrap_or(0);
+                                u16::try_from(cells).unwrap_or(u16::MAX)
+                            };
+                            if request["params"]["observe"] != json!(true) {
+                                sizes.ask(id, (side("cols"), side("rows")), true);
+                            }
                             channel = Some(number);
                             let mut t = terminal(id);
                             t["cols"] = request["params"]["cols"].clone();
@@ -616,6 +634,7 @@ pub(crate) fn named(
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
         history: history::Store::default(),
+        sizes: sizes::Store::default(),
     };
     host.with_paste(false, probe)
 }
@@ -624,6 +643,11 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// The terminals' sizes and who asked for them (`core_mock/sizes.rs`).
+    pub(crate) fn sizes(&self) -> &sizes::Store {
+        &self.sizes
     }
 
     /// The host's documents, for tests to change and read.

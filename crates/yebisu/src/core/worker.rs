@@ -147,7 +147,10 @@ pub(super) fn run(
             "Herdr 2 terminal no longer exists".into(),
         ));
     }
-    let size = Size::new(80, 24)?;
+    let size = match column.first_size() {
+        Some(size) => size,
+        None => Size::new(80, 24)?,
+    };
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let size = {
         let mut initial = size;

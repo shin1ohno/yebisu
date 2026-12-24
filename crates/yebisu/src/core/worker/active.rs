@@ -6,7 +6,7 @@ use crate::core::{
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
+use sheprd_backend::{Backend as _, Role, Size, Terminal as _, TerminalId};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
 
 #[derive(Default)]
@@ -55,15 +55,27 @@ impl Active {
                 (vec![Some(fixed); saved.ids.len()], fixed)
             } else {
                 // Each pane starts at its own rect; a pane hidden by the
-                // one-pane rule starts at the drawn pane's size.
+                // one-pane rule keeps the size its terminal has.
                 let sizes = screen::sizes(size, saved, column)?;
                 let drawn = sizes.get(saved.active).copied().flatten().unwrap_or(size);
                 (sizes, drawn)
             };
+            let listed = if sizes.contains(&None) {
+                backend.core().list(false)?.terminals
+            } else {
+                Vec::new()
+            };
+            let kept = |id: &TerminalId| {
+                listed
+                    .iter()
+                    .find(|terminal| terminal.address == id.as_str())
+                    .and_then(|terminal| Size::new(terminal.cols, terminal.rows).ok())
+                    .unwrap_or(drawn)
+            };
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             for (id, initial) in saved.ids.iter().zip(&sizes) {
-                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
+                match backend.attach(id, initial.unwrap_or_else(|| kept(id)), Role::Active) {
                     Ok(terminal) => terminals.push(terminal),
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());

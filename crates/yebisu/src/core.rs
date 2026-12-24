@@ -1,5 +1,7 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
 mod attach;
+#[cfg(all(test, unix))]
+mod attach_size_tests;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(target_os = "ios")]
@@ -401,6 +403,8 @@ pub(crate) struct Session {
     /// The diagnostics code of the failure that ended the worker; unset
     /// while it runs and when it stopped without one (`ended_code`).
     ended: Arc<OnceLock<&'static str>>,
+    /// Carries the latest size asked for to the worker's first attach.
+    column: crate::shell::single_pane::Mailbox,
     /// The worker's connection once dialed, for `check_liveness`.
     connection: liveness::Connection,
 }
@@ -547,6 +551,7 @@ impl Session {
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();
         let retire_host = host.clone();
+        let sizes = column.clone();
         std::thread::Builder::new()
             .name("yebisu-core".into())
             .spawn(move || {
@@ -683,6 +688,7 @@ impl Session {
             removal,
             finished,
             ended,
+            column: sizes,
             connection,
         })
     }
@@ -811,12 +817,20 @@ impl Session {
     }
 
     pub fn send(&self, command: Command) -> crate::Result<()> {
+        let size = match &command {
+            Command::Resize(size) => Some(*size),
+            _ => None,
+        };
         self.queue
             .try_send(Queued {
                 command,
                 input_epoch: self.input_epoch.load(Ordering::Acquire),
             })
-            .map_err(|_| crate::Error::CoreQueue)
+            .map_err(|_| crate::Error::CoreQueue)?;
+        if let Some(size) = size {
+            self.column.note_size(size);
+        }
+        Ok(())
     }
 }
 
