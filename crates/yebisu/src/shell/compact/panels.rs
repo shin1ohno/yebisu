@@ -64,6 +64,10 @@ impl Smoke {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(self.shell.indicators.compact_sidebar.handle())
+                            .on_scroll(cx.listener(|this, event, window, cx| {
+                                this.pull_sidebar(event, true, window, cx);
+                            }))
+                            .children(self.render_pull_hint())
                             .child(list)
                             .child(self.shell.indicators.compact_sidebar.thumb())
                             .on_click(cx.listener(move |this, _, _, cx| {

@@ -238,6 +238,7 @@ impl Smoke {
             .when(row.folded, |button| button.child(row.helpers.to_string()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.sidebar.toggle_family(&id);
+                this.save_recents(cx);
                 cx.notify();
             }))
             .into_any_element()

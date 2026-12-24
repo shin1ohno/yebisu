@@ -505,6 +505,10 @@ impl Smoke {
                         // A rename's row scrolls into view (issue #143 B-5).
                         .overflow_y_scroll()
                         .track_scroll(&self.shell.rename.sidebar_scroll)
+                        .on_scroll(cx.listener(|this, event, window, cx| {
+                            this.pull_sidebar(event, false, window, cx);
+                        }))
+                        .children(self.render_pull_hint())
                         .child(list)
                         .child(self.shell.indicators.sidebar.thumb()),
                 )

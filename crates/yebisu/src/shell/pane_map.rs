@@ -14,8 +14,9 @@ pub(crate) struct PaneMapState {
 
 impl Smoke {
     /// Runs on the 33 ms app timer.
-    pub(crate) fn poll_pane_map(&mut self, _cx: &mut Context<Self>) {
+    pub(crate) fn poll_pane_map(&mut self, cx: &mut Context<Self>) {
         self.note_layout();
+        self.note_recent(cx);
     }
 
     pub(crate) fn render_pane_map(

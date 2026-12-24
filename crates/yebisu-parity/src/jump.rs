@@ -10,8 +10,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod fold;
+mod pull;
 mod recent;
 pub use fold::fold;
+pub use pull::{PULL, Pull};
 pub use recent::{RECENT, Recent, Recents};
 
 /// The most hits a search gives.
