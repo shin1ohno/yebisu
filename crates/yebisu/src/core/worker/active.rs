@@ -2,12 +2,13 @@
 //! out of `worker.rs` to keep it under the 1,000-line rule (#144 D2).
 use super::active_layout;
 use crate::core::{
-    ended,
+    Backend, ended,
     screen::{self, Screen},
     store::{Saved, Workspace},
+    terminal::CoreTerminal,
 };
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
-use sheprd_core_client::{CoreBackend, CoreTerminal};
+use sheprd_backend::{Size, Terminal as _};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
@@ -27,7 +28,7 @@ impl Active {
     /// leaves the layout, and a tab left empty closes (`ended`). The caller
     /// saves the layout. Any other failure is the connection's.
     pub(super) fn attach(
-        backend: &CoreBackend,
+        backend: &Backend,
         workspace: &mut Workspace,
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
@@ -40,7 +41,7 @@ impl Active {
     }
 
     pub(in crate::core) fn attach_fixed(
-        backend: &CoreBackend,
+        backend: &Backend,
         workspace: &mut Workspace,
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
@@ -63,7 +64,7 @@ impl Active {
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             for (id, initial) in saved.ids.iter().zip(&sizes) {
-                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
+                match backend.attach(id, initial.unwrap_or(drawn)) {
                     Ok(terminal) => terminals.push(terminal),
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());
@@ -161,6 +162,14 @@ impl Active {
             self.terminals[next].focus(true)?;
         }
         Ok(())
+    }
+
+    /// When a live terminal has something to do though no bytes come.
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.terminals
+            .iter()
+            .filter_map(CoreTerminal::deadline)
+            .min()
     }
 
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -403,7 +412,7 @@ struct RetainedFixture {
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 pub(in crate::core) fn retain_fixture(
     qa: &crate::history_device::HistoryQa,
-    backend: &CoreBackend,
+    backend: &Backend,
     host: &str,
     workspace: &Workspace,
     lease: super::super::history_device::FixtureLease,
@@ -413,7 +422,7 @@ pub(in crate::core) fn retain_fixture(
     let identity = crate::history_device::ReconnectIdentity {
         run_id: qa.manifest.run_id.clone(),
         host: host.to_owned(),
-        core_id: backend.core().hello().core.id.clone(),
+        core_id: backend.hello().core.id.clone(),
         terminals: workspace
             .tabs
             .iter()
@@ -443,7 +452,7 @@ pub(in crate::core) fn retain_fixture(
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 pub(in crate::core) fn restore_fixture(
     qa: &crate::history_device::HistoryQa,
-    backend: &CoreBackend,
+    backend: &Backend,
     host: &str,
     connection_id: u64,
 ) -> crate::Result<Option<(Workspace, super::super::history_device::FixtureLease, Size)>> {
@@ -452,7 +461,7 @@ pub(in crate::core) fn restore_fixture(
     };
     identity.run_id = qa.manifest.run_id.clone();
     identity.host = host.to_owned();
-    identity.core_id = backend.core().hello().core.id.clone();
+    identity.core_id = backend.hello().core.id.clone();
     let payload = crate::history_device::take_reconnect(&qa.launch_id, &identity)?.ok_or(
         crate::Error::HistoryObservation("reconnect fixture missing"),
     )?;
@@ -466,7 +475,7 @@ pub(in crate::core) fn restore_fixture(
     }
     super::super::history_device::verify_fixture_list(
         &retained.workspace,
-        &backend.core().list(true)?.terminals,
+        &backend.list(true)?.terminals,
     )?;
     retained.lease.backend = backend.clone();
     let RetainedFixture {
@@ -490,7 +499,7 @@ impl Drop for FixtureRunGuard {
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 pub(super) fn prepare_fixture(
     qa: &crate::history_device::HistoryQa,
-    backend: &CoreBackend,
+    backend: &Backend,
     host: &str,
     generation: u64,
 ) -> crate::Result<(
@@ -501,13 +510,13 @@ pub(super) fn prepare_fixture(
 )> {
     if let Some((workspace, lease, size)) = restore_fixture(qa, backend, host, generation)? {
         qa.record(serde_json::json!({"kind":"reconnect-start", "host":host,
-            "core_id":backend.core().hello().core.id, "connection_id":generation}))?;
+            "core_id":backend.hello().core.id, "connection_id":generation}))?;
         Ok((workspace, Some(lease), true, Some(size)))
     } else {
         let (workspace, lease) =
             super::super::history_device::fixture_workspace(backend, &qa.manifest)?;
         qa.record(serde_json::json!({
-            "kind": "fixture-spawned", "host": host, "core_id": backend.core().hello().core.id,
+            "kind": "fixture-spawned", "host": host, "core_id": backend.hello().core.id,
             "connection_id": generation,
             "terminal_ids": workspace.tabs.iter().flat_map(|tab| &tab.layout.ids).map(|id| id.as_str()).collect::<Vec<_>>(),
             "tab_ids": workspace.tabs.iter().map(|tab| &tab.id).collect::<Vec<_>>()

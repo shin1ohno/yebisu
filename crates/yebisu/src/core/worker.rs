@@ -1,18 +1,19 @@
 use super::{
-    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
+    Backend, Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
-    screen, sort_sessions,
+    receipt::{ReceiptPlan, Receipts},
+    screen,
+    signal::Signal,
+    sort_sessions,
+    status::StatusMailbox,
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::{Size, Terminal as _};
-use sheprd_core_client::{
-    CoreBackend,
-    wire::{Run, Terminal as ListedTerminal},
-};
+use sheprd_core_client::wire::{Run, Terminal as ListedTerminal};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -37,14 +38,42 @@ use vacating::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_s
 pub(super) use active::Active;
 use panes::{Done, Panes};
 
+/// How a worker runs; the application's is the default.
+pub(super) struct WorkerPlan {
+    pub(super) receipts: ReceiptPlan,
+    /// The longest wait though nothing concerns the worker. Nothing relies
+    /// on it: tests make it a minute.
+    pub(super) idle: Duration,
+}
+
+impl Default for WorkerPlan {
+    fn default() -> Self {
+        Self {
+            receipts: ReceiptPlan::default(),
+            idle: Duration::from_secs(5),
+        }
+    }
+}
+
+/// What wakes the worker, and what it reads beside its panes.
+#[derive(Default)]
+pub(super) struct Hooks {
+    /// Raised for every command, for the connection's bytes and its end, and
+    /// for each mailbox the loop reads.
+    pub(super) signal: Signal,
+    /// The program each terminal runs, for the typing hint.
+    pub(super) programs: StatusMailbox,
+    pub(super) plan: WorkerPlan,
+}
+
 pub(super) fn run(
-    backend: CoreBackend,
+    backend: Backend,
     target: SessionTarget,
     generation: u64,
     outputs: (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
     controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool),
     (commands, doc_io): (Receiver<Queued>, Option<(DocMailbox, DocWriter)>),
-    root: Option<PathBuf>,
+    (root, hooks): (Option<PathBuf>, Hooks),
 ) -> crate::Result<()> {
     let SessionTarget {
         host,
@@ -75,7 +104,16 @@ pub(super) fn run(
     let connected_at = Instant::now();
     let (stop, input_epoch, column, writes_ready) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
-    let mut uploads = super::paste::Uploads::default();
+    let Hooks {
+        signal,
+        programs,
+        plan,
+    } = hooks;
+    // Before the first read of a pane: what arrives from here on is heard.
+    backend.listen(signal.clone());
+    let receipts = Receipts::start(plan.receipts, &backend, inbox);
+    let mut inputs = 0;
+    let mut uploads = super::paste::Uploads::new(signal.clone());
     let storage = store::LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -102,7 +140,7 @@ pub(super) fn run(
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
-    let available = backend.core().list(false)?.terminals;
+    let available = backend.list(false)?.terminals;
     if qa_active {
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         super::history_device::verify_fixture_list(&workspace, &available)?;
@@ -116,7 +154,7 @@ pub(super) fn run(
     let mut doc_seen = 0;
     let first = doc_mailbox
         .as_ref()
-        .and_then(|mailbox| mailbox.first(&mut doc_seen, stop));
+        .and_then(|mailbox| mailbox.first(&mut doc_seen, stop, &signal));
     #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "after-read");
     if stop.load(Ordering::Acquire) {
@@ -162,6 +200,9 @@ pub(super) fn run(
         return Ok(());
     }
     writes_ready.store(true, Ordering::Release);
+    if let Some(writer) = &doc_writer {
+        writer.ready();
+    }
     // Attaching first drops what finished while no client was attached.
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
@@ -188,9 +229,10 @@ pub(super) fn run(
     sort_sessions(&mut sessions);
     drop(storage);
     let mut published_epoch = None;
-    let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
+    // The focused pane's program as last published.
+    let mut program = None;
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
     while !stop.load(Ordering::Acquire) {
@@ -198,7 +240,7 @@ pub(super) fn run(
         pass_timing::pass_begins();
         // With every pane ended nothing reads a stream, yet a lost link is
         // still the session's end and must reach the view.
-        if backend.core().is_lost() {
+        if backend.is_lost() {
             return Err(sheprd_core_client::Error::Lost.into());
         }
         let mut changed = false;
@@ -272,21 +314,14 @@ pub(super) fn run(
             }
             match command.command {
                 Command::Input(destination, event) => {
+                    // Counted whether it is written or refused below.
+                    inputs += 1;
                     let Some(saved) = active_layout(&workspace) else {
                         continue;
                     };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
                     if queued_epoch == input_epoch.load(Ordering::Acquire)
                         && !active.screens[saved.active].ended
-                        && crate::terminal_input::destination(&current, generation).as_ref()
+                        && screen::destination(&active.screens, saved, generation, epoch).as_ref()
                             == Some(&destination)
                     {
                         #[cfg(test)]
@@ -306,17 +341,8 @@ pub(super) fn run(
                     let Some(saved) = active_layout(&workspace) else {
                         continue;
                     };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
                     if queued_epoch == input_epoch.load(Ordering::Acquire)
-                        && crate::terminal_input::destination(&current, generation).as_ref()
+                        && screen::destination(&active.screens, saved, generation, epoch).as_ref()
                             == Some(&destination)
                         && let Some(index) = saved.ids.iter().position(|id| id.as_str() == pane)
                         && active
@@ -344,7 +370,7 @@ pub(super) fn run(
                     // Fixture-only ordered RPC, followed by producer return. The
                     // receiver still requires transport Drop + full EOF transcript.
                     // A list reply alone is neither a writer fence nor a PTY drain.
-                    backend.core().list(true)?;
+                    backend.list(true)?;
                     ack.send(key).map_err(|_| crate::Error::CoreState)?;
                     return Ok(());
                 }
@@ -358,18 +384,9 @@ pub(super) fn run(
                         super::paste::reject(ticket, reply, "Paste cancelled: tab closed");
                         continue;
                     };
-                    let current = screen::publish(
-                        &active.screens,
-                        saved,
-                        size,
-                        generation,
-                        revision,
-                        epoch,
-                        column.latest(),
-                    );
                     if queued_epoch == input_epoch.load(Ordering::Acquire)
                         && !active.screens[saved.active].ended
-                        && crate::terminal_input::destination(&current, generation).as_ref()
+                        && screen::destination(&active.screens, saved, generation, epoch).as_ref()
                             == Some(&destination)
                     {
                         uploads.start(
@@ -613,6 +630,11 @@ pub(super) fn run(
                 _ => {}
             }
         }
+        if let Some(saved) = active_layout(&workspace)
+            && let Some(id) = saved.ids.get(saved.active)
+        {
+            receipts.sent(inputs, id.as_str());
+        }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
@@ -620,12 +642,15 @@ pub(super) fn run(
             }
             changed = true;
         }
+        // Whether the history gate read the panes, at its own pace.
+        #[cfg_attr(all(not(test), target_abi = "sim"), allow(unused_mut))]
+        let mut gated = false;
         if let Some(saved) = active_layout(&workspace) {
             if changed {
                 active.resize(saved, size, column.latest())?;
             }
             #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-            let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)
+            if let (Some(qa), Some(gate)) = (&qa, &mut gate)
                 && !gate.progress.finished()
             {
                 #[cfg(test)]
@@ -633,14 +658,10 @@ pub(super) fn run(
                 changed |= gate.poll(&mut active, qa, generation, epoch, qa_rows)?;
                 #[cfg(test)]
                 pass_timing::gate_ends(timing);
-                true
-            } else {
-                false
-            };
-            #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
-            let qa_drained = false;
-            if !qa_drained {
-                changed |= poll::drain(&mut active, &mut pass, &mut epoch)?;
+                gated = true;
+            }
+            if !gated {
+                changed |= poll::drain(&mut active, &mut epoch)?;
             }
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -700,17 +721,8 @@ pub(super) fn run(
             }
         }
         if let Some(saved) = active_layout(&workspace) {
-            let current = screen::publish(
-                &active.screens,
-                saved,
-                size,
-                generation,
-                revision,
-                epoch,
-                column.latest(),
-            );
             let destination = (!active.screens[saved.active].ended)
-                .then(|| crate::terminal_input::destination(&current, generation))
+                .then(|| screen::destination(&active.screens, saved, generation, epoch))
                 .flatten();
             uploads.drain(
                 destination.as_ref(),
@@ -719,8 +731,11 @@ pub(super) fn run(
                 stop.load(Ordering::Acquire),
             );
         }
-        if active.screens.iter().all(|screen| screen.ended) {
-            std::thread::sleep(Duration::from_millis(16));
+        let runs = active_layout(&workspace)
+            .and_then(|saved| programs.program(saved.ids.get(saved.active)?.as_str()));
+        if runs != program {
+            program = runs;
+            changed = true;
         }
         if changed {
             revision += 1;
@@ -734,7 +749,7 @@ pub(super) fn run(
                     live
                 },
                 |saved| {
-                    screen::publish(
+                    let mut live = screen::publish(
                         &active.screens,
                         saved,
                         size,
@@ -742,7 +757,9 @@ pub(super) fn run(
                         revision,
                         epoch,
                         column.latest(),
-                    )
+                    );
+                    live.typing.program.clone_from(&program);
+                    live
                 },
             );
             if let Some(error) = command_error {
@@ -756,6 +773,7 @@ pub(super) fn run(
                     publish_sessions(session_list, epoch, &sessions);
                     published_epoch = Some(epoch);
                 }
+                live.received = receipts.received();
                 *inbox = live;
             }
         } else if let Some(error) = command_error
@@ -771,6 +789,14 @@ pub(super) fn run(
         {
             publish_sessions(session_list, epoch, &sessions);
             inbox.dirty = true;
+        }
+        // Everything the next pass reads raises the signal; what a terminal
+        // or the vacancy does by the clock alone names its time.
+        if !gated {
+            let now = Instant::now();
+            let idle = if qa_active { poll::QA_PACE } else { plan.idle };
+            let clocks = active.deadline().into_iter().chain(watch.retry());
+            signal.wait_until(clocks.fold(now + idle, Instant::min));
         }
     }
     Ok(())
@@ -819,8 +845,8 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .map(|tab| &mut tab.layout)
 }
 
-fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {
-    let terminal = backend.core().run(&Run {
+fn spawn_tab(backend: &Backend) -> crate::Result<Tab> {
+    let terminal = backend.run(&Run {
         keep: true,
         ..Run::default()
     })?;

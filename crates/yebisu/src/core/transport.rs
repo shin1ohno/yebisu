@@ -4,7 +4,7 @@
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
 //! tests drive `et/transport.rs` with a fake client.
-use super::{dial, history, ssh_stream};
+use super::{Backend, dial, ssh_stream, stream};
 use crate::et::{
     destination,
     registry::{self, Revisions},
@@ -12,10 +12,9 @@ use crate::et::{
     settings,
     transport::{self as et_transport, Env, Host},
 };
-use sheprd_core_client::{Core, CoreBackend};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
+pub(crate) fn connect(host: &str, session: &str) -> crate::Result<Backend> {
     #[cfg(not(target_abi = "sim"))]
     if let Some(qa) = crate::history_device::active()
         && (qa.manifest.host != host || qa.manifest.core_session != session)
@@ -69,7 +68,8 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     })?;
     et_transport::core_over(
         dialed,
-        |stream| Ok(history::backend(Core::over(stream)?)),
+        // An ET stream's own reads time out every 10 ms.
+        |stream| Backend::carried(stream, Arc::new(stream::Polled)),
         over_ssh,
         || dial::dial(host, &command),
     )
@@ -78,8 +78,8 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
 /// Herdr 2 over an SSH exec channel, as every link was dialed before ET.
 fn over_ssh(
     (stream, tunnel): (std::os::unix::net::UnixStream, herdr_ssh::Tunnel),
-) -> crate::Result<CoreBackend> {
-    stream.set_read_timeout(Some(Duration::from_millis(10)))?;
+) -> crate::Result<Backend> {
+    // Reads never wait here: `Backend::over` sleeps before them.
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let stream = ssh_stream::SshStream { stream, tunnel };
     #[cfg(not(target_abi = "sim"))]
@@ -87,7 +87,7 @@ fn over_ssh(
         super::connect_history_stream(stream, crate::history_device::active().is_some())
     }
     #[cfg(target_abi = "sim")]
-    Ok(history::backend(Core::over(stream)?))
+    Backend::over(stream)
 }
 
 /// Whether the saved `host` is reached through jumps; unknown counts as

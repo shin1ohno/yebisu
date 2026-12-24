@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 
-fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
+fn dial_core(host: &str, session: &str) -> crate::Result<crate::core::Backend> {
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::offline_doc_qa::enabled() {
         return crate::core_mock::connect_offline_qa(host);
@@ -189,7 +189,7 @@ impl Smoke {
     pub(crate) fn connect_core_using(
         &mut self,
         cx: &mut Context<Self>,
-        connect: impl FnOnce(&str) -> crate::Result<sheprd_core_client::CoreBackend> + Send + 'static,
+        connect: impl FnOnce(&str) -> crate::Result<crate::core::Backend> + Send + 'static,
     ) {
         let target = SessionTarget {
             host: self.core_host(),
@@ -213,9 +213,7 @@ impl Smoke {
         &mut self,
         target: SessionTarget,
         cx: &mut Context<Self>,
-        connect: impl FnOnce(&str, &str) -> crate::Result<sheprd_core_client::CoreBackend>
-        + Send
-        + 'static,
+        connect: impl FnOnce(&str, &str) -> crate::Result<crate::core::Backend> + Send + 'static,
     ) -> crate::Result<()> {
         self.select_host_kind(&target.host, HerdrKind::Herdr2);
         self.actions.palette.retire();
@@ -388,9 +386,7 @@ impl TerminalView {
         &mut self,
         target: SessionTarget,
         column: crate::shell::single_pane::Mailbox,
-        connect: impl FnOnce(&str, &str) -> crate::Result<sheprd_core_client::CoreBackend>
-        + Send
-        + 'static,
+        connect: impl FnOnce(&str, &str) -> crate::Result<crate::core::Backend> + Send + 'static,
     ) -> crate::Result<()> {
         let discovery = self
             .core

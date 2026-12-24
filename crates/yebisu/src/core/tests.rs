@@ -407,22 +407,26 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
 
 #[test]
 fn run_after_saved_attach_never_reuses_existing_terminal_id() -> crate::Result<()> {
-    use sheprd_backend::{Backend as _, Role, Size, Spawn};
+    use sheprd_backend::{Size, Spawn, TerminalId};
     let (backend, _) = crate::core_mock::recorded(false)?;
-    let existing = backend.terminals()?;
-    let saved = existing.first().ok_or(crate::Error::CoreState)?.id.clone();
-    let _attachment = backend.attach(&saved, Size::new(80, 24)?, Role::Active)?;
+    let existing = backend.list(false)?.terminals;
+    let saved = existing.first().ok_or(crate::Error::CoreState)?;
+    let saved = TerminalId::new(saved.address.clone())?;
+    let _attachment = backend.attach(&saved, Size::new(80, 24)?)?;
     let created = backend.spawn(&Spawn::default())?;
     assert!(
-        existing.iter().all(|terminal| terminal.id != created.id),
+        existing
+            .iter()
+            .all(|terminal| terminal.address != created.id.as_str()),
         "new split terminal {} duplicates a saved/existing terminal",
         created.id
     );
     assert!(
         backend
-            .terminals()?
+            .list(false)?
+            .terminals
             .iter()
-            .any(|terminal| terminal.id == created.id)
+            .any(|terminal| terminal.address == created.id.as_str())
     );
     Ok(())
 }

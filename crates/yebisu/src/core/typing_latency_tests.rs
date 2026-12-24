@@ -6,7 +6,8 @@
 //! --ignored --nocapture --test-threads=1`. `docs/typing-latency.md` holds
 //! the numbers.
 use super::{
-    Command, Discovery, Session, SessionTarget, herdr_doc_sync, space_fleet::Fleet, status,
+    Command, Discovery, Session, SessionTarget, herdr_doc_sync, receipt::ReceiptPlan,
+    space_fleet::Fleet, status, worker::WorkerPlan,
 };
 use crate::live::Live;
 use sheprd_backend::{ClientPaneInputEvent, Size};
@@ -125,12 +126,9 @@ impl Drop for Proxy {
 }
 
 /// The client's stream as the app reads an SSH channel's.
-fn connect(client: UnixStream) -> crate::Result<sheprd_core_client::CoreBackend> {
-    client.set_read_timeout(Some(Duration::from_millis(10)))?;
+fn connect(client: UnixStream) -> crate::Result<super::Backend> {
     client.set_write_timeout(Some(Duration::from_secs(5)))?;
-    Ok(super::history::backend(sheprd_core_client::Core::over(
-        client,
-    )?))
+    super::Backend::over(client)
 }
 
 struct Bench {
@@ -162,11 +160,15 @@ impl Bench {
             (
                 status::PollPlan {
                     source: status::StatusSource::Core,
-                    period: status::STATUS_POLL,
+                    period: status::STATUS_GAP,
                 },
                 herdr_doc_sync::DocPlan {
                     source: herdr_doc_sync::DocSource::Core,
                     period: herdr_doc_sync::DOC_POLL,
+                },
+                WorkerPlan {
+                    receipts: ReceiptPlan::Ask,
+                    ..WorkerPlan::default()
                 },
             ),
             Discovery::default(),
@@ -348,6 +350,63 @@ fn switches() -> BTreeMap<(String, String), u64> {
         }
     }
     found
+}
+
+/// The real core answers the request behind a key though the program neither
+/// echoes nor even reads it, and is asked nothing while nobody types.
+#[test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn receipts_come_from_the_core_and_never_overtake_a_key() {
+    const KEYS: usize = 200;
+    let bench = Bench::start();
+    let asks = |seen: &Seen| {
+        let method: &[u8] = b"\"terminal.get\"";
+        seen.channel == 0 && seen.bytes.windows(method.len()).any(|part| part == method)
+    };
+    let received = |what: &str| {
+        let (inputs, started) = (bench.session.inputs(), Instant::now());
+        while bench.live().received < inputs {
+            assert!(started.elapsed() < BOUND, "{what}");
+            std::thread::sleep(Duration::from_micros(20));
+        }
+        assert_eq!(bench.live().received, inputs, "{what}");
+    };
+    bench.text("stty -echo; exec sleep 600\r");
+    received("the command");
+    std::thread::sleep(Duration::from_millis(500));
+    while bench.proxy.up.try_recv().is_ok() {}
+    while bench.proxy.down.try_recv().is_ok() {}
+    let mut times = Vec::new();
+    for _ in 0..KEYS {
+        let sent = Instant::now();
+        bench.text("k");
+        received("a key nobody reads");
+        times.push(sent.elapsed().as_secs_f64() * 1e3);
+    }
+    // One request behind each key, with every key so far before it.
+    let (mut keys, mut asked) = (0, Vec::new());
+    for seen in bench.proxy.up.try_iter() {
+        if seen.channel != 0 && seen.kind == Kind::Data {
+            keys += 1;
+        } else if asks(&seen) {
+            asked.push(keys);
+        }
+    }
+    assert_eq!(asked, (1..=KEYS).collect::<Vec<_>>());
+    let shown = bench.proxy.down.try_iter().any(|seen| {
+        seen.channel != 0
+            && !seen.bytes.is_empty()
+            && seen.kind == Kind::Data
+            && !seen.bytes.starts_with(b"{")
+    });
+    assert!(!shown, "fixture: the program echoed");
+    println!("| ms | keys | mean | p50 | p95 | max |\n|---|---|---|---|---|---|");
+    row("send to receipt, no echo", times);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        !bench.proxy.up.try_iter().any(|seen| asks(&seen)),
+        "asked at rest"
+    );
 }
 
 #[test]

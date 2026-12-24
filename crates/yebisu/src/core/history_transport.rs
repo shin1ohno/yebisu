@@ -3,6 +3,7 @@ use sheprd_core_client::frame::{HEADER, Kind, MAX_PAYLOAD};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
+    os::fd::{AsFd, BorrowedFd},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -436,6 +437,12 @@ impl<S> Observed<S> {
             Ok(mut accounting) => accounting.feed(inbound, bytes),
             Err(_) => self.lost.store(true, Ordering::Release),
         }
+    }
+}
+
+impl<S: AsFd> AsFd for Observed<S> {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.inner.as_fd()
     }
 }
 

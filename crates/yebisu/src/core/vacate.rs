@@ -333,6 +333,11 @@ impl Watch {
         }
     }
 
+    /// When `due` may be true again though nothing else happens.
+    pub(super) fn retry(&self) -> Option<Instant> {
+        self.retry
+    }
+
     /// A terminal still runs in the space: look again after `GRACE`.
     pub(super) fn busy(&mut self, now: Instant) {
         self.retry = Some(now + GRACE);

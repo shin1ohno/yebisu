@@ -8,6 +8,22 @@ use std::{
     sync::{Arc, OnceLock, atomic::AtomicU64},
 };
 
+/// What the focused pane says about typing beside its cells, as of the
+/// `surface` it is published with. `None` is unknown: always over Herdr 1.
+// Read by the predicted echo, which the views do not draw yet.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypingHint {
+    /// The foreground program. It comes up to 500 ms after the program and
+    /// misses short ones, so nothing may rely on it.
+    pub program: Option<String>,
+    /// Line editors keep bracketed paste on while they read a line, and it is
+    /// off under `read -s` and getpass: off is a reason not to echo, on is no
+    /// proof that a key will be echoed.
+    pub bracketed_paste: Option<bool>,
+    pub alternate_screen: Option<bool>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Live {
     pub notifications: crate::notifications::Inbox,
@@ -25,6 +41,16 @@ pub(crate) struct Live {
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
     pub keyboard_report_all: bool,
+    /// Herdr 2: with `surface`, what it does not draw.
+    // Read by the predicted echo, as `received` is.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub typing: TypingHint,
+    /// Herdr 2: how many of this connection's input commands the server had
+    /// read when it last said so (`core/receipt.rs`), counted as
+    /// `core::Session::inputs` counts them. It only grows; 0 also over a
+    /// server that sends no receipts.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub received: u64,
     pub status: String,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.
     pub version_mismatch: Arc<OnceLock<VersionMismatch>>,

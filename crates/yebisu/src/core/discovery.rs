@@ -1,6 +1,8 @@
 //! Background Herdr 2 space discovery script and polling thread.
 #[cfg(all(target_os = "ios", not(test)))]
-use super::{Live, SessionList, due_vacancies, record_discovery, retire_vacant, vacate};
+use super::{
+    Live, SessionList, due_vacancies, record_discovery, retire_vacant, signal::Signal, vacate,
+};
 #[cfg(all(target_os = "ios", not(test)))]
 use std::sync::{
     Arc, Mutex,
@@ -25,6 +27,26 @@ exit 0
 "#,
 );
 
+/// How long the poll rests between two runs.
+#[cfg(all(target_os = "ios", not(test)))]
+const DISCOVERY_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The running poll. Dropping it (the worker returned) stops it, a rest
+/// between two runs at once; it does not wait for the thread.
+#[cfg(all(target_os = "ios", not(test)))]
+pub(super) struct DiscoveryPoll {
+    stop: Arc<AtomicBool>,
+    woken: Signal,
+}
+
+#[cfg(all(target_os = "ios", not(test)))]
+impl Drop for DiscoveryPoll {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.woken.raise();
+    }
+}
+
 #[cfg(all(target_os = "ios", not(test)))]
 pub(super) fn start_discovery(
     (host, current): (String, String),
@@ -32,10 +54,18 @@ pub(super) fn start_discovery(
     mailbox: SessionList,
     inbox: Arc<Mutex<Live>>,
     stop: Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    use std::{thread, time::Duration};
+) -> std::io::Result<DiscoveryPoll> {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
 
     let stopper = vacate::stopper(&host);
+    let woken = Signal::default();
+    let poll = DiscoveryPoll {
+        stop: Arc::clone(&stop),
+        woken: woken.clone(),
+    };
     thread::Builder::new()
         .name("yebisu-core-discovery".into())
         .spawn(move || {
@@ -61,7 +91,7 @@ pub(super) fn start_discovery(
                 // server is stopped (if still empty) and its row leaves the
                 // sidebar. A failure is the screen's notice until the space
                 // goes or the user acts.
-                for vacant in due_vacancies(&mailbox, std::time::Instant::now(), &current) {
+                for vacant in due_vacancies(&mailbox, Instant::now(), &current) {
                     if stopped() {
                         break;
                     }
@@ -78,14 +108,11 @@ pub(super) fn start_discovery(
                         live.dirty = true;
                     }
                 }
-                // The active session still uses its own one-second listing.
-                for _ in 0..50 {
-                    if stopped() {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(100));
+                // The active session follows its own core (`status.rs`).
+                if !stopped() {
+                    woken.wait_until(Instant::now() + DISCOVERY_POLL);
                 }
             }
         })
-        .map(drop)
+        .map(|_| poll)
 }

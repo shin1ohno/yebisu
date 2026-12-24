@@ -3,12 +3,11 @@
 use super::publish_sessions;
 use crate::{
     core::{
-        SessionInfo, SessionList, store,
+        Backend, SessionInfo, SessionList, store,
         vacate::{self, Removal},
     },
     live::Live,
 };
-use sheprd_core_client::CoreBackend;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -27,12 +26,12 @@ pub(super) enum Vacated {
 /// Stops the space's server when, in a list taken just now, no terminal has a
 /// state other than finished. Only a lost connection is an error here.
 pub(super) fn vacate_space(
-    backend: &CoreBackend,
+    backend: &Backend,
     stopper: &vacate::Stopper,
     name: &str,
     connected_at: Instant,
 ) -> crate::Result<Vacated> {
-    let list = backend.core().list(false)?;
+    let list = backend.list(false)?;
     if !vacate::vacant(0, &list.terminals) {
         return Ok(Vacated::Busy);
     }
@@ -43,7 +42,7 @@ pub(super) fn vacate_space(
         .unwrap_or(u64::MAX)
         .saturating_sub(1000);
     let expect = vacate::Expect {
-        core_id: backend.core().hello().core.id.clone(),
+        core_id: backend.hello().core.id.clone(),
         pid: None,
         min_uptime_ms: Some(age),
         end: Vec::new(),

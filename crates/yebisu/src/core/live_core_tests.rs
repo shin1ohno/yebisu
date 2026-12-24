@@ -91,7 +91,7 @@ impl Sandbox {
 
     /// `hc connect --session live` on a socket pair, as SSH carries it for
     /// the iPad: the protocol over the bridge's standard input and output.
-    fn bridge(&mut self) -> sheprd_core_client::CoreBackend {
+    fn bridge(&mut self) -> Backend {
         let (ours, theirs) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
         let input = theirs.try_clone().unwrap_or_else(|e| panic!("clone: {e}"));
         let child = Self::command(&self.binary, &self.vars)
@@ -102,12 +102,9 @@ impl Sandbox {
             .spawn()
             .unwrap_or_else(|e| panic!("hc connect: {e}"));
         self.bridges.push(child);
-        ours.set_read_timeout(Some(Duration::from_millis(10)))
-            .unwrap_or_else(|e| panic!("read timeout: {e}"));
         ours.set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap_or_else(|e| panic!("write timeout: {e}"));
-        let core = sheprd_core_client::Core::over(ours).unwrap_or_else(|e| panic!("hello: {e}"));
-        sheprd_core_client::CoreBackend::new(core, 10000)
+        Backend::over(ours).unwrap_or_else(|e| panic!("hello: {e}"))
     }
 
     /// The network drops: the bridges this test started end; the core and

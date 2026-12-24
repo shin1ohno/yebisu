@@ -7,7 +7,7 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    Backend, DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     pane_tree::Node,
@@ -16,7 +16,7 @@ use super::{
 use crate::shell::herdr2_frame::{names, session::one_line};
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
-use sheprd_core_client::{CoreBackend, wire::Run};
+use sheprd_core_client::wire::Run;
 use std::collections::{BTreeMap, HashSet};
 
 /// Why New space is refused: the document cannot be written (Q6).
@@ -194,7 +194,7 @@ impl DocTabs {
     /// drawn when the document read after the write has it.
     pub(super) fn new_tab(
         &mut self,
-        backend: &CoreBackend,
+        backend: &Backend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
     ) -> crate::Result<()> {
@@ -221,7 +221,7 @@ impl DocTabs {
     /// the new terminal's. Refused while the document cannot be written.
     pub(super) fn new_space(
         &mut self,
-        backend: &CoreBackend,
+        backend: &Backend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
     ) -> crate::Result<()> {
@@ -272,7 +272,7 @@ impl DocTabs {
     /// (`reconcile_live`), another machine's does not.
     pub(super) fn close_space(
         &self,
-        backend: &CoreBackend,
+        backend: &Backend,
         writer: Option<&DocWriter>,
         id: &str,
     ) -> crate::Result<()> {
@@ -294,7 +294,7 @@ impl DocTabs {
         writer.send(Intent::RemoveSpace { id: id.to_owned() })?;
         let mut failed = 0;
         for address in &ending {
-            if let Err(error) = backend.core().kill(address) {
+            if let Err(error) = backend.kill(address) {
                 tracing::warn!(%error, "Herdr 2 Close Space kill");
                 failed += 1;
             }
@@ -770,11 +770,11 @@ fn labels<'a>(space: &'a str, tab: &'a str) -> BTreeMap<&'static str, &'a str> {
 }
 
 fn run(
-    backend: &CoreBackend,
+    backend: &Backend,
     space: &str,
     tab: &str,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
-    Ok(backend.core().run(&Run {
+    Ok(backend.run(&Run {
         keep: true,
         labels: labels(space, tab),
         ..Run::default()

@@ -164,7 +164,17 @@ fn normal_worker_creates_no_history_fixture_terminals() -> crate::Result<()> {
             (&live, &sessions, &removal),
             (&worker_stop, &epoch, &column, &worker_ready),
             (receiver, None),
-            None,
+            (
+                None,
+                super::worker::Hooks {
+                    // The test sets `stop` without the session's signal.
+                    plan: super::worker::WorkerPlan {
+                        idle: Duration::from_millis(10),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ),
         )
     });
     let deadline = Instant::now() + Duration::from_secs(20);
