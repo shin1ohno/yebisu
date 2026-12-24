@@ -1,0 +1,10 @@
+{
+  "name": "docs-site",
+  "private": true,
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "lint": "textlint guide"
+  },
+  "devDependencies": { "vitepress": "^1.3.4", "textlint": "^14.2.0", "textlint-rule-preset-ja-technical-writing": "^10.0.1" }
+}
