@@ -109,7 +109,7 @@ CASES = (
     Case("F25", 0, ((PRESS, LET_GO, LET_GO + "        self.held.clear();\n"), UNKNOWN_IS_NEW)),
     Case("F26", 0, (
         (CORE, "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n",
-         "        if self.native.keys_down {\n            return;\n        }\n"
+         "        if self.native.keys_down > 0 {\n            return;\n        }\n"
          "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n"),
         (CORE, ASKED_AGAIN, ASKED_AGAIN.replace("        self.ask(&mut out);\n", "")))),
     Case("F27", 0, (

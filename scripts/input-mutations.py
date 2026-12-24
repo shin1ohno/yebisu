@@ -141,7 +141,9 @@ class Copy:
         self.changed = set(texts)
 
     def cargo(self, *args, timeout=600):
-        environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never"}
+        environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never",
+                                    # A change is judged by tests, not by lints.
+                                    "RUSTFLAGS": "--cap-lints warn"}
         return bounded(["cargo", *args], timeout, cwd=self.tree, env=environment)
 
     def test(self, *names):
