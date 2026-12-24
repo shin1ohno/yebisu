@@ -1210,3 +1210,16 @@ Settings > About in yebisu tells this fault from another one:
 | HN1 | On a host whose only Herdr 2 is a mise install (`mise which hc` answers, `~/.local/bin/hc` does not exist), add it and sign in | It opens Herdr 2; New space offers Herdr 2 for it | Pending |
 | HN2 | Turn Wi-Fi off, open New space and pick a host that is not connected | "Unable to check Herdr versions" with the reason; with Wi-Fi on, a tap on the host checks again | Pending |
 | HN3 | Remove this iPad's line from `~/.ssh/authorized_keys` of a saved host and open it | The notice says the host refused this iPad's key and names `~/.ssh/authorized_keys` | Pending |
+
+## A network outage longer than the redials (herdr-app#1349, physical iPad)
+
+`crates/yebisu/src/network_path.rs` looks up the route the iPad would use every
+3 seconds, without sending anything. Host tests report the paths themselves, so
+the lookup on iPadOS needs a real device.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Return: Automatic. Connect a Herdr 2 host, keep yebisu in front, and turn Airplane Mode on (Wi-Fi off) for 4 minutes | The host turns Disconnected; its redials end after about 2 minutes |
+| N2 | Turn Airplane Mode off and touch nothing | It connects again within about 10 seconds, without Reconnect |
+| N3 | On an iPad with cellular: repeat N1 on Wi-Fi, then return with cellular only | As N2 |
+| N4 | Return: Tap reconnect. Repeat N1 and N2 | It stays Disconnected until Reconnect |

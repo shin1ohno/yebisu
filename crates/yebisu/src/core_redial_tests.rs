@@ -270,3 +270,55 @@ fn failed_dials_stop_after_six_and_reconnect_starts_over(cx: &mut TestAppContext
         assert_eq!(hidden(this).redial, Redial::default());
     });
 }
+
+#[gpui::test]
+fn issue_1349_a_view_that_gave_up_is_dialed_when_the_network_returns(cx: &mut TestAppContext) {
+    use crate::network_path::NetworkPath;
+    let online = NetworkPath {
+        v4: Some(std::net::Ipv4Addr::new(10, 0, 0, 1).into()),
+        ..NetworkPath::default()
+    };
+    let (view, cx, probe) = hidden_view(cx);
+    end_link(&view, cx, &probe);
+    let mut at = Instant::now();
+    view.update(cx, |this, cx| {
+        this.redial.enabled = true;
+        this.redial.path.report(online);
+        this.poll_core_redial_at(at, cx);
+        // The network goes; every dial fails (no backend in a host test).
+        this.redial.path.report(NetworkPath::default());
+    });
+    for _ in 1..=GIVE_UP {
+        at += Duration::from_secs(61);
+        view.update(cx, |this, cx| {
+            this.poll_core_redial_at(at, cx);
+            at += Duration::from_secs(61);
+            this.poll_core_redial_at(at, cx);
+        });
+        wait(&view, cx, "the dial fails", |this| {
+            hidden(this)
+                .core
+                .as_ref()
+                .is_some_and(|c| c.ended().is_some())
+        });
+    }
+    view.update(cx, |this, cx| {
+        assert!(hidden(this).redial.gave_up());
+        hidden_mut(this).core_test_backend = Some(backend());
+        for _ in 0..10 {
+            at += Duration::from_secs(61);
+            this.poll_core_redial_at(at, cx);
+        }
+        assert!(
+            hidden(this).core_test_backend.is_some(),
+            "dialed without a network"
+        );
+        this.redial.path.report(online);
+        this.poll_core_redial_at(at, cx);
+        this.poll_core_redial_at(at + Duration::from_secs(1), cx);
+        assert!(hidden(this).core_test_backend.is_none(), "not dialed");
+    });
+    wait(&view, cx, "the view reconnects without a tap", |this| {
+        hidden(this).live.connected
+    });
+}
