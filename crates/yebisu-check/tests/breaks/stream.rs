@@ -221,6 +221,15 @@ pub fn tables() -> Vec<Table> {
                         .got_key("k", KeyPhase::Up),
                 ),
                 (
+                    "a letter that comes as a key and is released twice",
+                    Fail,
+                    start()
+                        .holds("up", 9)
+                        .presses("k")
+                        .got_key("k", KeyPhase::Up)
+                        .got_key("k", KeyPhase::Up),
+                ),
+                (
                     "a letter released that was not pressed",
                     Fail,
                     start().holds("up", 9).types("k").got_key("k", KeyPhase::Up),
@@ -522,6 +531,11 @@ pub fn tables() -> Vec<Table> {
                     "one letter of it arrived twice",
                     Fail,
                     start().types("ok-1").got_text("1").wait(200),
+                ),
+                (
+                    "a letter after it is on its way",
+                    Pending,
+                    start().types("ok-1").letter_down('x'),
                 ),
                 (
                     "a letter after it is lost",

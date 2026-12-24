@@ -422,7 +422,20 @@ fn letters_that_come_as_keys_are_judged_like_text() {
     );
     session.push(hold(KeyPhase::Up), 1600);
     assert_eq!(session.standing(), Standing::Settled);
-    session.push(key("ctrl-h"), 1700);
+    // Control was let go first, so the host names the key without it.
+    session.push(
+        Event::Received {
+            at: at("h1/p1"),
+            what: Received::Key {
+                chord: "g".into(),
+                phase: KeyPhase::Up,
+            },
+        },
+        1605,
+    );
+    assert_eq!(session.standing(), Standing::Settled);
+    // The same key without Control is another input.
+    session.push(key("g"), 1700);
     assert_eq!(session.standing(), Standing::Failed);
 }
 

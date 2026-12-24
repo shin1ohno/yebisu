@@ -98,6 +98,24 @@ pub fn tables() -> Vec<Table> {
                     option(start().types("ab"), Some("\\")).types("cd"),
                 ),
                 (
+                    "a key of another layout that types a backslash",
+                    Pass,
+                    start()
+                        .types("abcd")
+                        .key_event("¥", KeyPhase::Down, Outcome::InputMethod)
+                        .got_text("\\")
+                        .up("¥"),
+                ),
+                (
+                    "a shortcut of yebisu in between",
+                    Pass,
+                    start()
+                        .types("ab")
+                        .key_event("cmd-b", KeyPhase::Down, Outcome::Command("board".into()))
+                        .up("cmd-b")
+                        .types("cd"),
+                ),
+                (
                     "a dead key types nothing by itself",
                     Pass,
                     option(start().types("ab"), None).types("cd"),
