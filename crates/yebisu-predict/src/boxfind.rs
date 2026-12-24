@@ -15,45 +15,70 @@ use crate::{
 /// Rows of text beyond which no box is looked for.
 const MAX_ROWS: u16 = 60;
 
+/// Programs that draw no such box but may show text that looks like one.
+const OTHERS: [&str; 16] = [
+    // keep-sorted start
+    "bash", "dash", "emacs", "fish", "ksh", "less", "man", "more", "nano", "nvim", "sh", "su",
+    "sudo", "vi", "vim", "zsh",
+    // keep-sorted end
+];
+
 /// What is known about the caret's surroundings beside the screen itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Outside {
     /// The program is known to be something else (a shell, an editor).
     other: bool,
     /// The box was seen in vim's insert mode, so that a box without that
     /// note takes keys as commands.
-    modal: bool,
+    pub(crate) modal: bool,
     /// The row of a box's lower edge when the box stood on the bottom of the
     /// screen: its lines below may go blank without the box moving.
     pub(crate) floor: Option<u16>,
+    /// A box was seen with room under it: it stands where the text above it
+    /// ends, not on the bottom of the screen.
+    pub(crate) roams: bool,
     /// The look of the text last seen in a box.
     pub(crate) letters: Option<Style>,
+    /// The rows above the box, the nearest first.
+    above: Vec<String>,
+    /// The mark of a box in its usual mode, with its look.
+    pub(crate) mark: Option<(String, Style)>,
+    /// These rows were seen to move with the upper edge of a box that grew,
+    /// so they come back when it shrinks.
+    pub(crate) shifts: bool,
+}
+
+/// How many rows above a box are watched.
+const WATCHED: u16 = 4;
+
+fn above(grid: &Grid, shape: &Shape) -> Vec<String> {
+    let edge = shape.top.saturating_sub(1);
+    (edge.saturating_sub(WATCHED)..edge)
+        .rev()
+        .map(|y| grid.row_text(y))
+        .collect()
+}
+
+/// A box that stood as `before` stands as `now`: if it grew upwards, either
+/// what was above it moved along or it was covered.
+pub(crate) fn watch(grid: &mut Grid, before: &Shape, now: &Shape) {
+    if now.rows > before.rows && now.top < before.top {
+        let rows = above(grid, now);
+        // Something has to stand there to be seen moving.
+        let told = rows.iter().any(|row| !row.is_empty());
+        let same = rows
+            .iter()
+            .zip(&grid.outside.above)
+            .all(|(now, before)| now == before);
+        grid.outside.shifts = told && same;
+    }
 }
 
 impl Outside {
     pub(crate) fn hear(&mut self, hint: &Hint<'_>, moved: bool) {
         let other = hint.program.is_some_and(|program| {
             let name = program.rsplit('/').next().unwrap_or(program);
-            matches!(
-                name.trim_start_matches('-'),
-                // keep-sorted start
-                "bash"
-                    | "dash"
-                    | "emacs"
-                    | "fish"
-                    | "ksh"
-                    | "less"
-                    | "man"
-                    | "more"
-                    | "nano"
-                    | "nvim"
-                    | "sh"
-                    | "su"
-                    | "sudo"
-                    | "vi"
-                    | "vim"
-                    | "zsh" // keep-sorted end
-            )
+            OTHERS.contains(&name.trim_start_matches('-'))
         });
         if moved || other != self.other {
             *self = Self::default();
@@ -110,6 +135,8 @@ pub(crate) fn remember(grid: &mut Grid, field: &Field, line: &Line) {
     let Wrap::Box(shape) = field.wrap else {
         return;
     };
+    grid.outside.above = above(grid, &shape);
+    grid.outside.roams |= shape.last + 3 < grid.rows;
     if shape.last + 1 == grid.rows {
         grid.outside.floor = Some(shape.top + shape.rows);
     }
@@ -117,6 +144,11 @@ pub(crate) fn remember(grid: &mut Grid, field: &Field, line: &Line) {
     grid.outside.modal |= insert;
     if let Some(glyph) = line.glyphs.last() {
         grid.outside.letters = Some(glyph.style);
+    }
+    if line.mode.is_none()
+        && let Some(slot) = grid.slot(shape.mark(), shape.top)
+    {
+        grid.outside.mark = Some((slot.sym.as_str().to_owned(), slot.style));
     }
 }
 
@@ -151,6 +183,7 @@ fn ruled(grid: &Grid, caret: Caret) -> Option<Shape> {
         manner: Manner {
             rule: Rule::Words,
             width: grid.cols.checked_sub(4)?,
+            old: caret.kind != CaretKind::Hardware && !grid.parked,
         },
         edge: Edge::Rule,
         grows: Grows::Unknown,
@@ -181,6 +214,7 @@ fn frame(grid: &Grid, caret: Caret) -> Option<Shape> {
         manner: Manner {
             rule: Rule::Words,
             width: grid.cols.checked_sub(8)?,
+            old: true,
         },
         edge: Edge::Frame,
         grows: Grows::Unknown,
@@ -222,6 +256,7 @@ fn band(grid: &Grid, caret: Caret) -> Option<Shape> {
         manner: Manner {
             rule: Rule::Breaks,
             width: grid.cols.checked_sub(3)?,
+            old: false,
         },
         edge: Edge::Band,
         grows: Grows::Unknown,
@@ -290,6 +325,8 @@ fn read(grid: &Grid, caret: Caret, shape: &Shape) -> Option<(Line, Vec<Glyph>)> 
         ..Line::default()
     };
     line.caret = place?;
+    line.mode = shape.mode(grid, shape.top);
+    line.foreign = !line.glyphs.is_empty();
     let laid = wrap::rows(&line.glyphs, shape.manner.rule, shape.manner.width)?;
     let same = laid.count == shape.rows && laid.carets.get(line.caret) == Some(&at);
     same.then_some((line, ghost))

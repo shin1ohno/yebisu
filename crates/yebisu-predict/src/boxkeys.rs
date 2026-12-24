@@ -21,6 +21,9 @@ const SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
 pub(crate) struct Manner {
     pub(crate) rule: Rule,
     pub(crate) width: u16,
+    /// Claude Code up to about 2.1.55, told by its cursor: hidden below the
+    /// box instead of on the caret. It knows fewer keys.
+    pub(crate) old: bool,
 }
 
 /// The kind of edit and its result; no result for a key whose effect only
@@ -35,14 +38,19 @@ pub(crate) fn press(
     match key {
         Key::Text(text) => typed(state, text, style, None),
         Key::Paste(text) if text.chars().count() <= MAX_PASTE => {
+            // Claude Code shows up to three pasted lines, and folds more.
+            let lines = text.matches('\n').count();
+            if manner.rule == Rule::Words && (lines > 2 || lines > 0 && manner.old) {
+                return (Some(Edit::Paste), None);
+            }
             typed(state, text, style, Some(Edit::Paste))
         }
         Key::Named(name, mods) => match named(*name, *mods, inside, manner.rule) {
-            Some(edit) => (Some(edit), changed(state, edit, manner)),
+            Some(edit) => changed_as(state, edit, manner),
             None => (None, None),
         },
         Key::Chord(c, mods) => match chord(*c, *mods, inside) {
-            Some(edit) => (Some(edit), changed(state, edit, manner)),
+            Some(edit) => changed_as(state, edit, manner),
             None => (None, None),
         },
         Key::Paste(_) | Key::Other => (None, None),
@@ -89,13 +97,19 @@ fn typed(
         c if c.width() == Some(2) => Edit::Wide,
         _ => Edit::Insert,
     });
-    if switches && (kind.is_some() || matches!(first, '!' | '?')) {
+    let mut next = edited(state);
+    if switches && kind.is_none() && first == '!' {
+        // An empty box only changes its mark.
+        let empty = line.glyphs.is_empty() && line.mode.is_none();
+        next.line.mode = Some(first);
+        return (Some(edit), empty.then_some(next));
+    }
+    if switches && (kind.is_some() || first == '?') {
         return (Some(edit), None);
     }
-    let mut next = edited(state);
     for c in text.chars() {
         let mut glyph = Glyph::new(c.encode_utf8(&mut [0; 4]), style, true);
-        if c == '\n' && kind.is_none() {
+        if c == '\n' {
             glyph.width = 0;
         } else {
             let Some(width) = known_width(c) else {
@@ -113,6 +127,8 @@ fn edited(state: &State) -> State {
     let mut next = state.clone();
     next.ghost.clear();
     next.line.goal = None;
+    next.line.escaped = false;
+    next.line.foreign &= !next.line.glyphs.is_empty();
     next
 }
 
@@ -164,6 +180,57 @@ fn chord(c: char, mods: Mods, inside: bool) -> Option<Edit> {
     })
 }
 
+/// The change, under a kind of its own where versions that look alike differ:
+/// End on a row broken at a blank (before and after about 2.1.340), and word
+/// keys (2.1.270), which used to go to the start of the next word and to take
+/// `it's` for one word and `(a` for two.
+fn changed_as(state: &State, edit: Edit, manner: Manner) -> (Option<Edit>, Option<State>) {
+    let mut next = changed(state, edit, manner);
+    let kills = matches!(
+        edit,
+        Edit::KillEnd | Edit::KillNext | Edit::KillPart | Edit::KillStart | Edit::KillWord
+    );
+    if let Some(next) = next.as_mut().filter(|_| kills) {
+        next.line.killed = true;
+    }
+    let Some(after) = next.as_ref().filter(|_| manner.rule == Rule::Words) else {
+        return (Some(edit), next);
+    };
+    let line = &state.line;
+    let kind = match edit {
+        Edit::RowEnd if blank_at(line, after.line.caret) => Edit::RowBreak,
+        Edit::WordRight | Edit::KillNext => Edit::NewWords,
+        Edit::WordLeft | Edit::KillPart if inner_mark(line, after.line.caret) => Edit::NewWords,
+        Edit::KillWord if !plain_word(line, after.line.caret) => Edit::NewWords,
+        _ => edit,
+    };
+    (Some(kind), next)
+}
+
+/// Between `from` and the caret, or right beside it, stands a mark that
+/// newer versions end a word at and older ones do not (`it's`, `1,0.5`).
+fn inner_mark(line: &Line, from: usize) -> bool {
+    let word =
+        |at: Option<usize>| at.and_then(|at| line.glyphs.get(at)).map(class) == Some(Class::Word);
+    (from.saturating_sub(1)..(line.caret + 1).min(line.glyphs.len())).any(|at| {
+        let mark = line.glyphs.get(at).map_or("", |glyph| glyph.sym.as_str());
+        let (before, after) = (word(at.checked_sub(1)), word(Some(at + 1)));
+        match mark {
+            "_" => before || after,
+            "'" | "." | "," | ":" | ";" | "’" | "·" => before && after,
+            _ => false,
+        }
+    })
+}
+
+/// Only letters and blanks stand between `from` and the caret.
+fn plain_word(line: &Line, from: usize) -> bool {
+    let plain = |glyph: &Glyph| matches!(class(glyph), Class::Word | Class::Blank);
+    line.glyphs
+        .get(from..line.caret)
+        .is_some_and(|gone| gone.iter().all(plain))
+}
+
 fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
     let line = &state.line;
     let at = line.caret.min(line.glyphs.len());
@@ -175,11 +242,24 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
     let jump = |to: usize| moved(state, to, None);
     let kill = |from: usize, to: usize| cut(state, from, to);
     match edit {
-        Edit::Backspace | Edit::BackspaceInside if at == 0 => None,
+        Edit::Backspace if end == 0 => match line.mode {
+            Some('!') => {
+                let mut next = edited(state);
+                next.line.mode = None;
+                Some(next)
+            }
+            Some(_) => None,
+            None => Some(state.clone()),
+        },
+        // In another mode it could leave the mode.
+        Edit::Backspace | Edit::BackspaceInside if at == 0 => {
+            idle().filter(|_| line.mode.is_none())
+        }
         Edit::Backspace | Edit::BackspaceInside => kill(at - 1, at),
         Edit::Delete if at == end => idle(),
         Edit::Delete => kill(at, at + 1),
-        Edit::MoveLeft if at == 0 => None,
+        // In an empty box it opens the list of agents.
+        Edit::MoveLeft if at == 0 => idle().filter(|_| end > 0),
         Edit::MoveLeft => jump(at - 1),
         Edit::MoveRight if at == end => idle(),
         Edit::MoveRight => jump(at + 1),
@@ -191,6 +271,7 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
         Edit::KillWord => kill(word_left(line, rule)?, at),
         Edit::KillNext if at == end => idle(),
         Edit::KillNext => kill(at, word_right(line, rule)?),
+        Edit::Home if manner.old && at > 0 && newline_at(line, at - 1) => None,
         Edit::Home => jump(match (line_start(line, at), rule) {
             (start, Rule::Breaks) if start == at => line_start(line, at.saturating_sub(1)),
             (start, _) => start,
@@ -253,6 +334,7 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
 fn moved(state: &State, to: usize, goal: Option<u16>) -> Option<State> {
     let mut next = state.clone();
     next.line.goal = goal;
+    next.line.escaped = false;
     let at = state.line.caret;
     let crossed = state.line.glyphs.get(at.min(to)..at.max(to))?;
     // What stands at a row's end on a screen read afresh may be a blank or
@@ -270,6 +352,8 @@ fn cut(state: &State, from: usize, to: usize) -> Option<State> {
     if gone.iter().any(wrap::is_doubtful) {
         return None;
     }
+    // Another number of lines changes Claude Code's hint too.
+    next.line.killed |= gone.iter().any(wrap::is_newline);
     next.line.caret = from;
     Some(next)
 }
@@ -317,6 +401,21 @@ fn row_end(line: &Line, rows: &Rows, y: u16) -> Option<(usize, usize)> {
     }
 }
 
+/// Up on the first row, or down on the last. Claude Code goes up into the
+/// history from anywhere, and not down unless it came from there. Codex goes
+/// to the text's start or end, but on through the history from either end of
+/// a message that came from there.
+fn at_the_edge(state: &State, rule: Rule, down: bool) -> Option<State> {
+    let line = &state.line;
+    let end = line.glyphs.len();
+    match rule {
+        _ if end == 0 => None,
+        Rule::Words => (down && !line.foreign).then(|| state.clone()),
+        Rule::Breaks if line.foreign && (line.caret == 0 || line.caret == end) => None,
+        Rule::Breaks => moved(state, if down { end } else { 0 }, None),
+    }
+}
+
 /// Up or down one row, keeping the column a run of such keys started from.
 fn vertical(state: &State, manner: Manner, down: bool) -> Option<State> {
     let line = &state.line;
@@ -328,10 +427,11 @@ fn vertical(state: &State, manner: Manner, down: bool) -> Option<State> {
     }
     let rows = laid(line, manner)?;
     let (x, y) = *rows.carets.get(line.caret)?;
-    let to = if down { y + 1 } else { y.checked_sub(1)? };
-    if to >= rows.count {
-        return None;
+    let edge = if down { y + 1 == rows.count } else { y == 0 };
+    if edge {
+        return at_the_edge(state, manner.rule, down);
     }
+    let to = if down { y + 1 } else { y - 1 };
     let goal = line.goal.unwrap_or(x);
     let on: Vec<usize> = (0..rows.carets.len())
         .filter(|&at| rows.carets.get(at).is_some_and(|place| place.1 == to))
@@ -460,12 +560,24 @@ fn piece_right(line: &Line) -> usize {
     pieces(line, start, end).get(1).map_or(end, |piece| piece.0)
 }
 
+/// Ctrl+D in a box that holds text deletes a letter; it leaves an empty one.
+pub(crate) fn deletes(key: &Key, line: &Line) -> Option<Key> {
+    let ctrl_d = matches!(key, Key::Chord('d', mods) if *mods == Mods { ctrl: true, ..Mods::NONE });
+    (ctrl_d && !line.glyphs.is_empty()).then_some(Key::Named(Named::Delete, Mods::NONE))
+}
+
 /// A newline key as the text it types, for boxes that take it as one.
-pub(crate) fn newline(key: &Key) -> Option<Key> {
+pub(crate) fn newline(key: &Key, manner: Manner) -> Option<Key> {
     let types = match key {
+        Key::Named(Named::Enter, mods) if manner.old => mods.shift && !mods.alt && !mods.ctrl,
+        Key::Chord('j', _) if manner.old => false,
         Key::Named(Named::Enter, mods) => (mods.shift || mods.alt) && !mods.ctrl && !mods.other,
         Key::Chord('j', mods) => mods.ctrl && !mods.shift && !mods.alt && !mods.other,
         _ => false,
     };
     types.then(|| Key::Text(NEWLINE.to_owned()))
 }
+
+#[cfg(test)]
+#[path = "boxkeys_tests.rs"]
+mod tests;

@@ -41,6 +41,8 @@ pub(crate) struct Pending {
     /// The last piece of its key: a text of several characters is kept as
     /// one piece each, because Codex shows a commit one by one.
     whole: bool,
+    /// The box that was on the user's screen when the key was sent.
+    home: Option<u64>,
     drawn: bool,
 }
 
@@ -126,6 +128,7 @@ impl Engine {
             caret: self.grid.caret,
             copies,
             whole,
+            home: self.box_in_sight(),
             drawn: false,
         });
     }
@@ -321,6 +324,7 @@ impl Engine {
             Some(last) => self.pending.get(last).and_then(|p| p.state.clone()),
         };
         let settled = state.as_ref().and_then(|state| self.settle(caret, state));
+        let before = self.lock.as_ref().map(|lock| lock.field);
         let (Some(state), Some(lock)) = (state, self.lock.as_mut()) else {
             return;
         };
@@ -356,7 +360,7 @@ impl Engine {
             }
             self.rtt.sample(took);
         }
-        self.remember_box();
+        self.remember_box(before);
         self.replay();
     }
 
@@ -385,6 +389,7 @@ impl Engine {
             _ if let Some(count) = self.emptied(&found, newest) => (count, 0),
             Some(echo) => (echo.count, echo.glyphs),
             None if let Some(count) = self.answered(caret, &found.line, newest) => (count, 0),
+            None if self.recalled(&found, now) => (1, 0),
             None if oldest == self.pending.len() && (!strict || self.pending.is_empty()) => {
                 (oldest, 0)
             }
@@ -399,6 +404,7 @@ impl Engine {
         let known = self.lock.as_ref().and_then(|lock| {
             let floor = lock.base.line.floor;
             let same = !fresh
+                && boxes::prompt(&lock.field) == boxes::prompt(&found.field)
                 && floor <= found.line.caret
                 && lock.base.line.glyphs.get(..floor).map(texts)
                     == found.line.glyphs.get(..floor).map(texts);
@@ -434,7 +440,7 @@ impl Engine {
             proven,
             missed: None,
         });
-        self.remember_box();
+        self.remember_box(None);
         self.replay();
     }
 
@@ -522,7 +528,11 @@ impl Engine {
     fn settled(&self, pending: &Pending) -> Option<Duration> {
         let (keys, at) = self.received;
         if pending.number <= keys {
-            return Some(at + REDRAW);
+            return Some(at + self.redraw(pending));
+        }
+        // Where receipts come, a key without one is still on its way.
+        if keys > 0 {
+            return None;
         }
         // Without a receipt, only a server that was heard since can have
         // ignored the key; otherwise the network is slow.
@@ -550,7 +560,7 @@ impl Engine {
             && self
                 .pending
                 .front()
-                .is_some_and(|pending| matches!(pending.key, Key::Text(_)))
+                .is_some_and(|pending| boxes::typed(&lock.field, pending))
         {
             // Typing does not show here (a password, a command mode).
             lock.proven = false;
@@ -592,7 +602,10 @@ impl Engine {
             let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
                 break;
             };
-            if !learned.reliable(id, edit, boxed) {
+            // A box shows what is typed into it: what was typed before it
+            // came up may have been meant for something that does not.
+            let meant = !boxed || pending.home == Some(id);
+            if !meant || !learned.reliable(id, edit, boxed) {
                 break;
             }
             pending.drawn = true;

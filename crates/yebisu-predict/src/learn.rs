@@ -19,6 +19,7 @@ pub(crate) enum Edit {
     BackspaceInside,
     Delete,
     End,
+    Escape,
     First(char),
     Home,
     Insert,
@@ -31,7 +32,9 @@ pub(crate) enum Edit {
     MoveLeft,
     MoveRight,
     Newline,
+    NewWords,
     Paste,
+    RowBreak,
     RowDown,
     RowEnd,
     RowStart,
@@ -44,6 +47,21 @@ pub(crate) enum Edit {
 }
 
 impl Edit {
+    /// Edits that every input box takes the same way: a box that shows no
+    /// typing at all is mute instead.
+    fn is_plain(self) -> bool {
+        matches!(
+            self,
+            Self::Backspace
+                | Self::BackspaceInside
+                | Self::Insert
+                | Self::InsertInside
+                | Self::MoveLeft
+                | Self::MoveRight
+                | Self::Wide
+        )
+    }
+
     /// Edits whose meaning differs between programs: one right guess has to
     /// be seen before the next is drawn.
     fn needs_proof(self) -> bool {
@@ -124,8 +142,15 @@ impl Learned {
     /// Whether a guess of this kind may be drawn. `boxed`: the program is
     /// one whose keys are known, so only its version may differ.
     pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool) -> bool {
+        if boxed && edit.is_plain() {
+            return true;
+        }
         match self.edits.get(&(prompt, edit)) {
-            None if boxed => !matches!(edit, Edit::First(_)),
+            // Kinds that came out differently in versions which look alike.
+            None if boxed => {
+                edit == Edit::First('!')
+                    || !matches!(edit, Edit::First(_) | Edit::RowBreak | Edit::NewWords)
+            }
             None => !edit.needs_proof(),
             Some(record) if record.bad == 0 => true,
             Some(record) => record.streak >= RETRY.saturating_mul(record.bad),

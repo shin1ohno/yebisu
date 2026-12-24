@@ -409,4 +409,4 @@ impl Rows {
 
 #[cfg(test)]
 #[path = "wrap_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -271,6 +271,9 @@ fn box_model() {
         let manner = Manner {
             rule: if claude { Rule::Words } else { Rule::Breaks },
             width: cols.saturating_sub(if claude { 4 } else { 3 }),
+            old: ["\"2.0.", "\"2.1.55\""]
+                .iter()
+                .any(|version| recording.head.contains(version)),
         };
         let mut state = Some(State::default());
         let mut before = None;
@@ -290,7 +293,7 @@ fn box_model() {
                 println!("unknown key {}", step.token);
                 continue;
             };
-            let key = crate::boxkeys::newline(&key).unwrap_or(key);
+            let key = crate::boxkeys::newline(&key, manner).unwrap_or(key);
             let known = state.is_some();
             state = state.and_then(|state| press(&state, &key, manner, crate::Style::default()).1);
             if known && state.is_none() && std::env::var_os("BOX_SILENT").is_some() {
