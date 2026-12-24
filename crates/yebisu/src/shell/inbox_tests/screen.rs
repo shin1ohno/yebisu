@@ -199,7 +199,7 @@ fn the_rails_button_expands_to_the_inbox(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rail-inbox-count").is_some());
     tap(cx, "rail-inbox");
     assert_eq!(painted(cx, &GROUPS), GROUPS);
-    assert!(cx.debug_bounds("rail").is_none());
+    assert!(cx.debug_bounds("rail-inbox").is_none());
     assert!(cx.debug_bounds("inbox-drawer").is_none());
 }
 
