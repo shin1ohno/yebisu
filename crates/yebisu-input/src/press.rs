@@ -57,6 +57,17 @@ impl<T: Clone + PartialEq> Core<T> {
         repeat: bool,
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
+        self.down(stroke, repeat, true, keys)
+    }
+
+    /// `may_pass` is false for a key that UIKit cannot be given.
+    fn down<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        repeat: bool,
+        may_pass: bool,
+        keys: &mut M,
+    ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
         let answer = if repeat {
             let waits = self
@@ -87,7 +98,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 });
                 Answer::Taken
             } else {
-                self.press(stroke, true, keys, &mut out)
+                self.press(stroke, may_pass, keys, &mut out)
             }
         };
         self.outbox.flush(&self.world, &mut out);
@@ -111,9 +122,10 @@ impl<T: Clone + PartialEq> Core<T> {
         out
     }
 
-    /// A key without a release of its own: the key band's.
+    /// A key without a release of its own: the key band's. UIKit has no press
+    /// to type it from, so an accent key types its character here.
     pub fn tap<M: Keymap>(&mut self, stroke: &Stroke, keys: &mut M) -> Out<T, M::Command> {
-        let (_, mut out) = self.key_down(stroke, false, keys);
+        let (_, mut out) = self.down(stroke, false, false, keys);
         out.extend(self.key_up(&stroke.key));
         out
     }
@@ -340,8 +352,10 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Answer {
         let at_terminal = matches!(self.place, Place::Terminal(_));
         let mut stroke = stroke.clone();
+        let mut latched = Mods::NONE;
         if at_terminal && !self.latch.is_empty() {
-            stroke.mods = stroke.mods.with(std::mem::take(&mut self.latch));
+            latched = std::mem::take(&mut self.latch);
+            stroke.mods = stroke.mods.with(latched);
         }
         if self.composing() {
             if at_terminal && stroke.interrupts() {
@@ -361,7 +375,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 Answer::Taken
             }
             Route::Type => match self.place.clone() {
-                Place::Terminal(to) => self.press_terminal(to, stroke, may_pass, out),
+                Place::Terminal(to) => self.press_terminal(to, stroke, latched, may_pass, out),
                 Place::Field(id) => self.press_field(id, stroke, may_pass, out),
                 Place::Nowhere => {
                     if self.world.layers.is_empty() {
@@ -410,10 +424,12 @@ impl<T: Clone + PartialEq> Core<T> {
         Answer::Taken
     }
 
+    /// `latched`: the modifiers of `stroke` that came from the key band.
     fn press_terminal<C>(
         &mut self,
         to: Slot<T>,
         mut stroke: Stroke,
+        latched: Mods,
         may_pass: bool,
         out: &mut Out<T, C>,
     ) -> Answer {
@@ -426,12 +442,14 @@ impl<T: Clone + PartialEq> Core<T> {
             self.hold(&stroke.key, Claim::Native);
             return Answer::Pass;
         }
-        let alt_key = options.option_is_alt && stroke.mods.has(Mods::ALT);
+        // Alt on the key band is Alt, whatever Option on a keyboard is.
+        let option_is_alt = options.option_is_alt || latched.has(Mods::ALT);
+        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);
         if may_pass && !alt_key && self.is_accented(&stroke) {
             return self.pass(&stroke);
         }
         out.push(Effect::EndSelection);
-        if let Some(text) = stroke.plain_text(options.option_is_alt) {
+        if let Some(text) = stroke.plain_text(option_is_alt) {
             let text = text.to_owned();
             self.hold(
                 &stroke.key,
