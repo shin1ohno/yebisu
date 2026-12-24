@@ -262,10 +262,16 @@ impl Smoke {
                 break;
             };
             let result = if let Some(core) = &self.terminal.core {
-                core.send(crate::core::Command::Input(target.clone(), event))
+                core.send(crate::core::Command::Input(target.clone(), event.clone()))
             } else {
-                self.terminal.link.send_verified(target, event)
+                self.terminal.link.send_verified(target, event.clone())
             };
+            // A fast run (a text expander, dictation) filled the queue: keep
+            // the rest in order for the next poll instead of dropping it.
+            if matches!(result, Err(crate::Error::InputQueueFull)) {
+                self.terminal.input.stall(event);
+                break;
+            }
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.

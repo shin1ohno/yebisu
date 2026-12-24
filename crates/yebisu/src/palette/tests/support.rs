@@ -14,7 +14,7 @@ pub(crate) enum Wire {
 impl Wire {
     /// Appends the text the terminal received: Herdr 1 text commits, or the
     /// bytes Herdr 2 wrote.
-    pub(super) fn drain_text(&self, received: &mut String) {
+    pub(crate) fn drain_text(&self, received: &mut String) {
         use sheprd_client::protocol::ClientPaneInputEvent;
         match self {
             Self::Legacy(rx) => {

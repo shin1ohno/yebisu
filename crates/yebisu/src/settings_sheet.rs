@@ -1,5 +1,5 @@
 mod view;
-pub(crate) use view::{button, family::Picker as FamilyPicker};
+pub(crate) use view::{FeedbackState, button, family::Picker as FamilyPicker};
 // Modal adapter shared by production sheet and nested confirmation.
 use crate::app::Smoke;
 use gpui::{Context, Window};
@@ -123,6 +123,7 @@ impl Smoke {
             host.keys.view_open();
         }
         self.retire_host_entry(cx);
+        self.leave_feedback(window, cx);
         self.poll_settings(cx);
         self.settings_modal = false;
         self.settings_family.close();

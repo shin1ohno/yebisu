@@ -271,6 +271,7 @@ impl Smoke {
                 }
             });
         }
+        let list = list.child(self.agent_close_item(menu, cx));
         let list = list.children(unavailable.map(|why| {
             div()
                 .px(px(metric::SIDE))

@@ -184,6 +184,15 @@ impl Link {
         result.clipboard = clipboard;
         Some(result)
     }
+    /// Drops the copies nobody took yet; false while the reader holds the
+    /// mailbox.
+    pub fn drop_copies(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard.clear();
+        true
+    }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
     }
@@ -210,7 +219,13 @@ impl Drop for Link {
     }
 }
 
+/// The most events, and the most bytes of typed text, a `HeldInput` keeps.
+const HELD_EVENTS: usize = 64;
+pub(crate) const HELD_TEXT: usize = 16 * 1024;
+
 /// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
+/// Text typed in a row shares one slot, so a snippet that a text expander or
+/// dictation types one character at a time does not use up the slots.
 #[allow(dead_code)]
 pub(crate) struct HeldInput {
     pub boot: String,
@@ -227,11 +242,40 @@ impl HeldInput {
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= 64 {
+        use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+        if let TextCommit(text) = &event {
+            let held: usize = self
+                .fifo
+                .iter()
+                .map(|event| match event {
+                    TextCommit(text) => text.len(),
+                    _ => 0,
+                })
+                .sum();
+            if held > 0 && held + text.len() > HELD_TEXT {
+                return false;
+            }
+            // A control character stays its own event: programs read a Return
+            // inside a run of text as a pasted line break.
+            let plain = |text: &str| !text.contains(char::is_control);
+            if let Some(TextCommit(last)) = self.fifo.back_mut()
+                && plain(last)
+                && plain(text)
+            {
+                last.push_str(text);
+                return true;
+            }
+        }
+        if self.fifo.len() >= HELD_EVENTS {
             return false;
         }
         self.fifo.push_back(event);
         true
+    }
+    /// Puts back the event `pop` just gave, which the connection had no room
+    /// for. It is still the oldest.
+    pub fn put_back(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) {
+        self.fifo.push_front(event);
     }
     pub fn is_empty(&self) -> bool {
         self.fifo.is_empty()
@@ -304,7 +348,10 @@ impl Link {
                 handle.send_popup_input(&destination.boot, id, [event])
             }
         }
-        .map_err(|e| crate::Error::Ssh(e.to_string()))
+        .map_err(|error| match error {
+            sheprd_client::Error::Full => crate::Error::InputQueueFull,
+            error => crate::Error::Ssh(error.to_string()),
+        })
     }
 
     /// Wheel input for `pane`, which need not be the focused pane. The

@@ -7,7 +7,6 @@ use crate::{
     handoff::Payload,
     settings_sheet::button,
     shell::style::{color, metric},
-    theme::Theme,
     theme_picker::{
         Palette,
         custom::{CustomTheme, Error},
@@ -28,13 +27,8 @@ pub(crate) struct ThemeImport {
 }
 
 impl Smoke {
-    /// The chosen theme's colours, for the terminal.
-    pub(crate) fn terminal_theme(&self) -> Theme {
-        Theme::chosen(self.local_theme, self.look.imported.as_deref())
-    }
-
     pub(super) fn render_imported_theme(&self, cx: &mut Context<Self>) -> Div {
-        let chosen = self.local_theme == Palette::Imported;
+        let chosen = self.uses_palette(Palette::Imported);
         let row = self.look.imported.as_ref().map(|theme| {
             let id = Palette::Imported.key();
             theme_row(id, theme.name.clone(), chosen).on_click(

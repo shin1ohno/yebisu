@@ -67,6 +67,8 @@ impl Smoke {
         host.edit(values);
         host.choose_theme(palette);
         self.local_theme = palette;
+        self.host_theme.selected = false;
+        self.ghostty_import.cancel();
         host.flush();
         self.observation
             .record(serde_json::json!({"kind":"theme-selected", "theme":palette.key()}));
@@ -80,12 +82,13 @@ impl Smoke {
         if self.settings.is_some() {
             content = content
                 .children(SUPPORTED.iter().copied().map(|palette| {
-                    theme_row(palette.key(), palette.label(), palette == self.local_theme)
+                    theme_row(palette.key(), palette.label(), self.uses_palette(palette))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
                         )
                         .children(theme_mark(palette))
                 }))
+                .child(self.render_ghostty_theme(cx))
                 .child(self.render_imported_theme(cx));
         } else {
             content = content.child("Local settings unavailable");

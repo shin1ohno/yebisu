@@ -21,6 +21,7 @@ pub(crate) struct Smoke {
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
+    pub(crate) copies: crate::terminal_view::copies::Copies,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -59,11 +60,14 @@ pub(crate) struct Smoke {
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
+    pub(crate) feedback: crate::settings_sheet::FeedbackState,
     pub(crate) settings_fonts: Vec<String>,
     pub(crate) settings_fonts_loading: bool,
     pub(crate) settings_family: crate::settings_sheet::FamilyPicker,
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
+    pub(crate) host_theme: crate::theme_picker::ghostty::HostTheme,
+    pub(crate) ghostty_import: crate::theme_picker::ghostty::read::Import,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
     pub(crate) look: crate::settings::look::Look,
     pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
@@ -209,6 +213,7 @@ impl Smoke {
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
+            copies: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),
@@ -243,12 +248,15 @@ impl Smoke {
             settings_focus: cx.focus_handle(),
             settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
+            feedback: Default::default(),
             settings_fonts: Vec::new(),
             settings_fonts_loading: false,
             settings_family: Default::default(),
             key_ticket: None,
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
+            ghostty_import: Default::default(),
             text_scale: Default::default(),
             look: Default::default(),
             theme_import: Default::default(),
@@ -355,6 +363,7 @@ impl Render for Smoke {
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
+        self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the
         // edit bar is built for it. publish_native_edits checks it again
         // after the screen; a selection it ended there left the bar drawn
@@ -372,6 +381,8 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_close_picker(cx))
+            .children(self.render_close_question(cx))
             .children(self.render_pane_map(window, cx))
             .children(self.render_compose(window, cx))
             .into_any_element();

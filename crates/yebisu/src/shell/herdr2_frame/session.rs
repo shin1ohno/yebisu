@@ -29,7 +29,7 @@ pub(crate) fn one_line(text: &str) -> String {
 
 /// The tab's own name first: it is what the person called this work, and the
 /// agent's title may be missing or say only which program it is.
-fn agent_name(status: &CoreStatus, tab: Option<&str>) -> String {
+pub(crate) fn agent_name(status: &CoreStatus, tab: Option<&str>) -> String {
     let title = status.status.as_ref().map(|s| one_line(&s.title));
     let title = title.filter(|title| !title.is_empty());
     match (tab, title) {

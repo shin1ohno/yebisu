@@ -162,11 +162,38 @@ fn issue_357_text_outside_the_selection_and_concealed_text_keep_their_colors() {
     let inks = Inks::new(&frame, &selection, &whole(&frame), &theme);
     assert_eq!(inks.of(0, &dark, &theme), theme.palette[8]);
     assert_eq!(inks.of(1, &dark, &theme), theme.foreground);
+    // The cell's own background would show on the tint.
     assert_eq!(
         inks.of(2, &hidden, &theme),
-        cell_colors(&hidden, &theme).0,
+        blend(
+            cell_colors(&hidden, &theme).1,
+            Tint::Selection.color(&theme)
+        ),
         "a selection revealed concealed text"
     );
+}
+
+/// A line or a block meets the colours beside it, so it is not recoloured to
+/// be read; a concealed one stays concealed.
+#[test]
+fn issue_357_a_drawing_keeps_its_color_in_a_selection() {
+    let mut theme = Theme::default();
+    let line = CellData {
+        fg: PALETTE | 8,
+        ..cell("─")
+    };
+    let hidden = CellData {
+        modifier: HIDDEN,
+        ..line.clone()
+    };
+    let frame = row(vec![line.clone(), hidden.clone()]);
+    let selection = over_all(&frame, &[Tint::Selection]);
+    let inks = Inks::new(&frame, &selection, &whole(&frame), &theme);
+    assert_eq!(inks.drawing(0, &line, &theme), theme.palette[8]);
+    let ground = blend(theme.background, Tint::Selection.color(&theme));
+    assert_eq!(inks.drawing(1, &hidden, &theme), ground);
+    theme.selected.foreground = Some(0xffffff);
+    assert_eq!(inks.drawing(0, &line, &theme), 0xffffff, "the theme's own");
 }
 
 /// The colours that reach the window: the glyphs, and an underline with them.

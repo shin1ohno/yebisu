@@ -1,12 +1,14 @@
 //! Close Space from a sidebar space row's menu (#231). Owner: L3.
 //!
 //! The menu (`sidebar/long_press.rs`, opened by a long press or a secondary
-//! click) lists Close Space beside Rename. Close asks first only when
-//! something could be lost (owner decision 2026-11-26):
+//! click) lists Close Space beside Rename. Close asks first, as the official
+//! app does (F25), unless nothing could be lost:
 //!
-//! - Herdr 2: a live terminal of the space reported a status of its own (an
-//!   agent) or runs a program other than a shell in its foreground
-//!   (`core/running.rs`); shells alone close at once.
+//! - Herdr 2: it names what runs when a live terminal of the space reported
+//!   a status of its own (an agent) or runs a program other than a shell in
+//!   its foreground (`core/running.rs`). Shells alone ask too, unless
+//!   Settings › Sidebar closes them at once, as every build before did
+//!   (owner decision 2026-11-26). A space whose terminals ended never asks.
 //! - Herdr 1: its snapshot names agents, never the foreground program, so a
 //!   pane is never known to be an idle shell. Close asks whenever the space
 //!   has a pane (controller decision 2026-11-26: fail safe; an agent, or
@@ -27,6 +29,7 @@
 //! never closes.
 use super::{
     HerdrKind,
+    close_ask::Runs,
     herdr2_frame::session::split_space_identity,
     host_menus::{MenuScope, menu_name},
     style::{color, metric, radius, shadow, text},
@@ -54,6 +57,10 @@ pub(crate) enum Running {
     Programs(usize),
     /// Herdr 1: this many agents; other programs are not reported.
     Agents(usize),
+    /// Herdr 2: shells with nothing in their foreground.
+    Shells,
+    /// Herdr 2 has not listed every terminal yet.
+    Unknown,
 }
 
 /// Why Close Space asks first, and what it closes.
@@ -67,6 +74,7 @@ impl Question {
     /// "Close 2 tabs of this space?"
     pub(crate) fn title(&self) -> String {
         match self.tabs {
+            0 => "Close this space?".to_owned(),
             1 => "Close 1 tab of this space?".to_owned(),
             n => format!("Close {n} tabs of this space?"),
         }
@@ -80,6 +88,8 @@ impl Question {
             Running::Agents(0) => "Herdr 1 can't tell whether a program is running.".to_owned(),
             Running::Agents(1) => "An agent is running in it and will end.".to_owned(),
             Running::Agents(n) => format!("{n} agents are running in it and will end."),
+            Running::Shells => "Only shells are running in it. They will end.".to_owned(),
+            Running::Unknown => "Its terminals end, with anything running in them.".to_owned(),
         }
     }
 }
@@ -107,7 +117,8 @@ pub(crate) fn herdr1_question(snapshot: &ClientShellSnapshot, id: &str) -> Optio
     })
 }
 
-/// Herdr 2's document space: `None` closes at once (shells only).
+/// Herdr 2's document space: `None` without a busy terminal, when
+/// `quiet_question` decides.
 pub(crate) fn herdr2_question(space: &DocSpace) -> Option<Question> {
     (!space.busy.is_empty()).then_some(Question {
         tabs: space.tabs.len(),
@@ -168,6 +179,8 @@ pub(crate) struct CloseTarget {
     /// The row's id: Herdr 1's workspace id, Herdr 2's `default\0<space>`.
     pub(crate) space: String,
     pub(crate) name: String,
+    /// The terminals the space had when Close was chosen.
+    pub(crate) terminals: Vec<String>,
     /// A `space-<ms>` close: the busy terminals the question named, which
     /// the worker may end (`Command::CloseNamedSpace`).
     pub(crate) asked: Vec<String>,
@@ -185,6 +198,25 @@ pub(crate) struct CloseConfirm {
 }
 
 impl Smoke {
+    /// The question for a Herdr 2 space of `tabs` tabs with no busy
+    /// terminal among `terminals` (F25): shells ask too unless Settings
+    /// says otherwise, and a space whose terminals all ended never does.
+    fn quiet_question(&self, tabs: usize, terminals: &[String]) -> Option<Question> {
+        let runs = self.core_runs(terminals);
+        if terminals.is_empty() || !self.close_asks(runs) {
+            return None;
+        }
+        Some(Question {
+            tabs,
+            running: match runs {
+                Runs::Shells | Runs::Ended => Running::Shells,
+                Runs::Programs(n) => Running::Programs(n),
+                Runs::Agents(n) => Running::Agents(n),
+                Runs::Unknown => Running::Unknown,
+            },
+        })
+    }
+
     /// Why Close Space cannot run on the Herdr 2 row `shown` that the
     /// document does not hold, or `None` when it is the connected
     /// `space-<ms>` session's row.
@@ -222,7 +254,7 @@ impl Smoke {
 
     /// The document space a Herdr 2 row names, as the drawn `default`
     /// session last read it.
-    fn doc_space(&self, identity: &str) -> Option<DocSpace> {
+    pub(crate) fn doc_space(&self, identity: &str) -> Option<DocSpace> {
         let (session, Some(id)) = split_space_identity(identity) else {
             return None;
         };
@@ -257,35 +289,59 @@ impl Smoke {
             generation: self.terminal.link.generation,
             space: space.clone(),
             name: name.to_owned(),
+            terminals: self.space_close_terminals(kind, &space),
             asked: Vec::new(),
             listed: None,
         };
         let question = match kind {
             HerdrKind::Herdr1 => herdr1_question(shown_snapshot, &space),
             HerdrKind::Herdr2 => match self.doc_space(&space) {
-                Some(doc) => herdr2_question(&doc),
+                Some(doc) => herdr2_question(&doc).or_else(|| {
+                    let terminals = doc.tabs.iter().flat_map(|tab| tab.panes.clone());
+                    self.quiet_question(doc.tabs.len(), &terminals.collect::<Vec<_>>())
+                }),
                 None => {
                     let named = self
                         .named_close(shown)
                         .map_err(|reason| crate::Error::Ssh(reason.into()))?;
-                    let (tabs, busy) = match named {
-                        NamedClose::Connected => (
-                            crate::actions::current_core_session(&self.terminal)
-                                .map_or(0, |row| row.tabs.len()),
-                            self.terminal
-                                .core
-                                .as_ref()
-                                .and_then(|core| core.busy())
-                                .ok_or_else(|| crate::Error::Ssh(NO_LIST_YET.into()))?,
-                        ),
+                    let (tabs, busy, quiet) = match named {
+                        NamedClose::Connected => {
+                            let session = crate::actions::current_core_session(&self.terminal);
+                            let tabs = session.map_or_else(Vec::new, |row| row.tabs);
+                            let mut terminals = target.terminals.clone();
+                            // Its tabs can be unknown for a moment, but its
+                            // server's live terminals end with it.
+                            if let Some(core) = &self.terminal.core {
+                                terminals.extend(core.lives().0);
+                            }
+                            (
+                                tabs.len(),
+                                self.terminal
+                                    .core
+                                    .as_ref()
+                                    .and_then(|core| core.busy())
+                                    .ok_or_else(|| crate::Error::Ssh(NO_LIST_YET.into()))?,
+                                self.quiet_question(tabs.len(), &terminals),
+                            )
+                        }
                         NamedClose::Listed(listed) => {
                             let tabs = self.listed_tabs(&space).max(1);
+                            // The discovery poll names its live terminals.
+                            let runs = if listed.expect.end.is_empty() {
+                                Runs::Ended
+                            } else {
+                                Runs::Shells
+                            };
+                            let quiet = self.close_asks(runs).then_some(Question {
+                                tabs,
+                                running: Running::Shells,
+                            });
                             target.listed = Some(listed.expect);
-                            (tabs, listed.busy)
+                            (tabs, listed.busy, quiet)
                         }
                     };
                     target.asked = busy.clone();
-                    named_question(tabs, &busy)
+                    named_question(tabs, &busy).or(quiet)
                 }
             },
         };
@@ -314,12 +370,29 @@ impl Smoke {
         self.close_space_now(&confirm.target)
     }
 
+    /// The terminals of the space `space` of the connected host, as far as
+    /// this connection lists them (a listed `space-<ms>` server's are in
+    /// `CloseTarget::listed`).
+    fn space_close_terminals(&self, kind: HerdrKind, space: &str) -> Vec<String> {
+        match kind {
+            HerdrKind::Herdr1 => snapshot(&self.terminal.live).map_or_else(Vec::new, |shown| {
+                let panes = shown.panes.iter().filter(|pane| pane.workspace_id == space);
+                panes.map(|pane| pane.pane_id.clone()).collect()
+            }),
+            HerdrKind::Herdr2 => {
+                let tabs = self.core_space_tabs(space);
+                tabs.into_iter().flat_map(|tab| tab.panes).collect()
+            }
+        }
+    }
+
     /// Closes `target` if it is still the selected host's, on the same
-    /// connection, and still there.
+    /// connection, still there and with the same terminals.
     pub(crate) fn close_space_now(&mut self, target: &CloseTarget) -> crate::Result<()> {
         if self.terminal.reconnect.target != target.host
             || self.terminal.link.generation != target.generation
             || self.terminal.herdr_kind() != target.kind
+            || self.space_close_terminals(target.kind, &target.space) != target.terminals
         {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
@@ -451,6 +524,7 @@ impl Smoke {
         let button = |id: &'static str, label: &'static str, ink: u32| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::Button)
                 .aria_label(label)
                 .relative()
@@ -463,6 +537,9 @@ impl Smoke {
         };
         let card = div()
             .id("sidebar-space-close")
+            .debug_selector(|| "sidebar-space-close".into())
+            .role(Role::Dialog)
+            .aria_label(confirm.question.title())
             .w(px(CONFIRM_WIDTH))
             .py(px(metric::MENU_PADDING))
             .rounded(radius::of(radius::POPOVER))
@@ -514,10 +591,18 @@ impl Smoke {
                         cx.notify();
                     })),
             );
+        // In a compact window it is over the terminal, whose touches it takes.
+        let layer =
+            crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         Some(
-            deferred(anchored().position(confirm.at).snap_to_window().child(card))
-                .with_priority(1)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(confirm.at)
+                    .snap_to_window()
+                    .child(layer),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 }

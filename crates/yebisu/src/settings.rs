@@ -23,6 +23,7 @@ use worker::{Completion, Request};
 pub(crate) struct Values {
     pub notifications: crate::notifications::Policy,
     pub theme: crate::theme_picker::Palette,
+    pub host_theme: crate::theme_picker::ghostty::HostTheme,
     pub font: font::TerminalFont,
     pub compact: bool,
     pub terminal_priority: bool,
@@ -42,6 +43,8 @@ pub(crate) struct Values {
     pub sidebar_view: sidebar_view::SidebarView,
     pub agent_groups: agent_groups::AgentGroups,
     pub hosts_folded: bool,
+    /// Settings › Sidebar: closing a plain idle shell asks first (F25).
+    pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -52,6 +55,7 @@ impl Default for Values {
             notifications: Default::default(),
             font: font::TerminalFont::default(),
             theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
             compact: false,
             terminal_priority: false,
             board_hidden: false,
@@ -67,6 +71,7 @@ impl Default for Values {
             sidebar_view: sidebar_view::SidebarView::default(),
             agent_groups: Default::default(),
             hosts_folded: false,
+            ask_idle_shell: true,
             text_scale: Default::default(),
             look: Default::default(),
         }
@@ -78,6 +83,7 @@ impl Default for Values {
 struct Edited {
     notifications: crate::notifications::Edits,
     theme: bool,
+    host_theme: bool,
     font: font::Edits,
     compact: bool,
     terminal_priority: bool,
@@ -165,6 +171,7 @@ impl SettingsHost {
         }
         let mut values = self.draft.clone();
         values.theme = palette;
+        values.host_theme.selected = false;
         self.edit(values);
     }
 
@@ -222,6 +229,7 @@ impl SettingsHost {
                     .notifications
                     .track(&self.draft.notifications, &values.notifications);
                 self.edited_before_load.theme |= self.draft.theme != values.theme;
+                self.edited_before_load.host_theme |= self.draft.host_theme != values.host_theme;
                 self.edited_before_load
                     .font
                     .track(&self.draft.font, &values.font);
@@ -279,6 +287,12 @@ impl SettingsHost {
                             self.edited_before_load
                                 .notifications
                                 .merge(&mut self.draft.notifications, values.notifications);
+                            if !self.edited_before_load.host_theme {
+                                self.draft.host_theme = values.host_theme;
+                                // A built-in choice made meanwhile wins, and
+                                // the stored palette stays one tap away.
+                                self.draft.host_theme.selected &= !self.edited_before_load.theme;
+                            }
                             if !self.edited_before_load.theme {
                                 self.draft.theme = values.theme;
                             }
@@ -454,3 +468,6 @@ mod notification_tests;
 
 #[cfg(test)]
 mod theme_tests;
+
+#[cfg(test)]
+mod size_tests;

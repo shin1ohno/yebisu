@@ -204,10 +204,11 @@ fn compact_adds_new_tab_for_herdr1_and_preserves_the_normal_menu() {
         assert_eq!(compact[1..], normal);
 
         let herdr2 = state(HerdrKind::Herdr2, online, false, false);
-        assert_eq!(
-            menu_entries_for_frame(&herdr2, true),
-            menu_entries_for_frame(&herdr2, false),
-        );
+        let mut normal = menu_entries_for_frame(&herdr2, false);
+        assert_eq!(normal, overflow_menu_items(&herdr2));
+        // Compact draws no × on a tab: the menu closes it (F25).
+        normal.push(entry(CloseTab, online, NOT_CONNECTED));
+        assert_eq!(menu_entries_for_frame(&herdr2, true), normal);
     }
 }
 

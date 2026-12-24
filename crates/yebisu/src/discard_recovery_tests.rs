@@ -88,6 +88,19 @@ pub(crate) fn prepare(this: &mut Smoke, window: &mut Window, cx: &mut Context<Sm
     this.refresh_terminal_input();
     this.sync_handoff();
 }
+/// `prepare`, again while the reader holds the inbox (readiness is unchanged
+/// then), until input leaves at once.
+pub(crate) fn prepare_ready(this: &mut Smoke, window: &mut Window, cx: &mut Context<Smoke>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        prepare(this, window, cx);
+        if this.terminal.input.ready {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the terminal never took input");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 pub(crate) fn select(this: &mut Smoke, range: bool, window: &mut Window, cx: &mut Context<Smoke>) {
     this.toggle_selection();
     if range {

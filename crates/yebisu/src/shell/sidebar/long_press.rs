@@ -155,7 +155,7 @@ impl Smoke {
                 this.shell.sidebar.long_press = None;
                 cx.notify();
             }));
-        for entry in menu.entries {
+        for entry in &menu.entries {
             let item = entry.item;
             list = list.child(
                 div()
@@ -207,6 +207,7 @@ impl Smoke {
         if let PressedRow::Host(host) = &menu.row {
             list = list.children(self.host_menu_forwards(host, cx));
         }
+        list = list.children(self.space_terminals_item(&menu, cx));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

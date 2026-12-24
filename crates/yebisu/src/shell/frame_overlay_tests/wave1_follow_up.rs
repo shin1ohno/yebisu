@@ -199,7 +199,10 @@ fn herdr2_chrome_dispatches_tab_actions_and_scrolls_above_the_keyboard(cx: &mut 
     wait_for_core(&view, cx, |this| this.row_tabs().len() == 2);
     tap(cx, "shell-tab-body-0");
     wait_for_core(&view, cx, |this| this.row_tabs()[0].2);
+    // Closing asks first (F25).
     tap(cx, "shell-tab-close-1");
+    redraw(&view, cx);
+    tap(cx, "close-ask-confirm");
     wait_for_core(&view, cx, |this| this.row_tabs().len() == 1);
 
     tap(cx, "shell-more");

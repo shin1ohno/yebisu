@@ -1,7 +1,9 @@
-//! Local-only theme selection. No host input, Follow mode, filesystem or UI writer.
-//! The catalog deliberately contains only palettes implemented by the consumer;
-//! `custom` reads the one imported theme beside them.
+//! Local theme selection. The catalog contains only palettes implemented by the
+//! consumer. Beside it stand the one imported theme (`custom`) and the Ghostty
+//! colours of a host (`ghostty`).
 pub(crate) mod custom;
+pub(crate) mod ghostty;
+pub(crate) mod ink;
 #[cfg(test)]
 #[path = "legibility_tests.rs"]
 pub(crate) mod legibility;

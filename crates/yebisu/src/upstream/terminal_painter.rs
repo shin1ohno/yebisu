@@ -1,5 +1,7 @@
 // Modified from shin1ohno/herdr-gpui crates/sheprd-gpui/src/terminal_painter.rs at 398c132a06723a0cc1494842a34666d173ec0200
 mod area;
+#[path = "../terminal_view/composition_text.rs"]
+mod composition;
 mod decorations;
 mod face;
 mod glyphs;
@@ -61,6 +63,7 @@ pub(crate) enum Tint {
 impl Tint {
     fn color(self, theme: &Theme) -> Rgba {
         match self {
+            Self::Selection if let Some(ground) = theme.selected.background => rgb(ground),
             Self::Selection => crate::shell::style::Tint {
                 rgb: theme.terminal_selection(),
                 ..crate::shell::style::tint::SELECTION
@@ -618,7 +621,7 @@ impl TerminalPainter {
                         .then(|| Graphic::from_symbol(&cell.symbol))
                         .flatten()
                     {
-                        let color = rgb(cell_colors(cell, &self.theme).0);
+                        let color = rgb(inks.drawing(index, cell, &self.theme));
                         graphic.rectangles(
                             Bounds::new(position, size(px(cell_width), px(self.cell_height))),
                             window.scale_factor(),
@@ -799,7 +802,7 @@ impl TerminalPainter {
                 );
                 // A degenerate cell whose path cannot tessellate keeps the font glyph.
                 if let Ok(path) = separator.path(near, far) {
-                    let color = rgb(cell_colors(cell, &self.theme).0);
+                    let color = rgb(inks.drawing(index, cell, &self.theme));
                     #[cfg(test)]
                     self.painted_separators.push((path.bounds, color));
                     window.paint_path(path, color);
@@ -853,7 +856,7 @@ impl TerminalPainter {
         if text.is_empty() {
             return;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor, line.width, grid);
         let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
         let color = rgb(self.theme.foreground);
@@ -890,7 +893,7 @@ impl TerminalPainter {
         if text.is_empty() || !grid.contains(&point) {
             return None;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         if point.y < origin.y || point.y >= origin.y + cursor.size.height {
             return None;
@@ -914,7 +917,7 @@ impl TerminalPainter {
         if text.is_empty() {
             return cursor;
         }
-        let line = self.shape(font, 0, text, window);
+        let line = self.shape(font, 0, &composition::drawn(text), window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         let start = line.x_for_index(byte_index(text, range.start));
         let end = line.x_for_index(byte_index(text, range.end));

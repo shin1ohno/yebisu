@@ -29,6 +29,8 @@ mod rows;
 mod status;
 #[path = "sidebar_tests/tap.rs"]
 mod tap;
+#[path = "sidebar_tests/w0i1_compact_open.rs"]
+mod w0i1_compact_open;
 #[path = "sidebar_tests/wave1.rs"]
 mod wave1;
 

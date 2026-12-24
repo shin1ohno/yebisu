@@ -1120,6 +1120,20 @@ Known limits (herdr-uikit pull request 49):
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
 
+## Reported keyboard failures (owner, physical iPad with a hardware keyboard)
+
+The Linux tests send the events UIKit is expected to send. Only a device shows
+what UIKit really sends. The numbers are the records in `docs/parity`; record
+the device, iPadOS version, SHA and each result.
+
+| Step | Do | Expected |
+|---|---|---|
+| RK1 (review 14771703970) | Run `cat` on Herdr 1 and on Herdr 2. Type 한글 with the Korean software keyboard, then with the hardware keyboard, and press Return | `한글` once in the echo and in cat's line; no loose jamo, nothing doubled |
+| RK2 (#1403) | In a shell type `abcdefgh`, then hold Backspace on the hardware keyboard for two seconds, then lift | The characters go one after another until the lift; nothing is deleted after it |
+| RK3 (#1356) | Press Control-Command-Space on the iPad and on the Mac Designed for iPad, with Command key on Local, then on Ctrl; pick an emoji | The system's emoji picker opens each time; the emoji is typed once and the program gets no Control-Space |
+| RK4 (#4, #69) | Option: Native, German hardware layout: type `@`, `\`, `{`, `}` with Option, then the dead key ´ and e | `@\{}é`, each once, no Escape byte (`cat -v`) |
+| RK5 (#76) | Rest the pointer on a sidebar row and press Back, then Forward, on a five-button mouse | Nothing under the pointer is clicked. Expected to fail until herdr-uikit maps the two buttons |
+
 ## SSH options: jumps and HostKeyAlias (U1; owner, iPad Pro 13-inch M5 first, then the Mac Designed for iPad)
 
 `docs/ssh-options.md` states the behaviour (C1.1-C1.8). Hosts named here are
@@ -1174,6 +1188,36 @@ probe L6.
     baseline first: the jump host itself opened directly, same iPad and LAN.
     Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
     discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
+
+## Typing from the issue list (owner, physical iPad)
+
+Host tests cover what yebisu does with each callback. Only an iPad shows which
+callbacks iPadOS sends. For each row run `cat` in a terminal and compare what it
+shows. Use a hardware keyboard unless the row says otherwise.
+
+- [ ] #1940: with a Chinese or Japanese IME type `1. 測試`, press Shift+Return,
+      type `2`. No space may stand before the `2`. Repeat with Return and Tab.
+- [ ] #93, #231: with Vietnamese Telex type `tieengs Vieetj`, on the hardware and
+      on the software keyboard. Expect `tiếng Việt`.
+- [ ] #392: with the Korean keyboard type `한글`, on the hardware and on the
+      software keyboard, and switch languages with the keyboard's own key.
+      Expect each syllable once and no lone jamo.
+- [ ] #1461: convert `いま` to `今` and type `どういう` without confirming first.
+      Expect `今どういう`. In Korean type `안녕`.
+- [ ] #766: with a Japanese hardware keyboard press Control-J with and without
+      marked text. With marked text no line break may reach `cat`.
+- [ ] #562: type Japanese or Korean for 30 minutes over busy output, switching
+      with Control-Space now and then. Composition must never stop working.
+- [ ] #556: switch to Japanese, then open and close Settings, switch to another
+      pane and back, and press Home and return. Type `ka` after each step without
+      touching the input source. Expect a marked `か` every time.
+- [ ] #555: compose text, discard it by switching the pane, then type on the
+      software keyboard without a tap. At most the first characters may be lost.
+- [ ] #1692: dictate several lines, with "new line" between them. The preview
+      stays on one row and the app does not quit.
+- [ ] #2078: in a compact window with the software keyboard up, open the menu and
+      tap another agent. The menu closes, the keyboard stays, and typing reaches
+      the new agent.
 
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 

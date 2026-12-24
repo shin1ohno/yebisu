@@ -89,6 +89,7 @@ fn qa_ax_root_fields_name_the_screen(cx: &mut TestAppContext) {
             "row_menu_space",
             "agent_menu",
             "space_close",
+            "close_ask",
             "host_settings_entry",
             "settings_host_line",
             "settings_host_texts",

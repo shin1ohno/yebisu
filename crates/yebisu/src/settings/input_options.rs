@@ -75,6 +75,15 @@ pub(crate) const RETURN_POLICY: Field = Field {
     get: |v| v.reconnect_automatic,
     set: |v, on| v.reconnect_automatic = on,
 };
+/// Settings › Sidebar: whether closing a plain idle shell asks (F25).
+pub(crate) const CLOSE_IDLE_SHELL: Field = Field {
+    key: "close_idle_shell",
+    off: "at-once",
+    on: "ask",
+    default: true,
+    get: |v| v.ask_idle_shell,
+    set: |v, on| v.ask_idle_shell = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -105,6 +114,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::sidebar_density::SIDEBAR_DENSITY,
     &super::sidebar_view::SIDEBAR_VIEW,
     &super::sidebar_view::HOSTS_SECTION,
+    &CLOSE_IDLE_SHELL,
 ];
 
 /// Reads every field of `document` into `values`.

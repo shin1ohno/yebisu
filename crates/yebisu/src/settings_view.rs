@@ -98,6 +98,7 @@ impl Smoke {
         Values {
             notifications: self.notifications.policy.clone(),
             theme: self.local_theme,
+            host_theme: self.host_theme.clone(),
             font: self.terminal.font.clone(),
             compact: self.terminal.compact,
             terminal_priority: self.actions.terminal_priority,
@@ -114,6 +115,7 @@ impl Smoke {
             sidebar_view: self.shell.sidebar.view,
             agent_groups: self.shell.sidebar.agent_groups,
             hosts_folded: self.shell.sidebar.hosts_folded,
+            ask_idle_shell: !self.shell.close.shells_at_once,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
         }
@@ -163,6 +165,7 @@ impl Smoke {
     }
     pub(crate) fn poll_settings(&mut self, cx: &mut gpui::Context<Self>) {
         self.poll_host_keys(cx);
+        self.poll_ghostty_theme(cx);
         self.sync_input_settings();
         let values = self.settings_values();
         let Some(host) = &mut self.settings else {
@@ -176,6 +179,7 @@ impl Smoke {
             self.observation.record(serde_json::json!({"kind":"settings-loaded", "theme":host.draft.theme.key(), "compact":host.draft.compact, "font_size":host.draft.font.size, "terminal_priority":host.draft.terminal_priority, "drag_select":host.draft.drag_select, "copy_on_select":host.draft.copy_on_select, "option_alt":host.draft.option_alt, "command_control":host.draft.command_control, "caret_anchor":host.draft.caret_anchor, "reconnect_automatic":host.draft.reconnect_automatic}));
             let values = host.draft.clone();
             self.local_theme = host.draft.theme;
+            self.host_theme = host.draft.host_theme.clone();
             self.terminal.font = host.draft.font.clone();
             self.terminal.compact = host.draft.compact;
             self.notifications.policy = host.draft.notifications.clone();
@@ -350,6 +354,7 @@ impl Smoke {
             return;
         }
         self.local_theme = values.theme;
+        self.host_theme = values.host_theme.clone();
         self.terminal.font = values.font.clone();
         self.terminal.compact = values.compact;
         self.actions.terminal_priority = values.terminal_priority;
@@ -360,6 +365,7 @@ impl Smoke {
         self.shell.sidebar.view = values.sidebar_view;
         self.shell.sidebar.agent_groups = values.agent_groups;
         self.shell.sidebar.hosts_folded = values.hosts_folded;
+        self.shell.close.shells_at_once = !values.ask_idle_shell;
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
         self.adopt_input_settings(&values);

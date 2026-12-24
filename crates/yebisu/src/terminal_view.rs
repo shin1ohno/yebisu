@@ -1,3 +1,4 @@
+pub(crate) mod copies;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod pane_names;
@@ -8,7 +9,7 @@ use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
     terminal_painter::TerminalPainter,
 };
-use gpui::{AnyElement, ClipboardItem, Context, div, prelude::*, rgb};
+use gpui::{AnyElement, Context, div, prelude::*, rgb};
 use sheprd_client::{ConnectOptions, ConnectTarget};
 
 /// The accessibility label of the terminal input area's QA mark.
@@ -304,10 +305,9 @@ impl Smoke {
             }
             return;
         }
+        self.settle_copies();
         if let Some(mut live) = self.terminal.link.take_update() {
-            for text in live.clipboard.drain(..) {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+            self.write_copies(&mut live, cx);
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
@@ -317,6 +317,8 @@ impl Smoke {
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
             self.flush_terminal();
             cx.notify();
+        } else if self.terminal.input.stalled() {
+            self.flush_terminal();
         }
     }
     pub(crate) fn terminal_paint_callback(
@@ -342,6 +344,7 @@ impl Smoke {
                     let search_highlight_count = search_highlights.len();
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
+                    let theme_key = this.theme_key();
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let keys_elsewhere = this.keys_elsewhere(window, cx);
                     let theme = this.terminal_theme();
@@ -395,7 +398,7 @@ impl Smoke {
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
                         terminal.paint_surface((snapshot, surface), &panes, &highlights, &face, &chip, window, cx);
                         terminal.paint_link_hover(surface, &panes, window);
-                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
+                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":theme_key,"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
