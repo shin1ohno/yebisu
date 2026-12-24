@@ -32,7 +32,7 @@ tracing = "0.1"
 toml = "1.1.6"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ux_lab)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ux_lab)", "cfg(ux_lab_plain)"] }
 unsafe_code = "deny"
 unused_qualifications = "deny"
 

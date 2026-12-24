@@ -97,3 +97,13 @@ design that wins here but not there is out.
 was on screen) into the parameters that recordings can constrain, holds back a
 part of the recordings, and reports how well the fitted user predicts the held
 back times and mistakes. Until then every report says "public timing data".
+
+## Contract between tasks, person and screen
+
+- `ux_lab/goal.rs` holds what a person sets out to do (`Goal`), what the person
+  believes at the end and did on the way (`Outcome`).
+- `tasks/` makes a fleet and a `Goal` from a task's name and a seed, scores the
+  `Outcome` against the fleet's own log, and writes the record.
+- `mind/` pursues a `Goal` through `Screen` alone:
+  `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
+- `person/` knows how long acts take and how they fail; it knows no goal.

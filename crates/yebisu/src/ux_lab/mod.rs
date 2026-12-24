@@ -6,6 +6,8 @@
 //! never enter it: `on()` stays false for them.
 mod fleet;
 mod fonts;
+#[allow(dead_code)]
+mod goal;
 mod hands;
 mod host;
 mod screen;

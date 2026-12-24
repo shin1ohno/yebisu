@@ -11,18 +11,26 @@ a new design run through exactly the same laboratory. GPUI is the pinned
 revision plus `gpui-lab.patch`, which only exposes what a frame drew.
 """
 import argparse
+import contextlib
+import fcntl
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-WORK = ROOT / 'target' / 'ux-lab'
+# One place for every checkout of a machine: the dependencies are built once.
+WORK = Path(os.environ.get('YEBISU_UX_WORK', ROOT / 'target' / 'ux-lab'))
 APP = Path('crates/yebisu')
 PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', re.M)
+# Test modules the lab does not need: without them the app builds in half the time.
+TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
+KEEP = ('/ux_lab/', '/shell/search.rs', '/shell/rename.rs',  # the lab uses their stand-ins
+        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs')  # their code names them
 PROFILE = '''
 # The lab: dependencies fast, the app quick to build again; the debug
 # selectors that name controls need debug assertions.
@@ -86,6 +94,8 @@ def seams(tree):
     if (app / 'src/ux_lab').exists():
         return
     sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
+    if not (app / 'src/shell/design.rs').exists():
+        replace(app / 'src/ux_lab/mod.rs', '#[cfg(not(ux_lab_plain))]', '#[cfg(any())]')
     main = app / 'src/main.rs'
     main.write_text(main.read_text() + '\n#[cfg(all(test, ux_lab))]\nmod ux_lab;\n')
     ours = (ROOT / APP / 'Cargo.toml').read_text()
@@ -102,25 +112,35 @@ def seams(tree):
                 f' else {{ {kind}Source::Off }},')
 
 
-def prepare(commit, app_level):
-    name = 'work' if commit is None else commit[:12]
+def prepare(name, commit, app_level):
     base = WORK / name
     tree = base / 'tree'
+    if not (base / 'build').exists():
+        # Start from another lab's dependencies; Cargo checks what still fits.
+        for other in sorted(WORK.glob('*/build')):
+            run('cp', '-a', other, base / 'build')
+            break
+    fresh = base / 'export'
+    shutil.rmtree(fresh, ignore_errors=True)
+    fresh.mkdir(parents=True)
     if commit is None:
-        sync(ROOT, tree, '--exclude', '/target', '--exclude', '/.git')
+        sync(ROOT, fresh, '--exclude', '/target', '--exclude', '/.git')
     else:
-        fresh = base / 'export'
-        shutil.rmtree(fresh, ignore_errors=True)
-        fresh.mkdir(parents=True)
         archive = subprocess.Popen(['git', 'archive', commit], cwd=ROOT, stdout=subprocess.PIPE)
         run('tar', '-x', '-C', fresh, stdin=archive.stdout)
         if archive.wait():
             sys.exit(f'no such commit: {commit}')
         seams(fresh)
-        # Unchanged files keep their times, so Cargo builds only what changed.
-        sync(fresh, tree, '--checksum')
+    for path in (fresh / APP / 'src').rglob('*.rs'):
+        if not any(kept in str(path) for kept in KEEP):
+            text = path.read_text()
+            slim = TESTS.sub(r'#[cfg(all(test, not(ux_lab)))]\2', text)
+            if slim != text:
+                path.write_text(slim)
+    # Unchanged files keep their times, so Cargo builds only what changed.
+    run('rsync', '-a', '--delete', '--checksum', '--no-times', '--exclude', '/Cargo.toml', f'{fresh}/', f'{tree}/')
     manifest = tree / 'Cargo.toml'
-    text = (ROOT / 'Cargo.toml' if commit is None else fresh / 'Cargo.toml').read_text()
+    text = (fresh / 'Cargo.toml').read_text()
     pinned = PIN.search(text)
     if not pinned:
         sys.exit('Cargo.toml no longer pins gpui-pre as the lab expects')
@@ -131,15 +151,39 @@ def prepare(commit, app_level):
     return base, tree
 
 
+@contextlib.contextmanager
+def slot():
+    """At most `YEBISU_UX_BUILDS` (2) builds of this machine run at once."""
+    count = int(os.environ.get('YEBISU_UX_BUILDS', '2'))
+    files = [(WORK / f'.slot{index}').open('w') for index in range(count)]
+    while True:
+        for file in files:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield
+            return
+        time.sleep(0.5)
+
+
 def build(arguments):
     commit = arguments.commit and subprocess.check_output(
         ['git', 'rev-parse', '--verify', f'{arguments.commit}^{{commit}}'], cwd=ROOT, text=True).strip()
-    base, tree = prepare(commit, 2 if arguments.fast else 0)
+    name = arguments.name or ('work' if commit is None else commit[:12])
+    (WORK / name).mkdir(parents=True, exist_ok=True)
+    base, tree = prepare(name, commit, 2 if arguments.fast else 0)
     environment = dict(os.environ, RUSTFLAGS='--cfg ux_lab', CARGO_TARGET_DIR=str(base / 'build'))
-    command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', 'test', '-p', 'yebisu', '--bin', 'yebisu',
-               '--no-run', '--profile', 'ux-lab', '--message-format', 'short']
-    result = subprocess.run([str(part) for part in command], cwd=tree, env=environment,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
+    command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', *action, '-p', 'yebisu', '--bin', 'yebisu',
+               '--profile', 'ux-lab']
+    with slot():
+        result = subprocess.run([str(part) for part in command], cwd=tree, env=environment,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if arguments.check:
+        errors = re.findall(r'^(?:error|warning).*?(?=^(?:error|warning)|\Z)', result.stdout, re.M | re.S)
+        print(''.join(errors) or 'no errors')
+        sys.exit(result.returncode)
     found = re.findall(r'Executable .*\((\S*/deps/yebisu-[0-9a-f]+)\)', result.stdout)
     if result.returncode or not found:
         sys.exit(result.stdout[-12000:])
@@ -172,7 +216,9 @@ def main():
     commands = parser.add_subparsers(required=True)
     command = commands.add_parser('build')
     command.add_argument('--commit')
+    command.add_argument('--name', help='the folder under target/ux-lab')
     command.add_argument('--fast', action='store_true', help='optimise the app too, for long runs')
+    command.add_argument('--check', action='store_true', help='type-check only')
     command.set_defaults(run=build)
     command = commands.add_parser('run')
     command.add_argument('--lab', required=True)
