@@ -197,6 +197,9 @@ impl TerminalView {
         // Issue #137 PR 4: a pane drawn between rows after a wheel scroll.
         let slide = self.presentation.slide(std::time::Instant::now());
         let painter = &mut self.painter;
+        let typing_pulse = &self.typing_pulse;
+        let now = std::time::Instant::now();
+        let mut pulsing = false;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()
                 && let Some(slide) = slide.as_ref().filter(|slide| {
@@ -272,6 +275,8 @@ impl TerminalView {
                         Some((text, _)) => std::borrow::Cow::Owned(text),
                         None => pane_names::name(snapshot, id, index),
                     };
+                    let pulse = typing_pulse.strength(id, now);
+                    pulsing |= pulse > 0.0;
                     let at = painter.paint_framed_pane(
                         surface,
                         placement,
@@ -285,6 +290,7 @@ impl TerminalView {
                             slide.pane_id == placement.pane.pane_id
                                 && slide.rect == placement.pane.inner_rect
                         }),
+                        pulse,
                         window,
                         cx,
                     );
@@ -324,7 +330,7 @@ impl TerminalView {
         });
         // Hit testing follows the drawing until the slide comes to rest.
         self.geometry.slide = slide.as_ref().map(|slide| (slide.rect, slide.offset));
-        if slide.is_some() {
+        if slide.is_some() || pulsing {
             window.request_animation_frame();
         }
     }

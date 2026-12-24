@@ -238,9 +238,14 @@ impl Smoke {
         }, "terminal":match &event.destination.target { crate::terminal::InputTarget::Pane(id) | crate::terminal::InputTarget::Popup(id) => id },
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
+        let typed = crate::terminal_view::typing_pulse::typed_pane(&event);
         if !self.terminal.input.queue(event) {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return;
+        }
+        if let Some(pane) = typed {
+            let now = std::time::Instant::now();
+            self.terminal.typing_pulse.typed(pane, now);
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);

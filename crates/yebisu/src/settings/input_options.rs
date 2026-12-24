@@ -103,6 +103,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &crate::terminal_view::typing_pulse::TYPING_PULSE,
 ];
 
 /// Reads every field of `document` into `values`.

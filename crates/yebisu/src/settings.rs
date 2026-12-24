@@ -38,6 +38,7 @@ pub(crate) struct Values {
     pub sidebar_density: sidebar_density::SidebarDensity,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
+    pub typing_pulse: bool,
 }
 
 impl Default for Values {
@@ -60,6 +61,7 @@ impl Default for Values {
             sidebar_density: sidebar_density::SidebarDensity::default(),
             text_scale: Default::default(),
             look: Default::default(),
+            typing_pulse: false,
         }
     }
 }

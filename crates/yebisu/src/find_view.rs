@@ -123,6 +123,7 @@ impl Smoke {
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.actions.palette.retire();
+        self.terminal.typing_pulse.clear();
         self.terminal.input.detach();
         let field = cx.new(Field::new);
         let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
