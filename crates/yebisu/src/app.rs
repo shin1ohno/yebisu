@@ -108,6 +108,8 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// Wakes this window for the shown terminal's output.
+    pub(crate) output: crate::output_wake::OutputWake,
     /// `follow_lifecycle`; ends with the view.
     _lifecycle_events: Option<gpui::Subscription>,
 }
@@ -295,6 +297,7 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             redial: Default::default(),
+            output: crate::output_wake::OutputWake::new(cx),
             _lifecycle_events: None,
         }
     }

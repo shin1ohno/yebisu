@@ -863,15 +863,12 @@ pub(super) fn run(
             if let Some(notice) = notice(session_list) {
                 live.status = notice;
             }
-            if let Ok(mut inbox) = inbox.lock() {
+            crate::output_wake::publish(inbox, live, || {
                 if published_epoch != Some(epoch) {
                     publish_sessions(session_list, epoch, &sessions);
                     published_epoch = Some(epoch);
                 }
-                // Not yet taken: the newer view keeps them.
-                live.clipboard = std::mem::take(&mut inbox.clipboard);
-                *inbox = live;
-            }
+            });
         } else if let Some(error) = command_error
             && let Ok(mut inbox) = inbox.lock()
         {

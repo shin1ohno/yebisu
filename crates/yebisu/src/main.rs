@@ -222,6 +222,8 @@ mod host_settings;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native_menus_qa;
 #[cfg(any(target_os = "ios", test))]
+mod output_wake;
+#[cfg(any(target_os = "ios", test))]
 mod p15_settings_view;
 #[cfg(any(target_os = "ios", test))]
 mod qa_ax;

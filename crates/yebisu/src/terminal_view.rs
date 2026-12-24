@@ -333,12 +333,24 @@ impl Smoke {
             }
             return;
         }
+        self.take_shown_output(cx);
+        self.poll_loading(std::time::Instant::now(), cx);
+    }
+
+    /// Takes the newest state of the terminal on screen: every poll, and in
+    /// between when its link says there is one (`output_wake.rs`).
+    pub(crate) fn take_shown_output(&mut self, cx: &mut Context<Self>) {
+        if self.terminal.reconnect.suspended || !self.terminal.open {
+            return;
+        }
         self.settle_copies();
         if let Some(mut live) = self.terminal.link.take_update() {
             self.write_copies(&mut live, cx);
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
+            let earlier = std::mem::take(&mut self.terminal.live.notifications);
+            live.notifications.follow(earlier);
             self.terminal.live = live;
             self.terminal.drawn = None;
             self.terminal.note_listed();
@@ -349,7 +361,6 @@ impl Smoke {
         } else if self.terminal.input.stalled() {
             self.flush_terminal();
         }
-        self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
         &self,
@@ -462,6 +473,7 @@ impl Smoke {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.listen_to_shown_output(window);
         if self.terminal.needs_focus && self.find.is_none() && !self.input_modal() {
             self.terminal_focus.focus(window, cx);
             self.terminal.needs_focus = false;

@@ -90,6 +90,7 @@ impl TerminalView {
     /// Takes the latest state of a host whose terminal is not drawn.
     /// `Some(true)` when the lists must draw it again.
     pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
+        self.link.output.hide();
         let mut live = self.link.take_update()?;
         // Clipboard effects are consumed, never replayed on selection.
         live.clipboard.clear();

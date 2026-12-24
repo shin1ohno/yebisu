@@ -34,6 +34,8 @@ pub(crate) struct Link {
     published_epoch: Arc<AtomicU64>,
     pub drained: Arc<AtomicBool>,
     pub handle: Option<ClientHandle>,
+    /// Tells the window that draws this link of new output.
+    pub(crate) output: Arc<crate::output_wake::Output>,
     /// `check_liveness` calls that reached a handle.
     #[cfg(all(test, not(target_os = "ios")))]
     pub liveness_checks: u32,
@@ -46,6 +48,7 @@ impl Default for Link {
             generation: 0,
             stop_reason: live.version_mismatch.clone(),
             published_epoch: live.published_epoch.clone(),
+            output: live.output.clone(),
             reader: None,
             retired_readers: Vec::new(),
             #[cfg(test)]
@@ -90,6 +93,7 @@ impl Link {
         self.generation = next_generation();
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
+        live.output = self.output.clone();
         self.published_epoch = live.published_epoch.clone();
         live.status = CONNECTING.into();
         live.dirty = true;
@@ -128,6 +132,7 @@ impl Link {
                 let inbox = self.inbox.clone();
                 let drained = self.drained.clone();
                 let notification_active = self.notification_active.clone();
+                let output = self.output.clone();
                 match std::thread::Builder::new()
                     .name("yebisu-events".into())
                     .spawn(move || {
@@ -141,6 +146,7 @@ impl Link {
                             if let Ok(mut live) = inbox.lock() {
                                 live.apply(event);
                             }
+                            output.stored();
                         }
                         drained.store(true, Ordering::Release);
                         notification_active.store(false, Ordering::Release);

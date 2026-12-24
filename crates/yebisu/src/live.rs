@@ -50,6 +50,8 @@ pub(crate) struct Live {
     /// Reader-side history survives coalescing and focus moving on again.
     pub observed_navigation: Option<(String, u64)>,
     pub dirty: bool,
+    /// The link's `output`: whoever replaces a mailbox's state keeps it.
+    pub output: Arc<crate::output_wake::Output>,
     /// L66: the one `pane.link.resolve` in flight and Herdr's answer.
     pub link_resolve: crate::terminal_links::resolve::Mailbox,
 }
