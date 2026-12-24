@@ -160,6 +160,8 @@ pub struct Outbox {
     target: Target,
     template: Template,
     press_return: bool,
+    /// True after the person cancelled: Return is not pressed any more.
+    cancelled: bool,
     state: State,
     /// When the state began.
     since_ms: u64,
@@ -179,6 +181,7 @@ impl Outbox {
             target,
             template,
             press_return,
+            cancelled: false,
             state: State::Waiting(None),
             since_ms: now_ms,
         }
@@ -200,8 +203,10 @@ impl Outbox {
         }
     }
 
-    /// Stops the message if its text is not out yet.
+    /// Stops the message. When its text is out already, the draft does not
+    /// come back, but Return is not pressed.
     pub fn cancel(&mut self) {
+        self.cancelled = true;
         let reason = SendFailure::Cancelled;
         match self.state {
             State::Waiting(_) => self.state = State::Failed(reason),
@@ -245,8 +250,9 @@ impl Outbox {
                 self.fail(SendFailure::MaybeSent)
             }
             State::Pasted if !self.press_return => self.finish(Sent::TextOnly),
-            // Return never goes to a pane that did not get the text.
-            State::Pasted if elsewhere => self.finish(Sent::ReturnSkipped),
+            // Return never goes to a pane that did not get the text, and never
+            // runs a message that the person stopped.
+            State::Pasted if elsewhere || self.cancelled => self.finish(Sent::ReturnSkipped),
             State::Pasted if front.is_some() && waited >= RETURN_DELAY_MS => {
                 self.state = State::Returned;
                 Step::Return

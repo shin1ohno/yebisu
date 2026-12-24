@@ -25,6 +25,12 @@ pub fn clean(text: &str) -> String {
     output
 }
 
+/// True when `clean` keeps something of `text`.
+pub(super) fn keeps_some(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+}
+
 /// `text` without its last line ends: Return is a separate choice.
 pub fn trim_end_newlines(text: &str) -> &str {
     text.trim_end_matches(['\r', '\n'])

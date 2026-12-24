@@ -95,6 +95,19 @@ fn paths_are_escaped_as_todays_image_paste_does() {
 }
 
 #[test]
+fn only_plain_ascii_goes_to_the_shell_without_an_escape() {
+    for c in ' '..='~' {
+        let plain = c.is_ascii_alphanumeric() || "/._-+,:@%".contains(c);
+        let escaped = if plain {
+            format!("/{c}")
+        } else {
+            format!("/\\{c}")
+        };
+        assert_eq!(escape_path(&format!("/{c}")), Ok(escaped));
+    }
+}
+
+#[test]
 fn photos_follow_the_text_in_the_same_paste() -> Result<()> {
     let one = ["/tmp/a b.png".to_owned()];
     let two = ["/tmp/1.png".to_owned(), "/tmp/2.jpg".to_owned()];

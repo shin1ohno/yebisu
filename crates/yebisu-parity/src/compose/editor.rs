@@ -1,5 +1,5 @@
 //! The message's text, with UTF-16 offsets as UIKit and browsers count them.
-use super::{MAX_TEXT_BYTES, clean, joiner};
+use super::{MAX_TEXT_BYTES, clean, clean::keeps_some, joiner};
 use crate::{Error, Result};
 use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
@@ -24,7 +24,8 @@ pub enum EditKey {
 /// A text buffer with a selection, marked text of an IME and dictated text.
 ///
 /// Every offset is in UTF-16 units and is never inside a character. Marked
-/// text and dictated text never exist together.
+/// text and dictated text never exist together, and the selection is never
+/// outside the marked text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Editor {
     text: String,
@@ -54,16 +55,22 @@ impl Change {
         }
     }
 
+    /// True when this change does not touch the marked text.
+    fn is_beside(&self, mark: &Range<usize>) -> bool {
+        self.old_end <= mark.start || self.start >= mark.end
+    }
+
     /// Marked text after this change, or `None` when the change ends it.
     fn moved_mark(&self, mark: &Range<usize>) -> Option<Range<usize>> {
+        let shifted = |at: usize| at - self.old_end + self.new_end;
         let kept = if *mark == (self.start..self.old_end) {
             return None;
-        } else if mark.start <= self.start && self.old_end <= mark.end {
-            mark.start..mark.end - self.old_end + self.new_end
         } else if self.start >= mark.end {
             mark.clone()
         } else if self.old_end <= mark.start {
-            self.moved(mark.start)..self.moved(mark.end)
+            shifted(mark.start)..shifted(mark.end)
+        } else if mark.start <= self.start && self.old_end <= mark.end {
+            mark.start..shifted(mark.end)
         } else {
             return None;
         };
@@ -137,13 +144,30 @@ impl Editor {
     }
 
     /// Puts plain text in `range`, or in place of the marked text or the
-    /// selection. This is typing and the commit of an IME.
+    /// selection. This is typing and the commit of an IME. Text with only
+    /// control characters changes nothing.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Result<()> {
+        if !self.changes(range.as_ref(), text) {
+            return Ok(());
+        }
         let new = admit(text)?;
         let change = self.apply(self.bytes(&self.place(range)), &new)?;
-        self.marked = self.marked.take().and_then(|mark| change.moved_mark(&mark));
         self.provisional = None;
-        self.caret(change.new_end);
+        match self.marked.take() {
+            // The IME goes on: the caret stays in its text.
+            Some(mark) if change.is_beside(&mark) => {
+                let mark = change.moved_mark(&mark);
+                if let Some(mark) = &mark {
+                    let inside = |at| change.moved(at).clamp(mark.start, mark.end);
+                    self.selected = inside(self.selected.start)..inside(self.selected.end);
+                }
+                self.marked = mark;
+            }
+            mark => {
+                self.marked = mark.and_then(|mark| change.moved_mark(&mark));
+                self.caret(change.new_end);
+            }
+        }
         Ok(())
     }
 
@@ -155,6 +179,9 @@ impl Editor {
         text: &str,
         selected: Option<Range<usize>>,
     ) -> Result<()> {
+        if !text.is_empty() && !keeps_some(text) {
+            return Ok(());
+        }
         let new = admit(text)?;
         let change = self.apply(self.bytes(&self.place(range)), &new)?;
         self.marked = (change.start < change.new_end).then_some(change.start..change.new_end);
@@ -173,20 +200,30 @@ impl Editor {
     }
 
     /// Puts pasted text in place of the selection, or after the marked text,
-    /// which becomes plain text.
+    /// which becomes plain text. An empty clipboard changes nothing.
     pub fn paste(&mut self, text: &str) -> Result<()> {
+        if !keeps_some(text) {
+            return Ok(());
+        }
         let range = match &self.marked {
             Some(mark) => mark.end..mark.end,
             None => self.selected.clone(),
         };
-        self.replace(Some(range), text)?;
-        self.marked = None;
-        Ok(())
+        let marked = self.marked.take();
+        let pasted = self.replace(Some(range), text);
+        if pasted.is_err() {
+            self.marked = marked;
+        }
+        pasted
     }
 
     /// True when text for `range` would change the text.
     pub fn changes(&self, range: Option<&Range<usize>>, text: &str) -> bool {
-        !text.is_empty() || !self.bytes(&self.place(range.cloned())).is_empty()
+        if text.is_empty() {
+            !self.bytes(&self.place(range.cloned())).is_empty()
+        } else {
+            keeps_some(text)
+        }
     }
 
     /// Selects `range`. Marked text that the selection leaves becomes plain
@@ -235,6 +272,9 @@ impl Editor {
     /// dictation never replaces what the person typed.
     pub fn set_provisional(&mut self, text: &str) -> Result<()> {
         let words = admit(text)?;
+        if words.is_empty() && self.provisional.is_none() {
+            return Ok(());
+        }
         let first = match &self.marked {
             Some(mark) => mark.end,
             None => self.selected.end,

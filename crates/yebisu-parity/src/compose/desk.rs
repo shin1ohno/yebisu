@@ -139,7 +139,7 @@ impl Desk {
             .is_some_and(|(_, outbox)| outbox.report(id, now_ms, report))
     }
 
-    /// Stops the message on its way if its text is not out yet.
+    /// Stops the message on its way; see `Outbox::cancel`.
     pub fn cancel(&mut self) {
         if let Some((_, outbox)) = &mut self.sending {
             outbox.cancel();
@@ -165,8 +165,15 @@ impl Desk {
             .settle_photo(id, |_| AttachmentState::Failed(failure))
     }
 
-    /// True while a draft has this photo. The app frees the bytes when this
-    /// and `Composer::uses` are both false.
+    /// Tells an open sheet how many bytes its photos can use now, because
+    /// photos of closed drafts load too. Call it before `Msg::AttachReady`.
+    pub fn share_room(&self, sheet: &mut Composer) {
+        let room = self.drafts.image_room(Some(sheet.key()));
+        sheet.set_image_room(room);
+    }
+
+    /// True while a draft needs the bytes of this photo. The app frees them
+    /// when this and `Composer::uses` are both false.
     pub fn uses(&self, id: AttachmentId) -> bool {
         self.drafts.uses(id)
     }
