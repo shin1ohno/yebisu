@@ -161,9 +161,17 @@ pub(crate) struct Prompt {
     pub(crate) trusted: bool,
 }
 
-pub(crate) fn prompt(grid: &Grid, line: &Line, program: Option<&str>, shape: u8) -> Prompt {
+/// `modes` are the hint's terminal modes: a shell's own prompt and a command
+/// that prints the same text and reads without echo differ in them.
+pub(crate) fn prompt(
+    grid: &Grid,
+    line: &Line,
+    program: Option<&str>,
+    modes: (Option<bool>, Option<bool>),
+    shape: u8,
+) -> Prompt {
     let mut hasher = DefaultHasher::new();
-    program.unwrap_or("").hash(&mut hasher);
+    modes.hash(&mut hasher);
     if insert_mode(grid) {
         "insert".hash(&mut hasher);
         return Prompt {

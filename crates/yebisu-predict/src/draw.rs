@@ -13,7 +13,13 @@ use std::ops::RangeInclusive;
 /// The state of `states` that the screen shows, or `None`. States are
 /// compared where they differ from each other: their text, the caret, and
 /// the cells any of them would leave blank.
-pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> Option<usize> {
+pub(crate) fn fit(
+    grid: &Grid,
+    caret: Caret,
+    lock: &Lock,
+    states: &[&State],
+    fixed: bool,
+) -> Option<usize> {
     let laid: Vec<_> = states
         .iter()
         .map(|state| lock.field.lay(&state.line, grid.rows))
@@ -31,6 +37,9 @@ pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> 
             return false;
         }
         let shift = i32::from(caret.y) - i32::from(laid.caret.1);
+        if fixed && shift != 0 {
+            return false;
+        }
         let row = |y: u16| u16::try_from(i32::from(y) + shift).ok();
         let same = state
             .line
@@ -60,6 +69,28 @@ pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> 
             })
         })
     })
+}
+
+/// How often `line`, if something is typed on it, stands above the caret.
+pub(crate) fn copies(grid: &Grid, caret: Caret, field: Field, line: &Line) -> usize {
+    let Some(laid) = field.lay(line, grid.rows) else {
+        return 0;
+    };
+    if line.glyphs.len() <= line.floor {
+        return 0;
+    }
+    let tall = laid.end.1 - field.top;
+    (0..caret.y.saturating_sub(tall))
+        .filter(|top| {
+            line.glyphs
+                .iter()
+                .zip(&laid.places)
+                .all(|(glyph, &(x, y))| {
+                    grid.slot(x, y - field.top + top)
+                        .is_some_and(|slot| same_symbol(slot.sym.as_str(), glyph.sym.as_str()))
+                })
+        })
+        .count()
 }
 
 fn same_symbol(shown: &str, guessed: &str) -> bool {

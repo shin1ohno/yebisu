@@ -5,9 +5,10 @@ use crate::{
     Counters, Hint, Key, Overlay, Result, Screen, Style,
     apply::{State, apply},
     draw,
-    field::{Field, find},
+    field::{Field, Wrap, find},
     grid::{Caret, Grid},
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
+    line::Line,
     rtt::Rtt,
 };
 use std::{collections::VecDeque, time::Duration};
@@ -30,6 +31,9 @@ pub(crate) struct Pending {
     pub(crate) edit: Option<Edit>,
     /// The caret on the confirmed screen when the key was sent.
     caret: Option<Caret>,
+    /// For a submit: how often the submitted line already stood above the
+    /// caret when it was sent.
+    copies: usize,
     drawn: bool,
 }
 
@@ -58,6 +62,8 @@ pub struct Engine {
     overlay: Option<Overlay>,
     pending: VecDeque<Pending>,
     program: Option<String>,
+    /// Bracketed paste and alternate screen, as the hint told them.
+    modes: (Option<bool>, Option<bool>),
     /// Keys the server is known to have had, and since when.
     received: (u64, Duration),
     rtt: Rtt,
@@ -80,6 +86,11 @@ impl Engine {
             self.pending.clear();
         }
         let (edit, state) = self.after(self.pending.len(), key);
+        let copies = if leaves_line(key) {
+            self.copies(self.pending.len())
+        } else {
+            0
+        };
         self.pending.push_back(Pending {
             key: key.clone(),
             at: now,
@@ -87,6 +98,7 @@ impl Engine {
             state,
             edit,
             caret: self.grid.caret,
+            copies,
             drawn: false,
         });
         self.draw();
@@ -121,9 +133,10 @@ impl Engine {
         if self.program.as_deref() != hint.program {
             self.program = hint.program.map(str::to_owned);
         }
+        self.modes = (hint.bracketed_paste, hint.alternate_screen);
         match self.fit() {
-            Some(count) => self.confirm(now, count),
-            None => self.miss(now),
+            Some(count) if !self.submitted() => self.confirm(now, count),
+            _ => self.miss(now),
         }
         self.draw();
         Ok(())
@@ -224,6 +237,30 @@ impl Engine {
         }
     }
 
+    /// How often the line behind the first `count` pending keys stands above
+    /// the caret, as shells leave a submitted line.
+    fn copies(&self, count: usize) -> usize {
+        let (Some(lock), Some(caret)) = (&self.lock, self.grid.caret) else {
+            return 0;
+        };
+        let state = match count.checked_sub(1) {
+            None => Some(&lock.base),
+            Some(last) => self.pending.get(last).and_then(|p| p.state.as_ref()),
+        };
+        state.map_or(0, |state| {
+            draw::copies(&self.grid, caret, lock.field, &state.line)
+        })
+    }
+
+    /// The oldest submit was taken: its line stands above the caret now.
+    fn submitted(&self) -> bool {
+        self.pending
+            .iter()
+            .enumerate()
+            .find(|(_, pending)| leaves_line(&pending.key))
+            .is_some_and(|(at, submit)| self.copies(at) > submit.copies)
+    }
+
     /// How many pending keys the screen contains, if it fits a guess. Of
     /// several that fit, the fewest: the keys after it are drawn anyway.
     fn fit(&self) -> Option<usize> {
@@ -233,7 +270,11 @@ impl Engine {
             .chain(self.pending.iter().map(|pending| pending.state.as_ref()))
             .map_while(|state| state);
         let states: Vec<&State> = states.collect();
-        draw::fit(&self.grid, caret, lock, &states)
+        // A line editor's prompt on another row, with a submit on its way, is
+        // the next prompt rather than this line moved.
+        let fixed = lock.field.wrap == Wrap::Char
+            && self.pending.iter().any(|pending| leaves_line(&pending.key));
+        draw::fit(&self.grid, caret, lock, &states, fixed)
     }
 
     /// The screen shows the first `count` pending keys.
@@ -299,6 +340,7 @@ impl Engine {
         let echo = draw::echoed(&self.pending_keys(), caret, &found.line, oldest..=newest);
         let (count, echoed) = match echo {
             Some(echo) => (echo.count, echo.glyphs),
+            None if let Some(count) = self.answered(caret, &found.line, newest) => (count, 0),
             None if oldest == self.pending.len() && (!strict || self.pending.is_empty()) => {
                 (oldest, 0)
             }
@@ -319,13 +361,12 @@ impl Engine {
             same.then_some((floor, lock.proven))
         });
         found.line.floor = known.map_or(found.line.caret - echoed.min(found.line.caret), |k| k.0);
-        let prompt = prompt(
-            &self.grid,
-            &found.line,
-            self.program.as_deref(),
-            caret.shape,
-        );
-        self.blame(count);
+        let prompt = self.prompt(caret, &found.line);
+        if self.submitted() {
+            self.credit(now, count);
+        } else if !fresh {
+            self.blame(count);
+        }
         self.pending.drain(..count);
         let proven = echoed > 0 || known.is_some_and(|known| known.1);
         if echoed > 0 {
@@ -345,11 +386,49 @@ impl Engine {
         self.replay();
     }
 
+    fn prompt(&self, caret: Caret, line: &Line) -> Prompt {
+        let program = self.program.as_deref();
+        prompt(&self.grid, line, program, self.modes, caret.shape)
+    }
+
+    /// The one submit that is waiting has brought a prompt known to echo:
+    /// the keys up to it, or `None`. With a second submit on its way the
+    /// prompt could answer the first, and what follows could be a secret.
+    fn answered(&self, caret: Caret, line: &Line, newest: usize) -> Option<usize> {
+        let mut submits = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| leaves_line(&pending.key));
+        let (at, submit) = submits.next()?;
+        if submits.next().is_some() || at >= newest {
+            return None;
+        }
+        let elsewhere = self.submitted() || submit.caret.is_some_and(|sent| sent.y != caret.y);
+        let prompt = self.prompt(caret, line);
+        (elsewhere && prompt.trusted && self.learned.echoes(prompt.id)).then_some(at + 1)
+    }
+
     fn pending_keys(&self) -> Vec<(&Key, Option<Caret>)> {
         self.pending
             .iter()
             .map(|pending| (&pending.key, pending.caret))
             .collect()
+    }
+
+    /// The submitted line stands on the screen as it was guessed.
+    fn credit(&mut self, now: Duration, count: usize) {
+        let Some(id) = self.lock.as_ref().map(|lock| lock.prompt.id) else {
+            return;
+        };
+        for pending in self.pending.iter().take(count) {
+            if let (Some(edit), true) = (pending.edit, pending.state.is_some()) {
+                self.learned.right(id, edit);
+            }
+            if pending.drawn {
+                self.counters.confirm(now.saturating_sub(pending.at));
+            }
+        }
     }
 
     /// Counts a drawn guess that did not come true, once per withdrawal.
