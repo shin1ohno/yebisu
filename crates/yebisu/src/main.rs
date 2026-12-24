@@ -253,5 +253,5 @@ mod shell;
 mod offline_doc_qa;
 
 // The UX lab: the complete app without a display (docs/ux-lab.md).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, ux_lab))]
 mod ux_lab;

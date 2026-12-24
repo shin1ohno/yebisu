@@ -1,23 +1,26 @@
-//! The app on a simulated iPad: boot, simulated time, frames and pictures.
-use super::{WORLD, fleet::FleetSpec, fonts, host::World};
+//! The app on a simulated iPad: launch, pictures and what a person can see.
+use super::{
+    WORLD,
+    fleet::FleetSpec,
+    fonts,
+    hands::Hands,
+    host::World,
+    sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenText},
+};
 use crate::{
     app::Smoke,
     hosts::SavedHosts,
     launch_restore::{Entry, LaunchRestore, Record},
     setup::Reply,
-    shell::{HerdrKind, herdr2_frame::HERDR2_SESSION, key_band::bar},
+    shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
-use gpui::{
-    AnyWindowHandle, AppContext as _, Edges, Entity, HeadlessAppContext, TestAppContext,
-    VisualTestContext, WindowInsets, px, size,
-};
+use gpui::{AppContext as _, Bounds, HeadlessAppContext, Pixels, Point, px, size};
 use std::{
+    cell::RefCell,
+    rc::Rc,
     sync::{Arc, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-/// One step of simulated time: two frames of a 120 Hz iPad.
-const STEP: Duration = Duration::from_millis(16);
 
 /// An iPad window as UIKit reports it, in points.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -27,14 +30,15 @@ pub(crate) struct Device {
     pub(crate) height: f32,
     pub(crate) safe_top: f32,
     pub(crate) safe_bottom: f32,
-    /// Height of the docked software keyboard with its bar.
+    /// Height of the docked software keyboard with its row of keys.
     pub(crate) keyboard: f32,
     pub(crate) hardware_keyboard: bool,
+    /// 264 ppi at two pixels a point is 5.197; an iPad mini has 6.417.
     pub(crate) points_per_mm: f32,
 }
 
-impl Device {
-    pub(crate) fn pro13() -> Self {
+impl Default for Device {
+    fn default() -> Self {
         Self {
             name: "13-inch landscape".into(),
             width: 1376.0,
@@ -43,7 +47,7 @@ impl Device {
             safe_bottom: 20.0,
             keyboard: 403.0,
             hardware_keyboard: false,
-            points_per_mm: 264.0 / 2.0 / 25.4,
+            points_per_mm: 5.197,
         }
     }
 }
@@ -62,26 +66,51 @@ fn failed(what: &str, error: impl std::fmt::Display) -> crate::Error {
     std::io::Error::other(format!("{what}: {error}")).into()
 }
 
+/// A drawn control: what a touch at its visible part reaches.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct Control {
+    /// The app's debug selector; a practised user knows what it does.
+    pub(crate) name: String,
+    /// The visible part, points.
+    #[serde(serialize_with = "as_rect")]
+    pub(crate) at: Bounds<Pixels>,
+}
+
+fn as_rect<S: serde::Serializer>(b: &Bounds<Pixels>, s: S) -> Result<S::Ok, S::Error> {
+    let of = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
+    serde::Serialize::serialize(&of, s)
+}
+
+/// One look at the screen.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Look {
+    pub(crate) texts: Vec<SeenText>,
+    pub(crate) controls: Vec<Control>,
+}
+
 pub(crate) struct Screen {
-    pub(crate) cx: HeadlessAppContext,
-    pub(crate) window: AnyWindowHandle,
-    pub(crate) view: Entity<Smoke>,
+    pub(crate) hands: Hands,
     pub(crate) device: Device,
     pub(crate) world: World,
-    pub(crate) keyboard_up: bool,
+    text: Arc<ReadingText>,
+    atlas: Arc<ReadingAtlas>,
 }
 
 impl Screen {
-    /// Launches the app with the fleet's hosts saved and open, as a morning
-    /// launch restores them.
+    /// Launches the app with the fleet's hosts saved and open, as a launch in
+    /// the morning restores them.
     pub(crate) fn boot(fleet: &FleetSpec, device: Device) -> crate::Result<Self> {
         let world = World::new(fleet);
         *WORLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(world.clone());
-        let text = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-            fonts::SYSTEM,
+        let text = ReadingText::new(Arc::new(
+            gpui_wgpu::CosmicTextSystem::new_without_system_fonts(fonts::SYSTEM),
         ));
-        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(()), || {
-            Ok(Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?)))
+        let atlas: Rc<RefCell<Option<Arc<ReadingAtlas>>>> = Rc::default();
+        let slot = atlas.clone();
+        let mut cx = HeadlessAppContext::with_platform(text.clone(), Arc::new(()), move || {
+            let renderer = ReadingRenderer::new(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?));
+            *slot.borrow_mut() = Some(renderer.atlas.clone());
+            Ok(Some(Box::new(renderer)))
         });
         cx.allow_parking();
         let faces = fonts::load()?;
@@ -103,25 +132,22 @@ impl Screen {
             ..Default::default()
         };
         let bounds = size(px(device.width), px(device.height));
-        let window = outside(|| {
-            cx.open_window(bounds, |window, cx| {
-                window.activate_window();
-                cx.new(Smoke::new)
-            })
-        })
-        .map_err(|e| failed("window", e))?;
+        let window = outside(|| cx.open_window(bounds, |_, cx| cx.new(Smoke::new)))
+            .map_err(|e| failed("window", e))?;
         let view = cx
             .update(|cx| window.entity(cx))
             .map_err(|e| failed("root view", e))?;
+        let atlas = atlas.borrow().clone();
+        let atlas = atlas.ok_or_else(|| failed("window", "no renderer"))?;
+        let hands =
+            Hands::new(cx, window.into(), view, &device).map_err(|e| failed("activate", e))?;
         let mut screen = Self {
-            cx,
-            window: window.into(),
-            view,
+            hands,
             device,
             world,
-            keyboard_up: false,
+            text,
+            atlas,
         };
-        screen.set_insets();
         screen.app(|this, window, cx| {
             this.follow_lifecycle(cx);
             this.setup.apply(Ok(Reply::Hosts(saved, String::new())));
@@ -142,81 +168,68 @@ impl Screen {
         &mut self,
         work: impl FnOnce(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>) -> R,
     ) -> crate::Result<R> {
-        let view = self.view.clone();
-        let window = self.window;
-        self.cx
-            .update(|cx| {
-                window.update(cx, |_, window, cx| {
-                    view.update(cx, |this, cx| {
-                        let result = work(this, window, cx);
-                        cx.notify();
-                        result
-                    })
+        let view = self.hands.app.clone();
+        let window = self.hands.window;
+        self.hands
+            .cx
+            .update_window(window, |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    let result = work(this, window, cx);
+                    cx.notify();
+                    result
                 })
             })
             .map_err(|e| failed("app", e))
     }
 
-    fn set_insets(&mut self) {
-        let device = self.device.clone();
-        let up = self.keyboard_up;
-        let _ = self.app(|this, _, _| {
-            let ime = if up { device.keyboard } else { 0.0 };
-            this.shell.fit.insets = Some(WindowInsets {
-                safe_area: Edges {
-                    top: px(device.safe_top),
-                    bottom: px(device.safe_bottom),
-                    ..Edges::default()
-                },
-                ime: Edges {
-                    bottom: px(ime),
-                    ..Edges::default()
-                },
-                ..WindowInsets::default()
-            });
-            this.shell.fit.keyboard_placement = if up {
-                bar::Placement::Docked
-            } else {
-                bar::Placement::Hidden
-            };
-            this.shell.fit.hardware_keyboard_attached = device.hardware_keyboard;
+    /// What the last frame shows. Reading costs simulated time only in the
+    /// person who looks, not here.
+    pub(crate) fn look(&mut self) -> crate::Result<Look> {
+        let (atlas, text) = (self.atlas.clone(), self.text.clone());
+        let window = self.hands.window;
+        let look = self.hands.cx.update_window(window, |_, window, _| {
+            let glyphs = sight::glyphs(window.drawn_scene(), window.scale_factor(), &atlas, &text);
+            let mut controls = Vec::new();
+            for hitbox in window.drawn_hitboxes() {
+                let Some(target) = window.drawn_target(hitbox.id) else {
+                    continue;
+                };
+                let Some(name) = target.selector.clone() else {
+                    continue;
+                };
+                let at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                // Covered controls are not there for a finger.
+                let open = !at.is_empty() && window.drawn_hits_at(at.center()).contains(&hitbox.id);
+                if (target.click || target.press) && open {
+                    controls.push(Control { name, at });
+                }
+            }
+            Look {
+                texts: sight::runs(glyphs, 0.5),
+                controls,
+            }
         });
+        look.map_err(|e| failed("look", e))
     }
 
-    /// GPUI's own test driver over the same app, for input and bounds.
-    pub(crate) fn driver<R>(&mut self, work: impl FnOnce(&mut VisualTestContext) -> R) -> R {
-        let mut test = TestAppContext::single();
-        test.app = self.cx.app.clone();
-        test.background_executor = self.cx.background_executor.clone();
-        test.foreground_executor = self.cx.foreground_executor.clone();
-        let mut driver = VisualTestContext::from_window(self.window, &test);
-        work(&mut driver)
-    }
-
-    /// Lets one step of simulated time pass for the app and the fleet.
-    pub(crate) fn step(&mut self) {
-        std::thread::sleep(STEP);
-        let behind = Instant::now().saturating_duration_since(self.cx.background_executor.now());
-        self.cx.advance_clock(behind);
-        self.cx.run_until_parked();
-        let window = self.window;
-        self.cx.update(|cx| {
-            let _ = window.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    /// The control a touch at `at` would press, by the app's own hit test.
+    pub(crate) fn control_at(&mut self, at: Point<Pixels>) -> Option<String> {
+        let window = self.hands.window;
+        let found = self.hands.cx.update_window(window, |_, window, _| {
+            window.drawn_hits_at(at).iter().find_map(|id| {
+                let target = window.drawn_target(*id)?;
+                (target.click || target.press)
+                    .then(|| target.selector.clone())
+                    .flatten()
+            })
         });
-        self.cx.run_until_parked();
-    }
-
-    pub(crate) fn run_for(&mut self, time: Duration) {
-        let end = Instant::now() + time;
-        while Instant::now() < end {
-            self.step();
-        }
+        found.ok().flatten()
     }
 
     /// The frame as the iPad would show it, in device pixels.
     pub(crate) fn picture(&mut self) -> crate::Result<image::RgbaImage> {
-        let window = self.window;
-        let cx = &mut self.cx;
+        let window = self.hands.window;
+        let cx = &mut self.hands.cx;
         outside(|| cx.capture_screenshot(window)).map_err(|e| failed("picture", e))
     }
 }

@@ -66,25 +66,61 @@ fn sample() -> FleetSpec {
     }
 }
 
+/// `YEBISU_UX_JOB`: which design, for how long, and where pictures go.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct Job {
+    design: serde_json::Value,
+    device: Device,
+    seconds: f64,
+    taps: Vec<String>,
+    out: String,
+}
+
 #[test]
 #[ignore = "UX lab"]
-fn spike() {
-    let out = std::env::var("YEBISU_UX_OUT").unwrap_or_else(|_| "/tmp".into());
-    if let Ok(design) = std::env::var("YEBISU_UX_DESIGN") {
-        let design = serde_json::from_str(&design).unwrap_or_else(|e| panic!("design: {e}"));
-        crate::shell::design::choose(design);
-    }
-    let mut screen = Screen::boot(&sample(), Device::pro13()).unwrap_or_else(|e| panic!("{e}"));
-    for i in 0..4 {
-        screen.run_for(Duration::from_secs(2));
+fn lab() {
+    let job: Job = std::env::var("YEBISU_UX_JOB")
+        .map(|text| serde_json::from_str(&text).unwrap_or_else(|e| panic!("job: {e}")))
+        .unwrap_or_default();
+    super::choose(&job.design).unwrap_or_else(|e| panic!("design: {e}"));
+    let mut screen = Screen::boot(&sample(), job.device).unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs_f64(job.seconds));
+    let mut shot = 0;
+    let mut picture = |screen: &mut Screen| {
         let picture = screen.picture().unwrap_or_else(|e| panic!("{e}"));
-        picture
-            .save(format!("{out}/fleet{i}.png"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        eprintln!(
-            "t={:.2} events={}",
-            screen.world.now(),
-            screen.world.log().len()
+        let path = format!("{}/lab{shot}.png", job.out);
+        picture.save(path).unwrap_or_else(|e| panic!("{e}"));
+        shot += 1;
+    };
+    picture(&mut screen);
+    for name in &job.taps {
+        let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
+        let Some(control) = look
+            .controls
+            .iter()
+            .find(|c| c.name.starts_with(name.as_str()))
+        else {
+            let names: Vec<_> = look.controls.iter().map(|c| &c.name).collect();
+            panic!("{name} is not on the screen: {names:?}");
+        };
+        screen
+            .hands
+            .tap(control.at.center(), Duration::from_millis(80));
+        screen.hands.wait(Duration::from_millis(1500));
+        picture(&mut screen);
+    }
+    let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
+    for text in &look.texts {
+        println!(
+            "{:?} {:.0}pt contrast {:.1} {:?}",
+            text.text, text.font_size, text.contrast, text.bounds
         );
+    }
+    for control in &look.controls {
+        println!("{} {:?}", control.name, control.at);
+    }
+    for entry in screen.world.log() {
+        println!("{}", serde_json::to_string(&entry).unwrap_or_default());
     }
 }

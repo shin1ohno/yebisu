@@ -1,0 +1,99 @@
+# UX lab: measured designs of the complete app
+
+The lab runs the complete yebisu app on Linux without a display, against a
+simulated fleet of 50 agents, in simulated time, and lets simulated users carry
+out fixed supervising tasks on many designs. It exists to choose which designs
+to refine, and to give every later UI change a before/after report in taps,
+time, errors and missed agents.
+
+**Simulated scores choose; they are never the result.** The result is the
+owner's own time, taps and mistakes on a real iPad, old build against winner.
+
+## What is real and what is modelled
+
+| Part | In the lab |
+|---|---|
+| Views, layout, hit testing, gestures, input path, Herdr 2 client, connection worker (8 ms), status poll (1 s), UI poll (33 ms), document sync | the app's own code, unchanged |
+| Pixels | GPUI's own renderer on software Vulkan |
+| Terminal font | the app's own SauceCodePro files |
+| UI font, Japanese font | **stand-ins**: Inter for SF, Noto Sans CJK JP for Hiragino. Apple's fonts may not be used here |
+| Time | a virtual clock under every thread (`scripts/ux-lab/virtual_clock.c`): waits keep their length and cost no real time; the same seed gives the same run |
+| Hosts and agents | simulated at the socket: herdr-core's framing and documents, invented content |
+| Software keyboard, its row of keys, IME, edit menu, search panel | UIKit on the iPad, so **modelled** (`ux_lab/hands.rs`) and labelled so in every report |
+| The person | modelled from public timing data until the owner's recordings arrive (`ux_lab/person/`) |
+
+Nothing here proves real IME, hardware keyboard or VoiceOver behaviour
+(AGENTS.md says the same of the Simulator).
+
+## Parts
+
+```
+scripts/ux-lab/lab.py            build a lab from the working tree or any commit; run it
+scripts/ux-lab/virtual_clock.c   simulated time for every thread
+scripts/ux-lab/gpui-lab.patch    exposes what a frame drew; behaviour unchanged
+scripts/ux-lab/tournament.py     designs, seeds, racing, ranking, report
+crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
+  fleet.rs host.rs               agents on a plan; a machine on a socket
+  screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
+  person/                        timing, noticing, reading, slips, decisions
+  tasks/                         tasks, their success and their errors
+crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
+```
+
+### Rules for every part
+
+1. A commit without the lab (2c5fd08) is built with the same lab files. No task,
+   person or score may know which design it is looking at.
+2. The person learns about the world only through `Look` (what is drawn) and what
+   the person already did. Ground truth (`World`) is for scoring only.
+3. A practised user knows what a control *does* from its name (`Knows` table in
+   `person/knows.rs`) but must first *see* it: found by eye at a cost, large and
+   clear enough, not covered. A design that hides or shrinks something pays.
+4. Every touch lands with a finger's scatter and is hit-tested by the app itself.
+   Misses, wrong rows and rows that moved are the app's own reaction, not a formula.
+5. All randomness comes from the run's seed; designs in one comparison share seeds.
+
+### Records
+
+One run = one design x task x device x person x seed, one JSON line:
+
+```json
+{"design":"…","task":"clear-ten","device":"pro13","person":"desk_expert","seed":7,
+ "done":true,"seconds":41.2,"taps":21,"keys":10,"scrolls":2,
+ "errors":{"wrong_answer":0,"wrong_agent":0,"stray_keys":0,"dead_taps":1,"wrong_taps":0},
+ "missed":0,"notice_seconds":[3.1],"steps":[["look",0.4],["tap",0.6]]}
+```
+
+`taps` are touches on the glass outside the software keyboard; `keys` are touches
+on the software keyboard or its row and presses of a hardware key. Both are
+reported; the goal counts taps + software keys together, because both are taps
+to the owner. An error is anything that reached the wrong agent, a wrong answer,
+input nobody asked for, or a waiting agent left unnoticed at the end.
+
+### Score
+
+For each task the ratio of a design to 2c5fd08 on the same seeds: geometric mean
+of time and of taps, difference of error rates. Tasks weigh as `tasks/weights`
+says (the daily chain notice-read-answer weighs most). A design with more errors
+or more missed agents than 2c5fd08 (one-sided 90 % bound) is out whatever its time.
+
+### Bad designs that must lose
+
+`hidden-waiting` (waiting agents get no mark) and `tiny-targets` (14 pt buttons)
+are in every tournament. If either is not clearly worse than 2c5fd08, the night's
+ranking is void: the simulated user is not failing the way a person fails.
+
+## Sealed runs
+
+A second set of tasks, fleets and seeds, and part of the owner's recordings, are
+held by a separate runner and are never in this repository. The runner builds the
+submitted commit itself, returns totals only, and logs and limits its runs. A
+design that wins here but not there is out.
+
+## Fitting to the owner
+
+`person/` starts from `ux_lab/person/priors.json` (each value with its source).
+`scripts/ux-lab/fit.py` turns a recording's event list (time, touch, place, what
+was on screen) into the parameters that recordings can constrain, holds back a
+part of the recordings, and reports how well the fitted user predicts the held
+back times and mistakes. Until then every report says "public timing data".

@@ -70,9 +70,11 @@ sheprd-terminal.workspace = true
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 # The UX lab (ux_lab/) draws the complete app with software Vulkan and shapes
-# real fonts; the same GPUI snapshot as `gpui`, Linux tests only.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+# real fonts; the same GPUI snapshot as `gpui`. Only scripts/ux-lab/lab.py
+# sets the cfg, so ordinary builds and tests compile none of it.
+[target.'cfg(ux_lab)'.dev-dependencies]
 gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12", features = ["test-support"] }
+parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]

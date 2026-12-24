@@ -66,10 +66,10 @@ impl Default for PollPlan {
         Self {
             #[cfg(not(test))]
             source: StatusSource::Core,
-            #[cfg(all(test, not(target_os = "linux")))]
+            #[cfg(all(test, not(ux_lab)))]
             source: StatusSource::Off,
             // The UX lab runs the application's own poll.
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(all(test, ux_lab))]
             source: if crate::ux_lab::on() {
                 StatusSource::Core
             } else {

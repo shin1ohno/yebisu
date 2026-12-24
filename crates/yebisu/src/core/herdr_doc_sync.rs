@@ -213,10 +213,10 @@ impl Default for DocPlan {
         Self {
             #[cfg(not(test))]
             source: DocSource::Core,
-            #[cfg(all(test, not(target_os = "linux")))]
+            #[cfg(all(test, not(ux_lab)))]
             source: DocSource::Off,
             // The UX lab reads as the application does.
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(all(test, ux_lab))]
             source: if crate::ux_lab::on() {
                 DocSource::Core
             } else {

@@ -6,8 +6,10 @@
 //! never enter it: `on()` stays false for them.
 mod fleet;
 mod fonts;
+mod hands;
 mod host;
 mod screen;
+mod sight;
 
 use sheprd_core_client::CoreBackend;
 use std::sync::{Mutex, PoisonError};
@@ -29,5 +31,13 @@ pub(crate) fn dial(host: &str) -> Option<crate::Result<CoreBackend>> {
     Some(world()?.dial(host))
 }
 
-#[cfg(test)]
+/// Draws the design a job names; `null` is the design of the commit itself.
+fn choose(design: &serde_json::Value) -> Result<(), serde_json::Error> {
+    #[cfg(not(ux_lab_plain))]
+    if !design.is_null() {
+        crate::shell::design::choose(serde_json::from_value(design.clone())?);
+    }
+    Ok(())
+}
+
 mod tests;

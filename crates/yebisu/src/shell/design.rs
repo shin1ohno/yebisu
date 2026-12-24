@@ -9,11 +9,8 @@ use std::sync::{Mutex, PoisonError};
 
 /// Where the waiting agents' questions are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(
-    all(test, target_os = "linux"),
-    derive(serde::Deserialize, serde::Serialize)
-)]
-#[cfg_attr(all(test, target_os = "linux"), serde(rename_all = "snake_case"))]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
 pub(crate) enum Inbox {
     /// Only as rows of AGENTS.
     #[default]
@@ -25,11 +22,8 @@ pub(crate) enum Inbox {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    all(test, target_os = "linux"),
-    derive(serde::Deserialize, serde::Serialize)
-)]
-#[cfg_attr(all(test, target_os = "linux"), serde(default, deny_unknown_fields))]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(default, deny_unknown_fields))]
 pub(crate) struct Design {
     pub(crate) inbox: Inbox,
     /// Answer buttons on the cards.

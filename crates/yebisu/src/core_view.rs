@@ -19,7 +19,7 @@ fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::Cor
     {
         crate::core::connect(host, session)
     }
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, ux_lab))]
     if let Some(backend) = crate::ux_lab::dial(host) {
         return backend;
     }
