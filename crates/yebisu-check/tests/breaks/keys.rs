@@ -205,6 +205,14 @@ pub fn tables() -> Vec<Table> {
                         .got_key("up", KeyPhase::Down),
                 ),
                 (
+                    "the host got it before anybody pressed",
+                    Fail,
+                    start()
+                        .got_key("up", KeyPhase::Down)
+                        .wait(500)
+                        .holds("up", 45),
+                ),
+                (
                     "a repeat arrives twice",
                     Fail,
                     start().holds("up", 20).got_key("up", KeyPhase::Repeat),

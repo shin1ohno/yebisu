@@ -265,6 +265,13 @@ pub fn tables() -> Vec<Table> {
                         .link(LinkState::Connected, 4),
                 ),
                 (
+                    "the connection before is unknown",
+                    Pending,
+                    start()
+                        .link(LinkState::Disconnected, 4)
+                        .link(LinkState::Connected, 5),
+                ),
+                (
                     "never broken",
                     Pending,
                     start().link(LinkState::Connected, 5),
@@ -326,6 +333,13 @@ pub fn tables() -> Vec<Table> {
                     window()
                         .keyboard(Placement::Docked)
                         .window(1032.0, 1376.0, 60),
+                ),
+                (
+                    "the rows before are unknown",
+                    Pending,
+                    start()
+                        .keyboard(Placement::Docked)
+                        .window(1032.0, 1376.0, 40),
                 ),
                 ("not docked", Pending, window().window(1032.0, 1376.0, 40)),
             ],

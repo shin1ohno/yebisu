@@ -361,6 +361,17 @@ pub fn tables() -> Vec<Table> {
                         .wait(1500),
                 ),
                 (
+                    "another clause just now, perhaps by a key still held",
+                    Pending,
+                    from_portrait()
+                        .landscape()
+                        .portrait()
+                        .wait(1500)
+                        .mark(TEXT, (0, 3))
+                        .wait(200)
+                        .commit(TEXT, true, true),
+                ),
+                (
                     "back to its reading by itself",
                     Fail,
                     from_portrait()
@@ -646,6 +657,11 @@ pub fn tables() -> Vec<Table> {
                         .confirm("二回目"),
                 ),
                 ("on its way", Pending, converted().commit(TEXT, true, true)),
+                (
+                    "once more, before the app can say why",
+                    Pending,
+                    converted().confirm(TEXT).got_text("今日は").wait(20),
+                ),
                 ("not confirmed", Pending, converted()),
             ],
         ),
