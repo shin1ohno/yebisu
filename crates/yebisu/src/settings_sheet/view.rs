@@ -17,6 +17,7 @@ use crate::{
 use gpui::{prelude::*, *};
 
 pub(super) mod family;
+mod gestures;
 mod look;
 mod shortcut_style;
 mod terminal_font;
@@ -127,7 +128,7 @@ impl Smoke {
             Page::Fonts => self.settings_fonts(&values, can_edit, window, cx),
             Page::Appearance => self.render_p15_settings(cx),
             Page::Sidebar => self.settings_sidebar(&values, can_edit, cx),
-            Page::Keyboard => self.settings_keyboard(cx),
+            Page::Keyboard => gestures::above(self.settings_keyboard(cx)),
             Page::Input => div()
                 .flex()
                 .flex_col()

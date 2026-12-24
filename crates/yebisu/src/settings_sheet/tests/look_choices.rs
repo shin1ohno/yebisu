@@ -143,3 +143,21 @@ fn look_choices_apply_at_once_and_survive_a_restart(cx: &mut TestAppContext) {
     drop(view);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[gpui::test]
+fn review_10764749991_settings_lists_every_gesture(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    cx.update(|window, cx| view.update(cx, |this, cx| this.begin_settings_modal(window, cx)));
+    cx.run_until_parked();
+    press(cx, "settings-page-keyboard");
+    let panel = bounds(cx, "settings-panel");
+    let mut below = panel.top();
+    for index in 0..crate::settings_pages::gestures::GESTURES.len() {
+        let id: &'static str = format!("settings-gesture-{index}").leak();
+        let row = bounds(cx, id);
+        assert!(row.top() >= below, "row {index} overlaps");
+        assert!(row.left() >= panel.left() && row.right() <= panel.right());
+        below = row.bottom();
+    }
+}
