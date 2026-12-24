@@ -1,18 +1,43 @@
 // Turns what the keyboard, an input method or the on-screen keys do into the
 // app's own input events. One Japanese commit is one text event.
 //
-// The text area always holds one invisible character: iPadOS repeats a held
-// delete key only while there is something to delete.
+// The text area always holds a few invisible characters with the caret behind
+// them: iPadOS repeats a held delete key only while there is something to
+// delete, and asks for whole words after a while. Every edit is prevented, so
+// they stay.
 
-const SENTINEL = "\u200b";
+const FILL = "\u200b".repeat(8);
 const SHIFT = 1;
 const CONTROL = 2;
 const ALT = 4;
+/** An event this soon after a key went down belongs to that key. */
+const SAME_KEY_MS = 50;
 
 const NAMED = {
   ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up",
   Backspace: "Backspace", Delete: "Delete", End: "End", Enter: "Enter", Escape: "Esc",
   Home: "Home", Insert: "Insert", PageDown: "PageDown", PageUp: "PageUp", Tab: "Tab",
+  // The names some versions of Safari on iPadOS give to hardware keys.
+  UIKeyInputDownArrow: "Down", UIKeyInputEnd: "End", UIKeyInputEscape: "Esc", UIKeyInputHome: "Home",
+  UIKeyInputLeftArrow: "Left", UIKeyInputPageDown: "PageDown", UIKeyInputPageUp: "PageUp",
+  UIKeyInputRightArrow: "Right", UIKeyInputUpArrow: "Up",
+};
+
+/** What the "smart" punctuation of iPadOS makes of a typed character. */
+const SMART = { "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-" };
+
+/** Edits that a software keyboard asks for by name, as the keys that do them. */
+const EDITS = {
+  deleteContentBackward: ["Backspace", 0],
+  deleteContentForward: ["Delete", 0],
+  deleteHardLineBackward: [{ Char: "u" }, CONTROL],
+  deleteSoftLineBackward: [{ Char: "u" }, CONTROL],
+  deleteSoftLineForward: [{ Char: "k" }, CONTROL],
+  deleteHardLineForward: [{ Char: "k" }, CONTROL],
+  deleteWordBackward: ["Backspace", ALT],
+  deleteWordForward: [{ Char: "d" }, ALT],
+  insertLineBreak: ["Enter", 0],
+  insertParagraph: ["Enter", 0],
 };
 
 export const text = (value) => ({ TextCommit: value });
@@ -40,8 +65,12 @@ export class Keyboard {
     this.area = area;
     this.on = on;
     this.composing = false;
+    /** A commit was just given; the text area is emptied next. */
+    this.settling = false;
     this.controlNext = false;
-    this.stamp = 0;
+    /** The last key that went down: when, and which character it is. */
+    this.stamp = -Infinity;
+    this.pressed = "";
     this.#rest();
     const listen = (name, handler) => area.addEventListener(name, (event) => handler.call(this, event));
     listen("keydown", this.#keydown);
@@ -51,6 +80,7 @@ export class Keyboard {
     listen("compositionupdate", this.#compositionUpdate);
     listen("compositionend", this.#compositionEnd);
     listen("paste", this.#paste);
+    listen("focus", () => this.composing || this.#rest());
     listen("blur", () => this.composing && this.#compositionEnd({ data: "" }));
   }
 
@@ -68,22 +98,34 @@ export class Keyboard {
   }
 
   #rest() {
-    this.area.value = SENTINEL;
-    this.area.setSelectionRange(1, 1);
+    if (this.area.value !== FILL) this.area.value = FILL;
+    this.area.setSelectionRange(FILL.length, FILL.length);
   }
 
-  /** The moment the key went down, when the browser gives a sane one. */
+  /** The moment an event happened, when the browser gives a sane one. */
   #at(event) {
     const now = performance.now();
     const stamp = event.timeStamp;
     return stamp > 0 && stamp <= now && now - stamp < 1000 ? stamp : now;
   }
 
+  /** The moment of the key behind an event that is not a key event. */
+  #keyTime(at) {
+    return at - this.stamp < SAME_KEY_MS ? this.stamp : at;
+  }
+
   #keydown(event) {
     this.stamp = this.#at(event);
+    this.pressed = event.key;
     // Keys the input method handles itself: its text comes as a commit.
     if (event.isComposing || this.composing || event.keyCode === 229) return;
-    if (event.metaKey) return;
+    if (event.metaKey) {
+      // Command and period is Escape on an iPad keyboard without that key.
+      if (event.key !== "." || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      this.on.event(key("Esc"), this.stamp);
+      return;
+    }
     const modifiers =
       (event.shiftKey ? SHIFT : 0) | (event.ctrlKey || this.controlNext ? CONTROL : 0) | (event.altKey ? ALT : 0);
     const named = NAMED[event.key];
@@ -108,46 +150,42 @@ export class Keyboard {
 
   #beforeInput(event) {
     if (event.isComposing || this.composing) return;
-    const stamp = this.#recent(event);
-    const { inputType, data } = event;
-    if (inputType === "insertText" && data) {
-      event.preventDefault();
-      this.#typed(data, stamp);
-    } else if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
-      event.preventDefault();
-      this.on.event(key("Enter"), stamp);
-    } else if (inputType === "deleteContentBackward") {
-      event.preventDefault();
-      this.on.event(key("Backspace"), stamp);
-    } else if (inputType === "deleteWordBackward") {
-      event.preventDefault();
-      this.on.event(key("Backspace", ALT), stamp);
+    const { inputType } = event;
+    // These two carry the text of a composition or a paste, which have their
+    // own events.
+    if (/Composition|^insertFromPaste$/.test(inputType)) return;
+    const stamp = this.#keyTime(this.#at(event));
+    event.preventDefault();
+    const edit = EDITS[inputType];
+    if (edit) {
+      this.on.event(key(...edit), stamp);
+    } else if (inputType === "insertText" || inputType === "insertReplacementText") {
+      this.#typed(event.data ?? event.dataTransfer?.getData("text/plain") ?? "", stamp);
     }
-  }
-
-  /** A software keyboard may send text without a key event. */
-  #recent(event) {
-    const at = this.#at(event);
-    return at - this.stamp < 50 ? this.stamp : at;
+    // Everything else (undo, formatting, drops) has no meaning in a terminal.
   }
 
   #typed(data, stamp) {
+    if (!data) return;
     if (this.controlNext && data.length === 1) {
       this.setControl(false);
       this.on.event(key({ Char: data.toLowerCase() }, CONTROL), stamp);
-    } else {
-      this.on.event(text(data), stamp);
+      return;
     }
+    // A plain quote or hyphen was pressed and something typographic came.
+    const plain = SMART[data];
+    const smart = plain !== undefined && this.pressed === plain && stamp === this.stamp;
+    this.on.event(text(smart ? plain : data), stamp);
   }
 
   /** Whatever still got into the text area is typed text. */
   #input(event) {
     if (event.isComposing || this.composing) return;
     // The end of a composition already gave this text.
-    if (/^insert(FromComposition|CompositionText)$/.test(event.inputType)) return;
-    const added = this.area.value.replaceAll(SENTINEL, "");
+    if (this.settling || /Composition/.test(event.inputType)) return;
+    const added = this.area.value.replaceAll("\u200b", "");
     this.#rest();
-    if (added) this.#typed(added, this.#recent(event));
+    this.#typed(added, this.#keyTime(this.#at(event)));
   }
 
   #compositionStart() {
@@ -162,16 +200,13 @@ export class Keyboard {
     if (!this.composing) return;
     this.composing = false;
     this.on.marked("");
-    // Some engines write the text once more right after the end.
-    this.area.value = "";
-    if (event.data) this.on.event(text(event.data), this.#recentCommit());
-    setTimeout(() => !this.composing && this.#rest(), 0);
-  }
-
-  /** A commit is timed from the key that made it, if that was just now. */
-  #recentCommit() {
-    const now = performance.now();
-    return now - this.stamp < 50 ? this.stamp : now;
+    if (event.data) this.on.event(text(event.data), this.#keyTime(performance.now()));
+    // Not at once: some engines write the text once more right after the end.
+    this.settling = true;
+    setTimeout(() => {
+      this.settling = false;
+      if (!this.composing) this.#rest();
+    }, 0);
   }
 
   #paste(event) {

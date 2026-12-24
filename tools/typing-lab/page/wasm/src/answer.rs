@@ -10,11 +10,7 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::{Processor, Rgb, Timeout},
 };
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const FOREGROUND: Rgb = Rgb {
     r: 0xe4,

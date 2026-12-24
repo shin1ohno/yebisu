@@ -1,73 +1,11 @@
 // Checks the assembled page in Chromium: types into both views and reads what
 // they show and when.   node check.cjs SITE_DIR OUT_DIR [PLAYWRIGHT_MODULE [typing]]
 "use strict";
-const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const { check, expect, open, read, rtt, settle } = require("./page.cjs");
 
-const [given, out, driver = "playwright", only = ""] = process.argv.slice(2);
-const site = path.resolve(given);
-const { chromium } = require(driver);
-
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm" };
-// What a claude.ai artifact allows, as far as the page needs it.
-const POLICY = [
-  "default-src 'none'", "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "worker-src 'self' blob:",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com data:",
-  "connect-src 'self'", "img-src data: blob:",
-].join("; ");
-
-const server = http.createServer((request, response) => {
-  const name = path.join(site, path.normalize(decodeURIComponent(new URL(request.url, "http://x").pathname)));
-  const target = name.endsWith("/") ? `${name}index.html` : name;
-  if (!target.startsWith(site) || !fs.existsSync(target)) {
-    response.writeHead(404).end();
-    return;
-  }
-  response.writeHead(200, {
-    "content-type": TYPES[path.extname(target)] ?? "application/octet-stream",
-    "content-security-policy": POLICY,
-  });
-  fs.createReadStream(target).pipe(response);
-});
-
-const failures = [];
-function expect(what, holds, detail = "") {
-  console.log(`${holds ? "ok  " : "FAIL"} ${what}${detail ? `: ${detail}` : ""}`);
-  if (!holds) failures.push(what);
-}
-
-const read = (page) =>
-  page.evaluate(() => {
-    const { lab } = window.typingPage;
-    const side = (view) => ({
-      line: view.shown.caret ? view.shown.rowText(view.shown.caret.y) : "",
-      text: view.shown.text(),
-      unconfirmed: view.shown.unconfirmed(),
-      ...view.record.numbers(),
-    });
-    return { old: side(lab.old), new: side(lab.new), server: lab.truths.screen.text(), idle: lab.idle };
-  });
-
-/** Nothing on its way for 300 ms. */
-const settle = async (page) => {
-  for (let quiet = 0; quiet < 6; ) {
-    await page.waitForTimeout(50);
-    quiet = (await page.evaluate(() => window.typingPage.lab.idle)) ? quiet + 1 : 0;
-  }
-};
-
-async function open(browser, options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, ...options });
-  const page = await context.newPage();
-  page.on("pageerror", (error) => failures.push(`page error: ${error.message}`) && console.log("PAGE ERROR", error.message));
-  page.on("console", (message) => message.type() === "error" && console.log("console:", message.text()));
-  const started = Date.now();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await page.waitForFunction(() => window.typingPage?.lab.truths.tty.program === "bash", null, { timeout: 60_000 });
-  await settle(page);
-  return { page, context, seconds: (Date.now() - started) / 1000 };
-}
+const [site, out, driver = "playwright", only = ""] = process.argv.slice(2);
 
 /** The wrong guesses themselves: what was drawn, and the server's screens. */
 const misses = (page) =>
@@ -85,14 +23,6 @@ const misses = (page) =>
       server: screens.map((screen) => `${screen.caret?.x},${screen.caret?.y} ${screen.rowText(screen.caret?.y ?? 0)}`),
     })),
   );
-
-async function rtt(page, value) {
-  await page.evaluate((value) => {
-    const slider = document.getElementById("rtt");
-    slider.value = value;
-    slider.dispatchEvent(new Event("input"));
-  }, value);
-}
 
 /** Presses one key and reads both views in the picture right after it. */
 async function press(page, name) {
@@ -231,24 +161,15 @@ async function looks(browser) {
   }
 }
 
-(async () => {
-  fs.mkdirSync(out, { recursive: true });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const browser = await chromium.launch();
-  try {
-    const { page, context, seconds } = await open(browser);
-    console.log(`     prompt after ${seconds.toFixed(1)} s`);
-    for (const delay of [50, 400]) await typing(page, delay);
-    for (const delay of [50, 400]) await vim(page, delay);
-    await password(page);
-    await japanese(page, context);
-    await stall(page);
-    await context.close();
-    if (only !== "typing") await looks(browser);
-  } finally {
-    await browser.close();
-    server.close();
-  }
-  console.log(failures.length ? `${failures.length} failed:\n  ${failures.join("\n  ")}` : "all passed");
-  process.exitCode = failures.length ? 1 : 0;
-})();
+fs.mkdirSync(out, { recursive: true });
+check(site, driver, async (browser) => {
+  const { page, context, seconds } = await open(browser);
+  console.log(`     prompt after ${seconds.toFixed(1)} s`);
+  for (const delay of [50, 400]) await typing(page, delay);
+  for (const delay of [50, 400]) await vim(page, delay);
+  await password(page);
+  await japanese(page, context);
+  await stall(page);
+  await context.close();
+  if (only !== "typing") await looks(browser);
+});

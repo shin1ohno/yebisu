@@ -92,16 +92,17 @@ figcaption span { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var
 #new .last { color: var(--mark-text); }
 .screen { position: relative; padding: 10px; background: #0b0c0d; border-radius: 4px; overflow: hidden; cursor: text; }
 :root[data-theme="dark"] .screen { background: #000; }
-canvas { display: block; }
+canvas { display: block; touch-action: manipulation; }
 #pair:focus-within .screen { outline: 2px solid var(--mark); outline-offset: 2px; }
 #pair:focus-within #old .screen { outline-color: var(--quiet); }
 #unconfirmed { position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 3px; background: #26282b; color: #e4e5e7; font-size: 14px; font-variant-numeric: tabular-nums; }
 #unconfirmed:empty { display: none; }
 
+/* js/main.js puts it on the caret and gives it the size of the letters. */
 #keyboard {
-  position: absolute; left: 0; top: 40px; width: 40px; height: 22px; padding: 0; border: 0; outline: 0;
+  position: absolute; left: 0; top: 40px; width: 40px; height: 22px; margin: 0; padding: 0; border: 0; outline: 0;
   resize: none; overflow: hidden; opacity: 0; background: transparent; color: transparent; caret-color: transparent;
-  font: 16px/22px var(--mono); pointer-events: none; white-space: pre;
+  font: 16px/22px var(--mono); pointer-events: none; white-space: pre; transform-origin: 0 0;
 }
 
 #loading { position: absolute; left: 10px; top: 44px; display: grid; gap: 8px; width: min(300px, 80%); color: #e4e5e7; font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -116,6 +117,9 @@ dd { margin: 0; font-size: 18px; line-height: 1.35; font-variant-numeric: tabula
 
 #keys { display: flex; gap: 6px; margin-top: 12px; }
 #keys button { flex: 1; max-width: 84px; padding: 0; }
+/* A software keyboard is up: only the terminals and the key row. */
+.typing dl, .typing #hint { display: none; }
+.typing #keys { margin-top: 8px; }
 #hint { margin-top: 10px; color: var(--quiet); font-size: 15px; min-height: 24px; }
 
 main > section:not(#bench) { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 4fr); gap: 14px 24px; margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--rule); }
@@ -140,6 +144,17 @@ table small { color: var(--quiet); font-size: 13px; white-space: nowrap; }
 .bar { position: relative; display: block; width: min(100%, 220px); height: 6px; margin-top: 5px; background: var(--rule); }
 .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink); }
 .bar b { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--mark); }
+.groups details, .groups .head { border-bottom: 1px solid var(--rule); }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 96px 96px 14px; gap: 8px; align-items: center; min-height: 44px; }
+.line.head { min-height: 32px; color: var(--quiet); font-size: 13px; }
+.line strong { font-weight: 500; }
+summary { cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; width: 8px; height: 8px; margin: -4px 0 0 2px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+details[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.groups .bar { width: 100%; }
+.groups dl { grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0 14px; }
+.groups dd { font-size: 16px; }
 .finding { font-size: 19px; line-height: 1.55; max-width: 40em; }
 #numbers .field { max-width: 320px; margin: 14px 0 8px; }
 .note { margin-top: 10px; color: var(--quiet); font-size: 14px; max-width: 44em; }
@@ -160,12 +175,6 @@ footer { margin-top: 44px; color: var(--quiet); font-size: 14px; }
   .buttons button { flex: 1; }
   #pair { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   #tries { grid-template-columns: minmax(0, 1fr); }
-  .stack thead { display: none; }
-  .stack tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; padding-block: 12px; border-bottom: 1px solid var(--rule); }
-  .stack th, .stack td { display: block; padding: 0; border: 0; }
-  .stack th { grid-column: 1 / -1; }
-  .stack th:empty { display: none; }
-  .stack td::before { content: attr(data-label); display: block; color: var(--quiet); font-size: 13px; }
 }
 @media (pointer: fine) and (hover: hover) {
   #keys { display: none; }

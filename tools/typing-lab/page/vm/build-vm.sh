@@ -35,12 +35,14 @@ install_root() {
     -X "$mirror/main" -X "$mirror/community" --quiet add "$@"
 }
 
-if [[ ! -x "$work/agent" || "$here/agent.c" -nt "$work/agent" ]]; then
+if [[ ! -s "$work/vimwait.so" || "$here/agent.c" -nt "$work/agent" || "$here/vimwait.c" -nt "$work/vimwait.so" ]]; then
   install_root "$work/dev" gcc musl-dev
   mkdir -p "$work/dev/tmp"
-  cp "$here/agent.c" "$work/dev/tmp/agent.c"
-  chroot "$work/dev" gcc -O2 -static -Wall -Wextra -Werror -o /tmp/agent /tmp/agent.c
-  cp "$work/dev/tmp/agent" "$work/agent"
+  cp "$here"/{agent.c,vimwait.c} "$work/dev/tmp/"
+  strict=(-O2 -Wall -Wextra -Werror)
+  chroot "$work/dev" gcc "${strict[@]}" -static -o /tmp/agent /tmp/agent.c
+  chroot "$work/dev" gcc "${strict[@]}" -shared -fPIC -s -o /tmp/vimwait.so /tmp/vimwait.c
+  cp "$work/dev/tmp"/{agent,vimwait.so} "$work/"
 fi
 
 root="$work/root"
@@ -63,6 +65,9 @@ rm -rf "${vimdir:?}"/{doc,tutor,lang,spell,print,macros,compiler,pack,import,key
 rm -f "${vimdir:?}"/*.vim "$root/etc/vim/vimrc"
 mkdir -p "$root"/{dev,proc,sys,tmp,sbin,home/you,etc/vim}
 cp "$work/agent" "$root/sbin/agent"
+cp "$work/vimwait.so" "$root/usr/lib/vimwait.so"
+install -D -m 755 "$here/vim.sh" "$root/usr/local/bin/vim"
+ln -sf vim "$root/usr/local/bin/vi"
 install -m 755 "$here/init" "$root/init"
 cp "$here/bashrc" "$root/home/you/.bashrc"
 cp "$here/vimrc" "$root/home/you/.vimrc"

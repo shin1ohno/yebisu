@@ -1,6 +1,6 @@
 #!/bin/busybox sh
 # The first process of the small Linux: mounts, a prompt, then the agent.
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH=/usr/local/bin:/bin:/sbin:/usr/bin:/usr/sbin
 /bin/busybox mount -t devtmpfs dev /dev
 mkdir -p /proc /sys /dev/pts /tmp /mnt
 mount -t proc proc /proc

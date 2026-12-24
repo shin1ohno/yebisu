@@ -166,13 +166,37 @@ function clearReadouts() {
 
 // Size ----------------------------------------------------------------------
 
+const touch = matchMedia("(pointer: coarse)").matches;
+/** Heights beside the rows of the terminals, in CSS pixels (css/page.css). */
+const CAPTION = 34;
+const PADDING = 20;
+const KEYS = 56;
+/** Less than this is a browser's own bar, not a software keyboard. */
+const LEAST_KEYBOARD = 120;
+
+/** How much a software keyboard leaves of the page, if one is known to be up. */
+function heightAboveKeyboard() {
+  const seen = window.visualViewport;
+  if (!touch || !seen || !focused() || seen.scale > 1.01) return null;
+  return window.innerHeight - seen.height > LEAST_KEYBOARD ? seen.height : null;
+}
+
+/** Rows of a terminal: what the page has room for, or what stays in sight. */
+function rowsFor(cell, above) {
+  const stacked = window.innerWidth < 680;
+  const usual = stacked ? 11 : window.innerWidth < 1000 ? 17 : touch ? 14 : 20;
+  if (above === null) return usual;
+  const count = stacked ? 2 : 1;
+  const room = above - KEYS - count * (CAPTION + PADDING) - 8 * count;
+  return Math.max(4, Math.min(usual, Math.floor(room / count / cell)));
+}
+
 function layout() {
-  const width = views[0].screen.clientWidth - 20;
-  const wide = window.innerWidth;
-  // On a touch screen both views stay above the software keyboard.
-  const touch = matchMedia("(pointer: coarse)").matches;
-  const rows = wide >= 1000 ? (touch ? 16 : 20) : wide >= 680 ? 17 : 11;
+  const width = views[0].screen.clientWidth - PADDING;
+  const above = heightAboveKeyboard();
+  document.body.classList.toggle("typing", above !== null);
   const metrics = Renderer.measure(13);
+  const rows = rowsFor(metrics.height, above);
   const height = rows * metrics.height;
   size = { cols: Math.max(20, Math.floor(width / metrics.width)), rows };
   if (player) {
@@ -194,9 +218,18 @@ function layout() {
 }
 
 let resizing = 0;
-const observer = new ResizeObserver(() => {
+function relayout() {
   clearTimeout(resizing);
   resizing = setTimeout(layout, 120);
+}
+const observer = new ResizeObserver(relayout);
+// A software keyboard came, went or changed its height.
+window.visualViewport?.addEventListener("resize", () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => {
+    layout();
+    if (heightAboveKeyboard() !== null) $("pair").scrollIntoView({ block: "start" });
+  }, 120);
 });
 
 // Typing --------------------------------------------------------------------
@@ -209,21 +242,39 @@ const keyboard = new Keyboard(area, {
   },
   marked(value) {
     marked = value;
+    // Wide characters take two columns here too, so that the input method's
+    // own window opens where the text on the terminal ends.
+    const { metrics } = anchor.renderer;
+    const wide = value && [...value].every((character) => character > "\u2e7f");
+    area.style.letterSpacing = wide ? `${(2 * metrics.width * AREA_PX) / metrics.size - AREA_PX}px` : "0";
     repaint();
   },
   control: (on) => $("key-ctrl").setAttribute("aria-pressed", String(on)),
 });
 
-/** The text area sits on the caret, so that candidates open next to it. */
+/**
+ * The text area sits on the caret, in the size of the terminal's letters, so
+ * that an input method opens its candidates next to it. Its own font stays at
+ * 16 px and is scaled: Safari zooms into anything smaller.
+ */
+const AREA_PX = 16;
 function placeKeyboard() {
   const { caret } = lab[anchor.name].shown;
   const { metrics, origin } = anchor.renderer;
+  const scale = metrics.size / AREA_PX;
   const pair = $("pair").getBoundingClientRect();
   const canvas = anchor.renderer.canvas.getBoundingClientRect();
-  const x = canvas.left - pair.left + ((caret?.x ?? 0) - origin.x) * metrics.width;
-  const y = canvas.top - pair.top + ((caret?.y ?? 0) - origin.y) * metrics.height;
-  area.style.left = `${Math.max(0, Math.min(x, pair.width - 44))}px`;
-  area.style.top = `${Math.max(0, y)}px`;
+  const left = canvas.left - pair.left + Math.max(0, (caret?.x ?? 0) - origin.x) * metrics.width;
+  const top = canvas.top - pair.top + Math.max(0, (caret?.y ?? 0) - origin.y) * metrics.height;
+  const room = canvas.right - pair.left - left;
+  Object.assign(area.style, {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${Math.max(metrics.width, room) / scale}px`,
+    height: `${metrics.height / scale}px`,
+    lineHeight: `${metrics.height / scale}px`,
+    transform: `scale(${scale})`,
+  });
 }
 
 const focusArea = () => area.focus({ preventScroll: true });
@@ -233,12 +284,15 @@ for (const view of views) {
     if (!live()) return;
     anchor = view;
     focusArea();
-    if (matchMedia("(pointer: coarse)").matches) $("pair").scrollIntoView({ block: "start" });
+    if (touch) $("pair").scrollIntoView({ block: "start" });
     repaint();
   });
 }
 area.addEventListener("focus", repaint);
-area.addEventListener("blur", repaint);
+area.addEventListener("blur", () => {
+  repaint();
+  if (document.body.classList.contains("typing")) relayout();
+});
 for (const button of $("keys").querySelectorAll("button")) {
   // Keeps the focus, and with it the software keyboard, where it is.
   button.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -429,7 +483,7 @@ async function start() {
   layout();
   restart();
   observer.observe($("pair"));
-  if (matchMedia("(pointer: fine)").matches) focusArea();
+  if (!touch) focusArea();
   document.fonts.addEventListener("loadingdone", () => {
     for (const view of views) view.renderer.forget();
     layout();

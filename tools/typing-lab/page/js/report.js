@@ -52,42 +52,99 @@ function worst(groups) {
   };
 }
 
-function visibleCell(group) {
-  const cell = make("td", undefined, { "data-label": "10ミリ秒以内に見えた打鍵" });
-  const met = group.new.visible >= TARGETS.visible;
-  const value = make("span", `${share(group.new.visible)}%`, { class: met ? "met" : "missed" });
+/** One result with the word that says whether its target holds. */
+function result(value, met) {
+  return make("span", value, { class: met ? "met" : "missed" });
+}
+
+function visibleBar(group) {
   const bar = make("span", undefined, { class: "bar", "aria-hidden": "true" });
   const fill = make("i");
   fill.style.width = `${group.new.visible}%`;
   const goal = make("b");
   goal.style.left = `${TARGETS.visible}%`;
   bar.append(fill, goal);
-  cell.append(value, bar);
-  return cell;
+  return bar;
 }
 
-function countCell(label, value, met, digits = 0, rest = "") {
-  const cell = make("td", undefined, { "data-label": label });
-  cell.append(make("span", number(value, digits), { class: met ? "met" : "missed" }));
-  if (rest) cell.append(make("small", rest));
-  return cell;
-}
+/** The columns: title, a short title for a phone, and the nodes of a cell. */
+const COLUMNS = [
+  {
+    title: "10ミリ秒以内に見えた打鍵",
+    short: "10ミリ秒以内",
+    cell: (group) => [result(`${share(group.new.visible)}%`, group.new.visible >= TARGETS.visible)],
+    more: (group) => [visibleBar(group)],
+  },
+  {
+    title: "違う文字(1,000打あたり)",
+    short: "違う文字/千打",
+    cell: (group) => [result(number(group.new.wrong, 1), group.new.wrong < TARGETS.wrong)],
+  },
+  {
+    title: "漏れた文字",
+    cell: (group) => [
+      result(number(group.new.leaked), group.new.leaked <= TARGETS.leaked),
+      ...(group.new.secret ? [make("small", ` / ${number(group.new.secret)}打`)] : []),
+    ],
+  },
+  { title: "最終画面の差", cell: (group) => [result(number(group.new.final), group.new.final <= TARGETS.final)] },
+  {
+    title: "中央値 前の版 → 新しい版",
+    cell: (group) => [`${number(group.old.median)} → ${number(group.new.median, 1)} ms`],
+  },
+];
+/** On a phone these two stay in sight; the others open with the program. */
+const SHORT = COLUMNS.filter(({ short }) => short);
 
-function bodyOf(groups) {
-  const body = make("tbody");
+const nameOfGroup = (group) => PROGRAMS[group.id] ?? group.name;
+
+function tableOf(groups) {
+  const table = make("table");
+  const head = make("tr");
+  head.append(...["プログラム", ...COLUMNS.map(({ title }) => title)].map((title) => make("th", title, { scope: "col" })));
+  table.append(make("thead"), make("tbody"));
+  table.tHead.append(head);
   for (const group of groups) {
     const row = make("tr");
-    row.append(
-      make("th", PROGRAMS[group.id] ?? group.name, { scope: "row" }),
-      visibleCell(group),
-      countCell("違う文字(1,000打あたり)", group.new.wrong, group.new.wrong < TARGETS.wrong, 1),
-      countCell("漏れた文字", group.new.leaked, group.new.leaked <= TARGETS.leaked, 0, group.new.secret ? ` / ${number(group.new.secret)}打` : ""),
-      countCell("最終画面の差", group.new.final, group.new.final <= TARGETS.final),
-      make("td", `${number(group.old.median)} → ${number(group.new.median, 1)} ms`, { "data-label": "中央値 前の版 → 新しい版" }),
-    );
-    body.append(row);
+    row.append(make("th", nameOfGroup(group), { scope: "row" }));
+    for (const { cell, more } of COLUMNS) {
+      const place = make("td");
+      place.append(...cell(group), ...(more?.(group) ?? []));
+      row.append(place);
+    }
+    table.tBodies[0].append(row);
   }
-  return body;
+  return table;
+}
+
+/** The same for a phone: a line for each program, and the rest behind it. */
+function listOf(groups) {
+  const list = make("div", undefined, { class: "groups" });
+  const head = make("div", undefined, { class: "line head" });
+  head.append(...["プログラム", ...SHORT.map(({ short }) => short)].map((title) => make("span", title)));
+  list.append(head);
+  for (const group of groups) {
+    const one = make("details");
+    one.open = group.id === "all";
+    const line = make("summary", undefined, { class: "line" });
+    line.append(make("strong", nameOfGroup(group)));
+    for (const { cell } of SHORT) {
+      const place = make("span");
+      place.append(...cell(group));
+      line.append(place);
+    }
+    const rest = make("dl");
+    for (const { title, cell } of COLUMNS.filter(({ short }) => !short)) {
+      const pair = make("div");
+      const value = make("dd");
+      value.append(...cell(group));
+      pair.append(make("dt", title), value);
+      rest.append(pair);
+    }
+    one.append(line, visibleBar(group), rest);
+    list.append(one);
+  }
+  return list;
 }
 
 /** What the numbers say, in one sentence made from them. */
@@ -118,20 +175,15 @@ export function showNumbers(place, data) {
   for (const [id, title] of choices) select.append(new Option(title, id));
   field.append(make("label", "回線", { for: "numbers-net" }), select);
   const said = make("p", "", { class: "finding", role: "status" });
-  const table = make("table", undefined, { class: "stack" });
-  const head = make("tr");
-  for (const title of ["プログラム", "10ミリ秒以内に見えた打鍵", "違う文字(1,000打あたり)", "漏れた文字", "最終画面の差", "中央値 前の版 → 新しい版"]) {
-    head.append(make("th", title, { scope: "col" }));
-  }
-  table.append(make("thead"));
-  table.tHead.append(head);
+  const results = make("div");
+  const phone = matchMedia("(max-width: 679px)");
   const show = () => {
     const [, , groups] = choices.find(([id]) => id === select.value);
     said.textContent = finding(groups);
-    table.tBodies[0]?.remove();
-    table.append(bodyOf(groups));
+    results.replaceChildren(phone.matches ? listOf(groups) : tableOf(groups));
   };
   select.addEventListener("change", show);
+  phone.addEventListener("change", show);
   show();
 
   const all = data.nets[0].groups.find((group) => group.id === "all");
@@ -140,7 +192,7 @@ export function showNumbers(place, data) {
     `同じ録画を、前の版(${data.old.commit})と新しい版(${data.new.engine_commit})に流して比べました。前の版で10ミリ秒以内に見えた打鍵は最大${share(Math.max(...data.nets.map(({ groups }) => groups.find(({ id }) => id === "all").old.visible_percent)))}%です。`,
     "棒の縦線が目標の95%です。時間には、画面1回分の書き換え(8.3ミリ秒)を含みます。",
   ];
-  place.append(said, field, table, make("p", notes.join(""), { class: "note" }));
+  place.append(said, field, results, make("p", notes.join(""), { class: "note" }));
 }
 
 export function showAsks(place, data) {

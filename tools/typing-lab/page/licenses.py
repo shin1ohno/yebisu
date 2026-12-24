@@ -1,25 +1,16 @@
 """Prints the notices of everything third-party that the page ships.
 
-    licenses.py WASM_CRATE_DIR PATCHED_CORE_DIR V86_PACKAGE_DIR PACKAGES_TXT
+    licenses.py CRATES_TXT V86_PACKAGE_DIR PACKAGES_TXT
 """
 import json
 from pathlib import Path
-import subprocess
 import sys
 
-crate, core, v86, packages = sys.argv[1:]
+crates, v86, packages = sys.argv[1:]
 
 print("Typing page: licences of what it ships\n")
 print("term/: the terminal core and predicted echo of yebisu (Apache-2.0), with these Rust crates:")
-tree = subprocess.run(
-    ["cargo", "--config", f"patch.crates-io.alacritty_terminal.path='{core}'", "tree", "--locked", "--edges", "normal,no-proc-macro", "--target", "wasm32-unknown-unknown",
-     "--prefix", "none",
-     "--format", "{p}|{l}|{r}"],
-    cwd=crate, capture_output=True, text=True,
-)
-if tree.returncode != 0:
-    sys.exit(tree.stderr)
-for line in sorted({line.removesuffix(" (*)") for line in tree.stdout.splitlines() if line.strip()}):
+for line in sorted({line.removesuffix(" (*)") for line in Path(crates).read_text().splitlines() if line.strip()}):
     name, licence, source = line.split("|")
     print(f"  {name.split(' (')[0]}: {licence or 'see its source'}  {source}")
 
