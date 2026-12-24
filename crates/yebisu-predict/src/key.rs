@@ -26,8 +26,8 @@ impl Mods {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Named {
     // keep-sorted start
-    BackTab,
     Backspace,
+    BackTab,
     Delete,
     Down,
     End,
