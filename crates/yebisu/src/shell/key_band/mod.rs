@@ -19,6 +19,7 @@ use gpui::{
 pub(crate) mod bar;
 #[cfg(not(test))]
 mod hardware;
+mod hold;
 pub(crate) mod keys;
 pub(crate) mod sync;
 #[cfg(not(test))]
@@ -240,6 +241,9 @@ fn bind_button(button: Div, key: &'static Key, cx: &mut Context<Smoke>) -> State
             cx.stop_propagation();
             app.press_key_band(action, window, cx);
         }))
+        .when(hold::repeats(action), |key| {
+            key.child(hold::layer(action, cx))
+        })
 }
 
 fn hide_above_sheet(target: Stateful<Div>) -> impl IntoElement {
@@ -570,6 +574,10 @@ impl Smoke {
 
 #[cfg(test)]
 mod bar_tests;
+#[cfg(test)]
+mod hide_tap_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]

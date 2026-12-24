@@ -300,7 +300,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
         }
         cx.notify();
     }
@@ -361,7 +361,7 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
         }
         if self.handoff.copy_on_select {
             self.copy_selection(cx);
