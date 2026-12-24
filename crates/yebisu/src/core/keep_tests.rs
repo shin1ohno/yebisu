@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     app::Smoke,
     core::{
-        Command, Discovery, Session, SessionTarget,
+        Command, Discovery, Session, SessionTarget, escape,
         herdr_doc_sync::{DocPlan, DocSource},
         status::{PollPlan, StatusSource},
     },
@@ -368,6 +368,32 @@ fn a_tab_made_on_the_ipad_has_its_size_at_once() -> Outcome {
     wait("the split", || {
         !fixture.live().watching && fixture.frame() == Some(HERE)
     });
+    Ok(())
+}
+
+/// The inbox's Esc reaches an agent whose tab is only watched, and leaves
+/// that tab the computer's.
+#[test]
+fn an_esc_from_the_inbox_reaches_a_watched_tab() -> Outcome {
+    let fixture = Fixture::new("keep-esc", true)?;
+    let (outcomes, answers) = std::sync::mpsc::sync_channel(1);
+    let agent = yebisu_parity::inbox::AgentKey {
+        host: "keep-esc".into(),
+        herdr: yebisu_parity::inbox::Herdr::Two,
+        pane: "t1".into(),
+    };
+    fixture.session.send(Command::SendEscape {
+        address: "t1".into(),
+        reply: escape::Reply::new(agent, outcomes),
+    })?;
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"\x1b");
+    let (_, answer) = answers.recv_timeout(Duration::from_secs(5))?;
+    answer?;
+    fixture.settle();
+    assert!(fixture.live().watching);
+    assert_eq!(fixture.host.viewers().size("t1"), Some(THERE));
+    assert!(fixture.host.viewers().resizes().is_empty());
     Ok(())
 }
 
