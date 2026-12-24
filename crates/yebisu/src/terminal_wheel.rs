@@ -55,6 +55,8 @@ impl Smoke {
         if self.front_layers.covers(event.position, window) {
             return;
         }
+        // What was pressed is no longer under the pointer.
+        self.terminal.tap = None;
         // A scroll outside an open link card closes it, then scrolls once.
         self.url_card_outside_scroll(cx);
         if self.find.is_some()
@@ -153,7 +155,7 @@ impl Smoke {
 
     /// Herdr 1 takes the pane's events in one message; the Herdr 2 worker
     /// writes each to the pane's own terminal.
-    fn send_wheel(
+    pub(crate) fn send_wheel(
         &self,
         destination: &Destination,
         pane: &InputTarget,

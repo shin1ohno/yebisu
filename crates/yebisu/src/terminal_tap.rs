@@ -1,0 +1,112 @@
+//! A tap, or a click, on a program that reads the mouse presses what is drawn
+//! there: an agent's answer or its confirm mark (App Store review 14733968688).
+//! It still focuses the terminal for typing. A drag selects, a double tap
+//! takes a word, a hold opens the menu and Command opens a link, as on any
+//! other cell; Shift keeps a click from the program, as terminals do.
+use crate::{
+    app::Smoke, terminal::InputTarget, terminal_input::Destination, terminal_wheel::pointed_target,
+    upstream::wheel::WheelTarget,
+};
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point};
+use sheprd_client::protocol::{ClientMouseButton, ClientMouseKind};
+
+/// Where a press that may become a tap went down.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Press {
+    target: InputTarget,
+    cell: (u16, u16),
+    generation: u64,
+    tab: Option<String>,
+}
+
+impl Smoke {
+    /// The press landed on the terminal and nothing in front took it. Called
+    /// before `selection_down`: a press that ends a selection or a composition
+    /// does only that.
+    pub(crate) fn tap_down(&mut self, event: &MouseDownEvent) {
+        let ends_selection = self.handoff.blocks_input();
+        self.terminal.tap = (event.click_count < 2 && !event.modifiers.shift && !ends_selection)
+            .then(|| self.tap_target(event.position))
+            .flatten()
+            .map(|(press, _)| press);
+    }
+
+    /// A press that left its cell is a drag, also when it comes back.
+    pub(crate) fn tap_move(&mut self, event: &MouseMoveEvent) {
+        if self.terminal.tap.is_some()
+            && self.tap_target(event.position).map(|(press, _)| press) != self.terminal.tap
+        {
+            self.terminal.tap = None;
+        }
+    }
+
+    /// The release: on the pressed cell of the same pane it is a tap.
+    pub(crate) fn tap_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        let Some(pressed) = self.terminal.tap.take() else {
+            return;
+        };
+        // A hold or a drag turned the press into a selection.
+        if self.handoff.touch_owner.is_some() || self.handoff.blocks_input() {
+            return;
+        }
+        let Some((_, target)) = self
+            .tap_target(event.position)
+            .filter(|(released, _)| *released == pressed)
+        else {
+            return;
+        };
+        self.refresh_terminal_input();
+        self.sync_handoff();
+        if !self.terminal.input.ready || self.terminal.input.holds_size() {
+            return;
+        }
+        let Some(destination) = self.terminal.input.destination.clone() else {
+            return;
+        };
+        if let Err(error) = self.send_tap(&destination, &target, event) {
+            self.terminal.live.status = error.to_string();
+        }
+        cx.notify();
+    }
+
+    fn send_tap(
+        &self,
+        destination: &Destination,
+        target: &WheelTarget,
+        event: &MouseUpEvent,
+    ) -> crate::Result<()> {
+        let events = [ClientMouseKind::Down, ClientMouseKind::Up]
+            .map(|kind| target.mouse_event(kind(ClientMouseButton::Left), event.modifiers));
+        self.send_wheel(destination, &target.target, events.into())
+    }
+
+    /// The pane or popup at `position`, if its program reads the mouse and
+    /// what is drawn there is its screen, not its history.
+    fn tap_target(&self, position: Point<Pixels>) -> Option<(Press, WheelTarget)> {
+        if self.handoff.select_mode
+            || self.find.is_some()
+            || self.find_handoff.paused
+            || self.input_modal()
+            || self.terminal.navigating.is_some()
+            || self.terminal.input.composition.marked.is_some()
+        {
+            return None;
+        }
+        let (snapshot, surface) = self.terminal.coherent_frame()?;
+        let target = pointed_target(&self.terminal.geometry, &surface, position)
+            .filter(|target| target.mouse_reporting)?;
+        let scrolled_back = surface.panes.iter().any(|pane| {
+            target.target == InputTarget::Pane(pane.pane_id.clone())
+                && pane
+                    .scroll
+                    .is_some_and(|scroll| scroll.offset_from_bottom > 0)
+        });
+        let press = Press {
+            target: target.target.clone(),
+            cell: target.cell(),
+            generation: self.terminal.link.generation,
+            tab: snapshot.focused_tab_id.clone(),
+        };
+        (!scrolled_back).then_some((press, target))
+    }
+}

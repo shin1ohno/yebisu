@@ -32,6 +32,8 @@ mod sideways;
 mod slide_selection;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
+#[path = "terminal_wheel_tests/tap.rs"]
+mod tap;
 
 const END: &str = "issue-137-end";
 const FOCUSED: &str = "w1:p1";

@@ -5,12 +5,16 @@
 use super::*;
 use crate::core::Command;
 
-const REPORT_MOUSE: &str = "\x1b[?1000h\x1b[?1006h";
+pub(super) const REPORT_MOUSE: &str = "\x1b[?1000h\x1b[?1006h";
 
-type CoreWire = mpsc::Receiver<(u32, Vec<u8>)>;
-type Writes = Vec<(u32, Vec<u8>)>;
+pub(super) type CoreWire = mpsc::Receiver<(u32, Vec<u8>)>;
+pub(super) type Writes = Vec<(u32, Vec<u8>)>;
 
-fn pump(view: &Entity<Smoke>, cx: &mut VisualTestContext, done: impl Fn(&Smoke) -> bool) {
+pub(super) fn pump(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    done: impl Fn(&Smoke) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
@@ -62,7 +66,7 @@ fn command(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command) {
 
 /// Types `text` into the focused pane. Returns that pane's channel and
 /// every terminal write up to and including the typed text.
-fn typed(
+pub(super) fn typed(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &CoreWire,
@@ -132,7 +136,7 @@ fn wheel(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str, rows: f32
 
 /// A Herdr 2 session on the mock core. Each test names its own host: a
 /// host's column measurements are shared between windows.
-fn start(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &str) -> CoreWire {
+pub(super) fn start(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &str) -> CoreWire {
     let (backend, wire) =
         crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("mock core: {e}"));
     view.update(cx, |this, cx| {
