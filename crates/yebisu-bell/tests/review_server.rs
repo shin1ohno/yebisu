@@ -1,6 +1,5 @@
-//! Written by the independent review of the phone-facing server. A test marked
-//! `finding` shows a defect and fails today; run them with `-- --ignored`. The
-//! others are cases the server passes and that no other test covers.
+//! Written by the independent review of the phone-facing server: defects it
+//! found, which are repaired, and cases that no other test covers.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -30,7 +29,6 @@ const SATELLITE: HostId = HostId::from_bytes([8; 32]);
 /// The cap per address leaves room for them to take every place there is.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-#[ignore = "finding: three silent addresses take all 256 connections and lock the owner out"]
 async fn silent_strangers_leave_a_place_for_the_owner() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::with(state.path(), Limits::default()).await;
@@ -59,7 +57,6 @@ async fn silent_strangers_leave_a_place_for_the_owner() {
 /// their mind since. A copy of that press that arrives later, for example one
 /// the watch gave its phone to carry, must get the same result.
 #[tokio::test]
-#[ignore = "finding: a press refused as host_unreachable is applied when a copy arrives later"]
 async fn a_refused_press_stays_refused() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
@@ -93,7 +90,6 @@ async fn a_refused_press_stays_refused() {
 /// origin keeps this rule in its own lines so that a copied envelope cannot
 /// fill the disk.
 #[tokio::test]
-#[ignore = "finding: every copy of one envelope adds a synced answer_received line"]
 async fn copies_of_one_press_are_one_line() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
@@ -110,7 +106,6 @@ async fn copies_of_one_press_are_one_line() {
 /// The phone scans a new code while the disk is full. Refusing that is right,
 /// but the pairing it already had was recorded and must stay.
 #[tokio::test]
-#[ignore = "finding: a pairing that cannot be recorded also removes the earlier one of the same phone"]
 async fn a_failed_second_pairing_keeps_the_first() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
@@ -139,7 +134,6 @@ async fn a_failed_second_pairing_keeps_the_first() {
 /// Nothing was typed, because the host was away. Sent again, the same keys must
 /// not be called repeated: the app would believe that they arrived.
 #[tokio::test]
-#[ignore = "finding: input that reached no host is remembered as typed"]
 async fn keys_that_reached_nobody_can_be_sent_again() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
@@ -169,7 +163,6 @@ async fn keys_that_reached_nobody_can_be_sent_again() {
 
 /// The question the owner's phone has just rung for is the newest one.
 #[tokio::test]
-#[ignore = "finding: a cut state leaves out the newest question and nearly all agents"]
 async fn a_cut_state_has_the_newest_question() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
@@ -197,7 +190,6 @@ async fn a_cut_state_has_the_newest_question() {
 
 /// "A `v` other than 1 is refused."
 #[tokio::test]
-#[ignore = "finding: calls other than answers and receipts ignore the version"]
 async fn another_version_is_refused_everywhere() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;

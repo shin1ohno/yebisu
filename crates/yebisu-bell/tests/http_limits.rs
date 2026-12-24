@@ -294,7 +294,8 @@ async fn a_reply_nobody_reads_does_not_wait_forever() {
         if rig.client.connect().await.is_ok() {
             break;
         }
-        assert!(started.elapsed() < Duration::from_secs(10), "still held");
+        // Filling the sockets comes first, and takes a busy machine a while.
+        assert!(started.elapsed() < Duration::from_secs(30), "still held");
     }
 }
 

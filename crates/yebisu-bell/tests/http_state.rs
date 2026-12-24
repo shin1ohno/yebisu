@@ -132,8 +132,8 @@ async fn a_phone_can_unpair_itself() {
     assert_eq!(rig.client.get("/v1/state", &phone.token).await.status, 401);
 }
 
-/// Questions fill the reply: it stays within its limit, keeps the oldest
-/// questions, and says that something is missing.
+/// Questions fill the reply: it stays within its limit, keeps the newest
+/// questions and the oldest, and says that something is missing.
 #[tokio::test]
 async fn a_state_that_is_too_large_is_cut_to_what_matters() {
     let state = tempfile::tempdir().unwrap();
@@ -154,7 +154,42 @@ async fn a_state_that_is_too_large_is_cut_to_what_matters() {
     let cards = cut["cards"].as_array().unwrap();
     assert!(cards.len() > 20, "{}", cards.len());
     assert_eq!(cards[0]["question"], "00".repeat(16));
+    let newest = format!("{:02x}", 119).repeat(16);
+    assert_eq!(cards[cards.len() - 1]["question"], json!(newest));
+    let ages: Vec<u64> = cards
+        .iter()
+        .map(|card| card["asked_ms"].as_u64().unwrap())
+        .collect();
+    assert!(ages.is_sorted(), "{ages:?}");
     assert_eq!(phone.state().await["v"], 1);
+}
+
+/// However many questions there are, the app still shows who is waiting.
+#[tokio::test]
+async fn agents_have_room_beside_many_questions() {
+    let state = tempfile::tempdir().unwrap();
+    let rig = Rig::start(state.path()).await;
+    let phone = rig.signed_in(1).await;
+    let body = "echo 今日は良い天気です; ".repeat(28);
+    for number in 0..120 {
+        rig.origin.ask(number, &body).await;
+    }
+    let agents = (0..60).map(|index| Agent {
+        state: AgentState::Waiting,
+        ..agent(&format!("w1:p{index}"))
+    });
+    let agents = OriginEvent::Agents(agents.collect());
+    rig.origin.events.send(agents).await.unwrap();
+    eventually("all are there", || {
+        rig.hub.state().borrow().hosts[0].agents.len() == 60
+    })
+    .await;
+    let reply = rig.client.get("/v1/state", &phone.token).await;
+    assert!(reply.body.len() <= 64 * 1024, "{}", reply.body.len());
+    let cut = reply.ok();
+    assert_eq!(cut["cut"], true);
+    assert_eq!(cut["hosts"][0]["agents"].as_array().unwrap().len(), 60);
+    assert!(cut["cards"].as_array().unwrap().len() > 20);
 }
 
 #[tokio::test]

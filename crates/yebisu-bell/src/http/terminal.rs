@@ -4,13 +4,15 @@
 use super::{
     app::App,
     questions::Poll,
-    reply::{MAX_JSON, Refusal, Reply, json, parse},
+    reply::{MAX_JSON, Refusal, Reply, json},
 };
-use crate::origin::{Input, Screen};
+use crate::{
+    auth::Session,
+    origin::{Input, Screen},
+};
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -41,9 +43,8 @@ pub(super) async fn screen(
     Path(agent): Path<String>,
     Query(poll): Query<Poll>,
     Query(place): Query<Where>,
-    headers: HeaderMap,
+    session: Session,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
         let screen = app
             .hub
@@ -106,22 +107,23 @@ pub(super) async fn input(
     State(app): State<Arc<App>>,
     Path(agent): Path<String>,
     Query(place): Query<Where>,
-    headers: HeaderMap,
+    session: Session,
     body: Body,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
         if !app.auth.is_elevated(&session) {
             return Err(Refusal::NEEDS_PRESENCE);
         }
-        let typed: Typed = parse(&app.body(body).await?)?;
+        let typed: Typed = app.json(body).await?;
         let request = typed.request;
         let input = typed.input()?;
+        // Keys that certainly reach nobody do not use the request up.
+        let terminal = app.hub.terminal(&agent, place.host)?;
         // Noted before it is typed: typing twice is worse than not at all.
         if request.is_some_and(|request| !app.auth.first_input(&session, request)) {
             return Err(Refusal::REPEATED);
         }
-        app.hub.input(&agent, place.host, input).await?;
+        terminal.input(input).await?;
         let reply = Done {
             v: 1,
             now_ms: app.clock.wall_ms(),

@@ -189,6 +189,12 @@ impl Devices {
     /// The same everyday key is the same device pairing again: it keeps its
     /// identifier and gets its new name and keys. Blocking.
     pub fn add(&self, new: NewDevice, now_ms: u64) -> Result<DeviceId> {
+        self.enter(new, now_ms).map(|(device, _)| device)
+    }
+
+    /// [`Devices::add`], and what the store had of this device before, for
+    /// [`Devices::take_back`].
+    pub(crate) fn enter(&self, new: NewDevice, now_ms: u64) -> Result<(DeviceId, Option<Device>)> {
         new.check()?;
         let _order = lock(&self.disk);
         let mut devices = self.list();
@@ -225,9 +231,34 @@ impl Devices {
         {
             return Err(Error::NotFound("device"));
         }
-        enter(&mut live.devices, &new, device, now_ms);
+        let before = enter(&mut live.devices, &new, device, now_ms);
         self.publish(&live);
-        Ok(device)
+        Ok((device, before))
+    }
+
+    /// Undoes [`Devices::enter`]; call [`Devices::save`] next. Who was revoked
+    /// meanwhile stays revoked, and the watches of a phone are not touched.
+    pub(crate) fn take_back(&self, device: &DeviceId, before: Option<Device>) {
+        let mut live = lock(&self.live);
+        let Some(at) = live
+            .devices
+            .iter()
+            .position(|known| &known.device == device)
+        else {
+            return;
+        };
+        match before {
+            Some(mut before) => {
+                // What it registered since then is newer.
+                before.push = live.devices[at].push.take().or(before.push);
+                live.devices[at] = before;
+            }
+            None => {
+                live.devices.remove(at);
+                live.saved_contact.remove(device);
+            }
+        }
+        self.publish(&live);
     }
 
     /// Takes every right away from `device` and from the watches it enrolled,
@@ -349,8 +380,13 @@ impl Devices {
     }
 }
 
-/// Adds the device, or renews the record it already has.
-fn enter(devices: &mut Vec<Device>, new: &NewDevice, device: DeviceId, now_ms: u64) {
+/// Adds the device, or renews the record it already has and returns the old one.
+fn enter(
+    devices: &mut Vec<Device>,
+    new: &NewDevice,
+    device: DeviceId,
+    now_ms: u64,
+) -> Option<Device> {
     let fresh = Device {
         device,
         name: new.name.clone(),
@@ -365,8 +401,11 @@ fn enter(devices: &mut Vec<Device>, new: &NewDevice, device: DeviceId, now_ms: u
         enrolled_by: new.enrolled_by,
     };
     match devices.iter_mut().find(|known| known.device == device) {
-        Some(known) => *known = fresh,
-        None => devices.push(fresh),
+        Some(known) => Some(std::mem::replace(known, fresh)),
+        None => {
+            devices.push(fresh);
+            None
+        }
     }
 }
 

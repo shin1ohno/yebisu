@@ -1,10 +1,13 @@
 //! TLS connections with limits, so that a slow, silent or greedy client costs
 //! only itself: a time limit for the handshake, for each request head, and for
-//! a reply nobody reads; and a cap on connections in all and per address.
+//! a reply nobody reads. How many there may be is up to [`super::places`].
 //!
 //! Based on the pinned fork's listener (see PROVENANCE.tsv).
 
-use super::Limits;
+use super::{
+    Limits,
+    places::{Places, Seat, Seated},
+};
 use crate::tls::Resolver;
 use axum::{Router, extract::Request};
 use hyper::{server::conn::http1, service::Service as _};
@@ -14,12 +17,11 @@ use hyper_util::{
 };
 use rustls::ServerConfig;
 use std::{
-    collections::HashMap,
     future::Future as _,
     io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     task::{Context, Poll},
     time::Duration,
 };
@@ -62,10 +64,21 @@ pub(super) struct Front {
     pub(super) limits: Limits,
 }
 
+/// Ends every connection when the task of [`Front::run`] ends, also those that
+/// an upgrade has taken out of its hands.
+struct Closing(Places);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl Front {
     /// Serves until the task is aborted, which ends every connection too.
     pub(super) async fn run(self) {
-        let slots = Slots::default();
+        let places = Places::default();
+        let _closing = Closing(places.clone());
         let mut connections = JoinSet::new();
         loop {
             let (tcp, peer) = tokio::select! {
@@ -79,9 +92,9 @@ impl Front {
                 Some(_) = connections.join_next() => continue,
             };
             let ip = peer.ip().to_canonical();
-            // Without a slot the connection is closed at once, so an honest
+            // Without a place the connection is closed at once, so an honest
             // device goes on to its next address instead of waiting.
-            let Some(slot) = slots.take(ip, &self.limits) else {
+            let Some(seat) = places.take(ip, &self.limits) else {
                 continue;
             };
             let Ok(local) = tcp.local_addr() else {
@@ -96,7 +109,7 @@ impl Front {
                 Peer(ip),
                 self.router.clone(),
                 self.limits,
-                slot,
+                seat,
             ));
         }
     }
@@ -108,9 +121,11 @@ async fn serve(
     peer: Peer,
     router: Router,
     limits: Limits,
-    slot: Slot,
+    seat: Seat,
 ) {
-    let handshake = tokio::time::timeout(limits.handshake, acceptor.accept(tcp)).await;
+    let place = seat.place();
+    let handshake = acceptor.accept(Seated::new(tcp, seat));
+    let handshake = tokio::time::timeout(limits.handshake, handshake).await;
     let Ok(Ok(stream)) = handshake else { return };
     let stream = Impatient {
         stream,
@@ -120,6 +135,7 @@ async fn serve(
     let router = TowerToHyperService::new(router);
     let service = hyper::service::service_fn(move |mut request: Request<_>| {
         request.extensions_mut().insert(peer);
+        request.extensions_mut().insert(place.clone());
         router.call(request)
     });
     // An error here is the client's: it went away or broke the protocol.
@@ -131,44 +147,6 @@ async fn serve(
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades()
         .await;
-    drop(slot);
-}
-
-/// Connections open now.
-#[derive(Clone, Default)]
-struct Slots(Arc<Mutex<HashMap<IpAddr, usize>>>);
-
-struct Slot {
-    slots: Slots,
-    ip: IpAddr,
-}
-
-impl Slots {
-    fn take(&self, ip: IpAddr, limits: &Limits) -> Option<Slot> {
-        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let all: usize = open.values().sum();
-        let mine = open.get(&ip).copied().unwrap_or_default();
-        if all >= limits.connections || mine >= limits.connections_per_address {
-            return None;
-        }
-        open.insert(ip, mine + 1);
-        Some(Slot {
-            slots: self.clone(),
-            ip,
-        })
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut open = self.slots.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mine) = open.get_mut(&self.ip) {
-            *mine = mine.saturating_sub(1);
-            if *mine == 0 {
-                open.remove(&self.ip);
-            }
-        }
-    }
 }
 
 /// A stream that fails once a write has made no progress for `limit`.

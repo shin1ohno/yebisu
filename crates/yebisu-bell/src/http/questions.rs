@@ -4,14 +4,14 @@ use super::{
     app::App,
     fit,
     listener::Peer,
+    places::Place,
     reply::{MAX_JSON, Refusal, Reply, json, parse},
 };
-use crate::{hub::MAX_RECEIPTS, origin::Changes};
+use crate::{auth::Session, hub::MAX_RECEIPTS, origin::Changes};
 use axum::{
     Extension,
     body::Body,
     extract::{Path, Query, State},
-    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::value::RawValue;
@@ -20,7 +20,6 @@ use yebisu_bell_core::{
     answer::Answer,
     ask::MAX_EVIDENCE,
     card::Card,
-    desk::Outcome,
     framed::{Framed, RECEIPT, sha256},
     id::{DeviceId, PushId, QuestionId, RequestId},
     record::{Event, Seen},
@@ -52,12 +51,13 @@ impl Poll {
 
 /// `GET /v1/state?since=REV&wait=SECONDS`: at once when the device knows
 /// another revision, or none; otherwise with the next change or after `wait`.
+/// A state larger than a reply may be says `"cut": true`. It then has the newest
+/// questions and the oldest, and one that is missing has not ended for that.
 pub(super) async fn state(
     State(app): State<Arc<App>>,
     Query(poll): Query<Poll>,
-    headers: HeaderMap,
+    session: Session,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
         let mut states = app.hub.state();
         let news = states.wait_for(|state| Some(state.rev) != poll.since());
@@ -86,9 +86,8 @@ fn question_id(text: &str) -> Result<QuestionId, Refusal> {
 pub(super) async fn evidence(
     State(app): State<Arc<App>>,
     Path(question): Path<String>,
-    headers: HeaderMap,
+    session: Session,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
         let (card, evidence) = app.hub.evidence(&question_id(&question)?).await?;
         let reply = Evidence {
@@ -107,9 +106,8 @@ pub(super) async fn evidence(
 pub(super) async fn changes(
     State(app): State<Arc<App>>,
     Path(question): Path<String>,
-    headers: HeaderMap,
+    session: Session,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
         let changes: Changes = app.hub.changes(&question_id(&question)?).await?;
         fit::changes(changes, MAX_JSON)
@@ -133,22 +131,26 @@ struct Decided {
 pub(super) async fn answer(
     State(app): State<Arc<App>>,
     Extension(peer): Extension<Peer>,
+    Extension(place): Extension<Place>,
     body: Body,
 ) -> Reply {
     let answer: Answer = parse(&app.body(body).await?)?;
     let (request, question, device) = (answer.request, answer.question, answer.device);
-    let outcome = app.hub.answer(answer).await?;
-    match outcome {
-        Outcome::Unauthorized | Outcome::Malformed => {
+    let outcome = match app.hub.signed(answer) {
+        Ok(signed) => {
+            app.proved(&device, &place);
+            app.hub.pass_on(signed).await?
+        }
+        Err(refused) => {
             // Still a decision, but one that strangers can ask for: a peer that
             // goes on like this is slowed down.
             let refusal = app.unsigned(peer);
             if refusal != Refusal::UNAUTHORIZED {
                 return Err(refusal);
             }
+            refused
         }
-        _ => app.contact(&device),
-    }
+    };
     let mut parts = serde_json::to_value(outcome).unwrap_or_default();
     json(
         &Decided {
@@ -219,6 +221,7 @@ struct Acknowledged {
 pub(super) async fn receipts(
     State(app): State<Arc<App>>,
     Extension(peer): Extension<Peer>,
+    Extension(place): Extension<Place>,
     body: Body,
 ) -> Reply {
     let body = app.body(body).await?;
@@ -239,7 +242,7 @@ pub(super) async fn receipts(
     if !known {
         return Err(app.unsigned(peer));
     }
-    app.contact(&batch.device);
+    app.proved(&batch.device, &place);
     // Counted before anything is kept of them.
     let count = parse::<Vec<IgnoredAny>>(raw)?.len();
     if batch.v != 1 || count > MAX_RECEIPTS {

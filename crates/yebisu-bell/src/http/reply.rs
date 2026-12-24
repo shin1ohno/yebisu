@@ -14,7 +14,7 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 
 /// JSON in either direction, unless a call says otherwise.
@@ -145,6 +145,19 @@ pub(crate) async fn read(body: Body, limit: Duration) -> Result<Vec<u8>, Refusal
 
 pub(crate) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Refusal> {
     serde_json::from_slice(body).map_err(|_| Refusal::MALFORMED)
+}
+
+/// Parses a body whose type does not look at the version itself. The contract
+/// refuses a `v` other than 1 everywhere; most bodies need not have one.
+pub(crate) fn parse_versioned<T: DeserializeOwned>(body: &[u8]) -> Result<T, Refusal> {
+    #[derive(Deserialize)]
+    struct Version {
+        v: Option<u64>,
+    }
+    match parse(body)? {
+        Version { v: None | Some(1) } => parse(body),
+        Version { v: Some(_) } => Err(Refusal::MALFORMED),
+    }
 }
 
 /// Runs over every reply, the router's own included.

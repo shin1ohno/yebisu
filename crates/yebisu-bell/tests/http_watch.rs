@@ -9,6 +9,7 @@ use http_support::{
     device::{key, public},
 };
 use serde_json::json;
+use std::sync::atomic::Ordering;
 use yebisu_bell::devices::DeviceKind;
 use yebisu_bell_core::{id::DeviceId, record::Event, trust::Level};
 
@@ -119,4 +120,26 @@ async fn a_watch_cannot_elevate_or_enrol() {
         (reply.status, reply.error().as_str()),
         (403, "needs_presence")
     );
+}
+
+/// The phone asks a second time because the reply was lost, and just then the
+/// disk is full. The watch was paired and stays so.
+#[tokio::test]
+async fn a_watch_that_cannot_be_recorded_again_stays_paired() {
+    let state = tempfile::tempdir().unwrap();
+    let rig = Rig::start(state.path()).await;
+    let phone = rig.signed_in(1).await;
+    let watch = watch(&rig, 3);
+    let body = phone.vouch(&watch).await;
+    rig.client.post_as(PATH, &phone.token, &body).await.ok();
+    let before = rig.devices.list();
+    let body = phone.vouch(&watch).await;
+    rig.record.full.store(true, Ordering::SeqCst);
+    let reply = rig.client.post_as(PATH, &phone.token, &body).await;
+    assert_eq!((reply.status, reply.error().as_str()), (503, "busy"));
+    let after = rig.devices.list();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], before[1]);
+    let reloaded = yebisu_bell::devices::Devices::load(state.path()).unwrap();
+    assert_eq!(reloaded.list().len(), 2);
 }

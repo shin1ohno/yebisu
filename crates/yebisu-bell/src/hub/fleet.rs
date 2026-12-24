@@ -1,6 +1,6 @@
 //! What all origins reported, without tasks or clocks of its own.
 
-use super::HubEvent;
+use super::{HubEvent, links::LinkLines};
 use crate::{
     Error, Result,
     origin::{OriginEvent, OriginHandle},
@@ -27,6 +27,8 @@ struct Member {
     handle: Option<OriginHandle>,
     /// What it reported last; `None` before its first snapshot.
     view: Option<View>,
+    /// What the last line about its link says.
+    noted_up: bool,
 }
 
 #[derive(Debug)]
@@ -39,15 +41,57 @@ struct View {
     agents: Vec<Agent>,
 }
 
-#[derive(Debug, Default)]
+/// Every change is made whole while the hub holds its lock. What others must
+/// hear of it is put into a queue at the same moment, so it is told in the order
+/// in which it happened, however many connections report at once.
+#[derive(Debug)]
 pub(super) struct Fleet {
+    /// This host. It has no link.
+    home: HostId,
     members: Vec<Member>,
     /// Newest first.
     recent: VecDeque<Recent>,
     connections: u64,
+    /// For the push side. Each connection waits until its own news are told, so
+    /// this holds one event of each host at most, and what the owner unlinked.
+    news: VecDeque<HubEvent>,
+    pub(super) links: LinkLines,
 }
 
 impl Fleet {
+    pub(super) fn new(home: HostId) -> Self {
+        Self {
+            home,
+            members: Vec::new(),
+            recent: VecDeque::new(),
+            connections: 0,
+            news: VecDeque::new(),
+            links: LinkLines::default(),
+        }
+    }
+
+    pub(super) fn has_news(&self) -> bool {
+        !self.news.is_empty()
+    }
+
+    pub(super) fn next_news(&mut self) -> Option<HubEvent> {
+        self.news.pop_front()
+    }
+
+    /// Notes that a link came up or went down, when that is news. The trial
+    /// report takes the last line of a host as its present state, so each `up`
+    /// needs its `down`, whichever connection saw it. Without room for the line
+    /// the next change of that link tries again.
+    fn note_link(&mut self, host: &HostId) {
+        let Some(member) = self.members.iter_mut().find(|member| &member.host == host) else {
+            return;
+        };
+        let up = member.view.as_ref().is_some_and(|view| view.reachable);
+        if up != member.noted_up && host != &self.home && self.links.push(*host, up) {
+            member.noted_up = up;
+        }
+    }
+
     pub(super) fn connect(&mut self, handle: OriginHandle) -> Result<u64> {
         self.connections += 1;
         let connection = self.connections;
@@ -59,6 +103,7 @@ impl Fleet {
                 // Old until its snapshot says otherwise.
                 view.reachable = false;
             }
+            self.note_link(&host);
             return Ok(connection);
         }
         if self.members.len() >= MAX_HOSTS {
@@ -69,24 +114,39 @@ impl Fleet {
             connection,
             handle: Some(handle),
             view: None,
+            noted_up: false,
         });
         Ok(connection)
     }
 
-    /// Returns whether `connection` was still the current one.
-    pub(super) fn disconnect(&mut self, host: &HostId, connection: u64) -> bool {
+    /// Does nothing when another connection has replaced this one.
+    pub(super) fn disconnect(&mut self, host: &HostId, connection: u64) {
         let Some(member) = self.member(host, connection) else {
-            return false;
+            return;
         };
         member.handle = None;
         if let Some(view) = &mut member.view {
             view.reachable = false;
         }
-        true
+        self.note_link(host);
     }
 
-    pub(super) fn remove(&mut self, host: &HostId) {
-        self.members.retain(|member| &member.host != host);
+    /// Forgets a host. Its questions end here: nobody will ever say more of them.
+    pub(super) fn remove(&mut self, host: &HostId, now_ms: u64) {
+        let Some(at) = self.members.iter().position(|member| &member.host == host) else {
+            return;
+        };
+        let member = self.members.remove(at);
+        for card in member.view.into_iter().flat_map(|view| view.cards) {
+            self.ended(*host, card.question, Closed::Withdrawn, None, now_ms);
+        }
+        if member.noted_up {
+            self.links.push(*host, false);
+        }
+    }
+
+    pub(super) fn knows(&self, host: &HostId) -> bool {
+        self.members.iter().any(|member| &member.host == host)
     }
 
     fn member(&mut self, host: &HostId, connection: u64) -> Option<&mut Member> {
@@ -104,14 +164,15 @@ impl Fleet {
     }
 
     /// Takes one event in. `None` means that the connection is over: replaced,
-    /// or the host sent what no origin sends.
+    /// or the host sent what no origin sends. Such a host is cut off, not half
+    /// believed.
     pub(super) fn apply(
         &mut self,
         host: &HostId,
         connection: u64,
         event: OriginEvent,
         now_ms: u64,
-    ) -> Option<Vec<HubEvent>> {
+    ) -> Option<()> {
         let foreign = |cards: &[Card]| {
             self.members
                 .iter()
@@ -157,7 +218,7 @@ impl Fleet {
                     .iter()
                     .filter(|card| before.iter().all(|old| old.question != card.question))
                     .map(|card| HubEvent::Asked(Box::new(card.clone())));
-                let mut events: Vec<HubEvent> = asked.collect();
+                let asked: Vec<HubEvent> = asked.collect();
                 member.view = Some(View {
                     name: text::cut(&text::clean_line(&name), MAX_NAME).0,
                     epoch,
@@ -165,28 +226,25 @@ impl Fleet {
                     cards,
                     agents,
                 });
+                self.news.extend(asked);
                 for question in ended {
-                    events.push(self.ended(*host, question, Closed::Withdrawn, None, now_ms));
+                    self.ended(*host, question, Closed::Withdrawn, None, now_ms);
                 }
-                Some(events)
+                self.note_link(host);
             }
             OriginEvent::Asked(card) => {
                 if !genuine(&card, host) || foreign(std::slice::from_ref(&*card)) {
                     return None;
                 }
                 let view = self.member(host, connection)?.view.as_mut()?;
-                if view
-                    .cards
-                    .iter()
-                    .any(|known| known.question == card.question)
-                {
-                    return Some(Vec::new());
+                let known = |known: &Card| known.question == card.question;
+                if !view.cards.iter().any(known) {
+                    if view.cards.len() >= MAX_OPEN {
+                        return None;
+                    }
+                    view.cards.push((*card).clone());
+                    self.news.push_back(HubEvent::Asked(card));
                 }
-                if view.cards.len() >= MAX_OPEN {
-                    return None;
-                }
-                view.cards.push((*card).clone());
-                Some(vec![HubEvent::Asked(card)])
             }
             OriginEvent::Closed {
                 question,
@@ -196,17 +254,16 @@ impl Fleet {
                 let view = self.member(host, connection)?.view.as_mut()?;
                 let before = view.cards.len();
                 view.cards.retain(|card| card.question != question);
-                if view.cards.len() == before {
-                    return Some(Vec::new());
+                if view.cards.len() < before {
+                    self.ended(*host, question, reason, by, now_ms);
                 }
-                Some(vec![self.ended(*host, question, reason, by, now_ms)])
             }
             OriginEvent::Agents(agents) => {
                 let agents = plain(agents)?;
                 self.member(host, connection)?.view.as_mut()?.agents = agents;
-                Some(Vec::new())
             }
         }
+        Some(())
     }
 
     fn ended(
@@ -216,7 +273,7 @@ impl Fleet {
         reason: Closed,
         by: Option<(DeviceId, RequestId)>,
         now_ms: u64,
-    ) -> HubEvent {
+    ) {
         let outcome = match (reason, by) {
             (Closed::Answered, Some(_)) => Outcome::Applied,
             (Closed::AnsweredAtTerminal, Some(_)) => Outcome::Lost,
@@ -231,12 +288,12 @@ impl Fleet {
             at_ms: now_ms,
         });
         self.recent.truncate(RECENT);
-        HubEvent::Closed {
+        self.news.push_back(HubEvent::Closed {
             host,
             question,
             reason,
             by,
-        }
+        });
     }
 
     pub(super) fn question(&self, question: &QuestionId) -> Result<(Card, OriginHandle)> {

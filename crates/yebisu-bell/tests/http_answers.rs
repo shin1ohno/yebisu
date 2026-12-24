@@ -16,6 +16,12 @@ use yebisu_bell_core::{
     trust::Level,
 };
 
+const SATELLITE: HostId = HostId::from_bytes([8; 32]);
+
+async fn linked(rig: &Rig) -> Origin {
+    Origin::attach(&rig.hub, SATELLITE, "studio", rig.devices.roster()).await
+}
+
 #[tokio::test]
 async fn an_answer_is_one_request_without_a_session() {
     let state = tempfile::tempdir().unwrap();
@@ -298,18 +304,20 @@ async fn an_answer_goes_through_after_the_phone_hung_up() {
     assert_eq!(seen.lock().unwrap().committed.len(), 1);
 }
 
+/// The hub writes the line of a press before it leaves for another host.
 #[tokio::test]
 async fn an_answer_that_cannot_be_recorded_is_not_passed_on() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
-    let card = rig.origin.ask(1, "git push").await;
+    let satellite = linked(&rig).await;
+    let card = satellite.ask(1, "git push").await;
     let answer = phone.press(&card, "c1", Level::Unlocked, 1);
     let body = serde_json::to_value(&answer).unwrap();
     rig.record.full.store(true, Ordering::SeqCst);
     let reply = rig.client.post("/v1/answer", &body).await;
     assert_eq!((reply.status, reply.error().as_str()), (503, "busy"));
-    assert!(rig.origin.seen.lock().unwrap().committed.is_empty());
+    assert!(satellite.seen.lock().unwrap().committed.is_empty());
     rig.record.full.store(false, Ordering::SeqCst);
     assert_eq!(phone.answer(&answer).await["result"], "applied");
 }
@@ -332,4 +340,34 @@ async fn evidence_is_complete_and_only_for_open_questions() {
         let reply = rig.client.get(path, &phone.token).await;
         assert_eq!((reply.status, reply.error().as_str()), (404, "not_found"));
     }
+}
+
+/// Somebody has a copy of an envelope and sends it again and again. It fills
+/// the record of neither host. The satellite's own line tells when it had the
+/// answer; the hub's tells when it left.
+#[tokio::test]
+async fn copies_for_a_linked_host_are_one_line_in_each_record() {
+    let state = tempfile::tempdir().unwrap();
+    let rig = Rig::start(state.path()).await;
+    let phone = rig.phone(1).await;
+    let satellite = linked(&rig).await;
+    let card = satellite.ask(1, "git push").await;
+    let press = phone.press(&card, "c1", Level::Unlocked, 1);
+    for _ in 0..50 {
+        assert_eq!(phone.answer(&press).await["result"], "applied");
+    }
+    let received = |line: &&Event| matches!(line, Event::AnswerReceived { .. });
+    for record in [&rig.record, &satellite.record] {
+        assert_eq!(record.lines().iter().filter(received).count(), 1);
+    }
+    let told = |line: &&Event| {
+        matches!(
+            line,
+            Event::AnswerDecided {
+                outcome: Outcome::Applied,
+                ..
+            }
+        )
+    };
+    assert_eq!(rig.record.lines().iter().filter(told).count(), 1);
 }

@@ -232,3 +232,45 @@ fn a_token_never_shows_in_debug_output() {
     let token = "0a".repeat(32);
     assert!(!format!("{:?}", tokens(&token)).contains(&token));
 }
+
+/// The new pairing of a phone could not be recorded. It is as it was before,
+/// with its keys, its notices and its watch.
+#[test]
+fn a_pairing_that_is_taken_back_leaves_the_earlier_one() {
+    let state = tempfile::tempdir().unwrap();
+    let devices = Devices::load(state.path()).unwrap();
+    let first = devices.add(phone(1), T0).unwrap();
+    devices.add(watch(2, first), T0).unwrap();
+    let alert = "0a".repeat(32);
+    devices.set_push(&first, tokens(&alert), T0).unwrap();
+    let before = devices.list();
+    let mut again = phone(1);
+    again.name = "iPhone, scanned again".to_owned();
+    again.keys.presence = Some(public(90));
+
+    let (device, old) = devices.enter(again.clone(), T0 + 5).unwrap();
+    assert_eq!(device, first);
+    assert_ne!(devices.list(), before);
+    devices.take_back(&device, old);
+    assert_eq!(devices.list(), before);
+    assert_eq!(devices.push_devices().borrow().len(), 1);
+
+    // What the phone registered in between is newer than the old pairing.
+    let (device, old) = devices.enter(again.clone(), T0 + 6).unwrap();
+    let newer = "0b".repeat(32);
+    devices.set_push(&device, tokens(&newer), T0 + 7).unwrap();
+    devices.take_back(&device, old);
+    let push = devices.get(&first).unwrap().push.unwrap();
+    assert_eq!(push.tokens, tokens(&newer));
+
+    // Revoked in between: taking the pairing back does not bring it back.
+    let (device, old) = devices.enter(again, T0 + 8).unwrap();
+    assert_eq!(devices.forget(&device).len(), 2);
+    devices.take_back(&device, old);
+    assert!(devices.list().is_empty() && devices.roster().borrow().is_empty());
+
+    let (device, old) = devices.enter(phone(3), T0 + 9).unwrap();
+    assert_eq!(old, None);
+    devices.take_back(&device, old);
+    assert!(devices.list().is_empty() && devices.roster().borrow().is_empty());
+}

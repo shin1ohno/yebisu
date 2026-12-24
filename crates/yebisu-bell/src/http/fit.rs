@@ -6,11 +6,15 @@ use crate::origin::Changes;
 use serde::Serialize;
 use yebisu_bell_core::fleet::{AgentState, State};
 
+/// The newest questions that go before all others: the phone rang for them just
+/// now, and its owner is looking for them.
+const NEWEST: usize = 8;
+
 #[derive(Serialize)]
 struct StateReply<'a> {
     #[serde(flatten)]
     state: &'a State,
-    /// Something was left out to fit.
+    /// Something was left out to fit. A question that is missing is still open.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     cut: bool,
 }
@@ -37,9 +41,9 @@ fn keep<T: Serialize>(items: &mut Vec<T>, room: &mut usize) -> Result<bool, Refu
     Ok(all)
 }
 
-/// The state in at most `limit` bytes. Questions come first, the oldest before
-/// the others; then agents, those that wait or work before the rest; then what
-/// was decided recently.
+/// The state in at most `limit` bytes. Questions come first: the newest few, then
+/// those that have waited longest. Agents have up to a quarter for themselves,
+/// those that wait or work before the rest. What was decided recently is last.
 pub(super) fn state(mut state: State, limit: usize) -> Reply {
     let whole = StateReply {
         state: &state,
@@ -53,14 +57,16 @@ pub(super) fn state(mut state: State, limit: usize) -> Reply {
         .iter_mut()
         .map(|host| std::mem::take(&mut host.agents))
         .collect();
-    let mut cards = std::mem::take(&mut state.cards);
+    let mut older = std::mem::take(&mut state.cards);
+    let mut cards = older.split_off(older.len().saturating_sub(NEWEST));
+    cards.reverse();
+    cards.append(&mut older);
     let mut recent = std::mem::take(&mut state.recent);
     let frame = StateReply {
         state: &state,
         cut: true,
     };
     let mut room = limit.saturating_sub(size(&frame)?);
-    keep(&mut cards, &mut room)?;
     let mut wanted: Vec<_> = agents
         .into_iter()
         .enumerate()
@@ -73,6 +79,11 @@ pub(super) fn state(mut state: State, limit: usize) -> Reply {
         AgentState::Idle | AgentState::Unknown => 3,
     });
     // Its place in the list costs a few bytes more here than in the reply.
+    let reserved = size(&wanted)?.min(limit / 4).min(room);
+    room -= reserved;
+    keep(&mut cards, &mut room)?;
+    cards.sort_by_key(|card| (card.asked_ms, card.question));
+    room += reserved;
     keep(&mut wanted, &mut room)?;
     keep(&mut recent, &mut room)?;
     state.cards = cards;

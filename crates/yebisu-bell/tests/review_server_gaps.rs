@@ -1,6 +1,5 @@
-//! Written by the independent review. The passing tests here cover code that
-//! could be removed without any other test noticing. The one marked `finding`
-//! shows a defect and fails today.
+//! Written by the independent review: code that could be removed without any
+//! other test noticing, and receipts behind a disk that hangs.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -157,7 +156,6 @@ impl HubRecord for Hanging {
 /// The disk hangs, and a device sends its receipts again and again, each time
 /// giving up. Every batch stays behind as a task that waits for its turn.
 #[tokio::test]
-#[ignore = "finding: receipt batches queue without a bound or a time limit behind a hanging record"]
 async fn abandoned_receipts_do_not_pile_up() {
     let (_, roster) = watch::channel(Arc::default());
     let (hub, _events) = Hub::new(

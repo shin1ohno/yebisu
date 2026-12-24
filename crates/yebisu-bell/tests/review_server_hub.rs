@@ -1,6 +1,5 @@
 //! Written by the independent review of the hub: links that come and go, and
-//! connections that leave HTTP. A test marked `finding` shows a defect and
-//! fails today; run them with `-- --ignored`.
+//! connections that leave HTTP.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -99,7 +98,6 @@ const LINK: &[u8] =
 
 /// An upgraded connection is still a connection: it holds a socket and memory.
 #[tokio::test]
-#[ignore = "finding: an upgraded connection gives its place back while it is still open"]
 async fn an_upgraded_connection_keeps_its_place() {
     let state = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
@@ -119,7 +117,6 @@ async fn an_upgraded_connection_keeps_its_place() {
 
 /// "Dropping it closes every connection."
 #[tokio::test]
-#[ignore = "finding: an upgraded connection outlives the server"]
 async fn dropping_the_server_ends_upgraded_connections() {
     let state = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
@@ -138,7 +135,6 @@ async fn dropping_the_server_ends_upgraded_connections() {
 /// The owner unlinks a host whose question is on the Lock Screen. Without the
 /// end of that question nobody takes the notice away.
 #[tokio::test]
-#[ignore = "finding: detach drops a host's open questions without a Closed event"]
 async fn unlinking_a_host_ends_its_questions() {
     let (hub, mut news) = hub(Arc::new(Record::default()));
     let card = ask(SATELLITE, 1, "git push");
@@ -157,7 +153,6 @@ async fn unlinking_a_host_ends_its_questions() {
 /// A satellite reconnects, and its new connection breaks before the first
 /// snapshot. The host was up and is down now, which the record must say.
 #[tokio::test]
-#[ignore = "finding: a link that breaks right after a reconnect leaves no link_down line"]
 async fn every_link_that_went_up_is_seen_going_down() {
     let record = Arc::new(Record::default());
     let (hub, _news) = hub(record.clone());
@@ -207,7 +202,6 @@ impl HubRecord for SlowStart {
 /// A record that syncs several lines at once wakes both connections together;
 /// this one makes the order certain instead of likely.
 #[tokio::test]
-#[ignore = "finding: news of a replaced connection arrive after those of the new one"]
 async fn the_end_of_a_question_comes_after_its_start() {
     let record = Arc::new(SlowStart::default());
     let (hub, mut news) = hub(record.clone());
@@ -247,7 +241,6 @@ async fn the_end_of_a_question_comes_after_its_start() {
 /// holds a place for two minutes, so 64 of them are one every two seconds. The
 /// other hosts are healthy.
 #[tokio::test]
-#[ignore = "finding: copies of one press to a hung host use up the places of all hosts"]
 async fn a_hung_host_does_not_stop_the_answers_to_others() {
     let state = tempfile::tempdir().unwrap();
     let rig = Rig::start(state.path()).await;

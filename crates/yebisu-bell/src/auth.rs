@@ -3,11 +3,13 @@
 //! a fresh challenge for every session, and bearer tokens kept only as digests.
 //!
 //! [`Auth`] is plain state behind a mutex that is never held across a wait.
-//! Limits and lifetimes use the monotonic clock. It never decides who is paired:
-//! that is the roster of [`crate::devices::Devices`], looked at on every call.
+//! Limits and lifetimes count the time while this hub sleeps, too. It never
+//! decides who is paired: that is the roster of [`crate::devices::Devices`],
+//! looked at on every call.
 //!
 //! Based on the pinned fork's remote control (see PROVENANCE.tsv).
 
+mod age;
 mod limits;
 mod pairing;
 mod qr;
@@ -18,6 +20,7 @@ pub use qr::PairingCode;
 pub use session::{Challenge, Session, SignedIn};
 
 use crate::{clock::SharedClock, origin::Roster};
+use age::Age;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use limits::RateLimiter;
 use pairing::Pairings;
@@ -172,6 +175,7 @@ struct State {
 pub struct Auth {
     hub: HostId,
     clock: SharedClock,
+    age: Mutex<Age>,
     roster: Roster,
     state: Mutex<State>,
     stage: watch::Sender<Stage>,
@@ -182,6 +186,7 @@ impl Auth {
         let limiter = |rate: Rate| RateLimiter::new(rate.burst, rate.refill_ms, limits.addresses);
         Self {
             hub,
+            age: Mutex::new(Age::new(&*clock)),
             clock,
             roster,
             state: Mutex::new(State {
@@ -199,6 +204,12 @@ impl Auth {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Milliseconds since the start, for everything that ends after a while.
+    fn now(&self) -> u64 {
+        let mut age = self.age.lock().unwrap_or_else(PoisonError::into_inner);
+        age.now(&*self.clock)
+    }
+
     fn show(&self, state: &State) {
         let Some(stage) = state.pairings.stage() else {
             return;
@@ -214,7 +225,7 @@ impl Auth {
     pub fn open_pairing(&self) -> Result<String> {
         let token = random::<SECRET>()?;
         let mut state = self.lock();
-        state.pairings.open(&token, self.clock.mono_ms())?;
+        state.pairings.open(&token, self.now())?;
         self.show(&state);
         Ok(encode(&token))
     }
@@ -227,14 +238,14 @@ impl Auth {
     /// Lets what is overdue expire. Returns whether a pairing is still open.
     pub fn expire_pairing(&self) -> bool {
         let mut state = self.lock();
-        state.pairings.expire(self.clock.mono_ms());
+        state.pairings.expire(self.now());
         self.show(&state);
         state.pairings.is_open()
     }
 
     /// A device claims the token it scanned.
     pub fn claim(&self, client: IpAddr, token: &str, claimant: Claimant) -> Result<Claim> {
-        let now = self.clock.mono_ms();
+        let now = self.now();
         let mut state = self.lock();
         limited(state.claims.allow(client, now))?;
         let (nonce, claim) = (random()?, random()?);
@@ -249,7 +260,7 @@ impl Auth {
     /// Where a claim stands, for the device that made it.
     pub fn claim_state(&self, claim: &str) -> Result<ClaimState> {
         let mut state = self.lock();
-        state.pairings.expire(self.clock.mono_ms());
+        state.pairings.expire(self.now());
         self.show(&state);
         Ok(state.pairings.claim_state(claim)?)
     }
@@ -259,7 +270,7 @@ impl Auth {
     /// [`Auth::settle_pairing`]; until then the device is told to wait.
     pub fn accept_pairing(&self, code: &str) -> Result<Claimant> {
         let mut state = self.lock();
-        let accepted = state.pairings.accept(code, self.clock.mono_ms());
+        let accepted = state.pairings.accept(code, self.now());
         self.show(&state);
         Ok(accepted?)
     }
@@ -282,7 +293,7 @@ impl Auth {
     /// A challenge for `device`. An unknown device gets one that nothing can
     /// answer, so nobody learns here who is paired.
     pub fn challenge(&self, client: IpAddr, device: &DeviceId) -> Result<Challenge> {
-        let now = self.clock.mono_ms();
+        let now = self.now();
         let paired = self.roster.borrow().contains_key(device);
         let (id, nonce) = (random()?, random()?);
         let mut state = self.lock();
@@ -299,7 +310,7 @@ impl Auth {
         let pending = self
             .lock()
             .sessions
-            .take(challenge, self.clock.mono_ms())
+            .take(challenge, self.now())
             .ok_or(Error::Unauthorized)?;
         let keys = self
             .roster
@@ -317,15 +328,13 @@ impl Auth {
     pub fn sign_in(&self, challenge: &str, signature: &str) -> Result<SignedIn> {
         let device = self.prove(challenge, signature, Purpose::SignIn)?;
         let token = random()?;
-        self.lock()
-            .sessions
-            .start(device, &token, self.clock.mono_ms());
+        self.lock().sessions.start(device, &token, self.now());
         Ok(SignedIn::new(device, &token, self.clock.wall_ms()))
     }
 
     /// The session of a bearer token, while it lasts and its device is paired.
     pub fn session(&self, bearer: &str) -> Option<Session> {
-        let session = self.lock().sessions.find(bearer, self.clock.mono_ms())?;
+        let session = self.lock().sessions.find(bearer, self.now())?;
         self.roster
             .borrow()
             .contains_key(&session.device)
@@ -338,16 +347,14 @@ impl Auth {
         let left = self
             .lock()
             .sessions
-            .elevate(session, self.clock.mono_ms())
+            .elevate(session, self.now())
             .ok_or(Error::Unauthorized)?;
         Ok(self.clock.wall_ms().saturating_add(left))
     }
 
     /// Whether the person at `session`'s device proved presence just now.
     pub fn is_elevated(&self, session: &Session) -> bool {
-        self.lock()
-            .sessions
-            .is_elevated(session, self.clock.mono_ms())
+        self.lock().sessions.is_elevated(session, self.now())
     }
 
     /// Checks that the person at `session`'s phone wants this watch paired.
@@ -381,7 +388,7 @@ impl Auth {
 
     /// Counts an envelope that no paired device signed.
     pub fn unsigned(&self, client: IpAddr) -> Result<()> {
-        let now = self.clock.mono_ms();
+        let now = self.now();
         Ok(limited(self.lock().unsigned.allow(client, now))?)
     }
 }

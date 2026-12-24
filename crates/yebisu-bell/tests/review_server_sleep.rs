@@ -1,5 +1,5 @@
 //! Written by the independent review: rights that are measured in minutes on a
-//! host that sleeps. The test marked `finding` shows a defect and fails today.
+//! host that sleeps.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -67,7 +67,6 @@ fn elevated(auth: &Auth) -> (Session, u64) {
 }
 
 #[test]
-#[ignore = "finding: a proof of presence outlives the time told to the device when the hub sleeps"]
 fn presence_does_not_last_through_a_night_of_sleep() {
     let clock = Arc::new(Sleeper::default());
     let keys = DeviceKeys {

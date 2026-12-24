@@ -3,23 +3,54 @@
 use super::*;
 use crate::{clock::SystemClock, origin::OriginRequest};
 use p256::ecdsa::SigningKey;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use yebisu_bell_core::{
-    answer::PartAnswer,
+    answer::{Answer, PartAnswer},
+    desk::Outcome,
     fleet::Agent,
     id::{Digest, Epoch, PushId},
     record::Seen,
     trust::{DeviceKeys, Level, PublicKey, sign},
 };
 
+mod answers;
+mod news;
+
 const HOST: HostId = HostId::from_bytes([7; 32]);
+const SATELLITE: HostId = HostId::from_bytes([8; 32]);
 const DEVICE: DeviceId = DeviceId::from_bytes([1; 16]);
 
-struct Nothing;
+/// Keeps what is written, unless it is told to fail.
+#[derive(Default)]
+struct Lines {
+    written: Mutex<Vec<Event>>,
+    full: AtomicBool,
+    /// Fail for decisions only.
+    undecided: AtomicBool,
+}
 
-impl HubRecord for Nothing {
-    fn write(&self, _events: Vec<Event>) -> Written<'_> {
-        Box::pin(async { Ok(()) })
+impl Lines {
+    fn all(&self) -> Vec<Event> {
+        lock(&self.written).clone()
+    }
+}
+
+impl HubRecord for Lines {
+    fn write(&self, events: Vec<Event>) -> Written<'_> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            let decision = |line: &Event| matches!(line, Event::AnswerDecided { .. });
+            if self.full.load(Ordering::SeqCst)
+                || self.undecided.load(Ordering::SeqCst) && events.iter().any(decision)
+            {
+                return Err(Error::Stopped("the record"));
+            }
+            lock(&self.written).extend(events);
+            Ok(())
+        })
     }
 }
 
@@ -30,6 +61,7 @@ fn key() -> SigningKey {
 struct Bench {
     hub: Hub,
     events: mpsc::Receiver<HubEvent>,
+    record: Arc<Lines>,
     _roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
 }
 
@@ -40,21 +72,27 @@ fn bench() -> Bench {
         presence: None,
     };
     let (roster, receiver) = watch::channel(Arc::new(HashMap::from([(DEVICE, keys)])));
-    let (hub, events) = Hub::new(HOST, receiver, Arc::new(Nothing), SystemClock::shared());
+    let record = Arc::new(Lines::default());
+    let (hub, events) = Hub::new(HOST, receiver, record.clone(), SystemClock::shared());
     Bench {
         hub,
         events,
+        record,
         _roster: roster,
     }
 }
 
 fn answer(number: u8) -> Answer {
+    answer_to(HOST, number)
+}
+
+fn answer_to(host: HostId, number: u8) -> Answer {
     let mut answer = Answer {
         v: 1,
         device: DEVICE,
         level: Level::Locked,
         question: QuestionId::from_bytes([number; 16]),
-        host: HOST,
+        host,
         digest: Digest::from_bytes([2; 32]),
         answers: vec![PartAnswer {
             choices: vec!["c1".to_owned()],
@@ -70,6 +108,13 @@ fn answer(number: u8) -> Answer {
     answer
 }
 
+/// Lets the tasks that can go on do so.
+async fn settle() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
 fn snapshot(name: &str, agents: Vec<Agent>) -> OriginEvent {
     OriginEvent::Snapshot {
         name: name.to_owned(),
@@ -77,23 +122,6 @@ fn snapshot(name: &str, agents: Vec<Agent>) -> OriginEvent {
         cards: Vec::new(),
         agents,
     }
-}
-
-/// The agent takes its time. The device is told to ask again, not that the
-/// answer failed, and the origin still gets to finish.
-#[tokio::test(start_paused = true)]
-async fn a_decision_that_takes_too_long_is_undecided_not_refused() {
-    let bench = bench();
-    let (handle, mut requests) = OriginHandle::new(HOST);
-    let (_events, receiver) = mpsc::channel(4);
-    bench.hub.attach(handle, receiver).unwrap();
-    let hub = bench.hub.clone();
-    let waiting = tokio::spawn(async move { hub.answer(answer(1)).await });
-    let Some(OriginRequest::Answer { reply, .. }) = requests.recv().await else {
-        panic!("no answer arrived");
-    };
-    assert!(matches!(waiting.await.unwrap(), Err(Error::Undecided)));
-    reply.send(Outcome::Applied).unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -125,32 +153,6 @@ async fn an_origin_that_says_nothing_does_not_hold_a_request() {
     }
     let screen = bench.hub.screen("a1", None, None, Duration::from_secs(25));
     assert!(matches!(screen.await, Err(Error::Undecided)));
-}
-
-#[tokio::test(start_paused = true)]
-async fn only_so_many_answers_are_under_way() {
-    let bench = bench();
-    let (handle, _requests) = OriginHandle::new(HOST);
-    let (_events, receiver) = mpsc::channel(4);
-    bench.hub.attach(handle, receiver).unwrap();
-    let mut waiting = tokio::task::JoinSet::new();
-    for number in 0..65 {
-        let hub = bench.hub.clone();
-        waiting.spawn(async move { hub.answer(answer(number)).await });
-    }
-    let mut busy = 0;
-    while let Some(outcome) = waiting.join_next().await {
-        busy += usize::from(matches!(outcome.unwrap(), Err(Error::Busy)));
-    }
-    assert_eq!(busy, 1);
-    assert!(matches!(
-        bench.hub.answer(answer(70)).await,
-        Err(Error::Busy)
-    ));
-    // An origin that never decides does not hold the places forever.
-    tokio::time::sleep(PATIENCE).await;
-    let outcome = bench.hub.answer(answer(70)).await;
-    assert!(matches!(outcome, Err(Error::Undecided)));
 }
 
 /// A reconnect replaces the old connection; what the old one still says, and

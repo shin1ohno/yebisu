@@ -12,6 +12,7 @@ use std::{
 };
 use yebisu_bell_core::trust::{DeviceKeys, sign};
 
+mod age;
 mod limits;
 mod pairing;
 mod session;

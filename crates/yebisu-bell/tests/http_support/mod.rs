@@ -137,7 +137,8 @@ impl Rig {
         let clock = TestClock::new();
         let record = Arc::new(Record::default());
         let (hub, events) = Hub::new(HOST, devices.roster(), record.clone(), clock.clone());
-        let origin = Origin::attach(&hub, HOST, "pro-dev", devices.roster()).await;
+        let roster = devices.roster();
+        let origin = Origin::recording(&hub, HOST, "pro-dev", roster, record.clone()).await;
         let server = Server::start(Options {
             state_dir: state.to_owned(),
             listen,

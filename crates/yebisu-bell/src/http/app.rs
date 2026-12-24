@@ -4,8 +4,9 @@
 use super::{
     Limits, blocking, devices,
     listener::Peer,
+    places::Place,
     questions,
-    reply::{Refusal, Reply, harden, json, read},
+    reply::{Refusal, Reply, harden, json, parse_versioned, read},
     terminal,
 };
 use crate::{
@@ -18,11 +19,12 @@ use crate::{
 use axum::{
     Router,
     body::Body,
+    extract::FromRequestParts,
     extract::State,
-    http::{HeaderMap, header::AUTHORIZATION},
+    http::{header::AUTHORIZATION, request::Parts},
     routing::{delete, get, post, put},
 };
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{future::Future, sync::Arc};
 use tokio::sync::watch;
 use yebisu_bell_core::{
@@ -81,21 +83,29 @@ async fn ping(State(app): State<Arc<App>>) -> Reply {
     )
 }
 
-impl App {
-    /// The session of a request, looked at before anything of its body is.
-    pub(super) fn session(self: &Arc<Self>, headers: &HeaderMap) -> Result<Session, Refusal> {
-        let bearer = headers
+/// A handler that takes a [`Session`] is reached only with a valid bearer token.
+/// It is looked at before anything of the body is.
+impl FromRequestParts<Arc<App>> for Session {
+    type Rejection = Refusal;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Refusal> {
+        let bearer = parts
+            .headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.split_once(' '))
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
             .map(|(_, token)| token.trim())
             .ok_or(Refusal::UNAUTHORIZED)?;
-        let session = self.auth.session(bearer).ok_or(Refusal::UNAUTHORIZED)?;
-        self.contact(&session.device);
+        let session = app.auth.session(bearer).ok_or(Refusal::UNAUTHORIZED)?;
+        if let Some(place) = parts.extensions.get::<Place>() {
+            app.proved(&session.device, place);
+        }
         Ok(session)
     }
+}
 
+impl App {
     /// Does `work` for `session`, unless its device is revoked before it is
     /// done: then the device learns nothing more, however long the wait was.
     pub(super) async fn guarded(
@@ -119,6 +129,10 @@ impl App {
         read(body, self.limits.body).await
     }
 
+    pub(super) async fn json<T: DeserializeOwned>(&self, body: Body) -> Result<T, Refusal> {
+        parse_versioned(&self.body(body).await?)
+    }
+
     /// Counts an envelope nobody paired has signed, and says so.
     pub(super) fn unsigned(&self, peer: Peer) -> Refusal {
         match self.auth.unsigned(peer.0) {
@@ -127,9 +141,10 @@ impl App {
         }
     }
 
-    /// Notes that the device proved itself. The time is for the owner's list of
-    /// devices only, so a failed write is left to the next one.
-    pub(super) fn contact(self: &Arc<Self>, device: &DeviceId) {
+    /// Notes that the device at `place` proved itself. The time is for the owner's
+    /// list of devices only, so a failed write is left to the next one.
+    pub(super) fn proved(self: &Arc<Self>, device: &DeviceId, place: &Place) {
+        place.prove();
         if self.devices.contact(device, self.clock.wall_ms()) {
             let devices = Arc::clone(&self.devices);
             tokio::task::spawn_blocking(move || devices.save());
@@ -152,14 +167,15 @@ impl App {
         Self::finish(async move { app.store_now(new).await }).await
     }
 
-    /// Without its line in the record a device is not paired.
+    /// Without its line in the record a device is not paired. One that was paired
+    /// before stays as it was.
     async fn store_now(&self, new: NewDevice) -> Result<DeviceId> {
         let kind = new.kind.name().to_owned();
         let (devices, now) = (Arc::clone(&self.devices), self.clock.wall_ms());
-        let device = blocking(move || devices.add(new, now)).await?;
+        let (device, before) = blocking(move || devices.enter(new, now)).await?;
         let line = Event::DevicePaired { device, kind };
         if let Err(error) = self.record.write(vec![line]).await {
-            let _ = self.devices.forget(&device);
+            self.devices.take_back(&device, before);
             self.save().await?;
             return Err(error);
         }

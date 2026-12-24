@@ -23,17 +23,17 @@
 use super::{
     app::App,
     listener::Peer,
-    reply::{MAX_JSON, Refusal, Reply, json, parse},
+    places::Place,
+    reply::{MAX_JSON, Refusal, Reply, json},
 };
 use crate::{
-    auth::{ClaimState, Claimant},
+    auth::{ClaimState, Claimant, Session},
     devices::{DeviceKind, PushTokens},
 };
 use axum::{
     Extension,
     body::Body,
     extract::{Path, State},
-    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -85,7 +85,7 @@ pub(super) async fn claim(
     Extension(Peer(client)): Extension<Peer>,
     body: Body,
 ) -> Reply {
-    let body: ClaimBody = parse(&app.body(body).await?)?;
+    let body: ClaimBody = app.json(body).await?;
     let claimant = Claimant {
         name: device_name(&body.name)?,
         kind: body.kind,
@@ -167,7 +167,7 @@ pub(super) async fn challenge(
     Extension(Peer(client)): Extension<Peer>,
     body: Body,
 ) -> Reply {
-    let who: Who = parse(&app.body(body).await?)?;
+    let who: Who = app.json(body).await?;
     let body = app.auth.challenge(client, &who.device)?;
     json(&Versioned { v: 1, body }, MAX_JSON)
 }
@@ -189,10 +189,14 @@ struct SessionReply {
 }
 
 /// `POST /v1/session`
-pub(super) async fn sign_in(State(app): State<Arc<App>>, body: Body) -> Reply {
-    let proof: Proof = parse(&app.body(body).await?)?;
+pub(super) async fn sign_in(
+    State(app): State<Arc<App>>,
+    Extension(place): Extension<Place>,
+    body: Body,
+) -> Reply {
+    let proof: Proof = app.json(body).await?;
     let signed_in = app.auth.sign_in(&proof.challenge, &proof.signature)?;
-    app.contact(&signed_in.device);
+    app.proved(&signed_in.device, &place);
     let addresses = app.addresses.borrow().to_vec();
     json(
         &SessionReply {
@@ -214,9 +218,8 @@ struct Elevated {
 
 /// `POST /v1/elevate`: a proof of presence lets this session type into
 /// terminals for five minutes.
-pub(super) async fn elevate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
-    let session = app.session(&headers)?;
-    let proof: Proof = parse(&app.body(body).await?)?;
+pub(super) async fn elevate(State(app): State<Arc<App>>, session: Session, body: Body) -> Reply {
+    let proof: Proof = app.json(body).await?;
     let until_ms = app
         .auth
         .elevate(&session, &proof.challenge, &proof.signature)?;
@@ -231,10 +234,9 @@ pub(super) async fn elevate(State(app): State<Arc<App>>, headers: HeaderMap, bod
 }
 
 /// `PUT /v1/push`: replaces the device's Apple tokens.
-pub(super) async fn push(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
-    let session = app.session(&headers)?;
+pub(super) async fn push(State(app): State<Arc<App>>, session: Session, body: Body) -> Reply {
     let work = async {
-        let tokens: PushTokens = parse(&app.body(body).await?)?;
+        let tokens: PushTokens = app.json(body).await?;
         app.devices
             .set_push(&session.device, tokens, app.clock.wall_ms())?;
         app.save().await?;
@@ -256,12 +258,11 @@ struct WatchBody {
 /// key. The keys in the request are covered by the signature.
 pub(super) async fn enrol_watch(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    session: Session,
     body: Body,
 ) -> Reply {
-    let session = app.session(&headers)?;
     let work = async {
-        let body: WatchBody = parse(&app.body(body).await?)?;
+        let body: WatchBody = app.json(body).await?;
         let watch = Claimant {
             // Signed as it was sent, and cleaned only then.
             name: body.name,
@@ -288,8 +289,7 @@ pub(super) async fn enrol_watch(
 }
 
 /// `DELETE /v1/devices/self`. Not guarded: the end of the session is its reply.
-pub(super) async fn unpair(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
-    let session = app.session(&headers)?;
+pub(super) async fn unpair(State(app): State<Arc<App>>, session: Session) -> Reply {
     app.revoke(&session.device).await?;
     done(&app)
 }

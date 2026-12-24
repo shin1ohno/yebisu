@@ -1,7 +1,9 @@
 //! The phone-facing server of the hub (docs/bell-contract.md, "Phone-facing
 //! API") and what the person at the hub does with it: pair and revoke.
 //!
-//! - [`listener`]: connections, their limits and TLS;
+//! - [`listener`]: connections, their time limits and TLS;
+//! - [`places`]: how many connections there may be, and whose;
+//! - [`network`]: this host's addresses and the certificates for them;
 //! - [`app`]: the routes, sessions, and what every handler shares;
 //! - [`devices`]: pairing, signing in, push registration, unpairing;
 //! - [`questions`]: state, evidence, answers and receipts;
@@ -14,14 +16,18 @@ mod app;
 mod devices;
 mod fit;
 mod listener;
+mod network;
+mod places;
 mod questions;
 mod reply;
 mod terminal;
 
 pub use listener::Peer;
+pub use network::Network;
+pub use places::Place;
 
 use crate::{
-    Error, Result, addresses,
+    Error, Result,
     auth::{self, Auth, PairingCode, Stage},
     clock::SharedClock,
     devices::Devices,
@@ -30,18 +36,11 @@ use crate::{
 };
 use app::App;
 use axum::Router;
-use std::{
-    net::SocketAddr,
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use network::Watcher;
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
 use yebisu_bell_core::id::DeviceId;
 
-/// How often the interfaces are looked at: a new network, or a certificate
-/// near its end.
-const REFRESH: Duration = Duration::from_secs(30);
 /// How often an open pairing is checked for its end.
 const PAIRING_TICK: Duration = Duration::from_millis(500);
 
@@ -49,10 +48,11 @@ const PAIRING_TICK: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub auth: auth::Limits,
-    /// Connections open at once.
+    /// Connections open at once. When all are taken, a new one takes the place
+    /// of the oldest whose peer has not said who it is; see [`Place`].
     pub connections: usize,
-    /// Connections one address may have open. A device keeps a few; many
-    /// containers or a proxy may share one address.
+    /// Connections one address may have open; one more is refused. A device
+    /// keeps a few; many containers or a proxy may share one address.
     pub connections_per_address: usize,
     pub handshake: Duration,
     /// To send a request head, and to stay quiet between two requests.
@@ -88,11 +88,13 @@ pub struct Options {
     pub clock: SharedClock,
     pub limits: Limits,
     /// Further routes on the same port, such as the one for linked hosts.
-    /// They authenticate their own callers; [`Peer`] says where one comes from.
+    /// They authenticate their own callers. [`Peer`] says where one comes from,
+    /// and [`Place::prove`] keeps its connection once it has said who it is; both
+    /// are extensions of the request.
     pub extra: Router,
 }
 
-/// The running server. Dropping it closes every connection.
+/// The running server. Dropping it closes every connection, upgraded ones too.
 pub struct Server {
     app: Arc<App>,
     address: SocketAddr,
@@ -112,6 +114,11 @@ impl std::fmt::Debug for Server {
 impl Server {
     /// Creates or loads the certificates, listens, and serves in the background.
     pub async fn start(options: Options) -> Result<Self> {
+        Self::start_in(options, Network::default()).await
+    }
+
+    /// [`Server::start`] on a network that somebody else watches.
+    pub async fn start_in(options: Options, network: Network) -> Result<Self> {
         let tcp = listener::bind(options.listen).map_err(|source| Error::Listen {
             address: options.listen,
             source,
@@ -121,15 +128,12 @@ impl Server {
             source,
         })?;
         let state_dir = options.state_dir;
-        let (authority, resolver, urls) = blocking(move || {
+        let (watcher, fingerprint) = blocking(move || {
             let authority = tls::Authority::load_or_create(&state_dir)?;
-            let (names, urls) = reachable(address);
-            let resolver = tls::Resolver::issue(&authority, names, SystemTime::now())?;
-            Ok((authority, Arc::new(resolver), urls))
+            let fingerprint = authority.fingerprint();
+            Ok((Watcher::start(network, address, authority)?, fingerprint))
         })
         .await?;
-        let fingerprint = authority.fingerprint();
-        let (sender, addresses) = watch::channel(Arc::new(urls));
         let app = Arc::new(App {
             auth: Auth::new(
                 options.hub.host(),
@@ -141,20 +145,17 @@ impl Server {
             devices: options.devices,
             record: options.record,
             clock: options.clock,
-            addresses,
+            addresses: watcher.urls(),
             limits: options.limits,
         });
         let front = listener::Front {
             tcp,
-            config: Arc::new(tls::server_config(Arc::clone(&resolver))?),
-            resolver: Arc::clone(&resolver),
+            config: Arc::new(tls::server_config(watcher.resolver())?),
+            resolver: watcher.resolver(),
             router: app::router(Arc::clone(&app), options.extra),
             limits: options.limits,
         };
-        let tasks = vec![
-            tokio::spawn(front.run()),
-            tokio::spawn(refresh(authority, resolver, address, sender)),
-        ];
+        let tasks = vec![tokio::spawn(front.run()), tokio::spawn(watcher.run())];
         Ok(Self {
             app,
             address,
@@ -254,46 +255,4 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|_| Error::Stopped("a blocking task"))?
-}
-
-/// The names for the certificates and the addresses to give out. Blocking.
-fn reachable(listen: SocketAddr) -> (tls::Names, Vec<String>) {
-    let interfaces = addresses::interfaces();
-    let ips = interfaces.iter().map(|(_, ip)| *ip);
-    let names = tls::Names::new(ips, tls::host_name().as_deref());
-    let ranked = addresses::rank(&interfaces, listen.ip());
-    let local = names.dns.iter().find(|name| name.ends_with(".local"));
-    let urls = addresses::urls(&ranked, local.map(String::as_str), listen.port());
-    (names, urls)
-}
-
-async fn refresh(
-    authority: tls::Authority,
-    resolver: Arc<tls::Resolver>,
-    listen: SocketAddr,
-    addresses: watch::Sender<Arc<Vec<String>>>,
-) {
-    let authority = Arc::new(authority);
-    loop {
-        tokio::time::sleep(REFRESH).await;
-        let (authority, resolver) = (Arc::clone(&authority), Arc::clone(&resolver));
-        let urls = blocking(move || {
-            let (names, urls) = reachable(listen);
-            // An address is only given out once it has a certificate.
-            resolver.refresh(&authority, &names, SystemTime::now())?;
-            Ok(urls)
-        })
-        .await;
-        // A failure keeps the old certificates and addresses; the next round
-        // tries again.
-        if let Ok(urls) = urls {
-            addresses.send_if_modified(|current| {
-                let changed = **current != urls;
-                if changed {
-                    *current = Arc::new(urls);
-                }
-                changed
-            });
-        }
-    }
 }
