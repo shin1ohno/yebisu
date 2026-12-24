@@ -2,6 +2,8 @@
 //! reports to the origin with [`SourceEvent`], in order, and it alone hands an
 //! accepted answer to the agent.
 
+pub mod herdr;
+
 use tokio::sync::oneshot;
 use yebisu_bell_core::{
     ask::Ask,
