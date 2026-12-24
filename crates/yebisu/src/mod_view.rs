@@ -180,12 +180,13 @@ impl ModViewState {
                 let Some(node) = scene.node(index) else {
                     return false;
                 };
-                self.selection = None;
-                if node.key.is_some() {
+                let before = (self.selection.take(), self.focused);
+                if node.takes_keys() {
                     self.focused = Some(index);
                 }
                 let Some(callback) = node.click else {
-                    return false;
+                    // The caret or the selection may have moved.
+                    return before != (None, self.focused);
                 };
                 self.events.push(ModEvent::new(
                     &scene,
@@ -237,6 +238,10 @@ mod draw_tests;
 #[cfg(test)]
 #[path = "mod_view/text_view_tests.rs"]
 mod text_view_tests;
+
+#[cfg(test)]
+#[path = "mod_view/field_tests.rs"]
+mod field_tests;
 
 #[cfg(test)]
 #[path = "mod_view/text_tests.rs"]

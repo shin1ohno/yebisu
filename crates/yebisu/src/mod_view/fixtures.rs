@@ -364,6 +364,55 @@ pub(crate) fn with_list(
     Ok(publish)
 }
 
+/// Gives node `index` of the one view the input or text area `config` with
+/// `text` in it and the caret at its end. Each call adds an entity.
+pub(crate) fn with_field(
+    mut publish: wire::Publish,
+    index: usize,
+    config: wire::EntityConfig,
+    text: &str,
+) -> Result<wire::Publish> {
+    let text = text.to_owned();
+    let selection = wire::Selection {
+        start: text.len(),
+        end: text.len(),
+        direction: wire::Direction::Forward,
+    };
+    let (kind, state) = match config {
+        wire::EntityConfig::Input { .. } => (
+            wire::EntityKind::Input,
+            wire::EntityState::Input { text, selection },
+        ),
+        _ => (
+            wire::EntityKind::Textarea,
+            wire::EntityState::Textarea { text, selection },
+        ),
+    };
+    let entity = wire::EntityRef {
+        id: Counter(100 + publish.entities_full.len() as u64),
+        incarnation: id(3)?,
+        kind,
+    };
+    publish.entities_full.push(wire::EntityCreate {
+        r#ref: entity.clone(),
+        rev: Counter(1),
+        config,
+        state,
+        subscriptions: wire::Subscriptions {
+            rev: Counter(1),
+            events: Vec::new(),
+        },
+    });
+    let nodes = publish
+        .views_full
+        .iter_mut()
+        .flat_map(|view| &mut view.nodes);
+    if let Some(node) = nodes.skip(index).next() {
+        node.entity = Some(entity);
+    }
+    Ok(publish)
+}
+
 /// A publication whose single view (entity 1) has `nodes`, root 0. Encoding
 /// it validates it.
 pub(crate) fn publication(

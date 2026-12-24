@@ -34,6 +34,9 @@ pub(crate) const SCROLLABLE: &str = "scrollable";
 pub(crate) const RAW_HTML: &str = "raw_html";
 pub(crate) const HIGHLIGHTS: &str = "highlights";
 pub(crate) const CODE_BLOCK_BOX: &str = "code_block_box";
+/// The parts of a hover card: what is there, and what it shows on hover.
+pub(crate) const TRIGGER: &str = "trigger";
+pub(crate) const CONTENT: &str = "content";
 /// Every method `scene` reads.
 pub(crate) const METHODS: [&str; 8] = [
     SCROLL_X,
@@ -61,7 +64,10 @@ pub(crate) fn tables() -> wire::ValidationTables {
             .map(|s| (*s).to_string())
             .collect(),
         actions: BTreeSet::new(),
-        slots: BTreeSet::new(),
+        slots: [TRIGGER, CONTENT]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
     }
 }
 

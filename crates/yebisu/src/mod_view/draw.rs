@@ -2,6 +2,7 @@
 //! `mod-node-{index}`; nodes with a callback take taps, and the region takes
 //! keys for the node the last tap focused.
 mod document;
+mod field;
 mod list;
 mod pointer;
 mod table;
@@ -60,6 +61,7 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
             inert,
             focus,
             route: &route,
+            focused: state.focused,
             selection: state.selection,
             copy_on_select: state.copy_on_select,
             blocks: Cell::new(BLOCKS),
@@ -107,8 +109,25 @@ struct Room {
     kind: Kind,
     /// The parent centres its children instead of stretching them.
     center: bool,
-    /// The text size at 100% app zoom that a node without one has.
+    text: Inherited,
+}
+
+/// The text a node gets from around it, where it sets none.
+#[derive(Clone, Copy)]
+struct Inherited {
+    /// The size at 100% app zoom.
     points: f32,
+    /// 0xRRGGBBAA; the interface's own colour without one.
+    color: Option<u32>,
+}
+
+impl Inherited {
+    fn with(self, style: &Style) -> Self {
+        Self {
+            points: style.text_size.unwrap_or(self.points),
+            color: style.color.or(self.color),
+        }
+    }
 }
 
 impl Room {
@@ -116,7 +135,10 @@ impl Room {
         definite: true,
         kind: Kind::Div,
         center: false,
-        points: BASE,
+        text: Inherited {
+            points: BASE,
+            color: None,
+        },
     };
 
     /// Whether `style` gives a node here a height that is not its content's.
@@ -131,17 +153,13 @@ impl Room {
                     })
     }
 
-    fn points(self, style: &Style) -> f32 {
-        style.text_size.unwrap_or(self.points)
-    }
-
     fn inside(self, node: &SceneNode) -> Self {
         Self {
             // A list's content is as high as its rows.
             definite: node.kind != Kind::List && self.gives_height(&node.style),
             kind: node.kind,
             center: node.style.center,
-            points: self.points(&node.style),
+            text: self.text.with(&node.style),
         }
     }
 }
@@ -151,6 +169,7 @@ struct Painter<'a> {
     inert: bool,
     focus: &'a FocusHandle,
     route: &'a Route,
+    focused: Option<usize>,
     selection: Option<Selection>,
     copy_on_select: bool,
     /// The blocks of text views this frame may still draw.
@@ -160,6 +179,9 @@ struct Painter<'a> {
 impl Painter<'_> {
     fn node(&self, index: usize, room: Room) -> Option<AnyElement> {
         let node = self.scene.node(index)?;
+        if node.kind == Kind::HoverCard {
+            return self.node(node.trigger?, room);
+        }
         let mut element = div()
             .id(("mod-node", index))
             .debug_selector(move || format!("mod-node-{index}"));
@@ -169,14 +191,24 @@ impl Painter<'_> {
             Kind::Button => element
                 .role(Role::Button)
                 .aria_label(node.text.clone().unwrap_or_default()),
-            Kind::Div | Kind::Text | Kind::TextView | Kind::List => element,
+            _ => element,
         };
         element = styled(element, &node.style);
         if let Some(text) = &node.text {
             element = element.child(text::line(text, &node.runs));
         }
         if let Some(view) = &node.view {
-            element = self.text_view(element, index, view, room.points(&node.style));
+            element = self.text_view(element, index, view, room.text.with(&node.style).points);
+        }
+        if let Some(field) = &node.field {
+            let caret = !self.inert && !field.readonly && self.focused == Some(index);
+            element = field::draw(
+                element,
+                field,
+                room.text.with(&node.style),
+                node.style.height.is_some() || node.style.fill || node.style.grow,
+                caret.then_some(self.focus),
+            );
         }
         let children = node
             .children
@@ -186,10 +218,10 @@ impl Painter<'_> {
             Some(list) => list::rows(element, index, list, &node.style, room, children),
             None => element.children(children.flatten()),
         };
-        if !self.inert && (node.click.is_some() || node.key.is_some()) {
+        if !self.inert && (node.click.is_some() || node.takes_keys()) {
             let route = self.route.clone();
             let focus = self.focus.clone();
-            let takes_keys = node.key.is_some();
+            let takes_keys = node.takes_keys();
             element = element.on_click(move |_, window, cx| {
                 // The innermost node with a callback is the target (R5).
                 cx.stop_propagation();
