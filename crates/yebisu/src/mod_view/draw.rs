@@ -2,8 +2,10 @@
 //! `mod-node-{index}`; nodes with a callback take taps, and the region takes
 //! keys for the node the last tap focused.
 mod list;
+mod text;
 
 use super::{Kind, ModViewState, Scene, SceneNode, Style, notice};
+use crate::shell::text_size::TextPoints;
 use gpui::{
     AnyElement, App, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful, Window, div,
     prelude::*, px, rgba,
@@ -135,7 +137,7 @@ impl Painter<'_> {
         };
         element = styled(element, &node.style);
         if let Some(text) = &node.text {
-            element = element.child(text.clone());
+            element = element.child(text::line(text, &node.runs));
         }
         let children = node
             .children
@@ -180,6 +182,19 @@ fn styled(mut element: Stateful<Div>, style: &Style) -> Stateful<Div> {
     }
     if let Some(height) = style.height {
         element = element.flex_none().h(px(height));
+    }
+    if let Some(height) = style.max_height {
+        element = element.max_h(px(height));
+    }
+    // The node itself scrolls: a wrapper would need a size of its own.
+    if style.scroll_x {
+        element = element.overflow_x_scroll();
+    }
+    if style.scroll_y {
+        element = element.overflow_y_scroll();
+    }
+    if let Some(points) = style.text_size {
+        element = element.text_points(points);
     }
     if style.padding > 0.0 {
         element = element.p(px(style.padding));

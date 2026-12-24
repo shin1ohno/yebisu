@@ -254,7 +254,10 @@ pub(super) fn ok<T>(result: Result<T>) -> T {
 }
 
 /// Adopts `nodes` through the renderer and draws them.
-fn host_nodes(cx: &mut TestAppContext, nodes: Vec<Node>) -> (Entity<Host>, &mut VisualTestContext) {
+pub(super) fn host_nodes(
+    cx: &mut TestAppContext,
+    nodes: Vec<Node>,
+) -> (Entity<Host>, &mut VisualTestContext) {
     let publish = ok(publication(1, 1, nodes));
     host_scene(cx, ok(ok(Session::new()).adopt(publish)))
 }

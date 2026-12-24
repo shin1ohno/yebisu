@@ -188,5 +188,9 @@ mod events_tests;
 mod draw_tests;
 
 #[cfg(test)]
+#[path = "mod_view/text_tests.rs"]
+mod text_tests;
+
+#[cfg(test)]
 #[path = "mod_view/bench_tests.rs"]
 mod bench_tests;

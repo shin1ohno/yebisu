@@ -15,7 +15,16 @@ pub(crate) struct Style {
     pub(crate) center: bool,
     pub(crate) background: Option<u32>,
     pub(crate) color: Option<u32>,
+    /// Text of this size at 100% app zoom, here and in what inherits it.
+    pub(crate) text_size: Option<f32>,
+    pub(crate) max_height: Option<f32>,
+    /// The node scrolls what does not fit it.
+    pub(crate) scroll_x: bool,
+    pub(crate) scroll_y: bool,
 }
+
+/// The text sizes a mod may ask for, in points.
+const TEXT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=96.0;
 
 impl Style {
     pub(super) fn nullary(&mut self, name: &str) -> Result<()> {
@@ -33,6 +42,11 @@ impl Style {
         match name {
             "w" => self.width = Some(dimension(name, args)?),
             "h" => self.height = Some(dimension(name, args)?),
+            "max_h" => self.max_height = Some(dimension(name, args)?),
+            "text_size" => {
+                let points = dimension(name, args)?;
+                self.text_size = Some(points.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()));
+            }
             "p" => self.padding = dimension(name, args)?,
             "gap" => self.gap = dimension(name, args)?,
             "bg" => self.background = color(args),
@@ -52,6 +66,8 @@ pub(super) fn points(value: f64) -> f32 {
 fn dimension(name: &str, args: &[wire::Argument]) -> Result<f32> {
     match args {
         [wire::Argument::Dimension(v)] => Ok(points(*v)),
+        // The capture runner writes every number of a mod this way.
+        [wire::Argument::Number(v)] if *v >= 0. => Ok(points(*v)),
         _ => Err(Error::StyleArgument(name.into())),
     }
 }

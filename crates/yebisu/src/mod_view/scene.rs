@@ -1,16 +1,18 @@
 //! An adopted publication's root view as the closed set of boxes this
 //! prototype draws. GPUI-free, so it is built on a background task.
 mod list;
+mod merge;
 mod source;
 mod style;
 
 pub(crate) use list::List;
+pub(crate) use merge::Run;
 pub(crate) use source::Source;
 pub(crate) use style::Style;
 
 use super::{
     Error, Result,
-    tables::{ON_CLICK, ON_KEY_DOWN},
+    tables::{ON_CLICK, ON_KEY_DOWN, SCROLL_X, SCROLL_Y},
 };
 use yebisu_mod_wire as wire;
 
@@ -32,6 +34,9 @@ pub(crate) enum Kind {
 pub(crate) struct SceneNode {
     pub(crate) kind: Kind,
     pub(crate) text: Option<String>,
+    /// The coloured parts of `text`, where several text nodes became one;
+    /// their lengths add up to the text's.
+    pub(crate) runs: Vec<Run>,
     pub(crate) style: Style,
     /// What the manifest says of the rows; `Some` exactly for [`Kind::List`].
     pub(crate) list: Option<List>,
@@ -42,7 +47,8 @@ pub(crate) struct SceneNode {
 }
 
 /// One drawable root view. Node indices are the wire's, so an event target
-/// names the same node the runner published.
+/// names the same node the runner published; nodes made here (`merge`) come
+/// after them and have no callback.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene {
     pub(crate) source: Source,
@@ -58,11 +64,12 @@ impl Scene {
     /// checked indices, cycles and limits.
     pub(crate) fn from_publish(source: Source, publish: &wire::Publish) -> Result<Self> {
         let view = publish.views_full.first().ok_or(Error::NoView)?;
-        let nodes = view
+        let mut nodes = view
             .nodes
             .iter()
             .map(|wire| node(wire, view.generation, &publish.list_manifests))
             .collect::<Result<Vec<_>>>()?;
+        merge::texts(&mut nodes);
         Ok(Self {
             source,
             generation: view.generation.0,
@@ -110,6 +117,7 @@ fn node(
     let mut out = SceneNode {
         kind,
         text: wire.text.clone(),
+        runs: Vec::new(),
         style: Style::default(),
         list,
         click: None,
@@ -134,9 +142,17 @@ fn apply(node: &mut SceneNode, op: &wire::Op) -> Result<()> {
             }
             Ok(())
         }
-        wire::Op::Method { name, .. }
-        | wire::Op::ActionCallback { name, .. }
-        | wire::Op::Slot { name, .. } => Err(Error::UnsupportedOp(name.clone())),
+        wire::Op::Method { name, .. } => {
+            match name.as_str() {
+                SCROLL_X => node.style.scroll_x = true,
+                SCROLL_Y => node.style.scroll_y = true,
+                other => return Err(Error::UnsupportedOp(other.into())),
+            }
+            Ok(())
+        }
+        wire::Op::ActionCallback { name, .. } | wire::Op::Slot { name, .. } => {
+            Err(Error::UnsupportedOp(name.clone()))
+        }
         wire::Op::StateStyle { name, .. } => Err(Error::UnsupportedOp(format!("{name:?}"))),
     }
 }

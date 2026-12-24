@@ -12,8 +12,22 @@ pub(crate) const STYLES: [(u16, &str); 4] = [
     (2, "items_center"),
     (3, "w_full"),
 ];
-/// Styles with one argument: four dimensions in points and two colours.
-pub(crate) const PARAM_STYLES: [&str; 6] = ["bg", "gap", "h", "p", "text_color", "w"];
+/// Styles with one argument: dimensions in points and two colours.
+pub(crate) const PARAM_STYLES: [&str; 8] = [
+    "bg",
+    "gap",
+    "h",
+    "max_h",
+    "p",
+    "text_color",
+    "text_size",
+    "w",
+];
+/// Methods that make a node scroll what does not fit it.
+pub(crate) const SCROLL_X: &str = "overflow_x_scrollbar";
+pub(crate) const SCROLL_Y: &str = "overflow_y_scrollbar";
+/// Every method `scene` reads.
+pub(crate) const METHODS: [&str; 2] = [SCROLL_X, SCROLL_Y];
 pub(crate) const ON_CLICK: &str = "on_click";
 pub(crate) const ON_KEY_DOWN: &str = "on_key_down";
 
@@ -24,7 +38,7 @@ pub(crate) fn tables() -> wire::ValidationTables {
             .map(|(index, name)| (*index, (*name).to_string()))
             .collect::<BTreeMap<_, _>>(),
         param_styles: PARAM_STYLES.iter().map(|s| (*s).to_string()).collect(),
-        methods: BTreeSet::new(),
+        methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
         callbacks: [ON_CLICK, ON_KEY_DOWN]
             .iter()
             .map(|s| (*s).to_string())
