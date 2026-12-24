@@ -133,3 +133,11 @@ src/base/SocketHandler.hpp, src/base/BackedReader.cpp and BackedWriter.cpp, and
 the packet crypto and proofs of src/base/CryptoHandler.cpp. No code is copied;
 PROVENANCE.tsv records the sources. No upstream NOTICE file was present at that
 revision.
+
+crates/yebisu-scene-wire/tests/fixtures/app.jsonl.deflate holds frames recorded
+from herdr-app 0.1.21 (https://github.com/herdrdev/herdr-app, revision
+3178841720b12451d9a09e21ec2a09a6b5279776), Apache-2.0, in a made-up world: paint
+operations, the glyph masks it drew with Geist, JetBrains Mono and Symbols Nerd
+Font (SIL Open Font License 1.1, MIT), and masks of its icons from Lucide (ISC),
+LobeHub (MIT) and Simple Icons (CC0). It is a test fixture and ships in no
+build. Brands are their owners' trademarks.
