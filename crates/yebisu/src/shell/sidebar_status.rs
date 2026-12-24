@@ -4,14 +4,16 @@ use super::style::{color, weight};
 use sheprd_client::protocol::AgentStatus;
 use yebisu_parity::map::Mark;
 
-/// Seven states an AGENTS row or a space dot can show. Herdr 1 supplies five
-/// of them; Error and NoStatus come from Herdr 2 (F1 and L8).
+/// Eight states an AGENTS row or a space dot can show. Herdr 1 supplies five
+/// of them; Error, Background and NoStatus come from Herdr 2 (F1 and L8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum SidebarStatus {
     NeedsYou,
     Error,
     Working,
     Done,
+    /// Its turn is over; only a command it left behind still runs.
+    Background,
     Idle,
     Unknown,
     NoStatus,
@@ -19,11 +21,12 @@ pub(crate) enum SidebarStatus {
 
 impl SidebarStatus {
     /// Every value, in AGENTS order (Q5).
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::NeedsYou,
         Self::Error,
         Self::Working,
         Self::Done,
+        Self::Background,
         Self::Idle,
         Self::Unknown,
         Self::NoStatus,
@@ -36,7 +39,8 @@ impl SidebarStatus {
             Self::Error => Mark::Error,
             Self::Working => Mark::Working,
             Self::Done => Mark::Done,
-            Self::Idle => Mark::Idle,
+            // Its turn is over; the marks have no word for what it left.
+            Self::Background | Self::Idle => Mark::Idle,
             Self::Unknown => Mark::Unknown,
             Self::NoStatus => Mark::NoStatus,
         }
@@ -54,7 +58,8 @@ impl SidebarStatus {
         }
     }
 
-    /// AGENTS order (Q5): Needs you, Error, Working, Done, Idle, Unknown.
+    /// AGENTS order (Q5): Needs you, Error, Working, Done, Background,
+    /// Idle, Unknown.
     /// NoStatus is never an agent (Q4); it sorts last for space dots only.
     pub(crate) const fn rank(self) -> u8 {
         match self {
@@ -62,9 +67,10 @@ impl SidebarStatus {
             Self::Error => 1,
             Self::Working => 2,
             Self::Done => 3,
-            Self::Idle => 4,
-            Self::Unknown => 5,
-            Self::NoStatus => 6,
+            Self::Background => 4,
+            Self::Idle => 5,
+            Self::Unknown => 6,
+            Self::NoStatus => 7,
         }
     }
 
@@ -80,6 +86,7 @@ impl SidebarStatus {
             Self::Error => "Error",
             Self::Working => "Working",
             Self::Done => "Done",
+            Self::Background => "Background",
             Self::Idle => "Idle",
             Self::Unknown => "Unknown",
             Self::NoStatus => "No status",
@@ -87,8 +94,8 @@ impl SidebarStatus {
     }
 
     /// Dot colour (SidebarSpec.dc.html:38 legend): red for Needs you and
-    /// Error, yellow Working, green Done, the accent for Idle, and slate for
-    /// no agent and no status. The legend has no Unknown; it is slate too
+    /// Error, yellow Working, green Done, the accent for Idle and for an
+    /// agent that waits like one (Background), and slate for no agent and no status. The legend has no Unknown; it is slate too
     /// (Wave 0a brief), so an agent with an unknown state looks like no
     /// status, and its row text tells them apart. Dots only: the status word
     /// next to an agent takes [`Self::label_color`].
@@ -97,7 +104,7 @@ impl SidebarStatus {
             Self::NeedsYou | Self::Error => color::RED,
             Self::Working => color::YELLOW,
             Self::Done => color::GREEN,
-            Self::Idle => color::ACCENT,
+            Self::Background | Self::Idle => color::ACCENT,
             Self::Unknown | Self::NoStatus => color::SLATE,
         }
     }
@@ -120,8 +127,8 @@ impl SidebarStatus {
 }
 
 /// Where an AGENTS row sorts (owner decision 2026-11-20, fork R27 agent
-/// pins): Needs you, Error, the pinned agents, then Working, Done, Idle and
-/// Unknown. A pin lifts an agent above the calm states only: a pinned agent
+/// pins): Needs you, Error, the pinned agents, then Working, Done,
+/// Background, Idle and Unknown. A pin lifts an agent above the calm states only: a pinned agent
 /// that needs you or failed stays in that group, so nothing hides an agent
 /// that waits. NoStatus is never an agent (Q4) and sorts last for space dots.
 /// The declaration order is the sort order; within one group the sidebar
@@ -133,6 +140,7 @@ pub(crate) enum AgentGroup {
     Pinned,
     Working,
     Done,
+    Background,
     Idle,
     Unknown,
     NoStatus,
@@ -148,6 +156,7 @@ impl AgentGroup {
             (_, true) => Self::Pinned,
             (SidebarStatus::Working, false) => Self::Working,
             (SidebarStatus::Done, false) => Self::Done,
+            (SidebarStatus::Background, false) => Self::Background,
             (SidebarStatus::Idle, false) => Self::Idle,
             (SidebarStatus::Unknown, false) => Self::Unknown,
         }

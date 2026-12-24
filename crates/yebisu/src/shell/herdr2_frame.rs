@@ -105,19 +105,37 @@ impl ConnectionKey {
 /// reads a listed terminal; `CoreBackend::statuses` lists them all.
 pub(crate) use sheprd_core_client::CoreStatus;
 
-/// F1's raw status to the sidebar's seven states. A terminal that reported
+/// F1's raw status to the sidebar's eight states. A terminal that reported
 /// nothing (or is not listed) is NoStatus, never Unknown (F1
 /// `raw_status_none_when_unreported`); Error stays Error, never Needs you.
 pub(crate) fn core_status_to_sidebar(status: Option<&CoreStatus>) -> SidebarStatus {
-    match status.and_then(|s| s.status.as_ref()).map(|s| s.state) {
+    let status = status.and_then(|s| s.status.as_ref());
+    match status.map(|s| s.state) {
         None => SidebarStatus::NoStatus,
         Some(StatusState::Blocked) => SidebarStatus::NeedsYou,
         Some(StatusState::Error) => SidebarStatus::Error,
+        Some(StatusState::Working) if status.is_some_and(|s| left_behind(&s.msg)) => {
+            SidebarStatus::Background
+        }
         Some(StatusState::Working) => SidebarStatus::Working,
         Some(StatusState::Done) => SidebarStatus::Done,
         Some(StatusState::Idle) => SidebarStatus::Idle,
         Some(StatusState::Other) => SidebarStatus::Unknown,
     }
+}
+
+/// Whether a working agent says that only commands it left in the background
+/// still run ("1 shell still running"): then its own turn is over. Helpers
+/// that still run are its work.
+pub(crate) fn left_behind(message: &str) -> bool {
+    let message = session::one_line(message).to_lowercase();
+    let Some(what) = message.trim_end_matches('.').strip_suffix(" still running") else {
+        return false;
+    };
+    let commands = ["shell", "command", "process", "monitor", "background job"];
+    what.starts_with(|c: char| c.is_ascii_digit())
+        && commands.iter().any(|name| what.contains(name))
+        && !what.contains("agent")
 }
 
 /// Both installed kinds are offered; Herdr 2 is initially selected.

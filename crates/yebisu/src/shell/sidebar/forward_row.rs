@@ -3,7 +3,7 @@
 //! opens a listening forward's page in Safari, or the forward sheet for its
 //! host; a long press offers Open and Stop (Dismiss once ended). The rows
 //! stay when their host is collapsed, so a running forward never hides.
-use super::long_press::{AGENT_MENU_WIDTH, PressedRow, long_press_layer};
+use super::long_press::{AGENT_MENU_WIDTH, PressedRow, beside, long_press_layer};
 use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
@@ -15,9 +15,7 @@ use crate::{
         style::{color, metric, text},
     },
 };
-use gpui::{
-    AnyElement, Context, Pixels, Point, Role, anchored, deferred, div, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, Context, Pixels, Point, Role, deferred, div, prelude::*, px, rgb};
 
 /// The host long-press menu's forwards (board 41): a 28 pt heading and a
 /// 44 pt row per forward, 12 pt in on the left and 8 on the right; buttons
@@ -184,7 +182,7 @@ impl Smoke {
             },
         )));
         Some(
-            deferred(anchored().position(at).snap_to_window().child(list))
+            deferred(beside(self.shell.sidebar.pressed, at).child(list))
                 .with_priority(1)
                 .into_any_element(),
         )

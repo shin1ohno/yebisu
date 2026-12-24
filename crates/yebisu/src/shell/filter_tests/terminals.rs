@@ -55,7 +55,7 @@ fn host() -> HostEntry {
 
 fn found(query: &str) -> Vec<String> {
     let lines = ["p1", "p2", "p3", "p4"].map(line).to_vec();
-    filter_lines(lines, &[host()], query)
+    filter_lines(lines, &[host()], query, &str::to_owned)
         .into_iter()
         .map(|line| line.row.identity.pane)
         .collect()

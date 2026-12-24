@@ -34,6 +34,8 @@ use yebisu_parity::inbox::{AgentKey, Banner, Group, Herdr, News};
 const SHOWN_MS: u64 = 5_000;
 /// Most banners drawn at once; the rest are counted under them.
 const MOST: usize = 3;
+/// How long a tap waits for its host after the app comes back.
+const WAITS_MS: u64 = 60_000;
 /// Most news kept, drawn or held, and system notifications whose tap still
 /// opens their agent.
 const KEPT: usize = 64;
@@ -60,6 +62,15 @@ pub(super) struct Banners {
     posted: VecDeque<(String, AgentKey, String)>,
     /// When each agent's bell was told last.
     rang: BTreeMap<AgentKey, u64>,
+    /// The tapped one whose host is not back yet, until this time.
+    tapped: Option<(AgentKey, String, u64)>,
+}
+
+impl Banners {
+    /// The person went on by hand: a tap that still waits is over.
+    pub(super) fn drop_tapped(&mut self) {
+        self.tapped = None;
+    }
 }
 
 impl Banners {
@@ -342,6 +353,7 @@ impl Smoke {
         banners.shown.retain(|shown| other(&shown.banner.key));
         banners.held.retain(|held| other(&held.banner.key));
         banners.posted.retain(|(_, key, _)| other(key));
+        banners.tapped.take_if(|(key, ..)| !other(key));
     }
 
     /// The name and second part of each banner, newest first.
@@ -364,9 +376,27 @@ impl Smoke {
             return false;
         };
         if let Some((_, key, epoch)) = posted.remove(at) {
-            self.open_from_banner(&key, &epoch, cx);
+            let now = self.inbox_now(cx);
+            let until = now.saturating_add(WAITS_MS);
+            self.shell.inbox.banners.tapped = Some((key, epoch, until));
+            self.open_tapped_banner(now, cx);
         }
         true
+    }
+
+    /// Opens the agent of a tapped notification once its host is listed
+    /// again; the tap itself dials nothing.
+    pub(super) fn open_tapped_banner(&mut self, now: u64, cx: &mut Context<Self>) {
+        let tapped = &mut self.shell.inbox.banners.tapped;
+        let Some((key, epoch, until)) = tapped.take() else {
+            return;
+        };
+        let list = (key.host.clone(), key.herdr);
+        if self.shell.inbox.live.contains_key(&list) || now >= until {
+            self.open_from_banner(&key, &epoch, cx);
+        } else {
+            self.shell.inbox.banners.tapped = Some((key, epoch, until));
+        }
     }
 
     fn open_from_banner(&mut self, key: &AgentKey, epoch: &str, cx: &mut Context<Self>) {

@@ -420,3 +420,43 @@ fn only_the_menu_inputs_open_it(cx: &mut TestAppContext) {
         "{requests:?}"
     );
 }
+
+/// A menu near the window's edge opens above its row, and goes when the list
+/// scrolls the row away.
+#[gpui::test]
+fn issue_814_a_menu_leaves_its_row_in_view(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = herdr1(cx);
+    let height = |cx: &mut VisualTestContext, selector| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"))
+    };
+    for input in [Input::LongPress, Input::Secondary, Input::ControlClick] {
+        // Room for the menu below the row.
+        cx.simulate_resize(size(px(1200.), px(1000.)));
+        cx.run_until_parked();
+        send(cx, H1_ROW, input);
+        let (row, menu) = (height(cx, H1_ROW), height(cx, "sidebar-agent-menu"));
+        assert_eq!(menu.top(), row.bottom(), "below the row");
+        close_menu(&view, cx);
+        // None: the window ends a little below the row.
+        let window = row.bottom() + px(120.);
+        assert!(menu.size.height > px(120.) && row.top() > menu.size.height);
+        cx.simulate_resize(size(px(1200.), window));
+        cx.run_until_parked();
+        send(cx, H1_ROW, input);
+        let (row, menu) = (height(cx, H1_ROW), height(cx, "sidebar-agent-menu"));
+        assert!(!menu.intersects(&row), "{menu:?} covers {row:?}");
+        assert!(menu.top() >= px(0.) && menu.bottom() <= window);
+        let position = gpui::point(row.left() + px(8.), row.center().y);
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-200.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("sidebar-agent-menu").is_none(),
+            "scrolled away"
+        );
+    }
+}

@@ -88,6 +88,7 @@ impl Smoke {
 
     /// Runs on the 33 ms app timer, after the terminal poll.
     pub(crate) fn poll_inbox(&mut self, cx: &mut Context<Self>) {
+        self.note_agent_in_front();
         self.flush_inbox_marks(cx);
         if self.shell.inbox.store.loading() {
             return;
@@ -114,6 +115,7 @@ impl Smoke {
             self.redraw_inbox(cx);
         }
         self.poll_bells(now, &viewed, cx);
+        self.open_tapped_banner(now, cx);
         // After the rows: a banner stays only while its row says the same.
         if read {
             self.tell_commands(now, cx);
@@ -254,21 +256,32 @@ impl Smoke {
         drawn.chain(only).map(name).collect()
     }
 
+    /// The focused pane of the terminal on screen, as AGENTS names it.
+    fn pane_in_front(&self) -> Option<AgentIdentity> {
+        let terminal = &self.terminal;
+        let focused = crate::board::snapshot(&terminal.live)?
+            .focused_pane_id
+            .as_deref()?;
+        let host = terminal.reconnect.target.clone();
+        let pane = match &terminal.core {
+            Some(core) if terminal.core_mode => feed::core_key(&host, core.name(), focused).pane,
+            _ => focused.to_owned(),
+        };
+        let kind = terminal.herdr_kind();
+        Some(AgentIdentity { host, kind, pane })
+    }
+
+    /// Tells AGENTS which agent the person is at, before a list that marks
+    /// it as seen is recorded.
+    pub(crate) fn note_agent_in_front(&self) {
+        if let Some(id) = self.pane_in_front() {
+            self.shell.sidebar.note_opened(id);
+        }
+    }
+
     /// Whether `id` is the focused agent of the terminal on screen.
     pub(crate) fn agent_in_front(&self, id: &AgentIdentity) -> bool {
-        let terminal = &self.terminal;
-        if id.host != terminal.reconnect.target || id.kind != terminal.herdr_kind() {
-            return false;
-        }
-        let focused = crate::board::snapshot(&terminal.live)
-            .and_then(|snapshot| snapshot.focused_pane_id.as_deref());
-        match (&terminal.core, focused) {
-            (_, None) => false,
-            (Some(core), Some(address)) if terminal.core_mode => {
-                feed::core_key(&id.host, core.name(), address).pane == id.pane
-            }
-            (_, Some(pane)) => pane == id.pane,
-        }
+        self.pane_in_front().as_ref() == Some(id)
     }
 
     /// The person closed something; the next thing in front was not chosen.
@@ -278,6 +291,8 @@ impl Smoke {
 
     /// The person touched the window or pressed a key.
     pub(crate) fn note_person(&mut self) {
+        self.notifications.drop_tapped();
+        self.shell.inbox.banners.drop_tapped();
         self.shell.inbox.unasked = false;
     }
 

@@ -83,7 +83,8 @@ fn word(status: SidebarStatus) -> Word {
         SidebarStatus::Error => Word::Error,
         SidebarStatus::Working => Word::Working,
         SidebarStatus::Done => Word::Done,
-        SidebarStatus::Idle => Word::Idle,
+        // The person can answer: its turn is over.
+        SidebarStatus::Background | SidebarStatus::Idle => Word::Idle,
         SidebarStatus::Unknown | SidebarStatus::NoStatus => Word::Unknown,
     }
 }

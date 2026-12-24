@@ -700,10 +700,11 @@ patch.
   every other word `color::MUTED` (11.55:1 and 8.45:1 on `#16161b`), and
   replaces `status_words_keep_their_colours_while_the_dots_change` with
   `agents_status_word_is_bold_yellow_needs_you_or_muted`.
-  `pub(crate) enum AgentGroup { NeedsYou, Error, Pinned, Working, Done, Idle, Unknown, NoStatus }`
+  `pub(crate) enum AgentGroup { NeedsYou, Error, Pinned, Working, Done, Background, Idle, Unknown, NoStatus }`
   and `AgentGroup::of(status: SidebarStatus, pinned: bool) -> AgentGroup`:
   the AGENTS order is the declaration order (owner decision: Needs you,
-  Error, pinned, Working, Done, Idle). A pin never moves an agent out of
+  Error, pinned, Working, Done, Idle). Background, an agent whose turn is
+  over while a shell it started still runs, stands between Done and Idle. A pin never moves an agent out of
   Needs you or Error. Stream A replaces `status.rank()` in
   `agent_order_in` with `AgentGroup::of(row.status, pinned)`; without pins
   the two orders are the same (`without_pins_the_group_keeps_the_status_rank`).

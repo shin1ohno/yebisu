@@ -13,12 +13,18 @@ use crate::{
     shell::{
         HerdrKind, filter,
         herdr2_frame::sidebar::CoreRow,
-        sidebar::{accessibility_name, view::SidebarTap},
+        sidebar::{
+            accessibility_name,
+            model::{HostLink, host_link},
+            view::SidebarTap,
+        },
         sidebar_list::ListRow,
     },
 };
+use gpui::Context;
 use std::collections::HashMap;
 
+pub(crate) const HOSTS: &str = "HOSTS";
 pub(crate) const SPACES: &str = "SPACES";
 pub(crate) const AGENTS: &str = "AGENTS";
 
@@ -41,6 +47,8 @@ impl CoreTarget {
 /// What a result opens, as the sidebar row it mirrors would.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RowTarget {
+    /// A saved host with no space to show: a tap connects it.
+    Host(String),
     Herdr1(SidebarTap),
     Herdr2 {
         host: String,
@@ -183,31 +191,63 @@ pub(crate) fn build(
         });
     }
     let blank = query.trim().is_empty();
+    // A host whose spaces are not known has no other row to be found by.
+    let mut hosts = Vec::new();
+    for row in shown.rows.iter().filter(|_| !blank) {
+        let ListRow::Host(host) = row else {
+            continue;
+        };
+        let target = host.name.destination();
+        let listed = |row: &ListRow| matches!(row, ListRow::Space(space) if space.host == target);
+        if shown.rows.iter().any(listed) || !filter::matches(query, &app.setup.host_text(target)) {
+            continue;
+        }
+        let id = table.next_id();
+        let detail = host.connection_detail();
+        targets.push((id, RowTarget::Host(target.to_owned())));
+        hosts.push(SearchItem {
+            id,
+            title: host.name.to_string(),
+            accessibility_label: format!("Open {}, {detail}", host.name),
+            detail,
+            dot: None,
+        });
+    }
     let status = if blank {
         HINT.to_owned()
     } else {
-        let mut counts = vec![
+        let mut counts = Vec::new();
+        if !hosts.is_empty() {
+            counts.push(plural(hosts.len(), "host", "hosts"));
+        }
+        counts.extend([
             plural(spaces.len(), "space", "spaces"),
             plural(agents.len(), "agent", "agents"),
-        ];
+        ]);
         if !terminals.is_empty() {
             counts.push(plural(terminals.len(), "terminal", "terminals"));
         }
         counts.join(" · ")
     };
-    let nothing = spaces.is_empty() && agents.is_empty() && terminals.is_empty();
+    let nothing =
+        hosts.is_empty() && spaces.is_empty() && agents.is_empty() && terminals.is_empty();
     let empty = (!blank && nothing).then(|| SearchEmpty {
         message: format!("No matches for “{}”", query.trim()),
         clear_label: filter::CLEAR_LABEL.to_owned(),
     });
-    let sections = [(SPACES, spaces), (AGENTS, agents), (TERMINALS, terminals)]
-        .into_iter()
-        .filter(|(_, items)| !items.is_empty())
-        .map(|(title, items)| SearchSection {
-            title: title.to_owned(),
-            items,
-        })
-        .collect();
+    let sections = [
+        (HOSTS, hosts),
+        (SPACES, spaces),
+        (AGENTS, agents),
+        (TERMINALS, terminals),
+    ]
+    .into_iter()
+    .filter(|(_, items)| !items.is_empty())
+    .map(|(title, items)| SearchSection {
+        title: title.to_owned(),
+        items,
+    })
+    .collect();
     (
         SearchResults {
             status: Some(status),
@@ -217,6 +257,22 @@ pub(crate) fn build(
         },
         targets,
     )
+}
+
+impl Smoke {
+    /// A tap on a found host, as on its sidebar row: it is selected, and
+    /// connected when it is not.
+    pub(super) fn open_found_host(
+        &mut self,
+        host: String,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
+        self.sidebar_tap(SidebarTap::Host(host.clone()))?;
+        if matches!(host_link(&self.terminal.live), HostLink::Offline(_)) {
+            self.start_host_connection(host, cx);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

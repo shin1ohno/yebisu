@@ -50,7 +50,7 @@ pub(crate) struct FamilyRow {
 pub(super) fn families(
     hosts: &[HostEntry],
     lines: Vec<AgentLine>,
-    query: &str,
+    (query, host_text): (&str, &dyn Fn(&str) -> String),
     state: &SidebarState,
 ) -> Vec<FamilyRow> {
     let known: HashMap<_, _> = hosts
@@ -113,7 +113,8 @@ pub(super) fn families(
             }
         })
         .collect();
-    let kept = kept(&lines, &members, hosts, query);
+    let words = || filter::words(hosts, host_text);
+    let kept = kept(&lines, &members, words, query);
     let order: Vec<usize> = (0..agents)
         .filter(|index| kept.as_ref().is_none_or(|kept| kept.contains(index)))
         .collect();
@@ -175,17 +176,17 @@ pub(super) fn grouped(
 }
 
 /// The lines a query leaves and every parent of one; `None` without a query.
-fn kept(
+fn kept<'a>(
     lines: &[AgentLine],
     members: &[Member],
-    hosts: &[HostEntry],
+    words: impl FnOnce() -> filter::Words<'a>,
     query: &str,
 ) -> Option<BTreeSet<usize>> {
     if query.trim().is_empty() {
         return None;
     }
     let mut kept = BTreeSet::new();
-    let words = filter::words(hosts);
+    let words = words();
     for (index, line) in lines.iter().enumerate() {
         if filter::matches_line(line, &words, query) {
             kept.insert(index);

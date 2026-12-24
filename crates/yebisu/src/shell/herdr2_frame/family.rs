@@ -52,7 +52,10 @@ pub(super) fn status_of(
     entry: &CoreStatus,
 ) -> SidebarStatus {
     match own {
-        SidebarStatus::Done | SidebarStatus::Idle | SidebarStatus::Unknown
+        SidebarStatus::Done
+        | SidebarStatus::Background
+        | SidebarStatus::Idle
+        | SidebarStatus::Unknown
             if waiting.contains(&entry.address) =>
         {
             SidebarStatus::Working

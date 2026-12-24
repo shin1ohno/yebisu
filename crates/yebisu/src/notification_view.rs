@@ -1,4 +1,5 @@
-//! App adapter: consumes each connected effect once, never reconnects from a tap.
+//! App adapter: consumes each connected effect once, never reconnects from a tap
+//! (`away` keeps what is tapped after the connection is made anew).
 use crate::{
     app::Smoke,
     notifications::{
@@ -17,6 +18,8 @@ use std::{
 
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
+
+mod away;
 
 struct Posted {
     tag: String,
@@ -44,6 +47,7 @@ pub(crate) struct State {
     status_until: Option<Instant>,
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
+    away: away::Away,
     waiting: VecDeque<(Event, TargetContext)>,
     joins: Vec<outbox::Join>,
     outbox: VecDeque<outbox::Post>,
@@ -122,6 +126,7 @@ impl Default for State {
             status_until: None,
             toast: None,
             posted: VecDeque::new(),
+            away: away::Away::default(),
             waiting: VecDeque::new(),
             joins: Vec::new(),
             outbox: VecDeque::new(),
@@ -204,9 +209,11 @@ impl State {
                 .posted
                 .iter()
                 .map(|p| p.tag.clone())
+                .chain(self.away_tags())
                 .collect::<Vec<_>>(),
         );
         self.posted.clear();
+        self.away = away::Away::default();
     }
     /// Records the latest outcome. The text stays in `status` (the notification
     /// settings page shows it), but the on-screen overlay shows it only for
@@ -473,7 +480,23 @@ impl Smoke {
                         )
                 })
             });
-        if invalidated {
+        // A lost link takes no pane away: its notifications can be tapped once
+        // the link is back.
+        let lost = self.notifications.posted.iter().any(|posted| {
+            let terminal = self.notification_terminal(&posted.target);
+            terminal.is_some_and(|terminal| {
+                let link = &terminal.link;
+                let host = &terminal.reconnect.target;
+                let verdict = posted.target.verdict(&link.inbox, host, link.generation);
+                terminal.reconnect.suspended
+                    || link.generation != posted.target.generation
+                    || matches!(verdict, Verdict::Invalid(Failure::Disconnected))
+            })
+        });
+        if invalidated && lost {
+            self.notifications.leave();
+            cx.notify();
+        } else if invalidated {
             self.notifications.invalidate();
             self.notifications.fail_event(Failure::Stale);
             cx.notify();
@@ -559,6 +582,7 @@ impl Smoke {
             }
         }
         self.notifications.waiting = kept;
+        self.open_tapped(Instant::now(), cx);
         changed |= self.notifications.poll();
         if changed {
             cx.notify();
@@ -582,6 +606,14 @@ impl Smoke {
         if std::env::var_os("YEBISU_P14_QA").is_some() {
             self.notifications.qa_last_tag = Some(tag.to_owned());
         }
+        let kept = !action
+            && !self.input_modal()
+            && self.notifications.policy.suppression(minute).is_none()
+            && self.notifications.tap_away(tag, now);
+        if kept {
+            self.open_tapped(now, cx);
+            return;
+        }
         let index = self.notifications.posted.iter().position(|p| p.tag == tag);
         let posted = index.and_then(|i| self.notifications.posted.remove(i));
         self.notifications.toast = None;
@@ -598,50 +630,10 @@ impl Smoke {
                 return Err(error);
             }
             let recorded = posted.as_ref().ok_or(Failure::Stale)?;
-            if now.saturating_duration_since(recorded.received) > Duration::from_secs(300) {
+            if now.saturating_duration_since(recorded.received) > away::OPENS {
                 return Err(Failure::Stale);
             }
-            let target = recorded.target.clone();
-            let terminal = self
-                .notification_terminal(&target)
-                .ok_or(Failure::Disconnected)?;
-            if terminal.reconnect.suspended
-                || !terminal
-                    .link
-                    .notification_active
-                    .load(std::sync::atomic::Ordering::Acquire)
-            {
-                return Err(Failure::Disconnected);
-            }
-            let mut live = terminal.link.inbox.try_lock().map_err(|_| Failure::Busy)?;
-            target.validate(&live, &terminal.reconnect.target, terminal.link.generation)?;
-            let pane = target.pane.as_ref().ok_or(Failure::InvalidTarget)?;
-            if terminal.navigating.is_some() {
-                return Err(Failure::Busy);
-            }
-            // Validation and command enqueue share the current reader lock; no select_host redial.
-            let handle = terminal.link.handle.as_ref().ok_or(Failure::Disconnected)?;
-            let request = handle
-                .focus_pane(&target.boot, pane)
-                .map_err(|_| Failure::Native)?;
-            let revision = live
-                .snapshot
-                .as_ref()
-                .map(|s| s.revision)
-                .ok_or(Failure::Incoherent)?;
-            let navigation = crate::board::Navigation {
-                boot: target.boot.clone(),
-                revision,
-                target: crate::board::Target::Agent(pane.clone()),
-                request,
-            };
-            live.begin_navigation(Some(navigation.clone()));
-            drop(live);
-            self.select_host_kind(&target.host, target.herdr);
-            self.terminal.input.detach();
-            self.terminal.navigating = Some(navigation);
-            self.show_only_terminal();
-            Ok(())
+            self.focus_notified(&recorded.target)
         })();
         if let Err(error) = result {
             // A transient refusal (reader busy, navigation pending) must not spend
@@ -657,6 +649,49 @@ impl Smoke {
         }
         cx.notify();
     }
+    /// Focuses the pane of `target` on its connection, and shows that host.
+    fn focus_notified(&mut self, target: &TargetContext) -> Result<(), Failure> {
+        let terminal = self
+            .notification_terminal(target)
+            .ok_or(Failure::Disconnected)?;
+        if terminal.reconnect.suspended
+            || !terminal
+                .link
+                .notification_active
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(Failure::Disconnected);
+        }
+        let mut live = terminal.link.inbox.try_lock().map_err(|_| Failure::Busy)?;
+        target.validate(&live, &terminal.reconnect.target, terminal.link.generation)?;
+        let pane = target.pane.as_ref().ok_or(Failure::InvalidTarget)?;
+        if terminal.navigating.is_some() {
+            return Err(Failure::Busy);
+        }
+        // Validation and command enqueue share the current reader lock; no select_host redial.
+        let handle = terminal.link.handle.as_ref().ok_or(Failure::Disconnected)?;
+        let request = handle
+            .focus_pane(&target.boot, pane)
+            .map_err(|_| Failure::Native)?;
+        let revision = live
+            .snapshot
+            .as_ref()
+            .map(|s| s.revision)
+            .ok_or(Failure::Incoherent)?;
+        let navigation = crate::board::Navigation {
+            boot: target.boot.clone(),
+            revision,
+            target: crate::board::Target::Agent(pane.clone()),
+            request,
+        };
+        live.begin_navigation(Some(navigation.clone()));
+        drop(live);
+        self.select_host_kind(&target.host, target.herdr);
+        self.terminal.input.detach();
+        self.terminal.navigating = Some(navigation);
+        self.show_only_terminal();
+        Ok(())
+    }
 }
 
 pub(crate) mod badge;
@@ -667,6 +702,8 @@ pub(crate) mod style;
 #[cfg(test)]
 mod issue_tests;
 
+#[cfg(test)]
+mod away_tests;
 #[cfg(test)]
 mod tests;
 

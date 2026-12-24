@@ -166,3 +166,68 @@ fn clear_requested_empties_field(cx: &mut TestAppContext) {
     assert!(shown.empty.is_none(), "the results were not rebuilt");
     assert_eq!(shown.status.as_deref(), Some(crate::shell::search::HINT));
 }
+
+/// A saved machine is found by the name it was given and by its address,
+/// also while it is offline; a tap connects it.
+#[gpui::test]
+fn review_12491498136_a_saved_machine_is_found_while_offline(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    let kitchen = "sam@lab.home.local";
+    view.update(cx, |this, _| {
+        let hosts = crate::hosts::SavedHosts {
+            targets: vec!["A".into(), kitchen.into()],
+            selected: "A".into(),
+            names: [
+                (kitchen.into(), "Kitchen Mac".into()),
+                ("A".into(), "Studio".into()),
+            ]
+            .into(),
+            ssh_options: Default::default(),
+        };
+        let reply = crate::setup::Reply::Hosts(hosts, String::new());
+        this.setup.apply(Ok(reply));
+        this.shell.sidebar.toggle_host("A");
+    });
+    let fake = install_fake(&view, cx);
+    opened(&view, &fake, cx);
+    let found = |cx: &mut VisualTestContext, query: &str| {
+        push(&fake, cx, SearchEvent::QueryChanged(query.into()));
+        let (revision, shown) = fake.shown();
+        assert!(shown.empty.is_none(), "{query}: {:?}", shown.empty);
+        let items = shown.sections.into_iter().flat_map(|section| section.items);
+        (
+            revision,
+            items.map(|item| (item.id, item.title)).collect::<Vec<_>>(),
+        )
+    };
+    // A connected host is found through its spaces, folded or not.
+    let (_, items) = found(cx, "studio");
+    let titles = items
+        .iter()
+        .map(|(_, title)| title.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        titles.contains(&"repo") && titles.contains(&"second"),
+        "{titles:?}"
+    );
+    assert!(!titles.contains(&"Studio"), "{titles:?}");
+    let mut last = (0, 0);
+    for query in ["kitchen", "lab"] {
+        let (revision, items) = found(cx, query);
+        assert_eq!(items.len(), 1, "{query}: {items:?}");
+        assert_eq!(items[0].1, "Kitchen Mac");
+        last = (revision, items[0].0);
+    }
+    push(
+        &fake,
+        cx,
+        SearchEvent::Selected {
+            revision: last.0,
+            id: last.1,
+        },
+    );
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.reconnect.target, kitchen);
+        assert!(!this.terminal.live.connected);
+    });
+}

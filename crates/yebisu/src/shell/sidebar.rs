@@ -81,11 +81,15 @@ pub(crate) struct SidebarState {
     pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
     /// The agents whose helpers are folded away (`family_rows.rs`).
     pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
+    /// The row under the last press, which its menu does not cover.
+    pub(crate) pressed: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 #[derive(Debug, Default)]
 struct ReceiveOrder {
     received: BTreeMap<AgentIdentity, Seen>,
+    /// The agent on screen, and whether its row keeps its place in Done.
+    opened: Option<(AgentIdentity, bool)>,
     /// Boot of the batch already taken for each connection.
     batches: BTreeMap<(String, HerdrKind), String>,
     counter: u64,
@@ -170,6 +174,10 @@ impl SidebarState {
         self.agent_menu = None;
     }
 
+    fn menu_open(&self) -> bool {
+        self.long_press.is_some() || self.agent_menu.is_some()
+    }
+
     pub(crate) fn is_agent_pinned(&self, id: &AgentIdentity, boot: &str) -> bool {
         self.pin_index(id, boot).is_some()
     }
@@ -219,6 +227,34 @@ impl SidebarState {
         }
     }
 
+    /// The person is at the agent `id`.
+    pub(crate) fn note_opened(&self, id: AgentIdentity) {
+        if let Ok(mut order) = self.order.try_borrow_mut()
+            && order
+                .opened
+                .as_ref()
+                .is_none_or(|(opened, _)| *opened != id)
+        {
+            order.opened = Some((id, false));
+        }
+    }
+
+    /// The status `row` sorts by: one that is Idle only because the person
+    /// opened it stays among the Done ones while they are at it, so the row
+    /// they just tapped does not leave.
+    pub(crate) fn place_of(&self, row: &AgentRow) -> SidebarStatus {
+        let held = self.order.try_borrow().is_ok_and(|order| {
+            order
+                .opened
+                .as_ref()
+                .is_some_and(|(id, held)| *held && *id == row.identity)
+        });
+        match row.status {
+            SidebarStatus::Idle if held => SidebarStatus::Done,
+            status => status,
+        }
+    }
+
     /// This iPad's receive number for an agent (0 = first batch or unseen).
     pub(crate) fn received(&self, id: &AgentIdentity) -> u64 {
         self.order
@@ -249,15 +285,25 @@ impl ReceiveOrder {
                 kind,
                 pane: agent.pane.clone(),
             };
-            let changed = self
-                .received
-                .get(&id)
-                .is_none_or(|seen| seen.status != agent.status || seen.seq != agent.seq);
+            let before = self.received.get(&id).copied();
+            let changed =
+                before.is_none_or(|seen| seen.status != agent.status || seen.seq != agent.seq);
             if !changed {
                 continue;
             }
+            let was = before.map(|seen| seen.status);
+            let mut held = None;
+            if let Some((opened, keeps)) = &mut self.opened
+                && *opened == id
+            {
+                *keeps = agent.status == SidebarStatus::Idle
+                    && (*keeps || was == Some(SidebarStatus::Done));
+                held = before.filter(|_| *keeps).map(|seen| seen.stamp);
+            }
             let stamp = if initial {
                 0
+            } else if let Some(stamp) = held {
+                stamp
             } else {
                 self.counter = self.counter.saturating_add(1);
                 self.counter

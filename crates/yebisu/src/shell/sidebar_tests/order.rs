@@ -147,3 +147,71 @@ fn agents_follow_saved_host_order() {
     order_hosts(&mut hosts, &[]);
     assert_eq!(names(&agents_list(&hosts)), ["a", "z"]);
 }
+
+/// Going to a finished agent makes it Idle; its row stays under the finger
+/// until the person goes to another one.
+#[test]
+fn issue_1508_an_opened_done_agent_keeps_its_place() {
+    use model::{AgentLine, HostEntry, HostLink};
+    let state = SidebarState::default();
+    let id = |pane: &str| AgentIdentity {
+        host: "h".into(),
+        kind: HerdrKind::Herdr1,
+        pane: pane.into(),
+    };
+    let list = |p1: (SidebarStatus, u64), p2: (SidebarStatus, u64)| {
+        let agents = [("p1", p1.0, p1.1), ("p2", p2.0, p2.1), ("p3", Idle, 1)];
+        let seen = agents.map(|(pane, status, seq)| Observed {
+            pane: pane.into(),
+            status,
+            seq,
+        });
+        state.observe("h", HerdrKind::Herdr1, "b", &seen);
+        let mut host = HostEntry::new("h", HerdrKind::Herdr1, HostLink::Connected);
+        host.agents = agents
+            .iter()
+            .map(|(pane, status, _)| AgentLine {
+                row: row("h", pane, pane, *status, state.received(&id(pane))),
+                shown: (*pane).into(),
+                space: None,
+                space_id: None,
+                tab_name: None,
+                notes: Default::default(),
+            })
+            .collect();
+        state
+            .ordered_agents(&[host])
+            .iter()
+            .map(|line| (line.shown.clone(), line.row.status))
+            .collect::<Vec<_>>()
+    };
+    let rows = |rows: [(&str, SidebarStatus); 3]| rows.map(|(pane, status)| (pane.into(), status));
+    assert_eq!(
+        list((Done, 1), (Done, 1)),
+        rows([("p1", Done), ("p2", Done), ("p3", Idle)])
+    );
+    state.note_opened(id("p1"));
+    for seq in [2, 3] {
+        assert_eq!(
+            list((Idle, seq), (Done, 1)),
+            rows([("p1", Idle), ("p2", Done), ("p3", Idle)])
+        );
+    }
+    // Work is news wherever the person is, and what follows it is too.
+    assert_eq!(
+        list((Working, 4), (Done, 1)),
+        rows([("p1", Working), ("p2", Done), ("p3", Idle)])
+    );
+    assert_eq!(
+        list((Idle, 5), (Done, 1)),
+        rows([("p2", Done), ("p1", Idle), ("p3", Idle)])
+    );
+    // Another agent is opened: p1 is one of the Idle ones.
+    list((Done, 6), (Done, 1));
+    assert_eq!(list((Idle, 7), (Done, 1))[0].0, "p1");
+    state.note_opened(id("p2"));
+    assert_eq!(list((Idle, 7), (Done, 1))[0].0, "p2");
+    // Seen elsewhere before it is opened here: it does not come back up.
+    state.note_opened(id("p1"));
+    assert_eq!(list((Idle, 7), (Done, 1))[0].0, "p2");
+}

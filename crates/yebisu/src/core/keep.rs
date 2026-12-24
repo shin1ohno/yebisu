@@ -218,6 +218,10 @@ pub(super) fn follow(
             elsewhere |= active.sent(index).is_some_and(|sent| sent != listed);
         }
     }
+    if elsewhere {
+        // Another list has to agree.
+        statuses.want_list();
+    }
     // While this iPad's own size keeps changing every list is a step behind.
     if active.take_resized() || !elsewhere {
         workspace.keep.lost = 0;

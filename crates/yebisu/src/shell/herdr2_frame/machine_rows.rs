@@ -14,7 +14,7 @@ use crate::{
     core::other_machine,
     host_text::excerpt,
     shell::{
-        HerdrKind, filter,
+        HerdrKind,
         sidebar::{
             forward_row::{MIN_HEIGHT, PADDING_LEFT, PADDING_RIGHT},
             model::HostEntry,
@@ -46,10 +46,6 @@ impl MachineTerminal {
     /// `boss/t51`: what `hc ls` on the host calls it.
     pub(crate) fn name(&self) -> String {
         excerpt(split_pane_identity(&self.pane).1.as_bytes())
-    }
-
-    pub(crate) fn matches(&self, query: &str) -> bool {
-        filter::matches(query, &format!("{} {}", self.name(), self.host))
     }
 }
 

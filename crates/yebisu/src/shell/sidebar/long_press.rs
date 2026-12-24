@@ -16,8 +16,9 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, Context, DispatchPhase, HitboxBehavior, LongPressEvent, Pixels, Point, TouchPhase,
-    Window, anchored, canvas, deferred, div, prelude::*, px, rgb,
+    Anchor, Anchored, AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, LongPressEvent,
+    MouseDownEvent, Pixels, Point, TouchPhase, Window, anchored, canvas, deferred, div, point,
+    prelude::*, px, rgb, size,
 };
 
 const MENU_WIDTH: f32 = 280.;
@@ -213,7 +214,7 @@ impl Smoke {
         }
         list = list.children(self.space_terminals_item(&menu, cx));
         Some(
-            deferred(anchored().position(menu.at).snap_to_window().child(list))
+            deferred(beside(self.shell.sidebar.pressed, menu.at).child(list))
                 .with_priority(1)
                 .into_any_element(),
         )
@@ -255,7 +256,21 @@ pub(crate) fn control_click(event: &gpui::ClickEvent) -> Option<Point<Pixels>> {
         .then_some(click.down.position)
 }
 
-/// Handles a native long press without forwarding it to the terminal.
+/// A menu opened at `at`: below the pressed row, or above it where there is
+/// no room, so that the row it is about stays in view.
+pub(crate) fn beside(row: Option<Bounds<Pixels>>, at: Point<Pixels>) -> Anchored {
+    let menu = anchored().snap_to_window();
+    match row.filter(|row| row.contains(&at)) {
+        Some(row) => {
+            let line = Bounds::new(point(at.x, row.top()), size(px(0.), row.size.height));
+            menu.attach(line, Anchor::BottomLeft)
+        }
+        None => menu.position(at),
+    }
+}
+
+/// Handles a native long press without forwarding it to the terminal, and
+/// notes the row that any press lands on (`beside`).
 pub(crate) fn row_press_layer(
     cx: &mut Context<Smoke>,
     open: impl Fn(&mut Smoke, Point<Pixels>) + Clone + 'static,
@@ -266,6 +281,14 @@ pub(crate) fn row_press_layer(
         move |_, hitbox, window, _| {
             let open = open.clone();
             let entity = entity.clone();
+            let (row, pressed) = (hitbox.clone(), entity.clone());
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && row.is_hovered_at(event.position, window) {
+                    let _ = pressed.update(cx, |this, _| {
+                        this.shell.sidebar.pressed = Some(row.bounds);
+                    });
+                }
+            });
             window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble
                     || event.phase != TouchPhase::Started
@@ -275,6 +298,7 @@ pub(crate) fn row_press_layer(
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
+                    this.shell.sidebar.pressed = Some(hitbox.bounds);
                     open(this, event.start_position);
                     cx.notify();
                 });

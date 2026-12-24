@@ -5,8 +5,8 @@ use super::{
     icons::Icon,
     long_press::{PressedRow, control_click, long_press_layer},
     model::{
-        AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
-        order_hosts, record_live, snapshot_content,
+        AgentLine, HostEntry, HostLink, OfflineReason, host_link, order_hosts, record_live,
+        snapshot_content,
     },
     terminals,
 };
@@ -402,25 +402,32 @@ impl Smoke {
         } else {
             order_hosts(&mut hosts, &state.host_order);
         }
-        let all = agents_list_with_pins(&hosts, &|id, boot| self.shell.sidebar.pin_index(id, boot));
-        let all = self.with_machine_inks(all);
-        let agents = filter::filter_lines(all.clone(), &hosts, query);
-        let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
-        let merged = with_machines(merge(&hosts, &self.setup), &hosts);
+        let all = self.with_machine_inks(self.shell.sidebar.ordered_agents(&hosts));
+        let setup = &self.setup;
+        let host_text = |host: &str| setup.host_text(host);
+        let agents = filter::filter_lines(all.clone(), &hosts, query, &host_text);
+        let looking = !query.trim().is_empty();
+        let asked = (query, &host_text as &dyn Fn(&str) -> String);
+        let families = family_rows::families(&hosts, all, asked, &self.shell.sidebar);
+        let merged = with_machines(merge(&hosts, setup), &hosts);
         let rows: Vec<ListRow> = with_forwards(merged, &self.forwards)
             .into_iter()
             .filter(|row| match row {
                 ListRow::Host(_) => true,
                 // Not hidden by a collapsed host: a running forward stays in view.
                 ListRow::Forward(forward) => {
-                    filter::matches(query, &format!("{} {}", forward.remote, forward.host))
+                    let host = setup.host_text(&forward.host);
+                    filter::matches(query, &format!("{} {host}", forward.remote))
                 }
                 ListRow::Space(space) => {
-                    !self.shell.sidebar.host_collapsed(&space.host)
-                        && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
+                    let host = setup.host_text(&space.host);
+                    (looking || !self.shell.sidebar.host_collapsed(&space.host))
+                        && filter::matches(query, &format!("{} {host}", space.entry.name))
                 }
                 ListRow::Machine(terminal) => {
-                    !self.shell.sidebar.host_collapsed(&terminal.host) && terminal.matches(query)
+                    let host = setup.host_text(&terminal.host);
+                    (looking || !self.shell.sidebar.host_collapsed(&terminal.host))
+                        && filter::matches(query, &format!("{} {host}", terminal.name()))
                 }
             })
             .collect();
@@ -454,7 +461,14 @@ impl Smoke {
             .flex_col()
             .w_full()
             .min_h_full()
-            .on_scroll(cx.listener(|this, event, _, cx| this.swipe_goes_on(event, cx)));
+            .on_scroll(cx.listener(|this, event, _, cx| {
+                // The row a menu is about moves away from it.
+                if this.shell.sidebar.menu_open() {
+                    this.shell.sidebar.close_menus();
+                    cx.notify();
+                }
+                this.swipe_goes_on(event, cx);
+            }));
         let inbox = self.shell.sidebar.view == SidebarView::Inbox;
         // A filter looks through the folded rows too.
         let folded = self.shell.sidebar.hosts_folded && query.trim().is_empty();

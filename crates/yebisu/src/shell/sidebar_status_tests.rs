@@ -11,6 +11,7 @@ fn status_dots_follow_the_sidebar_spec_legend() {
         (SidebarStatus::Error, 0xbf616a),
         (SidebarStatus::Working, 0xebcb8b),
         (SidebarStatus::Done, 0xa3be8c),
+        (SidebarStatus::Background, 0x88c0d0),
         (SidebarStatus::Idle, 0x88c0d0),
         (SidebarStatus::Unknown, 0x4c566a),
         (SidebarStatus::NoStatus, 0x4c566a),

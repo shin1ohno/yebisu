@@ -10,6 +10,7 @@ mod qa_tick_tests;
 #[cfg(test)]
 mod records;
 pub(crate) mod sizes;
+mod told;
 #[cfg(test)]
 pub(crate) mod transport;
 pub(crate) mod viewers;
@@ -210,6 +211,30 @@ impl Host {
                 let mut ticks = QaTicks::new(qa_statuses(), Duration::from_secs(2));
                 // Event subscriptions never echo input; `seen` counts doc events.
                 let (mut subscriptions, mut seen) = (std::collections::BTreeSet::new(), 0);
+                let terminal = |id: &str| {
+                    let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
+                    #[cfg(test)]
+                    {
+                        t["pid"] = json!(faults.pid(id));
+                    }
+                    if qa_statuses()
+                        && let Some(status) = qa_status(id)
+                    {
+                        t["status"] = status;
+                    }
+                    viewers.describe_into(id, &mut t);
+                    #[cfg(test)]
+                    doc.dress(id, &mut t);
+                    t
+                };
+                let records = || {
+                    let ids = namespace
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    told::Told::listed(ids.iter().map(|id| terminal(id)))
+                };
+                let mut told = told::Told::default();
                 loop {
                     let frame: Frame = loop {
                         #[cfg(test)]
@@ -271,9 +296,20 @@ impl Host {
                                     .fetch_add(1, std::sync::atomic::Ordering::Release);
                             }
                         }
-                        for line in doc.events_after(&mut seen) {
+                        let mut lines = Vec::new();
+                        if !subscriptions.is_empty() {
+                            lines = told.step(records(), |address| doc.unheard(address));
+                        }
+                        lines.extend(doc.events_after(&mut seen));
+                        for line in lines {
                             for channel in &subscriptions {
                                 server.write_all(&encode(*channel, Kind::Data, &line)?)?;
+                            }
+                        }
+                        #[cfg(test)]
+                        if doc.streams_closed() {
+                            for channel in std::mem::take(&mut subscriptions) {
+                                server.write_all(&encode(channel, Kind::Close, b"{}")?)?;
                             }
                         }
                         #[cfg(test)]
@@ -405,22 +441,6 @@ impl Host {
                         }),
                     );
                     let mut channel = None;
-                    let terminal = |id: &str| {
-                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
-                        #[cfg(test)]
-                        {
-                            t["pid"] = json!(faults.pid(id));
-                        }
-                        if qa_statuses()
-                            && let Some(status) = qa_status(id)
-                        {
-                            t["status"] = status;
-                        }
-                        viewers.describe_into(id, &mut t);
-                        #[cfg(test)]
-                        doc.dress(id, &mut t);
-                        t
-                    };
                     if request["method"] == "terminal.put" {
                         let bytes = STANDARD
                             .decode(request["params"]["data"].as_str().unwrap_or_default())?;
@@ -558,11 +578,14 @@ impl Host {
                             }
                             json!({"channel":number,"terminal":t})
                         }
+                        #[cfg(test)]
+                        Some("events.subscribe") if doc.streams_closed() => json!({}),
                         Some("events.subscribe") => {
                             let number = next_channel;
                             next_channel += 1;
                             subscriptions.insert(number);
                             seen = doc.event_count();
+                            told = records();
                             let ids = namespace
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -24,7 +24,10 @@ Combined native verification is pending; P11's prior gates do not prove this hea
 - Background/Disconnected: existing policy closes connections. Clear pending
   effects/registrations and cancel audio. No background keepalive or APNs.
 - Suspended/terminated: no receiving loop or delivery claim. Refresh status on
-  return; old tags do not reconnect or replay events.
+  return; old tags do not reconnect or replay events. A notification the system
+  still shows opens its pane for five minutes after its event, on the connection
+  its host has after the return, when the daemon's boot is the same. The tap
+  dials nothing; it waits up to a minute for a return that is under way.
 - OS permission is queried from UserNotifications. Only an explicit user click
   requests it. Denied, NotDetermined, Provisional, Ephemeral and Unknown are
   distinct typed states. Native acceptance is not banner display proof.

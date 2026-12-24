@@ -1,7 +1,7 @@
 //! The end of a long command in a Herdr 2 terminal (herdr-app #749).
 //!
-//! The core tells no exit; the list yebisu reads every second names each
-//! terminal's foreground program. One that was there and then gave way to
+//! The core tells no exit; the list yebisu keeps names each terminal's
+//! foreground program. One that was there and then gave way to
 //! the shell has ended. Only two lists of one connection are compared, so a
 //! reconnect never tells of an old command, and a terminal with an agent's
 //! status is left to the agent's own news.

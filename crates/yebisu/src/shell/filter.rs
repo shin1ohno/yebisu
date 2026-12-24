@@ -30,17 +30,18 @@ pub(crate) const CLEAR_LABEL: &str = "Clear filter";
 pub(crate) const SEARCH_LABEL: &str = "Search spaces and agents";
 
 /// The AGENTS lines a query leaves, in their order: a line matches by its
-/// name, its host (`filter_rows`) and everything else its terminal is known
+/// name, what its host is found by (`host_text`) and everything else its terminal is known
 /// by: its title, name, program, folder, space, tab and address.
 pub(crate) fn filter_lines(
     lines: Vec<AgentLine>,
     hosts: &[HostEntry],
     query: &str,
+    host_text: &dyn Fn(&str) -> String,
 ) -> Vec<AgentLine> {
     if query.trim().is_empty() {
         return lines;
     }
-    let words = words(hosts);
+    let words = words(hosts, host_text);
     lines
         .into_iter()
         .filter(|line| matches_line(line, &words, query))
@@ -49,25 +50,35 @@ pub(crate) fn filter_lines(
 
 pub(crate) fn matches_line(line: &AgentLine, words: &Words<'_>, query: &str) -> bool {
     let id = &line.row.identity;
-    let known = words
-        .get(&(id.host.as_str(), id.kind, id.pane.as_str()))
-        .map_or("", String::as_str);
-    matches(query, &format!("{} {known}", row_text(&line.row)))
+    let key = (id.host.as_str(), id.kind, id.pane.as_str());
+    let known = words.terminals.get(&key).map_or("", String::as_str);
+    let host = words.hosts.get(id.host.as_str());
+    let host = host.map_or(id.host.as_str(), String::as_str);
+    matches(query, &format!("{} {host} {known}", line.row.name))
 }
 
-/// What each terminal is known by, by its host and pane.
-pub(crate) type Words<'a> = HashMap<(&'a str, HerdrKind, &'a str), String>;
+/// What the hosts and their terminals are known by.
+pub(crate) struct Words<'a> {
+    hosts: HashMap<&'a str, String>,
+    /// By host and pane.
+    terminals: HashMap<(&'a str, HerdrKind, &'a str), String>,
+}
 
-pub(crate) fn words(hosts: &[HostEntry]) -> Words<'_> {
-    hosts
-        .iter()
-        .flat_map(|host| {
-            host.terminals.iter().map(|terminal| {
-                let key = (host.host.as_str(), host.kind, terminal.pane.as_str());
-                (key, terminal.words())
+/// `host_text` is what a host is found by.
+pub(crate) fn words<'a>(hosts: &'a [HostEntry], host_text: &dyn Fn(&str) -> String) -> Words<'a> {
+    let names = hosts.iter().map(|host| host.host.as_str());
+    Words {
+        hosts: names.map(|host| (host, host_text(host))).collect(),
+        terminals: hosts
+            .iter()
+            .flat_map(|host| {
+                host.terminals.iter().map(|terminal| {
+                    let key = (host.host.as_str(), host.kind, terminal.pane.as_str());
+                    (key, terminal.words())
+                })
             })
-        })
-        .collect()
+            .collect(),
+    }
 }
 
 /// How much of a query and of a text is read.
@@ -88,13 +99,8 @@ pub(crate) fn matches(query: &str, text: &str) -> bool {
 #[cfg(test)]
 pub(crate) fn filter_rows<'a>(rows: &'a [AgentRow], query: &str) -> Vec<&'a AgentRow> {
     rows.iter()
-        .filter(|row| matches(query, &row_text(row)))
+        .filter(|row| matches(query, &format!("{} {}", row.name, row.identity.host)))
         .collect()
-}
-
-/// What a row's own text and host say of it.
-fn row_text(row: &AgentRow) -> String {
-    format!("{} {}", row.name, row.identity.host)
 }
 
 /// The magnifier's color: the accent while a filter is kept.

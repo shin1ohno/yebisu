@@ -512,6 +512,11 @@ impl Setup {
         HostName::with_saved(target, self.saved_name(target).or(demo))
     }
 
+    /// What a search finds `target` by: its destination and its saved name.
+    pub(crate) fn host_text(&self, target: &str) -> String {
+        format!("{target} {}", self.host_name(target))
+    }
+
     /// The saved options of `target`, if it has any.
     #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
     pub(crate) fn saved_options(&self, target: &str) -> Option<&SshOptions> {

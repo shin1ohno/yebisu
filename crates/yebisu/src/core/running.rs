@@ -56,6 +56,15 @@ pub(super) fn program_name(foreground: &Foreground) -> Option<&str> {
 /// The options of a shell whose value is the next argument.
 const SHELL_VALUES: [&str; 6] = ["+O", "+o", "--init-file", "--rcfile", "-O", "-o"];
 
+/// Whether `arg` leaves the shell at its prompt: neither a script nor `-c`,
+/// alone or among other letters, with the command to run.
+fn is_plain_option(arg: &str) -> bool {
+    match arg.strip_prefix("--") {
+        Some(long) => long != "command" && !long.starts_with("command="),
+        None => arg.starts_with('-') && !arg.contains('c'),
+    }
+}
+
 /// Whether `argv` is a shell that waits at its prompt: it was given neither
 /// a script nor a command to run.
 fn waits(argv: &[String]) -> bool {
@@ -81,9 +90,7 @@ fn waits(argv: &[String]) -> bool {
     while let Some(arg) = args.next() {
         if SHELL_VALUES.contains(&arg) {
             args.next();
-        } else if arg == "--command" || arg.starts_with("--command=") || !arg.starts_with('-') {
-            return false;
-        } else if !arg.starts_with("--") && arg.contains('c') {
+        } else if !is_plain_option(arg) {
             return false;
         }
     }

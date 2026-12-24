@@ -572,20 +572,13 @@ impl Session {
                     // Its own thread, never the worker loop below. Dropped
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
-                    let period = poll.period;
                     let listed = mailbox.clone();
-                    let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
-                        status::StatusPoll::start(
-                            list,
-                            mailbox,
-                            shared.clone(),
-                            stopped.clone(),
-                            period,
-                        )
+                    let _statuses = poll
+                        .start(&backend, mailbox, shared.clone(), stopped.clone())
                         // The sidebar loses its statuses, not the session.
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 status poll"))
                         .ok()
-                    });
+                        .flatten();
                     let _previews = preview::PreviewThread::start(
                         &backend,
                         screens.clone(),

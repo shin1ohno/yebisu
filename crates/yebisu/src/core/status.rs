@@ -1,5 +1,5 @@
 //! Herdr 2 terminal statuses for the sidebar (plan v2 7.14), read by a
-//! poll on a thread of its own.
+//! poll on a thread of its own, which follows the core's events (`stream`).
 //!
 //! The worker loop that sends input and Resize never lists: `core.list`
 //! waits for its answer (herdr-core's call timeout, 10 s), and that wait
@@ -22,7 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often the statuses are listed.
+mod stream;
+
+/// How often the statuses are listed while the core sends no events.
 pub(crate) const STATUS_POLL: Duration = Duration::from_secs(1);
 /// How often a waiting poll checks that it should stop.
 const STOP_CHECK: Duration = Duration::from_millis(50);
@@ -37,6 +39,7 @@ pub(crate) const JOIN_BOUND: Duration = Duration::from_millis(500);
 pub(crate) const STALE_AFTER: u32 = 2;
 
 /// One listing: every terminal's raw status, or `None` when it failed.
+#[cfg(test)]
 pub(crate) type List = Box<dyn FnMut() -> Option<Vec<CoreStatus>> + Send>;
 
 /// Where a session's statuses come from.
@@ -61,7 +64,7 @@ pub(crate) struct PollPlan {
 }
 
 impl Default for PollPlan {
-    /// The application lists every second. Test builds start sessions with
+    /// The application follows the core. Test builds start sessions with
     /// no poll unless a test asks for one (review e85e B1).
     fn default() -> Self {
         Self {
@@ -75,9 +78,37 @@ impl Default for PollPlan {
 }
 
 impl PollPlan {
+    /// The running poll, or `None` when this plan has none. The application
+    /// follows the core's events and lists only to check them (`stream`).
+    pub(super) fn start(
+        self,
+        backend: &sheprd_core_client::CoreBackend,
+        mailbox: StatusMailbox,
+        inbox: Arc<Mutex<Live>>,
+        session_stop: Arc<AtomicBool>,
+    ) -> std::io::Result<Option<StatusPoll>> {
+        match &self.source {
+            StatusSource::Core => {
+                let (backend, period) = (backend.clone(), self.period);
+                StatusPoll::spawn(inbox, session_stop, move |stopped, changed| {
+                    stream::follow(&backend, &mailbox, period, stopped, changed);
+                })
+                .map(Some)
+            }
+            #[cfg(test)]
+            _ => {
+                let period = self.period;
+                self.listing(backend, &mailbox)
+                    .map(|list| StatusPoll::start(list, mailbox, inbox, session_stop, period))
+                    .transpose()
+            }
+        }
+    }
+
     /// The listing for `backend`, or `None` when this plan has no poll.
     /// The application's listing also keeps in `mailbox` what the same list
     /// says beside the statuses (`StatusMailbox::note`).
+    #[cfg(test)]
     pub(super) fn listing(
         self,
         backend: &sheprd_core_client::CoreBackend,
@@ -132,6 +163,8 @@ pub(crate) struct StatusMailbox {
     /// The last list described a terminal in a new way (`kin::Facts`), which
     /// the next `publish` reports as a change even with the same statuses.
     described: Arc<AtomicBool>,
+    /// Somebody waits for a newer list than the last one (`stream`).
+    wanted: Arc<AtomicBool>,
     /// The long commands that ended between two lists (`finished`).
     pub(super) commands: Arc<Mutex<super::finished::Commands>>,
 }
@@ -236,10 +269,11 @@ impl StatusMailbox {
     }
 
     /// What the last list says about `address`, when that list was asked for
-    /// after `since`; an older one cannot tell.
+    /// after `since`; an older one cannot tell, and a new one is asked for.
     pub(crate) fn seen_since(&self, address: &str, since: Instant) -> Option<Seen> {
         let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         if listing.asked.is_none_or(|asked| asked <= since) {
+            self.want_list();
             return None;
         }
         Some(if !listing.live.contains(address) {
@@ -328,6 +362,12 @@ impl StatusMailbox {
     pub(super) fn sizes(&self) -> (u64, Arc<Facts>) {
         let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         (listing.serial, listing.facts.clone())
+    }
+
+    /// Asks for a newer list than the last one, though no event says that
+    /// something changed.
+    pub(super) fn want_list(&self) {
+        self.wanted.store(true, Ordering::Release);
     }
 
     /// Keeps what `terminals`, one list of the core whose id and name are
@@ -468,6 +508,7 @@ impl StatusPoll {
     /// A change goes into `mailbox` and marks `inbox` dirty; `STALE_AFTER`
     /// failed lists in a row empty the mailbox, so the sidebar stops showing
     /// statuses nobody can confirm.
+    #[cfg(test)]
     pub(crate) fn start(
         mut list: List,
         mailbox: StatusMailbox,
@@ -475,37 +516,55 @@ impl StatusPoll {
         session_stop: Arc<AtomicBool>,
         period: Duration,
     ) -> std::io::Result<Self> {
+        Self::spawn(inbox, session_stop, move |stopped, changed| {
+            let mut failures = 0;
+            while !stopped() {
+                let update = match list() {
+                    Some(next) => {
+                        failures = 0;
+                        !stopped() && mailbox.publish(next)
+                    }
+                    None => {
+                        failures += 1;
+                        failures >= STALE_AFTER && !stopped() && mailbox.clear()
+                    }
+                };
+                if update {
+                    changed();
+                }
+                let mut waited = Duration::ZERO;
+                while waited < period && !stopped() {
+                    let step = STOP_CHECK.min(period - waited);
+                    std::thread::sleep(step);
+                    waited += step;
+                }
+            }
+        })
+    }
+
+    /// Runs `body` on the poll's thread. It returns once its first argument
+    /// says so, and calls the second after each change.
+    fn spawn(
+        inbox: Arc<Mutex<Live>>,
+        session_stop: Arc<AtomicBool>,
+        body: impl FnOnce(&dyn Fn() -> bool, &dyn Fn()) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let own = stop.clone();
         let (ended_tx, ended) = mpsc::channel::<()>();
-        let stopped = move || own.load(Ordering::Acquire) || session_stop.load(Ordering::Acquire);
         let thread = std::thread::Builder::new()
             .name("yebisu-core-status".into())
             .spawn(move || {
                 // Dropped when this thread ends: the guard's bounded wait.
                 let _ended = ended_tx;
-                let mut failures = 0;
-                while !stopped() {
-                    let changed = match list() {
-                        Some(next) => {
-                            failures = 0;
-                            !stopped() && mailbox.publish(next)
-                        }
-                        None => {
-                            failures += 1;
-                            failures >= STALE_AFTER && !stopped() && mailbox.clear()
-                        }
-                    };
-                    if changed && let Ok(mut live) = inbox.lock() {
+                let stopped =
+                    || own.load(Ordering::Acquire) || session_stop.load(Ordering::Acquire);
+                let changed = || {
+                    if let Ok(mut live) = inbox.lock() {
                         live.dirty = true;
                     }
-                    let mut waited = Duration::ZERO;
-                    while waited < period && !stopped() {
-                        let step = STOP_CHECK.min(period - waited);
-                        std::thread::sleep(step);
-                        waited += step;
-                    }
-                }
+                };
+                body(&stopped, &changed);
             })?;
         Ok(Self {
             stop,

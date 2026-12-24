@@ -339,13 +339,24 @@ pub(crate) fn agents_list(hosts: &[HostEntry]) -> Vec<AgentLine> {
 impl SidebarState {
     /// The same AGENTS order for surfaces outside the sidebar.
     pub(crate) fn ordered_agents(&self, hosts: &[HostEntry]) -> Vec<AgentLine> {
-        agents_list_with_pins(hosts, &|id, boot| self.pin_index(id, boot))
+        let pinned = |id: &AgentIdentity, boot: &str| self.pin_index(id, boot);
+        agents_list_placed(hosts, &pinned, &|row| self.place_of(row))
     }
 }
 
+#[cfg(test)]
 pub(super) fn agents_list_with_pins(
     hosts: &[HostEntry],
     pinned: &dyn Fn(&AgentIdentity, &str) -> Option<usize>,
+) -> Vec<AgentLine> {
+    agents_list_placed(hosts, pinned, &|row| row.status)
+}
+
+/// `place` is the status a row sorts by.
+fn agents_list_placed(
+    hosts: &[HostEntry],
+    pinned: &dyn Fn(&AgentIdentity, &str) -> Option<usize>,
+    place: &dyn Fn(&AgentRow) -> SidebarStatus,
 ) -> Vec<AgentLine> {
     let mut lines = hosts
         .iter()
@@ -353,7 +364,11 @@ pub(super) fn agents_list_with_pins(
             host.agents
                 .iter()
                 .filter(|line| line.row.status.is_agent())
-                .map(move |line| (pinned(&line.row.identity, &host.boot), line))
+                .map(move |line| {
+                    let mut row = line.row.clone();
+                    row.status = place(&row);
+                    (pinned(&line.row.identity, &host.boot), row, line)
+                })
         })
         .collect::<Vec<_>>();
     let host_rank = |id: &AgentIdentity| {
@@ -362,10 +377,8 @@ pub(super) fn agents_list_with_pins(
             .position(|host| host.host == id.host && host.kind == id.kind)
             .unwrap_or(usize::MAX)
     };
-    lines.sort_by(|(a_pin, a), (b_pin, b)| {
-        agent_order_in(&a.row, &b.row, &host_rank, *a_pin, *b_pin)
-    });
-    lines.into_iter().map(|(_, line)| line.clone()).collect()
+    lines.sort_by(|(a_pin, a, _), (b_pin, b, _)| agent_order_in(a, b, &host_rank, *a_pin, *b_pin));
+    lines.into_iter().map(|(_, _, line)| line.clone()).collect()
 }
 
 fn safe_caption(value: &str) -> Option<String> {

@@ -34,7 +34,11 @@ impl Store {
         let Value::Object(fields) = fields else {
             panic!("fields of {address}: {fields}");
         };
-        self.lock()
+        let mut state = self.lock();
+        if fields.contains_key("status") {
+            state.unheard.remove(address);
+        }
+        state
             .records
             .fields
             .entry(address.to_owned())

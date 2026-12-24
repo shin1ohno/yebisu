@@ -1,0 +1,110 @@
+//! A tap on a notification whose connection was given up in between.
+use super::*;
+use crate::shell::search::tests::{Receipts, connect, requests, terminal, wait};
+use gpui::{AppLifecyclePhase as Phase, Entity, TestAppContext, VisualTestContext};
+
+const PANE: &str = "w2:p2";
+
+/// Host A posted that `PANE` finished; then the app went to the background
+/// and came back, without a connection yet.
+fn returned<'a>(
+    cx: &'a mut TestAppContext,
+    boot: Option<&str>,
+) -> (Entity<Smoke>, Receipts, Instant, &'a mut VisualTestContext) {
+    let (view, receipts, cx) = terminal(cx);
+    let received = Instant::now();
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::System;
+        let snapshot = crate::board::snapshot(&this.terminal.live);
+        let current = snapshot.map(|s| s.boot_id.clone()).unwrap_or_default();
+        let target = TargetContext {
+            host: "A".into(),
+            herdr: crate::shell::HerdrKind::Herdr1,
+            generation: this.terminal.link.generation,
+            boot: boot.map_or(current, str::to_owned),
+            pane: Some(PANE.into()),
+            tab: None,
+            workspace: None,
+        };
+        let tag = "tag".into();
+        this.notifications.posted.push_back(Posted {
+            tag,
+            target,
+            received,
+        });
+        this.terminal.reconnect.automatic = false;
+        this.lifecycle(Phase::Background, cx);
+        this.lifecycle(Phase::Disconnected, cx);
+        assert!(!this.terminal.live.connected);
+        this.lifecycle(Phase::Active, cx);
+    });
+    (view, receipts, received, cx)
+}
+
+fn tap(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Instant) -> String {
+    view.update(cx, |this, cx| {
+        this.open_notification_at("tag", false, at, 30, cx);
+        this.notifications.status.clone()
+    })
+}
+
+fn focuses(receipts: &Receipts) -> usize {
+    let all = requests(receipts);
+    all.iter()
+        .filter(|request| request.contains("pane.focus") && request.contains(PANE))
+        .count()
+}
+
+#[gpui::test]
+fn review_14508582021_a_tap_after_the_return_opens_its_pane(cx: &mut TestAppContext) {
+    let (view, _old, received, cx) = returned(cx, None);
+    let receipts = connect(&view, cx, "A");
+    let status = tap(&view, cx, received + Duration::from_secs(60));
+    assert!(!status.contains("Stale"), "{status}");
+    assert_eq!(focuses(&receipts), 1);
+    // One tap opens one time.
+    let status = tap(&view, cx, received + Duration::from_secs(61));
+    assert!(status.contains("Stale"), "{status}");
+    assert_eq!(focuses(&receipts), 0);
+}
+
+#[gpui::test]
+fn a_tap_before_the_return_waits_for_it_and_dials_nothing(cx: &mut TestAppContext) {
+    let (view, _old, received, cx) = returned(cx, None);
+    let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
+    let status = tap(&view, cx, received + Duration::from_secs(1));
+    assert!(!status.contains("Stale"), "{status}");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, generation);
+        assert!(!this.setup.busy);
+    });
+    connect(&view, cx, "A");
+    view.update(cx, |this, cx| this.collect_notifications(cx));
+    wait(&view, cx, "the pane is opened", |this| {
+        let snapshot = crate::board::snapshot(&this.terminal.live);
+        snapshot.and_then(|s| s.focused_pane_id.as_deref()) == Some(PANE)
+    });
+}
+
+#[gpui::test]
+fn a_waiting_tap_ends_when_the_person_goes_on(cx: &mut TestAppContext) {
+    let (view, _old, received, cx) = returned(cx, None);
+    tap(&view, cx, received + Duration::from_secs(1));
+    view.update(cx, |this, _| this.note_person());
+    let receipts = connect(&view, cx, "A");
+    view.update(cx, |this, cx| this.collect_notifications(cx));
+    assert_eq!(focuses(&receipts), 0);
+}
+
+/// The daemon was started again: its panes are others, whatever their ids.
+/// Nor does a tap open anything five minutes after the event.
+#[gpui::test]
+fn a_tap_never_opens_another_boots_pane_or_an_old_one(cx: &mut TestAppContext) {
+    for (boot, seconds) in [(Some("boot-v0"), 60), (None, 301)] {
+        let (view, _old, received, cx) = returned(cx, boot);
+        let receipts = connect(&view, cx, "A");
+        let status = tap(&view, cx, received + Duration::from_secs(seconds));
+        assert!(status.contains("Stale"), "{status}");
+        assert_eq!(focuses(&receipts), 0);
+    }
+}

@@ -325,3 +325,105 @@ fn issue_767_an_agent_that_quit_is_not_working() {
         (None, Vec::new())
     );
 }
+
+/// The application's own source on a mock core whose `t1` works, with a
+/// list every `period` while it sends no events.
+struct Followed {
+    host: crate::core_mock::Host,
+    mailbox: StatusMailbox,
+    inbox: Arc<Mutex<Live>>,
+    _poll: StatusPoll,
+}
+
+impl Followed {
+    fn start(period: Duration) -> Self {
+        let host = crate::core_mock::Host::default();
+        host.doc().report_unheard("t1", report("working"));
+        let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        let (mailbox, inbox) = (StatusMailbox::default(), Arc::<Mutex<Live>>::default());
+        let source = StatusSource::Core;
+        let poll = PollPlan { source, period }
+            .start(&backend, mailbox.clone(), inbox.clone(), Arc::default())
+            .unwrap_or_else(|e| panic!("poll: {e}"))
+            .unwrap_or_else(|| panic!("a poll"));
+        let followed = Self {
+            host,
+            mailbox,
+            inbox,
+            _poll: poll,
+        };
+        followed.wait_for("working");
+        followed
+    }
+
+    /// The time until `t1` reads as `state` and the view is told to draw.
+    fn wait_for(&self, state: &str) -> Duration {
+        let (from, state) = (Instant::now(), report(state)["state"].clone());
+        wait_until("the state", || {
+            let latest = self.mailbox.latest().unwrap_or_default();
+            let t1 = latest.iter().find(|entry| entry.address == "t1");
+            let now = t1.and_then(|entry| entry.status.as_ref()).map(|s| s.state);
+            now == serde_json::from_value(state.clone()).ok()
+                && std::mem::take(
+                    &mut self
+                        .inbox
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .dirty,
+                )
+        });
+        from.elapsed()
+    }
+
+    fn lists(&self) -> usize {
+        let methods = self.host.doc().methods();
+        methods
+            .iter()
+            .filter(|method| *method == "terminal.list")
+            .count()
+    }
+}
+
+fn report(state: &str) -> serde_json::Value {
+    serde_json::json!({"app": "claude", "state": state})
+}
+
+/// The core says at once that an agent stopped; waiting for the next list
+/// would show it a second later, and a short state never.
+#[test]
+fn issue_379_a_change_is_shown_when_the_core_tells_it() {
+    // With this period a second list never comes to help.
+    let followed = Followed::start(Duration::from_secs(600));
+    for state in ["idle", "working", "blocked"] {
+        followed.host.doc().report("t1", report(state));
+        let took = followed.wait_for(state);
+        assert!(took < Duration::from_millis(900), "{state} took {took:?}");
+    }
+    assert_eq!(followed.lists(), 1);
+}
+
+#[test]
+fn issue_1597_an_idle_host_is_not_asked_again_and_again() {
+    let followed = Followed::start(Duration::from_millis(10));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(followed.lists(), 1, "the core tells the changes");
+    let doc = followed.host.doc();
+    doc.report("t1", report("idle"));
+    followed.wait_for("idle");
+    // A pulse that is over in 5 ms leaves the last state.
+    doc.report("t1", report("working"));
+    std::thread::sleep(Duration::from_millis(5));
+    doc.report("t1", report("done"));
+    followed.wait_for("done");
+    assert_eq!(followed.lists(), 1);
+    // Dropped events are made up for by one list.
+    doc.report_unheard("t1", report("error"));
+    doc.missed();
+    followed.wait_for("error");
+    assert_eq!(followed.lists(), 2);
+    // Without a stream the lists carry on.
+    doc.close_streams();
+    doc.report_unheard("t1", report("blocked"));
+    followed.wait_for("blocked");
+    wait_until("lists again", || followed.lists() > 5);
+}

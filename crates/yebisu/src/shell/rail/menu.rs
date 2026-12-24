@@ -10,14 +10,14 @@ use crate::{
         herdr2_frame::sidebar::CoreRow,
         host_menus::{HostMenuItem, MenuItemId, MenuScope},
         rename::RenameAnchor,
+        sidebar::long_press::beside,
         sidebar_status::SidebarStatus,
         style::{color, metric, radius, shadow, weight},
     },
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, LongPressEvent, MouseDownEvent,
-    Pixels, Point, Role, TouchPhase, Window, anchored, canvas, deferred, div, point, prelude::*,
-    px, rgb,
+    Pixels, Point, Role, TouchPhase, Window, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 use sheprd_commands::Command;
 use std::time::Duration;
@@ -257,7 +257,7 @@ impl Smoke {
                 .absolute()
                 .child(rail_menu_backdrop(cx))
                 .child(
-                    deferred(anchored().position(menu.at).snap_to_window().child(panel))
+                    deferred(beside(self.shell.sidebar.pressed, menu.at).child(panel))
                         .with_priority(1),
                 )
                 .into_any_element(),
@@ -583,6 +583,7 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
+                    this.shell.sidebar.pressed = Some(hitbox.bounds);
                     this.open_rail_menu(&item, event.start_position, window, cx);
                 });
                 window.prevent_default();

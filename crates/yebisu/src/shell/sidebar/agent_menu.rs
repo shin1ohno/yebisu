@@ -5,7 +5,11 @@
 //! row's swipe is here too (docs/parity.md). Rename is Herdr 1's only; Herdr
 //! 2's panes are not renamed (`shell/rename/herdr2.rs`), and its Open runs
 //! through the row's own `open_herdr2_row`.
-use super::{AgentIdentity, long_press::AGENT_MENU_WIDTH, view::SidebarTap};
+use super::{
+    AgentIdentity,
+    long_press::{AGENT_MENU_WIDTH, beside},
+    view::SidebarTap,
+};
 use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -18,7 +22,7 @@ use crate::{
         style::{color, metric, radius, shadow, text},
     },
 };
-use gpui::{AnyElement, Context, Pixels, Point, anchored, deferred, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Pixels, Point, deferred, div, prelude::*, px, rgb};
 use yebisu_parity::inbox::Action;
 
 /// An open agent menu: the row's identity and tap as drawn, and where the
@@ -193,7 +197,7 @@ impl Smoke {
         let menu = self.shell.sidebar.agent_menu.clone()?;
         let list = self.agent_menu_panel(&menu, cx)?;
         Some(
-            deferred(anchored().position(menu.at).snap_to_window().child(list))
+            deferred(beside(self.shell.sidebar.pressed, menu.at).child(list))
                 .with_priority(1)
                 .into_any_element(),
         )

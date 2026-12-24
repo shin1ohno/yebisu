@@ -69,7 +69,12 @@ fn a_helper_is_under_its_parent_and_moves_it_to_needs_you() {
             terminal("t3", Some("t1"), NeedsYou),
         ],
     );
-    let rows = families(&[entry], lines, "", &SidebarState::default());
+    let rows = families(
+        &[entry],
+        lines,
+        ("", &str::to_owned),
+        &SidebarState::default(),
+    );
     assert_eq!(drawn(&rows), [("t1", 0), ("t3", 1), ("t2", 0)]);
     assert_eq!(
         (rows[0].helpers, rows[0].helper_status),
@@ -94,7 +99,12 @@ fn a_plain_shell_is_listed_only_under_the_agent_that_started_it() {
             terminal("t4", Some("t3"), NoStatus),
         ],
     );
-    let rows = families(&[entry], lines, "", &SidebarState::default());
+    let rows = families(
+        &[entry],
+        lines,
+        ("", &str::to_owned),
+        &SidebarState::default(),
+    );
     assert_eq!(drawn(&rows), [("t1", 0), ("t2", 1)]);
     assert_eq!(rows[1].line.shown, "title of t2");
 }
@@ -110,7 +120,12 @@ fn a_circle_of_parents_loses_no_row() {
             terminal("t4", Some("gone"), Working),
         ],
     );
-    let rows = families(&[entry], lines, "", &SidebarState::default());
+    let rows = families(
+        &[entry],
+        lines,
+        ("", &str::to_owned),
+        &SidebarState::default(),
+    );
     let mut panes = drawn(&rows)
         .into_iter()
         .map(|(pane, _)| pane)
@@ -131,7 +146,12 @@ fn a_helper_never_goes_under_another_hosts_or_spaces_agent() {
         ],
     );
     let lines = first.into_iter().chain(second).collect();
-    let rows = families(&[one, two], lines, "", &SidebarState::default());
+    let rows = families(
+        &[one, two],
+        lines,
+        ("", &str::to_owned),
+        &SidebarState::default(),
+    );
     assert!(rows.iter().all(|row| row.depth == 0), "{:?}", drawn(&rows));
 }
 
@@ -153,15 +173,18 @@ fn folded_helpers_leave_the_list_until_a_query_names_one() {
         .map(|line| line.row.identity.clone())
         .unwrap_or_else(|| panic!("t1"));
     state.toggle_family(&parent);
-    let rows = families(&hosts, lines.clone(), "", &state);
+    let rows = families(&hosts, lines.clone(), ("", &str::to_owned), &state);
     assert_eq!(drawn(&rows), [("t1", 0), ("t3", 0)]);
     assert!(rows[0].folded);
     assert_eq!(rows[0].helpers, 1);
     // The parent stays for the helper that matches; the others go.
-    let rows = families(&hosts, lines.clone(), "title t2", &state);
+    let rows = families(&hosts, lines.clone(), ("title t2", &str::to_owned), &state);
     assert_eq!(drawn(&rows), [("t1", 0), ("t2", 1)]);
     state.forget_host("pro-dev");
-    assert_eq!(families(&hosts, lines, "", &state).len(), 3);
+    assert_eq!(
+        families(&hosts, lines, ("", &str::to_owned), &state).len(),
+        3
+    );
 }
 
 /// Under headings a helper stays with the agent that started it, also when
@@ -186,7 +209,12 @@ fn headings_keep_a_helper_under_its_parent() {
     }
     entry.agents = lines.clone();
     let hosts = [entry];
-    let rows = families(&hosts, lines, "", &SidebarState::default());
+    let rows = families(
+        &hosts,
+        lines,
+        ("", &str::to_owned),
+        &SidebarState::default(),
+    );
     let shown = |by| {
         let name = |host: &str| HostName::new(host);
         grouped(rows.clone(), by, &hosts, name)

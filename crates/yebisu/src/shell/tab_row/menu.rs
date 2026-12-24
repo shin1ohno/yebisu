@@ -9,13 +9,12 @@ use crate::{
     shell::{
         close_ask::Shown,
         rename::{RenameAnchor, RenameObject, RenameTarget},
-        sidebar::long_press::row_press_layer,
+        sidebar::long_press::{beside, row_press_layer},
         style::{color, metric, radius, shadow, text, weight},
     },
 };
 use gpui::{
-    AnyElement, Context, FontWeight, Pixels, Point, Role, anchored, deferred, div, prelude::*, px,
-    rgb,
+    AnyElement, Context, FontWeight, Pixels, Point, Role, deferred, div, prelude::*, px, rgb,
 };
 
 /// The menu's width (canvas 34).
@@ -254,7 +253,7 @@ impl Smoke {
                     })),
             );
         Some(
-            deferred(anchored().position(menu.at).snap_to_window().child(list))
+            deferred(beside(self.shell.sidebar.pressed, menu.at).child(list))
                 .with_priority(1)
                 .into_any_element(),
         )

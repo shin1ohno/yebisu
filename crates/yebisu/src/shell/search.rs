@@ -514,6 +514,7 @@ impl Smoke {
             return;
         };
         let opened = match target {
+            results::RowTarget::Host(host) => self.open_found_host(host, cx),
             results::RowTarget::Herdr1(tap) => self.sidebar_tap(tap),
             results::RowTarget::Herdr2 {
                 host,

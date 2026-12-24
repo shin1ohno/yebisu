@@ -167,3 +167,192 @@ fn issue_773_an_agent_that_quit_leaves_the_list() {
     assert_eq!(agy(Some(script)).len(), 1);
     assert_eq!(agy(None).len(), 1);
 }
+
+/// A live terminal that reported nothing, with what runs in it.
+fn silent(address: &str, argv: &[&str]) -> Value {
+    json!({"address": address, "argv": ["zsh"],
+        "foreground": {"pid": 77, "name": argv[0], "argv": argv}})
+}
+
+/// Each agent of the list as `address: name (icon, status)`.
+fn agents(terminals: &[Value]) -> Vec<String> {
+    let lines = draw(terminals);
+    let line = |line: &AgentLine| {
+        let (row, shown) = (&line.row, &line.shown);
+        let (pane, icon) = (&row.identity.pane, row.icon);
+        format!("{pane}: {shown} ({icon:?}, {})", row.status.label())
+    };
+    lines.iter().map(line).collect()
+}
+
+#[test]
+fn issue_1711_a_running_cursor_agent_is_listed_without_a_report() {
+    let list = [
+        silent("t8", &["zsh"]),
+        silent("t9", &["/usr/local/bin/cursor-agent"]),
+    ];
+    assert_eq!(agents(&list), ["t9: cursor (Cursor, Unknown)"]);
+}
+
+#[test]
+fn issue_1131_copilot_on_another_machine_is_listed() {
+    let list = [silent("sbx/t1", &["copilot"]), silent("sbx/t2", &["-zsh"])];
+    assert_eq!(agents(&list), ["sbx/t1: copilot (Copilot, Unknown)"]);
+}
+
+#[test]
+fn issue_921_gemini_is_listed_beside_an_agent_that_reports() {
+    let claude = json!({"address": "t1", "status": {"state": "working", "app": "claude-code"}});
+    let list = [
+        claude,
+        silent("t2", &["gemini"]),
+        silent("t3", &["-zsh"]),
+        silent("t4", &["node", "/usr/local/bin/opencode"]),
+    ];
+    assert_eq!(
+        agents(&list),
+        [
+            "t1: claude-code (Claude, Working)",
+            "t2: gemini (Gemini, Unknown)",
+            "t4: opencode (OpenCode, Unknown)"
+        ]
+    );
+}
+
+#[test]
+fn issue_826_cursor_beside_a_shell_in_one_tab_is_the_only_agent() {
+    let list = [
+        silent("t1", &["/usr/local/bin/cursor-agent"]),
+        silent("t2", &["-zsh"]),
+    ];
+    assert_eq!(agents(&list), ["t1: cursor (Cursor, Unknown)"]);
+    // The space says so too, and its dot is not that of a waiting agent.
+    let (spaces, _) = draw_in(&alpha(&[&["t1", "t2"]]), &SidebarState::default(), &list);
+    assert_eq!(spaces[0].detail, "cursor · Unknown");
+    assert!(!spaces[0].needs_you);
+}
+
+#[test]
+fn issue_613_cursor_started_as_agent_is_listed() {
+    let agent = [
+        "/home/u/.local/bin/agent",
+        "--use-system-ca",
+        "/home/u/.local/share/cursor-agent/versions/1/index.js",
+    ];
+    let list = [
+        silent("t1", &agent),
+        silent("t2", &["agent", "--serve"]),
+        silent("t3", &["zsh"]),
+    ];
+    assert_eq!(agents(&list), ["t1: cursor (Cursor, Unknown)"]);
+}
+
+#[test]
+fn issue_98_only_known_agents_are_listed_without_a_report() {
+    let claude = json!({"address": "t8", "status": {"state": "working", "app": "claude-code"}});
+    let list = [
+        silent("t5", &["cursor-agent"]),
+        silent("t6", &["zsh"]),
+        silent("t7", &["vim", "claude"]),
+        claude,
+    ];
+    let state = SidebarState::default();
+    let host = connected_host(
+        "pro-dev",
+        &StatusMailbox::default().note_now(&wire(&list)),
+        &state,
+    );
+    let shown = crate::shell::sidebar::model::agents_list(&[host]);
+    assert_eq!(
+        states(&shown),
+        [
+            ("t8", SidebarStatus::Working),
+            ("t5", SidebarStatus::Unknown)
+        ]
+    );
+    assert_eq!(shown[1].row.icon, AgentIcon::Cursor);
+}
+
+#[test]
+fn issue_343_an_agent_that_takes_its_report_back_stays_while_it_runs() {
+    let list = |status: Value, program: &str| {
+        let mut terminal = silent("t15", &[program]);
+        terminal["status"] = status;
+        agents(&[terminal])
+    };
+    let idle = json!({"app": "claude", "state": "idle"});
+    assert_eq!(list(idle, "claude"), ["t15: claude (Claude, Idle)"]);
+    assert_eq!(
+        list(Value::Null, "claude"),
+        ["t15: claude (Claude, Unknown)"]
+    );
+    assert!(list(Value::Null, "zsh").is_empty());
+}
+
+#[test]
+fn issue_1298_a_finished_agent_is_not_done_while_its_helper_works() {
+    let agent = |address: &str, parent: Option<&str>, state: &str| json!({"address": address, "parent": parent, "status": {"app": "claude", "state": state}});
+    let (catalog, state) = (alpha(&[&["t1"]]), SidebarState::default());
+    let parent = |helper: &str, own: &str| {
+        let list = [agent("t1", None, own), agent("t2", Some("t1"), helper)];
+        let (_, lines) = draw_in(&catalog, &state, &list);
+        lines[0].row.status
+    };
+    assert_eq!(parent("working", "done"), SidebarStatus::Working);
+    assert_eq!(parent("blocked", "done"), SidebarStatus::Working);
+    assert_eq!(parent("idle", "done"), SidebarStatus::Done);
+    assert_eq!(parent("working", "blocked"), SidebarStatus::NeedsYou);
+    // A helper of a helper counts too, and a circle holds nothing back.
+    let deep = [
+        agent("t1", None, "done"),
+        agent("t2", Some("t1"), "idle"),
+        agent("t3", Some("t2"), "working"),
+    ];
+    let (_, lines) = draw_in(&catalog, &state, &deep);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.row.status == SidebarStatus::Working)
+    );
+    let circle = [
+        agent("t5", Some("t6"), "done"),
+        agent("t6", Some("t5"), "working"),
+    ];
+    let (_, lines) = draw_in(&catalog, &state, &circle);
+    assert_eq!(
+        states(&lines),
+        [("t5", SidebarStatus::Done), ("t6", SidebarStatus::Working)]
+    );
+}
+
+#[test]
+fn issue_460_a_helper_without_a_pane_marks_its_parents_space() {
+    let agent = |address: &str, parent: Option<&str>, state: &str| json!({"address": address, "parent": parent, "status": {"app": "claude", "state": state}});
+    let mark = |list: &[Value]| {
+        let (spaces, _) = draw_in(&alpha(&[&["t1"]]), &SidebarState::default(), list);
+        (spaces[0].dot, spaces[0].needs_you)
+    };
+    let mut list = vec![agent("t1", None, "done"), agent("t9", None, "working")];
+    assert_eq!(
+        mark(&list),
+        (SidebarStatus::Done, false),
+        "t9 is nobody's helper"
+    );
+    list.push(agent("t5", Some("t1"), "working"));
+    assert_eq!(mark(&list), (SidebarStatus::Working, false));
+    list.push(agent("t6", Some("t5"), "blocked"));
+    assert_eq!(mark(&list), (SidebarStatus::NeedsYou, true));
+}
+
+/// A plain shell that started the helper has no row, but its space has.
+#[test]
+fn a_helper_that_a_shell_started_counts_in_the_shells_space() {
+    let list = [
+        json!({"address": "t1"}),
+        json!({"address": "t2", "parent": "t1", "status": {"state": "blocked"}}),
+    ];
+    let (spaces, lines) = draw_in(&alpha(&[&["t1"]]), &SidebarState::default(), &list);
+    assert!(spaces[0].needs_you);
+    let host = crate::hosts::HostName::new("pro-dev");
+    assert_eq!(lines[0].place(&host), "alpha · pro-dev");
+}

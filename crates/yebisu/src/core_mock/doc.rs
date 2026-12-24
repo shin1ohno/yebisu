@@ -28,6 +28,9 @@ enum Event {
     },
     #[cfg(test)]
     Missed,
+    /// One terminal's event: its address, type and data.
+    #[cfg(test)]
+    Terminal(String, &'static str, Value),
 }
 
 #[derive(Default)]
@@ -45,6 +48,12 @@ pub(super) struct State {
     /// The columns each terminal was last resized to.
     #[cfg(test)]
     columns: BTreeMap<String, u16>,
+    /// Terminals whose last status no event said of itself.
+    #[cfg(test)]
+    pub(super) unheard: std::collections::BTreeSet<String>,
+    /// The subscribed channels end, and no new one is given, while set.
+    #[cfg(test)]
+    streams_closed: bool,
     /// Finished terminals and why, listed with `terminal.list {all: true}`.
     finished: BTreeMap<String, String>,
     /// `terminal.list`s still to fail.
@@ -291,6 +300,17 @@ impl Store {
         self.lock().events.len()
     }
 
+    /// Whether the status of `address` is not told by its record.
+    pub(super) fn unheard(&self, address: &str) -> bool {
+        #[cfg(test)]
+        return self.lock().unheard.contains(address);
+        #[cfg(not(test))]
+        {
+            let _ = address;
+            false
+        }
+    }
+
     /// The event lines after `seen`, which moves past them.
     pub(crate) fn events_after(&self, seen: &mut usize) -> Vec<Vec<u8>> {
         let state = self.lock();
@@ -308,6 +328,10 @@ impl Store {
                     #[cfg(test)]
                     Event::Missed => json!({"jsonrpc": "2.0", "method": "missed",
                     "params": {"seq": seq, "terminals": []}}),
+                    #[cfg(test)]
+                    Event::Terminal(address, kind, data) => json!({"jsonrpc": "2.0",
+                    "method": "event", "params": {"seq": seq, "type": kind,
+                        "terminal": address, "data": data}}),
                 };
                 format!("{line}\n").into_bytes()
             });
@@ -488,6 +512,30 @@ impl Store {
     /// A write whose event never arrives (a stream that dropped it).
     pub(crate) fn set_silent(&self, value: Value) -> u64 {
         self.write(APP, value, false)
+    }
+
+    /// `address` reports `status` from now on, and the subscribed connections
+    /// hear of it.
+    pub(crate) fn report(&self, address: &str, status: Value) {
+        self.report_unheard(address, status.clone());
+        let data = json!({"reported": true, "status": status});
+        let event = Event::Terminal(address.to_owned(), "status", data);
+        self.lock().events.push(event);
+    }
+
+    /// The same without the event (it was dropped).
+    pub(crate) fn report_unheard(&self, address: &str, status: Value) {
+        self.describe(address, json!({"status": status}));
+        self.lock().unheard.insert(address.to_owned());
+    }
+
+    /// Ends every subscribed channel; the connection stays.
+    pub(crate) fn close_streams(&self) {
+        self.lock().streams_closed = true;
+    }
+
+    pub(crate) fn streams_closed(&self) -> bool {
+        self.lock().streams_closed
     }
 
     /// The subscribed connections hear that events were dropped.

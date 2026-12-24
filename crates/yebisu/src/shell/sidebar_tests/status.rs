@@ -3,12 +3,12 @@ use crate::shell::sidebar_status::from_agent_status;
 use sheprd_client::protocol::AgentStatus;
 
 #[test]
-fn sidebar_status_has_seven_values() {
+fn sidebar_status_has_eight_values() {
     let all = SidebarStatus::ALL;
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 8);
     let mut ranks = all.iter().map(|s| s.rank()).collect::<Vec<_>>();
     ranks.dedup();
-    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7]);
     let labels = all.iter().map(|s| s.label()).collect::<Vec<_>>();
     assert_eq!(
         labels,
@@ -17,6 +17,7 @@ fn sidebar_status_has_seven_values() {
             "Error",
             "Working",
             "Done",
+            "Background",
             "Idle",
             "Unknown",
             "No status"

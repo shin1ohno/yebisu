@@ -38,7 +38,7 @@ impl Smoke {
             }
             AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => {
                 self.notifications.active = false;
-                self.notifications.invalidate();
+                self.notifications.leave();
                 for terminal in self.board.terminals_mut(&mut self.terminal) {
                     terminal.live.notifications.clear();
                 }
