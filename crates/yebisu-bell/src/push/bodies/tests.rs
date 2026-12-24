@@ -1,0 +1,126 @@
+use super::*;
+use p256::{SecretKey, ecdsa::SigningKey};
+use std::sync::Arc;
+use yebisu_bell_core::{
+    card::{Draft, Kind, Reply},
+    id::{EvidenceHash, PushId, QuestionId},
+    notice::{AlertType, MAX_PAYLOAD, open_activity, open_alert},
+    trust::PublicKey,
+};
+
+fn card() -> Card {
+    let draft = Draft {
+        question: QuestionId::from_bytes([3; 16]),
+        host: HostId::from_bytes([1; 32]),
+        host_name: "host".to_owned(),
+        agent: "claude".to_owned(),
+        place: "place".to_owned(),
+        kind: Kind::Text,
+        title: "title".to_owned(),
+        body: "body".to_owned(),
+        parts: Vec::new(),
+        reply: Reply::Unlocked,
+        evidence: EvidenceHash::from_bytes([0; 32]),
+        asked_ms: 1_000,
+        expires_ms: 5_000_000,
+    };
+    draft.finish().unwrap()
+}
+
+/// Opens what [`Notices`] makes, as a device does.
+struct Phone {
+    key: SecretKey,
+    seal: PublicKey,
+}
+
+impl Phone {
+    fn new() -> Self {
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).unwrap();
+        let signing = SigningKey::from_slice(&bytes).unwrap();
+        let point = signing.verifying_key().to_sec1_point(false);
+        Self {
+            key: SecretKey::from_slice(&bytes).unwrap(),
+            seal: PublicKey::from_point(point.as_bytes()).unwrap(),
+        }
+    }
+
+    fn addressed(&self) -> Addressed<'_> {
+        Addressed {
+            seal: &self.seal,
+            push: PushId::from_bytes([5; 16]),
+            seq: 41,
+            open: 2,
+            now_ms: 2_000_000,
+        }
+    }
+}
+
+const HUB: Notices = Notices {
+    hub: HostId::from_bytes([0xab; 32]),
+};
+
+#[test]
+fn a_question_and_its_end_open_on_the_device() {
+    let (phone, card) = (Phone::new(), card());
+    let to = phone.addressed();
+    let ask = HUB.ask(&to, &card).unwrap();
+    let opened = open_alert(&phone.key, &ask.body).unwrap();
+    assert_eq!(opened.kind, AlertType::Ask);
+    assert_eq!(opened.card, Some(card.clone()));
+    assert_eq!((opened.seq, opened.open, opened.push), (41, 2, to.push));
+    assert_eq!(
+        (ask.push_type, ask.priority),
+        (PushType::Alert, Priority::Now)
+    );
+    assert_eq!((ask.id, ask.expires_s), (to.push, 5_000));
+
+    let gone = HUB.gone(&to, &card, Closed::Answered).unwrap();
+    let opened = open_alert(&phone.key, &gone.body).unwrap();
+    assert_eq!(opened.kind, AlertType::Gone);
+    assert_eq!(opened.result, Some(Closed::Answered));
+    assert!(gone.collapse_id.is_some());
+    assert_eq!(gone.collapse_id, ask.collapse_id);
+    assert!(gone.expires_s > ask.expires_s);
+
+    // Every push has randomness of its own.
+    assert_ne!(HUB.ask(&to, &card).unwrap().body, ask.body);
+    assert!(open_alert(&Phone::new().key, &ask.body).is_err());
+}
+
+#[test]
+fn only_the_start_of_an_activity_alerts() {
+    let phone = Phone::new();
+    let to = phone.addressed();
+    let view = ActivityView {
+        card: Some(Arc::new(card())),
+        open: 1,
+        ..ActivityView::default()
+    };
+    let table = [
+        (ActivityStep::Start, true, "start", Priority::Now),
+        (ActivityStep::Update, true, "update", Priority::Now),
+        (
+            ActivityStep::Update,
+            false,
+            "update",
+            Priority::WhenConvenient,
+        ),
+        (ActivityStep::End, true, "end", Priority::Now),
+    ];
+    for (step, urgent, event, priority) in table {
+        let push = HUB.activity(&to, step, &view, urgent).unwrap();
+        assert_eq!(
+            (push.push_type, push.priority),
+            (PushType::LiveActivity, priority)
+        );
+        assert!(push.body.len() <= MAX_PAYLOAD);
+        let body: serde_json::Value = serde_json::from_slice(&push.body).unwrap();
+        assert_eq!(body["aps"]["event"], event);
+        assert_eq!(body["aps"]["alert"].is_null(), step != ActivityStep::Start);
+        assert!(body["aps"]["alert"]["sound"].is_null());
+        assert_eq!(body["aps"]["content-state"]["seq"], 41);
+        let opened = open_activity(&phone.key, &push.body).unwrap();
+        assert_eq!(opened.card.as_ref(), view.card.as_deref());
+    }
+}

@@ -12,7 +12,8 @@
 //!
 //! - [`source`]: finds waiting agents and hands answers to them;
 //! - [`origin`]: owns the desk of this host's questions and its record;
-//! - [`apns`]: carries pushes to Apple;
+//! - [`push`]: decides what each device is told, in which order, and records it;
+//!   [`apns`] carries it to Apple;
 //! - `hub`: devices, pushes and the phone-facing server;
 //! - `link`: the same origin interface over the network, for other hosts.
 
@@ -20,6 +21,7 @@ pub mod apns;
 pub mod clock;
 mod error;
 pub mod origin;
+pub mod push;
 pub mod source;
 
 pub use error::{Error, Result};
