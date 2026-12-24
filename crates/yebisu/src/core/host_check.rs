@@ -52,7 +52,8 @@ pub(crate) struct Found {
 pub(crate) fn found(host: &str) -> Result<Found> {
     let herdr2 = installed(host)?;
     Ok(Found {
-        herdr1: check(host, HERDR1_CHECK)?,
+        // Herdr 2 opens without it, so its failure hides no Herdr 2.
+        herdr1: !herdr2 && check(host, HERDR1_CHECK)?,
         herdr2,
     })
 }
