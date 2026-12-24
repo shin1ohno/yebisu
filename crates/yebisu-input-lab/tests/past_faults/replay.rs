@@ -131,8 +131,14 @@ pub fn play(name: &str, record: &Value) -> Run {
         }
         run.apply(name, &word, step);
         run.sim.next = None;
+        let mut answers = 0;
         while let Some(step) = (!flag("exact")).then(|| own(&run.sim)).flatten() {
             run.apply(name, &format!("{word}, then {step:?}"), step);
+            answers += 1;
+            assert!(
+                answers < 32,
+                "{name}: {word}: UIKit and the app never come to rest"
+            );
         }
     }
     assert_eq!(run.sim.probe(), [], "{name}: afterwards");
