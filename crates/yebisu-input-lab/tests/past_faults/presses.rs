@@ -50,9 +50,9 @@ fn f30_a_moment_without_held_keys_frees_no_repeat() {
     };
     let escape = Stroke::new("escape", Mods::NONE);
     core.key_down(&escape, false, &mut NoKeys);
-    core.observe::<()>(native(true));
-    core.observe::<()>(native(false));
-    core.observe::<()>(native(true));
+    core.observe::<()>(native(1));
+    core.observe::<()>(native(0));
+    core.observe::<()>(native(1));
     let (answer, out) = core.key_down(&escape, true, &mut NoKeys);
     assert_eq!((answer, out), (Answer::Taken, Vec::new()));
 }
@@ -122,7 +122,7 @@ fn f48_a_chord_works_from_every_keyboard() {
     let mut core = at_terminal(keys);
     let (_, mut out) = core.key_down(&control_a, false, keys);
     out.extend(core.key_up("a"));
-    let (first, _) = core.ime_press(keys);
+    let (first, _) = core.ime_press(false, keys);
     assert!(!first, "the second key is the app's");
     out.extend(core.mark(None, "c", None, keys));
     only_the_command(out);

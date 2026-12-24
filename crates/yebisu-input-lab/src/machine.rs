@@ -7,6 +7,7 @@ use yebisu_input::{Answer, Item, Stroke};
 use crate::{
     app::{App, Surface, Term},
     step::Step,
+    uikit::Timing,
 };
 
 /// What the input code does to the world outside it.
@@ -48,8 +49,7 @@ pub enum Replaced {
 }
 
 pub trait Machine: Clone + Eq + Hash + Send {
-    /// `late`: UIKit types a press from the main queue.
-    fn new(app: &App, late: bool) -> Self;
+    fn new(app: &App, timing: Timing) -> Self;
 
     /// `app` changed by `step`.
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out>;
@@ -61,6 +61,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
     /// The Control key went down.
     fn control_down(&mut self) {}
+    /// Whether the app makes UIKit deliver what it holds before `quiet`.
+    fn drains(&mut self) -> bool {
+        true
+    }
     /// `Timing::Announced`: UIKit got a press the app was not asked about.
     fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
         Vec::new()
@@ -76,10 +80,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
 
     /// Whether the text view is first responder and a hardware key is down,
     /// as the app can read at any time.
-    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: bool) -> Vec<Out> {
+    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: usize) -> Vec<Out> {
         Vec::new()
     }
-    fn quiet(&mut self, app: &App) -> Vec<Out>;
+    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
     /// The frames after a step were drawn. Called once at the end of every

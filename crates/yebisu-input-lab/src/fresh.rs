@@ -1,14 +1,15 @@
 //! The new input code: `yebisu_input::Core` with the thin layer the app puts
 //! around it.
 use yebisu_input::{
-    Accept, Answer, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer, LayerId, Mods,
-    Native, Options, Place, Route, Stroke, Where, World,
+    Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
+    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
 };
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
     machine::{Machine, Out},
     step::Step,
+    uikit::Timing,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,7 +51,7 @@ impl Keymap for Keys {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Fresh {
     core: Core<Term>,
-    late: bool,
+    arrival: Arrival,
 }
 
 const FIELDS: u16 = 4;
@@ -87,7 +88,7 @@ fn layer(open: &Open) -> Layer {
 }
 
 /// What the app tells the core.
-fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
+fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
     let front = app.front();
     let dest = match (app.link, app.asked, front) {
         (Link::Up, Some(name), _) => Dest::Expected(request(name)),
@@ -95,7 +96,8 @@ fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
         (Link::Up, None, Some(term)) => Dest::Live(term),
         _ => Dest::Gone,
     };
-    let answers = (step == Some(Step::Answer)).then(|| request(app.shown));
+    let answered = (step == Some(Step::Answer)).then_some(app.shown);
+    let answers = answered.map(|name| (request(name), app.term(name)));
     let named = match &dest {
         Dest::Pending(term) | Dest::Live(term) => Some(*term),
         Dest::Gone | Dest::Expected(_) => None,
@@ -103,7 +105,8 @@ fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
     World {
         layers: app.open.iter().map(layer).collect(),
         dest,
-        answers,
+        answers: answers.into_iter().collect(),
+        waits: app.older.map(request).into_iter().collect(),
         reach: [Name::A, Name::B, Name::Popup, Name::Other]
             .into_iter()
             .map(|name| app.term(name))
@@ -111,7 +114,7 @@ fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
             .collect(),
         options: Options {
             report_all: app.report_all,
-            text_is_late: late,
+            arrival,
             ..Options::default()
         },
     }
@@ -156,10 +159,15 @@ impl Fresh {
 }
 
 impl Machine for Fresh {
-    fn new(app: &App, late: bool) -> Self {
+    fn new(app: &App, timing: Timing) -> Self {
         let mut core = Core::default();
-        core.sync(world(app, None, late), &mut Self::keys(app));
-        Self { core, late }
+        let arrival = match timing {
+            Timing::Pad => Arrival::AnyTime,
+            Timing::Queued | Timing::Announced => Arrival::NextTurn,
+            Timing::AtOnce => Arrival::InPress,
+        };
+        core.sync(world(app, None, arrival), &mut Self::keys(app));
+        Self { core, arrival }
     }
 
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out> {
@@ -169,7 +177,7 @@ impl Machine for Fresh {
         }
         let effects = self
             .core
-            .sync(world(app, Some(step), self.late), &mut Self::keys(app));
+            .sync(world(app, Some(step), self.arrival), &mut Self::keys(app));
         self.outs(effects)
     }
     fn tap_field(&mut self, app: &App, field: u8) -> Vec<Out> {
@@ -198,12 +206,15 @@ impl Machine for Fresh {
     fn control_down(&mut self) {
         self.core.control_down();
     }
+    fn drains(&mut self) -> bool {
+        self.core.drains()
+    }
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         let effects = self.core.forwarded_press(repeat);
         self.outs(effects)
     }
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, effects) = self.core.ime_press(&mut Self::keys(app));
+        let (first, effects) = self.core.ime_press(false, &mut Self::keys(app));
         (first, self.outs(effects))
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {
@@ -226,15 +237,15 @@ impl Machine for Fresh {
         self.outs(effects)
     }
 
-    fn observe(&mut self, _: &App, responder: bool, keys_down: bool) -> Vec<Out> {
+    fn observe(&mut self, _: &App, responder: bool, keys_down: usize) -> Vec<Out> {
         let effects = self.core.observe(Native {
             responder,
             keys_down,
         });
         self.outs(effects)
     }
-    fn quiet(&mut self, app: &App) -> Vec<Out> {
-        let effects = self.core.quiet(&mut Self::keys(app));
+    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
+        let effects = self.core.quiet(delivered, &mut Self::keys(app));
         self.outs(effects)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {

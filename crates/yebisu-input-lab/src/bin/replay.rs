@@ -1,7 +1,8 @@
-//! `cargo run --release -p yebisu-input-lab --bin replay ipad|mac|burst new|old step...`
+//! `cargo run --release -p yebisu-input-lab --bin replay ipad|mac|burst|once new|old step...`
 //!
 //! Plays one order, step names as in `web::step`, and prints what arrived,
-//! what went wrong and what the state says after each step.
+//! what went wrong and what the state says after each step. With
+//! YEBISU_LAB_STATE set it prints the whole state of the input code too.
 use yebisu_input_lab::{
     app::App, fresh::Fresh, legacy::Legacy, machine::Machine, sim::Sim, uikit::Timing, web,
 };
@@ -12,7 +13,8 @@ fn main() {
     let timing = match word(0) {
         "mac" => Timing::Queued,
         "burst" => Timing::Announced,
-        _ => Timing::AtOnce,
+        "once" => Timing::AtOnce,
+        _ => Timing::Pad,
     };
     let steps = args.get(2..).unwrap_or_default();
     if word(1) == "old" {
@@ -22,7 +24,7 @@ fn main() {
     }
 }
 
-fn play<M: Machine>(timing: Timing, steps: &[String]) {
+fn play<M: Machine + std::fmt::Debug>(timing: Timing, steps: &[String]) {
     let mut sim = Sim::<M>::new(App::default(), timing);
     for name in steps {
         let Some(step) = web::step(name) else {
@@ -42,5 +44,8 @@ fn play<M: Machine>(timing: Timing, steps: &[String]) {
             sim.uikit.queue,
             sim.probe()
         );
+        if std::env::var_os("YEBISU_LAB_STATE").is_some() {
+            println!("    {:?}", sim.input);
+        }
     }
 }

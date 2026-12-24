@@ -94,11 +94,16 @@ pub enum Effect<T, C> {
 }
 
 impl<T, C> Effect<T, C> {
-    /// Whether the app may show the cursor somewhere else after it.
+    /// Whether the app may show the cursor somewhere else after it, or
+    /// change the text at it.
     pub(crate) fn may_move(&self) -> bool {
         matches!(
             self,
-            Self::Run(..) | Self::Field(_, FieldEvent::Submit(_) | FieldEvent::Cancel)
+            Self::Run(..)
+                | Self::Field(
+                    _,
+                    FieldEvent::Submit(_) | FieldEvent::Cancel | FieldEvent::Paste
+                )
         )
     }
 }

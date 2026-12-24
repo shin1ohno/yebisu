@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -55,7 +55,8 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let timing = match word(3) {
         "mac" => Timing::Queued,
         "burst" => Timing::Announced,
-        _ => Timing::AtOnce,
+        "once" => Timing::AtOnce,
+        _ => Timing::Pad,
     };
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
@@ -70,7 +71,7 @@ fn run<M: Machine + Sync>(past_faults: bool) {
             }
             // Typing on glass is searched with and without a hardware
             // keyboard next to it.
-            let soft = groups.contains(&Group::Soft) && timing == Timing::AtOnce;
+            let soft = groups.contains(&Group::Soft) && !timing.is_mac();
             for hardware in if soft { vec![true, false] } else { vec![true] } {
                 scopes.push(Scope {
                     name: format!("{} {groups:?} hardware {hardware}", surface.name()),

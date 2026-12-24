@@ -11,7 +11,7 @@ use crate::{
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Source, Step},
-    uikit::Timing,
+    uikit::{Job, Timing},
 };
 
 /// A letter typed while the input source composes. The page draws a run of
@@ -60,6 +60,8 @@ pub fn step(name: &str) -> Option<Step> {
         "accept-twice" => Step::AcceptTwice,
         "abandon" => Step::Abandon,
         "turn" => Step::Turn,
+        "quiet" => Step::Quiet,
+        "remark" => Step::Remark,
         "told" => Step::Told(match object {
             "commits" => Reset::Commits,
             _ => Reset::Forgets,
@@ -125,6 +127,8 @@ pub fn step_name(step: Step) -> String {
         Step::AcceptTwice => "accept-twice".into(),
         Step::Abandon => "abandon".into(),
         Step::Turn => "turn".into(),
+        Step::Quiet => "quiet".into(),
+        Step::Remark => "remark".into(),
         Step::Told(Reset::Commits) => "told:commits".into(),
         Step::Told(_) => "told:forgets".into(),
         Step::Acquire => "acquire".into(),
@@ -213,7 +217,7 @@ impl<M: Machine> Side<M> {
     fn own(&self) -> Option<Step> {
         let uikit = &self.sim.uikit;
         if !uikit.queue.is_empty() {
-            return Some(Step::Turn);
+            return Some(self.sim.uikit.next_turn());
         }
         if uikit.tell || self.sim.untold() {
             return Some(Step::Told(Reset::Forgets));
@@ -241,6 +245,8 @@ impl<M: Machine> Side<M> {
             Step::Accept | Step::AcceptTwice | Step::Abandon => !sim.uikit.marked.is_empty(),
             Step::AcceptPart => sim.uikit.marked.chars().nth(1).is_some(),
             Step::Turn => !sim.uikit.queue.is_empty(),
+            Step::Quiet => sim.uikit.queue.contains(&Job::Marker),
+            Step::Remark => !sim.uikit.marked.is_empty(),
             Step::Told(_) => sim.uikit.tell || sim.untold(),
             Step::Acquire => !sim.uikit.responder && sim.uikit.wanted,
             Step::Resign => sim.uikit.responder,
@@ -331,7 +337,7 @@ impl<M: Machine> Side<M> {
                 let state = match token.state {
                     State::Open => "open",
                     State::Landed => "landed",
-                    State::Void => "void",
+                    State::Void | State::Loose => "void",
                 };
                 let spot = spot(token.spot);
                 Some(json!({"kind": kind, "text": text, "spot": spot, "state": state}))
@@ -396,7 +402,7 @@ impl Session {
         let timing = if flag("mac", false) {
             Timing::Queued
         } else {
-            Timing::AtOnce
+            Timing::Pad
         };
         let hardware = flag("hardware", true);
         let flows = flag("flows", true);
