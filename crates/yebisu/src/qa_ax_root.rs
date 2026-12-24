@@ -25,6 +25,7 @@ impl Smoke {
                 let this = view.read(cx);
                 let mut fields = this.qa_ax_fields(window);
                 fields.extend(this.qa_ax_window_fields(window));
+                fields.extend(super::fonts::field(window.text_system()));
                 fields
             }))
         }
