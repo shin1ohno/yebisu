@@ -122,9 +122,8 @@ extension SmokeQA {
         UIPasteboard.general.string = "renamemenupaste"
         let inField = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: field.midX, dy: field.midY))
-        // On the iPadOS 27 Simulator the long press and a tap on the caret only moved the caret;
-        // a double tap on the word brought the menu (#213 runs s6-1 to s6-3). Each is tried in
-        // turn, and the one that brought the menu is printed.
+        // A long press shows the field's menu (input_port/field_menu.rs). The other gestures are
+        // tried in turn if it does not, and the one that brought the menu is printed.
         var gesture = "none"
         let touches: [(String, () -> Void)] = [("long press", { inField.press(forDuration: 1.0) }),
                                                ("caret tap", { inField.tap() }),

@@ -132,7 +132,7 @@ revealed by P12's swipe, which can flake (issue #142).
 | Japanese IME conversion | device D1-D3 (the Simulator's XCUITest typing did not compose) |
 | Escape from a hardware keyboard | device D3 |
 | Return held while the field closes, released 1 s later | device D12 (XCUITest's `typeKey` presses and releases at once; it cannot hold a key) |
-| Paste from the field's edit menu | R4 (the word in the field, none at the peer); the Simulator's long press only moves the caret, so R4 opens the menu with a double tap; the long press itself is a device check (#213) |
+| Paste from the field's edit menu (a long press, `input_port/field_menu.rs`) | host `input_port::field_menu::tests`; R4 (the word in the field, none at the peer); device check (#213) |
 | Outside tap with a finger, Pencil or trackpad | R3 (finger); device D5 |
 | Software keyboard covering a row | device D11 |
 | Home and back with the field open (Background, same-boot reconnect) | host `shell::rename::tests::reconnect`; Simulator #270 D13 run; device D13 |

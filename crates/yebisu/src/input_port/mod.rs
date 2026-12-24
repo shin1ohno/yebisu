@@ -6,9 +6,11 @@
 //! - `root`: one focus handle, one set of key listeners and one text input
 //!   handler, at the root of the window; `keys` and `handler` behind them;
 //! - `keymap`: the app's shortcuts; `effects`: what the core asks for;
-//! - `paste`: the terminal's clipboard; `field`: every text field, drawn.
+//! - `paste`: the terminal's clipboard; `field`: every text field, drawn;
+//!   `field_menu`: UIKit's edit menu over one.
 mod effects;
 pub(crate) mod field;
+mod field_menu;
 mod field_paint;
 mod foreign;
 mod handler;

@@ -7,7 +7,7 @@
 //! of its surface (`Smoke::input_layer`), the text it opens with
 //! (`field_opens_with`) and what its keys do (`Smoke::field_event`).
 pub(crate) use super::field_paint::Look;
-use super::field_paint::FieldPaint;
+use super::{field_menu, field_paint::FieldPaint};
 use crate::app::Smoke;
 use gpui::{
     Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, SharedString, Stateful, Window,
@@ -51,6 +51,7 @@ impl InputField {
         div()
             .id(SharedString::from(name))
             .debug_selector(move || name.into())
+            .relative()
             .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Left,
@@ -58,6 +59,13 @@ impl InputField {
                     this.tap_field(id, event, window, cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.show_field_menu(id, event.position, window, cx);
+                }),
+            )
+            .child(field_menu::long_press(id, cx))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
                     this.drag_field(id, event, cx);
