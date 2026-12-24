@@ -237,6 +237,8 @@ UNRELATED = {
                         "that backgrounds the app sees the links given up as before",
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
+    "device_check": "outside the checks: the guided device session, compiled only with the device-check feature, which no "
+                    "edit-menu build turns on",
     "error": "crate error type; a break here fails the compile in the check job",
     "et": "outside the checks: the ET transport of Herdr 2, called from core/transport.rs, liveness.rs, suspend.rs and "
           "the Edit host sheet; it dials ET only for a host saved with an ET destination, which no edit-menu check saves",

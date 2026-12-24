@@ -165,9 +165,11 @@ fn the_owners_settings_survive_the_process_until_they_are_given_back() {
     let root = scratch("store-owner");
     let (mut store, _) = start(&root);
     store.begin("1".into());
-    let mut values = Values::default();
-    values.option_alt = true;
-    values.theme = crate::theme_picker::Palette::HighContrast;
+    let values = Values {
+        option_alt: true,
+        theme: crate::theme_picker::Palette::HighContrast,
+        ..Values::default()
+    };
     store.keep_owner(values.clone());
     assert!(
         wait(&mut store)

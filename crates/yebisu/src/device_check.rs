@@ -7,6 +7,8 @@
 //! ([`runner`], [`view`]).
 mod acts;
 mod auto;
+#[cfg(target_os = "ios")]
+mod auto_native;
 #[cfg(test)]
 mod bench_tests;
 pub(crate) mod practice;

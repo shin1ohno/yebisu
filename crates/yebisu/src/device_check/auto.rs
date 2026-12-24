@@ -18,8 +18,7 @@ use yebisu_check::{
 };
 
 #[cfg(target_os = "ios")]
-#[path = "auto_native.rs"]
-mod native;
+use super::auto_native as native;
 #[cfg(not(target_os = "ios"))]
 mod native {
     /// What the host tests see in place of UIKit.
