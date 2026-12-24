@@ -52,6 +52,12 @@ final class ProbeDocument {
         }
     }
 
+    /// Removes `length` units from the front; the rest and the cursor stay together.
+    func dropFront(_ length: Int) {
+        text.deleteCharacters(in: NSRange(location: 0, length: length))
+        selection = clamp(NSRange(location: max(selection.location - length, 0), length: selection.length))
+    }
+
     func reset(to string: String) {
         text = NSMutableString(string: string)
         marked = nil

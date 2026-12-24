@@ -8,8 +8,12 @@ A scenario is (name, input source, steps). Steps are words:
   @hold:delete:1.5        a key held for that many seconds
   @burst:hello            keys without waiting between them
   @act:clear.text         the app does this now, in a main queue turn of its own (ProbeController.act)
-  @arm:HOOK:ACTION:WHEN   the app does this when HOOK comes next; WHEN is inline, async or delay0
-  @consume:all            the view inserts plain characters itself and keeps the press from UIKit
+  @arm:HOOK:ACTION:WHEN   the app does this when HOOK comes next (HOOK#3: the third time); WHEN is inline, async
+                          or delay0
+  @stall:400              the main thread sleeps that many ms, so that keys wait
+  @fast:gksrmf            these keys at once, without a pause
+  @consume:all            the view inserts plain characters itself and keeps the press from UIKit (App: Consume)
+  @keep:nothing           what the document still answers after a commit (App: Keep), as a terminal would
   @pick:日本               a touch on the candidate with this label
   @tree                   keeps the element tree
   @wait:500               milliseconds
@@ -26,6 +30,10 @@ E1 = [
     ("E1.controls", EN, "a return b space c delete tab escape left right"),
     ("E1.modified", EN, "+a ^a ^c ~o +1"),
     ("E1.burst", EN, "@burst:hello @wait:500"),
+    ("E1.double-space", EN, "a space space b space space space c"),
+    ("E1.double-space.nothing", EN, "@keep:nothing a space space b space space space c"),
+    ("E1.double-space.consumed", EN, "@consume:latin a space space b space space c return"),
+    ("E1.double-space.ko-nothing", KO, "@keep:nothing r k space space r k space space return"),
     ("E1.consume", EN, "@consume:all a b return c space @consume:off d"),
     ("E1.consume-burst", EN, "@consume:all @burst:hello @wait:500 @consume:off a"),
 ]
@@ -82,6 +90,79 @@ def changes(mode):
     return found
 
 
+# F9 of docs/uikit-facts.md: told while a key is pending, UIKit went on with the old composition.
+CURES = ("place.text", "place.twice", "place.hop", "place.hopTell", "place.waitTell", "place.again", "place.againLate",
+         "resignPlace")
+
+
+def cures(mode):
+    """What makes UIKit forget a composition while a key is pending; then whether F10 (told before `super`) holds
+    while earlier keys are pending."""
+    compose, more = COMPOSE[mode]
+    name = SHORT[mode]
+    keys = compose.split()
+    last, rest = keys[-1], " ".join(keys[:-1])
+    fast = "".join(keys)
+    found = [(f"E13.{name}.{action}.{when}", mode,
+              f"{rest} @arm:pressBegan.after:{action}:{when} {last} @wait:1500 {more} @wait:600 return")
+             for action in CURES for when in ("inline", "async")]
+    found += [(f"E13.{name}.{action}.before-super.key{number}", mode,
+               f"@arm:pressBegan.before#{number}:{action}:inline @stall:500 @fast:{fast} @wait:1500 {more} return")
+              for action in ("place.text", "place.twice") for number in (2, len(keys))]
+    return found
+
+
+def drains(mode):
+    """A main-queue block that drains UIKit while keys are pending, and a key right after it."""
+    compose, more = COMPOSE.get(mode, ("a b c d e", "f g"))
+    name = SHORT[mode]
+    keys = compose.split()
+    fast = "".join(keys)
+    return [(f"E14.{name}.key{number}.{when}", mode,
+             f"@arm:pressBegan.after#{number}:drain:{when} @stall:500 @fast:{fast} @wait:900 {more} return")
+            for number in (1, 2, 3) for when in ("async", "inline")] + [
+        (f"E14.{name}.no-drain", mode, f"@stall:500 @fast:{fast} @wait:900 {more} return")]
+
+
+# Korean, typed into a document that a terminal could offer (docs/uikit-facts.md, F14).
+KEEPS = ("all", "nothing", "nothingTold", "tail.1", "tail.2", "tail.3", "tailTold.1", "tailTold.2", "word")
+# 한글 안녕하세요 값이 갑시 닭 달기
+WORDS = ("gksrmf", "dkssudgktpdy", "rkqtdl", "rkqtl", "ekfr", "ekfrl")
+HANGUL = "한글 안녕하세요 값이 갑시 닭 달기"
+HANGUL_ENDS = {
+    "space": "space", "return": "return", "delete": "delete", "delete3": "delete delete delete", "escape": "escape",
+    "left": "left", "command": "!k", "place": "@act:place.text", "place-pending": "@act:nothing",
+}
+
+
+def hangul_words(keep, fast):
+    typed = [("@fast:" + word + " @wait:700" if fast else " ".join(word)) for word in WORDS]
+    return f"@keep:{keep} " + " space ".join(typed)
+
+
+HANGUL_TYPED = [(f"E12.ko.{keep}.{'fast' if fast else 'words'}", KO, hangul_words(keep, fast))
+                for fast in (False, True) for keep in KEEPS]
+HANGUL_ENDED = []
+for _keep in ("nothing", "tail.2", "word"):
+    for _end, _steps in HANGUL_ENDS.items():
+        _typed = "g k s r m"
+        if _end == "place-pending":
+            _typed, _steps = "g k s r @arm:pressBegan.after:place.text:async m", "@wait:300"
+        HANGUL_ENDED.append((f"E12.ko.{_keep}.{_end}", KO, f"@keep:{_keep} {_typed} {_steps} f k space"))
+    HANGUL_ENDED += [
+        (f"E12.ko.{_keep}.ends-{_end}", KO, f"@keep:{_keep} @consume:ends g k s r m {_end} f k {_end}")
+        for _end in ("return", "escape", "left")]
+    HANGUL_ENDED.append((f"E12.ko.{_keep}.ends-pending", KO,
+                         f"@keep:{_keep} @consume:ends @stall:500 @fast:gksrm,return,fk @wait:900 return"))
+
+
+TERMINAL = [(f"E11.{SHORT[mode]}.{keep}", mode, f"@keep:{keep} {typed}")
+            for mode, typed in ((JA, "n i h o n return g o return delete a delete return"),
+                                (PINYIN, "n i h a o space m a space delete"), (ZHUYIN, "s u 3 c l 3 return delete"),
+                                (EN, "a b delete delete c space return"), (FR, "[ e [ x delete"))
+            for keep in ("nothing", "nothingTold")]
+
+
 def swaps(mode):
     """E5 and E6: another view instance, or the same view without and with first responder."""
     compose, more = COMPOSE.get(mode, ("a b", "c d"))
@@ -131,7 +212,15 @@ REPEAT = [
     ("E9.repeat.ja-letter", JA, "@hold:a:1.2 return"),
     ("E9.repeat.ko-letter", KO, "@hold:k:1.2 return"),
     ("E9.two-keys", EN, "@down:a @wait:60 @down:b @wait:60 @up:a @wait:60 @up:b c"),
-    # A6 of docs/input-core.md: which key repeats while two are down, and after either is released.
+    # A6 of docs/input-core.md: which key repeats while two are down, and after either is released. Letters do not
+    # repeat in English, so one of the two is always a key that does.
+    ("E9.pair.delete-letter", EN,
+     "@burst:abcdefghijklmnop @wait:500 @down:delete @wait:900 @down:a @wait:900 @up:a @wait:900 @up:delete c"),
+    ("E9.pair.return-letter", EN, "@down:return @wait:900 @down:b @wait:900 @up:b @wait:900 @up:return c"),
+    ("E9.pair.return-tab", EN, "@down:return @wait:900 @down:tab @wait:900 @up:tab @wait:900 @up:return c"),
+    ("E9.pair.return-tab-first-up", EN, "@down:return @wait:900 @down:tab @wait:300 @up:return @wait:900 @up:tab c"),
+    ("E9.pair.return-shift", EN, "@down:return @wait:900 @down:shift @wait:900 @up:shift @wait:900 @up:return c"),
+    ("E9.pair.ja-letters", JA, "@down:a @wait:900 @down:i @wait:900 @up:i @wait:900 @up:a return"),
     ("E9.hold-second", EN, "@down:a @wait:900 @down:b @wait:900 @up:b @wait:900 @up:a c"),
     ("E9.hold-release-first", EN, "@down:a @wait:900 @down:b @wait:300 @up:a @wait:900 @up:b c"),
     ("E9.hold-shift", EN, "@down:a @wait:900 @down:shift @wait:600 @up:shift @wait:600 @up:a c"),
@@ -145,12 +234,28 @@ COMMANDS = [
 ]
 
 LANGUAGES = (JA, KO, PINYIN, ZHUYIN)
-# In the order of what the input core needs first.
-HARDWARE = [
-    *E1, *CONSUME, *REPEAT, *commits(JA), *commits(KO), *changes(JA), *places(JA), *places(EN), *DEAD, *LAYOUT,
-    *commits(PINYIN), *commits(ZHUYIN), *swaps(JA), *swaps(EN), *LANGUAGE, *COMMANDS, *KANA_KEYS,
-    *changes(KO), *places(KO), *changes(PINYIN), *places(PINYIN), *swaps(KO), *swaps(PINYIN),
-]
+# What run.py's --phases names.
+GROUPS = {
+    "keys": E1,
+    "repeat": REPEAT,
+    "hangul": [*HANGUL_TYPED, *HANGUL_ENDED],
+    "drains": [scenario for mode in (JA, KO, EN, PINYIN) for scenario in drains(mode)],
+    "terminal": TERMINAL,
+    "commits": [scenario for mode in LANGUAGES for scenario in commits(mode)] + KANA_KEYS,
+    "dead": [*DEAD, *LAYOUT],
+    "commands": COMMANDS,
+    "swaps-en": swaps(EN),
+    "places-en": places(EN),
+}
+for _mode in LANGUAGES:
+    GROUPS["cures-" + SHORT[_mode]] = cures(_mode)
+    GROUPS["changes-" + SHORT[_mode]] = changes(_mode)
+    GROUPS["places-" + SHORT[_mode]] = places(_mode)
+    # These need a source the person switched to (run.py's `switched` phases): they ask whether it stays.
+    GROUPS["swaps-" + SHORT[_mode]] = swaps(_mode)
+    GROUPS["language-" + SHORT[_mode]] = [item for item in LANGUAGE if item[1] == _mode]
+GROUPS["language-ja"] += CONSUME
+HARDWARE = [scenario for group in GROUPS.values() for scenario in group]
 # typeKey is slower and cannot hold a key: one of each kind, to compare the two routes.
 TYPEKEY = [
     ("E1.keys", EN, "a b c return space delete"),
@@ -163,10 +268,16 @@ TYPEKEY = [
 ]
 
 
-def touches():
+TOUCH_HANGUL = [(f"E12.ko.{keep}.words", KO, hangul_words(keep, False))
+                for keep in ("nothing", "tail.1", "tail.2", "word")]
+TOUCH_HANGUL += [(f"E12.ko.{keep}.place", KO, f"@keep:{keep} g k s r m @act:place.text f k space")
+                 for keep in ("nothing", "tail.2", "word")]
+
+
+def touches(modes=LANGUAGES):
     """The software keyboard."""
     found = [("E1.keys", EN, "a b return space delete"), ("E9.hold-delete", EN, "a b c d e f g h @hold:delete:1.5")]
-    for mode in LANGUAGES:
+    for mode in modes:
         compose, more = COMPOSE[mode]
         name = SHORT[mode]
         found += [

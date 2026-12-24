@@ -19,7 +19,8 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-from client import APP_PORT, App, copy_trace, HidTyper, KeyTyper, Line, ProbeError, SoftTyper, TYPER_PORT  # noqa: E402
+from client import (APP_PORT, App, copy_trace, HidTyper, KeyTyper, Line, NAMED, ProbeError, SoftTyper,  # noqa: E402
+                    TYPER_PORT)
 import report  # noqa: E402
 import scenarios  # noqa: E402
 
@@ -92,7 +93,7 @@ class Bench:
         self.runtime = runtime
         say("simulator", self.device, kind, runtime)
         run("xcrun", "simctl", "bootstatus", self.device, "-b", stdout=subprocess.DEVNULL)
-        self.defaults("-g", "AppleKeyboards", "-array", *KEYBOARDS)
+        self.sources(KEYBOARDS)
         self.defaults("-g", "AppleKeyboardsExpanded", "-int", "1")
         for key in ("DidShowContinuousPathIntroduction", "DidShowGestureKeyboardIntroduction",
                     "KeyboardDidShowProductivityTutorial", "UIKeyboardDidShowInternationalInfoIntroduction"):
@@ -103,6 +104,10 @@ class Bench:
         self.layouts()
         product = self.derived / "Build/Products/Debug-iphonesimulator/UIKitProbe.app"
         run("xcrun", "simctl", "install", self.device, product)
+
+    def sources(self, entries):
+        """The input sources a person would have turned on in Settings; read by the next app that starts."""
+        self.defaults("-g", "AppleKeyboards", "-array", *entries)
 
     def defaults(self, *words):
         run("xcrun", "simctl", "spawn", self.device, "defaults", "write", *words, check=False)
@@ -179,10 +184,20 @@ class Bench:
         run("xcrun", "simctl", "io", self.device, "screenshot", self.out / f"{name}.png", check=False,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def begin(self, name, mode):
-        self.app.ask(cmd="scenario", name=name, mode=mode)
+    def begin(self, name, mode, switch=False):
+        """A fresh view as first responder with the input source `mode`.
+
+        The probe asks for it by overriding `textInputMode` until the view has it. That is no choice of the
+        person's, and UIKit forgets it when the view resigns. With `switch`, Control-Space chooses it instead."""
+        self.app.ask(cmd="scenario", name=name, mode=None if switch else mode)
         state = self.app.settle(0, quiet=300, least=0.5)
         self.app.ask(cmd="want", mode=None)
+        for _ in range(3 if switch else 0):
+            if (state["mode"]["identifier"] or "").startswith(mode):
+                break
+            before = self.app.ask(cmd="note", text="choose the source")["seq"]
+            self.typers["hid"].key("space", ["control"])
+            state = self.app.settle(before, quiet=600)
         identifier = state["mode"]["identifier"] or ""
         if not identifier.startswith(mode):
             self.fail(name, f"wanted the source {mode}, got {state['mode']}")
@@ -204,7 +219,7 @@ class Bench:
             self.shot(f"keyboard-{mode}")
         (self.out / "keyboards.json").write_text(json.dumps(found, ensure_ascii=False, indent=1) + "\n")
 
-    def phase(self, name, typer, wanted, minutes=60.0):
+    def phase(self, name, typer, wanted, minutes=60.0, switch=False):
         if typer not in self.typers:
             return self.fail(name, f"there is no typer {typer}")
         say("PHASE", name, len(wanted), "scenarios")
@@ -220,7 +235,7 @@ class Bench:
                 if trace is None:
                     self.launch()
                     trace, part = self.app.state()["path"], part + 1
-                self.begin(f"{typer}/{scenario}", mode)
+                self.begin(f"{typer}/{scenario}", mode, switch)
                 if typer == "touch" and loaded != mode:
                     time.sleep(1.0)
                     self.typers[typer].load(mode)
@@ -235,6 +250,13 @@ class Bench:
                     trace = None
         if trace:
             copy_trace(trace, self.out / f"{name}-{part}.jsonl")
+
+    def switched(self, mode, names):
+        """The groups `names` with English and `mode` as the only sources, chosen by Control-Space."""
+        entry = next(entry for entry in KEYBOARDS if entry.startswith(mode))
+        self.sources([KEYBOARDS[0], entry])
+        self.phase("switched-" + mode, "hid", groups(names), switch=True)
+        self.sources(KEYBOARDS)
 
     def alive(self):
         try:
@@ -319,6 +341,18 @@ class Play:
     def do_arm(self, hook, action, when):
         self.app.ask(cmd="arm", hook=hook, name=action, when=when)
 
+    def do_fast(self, text):
+        self.app.ask(cmd="note", text="fast " + text)
+        parts = text.split(",")
+        # "gksrm,return,fk": a part that names a key is that key, any other part is letters.
+        self.typer.fast([key for part in parts for key in ([part] if part in NAMED else part)])
+
+    def do_stall(self, milliseconds):
+        self.app.ask(cmd="stall", ms=float(milliseconds))
+
+    def do_keep(self, mode):
+        self.app.ask(cmd="keep", mode=mode)
+
     def do_consume(self, mode):
         self.app.ask(cmd="consume", mode=mode)
 
@@ -350,12 +384,45 @@ class Play:
         self.typed("globe", lambda: self.bench.typers["touch"].point("tap", frames[name]))
 
 
+def groups(names):
+    """The scenarios of comma-separated group names."""
+    return [scenario for name in names.split(",") for scenario in scenarios.GROUPS[name]]
+
+
+def carry_out(bench, phase, touch_minutes):
+    """One word of --phases: WHAT or WHAT:GROUPS, or switched:SOURCE:GROUPS."""
+    what, *rest = phase.split(":")
+    if what == "keyboards":
+        bench.launch()
+        bench.keyboards()
+    elif what == "touch":
+        bench.phase("touch", "touch", scenarios.touches(), minutes=touch_minutes)
+    elif what == "touch-hangul":
+        bench.phase("touch-hangul", "touch", scenarios.TOUCH_HANGUL, minutes=touch_minutes)
+    elif what == "typekey":
+        bench.phase("typekey", "typekey", scenarios.TYPEKEY)
+    elif what == "switched":
+        bench.switched(*rest)
+    elif what == "hid" and "hid" in bench.typers:
+        bench.phase("hid-" + (rest[0].replace(",", "+") if rest else "all"), "hid",
+                    groups(rest[0]) if rest else scenarios.HARDWARE)
+    elif what == "hid":
+        # No separate downs and ups without the injector, but typeKey still answers the rest.
+        wanted = groups(rest[0]) if rest else scenarios.HARDWARE
+        bench.phase("typekey-hid", "typekey", [item for item in wanted if not any(
+            step in item[2] for step in ("@down", "@hold", "@burst", "@fast"))])
+    else:
+        raise ProbeError(f"no phase {phase}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target/uikit-probe/evidence")
     parser.add_argument("--minutes", type=float, default=36, help="stop starting scenarios after this long")
     parser.add_argument("--touch-minutes", type=float, default=9, help="the same for the software keyboard phase")
-    parser.add_argument("--phases", default="keyboards touch hardware typekey")
+    parser.add_argument("--phases", default="keyboards touch hid typekey",
+                        help="in this order: keyboards, touch, touch-hangul, typekey, hid[:GROUP,...], "
+                             "switched:SOURCE:GROUP,... (the groups are scenarios.GROUPS)")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists():
@@ -363,24 +430,13 @@ def main():
     out.mkdir(parents=True)
     shutil.rmtree(out.parent / "typer.xcresult", ignore_errors=True)
     bench = Bench(out, time.monotonic() + args.minutes * 60)
-    phases = args.phases.split()
     try:
         bench.build()
         bench.boot()
         bench.serve()
         bench.inject()
-        if "keyboards" in phases:
-            bench.launch()
-            bench.keyboards()
-        if "touch" in phases:
-            bench.phase("touch", "touch", scenarios.touches(), minutes=args.touch_minutes)
-        if "hardware" in phases and "hid" in bench.typers:
-            bench.phase("hid", "hid", scenarios.HARDWARE)
-        elif "hardware" in phases:
-            bench.phase("typekey-all", "typekey", [item for item in scenarios.HARDWARE if "@down" not in item[2]
-                                                   and "@hold" not in item[2] and "@burst" not in item[2]])
-        if "typekey" in phases:
-            bench.phase("typekey", "typekey", scenarios.TYPEKEY)
+        for phase in args.phases.split():
+            carry_out(bench, phase, args.touch_minutes)
     except (ProbeError, subprocess.CalledProcessError) as error:
         bench.fail("bench", str(error))
     finally:

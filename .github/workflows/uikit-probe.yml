@@ -7,12 +7,14 @@ on:
     branches: [claude/bold-franklin-h02sqp]
     paths:
       - 'scripts/ios/uikit-probe/**'
+      - '!scripts/ios/uikit-probe/recordings/**'
+      - '!scripts/ios/uikit-probe/*.md'
       - '.github/workflows/uikit-probe.yml'
   workflow_dispatch:
     inputs:
       phases:
         description: Phases of run.py
-        default: keyboards touch hardware typekey
+        default: keyboards touch typekey
 permissions:
   contents: read
 concurrency:
@@ -40,8 +42,10 @@ jobs:
         run: brew install xcodegen
       - name: Record
         env:
-          PHASES: ${{ inputs.phases || 'keyboards touch hardware typekey' }}
-        run: python3 -u scripts/guarded.py python3 -u scripts/ios/uikit-probe/run.py --phases "$PHASES"
+          # One job does not hold every group (scenarios.GROUPS): a push records what the input core needs next.
+          PHASES: >-
+            ${{ inputs.phases || 'touch-hangul hid:hangul hid:cures-ja,cures-pinyin,cures-zhuyin hid:drains,keys,repeat,commands hid:terminal,swaps-en' }}
+        run: python3 -u scripts/guarded.py python3 -u scripts/ios/uikit-probe/run.py --minutes 39 --phases "$PHASES"
       - name: Upload the recordings
         if: always()
         uses: actions/upload-artifact@v4

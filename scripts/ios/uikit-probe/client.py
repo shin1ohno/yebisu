@@ -90,7 +90,7 @@ class App(Line):
     def state(self):
         return self.ask(cmd="state")
 
-    def settle(self, since, quiet=250, least=0.35):
+    def settle(self, since, quiet=200, least=0.25):
         """Waits until something was recorded after line `since` and nothing more came for `quiet` ms.
 
         Returns the state; after SETTLE_LIMIT seconds as it is then."""
@@ -141,6 +141,10 @@ class HidTyper:
         self._send(*(f"down {code}" for code in held), f"down {usage(name)}", "sleep 40", f"up {usage(name)}",
                    *(f"up {code}" for code in reversed(held)))
 
+    def fast(self, names):
+        """The keys one after the other, as fast as the Simulator takes them."""
+        self._send(*(f"{half} {usage(name)}" for name in names for half in ("down", "up")))
+
     def down(self, name):
         self._send(f"down {MODIFIERS.get(name) or usage(name)}")
 
@@ -171,10 +175,10 @@ class KeyTyper:
 # The key caps of each software layout for the US key names the scenarios use.
 CAPS = {
     "ko": dict(zip("qwertasdfgzxcvyuiophjklbnm", "ㅂㅈㄷㄱㅅㅁㄴㅇㄹㅎㅋㅌㅊㅍㅛㅕㅑㅐㅔㅗㅓㅏㅣㅠㅜㅡ")),
-    "zh_Hant": {"s": "ㄋ", "u": "ㄧ", "3": "ˇ", "c": "ㄏ", "l": "ㄠ"},
+    "zh_Hant": {"s": "ㄋ", "u": "ㄧ", "3": "三聲、", "c": "ㄏ", "l": "ㄠ"},
 }
-SOFT_NAMES = {"return": ["Return", "return", "确认", "確認", "확인", "改行", "换行", "換行", "previous line"],
-              "delete": ["delete", "Delete"], "space": ["space", "空白", "空格", "스페이스"]}
+SOFT_NAMES = {"return": ["Return", "return", "改行", "换行", "換行", "Return 키", "retour"],
+              "delete": ["delete", "Delete"], "space": ["space", "空白"]}
 
 
 class SoftTyper:
@@ -217,6 +221,8 @@ class SoftTyper:
     def point(self, command, frame, **more):
         x, y, width, height = frame
         reply = self.line.ask(cmd=command, x=x + width / 2, y=y + height / 2, **more)
+        if reply["seconds"] > 5:
+            print(f"PROBE slow {command}: {reply['seconds']:.1f} s", flush=True)
         if reply.get("issues"):
             raise ProbeError(f"{command} at {frame}: {reply['issues']}")
 

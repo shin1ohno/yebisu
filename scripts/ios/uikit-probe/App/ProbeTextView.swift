@@ -11,10 +11,16 @@ final class ProbeTextView: UIView, UITextInput {
         case all
         /// As `all`, but only while the input language has no composition (not ja, ko, zh).
         case latin
+        /// Return, Escape and arrows end what UIKit is composing: the view drains UIKit, hands all text over,
+        /// tells UIKit and keeps the key.
+        case ends
     }
 
     let number: Int
     var document: ProbeDocument
+    var keep = Keep.all
+    /// What a host would show: text that left the document, less what a Delete without text before it took.
+    private var host = ""
     var consume = Consume.off
     /// Overrides `textInputMode` until the view got the language; nil leaves UIKit's answer alone.
     var wantedMode: String?
@@ -43,7 +49,7 @@ final class ProbeTextView: UIView, UITextInput {
             "view": number, "first": isFirstResponder, "window": window != nil, "doc": document.id,
             "text": document.text as String, "marked": pair(document.marked), "selection": pair(document.selection),
             "view_language": super.textInputMode?.primaryLanguage ?? NSNull(),
-            "delegate": inputDelegate != nil,
+            "delegate": inputDelegate != nil, "visible": host + (document.text as String),
         ]
     }
 
@@ -54,7 +60,42 @@ final class ProbeTextView: UIView, UITextInput {
         recorder.inside(name, body)
         setNeedsDisplay()
         recorder.write(name, fields, calls: true)
+        handOver(after: name, inserted: name == "insertText" ? fields["string"] as? String : nil)
         hook?(name)
+    }
+
+    /// Text that `keep` does not keep leaves the document, as if sent to a host.
+    private func handOver(after name: String, inserted: String?) {
+        guard document.marked == nil else { return }
+        let (length, told) = keep.leaving(document.text, inserted: inserted)
+        guard length > 0 else { return }
+        leave(length, after: name)
+        guard told else { return }
+        DispatchQueue.main.async { [weak self] in self?.tell("act.told") }
+    }
+
+    private func leave(_ length: Int, after name: String) {
+        let sent = document.text.substring(to: length)
+        host += sent
+        document.dropFront(length)
+        recorder.write("sent", ["string": sent, "after": name, "on": number])
+    }
+
+    private func tell(_ name: String) {
+        recorder.inside(name) {
+            inputDelegate?.textWillChange(self)
+            inputDelegate?.textDidChange(self)
+        }
+        recorder.write(name, ["on": number])
+    }
+
+    /// `Consume.ends`: whatever UIKit still holds comes first, then the text is final, then the key is spent.
+    private func end(_ key: UIKey) {
+        tell("act.drain")
+        document.marked = nil
+        if document.text.length > 0 { leave(document.text.length, after: "end") }
+        tell("act.told")
+        host += "<\(key.keyCode.rawValue)>"
     }
 
     // MARK: Responder
@@ -118,6 +159,10 @@ final class ProbeTextView: UIView, UITextInput {
             guard let key = press.key else { continue }
             if began {
                 consumed.insert(key.keyCode.rawValue)
+                if consume == .ends {
+                    end(key)
+                    continue
+                }
                 document.insert(key.characters)
                 setNeedsDisplay()
                 recorder.write("consumed", ["characters": key.characters, "on": number])
@@ -133,7 +178,11 @@ final class ProbeTextView: UIView, UITextInput {
         hook?(hookName + ".after")
     }
 
+    /// HID usages of Return, Escape and the arrows.
+    private static let endKeys: Set<Int> = [40, 41, 79, 80, 81, 82]
+
     private func keeps(_ press: UIPress) -> Bool {
+        if consume == .ends { return Self.endKeys.contains(press.key?.keyCode.rawValue ?? 0) }
         guard consume != .off, let key = press.key, !key.characters.isEmpty,
               key.modifierFlags.isDisjoint(with: [.command, .control]),
               key.characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && $0.value < 0xF700 }),
@@ -193,7 +242,10 @@ final class ProbeTextView: UIView, UITextInput {
     }
 
     func deleteBackward() {
-        mutation("deleteBackward", ["on": number]) { document.deleteBackward() }
+        // Without text before the cursor the key goes to the host, which deletes one character.
+        let host = document.text.length == 0
+        mutation("deleteBackward", ["on": number, "host": host]) { document.deleteBackward() }
+        if host, !self.host.isEmpty { self.host.removeLast() }
     }
 
     // MARK: UITextInput, changes
