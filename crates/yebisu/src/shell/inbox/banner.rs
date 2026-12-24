@@ -5,14 +5,15 @@
 //! Delivery, Mute and Quiet hours are the notification settings'. With
 //! Toast, this banner stands in for the unnamed toast of the same Herdr 1
 //! event; with System, Herdr 1's own events post as before and Herdr 2's news
-//! posts the same unnamed text, so no host text leaves the app.
+//! posts the same unnamed text, so no host text leaves the app. The end of
+//! a long Herdr 2 command is told the same way.
 use super::{actions::AgentTarget, feed};
 use crate::{
     Error, Result,
     app::Smoke,
     board::snapshot,
     notification_view::minute,
-    notifications::Route,
+    notifications::{Route, Topic},
     shell::{
         HerdrKind,
         herdr2_frame::sidebar::CoreRow,
@@ -28,16 +29,19 @@ use yebisu_parity::inbox::{AgentKey, Banner, Group, Herdr, News};
 
 /// How long a banner stays, as the toast does.
 const SHOWN_MS: u64 = 5_000;
-/// Most banners at once; an older one goes, its row keeps the news.
+/// Most banners drawn at once; the rest are counted under them.
 const MOST: usize = 3;
-/// System notifications whose tap still opens their agent.
-const POSTED: usize = 64;
+/// Most news kept, drawn or held, and system notifications whose tap still
+/// opens their agent.
+const KEPT: usize = 64;
 
 #[derive(Debug)]
 struct Shown {
     banner: Banner,
+    topic: Topic,
     /// The daemon it came from: a tap on another daemon's agent is stale.
     epoch: String,
+    /// When a shown one goes, or a held one is told.
     until_ms: u64,
 }
 
@@ -45,21 +49,45 @@ struct Shown {
 pub(super) struct Banners {
     /// Newest first.
     shown: VecDeque<Shown>,
+    /// Agents that must wait for the person a while longer before that is
+    /// news (herdr-app #999).
+    held: VecDeque<Shown>,
     posted: VecDeque<(String, AgentKey, String)>,
 }
 
-fn kind(news: News) -> Kind {
-    match news {
-        News::NeedsYou => Kind::NeedsAttention,
-        News::Done => Kind::Finished,
+impl Banners {
+    /// The newest system notification's tag and the agent it opens.
+    #[cfg(test)]
+    pub(super) fn posted_to(&self) -> Option<(String, String)> {
+        let (tag, key, _) = self.posted.front()?;
+        Some((tag.clone(), key.pane.clone()))
     }
 }
 
-fn title(news: News) -> &'static str {
-    match news {
-        News::NeedsYou => "Agent needs attention",
-        News::Done => "Agent finished",
+impl Topic {
+    fn of(news: News) -> Self {
+        match news {
+            News::NeedsYou => Self::NeedsYou,
+            News::Done => Self::Finished,
+        }
     }
+
+    /// The toast kind with the same colour.
+    fn kind(self) -> Kind {
+        match self {
+            Self::NeedsYou => Kind::NeedsAttention,
+            Self::Finished | Self::Command => Kind::Finished,
+            Self::Update => Kind::UpdateInstalled,
+            Self::Custom => Kind::Custom,
+        }
+    }
+}
+
+/// Puts `new` first in `list`, in place of an older one of the same agent.
+fn keep_newest(list: &mut VecDeque<Shown>, new: Shown) {
+    list.retain(|old| old.banner.key != new.banner.key);
+    list.truncate(KEPT - 1);
+    list.push_front(new);
 }
 
 impl Smoke {
@@ -85,61 +113,141 @@ impl Smoke {
         minute: u16,
         cx: &mut Context<Self>,
     ) {
-        let policy = &self.notifications.policy;
-        if policy.suppression(minute).is_some() || (banner.news == News::Done && !policy.finished) {
-            return;
-        }
+        let topic = Topic::of(banner.news);
         let list = (banner.key.host.clone(), banner.key.herdr);
         let Some(epoch) = self.shell.inbox.live.get(&list).cloned() else {
             return;
         };
+        let delay = self.notifications.policy.delay(topic);
+        let news = Shown {
+            banner,
+            topic,
+            epoch,
+            until_ms: now.saturating_add(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)),
+        };
+        if delay.is_zero() {
+            self.tell(news, now, minute, cx);
+        } else {
+            keep_newest(&mut self.shell.inbox.banners.held, news);
+        }
+    }
+
+    /// Tells of `news` now, as the notification settings want it.
+    fn tell(&mut self, news: Shown, now: u64, minute: u16, cx: &mut Context<Self>) {
+        let policy = &self.notifications.policy;
+        let key = &news.banner.key;
+        if policy.suppression(minute).is_some()
+            || !policy.wants(news.topic)
+            || (self.shell.sidebar).is_agent_muted(&feed::identity(key), &news.epoch)
+        {
+            return;
+        }
         match policy.route {
             Route::Off => {}
             Route::System => {
                 // Herdr 1's own event posts it already.
-                if banner.key.herdr == Herdr::Two {
-                    let tag = self.notifications.post_plain(title(banner.news));
+                if key.herdr == Herdr::Two {
+                    let who = format!("{}\0{}", key.host, key.pane);
+                    let tag = self.notifications.post_plain(news.topic, &who);
                     let posted = &mut self.shell.inbox.banners.posted;
-                    posted.truncate(POSTED - 1);
-                    posted.push_front((tag, banner.key, epoch));
+                    posted.truncate(KEPT - 1);
+                    posted.push_front((tag, news.banner.key, news.epoch));
                 }
             }
             Route::Toast => {
                 if !self.notifications.active {
                     return;
                 }
+                let until_ms = now.saturating_add(SHOWN_MS);
                 let shown = &mut self.shell.inbox.banners.shown;
-                shown.retain(|old| old.banner.key != banner.key);
-                shown.truncate(MOST - 1);
-                shown.push_front(Shown {
-                    banner,
-                    epoch,
-                    until_ms: now.saturating_add(SHOWN_MS),
-                });
+                keep_newest(shown, Shown { until_ms, ..news });
                 cx.notify();
             }
         }
     }
 
-    /// Drops banners whose time is over or whose news is: the agent was seen,
-    /// works again, or its host is gone; true when one went.
-    pub(super) fn poll_banners(&mut self, now: u64) -> bool {
+    /// The end of a long Herdr 2 command, unless the person watches it
+    /// (herdr-app #749).
+    pub(super) fn tell_commands(&mut self, now: u64, cx: &mut Context<Self>) {
+        let mut ended = Vec::new();
+        for terminal in self.board.terminals(&self.terminal) {
+            let Some(core) = &terminal.core else {
+                continue;
+            };
+            let host = &terminal.reconnect.target;
+            for command in core.take_finished() {
+                ended.push((feed::core_key(host, core.name(), &command.address), command));
+            }
+        }
+        for (key, command) in ended {
+            let id = feed::identity(&key);
+            let list = (key.host.clone(), key.herdr);
+            let Some(epoch) = self.shell.inbox.live.get(&list).cloned() else {
+                continue;
+            };
+            if self.notifications.active && self.agent_in_front(&id) {
+                continue;
+            }
+            // The program's name is host text.
+            let title = command.program.chars().filter(|c| !c.is_control());
+            let banner = Banner {
+                key,
+                news: News::Done,
+                turn: None,
+                title: title.take(64).collect(),
+                place: format!("{} · {}", command.address, self.setup.host_name(&id.host)),
+                detail: Some("Command finished".into()),
+            };
+            let news = Shown {
+                banner,
+                topic: Topic::Command,
+                epoch,
+                until_ms: now,
+            };
+            self.tell(news, now, minute(), cx);
+        }
+    }
+
+    /// Whether the agent's row still says what `news` told, from the daemon
+    /// that said it. A command's end stays true.
+    fn still_news(&self, news: &Shown) -> bool {
+        let wanted = match news.topic {
+            Topic::NeedsYou => Group::NeedsYou,
+            Topic::Finished => Group::Done,
+            _ => {
+                let key = &news.banner.key;
+                let list = (key.host.clone(), key.herdr);
+                return self.shell.inbox.live.get(&list) == Some(&news.epoch);
+            }
+        };
+        self.inbox_row(&feed::identity(&news.banner.key))
+            .is_some_and(|row| row.group == wanted && row.epoch == news.epoch)
+    }
+
+    /// Tells what was held long enough, and drops banners whose time is over
+    /// or whose news is: the agent was seen, works again, or its host is
+    /// gone; true when one went.
+    pub(super) fn poll_banners(&mut self, now: u64, cx: &mut Context<Self>) -> bool {
+        for news in std::mem::take(&mut self.shell.inbox.banners.held) {
+            if !self.still_news(&news) {
+                continue;
+            }
+            if now >= news.until_ms {
+                self.tell(news, now, minute(), cx);
+            } else {
+                self.shell.inbox.banners.held.push_back(news);
+            }
+        }
         let mut banners = std::mem::take(&mut self.shell.inbox.banners.shown);
         let before = banners.len();
         let allowed = self.notifications.active
             && self.notifications.policy.route == Route::Toast
             && self.notifications.policy.suppression(minute()).is_none();
-        let finished = self.notifications.policy.finished;
         banners.retain(|shown| {
-            let row = self.inbox_row(&feed::identity(&shown.banner.key));
-            let wanted = match shown.banner.news {
-                News::NeedsYou => Group::NeedsYou,
-                News::Done => Group::Done,
-            };
             allowed
-                && (finished || shown.banner.news != News::Done)
+                && self.notifications.policy.wants(shown.topic)
                 && now < shown.until_ms
-                && row.is_some_and(|row| row.group == wanted && row.epoch == shown.epoch)
+                && self.still_news(shown)
         });
         let changed = banners.len() != before;
         self.shell.inbox.banners.shown = banners;
@@ -150,6 +258,7 @@ impl Smoke {
         let other = |key: &AgentKey| feed::saved_host(&key.host) != host;
         let banners = &mut self.shell.inbox.banners;
         banners.shown.retain(|shown| other(&shown.banner.key));
+        banners.held.retain(|held| other(&held.banner.key));
         banners.posted.retain(|(_, key, _)| other(key));
     }
 
@@ -231,7 +340,9 @@ impl Smoke {
 
     /// The banners, newest first, for the notification panel.
     pub(crate) fn render_banners(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let shown = self.shell.inbox.banners.shown.iter().enumerate();
+        let news = &self.shell.inbox.banners.shown;
+        let more = news.len().saturating_sub(MOST);
+        let shown = news.iter().take(MOST).enumerate();
         shown
             .map(|(index, shown)| {
                 let Banner {
@@ -251,7 +362,7 @@ impl Smoke {
                     None => place.clone(),
                 };
                 let (key, epoch) = (key.clone(), shown.epoch.clone());
-                let style = self.toast_style(Some(kind(*news)));
+                let style = self.toast_style(Some(shown.topic.kind()));
                 div()
                     .id(("inbox-banner", index))
                     .debug_selector(move || format!("inbox-banner-{index}"))
@@ -309,6 +420,18 @@ impl Smoke {
                     }))
                     .into_any_element()
             })
+            .chain((more > 0).then(|| {
+                div()
+                    .debug_selector(|| "inbox-banner-more".into())
+                    .px(px(metric::INSET))
+                    .py(px(metric::SMALL_INSET))
+                    .rounded(radius::of(radius::POPOVER))
+                    .bg(rgb(color::RAISED))
+                    .text_points(text::SECONDARY)
+                    .text_color(rgb(color::TEXT))
+                    .child(format!("and {more} more in the Inbox"))
+                    .into_any_element()
+            }))
             .collect()
     }
 }

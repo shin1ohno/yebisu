@@ -68,7 +68,7 @@ fn inactive_removes_foreground_effects_but_background_invalidates_taps() {
     });
     state.toast = Some(Toast {
         tag: "current".into(),
-        title: "Agent finished",
+        title: "Agent finished".into(),
         kind: Kind::Finished,
         expires: Instant::now() + Duration::from_secs(5),
     });
@@ -329,7 +329,7 @@ fn lifecycle_phases_gate_foreground_effects_and_background_clears_pending(cx: &m
         });
         this.notifications.toast = Some(Toast {
             tag: "current".into(),
-            title: "Agent finished",
+            title: "Agent finished".into(),
             kind: Kind::Finished,
             expires: Instant::now() + Duration::from_secs(5),
         });

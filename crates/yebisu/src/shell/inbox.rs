@@ -114,7 +114,10 @@ impl Smoke {
             self.redraw_inbox(cx);
         }
         // After the rows: a banner stays only while its row says the same.
-        if self.poll_banners(now) {
+        if read {
+            self.tell_commands(now, cx);
+        }
+        if self.poll_banners(now, cx) {
             cx.notify();
         }
     }
@@ -188,6 +191,11 @@ impl Smoke {
                 at.unwrap_or(usize::MAX)
             },
         )
+    }
+
+    /// The groups as they were drawn last.
+    pub(crate) fn shown_inbox(&self) -> &[(Group, Vec<Row>)] {
+        &self.shell.inbox.drawn
     }
 
     /// The unread agents, for the dots outside the Inbox.

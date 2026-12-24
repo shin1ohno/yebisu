@@ -104,13 +104,17 @@ pub(super) fn record_discovery_at(
             Some((name.clone(), Arc::new(facts)))
         })
         .collect::<super::kin::SessionFacts>();
-    let pinned = observed
+    let (pinned, muted) = observed
         .iter()
         .filter_map(|(name, row)| {
-            let pinned = super::agent_labels::pinned(&row.as_ref()?.terminals);
-            Some((name.clone(), pinned))
+            use super::agent_labels::{muted, pinned};
+            let terminals = &row.as_ref()?.terminals;
+            Some((
+                (name.clone(), pinned(terminals)),
+                (name.clone(), muted(terminals)),
+            ))
         })
-        .collect::<BTreeMap<_, _>>();
+        .unzip::<_, _, BTreeMap<_, _>, BTreeMap<_, _>>();
     let listed = observed
         .keys()
         .cloned()
@@ -202,6 +206,7 @@ pub(super) fn record_discovery_at(
     discovery.vacancies.observe(now, vacant);
     let repinned = discovery.pinned != pinned;
     discovery.pinned = pinned;
+    discovery.muted = muted;
     let changed = discovery.rows.as_ref() != Some(&rows) || discovery.facts != facts;
     if changed {
         discovery.rows = Some(rows);
@@ -255,6 +260,7 @@ fn record_failure(lists: &SessionList) -> bool {
     // Nothing is known of any space now: none closes from the menu.
     discovery.listed.clear();
     discovery.pinned.clear();
+    discovery.muted.clear();
     let Some(rows) = &mut discovery.rows else {
         return false;
     };

@@ -159,7 +159,8 @@ impl Smoke {
                 );
                 let picked = selection == Some(Selection::Telnet);
                 let telnet = self.palette_telnet_row(&query, picked, cx);
-                if ranked.is_empty() && telnet.is_none() {
+                let themes = self.palette_themes(&query);
+                if ranked.is_empty() && telnet.is_none() && themes.is_empty() {
                     let none = super::telnet::usage(&query)
                         .map_or_else(|| format!("No command matches {query}"), str::to_owned);
                     list = list.child(div().px_4().py_3().child(none));
@@ -167,6 +168,9 @@ impl Smoke {
                 list = list.children(telnet);
                 for index in ranked {
                     list = list.child(self.palette_row(&rows[index], selection, cx));
+                }
+                for theme in themes {
+                    list = list.child(self.palette_theme_row(theme, selection, cx));
                 }
             }
         } else {

@@ -2,13 +2,13 @@
 use crate::{
     app::Smoke,
     notifications::{
-        self, Context as TargetContext, Event, Failure, Policy, Route, Validity, Verdict,
+        self, Context as TargetContext, Event, Failure, Policy, Route, Topic, Validity, Verdict,
     },
     terminal_view::TerminalView,
 };
 use chrono::Timelike;
-use gpui::{Context, Pixels, SystemNotification, WindowInsets, px};
-use sheprd_client::protocol::SemanticNotificationKind as Kind;
+use gpui::{Context, Pixels, SharedString, WindowInsets, px};
+use sheprd_client::protocol::{AgentStatus, SemanticNotificationKind as Kind};
 use std::{
     collections::VecDeque,
     sync::mpsc,
@@ -25,7 +25,7 @@ struct Posted {
 }
 pub(crate) struct Toast {
     tag: String,
-    title: &'static str,
+    title: SharedString,
     kind: Kind,
     expires: Instant,
 }
@@ -45,6 +45,14 @@ pub(crate) struct State {
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
     waiting: VecDeque<(Event, TargetContext)>,
+    joins: Vec<outbox::Join>,
+    outbox: VecDeque<outbox::Post>,
+    /// The system has a request of ours it did not answer yet.
+    sending: bool,
+    /// Every system notification handed over: tag and title.
+    #[cfg(test)]
+    pub(crate) sent: Vec<(String, String)>,
+    pub(crate) badge: badge::Badge,
     sound: Option<notifications::sound::Service>,
     sound_context: Option<TargetContext>,
     session: String,
@@ -115,6 +123,12 @@ impl Default for State {
             toast: None,
             posted: VecDeque::new(),
             waiting: VecDeque::new(),
+            joins: Vec::new(),
+            outbox: VecDeque::new(),
+            sending: false,
+            #[cfg(test)]
+            sent: Vec::new(),
+            badge: badge::Badge::default(),
             sound: None,
             sound_context: None,
             session,
@@ -128,7 +142,10 @@ impl Default for State {
 impl State {
     pub fn pause_foreground(&mut self) {
         self.toast = None;
-        self.waiting.clear();
+        // What waits for its delay is not on the screen yet: a look at
+        // Control Centre does not end it.
+        let now = Instant::now();
+        self.waiting.retain(|(event, _)| event.received > now);
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -176,6 +193,8 @@ impl State {
         self.toast = None;
         self.sound_context = None;
         self.waiting.clear();
+        self.joins.clear();
+        self.outbox.clear();
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -205,6 +224,11 @@ impl State {
     }
     pub fn visible_status(&self) -> &str {
         self.visible_status_at(Instant::now())
+    }
+    /// The target of the sound that plays, for tests in other modules.
+    #[cfg(test)]
+    pub(crate) fn sounds_for(&self) -> Option<&TargetContext> {
+        self.sound_context.as_ref()
     }
     /// Records what is for the notification settings page only.
     fn note(&mut self, text: impl Into<String>) {
@@ -246,10 +270,13 @@ impl State {
             self.fail(error);
             return;
         }
-        if event.kind == Kind::Finished && !self.policy.finished {
+        let topic = Topic::from(event.kind);
+        if !self.policy.wants(topic) {
             self.fail(Failure::Disabled);
             return;
         }
+        let who = format!("{}\0{:?}", target.host, target.pane);
+        let count = self.join(topic, target.herdr, &who, now);
         let current = display_predicate(
             active,
             self.policy.clone(),
@@ -260,6 +287,7 @@ impl State {
         if self.active
             && self.policy.sound
             && let Some(sound) = event.sound
+            && self.first_sound(topic, target.herdr)
         {
             if self.sound.is_none() {
                 match notifications::sound::Service::start() {
@@ -287,12 +315,20 @@ impl State {
             Route::Toast if told => return,
             _ => {}
         }
-        let Some(sequence) = self.sequence.checked_add(1) else {
-            self.fail(Failure::Overflow);
-            return;
+        let tag = if self.policy.route == Route::Toast {
+            let tag = self.next_tag();
+            self.toast = Some(Toast {
+                tag: tag.clone(),
+                title: topic.title(count).into(),
+                kind: event.kind,
+                expires: now + Duration::from_secs(5),
+            });
+            self.note("Notifications: foreground toast");
+            tag
+        } else {
+            self.note("Notifications: OS submission pending");
+            self.send(topic, target.herdr, count, current)
         };
-        self.sequence = sequence;
-        let tag = format!("yebisu-{}-{sequence}", self.session);
         if self.posted.len() >= 64
             && let Some(old) = self.posted.pop_front()
         {
@@ -302,76 +338,17 @@ impl State {
             let _ = old;
         }
         self.posted.push_back(Posted {
-            tag: tag.clone(),
+            tag,
             target,
             received: event.received,
         });
-        if self.policy.route == Route::Toast {
-            self.toast = Some(Toast {
-                tag,
-                title: event.title(),
-                kind: event.kind,
-                expires: now + Duration::from_secs(5),
-            });
-            self.note("Notifications: foreground toast");
-        } else {
-            let notification = SystemNotification {
-                tag: tag.into(),
-                title: event.title().into(),
-                body: "Open current status in yebisu".into(),
-                actions: vec![],
-            };
-            let sender = self.sender.clone();
-            let epoch = self.epoch;
-            #[cfg(target_os = "ios")]
-            herdr_uikit::post_notification_when(
-                notification,
-                move || current(),
-                move |result| {
-                    let result = result.map_err(|e| match e {
-                        herdr_uikit::NotificationError::Permission(state) => {
-                            Failure::Permission(state.into())
-                        }
-                        herdr_uikit::NotificationError::Busy => Failure::Busy,
-                        herdr_uikit::NotificationError::Cancelled => Failure::Stale,
-                        _ => Failure::Native,
-                    });
-                    let _ = sender.try_send((epoch, result));
-                },
-            );
-            #[cfg(not(target_os = "ios"))]
-            {
-                let _ = notification;
-                let _ = current;
-                let _ = sender.try_send((epoch, Err(Failure::Native)));
-            }
-            self.note("Notifications: OS submission pending");
-        }
     }
-    /// Posts `title` to the system without any host text; returns its tag.
-    pub(crate) fn post_plain(&mut self, title: &'static str) -> String {
-        self.sequence = self.sequence.wrapping_add(1);
-        let tag = format!("yebisu-{}-inbox-{}", self.session, self.sequence);
-        let (sender, epoch) = (self.sender.clone(), self.epoch);
-        #[cfg(target_os = "ios")]
-        herdr_uikit::post_notification_when(
-            SystemNotification {
-                tag: tag.clone().into(),
-                title: title.into(),
-                body: "Open current status in yebisu".into(),
-                actions: vec![],
-            },
-            || true,
-            move |result| {
-                let _ = sender.try_send((epoch, result.map_err(|_| Failure::Native)));
-            },
-        );
-        #[cfg(not(target_os = "ios"))]
-        {
-            let _ = title;
-            let _ = sender.try_send((epoch, Err(Failure::Native)));
-        }
-        tag
+    /// Posts news of `who`, an agent or a terminal of a Herdr 2 host, to the
+    /// system without any host text; returns its tag.
+    pub(crate) fn post_plain(&mut self, topic: Topic, who: &str) -> String {
+        let herdr = crate::shell::HerdrKind::Herdr2;
+        let count = self.join(topic, herdr, who, Instant::now());
+        self.send(topic, herdr, count, std::sync::Arc::new(|| true))
     }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
@@ -388,6 +365,7 @@ impl State {
             }
         }
         while let Ok((epoch, result)) = self.results.try_recv() {
+            self.sending = false;
             if epoch != self.epoch {
                 continue;
             }
@@ -397,6 +375,7 @@ impl State {
                 Err(error) => self.fail(error),
             }
         }
+        self.flush_outbox();
         if let Some(sound) = &self.sound
             && let Some(Err(error)) = sound.result()
         {
@@ -432,6 +411,35 @@ impl Smoke {
         self.board.terminals(&self.terminal).find(|terminal| {
             terminal.reconnect.target == target.host && terminal.herdr_kind() == target.herdr
         })
+    }
+
+    /// The person muted this agent (herdr-app #1601).
+    fn notification_muted(&self, target: &TargetContext) -> bool {
+        target.pane.as_ref().is_some_and(|pane| {
+            let id = crate::shell::sidebar::AgentIdentity {
+                host: target.host.clone(),
+                kind: target.herdr,
+                pane: pane.clone(),
+            };
+            self.shell.sidebar.is_agent_muted(&id, &target.boot)
+        })
+    }
+
+    /// Whether a held event's agent does not wait for the person any more.
+    /// The host's list may come a moment after its event.
+    fn answered_while_held(&self, event: &Event, target: &TargetContext) -> bool {
+        let delay = self.notifications.policy.delay(event.kind.into());
+        if delay.is_zero() || Instant::now() + delay < event.received + Duration::from_secs(1) {
+            return false;
+        }
+        self.notification_terminal(target)
+            .and_then(|terminal| crate::board::snapshot(&terminal.live))
+            .filter(|snapshot| snapshot.boot_id == target.boot)
+            .and_then(|snapshot| {
+                let mut agents = snapshot.agents.iter();
+                agents.find(|agent| Some(&agent.pane_id) == target.pane.as_ref())
+            })
+            .is_some_and(|agent| agent.agent_status != AgentStatus::Blocked)
     }
 
     pub(crate) fn collect_notifications(&mut self, cx: &mut Context<Self>) {
@@ -478,13 +486,25 @@ impl Smoke {
             let host = terminal.reconnect.target.clone();
             let herdr = terminal.herdr_kind();
             let generation = terminal.link.generation;
-            for event in terminal.live.notifications.pending.drain(..) {
+            for mut event in terminal.live.notifications.pending.drain(..) {
+                // The event counts from the end of its delay.
+                event.received += self.notifications.policy.delay(event.kind.into());
                 let target = event.context(host.clone(), herdr, generation);
                 events.push((event, target));
             }
         }
         let mut changed = !events.is_empty();
         for pair in events {
+            if !self
+                .notifications
+                .policy
+                .delay(pair.0.kind.into())
+                .is_zero()
+                && (self.notifications.waiting.iter())
+                    .any(|(event, target)| event.kind == pair.0.kind && *target == pair.1)
+            {
+                continue;
+            }
             if self.notifications.waiting.len() >= notifications::LIMIT {
                 self.notifications.waiting.pop_front();
                 self.notifications.fail_event(Failure::Overflow);
@@ -496,6 +516,9 @@ impl Smoke {
         // other hosts, and ages out as Stale.
         let mut kept = VecDeque::new();
         for (event, target) in std::mem::take(&mut self.notifications.waiting) {
+            if self.answered_while_held(&event, &target) {
+                continue;
+            }
             if event.received.elapsed() < Duration::from_secs(1) {
                 kept.push_back((event, target));
                 continue;
@@ -520,6 +543,10 @@ impl Smoke {
             };
             changed = true;
             match valid {
+                Ok(_) if self.notification_muted(&target) => {
+                    self.notifications
+                        .note("Notifications: this agent is muted");
+                }
                 Ok((active, inbox)) => {
                     let told = matches!(event.kind, Kind::NeedsAttention | Kind::Finished)
                         && target.herdr == crate::shell::HerdrKind::Herdr1
@@ -632,6 +659,8 @@ impl Smoke {
     }
 }
 
+pub(crate) mod badge;
+mod outbox;
 mod panel;
 pub(crate) mod style;
 

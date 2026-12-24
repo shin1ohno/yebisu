@@ -23,6 +23,9 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use yebisu_parity::inbox::{AgentKey, Batch, Blocker, Effect, Herdr, Report, Word};
 
+/// What the Herdr 2 sessions, by host and name, say of their terminals.
+type CoreMarks = BTreeMap<(String, String), CorePins>;
+
 /// The saved host of a list.
 pub(super) fn saved_host(list: &str) -> &str {
     list.split_once('\0').map_or(list, |(host, _)| host)
@@ -126,8 +129,9 @@ impl Smoke {
             .collect()
     }
 
-    /// Every connected Herdr 2 session's terminals, with their shared pins.
-    fn core_pins(&self) -> BTreeMap<(String, String), CorePins> {
+    /// Every connected Herdr 2 session's terminals, with their shared pins
+    /// and with their shared mutes.
+    fn core_marks(&self) -> (CoreMarks, CoreMarks) {
         let terminals = self.board.terminals(&self.terminal);
         terminals
             .filter(|t| t.core_mode && host_link(&t.live) == HostLink::Connected)
@@ -136,18 +140,24 @@ impl Smoke {
                     .into_iter()
                     .map(|(session, core_id, statuses)| {
                         let core = terminal.core.as_ref();
-                        let shared = core.map(|core| core.shared_pins(&session));
-                        let shared = shared.unwrap_or_default();
-                        let pinned = |address: &String| shared.contains(address);
-                        let terminals = statuses
-                            .iter()
-                            .map(|status| (status.address.clone(), pinned(&status.address)))
-                            .collect();
-                        let host = terminal.reconnect.target.clone();
-                        ((host, session), CorePins { core_id, terminals })
+                        let marks = |shared: Option<BTreeSet<String>>| {
+                            let shared = shared.unwrap_or_default();
+                            let terminals = statuses
+                                .iter()
+                                .map(|s| (s.address.clone(), shared.contains(&s.address)))
+                                .collect();
+                            CorePins {
+                                core_id: core_id.clone(),
+                                terminals,
+                            }
+                        };
+                        let pins = marks(core.map(|core| core.shared_pins(&session)));
+                        let mutes = marks(core.map(|core| core.shared_mutes(&session)));
+                        let key = (terminal.reconnect.target.clone(), session);
+                        ((key.clone(), pins), (key, mutes))
                     })
             })
-            .collect()
+            .unzip()
     }
 
     fn report(&self, key: AgentKey, line: &AgentLine) -> Report {
@@ -201,7 +211,9 @@ impl Smoke {
     /// so an agent that two terminals or two hosts show is one agent here
     /// too; building them also records the receive order of AGENTS.
     fn core_batches(&self, now_ms: u64) -> Vec<Batch> {
-        self.shell.sidebar.take_core_pins(self.core_pins());
+        let (pins, mutes) = self.core_marks();
+        self.shell.sidebar.take_core_pins(pins);
+        self.shell.sidebar.take_core_mutes(mutes);
         let hosts = herdr2_hosts(&self.shell.sidebar, &self.terminal, &self.board.hidden_core);
         let mut batches = Vec::new();
         for host in hosts.iter().filter(|h| h.link == HostLink::Connected) {

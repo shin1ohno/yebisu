@@ -132,6 +132,8 @@ pub(crate) struct StatusMailbox {
     /// The last list described a terminal in a new way (`kin::Facts`), which
     /// the next `publish` reports as a change even with the same statuses.
     described: Arc<AtomicBool>,
+    /// The long commands that ended between two lists (`finished`).
+    pub(super) commands: Arc<Mutex<super::finished::Commands>>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -149,6 +151,8 @@ struct Listing {
     serial: u64,
     /// The terminals that a Herdr client pinned (`agent_labels`).
     pinned: super::agent_labels::Pinned,
+    /// Those it muted.
+    muted: super::agent_labels::Pinned,
     /// What a tab of each terminal is called (`worker::label`).
     labels: BTreeMap<String, String>,
     /// The live terminals of the last list.
@@ -294,6 +298,14 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn muted(&self) -> super::agent_labels::Pinned {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .muted
+            .clone()
+    }
+
     /// What the last list says of each terminal beside its status.
     pub(crate) fn facts(&self) -> Arc<Facts> {
         self.listing
@@ -339,6 +351,7 @@ impl StatusMailbox {
             .collect();
         listing.views = super::attach::views(terminals);
         listing.pinned = super::agent_labels::pinned(terminals);
+        listing.muted = super::agent_labels::muted(terminals);
         listing.labels = terminals
             .iter()
             .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
@@ -357,6 +370,7 @@ impl StatusMailbox {
         }
         listing.facts = facts;
         drop(listing);
+        self.note_commands(terminals);
         terminals.iter().map(CoreStatus::from).collect()
     }
 
@@ -369,6 +383,12 @@ impl StatusMailbox {
             .iter()
             .map(|(address, pid)| ((*address).to_owned(), *pid))
             .collect();
+    }
+
+    /// Notes `terminals` as a list this machine's core just sent.
+    #[cfg(test)]
+    pub(crate) fn note_now(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+        self.note(Instant::now(), terminals, ("", ""))
     }
 
     #[cfg(test)]
@@ -414,6 +434,7 @@ impl StatusMailbox {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
+        self.forget_commands();
         self.statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

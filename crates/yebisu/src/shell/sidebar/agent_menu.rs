@@ -1,7 +1,7 @@
 //! The AGENTS row's menu (SH1-347): a long press, a secondary click (a
 //! trackpad's two-finger tap) and a Control-click open the same menu.
 //!
-//! Both Herdrs list Open, Pin, the read mark and Send Esc: every action of a
+//! Both Herdrs list Open, Pin, the read mark, Mute Alerts and Send Esc: every action of a
 //! row's swipe is here too (docs/parity.md). Rename is Herdr 1's only; Herdr
 //! 2's panes are not renamed (`shell/rename/herdr2.rs`), and its Open runs
 //! through the row's own `open_herdr2_row`.
@@ -41,6 +41,8 @@ pub(crate) enum AgentMenuItem {
     Rename,
     MarkRead,
     MarkUnread,
+    Mute,
+    Unmute,
     SendEsc,
 }
 
@@ -62,6 +64,8 @@ impl AgentMenuItem {
             Self::Rename => "rename",
             Self::MarkRead => "mark-read",
             Self::MarkUnread => "mark-unread",
+            Self::Mute => "mute",
+            Self::Unmute => "unmute",
             Self::SendEsc => "send-esc",
         }
     }
@@ -72,6 +76,7 @@ pub(crate) fn agent_menu_items(
     kind: HerdrKind,
     pinned: bool,
     read: ReadItem,
+    muted: bool,
 ) -> Vec<AgentMenuItem> {
     let pin = if pinned {
         AgentMenuItem::Unpin
@@ -87,7 +92,14 @@ pub(crate) fn agent_menu_items(
         .into_iter()
         .chain((kind == HerdrKind::Herdr1).then_some(AgentMenuItem::Rename))
         .chain(read)
-        .chain([AgentMenuItem::SendEsc])
+        .chain([
+            if muted {
+                AgentMenuItem::Unmute
+            } else {
+                AgentMenuItem::Mute
+            },
+            AgentMenuItem::SendEsc,
+        ])
         .collect()
 }
 
@@ -173,7 +185,8 @@ impl Smoke {
             ReadItem::None
         };
         let pinned = self.shell.sidebar.is_agent_pinned(id, boot);
-        agent_menu_items(id.kind, pinned, read)
+        let muted = self.shell.sidebar.is_agent_muted(id, boot);
+        agent_menu_items(id.kind, pinned, read, muted)
     }
 
     pub(super) fn render_agent_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -247,6 +260,9 @@ impl Smoke {
                 AgentMenuItem::MarkRead => act(Some(Action::MarkRead)),
                 AgentMenuItem::MarkUnread => act(None),
                 AgentMenuItem::SendEsc => act(Some(Action::SendEsc)),
+                AgentMenuItem::Mute | AgentMenuItem::Unmute => {
+                    Self::mute_button(item, target.clone(), cx)
+                }
                 AgentMenuItem::Rename => {
                     let rename = rename.clone();
                     button("sidebar-agent-rename", "Rename…")
@@ -307,6 +323,32 @@ impl Smoke {
                 }
             }
         }))
+    }
+
+    /// Turns this agent's alerts off or on; its row stays as it is.
+    fn mute_button(
+        item: AgentMenuItem,
+        target: AgentTarget,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = if item == AgentMenuItem::Unmute {
+            "Unmute Alerts"
+        } else {
+            "Mute Alerts"
+        };
+        button("sidebar-agent-mute", label)
+            .relative()
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::SIDEBAR_AGENT_MUTE,
+                label,
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.shell.sidebar.agent_menu = None;
+                if let Err(error) = this.mute_agent(&target, item == AgentMenuItem::Mute, cx) {
+                    this.terminal.live.status = error.to_string();
+                }
+                cx.notify();
+            }))
     }
 
     /// An item that does what a swipe of the row does; `None` marks unread,

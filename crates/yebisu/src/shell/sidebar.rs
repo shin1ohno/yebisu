@@ -67,6 +67,8 @@ pub(crate) struct SidebarState {
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
+    mutes: RefCell<pins::Pins>,
+    mute_store: pins::Store,
     pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
     /// The agents whose helpers are folded away (`family_rows.rs`).
     pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
@@ -129,8 +131,10 @@ impl SidebarState {
         if self.selected_host == host {
             self.selected_host.clear();
         }
-        if let Ok(mut pins) = self.pins.try_borrow_mut() {
-            pins.forget_host(host);
+        for marks in [&self.pins, &self.mutes] {
+            if let Ok(mut marks) = marks.try_borrow_mut() {
+                marks.forget_host(host);
+            }
         }
     }
 
@@ -165,6 +169,25 @@ impl SidebarState {
     pub(crate) fn take_core_pins(&self, cores: BTreeMap<(String, String), pins::CorePins>) {
         if let Ok(mut pins) = self.pins.try_borrow_mut() {
             pins.take_cores(cores);
+        }
+    }
+
+    /// The same for the muted ones (`herdr.mute`).
+    pub(crate) fn take_core_mutes(&self, cores: BTreeMap<(String, String), pins::CorePins>) {
+        if let Ok(mut mutes) = self.mutes.try_borrow_mut() {
+            mutes.take_cores(cores);
+        }
+    }
+
+    /// Whether the person turned this agent's alerts off.
+    pub(crate) fn is_agent_muted(&self, id: &AgentIdentity, boot: &str) -> bool {
+        self.mutes.borrow().index(id, boot).is_some()
+    }
+
+    fn shelf(&mut self, shelf: pins::Shelf) -> (&RefCell<pins::Pins>, &mut pins::Store) {
+        match shelf {
+            pins::Shelf::Pins => (&self.pins, &mut self.pin_store),
+            pins::Shelf::Mutes => (&self.mutes, &mut self.mute_store),
         }
     }
 

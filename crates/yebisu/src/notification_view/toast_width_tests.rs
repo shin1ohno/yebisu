@@ -20,7 +20,7 @@ fn band_width(cx: &mut TestAppContext, window_width: f32) -> f32 {
     view.update(cx, |this, cx| {
         this.notifications.toast = Some(Toast {
             tag: "toast-width".into(),
-            title: TITLE,
+            title: TITLE.into(),
             kind: Kind::NeedsAttention,
             expires: Instant::now() + Duration::from_secs(60),
         });

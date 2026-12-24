@@ -7,6 +7,7 @@ mod model;
 pub(crate) mod qa;
 mod retirement;
 mod telnet;
+mod themes;
 mod view;
 
 use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};

@@ -2,12 +2,13 @@
 use super::{
     Entry, Owner, PaletteSession,
     field::{Event, Field},
-    model::{BrowseRow, Selection, browse, rank_matches},
+    model::{BrowseRow, Selection, browse},
 };
+// The keyboard tests read the order from here.
+pub(super) use super::model::selections;
 use crate::{
     actions::{self, Action, presentation::UiContext},
     app::Smoke,
-    core::tab_program::Telnet,
 };
 use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
@@ -110,7 +111,7 @@ impl Smoke {
         let rows = self.palette_catalog();
         let available = query
             .as_deref()
-            .map_or_else(Vec::new, |query| selections(&rows, query));
+            .map_or_else(Vec::new, |query| self.palette_choices(&rows, query));
         if !current.is_some_and(|selected| available.contains(&selected))
             && let Some(session) = self.actions.palette.session.as_mut()
         {
@@ -236,10 +237,11 @@ impl Smoke {
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
                     let rows = this.palette_catalog();
+                    let first = query
+                        .as_deref()
+                        .and_then(|query| this.palette_choices(&rows, query).first().copied());
                     if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query
-                            .as_deref()
-                            .and_then(|query| selections(&rows, query).first().copied());
+                        session.selected = first;
                         session.scroll.scroll_to_item(0);
                         session.notice = None;
                     }
@@ -316,7 +318,7 @@ impl Smoke {
         let selected = session.selected;
         let rows = self.palette_catalog();
         let Some(query) = query else { return };
-        let candidates = selections(&rows, &query);
+        let candidates = self.palette_choices(&rows, &query);
         if candidates.is_empty() {
             return;
         }
@@ -332,7 +334,7 @@ impl Smoke {
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
             if let Some(selected) = session.selected
-                && let Some(index) = visual_index(&rows, &query, selected)
+                && let Some(index) = visual_index(&rows, &query, selected, next)
             {
                 session.scroll.scroll_to_item(index);
             }
@@ -411,6 +413,10 @@ impl Smoke {
                     }
                 }
             }
+            return;
+        }
+        if let Selection::Theme(theme) = selected {
+            self.choose_palette_theme(theme, window, cx);
             return;
         }
         let Selection::Command(command) = selected else {
@@ -521,36 +527,11 @@ impl Smoke {
     }
 }
 
-pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
+/// The list child that draws `wanted`, the choice at `at`: each group has a
+/// heading of its own, a search one for all.
+fn visual_index(rows: &[Action], query: &str, wanted: Selection, at: usize) -> Option<usize> {
     if !query.trim().is_empty() {
-        let telnet = Telnet::parse(query).map(|_| Selection::Telnet);
-        let commands = rank_matches(rows, query)
-            .into_iter()
-            .map(|index| Selection::Command(rows[index].info.command));
-        return telnet.into_iter().chain(commands).collect();
-    }
-    browse(rows)
-        .into_iter()
-        .filter_map(|(_, row)| match row {
-            BrowseRow::Command(index) => Some(Selection::Command(rows[index].info.command)),
-            BrowseRow::MissingTabs { members, .. } => {
-                members
-                    .first()
-                    .and_then(|index| match rows[*index].info.command {
-                        Command::TabNumber(number) => Some(Selection::MissingTabs(number)),
-                        _ => None,
-                    })
-            }
-        })
-        .collect()
-}
-
-fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize> {
-    if !query.trim().is_empty() {
-        return selections(rows, query)
-            .iter()
-            .position(|item| *item == wanted)
-            .map(|index| index + 1);
+        return Some(at + 1);
     }
     let mut last_group = None;
     let mut index = 0;

@@ -6,7 +6,11 @@ use crate::{
     Error, Result,
     app::Smoke,
     board::snapshot,
-    shell::{HerdrKind, herdr2_frame::session::split_pane_identity, sidebar::AgentIdentity},
+    shell::{
+        HerdrKind,
+        herdr2_frame::session::split_pane_identity,
+        sidebar::{AgentIdentity, pins::Shelf},
+    },
 };
 use gpui::Context;
 use yebisu_parity::inbox::{Action, Row};
@@ -125,6 +129,29 @@ impl Smoke {
         }
         self.redraw_inbox(cx);
         cx.notify();
+        Ok(())
+    }
+
+    /// Turns the alerts of one agent off or on (herdr-app #1601).
+    pub(crate) fn mute_agent(
+        &mut self,
+        target: &AgentTarget,
+        mute: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if !self.agent_target_current(target) {
+            return Err(Error::Ssh(STALE.into()));
+        }
+        // The label may have changed since the menu opened.
+        if self.shell.sidebar.is_agent_muted(&target.id, &target.boot) != mute {
+            let AgentTarget {
+                id,
+                boot,
+                generation,
+                ..
+            } = target;
+            self.toggle_agent_mark(Shelf::Mutes, id.clone(), boot, *generation, cx)?;
+        }
         Ok(())
     }
 

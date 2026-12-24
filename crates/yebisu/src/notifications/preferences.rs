@@ -1,5 +1,9 @@
-use super::{Policy, Route};
+use super::{Corner, Policy, Route};
 use crate::{Error, Result};
+
+/// The longest delay a file may name, in seconds.
+const MAX_DELAY: u64 = 600;
+
 #[derive(Default)]
 pub(crate) struct Edits {
     route: bool,
@@ -8,6 +12,10 @@ pub(crate) struct Edits {
     muted: bool,
     quiet: bool,
     finished: bool,
+    blocked_delay: bool,
+    corner: bool,
+    badge: bool,
+    commands: bool,
 }
 impl Edits {
     pub fn track(&mut self, old: &Policy, new: &Policy) {
@@ -17,6 +25,10 @@ impl Edits {
         self.muted |= old.muted != new.muted;
         self.quiet |= old.quiet != new.quiet;
         self.finished |= old.finished != new.finished;
+        self.blocked_delay |= old.blocked_delay != new.blocked_delay;
+        self.corner |= old.corner != new.corner;
+        self.badge |= old.badge != new.badge;
+        self.commands |= old.commands != new.commands;
     }
     pub fn merge(&self, draft: &mut Policy, loaded: Policy) {
         if !self.route {
@@ -37,6 +49,18 @@ impl Edits {
         if !self.finished {
             draft.finished = loaded.finished;
         }
+        if !self.blocked_delay {
+            draft.blocked_delay = loaded.blocked_delay;
+        }
+        if !self.corner {
+            draft.corner = loaded.corner;
+        }
+        if !self.badge {
+            draft.badge = loaded.badge;
+        }
+        if !self.commands {
+            draft.commands = loaded.commands;
+        }
     }
 }
 impl Policy {
@@ -46,6 +70,18 @@ impl Policy {
         // file of an older build stays as it is.
         if !self.finished {
             value["finished"] = false.into();
+        }
+        if self.blocked_delay != 0 {
+            value["blocked_delay"] = self.blocked_delay.into();
+        }
+        if self.corner != Corner::default() {
+            value["corner"] = self.corner.key().into();
+        }
+        if self.badge {
+            value["badge"] = true.into();
+        }
+        if self.commands {
+            value["commands"] = true.into();
         }
         value
     }
@@ -75,9 +111,26 @@ impl Policy {
             }
             _ => return Err(invalid()),
         };
-        let finished = match value.get("finished") {
-            None => true,
-            Some(value) => value.as_bool().ok_or_else(invalid)?,
+        let flag = |key: &str, default: bool| match value.get(key) {
+            None => Ok(default),
+            Some(value) => value.as_bool().ok_or_else(invalid),
+        };
+        let finished = flag("finished", true)?;
+        let badge = flag("badge", false)?;
+        let commands = flag("commands", false)?;
+        let blocked_delay = match value.get("blocked_delay") {
+            None => 0,
+            Some(value) => value
+                .as_u64()
+                .filter(|v| *v <= MAX_DELAY)
+                .ok_or_else(invalid)? as u16,
+        };
+        let corner = match value.get("corner") {
+            None => Corner::default(),
+            Some(value) => value
+                .as_str()
+                .and_then(Corner::from_key)
+                .ok_or_else(invalid)?,
         };
         Ok(Self {
             route,
@@ -86,6 +139,10 @@ impl Policy {
             muted,
             quiet,
             finished,
+            blocked_delay,
+            corner,
+            badge,
+            commands,
         })
     }
 }

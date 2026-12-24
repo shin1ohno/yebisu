@@ -7364,6 +7364,7 @@ version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
+ "block2",
  "chrono",
  "dispatch2",
  "futures",
@@ -7376,6 +7377,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
+ "objc2-user-notifications",
  "p256",
  "raw-window-handle",
  "rodio",

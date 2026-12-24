@@ -65,6 +65,7 @@ enum QAIds {
     static let sidebarAgentPin = "qa.sidebar.agent-pin"
     static let sidebarAgentRead = "qa.sidebar.agent-read"
     static let sidebarAgentEsc = "qa.sidebar.agent-esc"
+    static let sidebarAgentMute = "qa.sidebar.agent-mute"
     static let sidebarCoreAgent = "qa.sidebar.core-agent"
     static let sidebarAgentsHeading = "qa.sidebar.agents-heading"
     static let sidebarViewHosts = "qa.sidebar.view-hosts"

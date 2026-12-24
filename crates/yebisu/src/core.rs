@@ -31,6 +31,7 @@ mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
 pub(crate) mod escape;
+pub(crate) mod finished;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -387,6 +388,7 @@ pub(crate) struct Discovery {
     facts: kin::SessionFacts,
     /// The answering sessions' terminals that a Herdr client pinned.
     pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
+    muted: std::collections::BTreeMap<String, agent_labels::Pinned>,
 }
 
 pub(crate) struct Session {

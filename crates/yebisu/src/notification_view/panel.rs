@@ -3,9 +3,12 @@
 use super::{overlay_bottom, overlay_needed};
 use crate::{
     app::Smoke,
-    shell::style::{color, radius},
+    shell::{
+        overlay::TOAST_MARGIN,
+        style::{color, metric, radius},
+    },
 };
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, rgb};
 
 impl Smoke {
     pub(crate) fn render_notification(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -30,8 +33,7 @@ impl Smoke {
         let mut panel = div()
             .debug_selector(|| "notification-panel".into())
             .absolute()
-            .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
-            .right_0()
+            .map(|panel| self.place_toast(panel, window))
             // L9: overlay O's toast width, 340 shrunk to the window width − 32.
             .max_w(self.toast_max_width(window))
             .p_2()
@@ -54,13 +56,13 @@ impl Smoke {
             panel = panel.child(
                 div()
                     .id("notification-toast")
-                    .child(toast.title)
+                    .child(toast.title.clone())
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_notification(&tag, false, cx)),
                     )
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::NOTIFICATION_TOAST,
-                        toast.title,
+                        toast.title.clone(),
                     )),
             );
         }
@@ -73,5 +75,22 @@ impl Smoke {
             panel = panel.w(px(384.)).max_w(px(384.));
         }
         panel.children(controls).into_any_element()
+    }
+
+    /// Puts the panel in the chosen corner: under the tab row, or above the
+    /// status bar and the software keyboard (herdr-app #419).
+    fn place_toast(&self, panel: Div, window: &Window) -> Div {
+        let corner = self.notifications.policy.corner;
+        let panel = if corner.top() {
+            let row = self.frame_layout(window).tab_row;
+            panel.top(px(row.y + row.height + TOAST_MARGIN))
+        } else {
+            panel.bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
+        };
+        if corner.left() {
+            panel.left(px(metric::INLINE_GAP))
+        } else {
+            panel.right(px(metric::INLINE_GAP))
+        }
     }
 }

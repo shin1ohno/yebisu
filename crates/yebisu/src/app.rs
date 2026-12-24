@@ -196,6 +196,7 @@ impl Smoke {
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
                         this.poll_inbox(cx);
+                        this.poll_badge();
                         this.poll_compose(cx);
                         this.poll_pane_map(cx);
                         // After the polls, so it sees each host's latest status.

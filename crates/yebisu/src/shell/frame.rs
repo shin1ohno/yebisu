@@ -161,7 +161,7 @@ impl Smoke {
         }
     }
 
-    pub(super) fn frame_layout(&self, window: &Window) -> Layout {
+    pub(crate) fn frame_layout(&self, window: &Window) -> Layout {
         let viewport = window.viewport_size();
         let size = Size::new(f32::from(viewport.width), f32::from(viewport.height));
         self.layout_for(

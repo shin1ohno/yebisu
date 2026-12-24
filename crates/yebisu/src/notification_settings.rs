@@ -1,6 +1,8 @@
 //! P14 page integrated with the frozen P11 b55f48e9 SettingsHost contract.
 //! The single sheet owner still handles focus, persistence, and save fencing.
-use crate::{app::Smoke, notifications::Route, settings_sheet::button};
+use crate::{
+    app::Smoke, notification_view::badge::Badge, notifications::Route, settings_sheet::button,
+};
 use gpui::{AnyElement, AppLifecyclePhase, Context, div, prelude::*};
 #[derive(Clone, Copy)]
 enum Preference {
@@ -10,7 +12,15 @@ enum Preference {
     Mute,
     Quiet,
     Finished,
+    Delay,
+    Corner,
+    Badge,
+    Commands,
 }
+
+/// The choices of "Needs you", in seconds.
+const DELAYS: [u16; 4] = [0, 10, 30, 60];
+
 impl Smoke {
     pub(crate) fn query_notification_permission(&mut self) {
         self.notifications.permission(false);
@@ -19,6 +29,7 @@ impl Smoke {
         match phase {
             AppLifecyclePhase::Active => {
                 self.notifications.active = true;
+                self.notifications.badge.forget();
                 self.query_notification_permission();
             }
             AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {
@@ -55,6 +66,18 @@ impl Smoke {
                     (policy.volume + 25).min(100)
                 }
             }
+            Preference::Delay => {
+                let next = DELAYS.iter().find(|delay| **delay > policy.blocked_delay);
+                policy.blocked_delay = next.copied().unwrap_or(0);
+            }
+            Preference::Corner => policy.corner = policy.corner.next(),
+            Preference::Badge => {
+                policy.badge = !policy.badge;
+                if policy.badge {
+                    Badge::ask();
+                }
+            }
+            Preference::Commands => policy.commands = !policy.commands,
             Preference::Finished => policy.finished = !policy.finished,
             Preference::Mute => policy.muted = !policy.muted,
             Preference::Quiet => {
@@ -88,6 +111,36 @@ impl Smoke {
                     }
                 ),
                 Preference::Finished,
+            ),
+            (
+                "notification-delay",
+                match policy.blocked_delay {
+                    0 => "Needs you: at once (change)".to_owned(),
+                    delay => format!("Needs you: after {delay} seconds of waiting (change)"),
+                },
+                Preference::Delay,
+            ),
+            (
+                "notification-commands",
+                format!(
+                    "Long Herdr 2 commands: {} (change)",
+                    if policy.commands {
+                        "tell me when done"
+                    } else {
+                        "off"
+                    }
+                ),
+                Preference::Commands,
+            ),
+            (
+                "notification-corner",
+                format!("Toast: {} (change)", policy.corner.label()),
+                Preference::Corner,
+            ),
+            (
+                "notification-badge",
+                format!("App icon badge: {} (change)", policy.badge),
+                Preference::Badge,
             ),
             (
                 "notification-sound",
@@ -136,6 +189,14 @@ impl Smoke {
                     this.notifications.permission(true);
                     cx.notify();
                 })),
+            )
+            .child(
+                button("notification-test", "Send test notification", true).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.notifications.send_test();
+                        cx.notify();
+                    },
+                )),
             )
             .into_any_element()
     }

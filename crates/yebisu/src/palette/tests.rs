@@ -9,4 +9,5 @@ mod model;
 mod retirement;
 pub(crate) mod support;
 mod tabs;
+mod themes;
 mod view;

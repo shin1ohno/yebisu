@@ -18,6 +18,8 @@ use sheprd_client::{
 };
 use std::sync::Arc;
 
+#[path = "inbox_tests/alerts.rs"]
+mod alerts;
 #[path = "inbox_tests/banner.rs"]
 mod banner;
 #[path = "inbox_tests/core.rs"]

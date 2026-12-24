@@ -237,3 +237,32 @@ fn available_total_uses_unfiltered_catalog(cx: &mut gpui::TestAppContext) {
         assert!(!wire.observed_contains("next"));
     }
 }
+
+/// The words a person has for a command find it, after the commands whose
+/// own name says them.
+#[test]
+fn issue_1163_the_sidebar_is_found_by_other_words() {
+    let terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    let rows = actions::catalog(&terminal);
+    let first = |query: &str| {
+        let ranked = rank_matches(&rows, query);
+        ranked.first().map(|index| rows[*index].info.command)
+    };
+    for query in [
+        "hide sidebar",
+        "show sidebar",
+        "panel",
+        "Show Panel",
+        "sidebar",
+    ] {
+        assert_eq!(first(query), Some(Command::ToggleSidebar), "{query}");
+    }
+    assert_eq!(first("new tab"), Some(Command::Tab));
+    assert_eq!(first("space"), Some(Command::Workspace), "its own name");
+    assert_eq!(first("search"), Some(Command::Find));
+    assert_eq!(first("maximize"), Some(Command::Zoom));
+    assert_eq!(first("hide tab"), None);
+}

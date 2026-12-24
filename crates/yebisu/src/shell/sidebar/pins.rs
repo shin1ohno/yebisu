@@ -21,7 +21,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FILE: &str = "yebisu-agent-pins.json";
+/// The two marks an agent can have, each with a file and rules of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shelf {
+    Pins,
+    /// Agents whose alerts are silent (herdr-app #1601).
+    Mutes,
+}
+
+impl Shelf {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Pins => "yebisu-agent-pins",
+            Self::Mutes => "yebisu-agent-mutes",
+        }
+    }
+}
 const MAX_FILE: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,8 +165,9 @@ impl Pins {
         self.revision += u64::from(self.newest_first.len() != len);
     }
 
-    fn load(root: &Path) -> Result<Self> {
-        let mut file = match File::open(root.join(FILE)) {
+    fn load(root: &Path, shelf: Shelf) -> Result<Self> {
+        let path = root.join(format!("{}.json", shelf.file()));
+        let mut file = match File::open(path) {
             Ok(file) => file.take(MAX_FILE + 1),
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error.into()),
@@ -193,7 +209,7 @@ impl Pins {
         })
     }
 
-    fn save(&self, root: &Path) -> Result<()> {
+    fn save(&self, root: &Path, shelf: Shelf) -> Result<()> {
         let records = self
             .newest_first
             .iter()
@@ -215,8 +231,9 @@ impl Pins {
         if bytes.len() as u64 > MAX_FILE {
             return Err(invalid());
         }
-        let pending = "yebisu-agent-pins.pending";
-        Ok(crate::persist::write_atomic(root, FILE, pending, &bytes)?)
+        let file = format!("{}.json", shelf.file());
+        let pending = format!("{}.pending", shelf.file());
+        Ok(crate::persist::write_atomic(root, &file, &pending, &bytes)?)
     }
 }
 
@@ -250,6 +267,18 @@ impl Smoke {
         generation: u64,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.toggle_agent_mark(Shelf::Pins, id, boot, generation, cx)
+    }
+
+    /// Pins or unpins, mutes or unmutes an agent.
+    pub(crate) fn toggle_agent_mark(
+        &mut self,
+        shelf: Shelf,
+        id: AgentIdentity,
+        boot: &str,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         let target = AgentTarget {
             epoch: self.agent_epoch(&id),
             id,
@@ -259,13 +288,11 @@ impl Smoke {
         if !self.agent_target_current(&target) {
             return Err(Error::NativeMenu("Agent pane changed; reopen the menu"));
         }
-        let state = &mut self.shell.sidebar;
-        if !cfg!(all(test, not(target_os = "ios")))
-            && !matches!(state.pin_store, Store::Ready { .. })
-        {
+        let (marks, store) = self.shell.sidebar.shelf(shelf);
+        if !cfg!(all(test, not(target_os = "ios"))) && !matches!(store, Store::Ready { .. }) {
             return Err(Error::NativeMenu("Sidebar pins are unavailable"));
         }
-        if !state.pins.borrow_mut().toggle(target.id, target.boot) {
+        if !marks.borrow_mut().toggle(target.id, target.boot) {
             return Err(Error::NativeMenu("Herdr 2 session not listed yet"));
         }
         self.flush_sidebar_pins(cx);
@@ -284,47 +311,52 @@ impl Smoke {
     }
 
     /// A file that could not be read is never written over.
-    fn sidebar_pins_loaded(&mut self, root: PathBuf, result: Result<Pins>) {
-        let state = &mut self.shell.sidebar;
+    fn sidebar_marks_loaded(&mut self, shelf: Shelf, root: PathBuf, result: Result<Pins>) {
+        let (marks, store) = self.shell.sidebar.shelf(shelf);
         match result {
-            Ok(mut pins) => {
-                let cores = std::mem::take(&mut state.pins.borrow_mut().cores);
-                pins.take_cores(cores);
-                state.pins.replace(pins);
-                state.pin_store = Store::Ready {
+            Ok(mut loaded) => {
+                let cores = std::mem::take(&mut marks.borrow_mut().cores);
+                loaded.take_cores(cores);
+                marks.replace(loaded);
+                *store = Store::Ready {
                     root,
                     saved: 0,
                     writing: false,
                 };
             }
             Err(error) => {
-                state.pin_store = Store::Unavailable;
+                *store = Store::Unavailable;
                 self.terminal.live.status = error.to_string();
             }
         }
     }
 
     pub(super) fn flush_sidebar_pins(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.shell.sidebar;
-        match &mut state.pin_store {
+        self.flush_shelf(Shelf::Pins, cx);
+        self.flush_shelf(Shelf::Mutes, cx);
+    }
+
+    fn flush_shelf(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        let (marks, store) = self.shell.sidebar.shelf(shelf);
+        match store {
             Store::Initial => {
                 if cfg!(all(test, not(target_os = "ios"))) {
-                    state.pin_store = Store::Unavailable;
+                    *store = Store::Unavailable;
                     return;
                 }
                 let Some(root) = sheprd_client::local_path::state_dir() else {
-                    state.pin_store = Store::Unavailable;
+                    *store = Store::Unavailable;
                     return;
                 };
-                state.pin_store = Store::Loading;
+                *store = Store::Loading;
                 let path = root.clone();
                 let load = cx
                     .background_executor()
-                    .spawn(async move { Pins::load(&path) });
+                    .spawn(async move { Pins::load(&path, shelf) });
                 cx.spawn(async move |weak, cx| {
                     let result = load.await;
                     let _ = weak.update(cx, |this, cx| {
-                        this.sidebar_pins_loaded(root, result);
+                        this.sidebar_marks_loaded(shelf, root, result);
                         cx.notify();
                     });
                 })
@@ -335,7 +367,7 @@ impl Smoke {
                 saved,
                 writing,
             } => {
-                let pins = state.pins.borrow();
+                let pins = marks.borrow();
                 if *writing || *saved == pins.revision {
                     return;
                 }
@@ -345,12 +377,12 @@ impl Smoke {
                 let pending = pins.clone();
                 let save = cx
                     .background_executor()
-                    .spawn(async move { pending.save(&root) });
+                    .spawn(async move { pending.save(&root, shelf) });
                 cx.spawn(async move |weak, cx| {
                     let result = save.await;
                     let _ = weak.update(cx, |this, cx| {
                         if let Store::Ready { saved, writing, .. } =
-                            &mut this.shell.sidebar.pin_store
+                            this.shell.sidebar.shelf(shelf).1
                         {
                             *writing = false;
                             // A further edit schedules another write even if this one failed.
@@ -359,7 +391,7 @@ impl Smoke {
                         if let Err(error) = result {
                             this.terminal.live.status = error.to_string();
                         }
-                        this.flush_sidebar_pins(cx);
+                        this.flush_shelf(shelf, cx);
                         cx.notify();
                     });
                 })

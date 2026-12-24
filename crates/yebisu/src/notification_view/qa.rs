@@ -1,7 +1,7 @@
 //! Opt-in real app flow. No authorization injection, permission request or audio proof.
 use super::*;
 use crate::settings_sheet::button;
-use gpui::canvas;
+use gpui::{AnyElement, canvas, prelude::*};
 use sheprd_client::protocol::ClientPaneInputEvent;
 
 /// The P14 control's text, also its QA accessibility label.
@@ -16,7 +16,7 @@ impl Smoke {
         crate::qa_ax::report("p14", || {
             serde_json::json!({
                 "step": state.qa_step,
-                "toast": state.toast.as_ref().map(|toast| toast.title),
+                "toast": state.toast.as_ref().map(|toast| toast.title.as_str()),
                 "status": state.visible_status(),
                 "recorded": state.status,
             })
@@ -79,7 +79,7 @@ impl Smoke {
             let state = &this.notifications;
             let snapshot = this.terminal.live.snapshot.as_ref();
             this.observation.record(serde_json::json!({"kind":"p14-paint","step":state.qa_step,
-                "toast":state.toast.as_ref().map(|t|t.title),"tag":state.toast.as_ref().map(|t|&t.tag),
+                "toast":state.toast.as_ref().map(|t|t.title.as_str()),"tag":state.toast.as_ref().map(|t|&t.tag),
                 "bounds":[f32::from(bounds.origin.x),f32::from(bounds.origin.y),f32::from(bounds.size.width),f32::from(bounds.size.height)],
                 "host":this.terminal.reconnect.target,"generation":this.terminal.link.generation,
                 "boot":snapshot.map(|s|&s.boot_id),"pane":snapshot.and_then(|s|s.focused_pane_id.as_ref()),

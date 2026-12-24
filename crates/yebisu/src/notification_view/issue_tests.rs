@@ -71,6 +71,245 @@ fn issue_1808_a_toast_stands_out_and_tells_its_kind() {
     }
 }
 
+fn titles(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |this, _| {
+        let toast = this.notifications.toast.as_ref();
+        toast.map(|toast| toast.title.to_string())
+    })
+}
+
+/// Moves what waits `by` into the past, as if that much time went by.
+fn pass(view: &Entity<Smoke>, cx: &mut VisualTestContext, by: Duration) {
+    view.update(cx, |this, cx| {
+        for (event, _) in &mut this.notifications.waiting {
+            event.received -= by;
+        }
+        this.collect_notifications(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// The connected host's fixture lists `panes`, all with `status`.
+fn lists(view: &Entity<Smoke>, cx: &mut VisualTestContext, panes: &[&str], status: AgentStatus) {
+    view.update(cx, |this, _| {
+        let mut live = ready_live();
+        let mut snapshot = live.snapshot.as_deref().cloned();
+        let snapshot = snapshot
+            .as_mut()
+            .unwrap_or_else(|| panic!("fixture snapshot"));
+        let (agent, pane) = (snapshot.agents[0].clone(), snapshot.panes[0].clone());
+        snapshot.agents.clear();
+        snapshot.panes.clear();
+        for id in panes {
+            let mut agent = agent.clone();
+            agent.pane_id = (*id).into();
+            agent.agent_status = status;
+            snapshot.agents.push(agent);
+            let mut pane = pane.clone();
+            pane.pane_id = (*id).into();
+            snapshot.panes.push(pane);
+        }
+        live.snapshot = Some(std::sync::Arc::new(snapshot.clone()));
+        this.terminal.live = live.clone();
+        let inbox = this.terminal.link.inbox.clone();
+        *inbox.lock().unwrap_or_else(|e| e.into_inner()) = live;
+    });
+}
+
+fn from(pane: &str, kind: Kind) -> Event {
+    Event {
+        pane: Some(pane.into()),
+        tab: None,
+        workspace: None,
+        sound: Some(Sound::Request),
+        ..event(kind)
+    }
+}
+
+/// With a delay, an agent that waits for the person is told once it still
+/// waits at the end, and not at all when it went on by itself. A finished
+/// one is told as before.
+#[gpui::test]
+fn issue_999_needs_you_can_wait_until_it_lasts(cx: &mut TestAppContext) {
+    use AgentStatus::{Blocked, Working};
+    for answered in [true, false] {
+        let (view, cx) = window(cx);
+        lists(&view, cx, &["w1:p1", "w1:p2"], Blocked);
+        view.update(cx, |this, _| {
+            this.notifications.policy.route = Route::Toast;
+            this.notifications.policy.blocked_delay = 30;
+        });
+        deliver(&view, cx, from("w1:p1", Kind::NeedsAttention));
+        assert_eq!(titles(&view, cx), None, "it is held");
+        deliver(&view, cx, from("w1:p2", Kind::Finished));
+        assert_eq!(titles(&view, cx).as_deref(), Some("Agent finished"));
+        // The same agent asks again while it is held.
+        deliver(&view, cx, from("w1:p1", Kind::NeedsAttention));
+        view.update(cx, |this, _| {
+            this.notifications.toast = None;
+            this.notifications.sound_context = None;
+            // Control Centre is pulled down for a moment.
+            this.notifications.pause_foreground();
+        });
+        if answered {
+            lists(&view, cx, &["w1:p1", "w1:p2"], Working);
+        }
+        pass(&view, cx, Duration::from_secs(27));
+        assert_eq!(titles(&view, cx), None, "30 seconds are not over");
+        pass(&view, cx, Duration::from_secs(3));
+        let wanted = (!answered).then(|| "Agent needs attention".to_owned());
+        assert_eq!(titles(&view, cx), wanted);
+        view.read_with(cx, |this, _| {
+            let sounded = this.notifications.sound_context.is_some();
+            assert_eq!(sounded, !answered);
+            assert!(this.notifications.waiting.is_empty(), "told once");
+            assert!(!this.notifications.status.contains("Stale"));
+        });
+    }
+    // The choice is kept.
+    let policy = Policy {
+        blocked_delay: 30,
+        ..Policy::default()
+    };
+    assert_eq!(Policy::decode(Some(&policy.encode())).ok(), Some(policy));
+}
+
+/// Agents that finish together are one toast that counts them, with one
+/// sound; its tap opens the newest.
+#[gpui::test]
+fn issue_552_agents_that_finish_together_are_one_toast(cx: &mut TestAppContext) {
+    use AgentStatus::Done;
+    let panes = ["w1:p1", "w1:p2", "w1:p3"];
+    let (view, cx) = window(cx);
+    lists(&view, cx, &panes, Done);
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::Toast;
+        for pane in panes {
+            let event = from(pane, Kind::Finished);
+            this.terminal.live.notifications.pending.push_back(event);
+        }
+        this.collect_notifications(cx);
+    });
+    assert_eq!(titles(&view, cx).as_deref(), Some("3 agents finished"));
+    view.read_with(cx, |this, _| {
+        let tag = this.notifications.toast.as_ref().map(|toast| &toast.tag);
+        let posted = this.notifications.posted.iter();
+        let opened = posted.filter(|posted| Some(&posted.tag) == tag);
+        let opened = opened.filter_map(|posted| posted.target.pane.as_deref());
+        assert_eq!(opened.collect::<Vec<_>>(), ["w1:p3"]);
+        let first = this.notifications.sound_context.as_ref();
+        let first = first.and_then(|target| target.pane.as_deref());
+        assert_eq!(first, Some("w1:p1"), "one sound, the first one's");
+    });
+    deliver(&view, cx, from("w1:p2", Kind::NeedsAttention));
+    assert_eq!(
+        titles(&view, cx).as_deref(),
+        Some("Agent needs attention"),
+        "other news is not counted"
+    );
+}
+
+/// The system takes one request at a time: a burst is one notification that
+/// counts, and one that waits for its turn is not lost.
+#[gpui::test]
+fn issue_552_a_burst_is_one_system_notification(cx: &mut TestAppContext) {
+    use AgentStatus::Done;
+    let panes = ["w1:p1", "w1:p2", "w1:p3"];
+    let (view, cx) = window(cx);
+    lists(&view, cx, &panes, Done);
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::System;
+        for (pane, kind) in [
+            (panes[0], Kind::NeedsAttention),
+            (panes[1], Kind::Finished),
+            (panes[2], Kind::Finished),
+        ] {
+            let pending = &mut this.terminal.live.notifications.pending;
+            pending.push_back(from(pane, kind));
+        }
+        for _ in 0..4 {
+            this.collect_notifications(cx);
+        }
+        let sent = this.notifications.sent.iter();
+        let sent = sent.map(|(_, title)| title.as_str()).collect::<Vec<_>>();
+        assert_eq!(sent, ["Agent needs attention", "2 agents finished"]);
+    });
+    // A later one within three seconds stands in for the one before.
+    deliver(&view, cx, from(panes[0], Kind::Finished));
+    view.read_with(cx, |this, _| {
+        let last = this.notifications.sent.last();
+        assert_eq!(
+            last.map(|(_, title)| title.as_str()),
+            Some("3 agents finished")
+        );
+    });
+}
+
+/// The toast sits in the chosen corner, clear of the tab row and of the
+/// status bar.
+#[gpui::test]
+fn issue_419_the_toast_sits_in_the_chosen_corner(cx: &mut TestAppContext) {
+    use crate::notifications::Corner;
+    let (view, cx) = window(cx);
+    for corner in [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ] {
+        let policy = Policy {
+            route: Route::Toast,
+            corner,
+            ..Policy::default()
+        };
+        assert_eq!(
+            Policy::decode(Some(&policy.encode())).ok(),
+            Some(policy.clone())
+        );
+        view.update(cx, |this, cx| {
+            this.terminal.open = true;
+            this.notifications.policy = policy;
+            this.notifications.toast = Some(Toast {
+                tag: "corner".into(),
+                title: "Saved".into(),
+                kind: Kind::Custom,
+                expires: Instant::now() + Duration::from_secs(60),
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds(PANEL);
+        let panel = panel.unwrap_or_else(|| panic!("{corner:?}: no toast"));
+        let (row, bar) = cx.update(|window, cx| {
+            let layout = view.read(cx).frame_layout(window);
+            (layout.tab_row, layout.status_bar)
+        });
+        if corner.left() {
+            assert!(panel.left() <= px(16.), "{corner:?} {panel:?}");
+        } else {
+            assert!(panel.right() >= px(1200. - 16.), "{corner:?} {panel:?}");
+        }
+        if corner.top() {
+            let below = px(row.y + row.height);
+            assert!(row.height > 0. && panel.top() >= below, "{corner:?}");
+            assert!(panel.top() <= below + px(16.), "{corner:?} {panel:?}");
+        } else {
+            assert!(panel.bottom() <= px(bar.y), "{corner:?} {panel:?}");
+            assert!(panel.bottom() >= px(bar.y - 32.), "{corner:?} {panel:?}");
+        }
+    }
+}
+
+/// A script's own notification on Herdr 1 arrives; its text stays out.
+#[gpui::test]
+fn issue_312_a_custom_notification_of_herdr1_is_shown(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    view.update(cx, |this, _| this.notifications.policy.route = Route::Toast);
+    deliver(&view, cx, event(Kind::Custom));
+    assert_eq!(titles(&view, cx).as_deref(), Some("New notification"));
+}
+
 /// Sound off: the toast comes without a sound.
 #[test]
 fn issue_1565_sound_off_plays_nothing() {
@@ -89,7 +328,7 @@ fn issue_1565_sound_off_plays_nothing() {
         state.submit(event, target, active, inbox, false);
         assert_eq!(state.sound.is_some(), sound);
         assert_eq!(state.sound_context.is_some(), sound);
-        let title = state.toast.as_ref().map(|toast| toast.title);
+        let title = state.toast.as_ref().map(|toast| toast.title.as_ref());
         assert_eq!(title, Some("Agent finished"));
     }
 }
@@ -177,9 +416,12 @@ fn issue_74_finished_toasts_can_be_off_alone(cx: &mut TestAppContext) {
     });
     deliver(&view, cx, event(Kind::NeedsAttention));
     let title = view.read_with(cx, |this, _| {
-        this.notifications.toast.as_ref().map(|toast| toast.title)
+        this.notifications
+            .toast
+            .as_ref()
+            .map(|toast| toast.title.to_string())
     });
-    assert_eq!(title, Some("Agent needs attention"));
+    assert_eq!(title.as_deref(), Some("Agent needs attention"));
     let policy = view.read_with(cx, |this, _| this.notifications.policy.clone());
     assert_eq!(Policy::decode(Some(&policy.encode())).ok(), Some(policy));
 }
@@ -188,11 +430,11 @@ fn issue_74_finished_toasts_can_be_off_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issue_685_a_toast_is_as_large_as_its_text(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    let mut band = |title| {
+    let mut band = |title: &'static str| {
         view.update(cx, |this, cx| {
             this.notifications.toast = Some(Toast {
                 tag: "size".into(),
-                title,
+                title: SharedString::new_static(title),
                 kind: Kind::Custom,
                 expires: Instant::now() + Duration::from_secs(60),
             });

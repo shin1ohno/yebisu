@@ -93,21 +93,21 @@ extension SmokeQA {
         let start = try qa.waitState("the focused pane") { $0.string("pane") != nil }
         let pane = try XCTUnwrap(start.string("pane"))
         agentMenuReceipt("h1-start", start)
-        // S1-a: a long press opens Open, Pin Agent, Rename…, Send Esc; nothing moves.
-        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "send-esc"], secondary: false)
+        // S1-a: a long press opens Open, Pin Agent, Rename…, Mute Alerts, Send Esc; nothing moves.
+        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "mute", "send-esc"], secondary: false)
         save("agent-menu-h1-long-press")
         let shown = try qa.waitState("the menu's row") { _ in true }
         XCTAssertEqual(agentMenu(shown)?["pane"] as? String, pane, shown.text)
         XCTAssertEqual(shown.string("pane"), pane, "opening the menu moves nothing")
         try dismissAgentMenu(qa)
         // S1-b: a secondary click opens the same menu.
-        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "send-esc"], secondary: true)
+        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "mute", "send-esc"], secondary: true)
         save("agent-menu-h1-secondary")
         // S1-c: Pin Agent pins; the menu then says Unpin Agent, which unpins.
         try qa.press(QAIds.sidebarAgentPin, what: "the menu closes after Pin") { self.agentMenu($0) == nil }
-        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "unpin", "rename", "send-esc"], secondary: true)
+        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "unpin", "rename", "mute", "send-esc"], secondary: true)
         try qa.press(QAIds.sidebarAgentPin, what: "the menu closes after Unpin") { self.agentMenu($0) == nil }
-        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "send-esc"], secondary: false)
+        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "mute", "send-esc"], secondary: false)
         // S1-d: Rename… opens the agent row's rename field.
         try qa.press(QAIds.sidebarAgentRename, what: "the rename starts over the agent row") {
             self.renameState($0)["open"] as? Bool == true && self.renameState($0)["anchor"] as? String == "AgentRow"
@@ -117,7 +117,7 @@ extension SmokeQA {
         _ = try? qa.waitState("the rename ends", timeout: 15) { self.renameState($0)["open"] as? Bool == false }
         outside(app)
         // S1-e: Open focuses the row's pane once (agent-menu-check.py counts the pane.focus).
-        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "send-esc"], secondary: true)
+        try openAgentMenu(app, qa, row: row, kind: "herdr1", items: ["open", "pin", "rename", "mute", "send-esc"], secondary: true)
         let open = try qa.press(QAIds.sidebarAgentOpen, what: "Open closes the menu") {
             self.agentMenu($0) == nil && $0.count("agent_menu_open") == 1
         }
@@ -143,15 +143,15 @@ extension SmokeQA {
         let row = QAIds.sidebarCoreAgent
         let start = try qa.waitState("the baseline") { _ in true }
         agentMenuReceipt("h2-start", start)
-        // S2-a: a long press opens Open, Pin Agent, Send Esc; nothing moves.
-        try openAgentMenu(app, qa, row: row, kind: "herdr2", items: ["open", "pin", "send-esc"], secondary: false)
+        // S2-a: a long press opens Open, Pin Agent, Mute Alerts, Send Esc; nothing moves.
+        try openAgentMenu(app, qa, row: row, kind: "herdr2", items: ["open", "pin", "mute", "send-esc"], secondary: false)
         save("agent-menu-h2-long-press")
         let shown = try qa.waitState("the menu's row") { _ in true }
         XCTAssertEqual(agentMenu(shown)?["pane"] as? String, "t2", shown.text)
         XCTAssertEqual(shown.string("pane"), "t1", "opening the menu moves nothing")
         try dismissAgentMenu(qa)
         // S2-b: a secondary click opens it too; Open focuses t2.
-        try openAgentMenu(app, qa, row: row, kind: "herdr2", items: ["open", "pin", "send-esc"], secondary: true)
+        try openAgentMenu(app, qa, row: row, kind: "herdr2", items: ["open", "pin", "mute", "send-esc"], secondary: true)
         save("agent-menu-h2-secondary")
         agentMenuReceipt("h2-before-open", try qa.waitState("before Open") { _ in true })
         try qa.press(QAIds.sidebarAgentOpen, what: "Open closes the menu") {

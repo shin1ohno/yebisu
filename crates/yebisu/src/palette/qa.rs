@@ -42,13 +42,14 @@ impl Smoke {
                 .iter()
                 .find(|row| row.info.command == command)
                 .map(|row| row.info.name),
+            super::model::Selection::Theme(theme) => Some(theme.key()),
             super::model::Selection::MissingTabs(_) | super::model::Selection::Telnet => None,
         });
         let (available, total) = super::model::counts(&rows);
         let matching = if paint.query.trim().is_empty() {
             total
         } else {
-            super::model::rank_matches(&rows, &paint.query).len()
+            self.palette_choices(&rows, &paint.query).len()
         };
         json!({"open": true, "session": paint.id, "painted_session": paint.panel.map(|_| paint.id),
             "painted_frame": paint.frame, "panel_bounds": paint.panel, "field_bounds": paint.field,

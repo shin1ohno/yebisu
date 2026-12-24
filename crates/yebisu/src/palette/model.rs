@@ -1,5 +1,6 @@
 //! Search ordering for catalog-backed palette rows.
 use crate::actions::{Action, availability::UnavailableReason};
+use crate::{core::tab_program::Telnet, theme_picker::Palette};
 use sheprd_commands::Command;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub(crate) enum Selection {
     MissingTabs(u8),
     /// The telnet tab the typed text names (`telnet.rs`).
     Telnet,
+    /// A terminal theme, listed while searching (`themes.rs`).
+    Theme(Palette),
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {
@@ -113,10 +116,26 @@ pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
     (available, total)
 }
 
-fn score(label: &str, query: &str) -> u8 {
+/// Other words a person looks for a command by (herdr-app #1163).
+fn search_words(command: Command) -> &'static str {
+    match command {
+        Command::DecreaseFontSize => "smaller font text size",
+        Command::Find => "search",
+        Command::IncreaseFontSize => "bigger larger font text size",
+        Command::ResetFontSize => "font text size",
+        Command::ToggleSidebar => "hide show panel hosts spaces agents",
+        Command::Workspace | Command::RenameWorkspace => "workspace",
+        Command::Zoom => "maximize full screen",
+        _ => "",
+    }
+}
+
+/// How well `query` finds `label`; the label's own words come before the
+/// `also` ones, and 0 is no match.
+pub(super) fn score(label: &str, also: &str, query: &str) -> u8 {
     let label = label.to_lowercase();
     if label.starts_with(query) {
-        return 3;
+        return 4;
     }
     let words: Vec<_> = label
         .split(|c: char| !c.is_alphanumeric())
@@ -127,8 +146,13 @@ fn score(label: &str, query: &str) -> u8 {
         .iter()
         .all(|token| words.iter().any(|word| word.starts_with(token)))
     {
-        2
+        3
     } else if tokens.iter().all(|token| label.contains(token)) {
+        2
+    } else if tokens.iter().all(|token| {
+        let mut words = words.iter().copied().chain(also.split(' '));
+        words.any(|word| word.starts_with(token))
+    }) {
         1
     } else {
         0
@@ -147,11 +171,35 @@ pub(super) fn rank_matches(rows: &[Action], query: &str) -> Vec<usize> {
             if row.info.command == Command::Palette {
                 return None;
             }
-            let score = score(&row.label, &normalized);
+            let score = score(&row.label, search_words(row.info.command), &normalized);
             (score > 0).then_some((index, score, row.available))
         })
         .collect();
     matches
         .sort_by_key(|(index, score, available)| (std::cmp::Reverse(*score), !available, *index));
     matches.into_iter().map(|(index, _, _)| index).collect()
+}
+
+pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
+    if !query.trim().is_empty() {
+        let telnet = Telnet::parse(query).map(|_| Selection::Telnet);
+        let commands = rank_matches(rows, query)
+            .into_iter()
+            .map(|index| Selection::Command(rows[index].info.command));
+        return telnet.into_iter().chain(commands).collect();
+    }
+    browse(rows)
+        .into_iter()
+        .filter_map(|(_, row)| match row {
+            BrowseRow::Command(index) => Some(Selection::Command(rows[index].info.command)),
+            BrowseRow::MissingTabs { members, .. } => {
+                members
+                    .first()
+                    .and_then(|index| match rows[*index].info.command {
+                        Command::TabNumber(number) => Some(Selection::MissingTabs(number)),
+                        _ => None,
+                    })
+            }
+        })
+        .collect()
 }

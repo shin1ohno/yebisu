@@ -297,7 +297,7 @@ pub(crate) fn end_herdr2(view: &Entity<Smoke>, cx: &mut VisualTestContext, root:
 }
 
 /// H1 (G1): each input on a Herdr 1 row opens that row's menu with Open,
-/// Pin Agent, Rename…, Send Esc in order, without moving focus, pinning, renaming or
+/// Pin Agent, Rename…, Mute Alerts, Send Esc in order, without moving focus, pinning, renaming or
 /// sending anything to the peer.
 #[gpui::test]
 fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
@@ -308,7 +308,7 @@ fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr1", "host": "A", "pane": "w1:p1",
-                   "items": ["open", "pin", "rename", "send-esc"]}),
+                   "items": ["open", "pin", "rename", "mute", "send-esc"]}),
             "{input:?}"
         );
         assert_eq!(drawn(cx), [OPEN, PIN, RENAME, ESC], "{input:?}");
@@ -344,7 +344,7 @@ fn herdr2_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr2", "host": "pro-dev", "pane": "yebisu\u{0}t2",
-                   "items": ["open", "pin", "send-esc"]}),
+                   "items": ["open", "pin", "mute", "send-esc"]}),
             "{input:?}"
         );
         assert_eq!(drawn(cx), [OPEN, PIN, ESC], "{input:?}");

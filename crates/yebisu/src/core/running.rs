@@ -8,7 +8,7 @@
 //! official app's (`herdr-app/defaults/programs.json` `shells`), and a name
 //! is read as its `base` does (`herdr-app/src/programs.rs`): the last path
 //! part, without a login shell's leading `-` or a Windows `.exe`.
-use sheprd_core_client::wire::{Terminal, TerminalState};
+use sheprd_core_client::wire::{Foreground, Terminal, TerminalState};
 
 // keep-sorted start
 const SHELLS: [&str; 15] = [
@@ -43,6 +43,12 @@ pub(super) fn base(name: &str) -> &str {
 /// Whether `name` is one of the shells.
 pub(crate) fn is_shell(name: &str) -> bool {
     SHELLS.contains(&base(name))
+}
+
+/// The name of a foreground program; `None` when the core names none.
+pub(super) fn program_name(foreground: &Foreground) -> Option<&str> {
+    let name = foreground.argv.first().unwrap_or(&foreground.name);
+    Some(base(name)).filter(|name| !name.is_empty())
 }
 
 /// Whether the live `terminal` runs a program or an agent. An ended one

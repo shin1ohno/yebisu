@@ -13,7 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 mod preferences;
+mod topic;
 pub(crate) use preferences::Edits;
+pub(crate) use topic::{Corner, Topic};
 pub(crate) mod sound;
 
 pub(crate) const LIMIT: usize = 32;
@@ -73,6 +75,14 @@ pub(crate) struct Policy {
     pub quiet: Option<(u16, u16)>,
     /// Tell of a finished agent too, not only of one that needs the person.
     pub finished: bool,
+    /// Seconds an agent must still wait for the person before that is told;
+    /// 0 tells at once (herdr-app #999).
+    pub blocked_delay: u16,
+    pub corner: Corner,
+    /// The number on the app icon. Off: iPadOS asks before it allows one.
+    pub badge: bool,
+    /// Tell of a long command's end (herdr-app #749).
+    pub commands: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -83,10 +93,29 @@ impl Default for Policy {
             muted: false,
             quiet: None,
             finished: true,
+            blocked_delay: 0,
+            corner: Corner::default(),
+            badge: false,
+            commands: false,
         }
     }
 }
 impl Policy {
+    /// How long news of `topic` is held before it is told.
+    pub fn delay(&self, topic: Topic) -> Duration {
+        match topic {
+            Topic::NeedsYou => Duration::from_secs(self.blocked_delay.into()),
+            _ => Duration::ZERO,
+        }
+    }
+    /// Whether the person wants to be told of `topic` at all.
+    pub fn wants(&self, topic: Topic) -> bool {
+        match topic {
+            Topic::Finished => self.finished,
+            Topic::Command => self.commands,
+            Topic::NeedsYou | Topic::Update | Topic::Custom => true,
+        }
+    }
     pub fn suppression(&self, minute: u16) -> Option<Failure> {
         if self.muted {
             return Some(Failure::Muted);
@@ -170,13 +199,9 @@ impl Event {
             workspace: self.workspace.clone(),
         }
     }
-    pub fn title(&self) -> &'static str {
-        match self.kind {
-            Kind::NeedsAttention => "Agent needs attention",
-            Kind::Finished => "Agent finished",
-            Kind::UpdateInstalled => "Update installed",
-            Kind::Custom => "New notification",
-        }
+    #[cfg(test)]
+    pub fn title(&self) -> String {
+        Topic::from(self.kind).title(1)
     }
     fn same(&self, other: &Self) -> bool {
         self.same_news(other) && self.sound == other.sound

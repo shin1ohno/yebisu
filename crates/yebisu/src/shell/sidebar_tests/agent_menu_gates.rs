@@ -225,7 +225,7 @@ fn herdr1_items_keep_their_actions(cx: &mut TestAppContext) {
     send(cx, H1_ROW, Input::ControlClick);
     assert_eq!(
         menu(&view, cx)["items"],
-        json!(["open", "unpin", "rename", "send-esc"])
+        json!(["open", "unpin", "rename", "mute", "send-esc"])
     );
     assert_eq!(drawn(cx), [OPEN, PIN, RENAME, ESC]);
     let unpin = middle(cx, PIN);

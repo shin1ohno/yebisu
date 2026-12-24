@@ -1,6 +1,8 @@
 use super::*;
 use std::fs;
 
+const FILE: &str = "yebisu-agent-pins.json";
+
 #[test]
 fn agent_pin_survives_restart_and_drops_closed_panes() -> Result<()> {
     let root = std::env::var_os("TMPDIR")
@@ -20,15 +22,15 @@ fn agent_pin_survives_restart_and_drops_closed_panes() -> Result<()> {
     let boot = snapshot.boot_id.clone();
     let mut pins = Pins::default();
     pins.toggle(id.clone(), boot.clone());
-    pins.save(&root)?;
-    let mut loaded = Pins::load(&root)?;
+    pins.save(&root, Shelf::Pins)?;
+    let mut loaded = Pins::load(&root, Shelf::Pins)?;
     assert_eq!(loaded.index(&id, &boot), Some(0));
     loaded.reconcile(&id.host, &snapshot);
     assert_eq!(loaded.index(&id, &boot), Some(0));
     snapshot.panes.clear();
     loaded.reconcile(&id.host, &snapshot);
-    loaded.save(&root)?;
-    assert_eq!(Pins::load(&root)?.index(&id, &boot), None);
+    loaded.save(&root, Shelf::Pins)?;
+    assert_eq!(Pins::load(&root, Shelf::Pins)?.index(&id, &boot), None);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -59,11 +61,14 @@ fn pinned(count: usize) -> Pins {
 fn issue_39_a_short_save_leaves_no_tail_and_a_bad_file_is_kept() -> Result<()> {
     let root = state_root("tail");
     let file = root.join(FILE);
-    pinned(20).save(&root)?;
+    pinned(20).save(&root, Shelf::Pins)?;
     let long = fs::read(&file)?;
-    pinned(1).save(&root)?;
+    pinned(1).save(&root, Shelf::Pins)?;
     let one = pinned(1);
-    assert_eq!(Pins::load(&root)?.newest_first, one.newest_first);
+    assert_eq!(
+        Pins::load(&root, Shelf::Pins)?.newest_first,
+        one.newest_first
+    );
     let short = fs::read(&file)?;
     assert!(serde_json::from_slice::<Value>(&short).is_ok(), "a tail");
     assert!(short.len() < long.len());
@@ -71,7 +76,10 @@ fn issue_39_a_short_save_leaves_no_tail_and_a_bad_file_is_kept() -> Result<()> {
     let mut mixed = short;
     mixed.extend_from_slice(&long[long.len() - 600..]);
     fs::write(&file, &mixed)?;
-    assert!(Pins::load(&root).is_err(), "a mixed file was read as pins");
+    assert!(
+        Pins::load(&root, Shelf::Pins).is_err(),
+        "a mixed file was read as pins"
+    );
     assert_eq!(fs::read(&file)?, mixed);
     fs::remove_dir_all(root)?;
     Ok(())
@@ -102,7 +110,7 @@ fn issue_39_quick_changes_are_saved_one_at_a_time_and_end_with_the_last(
     let mut written = Vec::new();
     while cx.executor().tick() {
         if root.join(FILE).exists() {
-            let pins = Pins::load(&root).unwrap_or_else(|e| panic!("load: {e}"));
+            let pins = Pins::load(&root, Shelf::Pins).unwrap_or_else(|e| panic!("load: {e}"));
             written.push(pins.newest_first);
         }
     }
@@ -126,7 +134,7 @@ fn issue_39_pins_changed_after_a_bad_read_do_not_replace_the_file(cx: &mut gpui:
     for (bytes, kept) in [(&b"[]"[..], false), (&bad[..], true)] {
         fs::write(&file, bytes).unwrap_or_else(|e| panic!("{e}"));
         view.update(cx, |this, cx| {
-            this.sidebar_pins_loaded(root.clone(), Pins::load(&root));
+            this.sidebar_marks_loaded(Shelf::Pins, root.clone(), Pins::load(&root, Shelf::Pins));
             let pins = &this.shell.sidebar.pins;
             pins.borrow_mut().toggle(numbered(1), "boot".into());
             this.flush_sidebar_pins(cx);
