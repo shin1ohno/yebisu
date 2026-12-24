@@ -110,12 +110,20 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
                     .core
                     .as_ref()
                     .unwrap_or_else(|| panic!("session"));
-                session
-                    .send(crate::core::Command::Input(
-                        old.into(),
-                        ClientPaneInputEvent::TextCommit("stale".into()),
-                    ))
-                    .unwrap_or_else(|e| panic!("send: {e}"));
+                // The old terminal, and the one shown now by the old
+                // connection's name: an address can come back as another
+                // program.
+                let old = crate::input_target::Target::from(old);
+                let shown = this.terminal.input.destination.as_ref();
+                let again = crate::input_target::Target {
+                    target: shown.unwrap_or_else(|| panic!("shown")).target.clone(),
+                    ..old.clone()
+                };
+                for stale in [old, again] {
+                    session
+                        .send_to(&stale, ClientPaneInputEvent::TextCommit("stale".into()))
+                        .unwrap_or_else(|e| panic!("send: {e}"));
+                }
                 key(this, "ctrl-a", false, window, cx);
                 this.replace_text_in_range(None, "discarded", window, cx);
                 key(this, "ctrl-e", false, window, cx); // FIFO end sentinel: byte 5.
