@@ -176,6 +176,9 @@ mod publication_tests;
 mod publication_reproducers;
 
 #[cfg(test)]
+#[path = "settings_sheet/tests/look.rs"]
+mod look_tests;
+#[cfg(test)]
 #[path = "settings_sheet/tests/wave_one.rs"]
 mod wave_one_tests;
 

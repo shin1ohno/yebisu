@@ -1,6 +1,9 @@
 //! Local-only theme selection. No host input, Follow mode, filesystem or UI writer.
 //! The catalog deliberately contains only palettes implemented by the consumer.
 #[cfg(test)]
+#[path = "legibility_tests.rs"]
+pub(crate) mod legibility;
+#[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

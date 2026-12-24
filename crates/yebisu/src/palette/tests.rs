@@ -2,6 +2,7 @@ mod entry_points;
 mod field;
 mod input;
 mod keyboard_requests;
+mod legibility;
 mod lifecycle;
 mod model;
 mod retirement;

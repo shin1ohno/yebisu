@@ -423,16 +423,19 @@ impl Smoke {
             );
         }
         let (size, height) = self.terminal_font_setting(window);
+        let line = format!(
+            "Current: {size} px / {height} line · {:?}",
+            Density::from_values(values)
+        );
+        let shown = line.clone();
         let mut view = div()
+            .debug_selector(|| "settings-font-rows".into())
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
             .child(self.settings_zoom(cx))
             .child(choice_row("Terminal font", None, options))
-            .child(format!(
-                "Current: {size} px / {height} line · {:?}",
-                Density::from_values(values)
-            ))
+            .child(div().debug_selector(move || shown).child(line))
             .child(
                 div()
                     .font_family(values.font.family.clone())
