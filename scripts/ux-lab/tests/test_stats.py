@@ -23,6 +23,10 @@ class OneRun(unittest.TestCase):
         self.assertAlmostEqual(math.exp(taps), 0.5)
         self.assertEqual((errors, missed, ends), (-1, 1, 0))
 
+    def test_time_in_which_nothing_was_to_do_does_not_count(self):
+        time = stats.compare(record(25, idle_seconds=20), record(35, idle_seconds=20))[0]
+        self.assertAlmostEqual(math.exp(time), 1 / 3)
+
     def test_no_tap_counts_as_half_a_tap(self):
         self.assertAlmostEqual(math.exp(stats.compare(record(taps=0), record(taps=1))[1]), 0.5)
         self.assertEqual(stats.compare(record(taps=0), record(taps=0))[1], 0)

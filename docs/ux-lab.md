@@ -104,6 +104,8 @@ tournament.py compare --before-lab W/a --after-lab W/b --before REV --after REV 
 - A design is the fields that differ from `Design::default()`; its id is a hash
   of them. The lab is asked for its fields and refuses what it does not know:
   a switch needs no entry in `space.json`, a number or a choice does.
+- Time is `seconds` less `idle_seconds`, the part of a run in which no agent
+  waited yet and there was nothing to do. A record without it counts whole.
 - Ranking: half the way to a third of the time, half the way to half the taps
   (both in logs; what goes beyond a goal counts a quarter), less 2 for each
   error and each missed agent more per run.

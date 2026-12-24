@@ -86,7 +86,7 @@ def reason(output):
 class Runner:
     """`programs` maps a program's name to its lab folder."""
 
-    def __init__(self, programs, workers=None, batch=8, job_seconds=300, minutes=None):
+    def __init__(self, programs, workers=None, batch=8, job_seconds=600, minutes=None):
         self.programs = {name: Path(folder).resolve() for name, folder in programs.items()}
         self.workers = workers or os.cpu_count() or 1
         self.batch = batch

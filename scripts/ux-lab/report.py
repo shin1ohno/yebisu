@@ -55,7 +55,7 @@ def mean(values):
 
 
 def side(records):
-    return {'seconds': clean(mean(one.get('seconds', 0.0) for one in records), 2),
+    return {'seconds': clean(mean(stats.seconds(one) for one in records), 2),
             'taps': clean(mean(stats.touches(one) for one in records), 2),
             'errors': clean(mean(stats.errors(one) for one in records), 3),
             'missed': clean(mean(one.get('missed', 0) for one in records), 3),
@@ -207,7 +207,9 @@ def build(folder):
         'commit': night['commit'], 'baseline': night['baseline'], 'weights': night['weights'],
         'goal': {'time': 1 / 3, 'taps': 1 / 2, 'errors_margin': stats.MARGIN, 'level': stats.LEVEL},
         'rounds': counts, 'failed': failures(night, folder),
-        'notes': [*night['notes'], *(note for one in night['rounds'] for note in one.get('notes', []))],
+        'notes': [*night['notes'], *(note for one in night['rounds'] for note in one.get('notes', [])),
+                  *(['the lab gives no idle_seconds: the seconds of a task include the time before anybody waited']
+                    if last and not any('idle_seconds' in one for one in last.records.values()) else [])],
     }
     if value['kind'] == 'compare':
         after = night['after']

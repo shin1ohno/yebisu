@@ -35,6 +35,12 @@ def touches(record):
     return record.get('taps', 0) + record.get('keys', 0)
 
 
+def seconds(record):
+    """The time a design can change: without `idle_seconds`, in which nobody
+    waited yet and there was nothing to do."""
+    return record.get('seconds', 0.0) - record.get('idle_seconds', 0.0)
+
+
 def errors(record):
     counts = record.get('errors', {})
     return sum(counts.get(name, 0) for name in ERRORS) + (not finished(record))
@@ -51,7 +57,7 @@ def compare(record, base):
             return 0.0  # neither arrived: no evidence for either
         return math.log(max(mine / max(theirs, least), UNFINISHED))
 
-    return (ratio(record.get('seconds', 0.0), base.get('seconds', 0.0), 0.1),
+    return (ratio(seconds(record), seconds(base), 0.1),
             # Nobody can tap less than not at all: none counts as half a tap.
             ratio(touches(record), touches(base), 0.5),
             float(errors(record) - errors(base)),

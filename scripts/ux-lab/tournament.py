@@ -265,7 +265,7 @@ def main():
             made.add_argument('--minutes', type=float, help='stop then; what was not run is reported')
             made.add_argument('--workers', type=int, help='lab processes at once (default: the cores)')
             made.add_argument('--batch', type=int, default=8, help='jobs a lab process gets')
-            made.add_argument('--job-seconds', type=float, default=300, help='a job that takes longer has failed')
+            made.add_argument('--job-seconds', type=float, default=600, help='a job that takes longer has failed')
         if plans:
             made.add_argument('--space', default=HERE / 'space.json')
             made.add_argument('--no-rehearsal', action='store_true')
