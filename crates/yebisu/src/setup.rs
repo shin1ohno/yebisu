@@ -462,6 +462,7 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 Pending::Saved => None,
             };
             let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
+            crate::settings::key_memory::signed_in(&store.root, &target);
             // The SDK's probe has one answer for no Herdr, a Herdr 1 that did
             // not answer and a check for Herdr 2 that failed, and it does not know
             // every place Herdr 2 can be (`core/remote_core.rs`). Saved by now, the

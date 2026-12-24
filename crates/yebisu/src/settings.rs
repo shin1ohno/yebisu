@@ -1,6 +1,7 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
 pub(crate) mod font;
 pub(crate) mod input_options;
+pub(crate) mod key_memory;
 pub(crate) mod key_ops;
 pub(crate) mod sidebar_density;
 mod store;

@@ -318,3 +318,30 @@ fn issue_864_sign_in_asks_for_no_password(cx: &mut TestAppContext) {
     let typing = cx.update(|window, cx| view.update(cx, |this, _| this.host_field_active(window)));
     assert!(!typing, "no text field took the focus");
 }
+
+/// Review 8954263055: the new key is said beside the line to copy, until the
+/// host accepts it.
+#[gpui::test]
+fn review_8954263055_the_sheet_names_the_host_that_needs_the_new_key(cx: &mut TestAppContext) {
+    let (fixture, view, cx) = window(cx, Ok(CURRENT_KEY), "review-8954263055");
+    view.update(cx, |this, cx| {
+        this.hosts_open_add(SheetMode::Open, HOST, cx)
+    });
+    await_state(&view, cx, &fixture, State::Ready);
+    assert!(cx.debug_bounds("device-key-new").is_none());
+    view.update(cx, |this, cx| {
+        keys(this).waiting_hosts = vec![HOST.into()];
+        assert!(
+            this.new_key_notice()
+                .is_some_and(|text| text.contains(HOST))
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("device-key-new").is_some());
+    view.update(cx, |this, _| {
+        this.terminal.reconnect.target = HOST.into();
+        this.terminal.live.connected = true;
+        assert_eq!(this.new_key_notice(), None, "this host accepted it");
+    });
+}

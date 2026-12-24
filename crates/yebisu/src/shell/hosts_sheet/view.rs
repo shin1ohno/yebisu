@@ -409,6 +409,12 @@ impl Smoke {
                     .child(key_text.to_owned())
                     .children(provider_mark),
             )
+            .children(self.new_key_notice().map(|notice| {
+                div()
+                    .id("device-key-new")
+                    .debug_selector(|| "device-key-new".into())
+                    .child(notice)
+            }))
             .child(
                 div()
                     .flex()
