@@ -10,6 +10,8 @@ pub(crate) struct Text {
     pub(crate) glyphs: Vec<Glyph>,
     /// False for a line of which nothing is known (it was off the screen).
     pub(crate) known: bool,
+    /// Columns off the screen to the left whose text was never seen.
+    pub(crate) lead: usize,
     /// More text follows off the screen, to the right.
     pub(crate) cut: bool,
     /// The next line may be a part of this one: a word that did not fit.
@@ -23,6 +25,7 @@ impl Text {
         Self {
             glyphs,
             known: true,
+            lead: 0,
             cut: false,
             doubt: false,
             auto: false,
@@ -47,16 +50,13 @@ impl Text {
 
     /// Columns taken by the glyphs before `at`.
     pub(crate) fn column(&self, at: usize) -> usize {
-        self.glyphs
-            .iter()
-            .take(at)
-            .map(|glyph| usize::from(glyph.width))
-            .sum()
+        let columns = self.glyphs.iter().take(at);
+        self.lead + columns.map(|glyph| usize::from(glyph.width)).sum::<usize>()
     }
 
     /// The glyph that covers display column `column`, or the end.
     pub(crate) fn at_column(&self, column: usize) -> usize {
-        let mut x = 0;
+        let mut x = self.lead;
         for (at, glyph) in self.glyphs.iter().enumerate() {
             x += usize::from(glyph.width);
             if x > column {

@@ -383,13 +383,14 @@ impl Canvas<'_> {
 
     fn text(&mut self, line: &Text, span: Span, y: u16, skip: usize) {
         let (gutter, width) = (self.area.gutter, self.area.width());
-        for x in 0..width {
+        let unseen = u16::try_from(line.lead.saturating_sub(skip)).unwrap_or(u16::MAX);
+        for x in unseen.min(width)..width {
             // What a cut line has further right was never seen.
             if !line.cut {
                 self.put(gutter + x, y, Spot::blank(self.looks.blank));
             }
         }
-        let mut column = 0;
+        let mut column = if span.from == 0 { line.lead } else { 0 };
         let blanks = line
             .glyphs
             .iter()
@@ -400,7 +401,7 @@ impl Canvas<'_> {
         let glyphs = line.glyphs.get(span.from..span.to).unwrap_or_default();
         for (at, glyph) in glyphs.iter().enumerate() {
             let wide = usize::from(glyph.width);
-            if column + wide > skip {
+            if column >= skip {
                 let x = u16::try_from(column.saturating_sub(skip)).unwrap_or(u16::MAX);
                 let x = x.saturating_add(span.indent);
                 if x + u16::from(glyph.width) <= width {
@@ -420,13 +421,26 @@ impl Canvas<'_> {
             }
             column += wide;
         }
+        // The other half of a wide character under a mark becomes a bracket.
         if skip > 0 {
+            if self.width(gutter, y) == Some(2) {
+                self.put(gutter + 1, y, self.edge("]"));
+            }
             self.put(gutter, y, self.edge("<"));
         }
         let shown = usize::from(width);
         if column > skip + shown || line.cut && column >= skip + shown {
+            if self.width(gutter + width - 1, y) == Some(0) {
+                self.put(gutter + width - 2, y, self.edge("["));
+            }
             self.put(gutter + width - 1, y, self.edge(">"));
         }
+    }
+
+    fn width(&self, x: u16, y: u16) -> Option<u8> {
+        let width = usize::from(self.area.right - self.area.left);
+        let at = usize::from(y) * width + usize::from(x);
+        self.cells.get(at)?.as_ref().map(|spot| spot.width)
     }
 
     /// The mark nano sets where a row goes on out of sight.

@@ -452,6 +452,22 @@ pub(crate) fn page(
                 wrap = Some(Wrap::Slide);
             }
         }
+        // The caret's row in nano may have slid by a page.
+        let mut lead = 0;
+        if kind == Kind::Nano
+            && y == caret.y
+            && row
+                .first()
+                .is_some_and(|glyph| glyph.sym.as_str() == "<" && glyph.style.reversed())
+        {
+            row.remove(0);
+            lead = width.saturating_sub(8) + 1;
+            if row.first().is_some_and(|glyph| glyph.sym.as_str() == "]" && glyph.style.reversed()) {
+                row.remove(0);
+                lead += 1;
+            }
+            wrap = Some(Wrap::Slide);
+        }
         let filled = last.as_ref().is_some_and(|glyph| !glyph.sym.blank());
         // Without numbers, a row after one that has no room for its first
         // word may belong to the line above.
@@ -509,13 +525,14 @@ pub(crate) fn page(
             let mut text = Text::of(row);
             text.cut = cut;
             text.doubt = doubt;
+            text.lead = lead;
             lines.push(text);
         }
         if y == caret.y {
             let index = lines.len() - 1;
             let line = lines.last_mut()?;
             let column = usize::from(caret.x.checked_sub(start)?);
-            let mut x = skip;
+            let mut x = skip + if lead > 0 { lead - width.saturating_sub(8) } else { 0 };
             let mut at = base;
             while x < column {
                 if at >= line.len() {

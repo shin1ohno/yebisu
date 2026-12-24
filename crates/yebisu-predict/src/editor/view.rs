@@ -13,8 +13,9 @@ use crate::{
 use std::sync::Arc;
 use unicode_width::UnicodeWidthChar;
 
-/// Columns where a setup may break a line that is being typed.
-const WIDTHS: [u16; 6] = [72, 78, 79, 80, 100, 120];
+/// Columns where a setup may break a line that is being typed; one that breaks
+/// a little later is found out by its first break.
+const WIDTHS: [u16; 2] = [72, 78];
 
 /// Changes that can be taken back.
 const UNDO: usize = 8;
@@ -343,20 +344,17 @@ impl Stepper<'_> {
         }
         page.insert(glyph);
         view.goal = None;
-        if self.habits.wrap.is_none() {
-            let full = self.area.is_some_and(|area| {
+        // Behind a row that is just full every setup puts the caret on the
+        // next one; what it does with one letter more has to be seen.
+        let slides = self.habits.kind == Kind::Nano
+            && self.area.is_some_and(|area| {
                 let width = usize::from(area.width());
                 page.line().is_some_and(|line| {
-                    if self.habits.kind == Kind::Nano {
-                        line.column(page.caret.at) + 2 >= width
-                    } else {
-                        line.column(line.len()) % width == 0
-                    }
+                    line.column(line.len()) >= width || line.column(page.caret.at) + 2 >= width
                 })
             });
-            if rows(page) != before || full {
-                self.acts.push(Act::Past);
-            }
+        if self.habits.wrap.is_none() && (rows(page) != before || slides) {
+            self.acts.push(Act::Past);
         }
     }
 
@@ -411,15 +409,24 @@ impl Stepper<'_> {
         let Some(page) = view.page.as_mut() else {
             return;
         };
-        let (at, columns) = (page.caret.at, usize::from(self.habits.closes.unsigned_abs()));
-        let Some(line) = page.line_mut() else { return };
-        if at == 0 || line.indent() < at || !self.habits.indents {
+        let at = page.caret.at;
+        let begins = page.line().is_some_and(|line| line.indent() >= at);
+        if at == 0 || !begins || !self.habits.indents {
             return;
         }
+        let Some(block) = block_indent(page, c).filter(|block| *block != at) else {
+            return;
+        };
         self.acts.push(Act::Dedent(c));
-        let fewer = columns.min(at);
-        line.glyphs.drain(..fewer);
-        page.caret.at -= fewer;
+        if !self.habits.closes {
+            return;
+        }
+        let blank = Glyph::new(" ", self.style, false);
+        if let Some(line) = page.line_mut() {
+            line.glyphs.drain(..at);
+            line.glyphs.splice(..0, vec![blank; block]);
+        }
+        page.caret.at = block;
     }
 
     /// Some setups break a line at a blank once it grows past a column.
@@ -435,8 +442,9 @@ impl Stepper<'_> {
             let crossed = WIDTHS
                 .iter()
                 .find(|&&width| line.column(at) <= usize::from(width) && column > usize::from(width));
-            if let Some(&width) = crossed.filter(|_| blank && self.habits.kind.vi()) {
-                self.acts.push(Act::Cross(width));
+            let last = u16::try_from(column.saturating_sub(1)).unwrap_or(u16::MAX);
+            if blank && last >= 72 && self.habits.kind.vi() {
+                self.acts.push(Act::Cross(crossed.copied().unwrap_or(last)));
             }
             return;
         };
@@ -523,6 +531,10 @@ impl Stepper<'_> {
         view.goal = None;
         let Place { line: row, at } = page.caret;
         if at == 0 {
+            if page.line().is_some_and(|line| line.lead > 0) {
+                view.page = None;
+                return;
+            }
             if row == 0 && page.top {
                 return;
             }
@@ -559,7 +571,8 @@ impl Stepper<'_> {
             if habits.erases_tab && habits.tab > 0 {
                 count = at - (at - 1) / usize::from(habits.tab) * usize::from(habits.tab);
             }
-        } else {
+        } else if !line.glyphs.get(at - 1).is_some_and(|glyph| glyph.sym.blank()) || next.is_some()
+        {
             self.acts.push(Act::Erase);
         }
         if habits.leaves {
@@ -719,7 +732,7 @@ impl Stepper<'_> {
                 goal = Some(column);
                 let down = if name == Named::Down { 1 } else { -1 };
                 if doubtful(page, down) {
-                    self.acts.push(Act::Past);
+                    self.acts.push(Act::Rows);
                 }
                 if !vertical(page, down, column) {
                     view.page = None;
@@ -728,7 +741,10 @@ impl Stepper<'_> {
             }
             _ => {}
         }
-        if page.line().is_some_and(|line| line.cut && page.caret.at >= line.len()) {
+        let unseen = |line: &Text| {
+            line.cut && page.caret.at >= line.len() || line.lead > 0 && page.caret.at == 0
+        };
+        if page.line().is_some_and(unseen) {
             view.page = None;
             return;
         }
@@ -980,9 +996,13 @@ fn plain(entry: &Line) -> bool {
 /// taken to have.
 pub(crate) fn doubtful(page: &Page, down: isize) -> bool {
     let to = page.caret.line.saturating_add_signed(down);
-    let (from, to) = (page.caret.line.min(to), page.caret.line.max(to));
+    let passed = if down < 0 {
+        to.saturating_sub(1)..page.caret.line
+    } else {
+        page.caret.line..to.min(page.lines.len())
+    };
     page.lines
-        .get(from.saturating_sub(1)..(to + 1).min(page.lines.len()))
+        .get(passed)
         .is_some_and(|lines| lines.iter().any(|line| line.doubt))
 }
 
@@ -1006,6 +1026,30 @@ pub(crate) fn vertical(page: &mut Page, down: isize, column: usize) -> bool {
         text.at_column(column)
     };
     true
+}
+
+/// The indent of the line where the block that `close` ends was opened.
+fn block_indent(page: &Page, close: char) -> Option<usize> {
+    let open = match close {
+        ')' => '(',
+        ']' => '[',
+        _ => '{',
+    };
+    let mut depth = 0;
+    for line in page.lines.get(..page.caret.line)?.iter().rev() {
+        if !line.known || line.cut {
+            return None;
+        }
+        for at in (0..line.len()).rev() {
+            match line.first_char(at) {
+                Some(c) if c == close => depth += 1,
+                Some(c) if c == open && depth == 0 => return Some(line.indent()),
+                Some(c) if c == open => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// What stands above a new line made behind the first `at` glyphs.

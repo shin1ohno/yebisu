@@ -22,6 +22,12 @@ impl Editor {
             .filter(|(_, sent)| sent.view.clear())
             .last()
             .map_or(0, |(index, _)| index + 1);
+        // An `O` right behind an escape shows as a letter for a moment.
+        let last = count.checked_sub(1).filter(|last| last + 1 == self.pending.len());
+        let count = match last {
+            Some(last) if self.begins_sequence(last) => last,
+            _ => count,
+        };
         for sent in self.pending.iter_mut().take(count) {
             sent.drawn = sent.view.clear();
         }

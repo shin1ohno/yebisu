@@ -65,6 +65,8 @@ pub(crate) enum Act {
     Past,
     /// Pasted lines or text.
     Put,
+    /// A row that is a line of its own, or the end of the one above.
+    Rows,
     /// Lines come into view at the top.
     Scroll,
     /// A bracket typed where the same one stands already.
@@ -119,8 +121,9 @@ pub(crate) struct Habits {
     pub(crate) after: HashMap<Above, i16>,
     /// The comment sign that is repeated on a new line.
     pub(crate) leaders: HashMap<char, bool>,
-    /// Columns a closing bracket goes back when it is the first on its line.
-    pub(crate) closes: i16,
+    /// A closing bracket that is the first on its line goes under the line
+    /// that opened its block.
+    pub(crate) closes: bool,
     /// The bracket or quote that comes with a typed one.
     pub(crate) partner: HashMap<char, Option<char>>,
     /// The column behind which a line is broken at a blank.
@@ -154,7 +157,7 @@ impl Habits {
             indents: matches!(kind, Kind::Nvim),
             after: HashMap::new(),
             leaders: HashMap::new(),
-            closes: 0,
+            closes: true,
             partner: HashMap::new(),
             width: None,
             tab: 8,
@@ -184,7 +187,7 @@ impl Habits {
             Act::Line(Above::Plain) | Act::OpenLine(Above::Plain) => true,
             Act::Line(_) => matches!(self.kind, Kind::Nano),
             Act::Open(_) | Act::Skip(_) | Act::Dedent(_) => matches!(self.kind, Kind::Nano),
-            Act::Cross(_) => matches!(self.kind, Kind::Nano),
+            Act::Cross(width) => !matches!(width, 72 | 78),
             Act::Indent => matches!(self.kind, Kind::Nvim),
             Act::Start => true,
             Act::Margin(rows) => matches!(self.kind, Kind::Nano) || rows > 8,

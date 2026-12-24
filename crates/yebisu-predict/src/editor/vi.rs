@@ -267,8 +267,9 @@ impl Stepper<'_> {
             }
             _ => {}
         }
-        if line.doubt && matches!(verb, 'A' | 'o') || verb == 'O' && doubtful(page, -1) {
-            self.acts.push(Act::Past);
+        let above = page.near(if verb == 'O' { -1 } else { 0 });
+        if matches!(verb, 'A' | 'o' | 'O') && above.is_some_and(|line| line.doubt) {
+            self.acts.push(Act::Rows);
         }
         if line.cut && verb == 'A' {
             view.page = None;
@@ -297,7 +298,7 @@ impl Stepper<'_> {
                 .unwrap_or_else(|| page.line().map_or(0, |line| line.column(page.caret.at)));
             let down = if first == 'j' { times } else { -times };
             if doubtful(page, down) {
-                self.acts.push(Act::Past);
+                self.acts.push(Act::Rows);
             }
             if !vertical(page, down, column) {
                 view.page = None;
@@ -451,7 +452,7 @@ impl Stepper<'_> {
             .get(from.saturating_sub(1)..=to)
             .is_some_and(|lines| lines.iter().any(|line| line.doubt))
         {
-            self.acts.push(Act::Past);
+            self.acts.push(Act::Rows);
         }
         let text = |page: &Page| {
             let lines = page.lines.get(from..=to)?;

@@ -10,7 +10,7 @@ use super::{
     view::{Mode, View},
 };
 use crate::{
-    Key, Style,
+    Key, Named, Style,
     grid::{Caret, Grid},
     line::{Glyph, Line},
     sym::Sym,
@@ -210,6 +210,14 @@ impl Editor {
             self.confirm(now, true, count, whole, grid, Some(sign));
             return;
         }
+        if let Some(count) = self.waits_for_more(grid) {
+            trace!("  an escape waits");
+            if count > 0 {
+                self.confirm(now, true, count, true, grid, None);
+            }
+            self.missed = None;
+            return;
+        }
         self.explain(newest, grid);
         if self.taught(now, newest, grid, mode, Some(sign)) {
             trace!("  taught");
@@ -225,6 +233,24 @@ impl Editor {
         }
         self.stuck = false;
         self.missed.get_or_insert(now);
+    }
+
+    /// vim shows an `O` behind an escape as a letter until it knows that no
+    /// arrow key began there. How many keys come before that escape, if the
+    /// screen shows this.
+    fn waits_for_more(&self, grid: &Grid) -> Option<usize> {
+        let count = (0..self.pending.len()).find(|&index| self.begins_sequence(index + 1))?;
+        let (letter, _) = self.after(count, &self.pending.get(count + 1)?.key);
+        (self.fits(self.habits()?, None, &letter, grid) == Fit::Whole).then_some(count)
+    }
+
+    /// Pending key `index` and the escape before it may be one arrow key.
+    pub(super) fn begins_sequence(&self, index: usize) -> bool {
+        let key = |index: usize| self.pending.get(index).map(|sent| &sent.key);
+        let escape = index.checked_sub(1).and_then(key);
+        self.on == Some(Kind::Vim)
+            && matches!(escape, Some(Key::Named(Named::Esc, _)))
+            && matches!(key(index), Some(Key::Text(text)) if text == "O" || text == "[")
     }
 
     /// The screen shows the first `count` pending keys; `fresh` when it has
@@ -967,12 +993,9 @@ fn others(habits: &Habits, act: Act) -> Vec<Habits> {
                 habits.partner.insert(open, (!now).then_some(c));
             });
         }
-        Act::Dedent(_) => {
-            for columns in [4, 2, 8, 0] {
-                other(&|habits| habits.closes = columns);
-            }
-        }
+        Act::Dedent(_) => other(&|habits| habits.closes = !habits.closes),
         Act::Margin(rows) => other(&|habits| habits.margin = (rows + 1, habits.margin.1.max(rows + 1))),
+        Act::Rows => other(&|habits| habits.wrap = Some(Wrap::Word { indent: false })),
         Act::Past => {
             let nano = habits.kind == Kind::Nano;
             let ways: &[Wrap] = if nano {
