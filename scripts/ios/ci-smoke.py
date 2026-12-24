@@ -9,10 +9,15 @@ Simulator to the next step, p12-ci.py, instead of letting P12 boot a second
 one; p12-ci.py deletes it, and any failure deletes it here. Booting before the
 build was tried and dropped: in run 45856917743 the build and the readiness
 wait grew by about the time the install saved.
+
+With --oldest it runs the same smoke check on the oldest installed runtime that
+the app supports (MinimumOSVersion of Info.plist), so a launch that only works
+on the newest iPadOS is seen before a release.
 """
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 
@@ -21,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HANDOVER = ROOT / 'target' / 'ci-smoke-simulator.txt'
 
 
-def select_template(devices):
+def candidates_of(devices):
+    """Every available iPad Pro 13-inch as (version, runtime, device type)."""
     candidates = []
     for runtime, entries in devices.items():
         if '.iOS-' not in runtime:
@@ -36,8 +42,39 @@ def select_template(devices):
                 candidates.append((version, runtime, entry['deviceTypeIdentifier']))
     if not candidates:
         raise RuntimeError('No available iPad Pro 13-inch Simulator; inspect xcrun simctl list devices available')
-    _, runtime, device_type = max(candidates)
+    return candidates
+
+
+def select_template(devices):
+    _, runtime, device_type = max(candidates_of(devices))
     return device_type, runtime
+
+
+def minimum_version():
+    with (Path(__file__).with_name('Info.plist')).open('rb') as plist:
+        return plistlib.load(plist)['MinimumOSVersion']
+
+
+def padded(version):
+    """26 and 26.0 are the same release."""
+    return (tuple(version) + (0, 0, 0))[:3]
+
+
+def select_oldest(devices, minimum):
+    """The oldest supported runtime with an iPad, its device type, and whether it is `minimum` itself."""
+    lowest = padded(int(part) for part in minimum.split('.'))
+    supported = [entry for entry in candidates_of(devices) if padded(entry[0]) >= lowest]
+    if not supported:
+        raise RuntimeError(f'No available iPad Pro 13-inch Simulator on iOS {minimum} or later')
+    version = min(entry[0] for entry in supported)
+    _, runtime, device_type = max(entry for entry in supported if entry[0] == version)
+    return device_type, runtime, padded(version) == lowest
+
+
+def smoke_runtimes(devices, minimum):
+    """The runtimes the app must launch on: the oldest supported and the newest installed."""
+    oldest, newest = select_oldest(devices, minimum)[1], select_template(devices)[1]
+    return [oldest] if oldest == newest else [oldest, newest]
 
 
 def hands_over(p9):
@@ -45,9 +82,26 @@ def hands_over(p9):
     return p9 and os.environ.get('GITHUB_ACTIONS') == 'true'
 
 
-def main(p9=False):
+def oldest_template(devices):
+    """The template of --oldest, or None when the newest run already covers it. Says what is not covered."""
+    minimum = minimum_version()
+    device_type, runtime, exact = select_oldest(devices, minimum)
+    if not exact:
+        print(f'::warning::CI SMOKE no iOS {minimum} runtime is installed; the oldest supported one is {runtime}',
+              flush=True)
+    if smoke_runtimes(devices, minimum) == [runtime]:
+        print(f'CI SMOKE only one supported runtime is installed: {runtime}; the newest run covers it', flush=True)
+        return None
+    return device_type, runtime
+
+
+def main(p9=False, oldest=False):
     listing = subprocess.check_output(['xcrun', 'simctl', 'list', '--json', 'devices', 'available'], text=True)
-    device_type, runtime = select_template(json.loads(listing)['devices'])
+    devices = json.loads(listing)['devices']
+    template = oldest_template(devices) if oldest else select_template(devices)
+    if template is None:
+        return
+    device_type, runtime = template
     device = subprocess.check_output(
         ['xcrun', 'simctl', 'create', 'yebisu CI smoke', device_type, runtime], text=True,
     ).strip()
@@ -80,4 +134,4 @@ def main(p9=False):
 
 
 if __name__ == '__main__':
-    main(p9="--p9" in sys.argv)
+    main(p9="--p9" in sys.argv, oldest="--oldest" in sys.argv)

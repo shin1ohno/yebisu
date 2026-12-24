@@ -25,6 +25,11 @@ class ResizableScene(unittest.TestCase):
     def test_all_orientations(self):
         self.assertEqual(len(set(self.info["UISupportedInterfaceOrientations~ipad"])), 4)
 
+    def test_review_10035296343_ipados_never_wakes_the_app_in_the_background(self):
+        # The only background time is the bounded task of background_grace.rs.
+        for key in ("UIBackgroundModes", "BGTaskSchedulerPermittedIdentifiers"):
+            self.assertNotIn(key, self.info)
+
 
 if __name__ == "__main__":
     unittest.main()
