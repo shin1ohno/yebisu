@@ -158,7 +158,8 @@ impl Smoke {
         }
     }
 
-    /// The person's own rows of a space's long-press menu.
+    /// What a space's long-press menu has after its shipped items: New
+    /// worktree… and the person's own rows.
     pub(crate) fn own_space_rows(
         &self,
         shown: &MenuScope,
@@ -167,8 +168,16 @@ impl Smoke {
         if self.shared_space(shown).is_none() {
             return Vec::new();
         }
+        // After the shipped items: a worktree of the space, then the own rows.
+        let worktree = self.worktree_origin(shown).map(|origin| {
+            item("space-new-worktree".into(), super::worktree::NEW.into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask_worktree(origin.clone(), window, cx);
+                }))
+                .into_any_element()
+        });
         let rows = own_rows(&self.shell.own_commands, Menu::Space).into_iter();
-        rows.map(|row| match row {
+        let rows = rows.map(|row| match row {
             Row::Own(place, command) => {
                 let shown = shown.clone();
                 item(format!("space-own-{place}"), command.name)
@@ -182,8 +191,8 @@ impl Smoke {
                     .into_any_element()
             }
             _ => separator(),
-        })
-        .collect()
+        });
+        worktree.into_iter().chain(rows).collect()
     }
 
     /// The press layer and the secondary click of the + button.

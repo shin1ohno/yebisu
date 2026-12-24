@@ -334,13 +334,14 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
+        folder: Option<&str>,
     ) -> crate::Result<()> {
         let writer = writer
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
         let (start, env) = (Start::default(), self.variables());
-        let terminal = run(backend, (&space, &tab), start.run(&env, None))?;
+        let terminal = run(backend, (&space, &tab), start.run(&env, folder))?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewSpace {
             space_id: space.clone(),

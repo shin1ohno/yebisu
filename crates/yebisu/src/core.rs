@@ -205,6 +205,8 @@ pub(crate) enum Command {
     /// Herdr 2's New space: a space in the `default` core's document, never
     /// another session (#144 decision 10).
     NewDocSpace,
+    /// The same, in this folder of the host.
+    NewDocSpaceIn(String),
     /// Renames a space of the `default` core's document; "" is the
     /// automatic name (#144 D3, Design E).
     RenameSpace {

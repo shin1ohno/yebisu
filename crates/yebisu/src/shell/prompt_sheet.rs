@@ -6,6 +6,7 @@ use super::{
     hosts_sheet::options_field::{FieldKind, OptionsField},
     own_commands::{Menu, OwnCommand},
     style::{color, metric, radius, shadow, text, tint, weight},
+    worktree::Origin,
 };
 use crate::app::Smoke;
 use crate::shell::text_size::TextPoints as _;
@@ -23,6 +24,8 @@ pub(crate) enum Ask {
     NamedTab,
     /// A row of the person's own: the one at this place, or a new one.
     Command(Option<usize>, Option<OwnCommand>),
+    /// The branch of a new worktree of this space.
+    Worktree(Origin),
 }
 
 pub(crate) struct Prompt {
@@ -47,7 +50,7 @@ impl Prompt {
     pub(crate) fn new(ask: Ask, cx: &mut Context<Smoke>) -> Self {
         let command = match &ask {
             Ask::Command(_, command) => command.clone(),
-            Ask::NamedTab => None,
+            _ => None,
         };
         let line = command.as_ref().map(|c| crate::core::line(&c.argv));
         let menu = command.as_ref().map(|c| c.menu).unwrap_or_default();
@@ -55,20 +58,17 @@ impl Prompt {
         let (label, example, optional) = match ask {
             Ask::NamedTab => ("Terminal name", "build", "Optional"),
             Ask::Command(..) => ("Name", "New pi chat", "pi"),
+            Ask::Worktree(_) => ("Branch", "fix/login", ""),
         };
         let mut field = |label, id, placeholder, text| {
             let kind = FieldKind::Prompt(id, placeholder);
             (label, cx.new(|cx| OptionsField::of(kind, text, cx)))
         };
-        let fields = vec![
-            field(label, "prompt-name", example, name),
-            field(
-                "Command",
-                "prompt-command",
-                optional,
-                line.unwrap_or_default(),
-            ),
-        ];
+        let mut fields = vec![field(label, "prompt-name", example, name)];
+        if !matches!(ask, Ask::Worktree(_)) {
+            let line = line.unwrap_or_default();
+            fields.push(field("Command", "prompt-command", optional, line));
+        }
         Self {
             ask,
             fields,
@@ -82,6 +82,7 @@ impl Prompt {
             Ask::NamedTab => "New tab",
             Ask::Command(None, _) => "Add a command",
             Ask::Command(Some(_), _) => "Edit command",
+            Ask::Worktree(_) => "New worktree",
         }
     }
 
@@ -89,6 +90,7 @@ impl Prompt {
         match self.ask {
             Ask::NamedTab => "Open",
             Ask::Command(..) => "Save",
+            Ask::Worktree(_) => "Make",
         }
     }
 
@@ -96,6 +98,9 @@ impl Prompt {
         match self.ask {
             Ask::NamedTab => "Other agents on this host can call the terminal by its name.",
             Ask::Command(..) => "It runs in a new tab, without a shell around it.",
+            Ask::Worktree(_) => {
+                "The branch gets a checkout and a space of its own, with the ignored files .worktreeinclude names."
+            }
         }
     }
 }
@@ -150,6 +155,7 @@ impl Smoke {
                 let started = self.start_tab(&name, argv);
                 started.map_err(|error| error.to_string())
             }
+            (Ask::Worktree(origin), Some(_)) => self.make_worktree(origin.clone(), &name, cx),
             (Ask::Command(place, _), Some(argv)) => {
                 match OwnCommand::new(prompt.menu, &name, argv) {
                     None => Err("Write a name and a command".to_owned()),

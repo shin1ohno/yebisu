@@ -482,9 +482,13 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewDocSpace => {
-                    if let Err(error) = doc.new_space(&backend, doc_writer.as_ref(), &mut workspace)
-                    {
+                Command::NewDocSpace | Command::NewDocSpaceIn(_) => {
+                    let folder = match &command {
+                        Command::NewDocSpaceIn(folder) => Some(folder.as_str()),
+                        _ => None,
+                    };
+                    let writer = doc_writer.as_ref();
+                    if let Err(error) = doc.new_space(&backend, writer, &mut workspace, folder) {
                         command_error = Some(error.to_string());
                     }
                 }

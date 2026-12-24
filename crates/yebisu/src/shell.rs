@@ -62,6 +62,7 @@ pub(crate) mod swipe;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
+pub(crate) mod worktree;
 // keep-sorted end
 
 #[cfg(test)]
@@ -203,4 +204,5 @@ pub(crate) struct ShellState {
     pub(crate) new_tab: new_tab_menu::NewTabMenuState,
     pub(crate) own_commands: own_commands::Store,
     pub(crate) prompt: Option<prompt_sheet::Prompt>,
+    pub(crate) worktree: worktree::WorktreeState,
 }
