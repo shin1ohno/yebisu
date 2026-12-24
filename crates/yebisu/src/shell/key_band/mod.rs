@@ -421,11 +421,13 @@ impl Smoke {
         } else {
             Modifiers::default()
         };
+        check_tap!(@latched(latch.control || latch.alt));
         if latch.platform {
             // ⌘ and the letter act as a hardware ⌘ chord would. A commit no
             // single key types spends the latch and types nothing.
             self.shell.frame.key_band.clear();
             if let Some(keystroke) = typed_keystroke(text, latch) {
+                check_tap!(@commit_became_key());
                 self.dispatch_chord(keystroke, window, cx);
             }
             return true;
@@ -457,6 +459,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         window.defer(cx, move |window, cx| {
+            check_tap!(@latched(true));
             window.dispatch_keystroke(keystroke, cx);
         });
     }
@@ -517,6 +520,7 @@ impl Smoke {
                     if app.terminal.input.composition.marked.is_none()
                         && let Some(input) = app.terminal.input.commit(text)
                     {
+                        check_tap!(@band_key(&stroke(text, Modifiers::default()).keystroke));
                         app.handoff.resume_typing();
                         if !app.route_typed(&input, true, window, cx) {
                             let events = apply_latch(
@@ -543,6 +547,7 @@ impl Smoke {
                         cx.notify();
                         return;
                     }
+                    check_tap!(@band_key(&keystroke));
                     let routed =
                         (modifiers.control || modifiers.alt || app.actions.host_keys.armed())
                             && app.route_generated_key(keystroke, window, cx);
@@ -556,12 +561,14 @@ impl Smoke {
                         app.handoff.resume_typing();
                         app.send_terminal(press);
                         if let Some(release) = app.terminal.input.key_up(key) {
+                            check_tap!(@released(&stroke(key, modifiers).keystroke));
                             app.send_terminal(release);
                         }
                     }
                 }
                 Action::Hide => {}
             }
+            check_tap!(@band_done());
             window.notify_text_input_changed(&app.terminal_focus);
             cx.notify();
         });

@@ -15,6 +15,7 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
+        check_tap!(@edits(availability));
         self.edit_menu_check(window);
         self.edit_menu
             .presenter
@@ -219,7 +220,9 @@ impl Smoke {
         }
         self.refresh_terminal_input();
         self.sync_handoff();
+        check_tap!(@sending(&event.event));
         if self.handoff.blocks_input() {
+            check_tap!(@queued(Some("selection")));
             return;
         }
         if self.handoff.preparing {
@@ -236,9 +239,15 @@ impl Smoke {
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
         if !self.terminal.input.queue(event) {
+            check_tap!(@queued(Some(if self.terminal.input.holds_size() {
+                "size_hold"
+            } else {
+                "disconnected_or_full"
+            })));
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return;
         }
+        check_tap!(@queued(None));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
         self.flush_terminal();
@@ -295,6 +304,7 @@ impl Smoke {
             "down",
         );
         if self.terminal_focus.is_focused(window) && is_settings_shortcut(&event.keystroke) {
+            check_tap!(@command("settings"));
             if !event.is_held {
                 self.open_settings_from_shortcut(window, cx);
             }
@@ -369,6 +379,7 @@ impl Smoke {
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
         if self.url_card_key(&event.keystroke.key, cx) {
+            check_tap!(@command("close_link_card"));
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();
@@ -424,6 +435,7 @@ impl Smoke {
             && self.find.is_none()
             && window.is_window_active()
         {
+            check_tap!(@key_command(sheprd_commands::Command::Palette, event.is_held));
             self.actions.consumed.insert(event.keystroke.key.clone());
             if !event.is_held
                 && let Err(error) =
@@ -449,6 +461,7 @@ impl Smoke {
         );
         let command = match route {
             Route::Consume(None) => {
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
                 self.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
@@ -477,6 +490,7 @@ impl Smoke {
             && !(self.actions.terminal_priority && self.terminal.input.options.command_control)
         {
             if !event.is_held {
+                check_tap!(@edit_key(&event.keystroke));
                 if event.keystroke.key == "c" {
                     if event.keystroke.modifiers.alt {
                         self.copy_selection_as_one_line(cx);
@@ -527,6 +541,9 @@ impl Smoke {
         if !event.is_held && (input.is_some() || printable) {
             self.handoff.resume_typing();
         }
+        if input.is_none() {
+            check_tap!(@declined(&self.terminal.input));
+        }
         if let Some(input) = input {
             self.send_terminal(input);
             cx.stop_propagation();
@@ -555,6 +572,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> bool {
         use sheprd_commands::Command;
+        check_tap!(@key_command(command, held));
         match command {
             Command::Keybinds => {
                 if !held
@@ -645,8 +663,13 @@ impl Smoke {
             self.actions.use_server_keybindings,
             &event,
         ) {
-            Route::Consume(None) => true,
+            Route::Consume(None) => {
+                check_tap!(@typed_key(&event.keystroke));
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
+                true
+            }
             Route::Consume(Some(command)) => {
+                check_tap!(@typed_key(&event.keystroke));
                 self.run_key_command(command, true, false, window, cx);
                 true
             }

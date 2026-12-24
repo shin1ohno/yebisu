@@ -244,6 +244,7 @@ impl Render for OptionsField {
 
 impl EntityInputHandler for OptionsField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        check_tap!(@accepts(yebisu_check::event::Field::HostForm, self.active(window)));
         self.active(window)
     }
 
@@ -295,7 +296,9 @@ impl EntityInputHandler for OptionsField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@typing(yebisu_check::event::Field::HostForm, text, &self.input));
         self.edit(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
 
     fn replace_and_mark_text_in_range(
@@ -306,7 +309,14 @@ impl EntityInputHandler for OptionsField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@marking(
+            yebisu_check::event::Field::HostForm,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.edit(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
 
     fn bounds_for_range(
@@ -316,7 +326,15 @@ impl EntityInputHandler for OptionsField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.painted.bounds_for_range(&self.input, range)
+        let offered = self.painted.bounds_for_range(&self.input, range.clone());
+        check_tap!(@asked_line(
+            yebisu_check::event::Field::HostForm,
+            &self.input,
+            &range,
+            offered,
+            self.painted.drawn_line()
+        ));
+        offered
     }
 
     fn character_index_for_point(

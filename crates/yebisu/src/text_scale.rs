@@ -290,6 +290,7 @@ impl Smoke {
         if self.terminal_claims_command_keys(window) {
             return;
         }
+        check_tap!(@command("zoom"));
         cx.stop_propagation();
         window.prevent_default();
         self.actions.host_keys.clear_press();

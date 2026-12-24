@@ -54,6 +54,7 @@ impl Field {
     pub fn retire(&mut self, successor: WeakEntity<Smoke>, frame: u64) {
         self.retired = true;
         self.live.store(false, Ordering::Release);
+        check_tap!(@dropped(yebisu_check::event::Field::Palette, &self.input, "closed"));
         self.input = Input::default();
         self.successor = Some((successor, frame));
     }
@@ -172,14 +173,21 @@ impl Field {
         let start = self.input.byte(self.input.selected.start);
         let end = self.input.byte(self.input.selected.end);
         if start < end {
+            check_tap!(@copying(
+                yebisu_check::event::Field::Palette,
+                &self.input.text[start..end]
+            ));
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.input.text[start..end].to_owned(),
             ));
+            check_tap!(@copied());
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            check_tap!(@typing(yebisu_check::event::Field::Palette, &text, &self.input));
             self.replace(None, &text, false, None, window, cx);
+            check_tap!(@typed(&self.input));
         }
     }
     pub(crate) fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +252,11 @@ impl Field {
             if !event.is_held {
                 cx.emit(Event::OwnEscape);
                 if let Some(marked) = self.input.marked.clone() {
+                    check_tap!(@dropped(
+                        yebisu_check::event::Field::Palette,
+                        &self.input,
+                        "escape"
+                    ));
                     self.input.replace(Some(marked), "", false, None);
                     self.changed(window, cx);
                 } else {

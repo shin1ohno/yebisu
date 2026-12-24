@@ -536,6 +536,7 @@ impl Smoke {
             && self.find.is_none()
             && !self.search_open()
             && !self.rename_open();
+        check_tap!(@menu_command(&action.name));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = self.p12_menu_begin(&action.name, "native_action", window);
         let result = if action.name == COPY_ONE_LINE {

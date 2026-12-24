@@ -1,0 +1,259 @@
+//! Where UIKit was told a clause is, and where it was painted.
+//!
+//! Every yebisu text field computes the offered rectangle by shaping the text
+//! once more. The painted one must not come from the same computation, or a
+//! wrong place would agree with itself, so the painter keeps the glyphs it
+//! painted ([`Drawn`]) and the clause's place is read from them.
+//!
+//! Only a range that is not empty comes from UIKit's `firstRectForRange:`,
+//! which places the candidate window; an empty one is a caret, which GPUI asks
+//! for itself on many frames. Carets are not recorded.
+use super::{State, may_record, with};
+use crate::input::Input;
+use gpui::{Bounds, Pixels, Point, ShapedLine, point, px, size};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+use yebisu_check::event::{Event, Field, Rect};
+
+/// UIKit asks before the text it just set is painted, and again after a moved
+/// caret. A place that still disagrees after this long is what the owner sees.
+pub(super) const SETTLE: Duration = Duration::from_millis(300);
+/// Offered and painted agree within this many points; the check's own slack.
+const SLACK: f32 = 2.0;
+
+/// A line of text as it was painted.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Drawn {
+    text: String,
+    /// The byte each glyph begins at and its left edge in the window.
+    glyphs: Vec<(usize, Pixels)>,
+    right: Pixels,
+    top: Pixels,
+    height: Pixels,
+    /// What the painter clipped it to.
+    clip: Option<Bounds<Pixels>>,
+}
+
+impl Drawn {
+    /// Keeps `line`, painted with its left top corner at `origin`.
+    pub(crate) fn line(
+        text: &str,
+        line: &ShapedLine,
+        origin: Point<Pixels>,
+        height: Pixels,
+        clip: Option<Bounds<Pixels>>,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            glyphs: line
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| (glyph.index, origin.x + glyph.position.x))
+                .collect(),
+            right: origin.x + line.width,
+            top: origin.y,
+            height,
+            clip,
+        }
+    }
+
+    /// Where the bytes `range` of `text` are on the screen: `None` when another
+    /// text was painted last, or a part of the range is clipped away.
+    fn place(&self, text: &str, range: &Range<usize>) -> Option<Bounds<Pixels>> {
+        if self.text != text {
+            return None;
+        }
+        let edge = |from: usize, to: usize| {
+            self.glyphs
+                .iter()
+                .filter(|(at, _)| (from..to).contains(at))
+                .map(|(_, x)| *x)
+                .reduce(Pixels::min)
+        };
+        let left = edge(range.start, range.end)?;
+        let right = edge(range.end, usize::MAX).unwrap_or(self.right);
+        let place = Bounds::from_corners(
+            point(left, self.top),
+            point(right.max(left), self.top + self.height),
+        );
+        let visible = |clip: &Bounds<Pixels>| {
+            place.left() >= clip.left() - px(0.5)
+                && place.right() <= clip.right() + px(0.5)
+                && place.top() >= clip.top() - px(0.5)
+                && place.bottom() <= clip.bottom() + px(0.5)
+        };
+        self.clip.as_ref().is_none_or(visible).then_some(place)
+    }
+}
+
+/// UIKit's last question about a clause.
+pub(super) struct Ask {
+    field: Field,
+    text: String,
+    bytes: Range<usize>,
+    /// The clause from the start of the marked text, in UTF-16.
+    range: (usize, usize),
+    offered: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    /// The option "Candidate: Caret" offers the clause's start only.
+    caret: bool,
+    painted: Option<Bounds<Pixels>>,
+    recorded: Option<Event>,
+    /// Since when the places disagree.
+    since: Option<Instant>,
+}
+
+pub(super) fn rect(bounds: Bounds<Pixels>, scale: f32) -> Rect {
+    Rect {
+        x: f32::from(bounds.origin.x) * scale,
+        y: f32::from(bounds.origin.y) * scale,
+        w: f32::from(bounds.size.width) * scale,
+        h: f32::from(bounds.size.height) * scale,
+    }
+}
+
+impl Ask {
+    fn look(&mut self, drawn: Option<&Drawn>) {
+        self.painted = drawn
+            .and_then(|drawn| drawn.place(&self.text, &self.bytes))
+            .map(|place| {
+                if self.caret {
+                    // A caret has no width of its own on the screen.
+                    Bounds::new(place.origin, size(self.offered.size.width, place.size.height))
+                } else {
+                    place
+                }
+            });
+        if let Some(clip) = drawn
+            .filter(|drawn| drawn.text == self.text)
+            .and_then(|drawn| drawn.clip)
+        {
+            self.area = clip;
+        }
+    }
+
+    fn event(&self, scale: f32) -> Event {
+        Event::Candidate {
+            range: self.range,
+            offered: rect(self.offered, scale),
+            painted: self.painted.map(|painted| rect(painted, scale)),
+            area: rect(self.area, scale),
+        }
+    }
+}
+
+/// UIKit asked where `range` of `field` is and gets `offered`. `drawn` is what
+/// the field painted last, `area` where it may paint.
+pub(crate) fn asked(
+    field: Field,
+    input: &Input,
+    range: &Range<usize>,
+    offered: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    drawn: Option<&Drawn>,
+    caret: bool,
+) {
+    let Some(marked) = &input.marked else { return };
+    if range.start >= range.end || range.start < marked.start || range.end > marked.end {
+        return;
+    }
+    with(|state| {
+        if !may_record(field, &state.target, &input.text, &state.shown, &state.saved) {
+            return;
+        }
+        let last = state.ask.take();
+        let range_in_mark = (range.start - marked.start, range.end - marked.start);
+        // The same wrong answer given again is as old as the first one.
+        let since = last
+            .as_ref()
+            .filter(|last| last.range == range_in_mark && last.offered == offered)
+            .and_then(|last| last.since);
+        let recorded = last.and_then(|last| last.recorded);
+        let mut ask = Ask {
+            field,
+            text: input.text.clone(),
+            bytes: input.byte(range.start)..input.byte(range.end),
+            range: range_in_mark,
+            offered,
+            area,
+            caret,
+            painted: None,
+            recorded,
+            since,
+        };
+        ask.look(drawn);
+        state.weigh(ask, Instant::now());
+    });
+}
+
+/// [`asked`] for a one-line field of a sheet, which answers from the line it
+/// painted last.
+pub(crate) fn asked_line(
+    field: Field,
+    input: &Input,
+    range: &Range<usize>,
+    offered: Option<Bounds<Pixels>>,
+    drawn: Option<Drawn>,
+) {
+    if let (Some(offered), Some(drawn)) = (offered, drawn)
+        && let Some(area) = drawn.clip
+    {
+        asked(field, input, range, offered, area, Some(&drawn), false);
+    }
+}
+
+/// `field` was painted again.
+pub(crate) fn painted(field: Field, drawn: Option<&Drawn>) {
+    with(|state| {
+        let Some(mut ask) = state.ask.take() else {
+            return;
+        };
+        if ask.field == field {
+            ask.look(drawn);
+            state.weigh(ask, Instant::now());
+        } else {
+            state.ask = Some(ask);
+        }
+    });
+}
+
+impl State {
+    /// Records `ask` once its places agree, or once they had time to.
+    fn weigh(&mut self, mut ask: Ask, now: Instant) {
+        let event = ask.event(self.scale);
+        let agrees = matches!(&event, Event::Candidate { offered, painted: Some(painted), .. }
+            if offered.near(painted, SLACK));
+        let ripe = ask
+            .since
+            .is_some_and(|since| now.duration_since(since) >= SETTLE);
+        if agrees || ripe {
+            if ask.recorded.as_ref() != Some(&event) {
+                self.emit(event.clone());
+                ask.recorded = Some(event);
+            }
+        } else if ask.since.is_none() {
+            ask.since = Some(now);
+        }
+        if agrees {
+            ask.since = None;
+        }
+        self.ask = Some(ask);
+    }
+
+    /// A question still open after [`SETTLE`] is recorded as it stands.
+    pub(super) fn settle_place(&mut self, now: Instant) {
+        if let Some(ask) = self.ask.take() {
+            self.weigh(ask, now);
+        }
+    }
+
+    /// The marked text changed or went: its old place means nothing now.
+    pub(super) fn forget_place(&mut self, field: Field) {
+        if self.ask.as_ref().is_some_and(|ask| ask.field == field) {
+            self.ask = None;
+        }
+    }
+}

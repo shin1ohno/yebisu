@@ -67,6 +67,12 @@ impl Drop for Tape {
     }
 }
 
+/// The tape that records now. A recorder compares it to learn that a new one
+/// began and wants every fact again.
+pub(crate) fn running() -> Option<u64> {
+    open().as_ref().map(|open| open.id)
+}
+
 /// Records what `event` returns while a session runs. Any thread; never blocks
 /// on a full queue.
 pub(crate) fn record(event: impl FnOnce() -> Event) {
@@ -84,4 +90,4 @@ pub(crate) fn record(event: impl FnOnce() -> Event) {
 
 #[cfg(test)]
 #[path = "tap_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -157,6 +157,7 @@ impl Smoke {
             }));
         for entry in menu.entries {
             let item = entry.item;
+            check_tap!(@menu_row("row", item.name()));
             list = list.child(
                 div()
                     .id(gpui::ElementId::Name(

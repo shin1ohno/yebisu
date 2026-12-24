@@ -138,6 +138,9 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
+    /// The composition as it was painted last, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    drawn: std::cell::RefCell<Option<crate::device_check::recorder::Drawn>>,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -156,6 +159,8 @@ impl Default for TerminalPainter {
             cell_width: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
+            #[cfg(any(test, feature = "device-check"))]
+            drawn: std::cell::RefCell::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
@@ -888,6 +893,8 @@ impl TerminalPainter {
         font: &Font,
         window: &mut Window,
     ) {
+        #[cfg(any(test, feature = "device-check"))]
+        self.drawn.take();
         if text.is_empty() {
             return;
         }
@@ -910,9 +917,21 @@ impl TerminalPainter {
                 ));
                 if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");
+                    return;
                 }
+                #[cfg(any(test, feature = "device-check"))]
+                self.drawn
+                    .replace(Some(crate::device_check::recorder::Drawn::line(
+                        text, &line, origin, bounds.size.height, Some(grid),
+                    )));
             });
         });
+    }
+
+    /// The composition as it was painted last; none after an empty one.
+    #[cfg(any(test, feature = "device-check"))]
+    pub fn drawn(&self) -> std::cell::Ref<'_, Option<crate::device_check::recorder::Drawn>> {
+        self.drawn.borrow()
     }
 
     /// Hit testing uses the same shaped line and clamped origin as painting.

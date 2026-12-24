@@ -1,0 +1,570 @@
+//! Facts that last: recorded when they change, and once in full when a tape
+//! begins. [`snapshot`] compares the app with what was recorded last; what
+//! changes between two frames has a tap of its own where it changes.
+use super::{State, may_record, place, privacy, with};
+use crate::{
+    app::Smoke, device_check::practice, edit_menu::Availability, shell::key_band::bar::Placement as Keyboard,
+    terminal_view::TerminalView, text_gate::Gate,
+};
+use gpui::{AnyWindowHandle, Window};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+use yebisu_check::event::{Event, Field, LinkState, Placement, Rect};
+
+/// The name a real host has in the record.
+pub(super) const SAVED_HOST: &str = "saved";
+/// What stands for a fact that would name a real host or show what is on it.
+pub(super) const WITHHELD: &str = "withheld";
+/// The app's own poll, which [`pulse`] runs in.
+const POLL: Duration = Duration::from_millis(33);
+/// A main thread held up longer than this is a `stall`. A check that asks for
+/// less has no evidence.
+pub(crate) const STALL: Duration = Duration::from_millis(50);
+
+/// Facts whose value is a number, a switch or one of yebisu's own names. Every
+/// other fact is recorded for a practice host only.
+const OWN_FACTS: &[&str] = &[
+    // keep-sorted start
+    "active",
+    "compact",
+    "connected",
+    "copy_on_select",
+    "drag_select",
+    "font_size",
+    "generation",
+    "key_bar",
+    "keyboard",
+    "menu",
+    "palette",
+    "pasting",
+    "row_menu",
+    "rows",
+    "screen",
+    "selecting",
+    "settings_page",
+    "settings_saved",
+    "sheet",
+    "taps",
+    "theme",
+    "viewport",
+    "zoom",
+    // keep-sorted end
+];
+/// Facts another event tells better, or that change with every frame.
+const SKIPPED: &[&str] = &[
+    // keep-sorted start
+    "host_entry_late_callback",
+    "key_bar.changes",
+    "key_bar.composition",
+    "key_bar.inset",
+    "key_bar.sample",
+    "key_bar.status_bar",
+    "key_bar.terminal",
+    "offline_doc",
+    "p0_input",
+    "palette.field_bounds",
+    "palette.painted_frame",
+    "palette.painted_session",
+    "palette.panel_bounds",
+    "palette.rows",
+    "palette.selected_bounds",
+    "peer",
+    "second",
+    "surface",
+    "touch_selection",
+    // keep-sorted end
+];
+
+/// What was recorded last.
+#[derive(Default)]
+pub(super) struct Last {
+    begun: bool,
+    geometry: Option<Event>,
+    focus: Option<(Field, bool)>,
+    keyboard: Option<Event>,
+    links: BTreeMap<String, (LinkState, u64)>,
+    screen: BTreeMap<String, Value>,
+    /// `None` before the first event, `Some(None)` without a selection.
+    selection: Option<Option<(String, bool)>>,
+    menus: BTreeMap<&'static str, Vec<String>>,
+    edits: Vec<String>,
+    pasteboard: Option<i64>,
+    /// The gate's last answer, for a key nothing takes.
+    pub(super) gate: Option<Gate>,
+    frame: Frame,
+    pub(super) window: Option<AnyWindowHandle>,
+    pulse: Option<Instant>,
+}
+
+/// What the frame on the screen drew, collected while it is drawn.
+#[derive(Default)]
+struct Frame {
+    /// GPUI asks the focused element once a frame whether it takes text.
+    accepts: Option<(Field, bool)>,
+    menus: BTreeMap<&'static str, Vec<String>>,
+}
+
+/// The element that has the text input answered GPUI.
+pub(crate) fn accepts(field: Field, takes: bool) {
+    with(|state| state.last.frame.accepts = Some((field, takes)));
+}
+
+/// The terminal's answer, with its reason.
+pub(crate) fn gate(field: Field, gate: Gate) {
+    with(|state| {
+        if field == Field::Terminal {
+            state.last.gate = Some(gate);
+        }
+        // While it holds, the keyboard stays but every text is refused.
+        state.last.frame.accepts = Some((field, gate == Gate::Accepts));
+    });
+}
+
+/// A row of the menu `name` is drawn.
+pub(crate) fn menu_row(name: &'static str, label: &str) {
+    with(|state| {
+        let rows = state.last.frame.menus.entry(name).or_default();
+        rows.push(label.to_owned());
+    });
+}
+
+/// What yebisu lets UIKit's Edit commands do now.
+pub(crate) fn edits(allowed: Option<Availability>) {
+    with(|state| {
+        let allowed = allowed.unwrap_or_default();
+        state.last.edits = [
+            (allowed.copy, "copy"),
+            (allowed.cut, "cut"),
+            (allowed.paste, "paste"),
+            (allowed.select_all, "select_all"),
+        ]
+        .into_iter()
+        .filter_map(|(allowed, name)| allowed.then(|| name.to_owned()))
+        .collect();
+    });
+}
+
+/// UIKit's edit menu opened, with what [`edits`] allows, or closed.
+pub(crate) fn edit_menu(open: bool) {
+    with(|state| {
+        let items = if open {
+            state.last.edits.clone()
+        } else {
+            Vec::new()
+        };
+        state.menu("edit", items);
+    });
+}
+
+/// What the last frame drew is recorded; the next one draws its own.
+pub(super) fn next_frame() {
+    with(|state| state.last.frame = Frame::default());
+}
+
+/// The field that owns text input over whatever the screen shows.
+fn owner(app: &Smoke, window: &Window) -> Field {
+    if app.settings_modal {
+        let path = app.host_entry_focus.as_ref();
+        if path.is_some_and(|focus| focus.is_focused(window)) {
+            Field::SettingsFile
+        } else {
+            Field::Settings
+        }
+    } else if app.search_open() {
+        Field::Search
+    } else if app.rename_open() {
+        Field::Rename
+    } else if app.actions.palette.is_open() {
+        Field::Palette
+    } else if app.shell.hosts_sheet.add.is_some() || app.forward_sheet_open() {
+        Field::HostForm
+    } else if app.terminal.open && !app.input_modal() {
+        if app.find.is_some() {
+            Field::Find
+        } else {
+            Field::Terminal
+        }
+    } else {
+        Field::Nowhere
+    }
+}
+
+/// Which field a text callback of `Smoke` itself is for: the terminal, or the
+/// host field of the Add host sheet.
+pub(crate) fn smoke_field(app: &Smoke) -> Field {
+    if app.terminal_owns_text_input() {
+        Field::Terminal
+    } else if app.smoke_mode {
+        Field::Nowhere
+    } else {
+        Field::HostForm
+    }
+}
+
+/// Compares the app with the record and records what changed. The session's
+/// runner calls it every frame; so does the app's own render.
+pub(crate) fn snapshot(app: &Smoke, window: &Window) {
+    let scale = app.text_scale.in_force;
+    let target = if app.terminal.open {
+        app.terminal.reconnect.target.as_str()
+    } else {
+        ""
+    };
+    // Read before the state is borrowed: the app's functions may have taps.
+    let Some(first) = with(|state| {
+        if state.target != target {
+            state.target = target.to_owned();
+        }
+        state.scale = scale;
+        state.last.window = Some(window.window_handle());
+        !std::mem::replace(&mut state.last.begun, true)
+    }) else {
+        return;
+    };
+    let saved = privacy::saved_names(app.setup.hosts.iter().map(|host| {
+        let shown = app.setup.host_name(host).display().to_owned();
+        (host.as_str(), shown)
+    }));
+    let owner = owner(app, window);
+    let keyboard = keyboard(app, window);
+    let mut facts = app.qa_ax_fields(window);
+    facts.extend(app.qa_ax_window_fields(window));
+    // Why the last command a key ran was refused.
+    let refusal = app.actions.key_status.as_ref().map(|status| &status.text);
+    facts.push(("key_status", json!(refusal)));
+    let agent = facts
+        .iter()
+        .find(|(name, _)| *name == "agent_menu")
+        .and_then(|(_, menu)| menu["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().map(str::to_owned))
+        .collect();
+    let selection = app.handoff.selection.as_ref().and_then(|selection| {
+        let text = selection.surface_text(app.terminal.live.surface.as_ref()?, false)?;
+        Some((text, selection.anchor != selection.end))
+    });
+    with(|state| {
+        // Every key is settled long before a frame; never hold events back.
+        state.settle_key(None);
+        state.saved = saved;
+        state.focus(owner);
+        if state.last.keyboard.as_ref() != Some(&keyboard) {
+            state.last.keyboard = Some(keyboard.clone());
+            state.emit(keyboard);
+        }
+        state.screen(flat(facts));
+        state.selection(selection);
+        state.menu("agent", agent);
+        state.menus();
+        state.pasteboard();
+        state.settle_place(Instant::now());
+    });
+    links(app);
+    // While a terminal is painted its geometry is recorded there, once the
+    // new size and the new grid belong together.
+    if first || !app.terminal.open {
+        geometry(&app.terminal, window);
+    }
+}
+
+/// Where the keyboard is, in the words of the record.
+fn keyboard(app: &Smoke, window: &Window) -> Event {
+    let viewport = window.viewport_size();
+    let size = crate::layout::Size::new(f32::from(viewport.width), f32::from(viewport.height));
+    let scale = app.text_scale.in_force;
+    let ime = app.platform_insets(window).ime;
+    let hardware = app.hardware_keyboard_attached();
+    let docked = crate::shell::fit::software_keyboard_docked(size, &ime, scale);
+    let placement = match app.shell.fit.keyboard_placement {
+        Keyboard::Floating => Placement::Floating,
+        // Full width and off the bottom edge: undocked, whole or split. UIKit
+        // reports no difference (herdr-uikit `keyboard_placement`).
+        Keyboard::Undocked => Placement::Split,
+        // The bar a hardware keyboard leaves at the bottom is no keyboard.
+        Keyboard::Docked | Keyboard::Hidden if docked => Placement::Docked,
+        Keyboard::Docked if !hardware => Placement::Docked,
+        Keyboard::Docked | Keyboard::Hidden => Placement::Hidden,
+    };
+    let frame = crate::shell::fit::ime_keyboard(size, &ime)
+        .filter(|_| matches!(placement, Placement::Docked | Placement::Split))
+        .map_or_else(Rect::default, |rect| Rect {
+            x: rect.x * scale,
+            y: rect.y * scale,
+            w: rect.width * scale,
+            h: rect.height * scale,
+        });
+    Event::Keyboard {
+        placement,
+        frame,
+        hardware,
+    }
+}
+
+/// The facts by name; one of several parts becomes `name.part`, so a check can
+/// name the part.
+fn flat(facts: Vec<(&'static str, Value)>) -> Vec<(&'static str, String, Value)> {
+    facts
+        .into_iter()
+        .flat_map(|(name, value)| match value {
+            Value::Object(parts) => parts
+                .into_iter()
+                .map(|(part, value)| (name, format!("{name}.{part}"), value))
+                .collect(),
+            value => vec![(name, name.to_owned(), value)],
+        })
+        .filter(|(name, key, _)| !SKIPPED.contains(name) && !SKIPPED.contains(&key.as_str()))
+        .collect()
+}
+
+/// The painted terminal and the size yebisu asked the host for.
+pub(crate) fn geometry(terminal: &TerminalView, window: &Window) {
+    let viewport = window.viewport_size();
+    with(|state| {
+        let size = terminal.size.filter(|_| terminal.open);
+        let area = terminal.canvas_bounds.filter(|_| terminal.open);
+        let event = Event::Geometry {
+            width: f32::from(viewport.width) * state.scale,
+            height: f32::from(viewport.height) * state.scale,
+            columns: size.map_or(0, |size| size.surface_size.cols),
+            rows: size.map_or(0, |size| size.surface_size.rows),
+            terminal: area.map_or_else(Rect::default, |area| place::rect(area, state.scale)),
+        };
+        if state.last.geometry.as_ref() != Some(&event) {
+            state.last.geometry = Some(event.clone());
+            state.emit(event);
+        }
+    });
+}
+
+/// Every connection, by the practice host's name. A real one is nameless.
+pub(crate) fn links(app: &Smoke) {
+    let mut now = BTreeMap::new();
+    for terminal in app.board.terminals(&app.terminal) {
+        let address = terminal.reconnect.target.as_str();
+        if address.is_empty() {
+            continue;
+        }
+        let name = practice::name(address).unwrap_or(SAVED_HOST);
+        // The selected terminal comes first; it stands for the nameless ones.
+        now.entry(name.to_owned())
+            .or_insert_with(|| (link_state(terminal), terminal.link.generation));
+    }
+    with(|state| {
+        for (host, (link, generation)) in now {
+            if state.last.links.get(&host) != Some(&(link, generation)) {
+                state.last.links.insert(host.clone(), (link, generation));
+                state.emit(Event::Link {
+                    host,
+                    state: link,
+                    generation,
+                });
+            }
+        }
+    });
+}
+
+fn link_state(terminal: &TerminalView) -> LinkState {
+    let live = &terminal.live;
+    if live.version_mismatch.get().is_some() {
+        LinkState::VersionMismatch
+    } else if live.connected {
+        LinkState::Connected
+    } else if terminal.reconnect.suspended {
+        LinkState::Disconnected
+    } else if terminal.core_mode {
+        match &terminal.core {
+            Some(session) if !session.finished() => LinkState::Connecting,
+            _ => LinkState::Disconnected,
+        }
+    } else if terminal.link.drained.load(std::sync::atomic::Ordering::Acquire) {
+        LinkState::Disconnected
+    } else {
+        LinkState::Connecting
+    }
+}
+
+/// Called every [`POLL`] on the main thread: a later call means that something
+/// held the thread, so no frame was drawn either.
+pub(crate) fn pulse() {
+    with(|state| {
+        let now = Instant::now();
+        if let Some(last) = state.last.pulse.replace(now) {
+            let late = now.duration_since(last).saturating_sub(POLL);
+            if late > STALL {
+                let ms = u64::try_from(late.as_millis()).unwrap_or(u64::MAX);
+                state.emit(Event::Stall { ms });
+            }
+        }
+        if let Some(window) = state.last.window {
+            state.sample_presses(window);
+        }
+        state.settle_place(now);
+    });
+}
+
+/// The app goes to the background or comes back: a suspended thread is not a
+/// stalled one.
+pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
+    use gpui::AppLifecyclePhase as P;
+    use yebisu_check::event::Phase;
+    with(|state| {
+        state.last.pulse = None;
+        state.emit(Event::Lifecycle {
+            phase: match phase {
+                P::Active => Phase::Active,
+                P::Inactive => Phase::Inactive,
+                P::Background => Phase::Background,
+                P::Foreground => Phase::Foreground,
+                P::Disconnected => Phase::Disconnected,
+            },
+        });
+    });
+}
+
+impl State {
+    fn focus(&mut self, owner: Field) {
+        self.field = owner;
+        let takes_text = match owner {
+            // UIKit's own fields; GPUI is not asked.
+            Field::Search | Field::Rename => true,
+            owner => self.last.frame.accepts == Some((owner, true)),
+        };
+        if self.last.focus != Some((owner, takes_text)) {
+            self.last.focus = Some((owner, takes_text));
+            self.emit(Event::Focus {
+                field: owner,
+                takes_text,
+            });
+        }
+    }
+
+    fn screen(&mut self, facts: Vec<(&'static str, String, Value)>) {
+        let practising = practice::name(&self.target).is_some();
+        let mut now = BTreeMap::new();
+        for (name, key, value) in facts {
+            let own = OWN_FACTS.contains(&name);
+            let named = privacy::names_saved(&value.to_string(), &self.saved);
+            let value = if value.is_null() || ((own || practising) && !named) {
+                value
+            } else {
+                json!(WITHHELD)
+            };
+            now.insert(key, value);
+        }
+        // A part that went with its whole (`palette.query` of a closed palette).
+        for key in self.last.screen.keys() {
+            if !now.contains_key(key) {
+                now.insert(key.clone(), Value::Null);
+            }
+        }
+        for (key, value) in now {
+            if self.last.screen.get(&key) != Some(&value) {
+                self.last.screen.insert(key.clone(), value.clone());
+                self.emit(Event::Screen { key, value });
+            }
+        }
+    }
+
+    fn selection(&mut self, now: Option<(String, bool)>) {
+        let now = now.filter(|(text, _)| {
+            may_record(
+                Field::Terminal,
+                &self.target,
+                text,
+                &self.shown,
+                &self.saved,
+            )
+        });
+        if self.last.selection.as_ref() == Some(&now) {
+            return;
+        }
+        self.last.selection = Some(now.clone());
+        let range = now.as_ref().is_some_and(|(_, range)| *range);
+        self.emit(Event::Selection {
+            text: now.map(|(text, _)| text),
+            range,
+        });
+    }
+
+    /// Menus yebisu draws itself, from the rows of the frame on the screen.
+    fn menus(&mut self) {
+        let drawn = self.last.frame.menus.clone();
+        let gone: Vec<_> = self
+            .last
+            .menus
+            .keys()
+            .filter(|name| !["agent", "edit"].contains(name) && !drawn.contains_key(*name))
+            .copied()
+            .collect();
+        for (name, items) in drawn {
+            self.menu(name, items);
+        }
+        for name in gone {
+            self.menu(name, Vec::new());
+        }
+    }
+
+    fn menu(&mut self, name: &'static str, items: Vec<String>) {
+        let known = self.last.menus.get(name);
+        if known == Some(&items) || (known.is_none() && items.is_empty()) {
+            return;
+        }
+        let items = if items.is_empty() {
+            self.last.menus.remove(name);
+            items
+        } else {
+            self.last.menus.insert(name, items.clone());
+            let named = |item: &String| privacy::names_saved(item, &self.saved);
+            items
+                .into_iter()
+                .map(|item| if named(&item) { WITHHELD.into() } else { item })
+                .collect()
+        };
+        self.emit(Event::Menu {
+            name: name.into(),
+            items,
+        });
+    }
+
+    /// The pasteboard's change count, with the text only when yebisu wrote it
+    /// and [`copying`](super::copying) allowed it. Its content is never read:
+    /// iPadOS would ask the owner first.
+    pub(super) fn pasteboard(&mut self) {
+        let Some(change) = pasteboard_count() else {
+            return;
+        };
+        let known = self.last.pasteboard.replace(change);
+        let text = self.copying.take();
+        // The first count is where the owner's pasteboard stood, not a copy.
+        if known.is_none_or(|known| known == change) {
+            return;
+        }
+        self.emit(Event::Clipboard { change, text });
+    }
+}
+
+#[cfg(target_os = "ios")]
+#[allow(
+    unsafe_code,
+    reason = "UIPasteboard's non-atomic properties are read on the main thread only"
+)]
+fn pasteboard_count() -> Option<i64> {
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    // SAFETY: GPUI renders and handles input on the main thread, where every
+    // other pasteboard access of the app happens too.
+    let count = unsafe { board.changeCount() };
+    i64::try_from(count).ok()
+}
+
+/// Off iOS a test says how often the pasteboard changed.
+#[cfg(not(target_os = "ios"))]
+fn pasteboard_count() -> Option<i64> {
+    #[cfg(test)]
+    return super::tests::pasteboard_count();
+    #[cfg(not(test))]
+    None
+}
