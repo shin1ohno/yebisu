@@ -382,7 +382,7 @@ impl Smoke {
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
-                        terminal.paint_retained(frame, &face, bounds, window, cx);
+                        terminal.paint_retained(frame, Theme::from_palette(this.local_theme).background, &face, bounds, window, cx);
                     }
                     (true, moved)
                 });
