@@ -119,10 +119,13 @@ fn usable(result: crate::Result<Option<Record>>) -> Option<Record> {
         .flatten()
 }
 
-fn probe_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
+fn probe_spaces(
+    host: &str,
+    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] wanted: Option<&str>,
+) -> crate::Result<BTreeSet<String>> {
     #[cfg(target_os = "ios")]
     {
-        crate::core::probe_spaces(host)
+        crate::core::probe_spaces(host, wanted)
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -325,7 +328,7 @@ impl Smoke {
             self.open_restored_space(&host, space, None, place, cx);
             return;
         }
-        let listed = self.list_spaces(&host, cx);
+        let listed = self.list_spaces(&host, Some(&space), cx);
         cx.spawn(async move |weak, cx| {
             let listed = listed.await;
             let _ = weak.update(cx, |this, cx| {
@@ -354,23 +357,26 @@ impl Smoke {
         .detach();
     }
 
-    /// The spaces `host` lists, read off the UI thread. The record is not
+    /// The spaces `host` lists, read off the UI thread; `wanted` as in
+    /// `core::probe_spaces`. The record is not
     /// rewritten until the caller handles the answer and lowers `pending`.
     fn list_spaces(
         &mut self,
         host: &str,
+        wanted: Option<&str>,
         cx: &mut Context<Self>,
     ) -> gpui::Task<crate::Result<BTreeSet<String>>> {
         #[cfg(test)]
         let probe = self.launch.probe.clone();
         let host = host.to_owned();
+        let wanted = wanted.map(str::to_owned);
         self.launch.pending += 1;
         cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(probe) = probe {
                 return probe(&host);
             }
-            probe_spaces(&host)
+            probe_spaces(&host, wanted.as_deref())
         })
     }
 

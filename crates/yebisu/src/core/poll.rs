@@ -24,6 +24,9 @@ struct Snapshot {
     /// The names-only listing (no python3 on the host): it cannot say whether
     /// a listed space's server answers.
     names_only: bool,
+    /// The whole list was read. Else a space that is not in it is unknown:
+    /// its row was cut off, or no line of it could be read.
+    complete: bool,
 }
 
 pub(super) fn record_discovery(
@@ -51,9 +54,20 @@ pub(super) fn record_discovery_at(
     };
     let Snapshot {
         mut observed,
-        unknown,
+        mut unknown,
         names_only,
+        complete,
     } = snapshot;
+    // What the list did not get to say anything of keeps its row and file.
+    let mut unread = BTreeMap::new();
+    if !complete {
+        unread = unread_rows(lists, |name| {
+            observed.contains_key(name) || unknown.contains(name)
+        });
+        unknown.extend(unread.keys().cloned());
+        let saved = store::sessions(root, host)?.into_iter();
+        unknown.extend(saved.filter(|name| !observed.contains_key(name)));
+    }
     // Spaces holding a terminal whose state is not finished: never vacant,
     // whatever the saved tabs say (a state this client does not know counts).
     let busy = observed
@@ -99,6 +113,11 @@ pub(super) fn record_discovery_at(
     discovery.failed = false;
     super::named_close::observe_listed(&mut discovery.listed, now, answering);
     let mut rows = rows;
+    for row in &mut rows {
+        if let Some(last) = unread.remove(&row.name) {
+            *row = last;
+        }
+    }
     // A space stopped here stays off the rows while its server does not
     // answer, or answers as the one that was stopped (a poll that began before
     // the stop). It comes back when another client starts it again and it
@@ -111,7 +130,7 @@ pub(super) fn record_discovery_at(
                 .is_some_and(|now| now.is_some_and(|n| n != *pid)),
             None => busy.contains(name),
         };
-        listed.contains(name) && !(answering && restarted)
+        (listed.contains(name) || !complete) && !(answering && restarted)
     });
     rows.retain(|row| !discovery.removed.contains_key(&row.name));
     // A saved layout whose server this successful poll does not find is a
@@ -181,6 +200,25 @@ pub(super) fn record_discovery_at(
         }
     }
     Ok(changed || !gone.is_empty())
+}
+
+/// The last rows of the spaces `read` does not know, unconfirmed: a list cut
+/// short says nothing of them.
+fn unread_rows(
+    lists: &SessionList,
+    read: impl Fn(&str) -> bool,
+) -> BTreeMap<String, super::SessionInfo> {
+    let lists = lists
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rows = lists.discovery.rows.iter().flatten();
+    rows.filter(|row| !read(&row.name))
+        .map(|row| {
+            let mut row = row.clone();
+            row.mark_unconfirmed();
+            (row.name.clone(), row)
+        })
+        .collect()
 }
 
 /// A failed poll (transport error or timeout) deletes nothing and forgets
@@ -286,6 +324,21 @@ pub(super) fn retire_vacant(
 }
 
 #[cfg(any(target_os = "ios", test))]
+/// [`listed_spaces`] for a caller that takes a space missing from it as gone:
+/// an error when the list was cut short and does not name `wanted`, or, with
+/// none wanted, names nothing.
+pub(super) fn find_spaces(output: &[u8], wanted: Option<&str>) -> crate::Result<BTreeSet<String>> {
+    let names = listed_spaces(output);
+    let found = wanted.map_or(!names.is_empty(), |wanted| names.contains(wanted));
+    if found || parse_discovery(output).complete {
+        return Ok(names);
+    }
+    Err(crate::Error::Ssh(
+        "the host's list of Herdr 2 spaces was cut short".into(),
+    ))
+}
+
+#[cfg(any(target_os = "ios", test))]
 /// Every space a discovery output names, whatever its server's state: a
 /// space is gone only when its host no longer lists it.
 pub(super) fn listed_spaces(output: &[u8]) -> BTreeSet<String> {
@@ -324,15 +377,27 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
                 .collect(),
             unknown: BTreeSet::new(),
             names_only: true,
+            // The list ends with an empty name.
+            complete: names == b"\0" || names.ends_with(b"\0\0"),
         };
     }
     let mut observed = Observations::new();
     let mut unknown = BTreeSet::new();
+    // `discover.py` ends a whole list with the line `"end"`, one it had to cut
+    // with `"cut"`. Any line that is no row may stand for one.
+    let mut unreadable = false;
+    let mut ended = false;
     for line in output.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        ended = line == b"\"end\"";
         let Ok(serde_json::Value::Array(row)) = serde_json::from_slice(line) else {
+            unreadable |= !ended;
             continue;
         };
         let Some(name) = row.first().and_then(serde_json::Value::as_str) else {
+            unreadable = true;
             continue;
         };
         if !valid(name) {
@@ -361,6 +426,7 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
         observed,
         unknown,
         names_only: false,
+        complete: ended && !unreadable,
     }
 }
 

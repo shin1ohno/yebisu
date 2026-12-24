@@ -97,10 +97,104 @@ fn successful_discovery_restores_confirmation_and_resets_the_failure_streak() ->
 fn successful_empty_discovery_removes_external_only_sessions() -> crate::Result<()> {
     let list = SessionList::default();
     poll(&list, Some(LIVE))?;
-    assert!(poll(&list, Some(b""))?);
+    assert!(poll(&list, Some(b"\"end\"\n"))?);
     let lists = list
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(lists.discovery.rows.as_deref(), Some([].as_slice()));
     Ok(())
+}
+
+/// Runs `script` (what a host is sent) with `home` as the host's home.
+fn on_host(script: &str, home: &std::path::Path, path: &str) -> std::process::Output {
+    std::process::Command::new("/bin/sh")
+        .args(["-c", script])
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", path)
+        .output()
+        .unwrap_or_else(|e| panic!("sh: {e}"))
+}
+
+struct Home(std::path::PathBuf);
+
+impl Home {
+    fn new(name: &str) -> crate::Result<Self> {
+        let home = std::env::temp_dir().join(format!("yd{:x}{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home)?;
+        Ok(Self(home))
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn issue_1618_a_host_with_too_many_spaces_loses_none_of_them() -> crate::Result<()> {
+    use super::store;
+    let home = Home::new("many")?;
+    let state = home.0.join(".local/state/herdr-core");
+    for index in 0..3500 {
+        std::fs::create_dir_all(state.join(format!("s{index:04}")))?;
+    }
+    let root = home.0.join("app");
+    store::save_workspace(
+        Some(&root),
+        "test-host",
+        "s3499",
+        &store::Workspace::default(),
+    )?;
+    let output = on_host(DISCOVER, &home.0, "/usr/bin:/bin");
+    assert!(output.status.success());
+    assert!(output.stdout.len() <= 48_000, "over the client's own limit");
+    assert!(
+        output.stdout.ends_with(b"\n\"cut\"\n"),
+        "no sign of the cut"
+    );
+    let list = SessionList::default();
+    for _ in 0..2 {
+        record_discovery(&list, Some(&root), "test-host", Some(&output.stdout))?;
+        let kept = list
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .discovery
+            .rows
+            .iter()
+            .flatten()
+            .any(|row| row.name == "s3499" && !row.confirmed);
+        assert!(kept, "the space that was not listed left the sidebar");
+        assert_eq!(store::sessions(Some(&root), "test-host")?, ["s3499"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn issue_1618_a_whole_list_says_that_it_is_whole() -> crate::Result<()> {
+    let home = Home::new("few")?;
+    std::fs::create_dir_all(home.0.join(".local/state/herdr-core/one"))?;
+    let output = on_host(DISCOVER, &home.0, "/usr/bin:/bin");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[\"one\", null]\n\"end\"\n"
+    );
+    // The names-only list of a host without python3.
+    let output = on_host(DISCOVER, &home.0, "/nonexistent");
+    assert_eq!(output.stdout, b"\0one\0\0");
+    Ok(())
+}
+
+/// The launch asks the same list before it calls a space gone.
+#[test]
+fn issue_1618_a_cut_list_never_calls_the_space_to_reopen_gone() {
+    use super::poll::find_spaces;
+    let cut = b"[\"a\",null]\n\"cut\"\n";
+    assert!(find_spaces(cut, Some("b")).is_err());
+    assert!(find_spaces(cut, Some("a")).is_ok_and(|names| names.contains("a")));
+    assert!(find_spaces(b"", None).is_err());
+    let whole = b"[\"a\",null]\n\"end\"\n";
+    assert!(find_spaces(whole, Some("b")).is_ok_and(|names| !names.contains("b")));
 }
