@@ -17,14 +17,16 @@ use gpui::{
 };
 
 pub(crate) mod bar;
+mod custom;
 #[cfg(not(test))]
 mod hardware;
 pub(crate) mod keys;
+pub(crate) mod quick;
 pub(crate) mod sync;
 #[cfg(not(test))]
 pub(super) use hardware::hardware_keyboard_attached;
 pub(crate) use keys::Action;
-use keys::Key;
+use yebisu_parity::key_rows;
 
 // KeyBand.dc.html:188–206. Compact.dc.html's key row uses the same controls.
 /// The pager-only band above a docked keyboard: the pager's 44 pt touch
@@ -32,8 +34,6 @@ use keys::Key;
 pub(super) const PAGER_HEIGHT: f32 = 52.0;
 pub(crate) const ROW_HEIGHT: f32 = 56.0;
 const KEY_HEIGHT: f32 = 44.0;
-const WIDE_KEY: f32 = 52.0;
-const ARROW_KEY: f32 = 48.0;
 const GROUP_RADIUS: f32 = 14.0;
 const KEY_RADIUS: f32 = 10.0;
 const KEY_TEXT: f32 = 12.0;
@@ -49,7 +49,10 @@ pub(crate) struct State {
 impl State {
     #[cfg(any(target_os = "ios", test))]
     pub(super) fn is_armed(&self) -> bool {
-        self.modifiers.control || self.modifiers.alt || self.modifiers.platform
+        self.modifiers.control
+            || self.modifiers.alt
+            || self.modifiers.shift
+            || self.modifiers.platform
     }
 
     pub(super) fn clear(&mut self) {
@@ -64,6 +67,7 @@ impl State {
         match action {
             Action::Control => self.modifiers.control = !self.modifiers.control,
             Action::Alt => self.modifiers.alt = !self.modifiers.alt,
+            Action::Shift => self.modifiers.shift = !self.modifiers.shift,
             Action::Command => self.modifiers.platform = !self.modifiers.platform,
             _ => {}
         }
@@ -74,9 +78,16 @@ impl State {
             && match action {
                 Action::Control => self.modifiers.control,
                 Action::Alt => self.modifiers.alt,
+                Action::Shift => self.modifiers.shift,
                 Action::Command => self.modifiers.platform,
                 _ => false,
             }
+    }
+
+    /// The latch after a custom key's press.
+    fn set(&mut self, modifiers: Modifiers, destination: Destination) {
+        self.destination = Some(destination);
+        self.modifiers = modifiers;
     }
 
     fn latched(&self, destination: &Destination) -> Modifiers {
@@ -104,6 +115,13 @@ pub(crate) fn render_key_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let middle = pager.map(|pager| div().flex_1().min_w(px(PAGER_MIN_WIDTH)).child(pager));
+    let view = key_rows::view(
+        &app.shell.frame.key_rows,
+        key_rows::Surface::Compact,
+        keys::mods(app.drawn_latch()),
+    );
+    // The keys, then today's menus' keys; an empty group is not drawn.
+    let mut groups = view.leading.into_iter();
     div()
         .id("shell-key-band-row")
         .w_full()
@@ -117,9 +135,9 @@ pub(crate) fn render_key_row(
         .overflow_x_scroll()
         // A vertical swipe does not move the band sideways.
         .restrict_scroll_to_axis()
-        .child(group(app, keys::band_order().take(BAR_KEYS), cx))
+        .children(groups.next().map(|keys| group(app, keys, cx)))
         .child(middle.unwrap_or_else(|| div().flex_1().min_w_0()))
-        .child(group(app, keys::band_order().skip(BAR_KEYS), cx))
+        .children(groups.next().map(|keys| group(app, keys, cx)))
         .into_any_element()
 }
 
@@ -148,11 +166,7 @@ fn band_frame(id: &'static str, height: f32) -> Stateful<Div> {
         .bg(rgb(color::SURFACE))
 }
 
-/// The compact row's first group holds the row's keys; the second, the
-/// menus'.
-const BAR_KEYS: usize = keys::MENU_START;
-
-fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context<Smoke>) -> Div {
+fn group(app: &Smoke, keys: Vec<bar::Item>, cx: &mut Context<Smoke>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -161,27 +175,26 @@ fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context
         .p(px(4.0))
         .rounded(px(GROUP_RADIUS))
         .bg(rgb(color::RAISED))
-        .children(keys.map(|key| button(app, key, cx)))
+        .children(keys.into_iter().filter_map(|key| match key {
+            bar::Item::Key(key) => Some(button(app, key, cx)),
+            // Neither can be on the compact row, which has each arrow alone.
+            bar::Item::Arrows(_) | bar::Item::More => None,
+        }))
 }
 
-fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement {
-    let pressed = app
-        .shell
-        .frame
-        .key_band
-        .pressed(key.action, app.terminal.input.destination.as_ref());
+fn button(app: &Smoke, key: bar::Button, cx: &mut Context<Smoke>) -> AnyElement {
     let action = key.action;
     let face = div()
         .flex()
         .flex_none()
-        .w(px(width(key)))
+        .w(px(key.width()))
         .h(px(KEY_HEIGHT))
         .rounded(px(KEY_RADIUS))
         .items_center()
         .justify_center()
         .text_points(KEY_TEXT)
         .text_color(rgb(color::TEXT))
-        .when(pressed, |button| {
+        .when(key.selected, |button| {
             button
                 .bg(rgb(color::ACCENT))
                 .text_color(rgb(color::BACKGROUND))
@@ -190,7 +203,7 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
         .when_else(
             action == Action::Hide,
             |button| button.child(hide_icon()),
-            |button| button.child(key.label),
+            |button| button.child(gpui::SharedString::from(key.label.clone())),
         );
     let face = if action == Action::Control {
         face.relative()
@@ -199,38 +212,24 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
         face
     };
     if action == Action::Hide && app.input_modal() {
-        let target = bind_button(div().occlude(), key, cx);
+        let target = bind_button(div().occlude(), &key, cx);
         face.relative()
             .child(hide_above_sheet(target))
             .into_any_element()
     } else {
-        bind_button(face, key, cx).into_any_element()
+        bind_button(face, &key, cx).into_any_element()
     }
 }
 
-/// A word gets a wide key, an arrow a slightly narrower one, a symbol a
-/// square one.
-fn width(key: &Key) -> f32 {
-    match key.action {
-        Action::Key("left" | "up" | "down" | "right") => ARROW_KEY,
-        _ if key.label.chars().count() == 1 => KEY_HEIGHT,
-        _ => WIDE_KEY,
-    }
-}
-
-/// The band key's element and QA identifier.
-pub(crate) fn band_id(key: &Key) -> String {
-    format!("key-band-{}", key.name)
-}
-
-fn bind_button(button: Div, key: &'static Key, cx: &mut Context<Smoke>) -> Stateful<Div> {
+fn bind_button(button: Div, key: &bar::Button, cx: &mut Context<Smoke>) -> Stateful<Div> {
     let action = key.action;
-    let id = band_id(key);
+    // The band key's element and QA identifier.
+    let id = format!("key-band-{}", key.name);
     button
         .id(gpui::SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
         .role(Role::Button)
-        .aria_label(key.accessibility_label)
+        .aria_label(gpui::SharedString::from(key.accessibility_label.clone()))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
@@ -336,10 +335,24 @@ pub(crate) fn apply_latch(
     }
     let modifiers = state.take(&input.destination);
     // A committed control character spends the latch and keeps its original bytes.
-    if ch.is_control() || (!modifiers.alt && !modifiers.control) {
+    if ch.is_control() || (!modifiers.alt && !modifiers.control && !modifiers.shift) {
         return [Some(input), None];
     }
-    let key = if ch == ' ' { "space" } else { text.as_str() };
+    // The terminal has no key for Shift with a character: it is a capital.
+    if !modifiers.alt && !modifiers.control {
+        let event = key_rows::shifted(text).map_or_else(|| input.event.clone(), TextCommit);
+        return [Some(GeneratedInput { event, ..input }), None];
+    }
+    // With Shift too, the key is the one that a hardware press names.
+    let shifted = modifiers
+        .shift
+        .then(|| key_rows::latched(text, keys::mods(modifiers)))
+        .flatten();
+    let (key, modifiers) = match &shifted {
+        Some(chord) => (chord.key(), keys::modifiers(chord.mods())),
+        None if ch == ' ' => ("space", modifiers),
+        None => (text.as_str(), modifiers),
+    };
     // An explicit Alt latch represents intent even if hardware Option types text.
     let Some(event) = crate::terminal::key_input(&stroke(key, modifiers), true) else {
         return [Some(input), None];
@@ -370,7 +383,6 @@ fn typed_keystroke(text: &str, latch: Modifiers) -> Option<Keystroke> {
     };
     let mut modifiers = latch;
     let key = match ch {
-        ' ' => "space".into(),
         '\n' | '\r' => "enter".into(),
         '\t' => "tab".into(),
         '\u{1b}' => "escape".into(),
@@ -378,12 +390,11 @@ fn typed_keystroke(text: &str, latch: Modifiers) -> Option<Keystroke> {
             modifiers.control = true;
             char::from_u32(u32::from(ch) + 0x60)?.to_string()
         }
-        _ if ch.is_control() => return None,
-        _ if ch.is_ascii_uppercase() => {
-            modifiers.shift = true;
-            ch.to_ascii_lowercase().to_string()
+        _ => {
+            let chord = key_rows::latched(text, keys::mods(latch))?;
+            modifiers = keys::modifiers(chord.mods());
+            chord.key().to_owned()
         }
-        _ => ch.to_string(),
     };
     Some(Keystroke {
         key,
@@ -461,9 +472,22 @@ impl Smoke {
         });
     }
 
+    /// A press of a key over the keyboard, which is the focused terminal's.
     pub(crate) fn press_key_band(
         &mut self,
         action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self.terminal_focus.is_focused(window);
+        self.press_key(action, focused, window, cx);
+    }
+
+    /// Does what `action` does if the press `reaches` the terminal.
+    fn press_key(
+        &mut self,
+        action: Action,
+        reaches: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -490,7 +514,7 @@ impl Smoke {
         {
             return;
         }
-        if !self.terminal_focus.is_focused(window) || self.shell.fit.too_small.is_some() {
+        if !reaches || self.shell.fit.too_small.is_some() {
             return;
         }
         self.input_transition(|app| {
@@ -500,7 +524,7 @@ impl Smoke {
                 return;
             };
             match action {
-                Action::Control | Action::Alt | Action::Command => {
+                Action::Control | Action::Alt | Action::Shift | Action::Command => {
                     app.shell.frame.key_band.toggle(action, destination)
                 }
                 Action::Prefix => {
@@ -514,6 +538,7 @@ impl Smoke {
                     app.start_paste(false, cx);
                 }
                 Action::Text(text) => {
+                    app.terminal.input.fresh_press();
                     if app.terminal.input.composition.marked.is_none()
                         && let Some(input) = app.terminal.input.commit(text)
                     {
@@ -532,34 +557,17 @@ impl Smoke {
                 }
                 Action::Key(key) => {
                     let modifiers = app.shell.frame.key_band.take(&destination);
-                    let keystroke = Keystroke {
-                        key: key.into(),
-                        modifiers,
-                        key_char: None,
-                    };
-                    if modifiers.platform {
-                        app.dispatch_chord(keystroke, window, cx);
-                        window.notify_text_input_changed(&app.terminal_focus);
-                        cx.notify();
-                        return;
-                    }
-                    let routed =
-                        (modifiers.control || modifiers.alt || app.actions.host_keys.armed())
-                            && app.route_generated_key(keystroke, window, cx);
-                    let report_all = app.terminal.input.report_all;
-                    if !routed
-                        && let Some(press) = app
-                            .terminal
-                            .input
-                            .key_down(&stroke(key, modifiers), report_all)
-                    {
-                        app.handoff.resume_typing();
-                        app.send_terminal(press);
-                        if let Some(release) = app.terminal.input.key_up(key) {
-                            app.send_terminal(release);
-                        }
-                    }
+                    app.press_chord(key, modifiers, window, cx);
                 }
+                Action::Chord(key, own) => {
+                    let latch = keys::mods(app.shell.frame.key_band.take(&destination));
+                    let modifiers = keys::modifiers(latch.union(own));
+                    app.press_chord(key, modifiers, window, cx);
+                }
+                Action::Custom(id) => app.press_custom_key(id, destination, window, cx),
+                // The compose sheet is not in this build, and Settings does
+                // not offer its key (`settings_pages::key_rows::offered`).
+                Action::Compose => app.shell.frame.key_band.clear(),
                 Action::Hide => {}
             }
             window.notify_text_input_changed(&app.terminal_focus);
@@ -569,8 +577,12 @@ impl Smoke {
 }
 
 #[cfg(test)]
-mod bar_tests;
+pub(crate) mod bar_tests;
+#[cfg(test)]
+mod custom_tests;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]
-mod tests;
+mod quick_tests;
+#[cfg(test)]
+pub(crate) mod tests;

@@ -7,7 +7,7 @@ use crate::mock_peer;
 use gpui::{ClipboardItem, TestAppContext, VisualTestContext, size};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 
-fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
+pub(crate) fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
     ClientPaneInputEvent::Key {
         code,
         modifiers,
@@ -35,7 +35,10 @@ fn press(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
 }
 
-fn selected(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+pub(super) fn selected(
+    view: &gpui::Entity<Smoke>,
+    cx: &mut VisualTestContext,
+) -> Vec<&'static str> {
     view.read_with(cx, |app, _| {
         app.keyboard_bar_model()
             .map(bar::Model::selected)
@@ -43,7 +46,7 @@ fn selected(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<&'sta
     })
 }
 
-fn docked_terminal(
+pub(crate) fn docked_terminal(
     cx: &mut TestAppContext,
 ) -> (
     gpui::Entity<Smoke>,

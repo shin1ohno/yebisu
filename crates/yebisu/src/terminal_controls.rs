@@ -213,18 +213,19 @@ impl Smoke {
                 .sync(&live, terminal.link.generation, terminal.size);
         }
     }
-    pub(crate) fn send_terminal(&mut self, event: GeneratedInput) {
+    /// Sends `event`, or holds it behind a paste. Returns whether it was
+    /// taken: what belongs after a refused event must not be sent.
+    pub(crate) fn send_terminal(&mut self, event: GeneratedInput) -> bool {
         if self.find.is_some() || self.find_handoff.paused {
-            return;
+            return false;
         }
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.handoff.blocks_input() {
-            return;
+            return false;
         }
         if self.handoff.preparing {
-            self.hold_for_paste(event);
-            return;
+            return self.hold_for_paste(event);
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = serde_json::json!({"kind":"terminal-input", "variant":match &event.event {
@@ -237,11 +238,13 @@ impl Smoke {
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
         if !self.terminal.input.queue(event) {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
-            return;
+            return false;
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
         self.flush_terminal();
+        // A writer that failed has detached the input.
+        self.terminal.input.destination.is_some()
     }
     pub(crate) fn flush_terminal(&mut self) {
         if self.find.is_some() || self.find_handoff.paused {
