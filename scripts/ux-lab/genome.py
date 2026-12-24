@@ -58,7 +58,7 @@ class Space:
         for name, value in self.defaults.items():
             if name in entries:
                 continue
-            if name in space.get('never', []):
+            if name in space.get('never', []) or name in space.get('idle', {}):
                 continue
             if isinstance(value, bool):
                 self.values[name], self.needs[name] = [value, not value], []

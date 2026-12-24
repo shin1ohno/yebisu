@@ -6,6 +6,7 @@ stands still is tried once more alone, and then counts as a failure of its
 design; the jobs behind it go on in a new process. Nothing is left out in
 silence: what the time did not allow is counted as not run.
 """
+import itertools
 import json
 import os
 from pathlib import Path
@@ -58,15 +59,11 @@ def shard_of(jobs, index, count):
 
 
 def batches(jobs, size):
-    """Jobs of one program together, in the order given: a night cut short
-    has then finished whole settings, with all designs on each."""
-    waiting = {}
-    for one in jobs:
-        batch = waiting.setdefault(one['program'], [])
-        batch.append(one)
-        if len(batch) == size:
-            yield waiting.pop(one['program'])
-    yield from waiting.values()
+    """Jobs of one program that follow each other, in the order given: what
+    comes first is done first when the time runs out."""
+    for _, run in itertools.groupby(jobs, key=lambda one: one['program']):
+        run = list(run)
+        yield from (run[at:at + size] for at in range(0, len(run), size))
 
 
 def scrub(line):

@@ -118,16 +118,14 @@ def jobs_of(night, number):
     finished whole settings with every design on them."""
     entry = round_of(night, number)
     today = genome.design_id({})
-    made = [work.job('baseline', BASELINE, None, setting) for setting in entry['settings']]
-    for index, setting in enumerate(entry['settings']):
-        for key in entry['designs']:
-            made.append(work.job('lab', key, night['designs'][key]['design'], setting))
-        if index < entry.get('repeats', 0):
-            made.append(work.job('lab', AGAIN, night['designs'][today]['design'], setting))
-    deep = entry.get('deep')
-    for setting in deep['settings'] if deep else []:
-        made.append(work.job('baseline', BASELINE, None, setting))
-        made += [work.job('lab', key, night['designs'][key]['design'], setting) for key in deep['designs']]
+    deep = entry.get('deep', {'settings': [], 'designs': []})
+    made = [work.job('baseline', BASELINE, None, setting) for setting in [*entry['settings'], *deep['settings']]]
+    for part in (entry, deep):
+        for index, setting in enumerate(part['settings']):
+            for key in part['designs']:
+                made.append(work.job('lab', key, night['designs'][key]['design'], setting))
+            if index < part.get('repeats', 0):
+                made.append(work.job('lab', AGAIN, night['designs'][today]['design'], setting))
     return made
 
 

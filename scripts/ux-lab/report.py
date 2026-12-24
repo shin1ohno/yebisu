@@ -370,19 +370,21 @@ def markdown(value):
                   '| without | time ratio | taps ratio | needed |', '|---|--:|--:|---|']
         lines += [f'| {one["without"]} = {value_text(one["value"])} | {shown(one["time"])} | {shown(one["taps"])} '
                   f'| {"yes" if one["needed"] else "not shown"} |' for one in value['parts']]
-    lines += ['', '## Finalists', '',
-              'In the order of the rank rounds; the numbers are from fresh seeds. Only the first can be proposed: '
-              'the others were looked at together, so their numbers are leads for the next night.', '',
-              '| # | design | time ratio | taps ratio | more errors | more missed | what it is |',
-              '|--:|---|--:|--:|--:|--:|---|']
+    if value['ranking']:
+        lines += ['', '## Finalists', '',
+                  'In the order of the rank rounds; the numbers are from fresh seeds. Only the first can be proposed: '
+                  'the others were looked at together, so their numbers are leads for the next night.', '',
+                  '| # | design | time ratio | taps ratio | more errors | more missed | what it is |',
+                  '|--:|---|--:|--:|--:|--:|---|']
     for one in [*value['ranking'], *([value['today']] if value['today'] else []), *value['controls']]:
         lines.append(f'| {one.get("rank", "")} | {one["name"] or one["id"]} | {shown(one["time"])} | {shown(one["taps"])} '
                      f'| {shown(one["errors"])} | {shown(one["missed"])} | {design_text(one["design"])} |')
     clear = [one for one in value['learnt'] if one['clear']]
-    lines += ['', '## What was learnt', '',
-              f'Fields that clearly changed something over all designs of the first round '
-              f'({len(value["learnt"]) - len(clear)} other values showed no clear change). '
-              'The first round has two tasks and two devices, so these are leads.', '']
+    if value['learnt']:
+        lines += ['', '## What was learnt', '',
+                  f'Fields that clearly changed something over all designs of the first round '
+                  f'({len(value["learnt"]) - len(clear)} other values showed no clear change). '
+                  'The first round has two tasks and two devices, so these are leads.', '']
     if clear:
         lines += ['| field | designs | time ratio | taps ratio | more errors | more missed |', '|---|--:|--:|--:|--:|--:|']
     for one in clear[:SHOWN]:

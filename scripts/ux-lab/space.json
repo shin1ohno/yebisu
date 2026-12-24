@@ -1,5 +1,5 @@
 {
- "about": "The genome of the tournament (genome.py). `values`: what a field may be; the default of the lab always counts too. `needs`: the field changes something only while these fields have one of these values (a list of such objects: any of them). A switch of design.rs needs no entry unless it has `needs`. `never`: only the control designs set these. Fields the lab does not have yet are skipped, and fields of the lab without values here stay at the default; the report names both.",
+ "about": "The genome of the tournament (genome.py). `values`: what a field may be; the default of the lab always counts too. `needs`: the field changes something only while these fields have one of these values (a list of such objects: any of them). A switch of design.rs needs no entry unless it has `needs`. `never`: only the control designs set these. `idle`: switches that change nothing on these devices, with why. Fields the lab does not have yet are skipped, and fields of the lab without values here stay at the default; the report names both.",
  "fields": {
   "advance_hold_ms": {"values": [250, 500, 900], "needs": {"auto_advance": [true]}},
   "advance_on_screen": {"values": [false, true], "needs": {"auto_advance": [true]}},
@@ -13,6 +13,7 @@
   "button_height": {"values": [36, 44, 52, 60], "needs": {"answer_on_card": [true]}},
   "by_need": {"values": [false, true]},
   "card": {"values": ["full", "two_lines", "one_line"], "needs": {"inbox": ["sidebar", "main", "dock"]}},
+  "cut_answers": {"values": [false, true], "needs": {"answer_on_card": [true]}},
   "digest": {"values": ["off", "asked", "on_return"]},
   "digest_walk": {"values": [false, true], "needs": {"digest": ["asked", "on_return"]}},
   "first_wider": {"values": [false, true], "needs": {"answer_on_card": [true]}},
@@ -38,6 +39,7 @@
   "two_columns": {"values": [false, true], "needs": {"inbox": ["main"]}},
   "undo_ms": {"values": [0, 1500, 3000], "needs": {"answer_on_card": [true]}}
  },
+ "idle": {"drawer_closes": "changes only windows narrower than 352 points, and no device here is one"},
  "never": ["hidden_waiting", "tiny_targets"],
  "tasks": {"notice-one": 4, "clear-ten": 3, "morning": 2, "find-back": 1, "compare": 1, "start-agent": 1, "prompt-ja": 1, "copy-line": 1, "open-link": 1, "recover": 1},
  "first_round": ["notice-one", "clear-ten"],

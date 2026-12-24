@@ -48,13 +48,13 @@ class Order(unittest.TestCase):
         with self.assertRaises(ValueError):
             work.shard_of([], 0, 3)
 
-    def test_a_batch_has_one_program(self):
-        mixed = [one for pair in zip(plan(5), plan(5, program='baseline')) for one in pair]
-        made = list(work.batches(mixed, 2))
-        self.assertEqual(sum(map(len, made)), 10)
+    def test_a_batch_has_one_program_and_nothing_overtakes(self):
+        jobs = [*plan(5, program='baseline'), *plan(5)]
+        made = list(work.batches(jobs, 3))
+        self.assertEqual([one for batch in made for one in batch], jobs)
+        self.assertEqual([len(batch) for batch in made], [3, 2, 3, 2])
         for batch in made:
             self.assertEqual(len({one['program'] for one in batch}), 1)
-            self.assertLessEqual(len(batch), 2)
 
     def test_a_public_reason_names_no_folder(self):
         output = ['running 1 test', "thread 'x' panicked at /home/owner/src/yebisu/crates/a/src/b.rs:3:4:", 'no such row',
