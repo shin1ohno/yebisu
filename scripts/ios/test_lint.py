@@ -79,6 +79,9 @@ class LintTests(unittest.TestCase):
             self.assertEqual(call[0], "clippy")
             self.assertIn("--locked", call)
             self.assertIn("--workspace", call)
+            # The host program is left out, and nothing else is.
+            excluded = [call[at + 1] for at, word in enumerate(call) if word == "--exclude"]
+            self.assertEqual(excluded, ["yebisu-bell"])
             self.assertIn("--all-targets", call)
             self.assertEqual(call[call.index("--target") + 1], target)
             self.assertEqual(call[-3:], ["--", "-D", "warnings"])

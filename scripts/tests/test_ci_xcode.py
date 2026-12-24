@@ -15,6 +15,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / ".github/workflows/ci.yml").read_text()
 TESTFLIGHT = (ROOT / ".github/workflows/testflight.yml").read_text()
+PHONE = (ROOT / ".github/workflows/phone.yml").read_text()
 DEVELOPER_DIR = "/Applications/Xcode_27.2.app/Contents/Developer"
 GATE = "Require Xcode 27.2 and iOS SDK 27.2"
 MACOS_JOBS = (
@@ -24,6 +25,8 @@ MACOS_JOBS = (
     (CI, "check-mac-tests"),
     (CI, "layout-smoke"),
     (TESTFLIGHT, "testflight"),
+    (PHONE, "app"),
+    (PHONE, "bell-mac"),
 )
 
 
@@ -48,11 +51,11 @@ def gate_script(body):
 
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
-        labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT, re.M)
-        self.assertEqual(len(labels), 13, "positive control: seven ubuntu and six macOS jobs")
+        labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT + PHONE, re.M)
+        self.assertEqual(len(labels), 17, "positive control: nine ubuntu and eight macOS jobs")
         self.assertEqual(sorted(set(labels)), ["ubuntu-24.04", "ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
-        self.assertNotIn("macos-", CI + TESTFLIGHT)
+        self.assertNotIn("macos-", CI + TESTFLIGHT + PHONE)
 
     def test_each_macos_job_selects_xcode_27_2_and_gates_on_sdk_27_2_first(self):
         for workflow, name in MACOS_JOBS:

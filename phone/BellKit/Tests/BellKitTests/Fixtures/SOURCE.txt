@@ -1,0 +1,9 @@
+vectors/*.json  Unchanged copies of crates/yebisu-bell-core/fixtures/vectors at
+                9ab137404e2337ea99540ded22d67b25e9ba703b. The tests read the
+                originals when they are in the checkout and these copies otherwise
+                (Vectors.swift). Delete them once both are on one branch.
+api/*.json      Written by a throwaway Rust program against the crates
+                yebisu-bell-core and yebisu-bell of the same revision: the JSON of
+                state, outcomes, changes and screens, cleaned texts, the pairing
+                digits, and 60 random cards with 360 answers and the host's verdict
+                on each.
