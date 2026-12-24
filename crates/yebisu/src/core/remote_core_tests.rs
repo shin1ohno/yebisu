@@ -139,16 +139,20 @@ fn issue_1628_a_moved_mise_folder_is_followed_only_when_absolute() -> crate::Res
 }
 
 #[test]
-fn issue_1628_a_shim_alone_is_not_an_install_and_path_comes_first() -> crate::Result<()> {
+fn issue_1628_a_shim_on_path_is_the_last_choice() -> crate::Result<()> {
     let host = Host::new()?;
-    let shims = path_with(&host.shim(&host.mise())?);
-    let probe = host.run(&installed_command(), &[("PATH", &shims)])?;
+    // Off PATH, a shim is not an install.
+    let shims = host.mise().join("shims");
+    host.executable(&shims.join("hc"), r#"printf 'shim %s' "$*""#)?;
+    let probe = host.run(&installed_command(), &[])?;
     assert!(
         probe.status.success() && probe.stdout.is_empty(),
         "{probe:?}"
     );
-    let connect = host.run(&connect_command("default")?, &[("PATH", &shims)])?;
+    let connect = host.run(&connect_command("default")?, &[])?;
     assert_eq!(connect.status.code(), Some(127), "{connect:?}");
+    // The host's own PATH names it, as before, and nothing better is there.
+    finds(&host, &[("PATH", &path_with(&shims))], "shim")?;
 
     host.install(&host.mise(), "herdr-core", "hc")?;
     let bin = host.0.join("own");

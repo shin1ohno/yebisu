@@ -4,16 +4,18 @@
 //! searched too (issue 1628), as the pinned client does for Herdr 1. The
 //! client's own list for Herdr 2 (sheprd-client ssh/core.rs) has no mise.
 //!
-//! PATH first, then the usual folders, then mise. A mise shim is never run:
-//! it reads project files and can install tools. Paths stay in variables and
-//! are never evaluated.
+//! PATH first, then the usual folders, then mise. A mise shim reads project
+//! files and can install tools, so it is the last choice, and only one that
+//! the host itself put on PATH. Paths stay in variables and are never
+//! evaluated.
 use crate::{Error, Result};
 
 /// Runs `$path` through each candidate; the loop's body follows.
 const CANDIDATES: &str = r#"mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
 case "$mise" in /*) ;; *) mise=/nonexistent;; esac
-for path in "$(command -v hc 2>/dev/null || :)" "$(command -v herdr-core 2>/dev/null || :)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" "$HOME/.cargo/bin/hc" "$HOME/.cargo/bin/herdr-core" /opt/homebrew/bin/hc /opt/homebrew/bin/herdr-core /usr/local/bin/hc /usr/local/bin/herdr-core "$mise"/installs/*herdr*/latest/bin/hc "$mise"/installs/*herdr*/latest/bin/herdr-core "$mise"/installs/*herdr*/latest/hc "$mise"/installs/*herdr*/latest/herdr-core; do
-    case "$path" in */mise/shims/*|"$mise"/shims/*) continue;; /*) ;; *) continue;; esac
+for path in "$(command -v hc 2>/dev/null || :)" "$(command -v herdr-core 2>/dev/null || :)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" "$HOME/.cargo/bin/hc" "$HOME/.cargo/bin/herdr-core" /opt/homebrew/bin/hc /opt/homebrew/bin/herdr-core /usr/local/bin/hc /usr/local/bin/herdr-core "$mise"/installs/*herdr*/latest/bin/hc "$mise"/installs/*herdr*/latest/bin/herdr-core "$mise"/installs/*herdr*/latest/hc "$mise"/installs/*herdr*/latest/herdr-core "shim:$(command -v hc 2>/dev/null || :)" "shim:$(command -v herdr-core 2>/dev/null || :)"; do
+    case "$path" in shim:*) path=${path#shim:};; */mise/shims/*|"$mise"/shims/*) continue;; esac
+    case "$path" in /*) ;; *) continue;; esac
     [ -f "$path" ] && [ -x "$path" ] || continue
 "#;
 
