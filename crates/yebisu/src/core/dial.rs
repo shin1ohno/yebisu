@@ -6,6 +6,7 @@
 use crate::{
     Error, Result,
     host_settings::authority::{Retained, owner},
+    hosts::key_refused,
 };
 use herdr_ssh::{ClientKey, Pins, SignError, Tunnel};
 use sheprd_credentials::device_key::DeviceKey;
@@ -22,7 +23,7 @@ pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
     let Ok((credential_revision, trust_revision)) = owner.revisions() else {
         // An exhausted owner keeps the connection working and reads nothing.
         return sheprd_client::exec_ssh_stream(host, command)
-            .map_err(|error| Error::Ssh(error.to_string()));
+            .map_err(|error| Error::Ssh(key_refused::explain(&error.to_string(), host)));
     };
     // The published route table (`hosts/routes.rs`): the jumps, the pin
     // name and the pins of each leg, as every other dial of `host` reads.
@@ -48,7 +49,7 @@ pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
         &resolved.pins,
         command,
     )
-    .map_err(|error| Error::Ssh(error.to_string()))?;
+    .map_err(|error| Error::Ssh(key_refused::explain(&error.to_string(), host)))?;
     owner.retain(Retained {
         host: host.to_owned(),
         resolved,

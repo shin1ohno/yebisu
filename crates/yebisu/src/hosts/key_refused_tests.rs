@@ -1,6 +1,6 @@
 use super::explain;
 use crate::shell::sidebar::model::{OfflineReason, offline_reason};
-use herdr_ssh::Failure;
+use herdr_ssh::{Failure, JumpFailure};
 use sheprd_client::ssh::SshFailure;
 
 const TARGET: &str = "sh1@work-pro.home.local";
@@ -20,6 +20,14 @@ fn review_1512010987_a_refused_key_says_what_to_do_on_an_ipad() {
         }
         assert_eq!(offline_reason(&text), OfflineReason::SignInFailed);
     }
+}
+
+#[test]
+fn a_jump_that_refuses_the_key_is_not_reported_as_the_target() {
+    let failure = JumpFailure::Session(Failure::Auth);
+    let words = herdr_ssh::Error::Jump { leg: 0, failure }.to_string();
+    assert!(words.contains(&Failure::Auth.to_string()), "{words}");
+    assert_eq!(explain(&words, TARGET), words);
 }
 
 #[test]
