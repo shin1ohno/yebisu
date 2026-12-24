@@ -106,7 +106,14 @@ fn a_layout_that_cannot_be_drawn_is_refused_and_the_last_good_one_stays() -> Tes
     memory.remember("b", "t", &good, false)?;
     let overlap = [pane("p1", 0, 40), pane("p2", 20, 40)];
     let twice = [pane("p1", 0, 40), pane("p1", 41, 39)];
-    for bad in [&overlap[..], &twice[..], &[], &[pane("", 0, 10)]] {
+    let long = "x".repeat(513);
+    for bad in [
+        &overlap[..],
+        &twice[..],
+        &[],
+        &[pane("", 0, 10)],
+        &[pane(&long, 0, 10)],
+    ] {
         assert_eq!(
             memory.remember("b", "t", bad, false),
             Err(Error::Invalid("pane layout"))
@@ -120,7 +127,6 @@ fn a_layout_that_cannot_be_drawn_is_refused_and_the_last_good_one_stays() -> Tes
             limit: 64
         })
     );
-    let long = "x".repeat(513);
     for (boot, tab) in [
         ("", "t"),
         ("b", ""),
@@ -145,5 +151,14 @@ fn a_boot_that_ended_is_forgotten() -> Test {
     assert!(memory.recall("old", "t", &ids(&["p"])).is_none());
     assert!(memory.recall("new", "t", &ids(&["p"])).is_some());
     assert!(!memory.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_longest_ids_allowed_are_kept() -> Test {
+    let mut memory = LayoutMemory::default();
+    let long = "x".repeat(512);
+    memory.remember(&long, &long, &[pane(&long, 0, 80)], false)?;
+    assert!(memory.recall(&long, &long, &ids(&[&long])).is_some());
     Ok(())
 }

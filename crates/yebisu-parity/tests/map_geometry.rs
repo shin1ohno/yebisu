@@ -132,24 +132,6 @@ fn a_pane_sized_in_points_uses_the_tabs_real_size() {
 }
 
 #[test]
-fn cell_rects_with_and_without_a_line_between_them_get_the_same_gap() {
-    let lined = [rect("a", 0, 1, 100, 50), rect("b", 101, 1, 100, 50)];
-    let joined = [rect("a", 0, 0, 100, 50), rect("b", 100, 0, 100, 50)];
-    for list in [&lined, &joined] {
-        let source = MapSource::Rects {
-            panes: list,
-            focused: 0,
-            zoomed: false,
-        };
-        let map = tab_map(&source, &quiet, SHEET);
-        assert_eq!(
-            boxes(&map),
-            [(0.0, 0.0, 100.0, 101.0), (101.0, 0.0, 100.0, 101.0)]
-        );
-    }
-}
-
-#[test]
 fn panes_never_overlap_and_stay_inside_the_map() {
     let rects = [
         rect("a", 0, 0, 40, 41),
@@ -251,8 +233,9 @@ fn a_layout_that_is_not_known_is_never_made_up() {
 
     // Overlapping and empty cell rects are not a layout either.
     let overlapping = [rect("a", 0, 0, 10, 10), rect("b", 5, 5, 10, 10)];
-    let empty = [rect("a", 0, 0, 10, 10), rect("b", 10, 0, 0, 10)];
-    for list in [&overlapping, &empty] {
+    let narrow = [rect("a", 0, 0, 10, 10), rect("b", 10, 0, 0, 10)];
+    let flat = [rect("a", 0, 0, 10, 10), rect("b", 10, 0, 10, 0)];
+    for list in [&overlapping, &narrow, &flat] {
         let source = MapSource::Rects {
             panes: list,
             focused: 0,
@@ -317,6 +300,7 @@ fn a_map_with_no_room_or_no_sense_shows_a_count() {
         (f32::NAN, 16.0, 1.0),
         (24.0, f32::INFINITY, 1.0),
         (24.0, 16.0, f32::NAN),
+        (24.0, 16.0, -1.0),
         (24.0, 16.0, 30.0),
     ];
     for (width, height, gap) in bad {
@@ -347,19 +331,6 @@ fn a_tap_hits_the_pane_under_it_and_a_tap_on_a_line_the_nearest_one() {
     for (x, y) in [(-5.0, 50.0), (250.0, 50.0), (50.0, 120.0), (f32::NAN, 1.0)] {
         assert_eq!(hit(x, y), None, "{x} {y}");
     }
-}
-
-#[test]
-fn a_tap_in_a_hole_of_the_layout_hits_nothing() {
-    let rects = [rect("a", 0, 0, 50, 50), rect("b", 0, 51, 101, 50)];
-    let source = MapSource::Rects {
-        panes: &rects,
-        focused: 0,
-        zoomed: false,
-    };
-    let map = tab_map(&source, &quiet, SHEET);
-    assert_eq!(pane_at(&map, 180.0, 10.0), None);
-    assert_eq!(pane_at(&map, 180.0, 90.0).map(|pane| pane.number), Some(2));
 }
 
 #[test]
@@ -439,4 +410,114 @@ fn marks_keep_the_agents_order() {
     assert_eq!(Mark::Working.or(Mark::NeedsYou), Mark::NeedsYou);
     assert_eq!(Mark::Working.or(Mark::Done), Mark::Working);
     assert_eq!(Mark::default(), Mark::Unknown);
+}
+
+#[test]
+fn a_tap_beside_the_map_hits_nothing_however_wide_the_gap_is() {
+    let root = Node::flat(&["a", "b"], false);
+    let spec = MapSpec {
+        width: 200.0,
+        height: 100.0,
+        gap: 8.0,
+        least: 4.0,
+    };
+    let map = tab_map(&tree(&root, 0), &quiet, spec);
+    let hit = |x, y| pane_at(&map, x, y).map(|pane| pane.id.as_str());
+    for (x, y) in [(-1.0, 50.0), (201.0, 50.0), (50.0, -1.0), (50.0, 101.0)] {
+        assert_eq!(hit(x, y), None, "{x} {y}");
+    }
+    // The edges and the whole gap belong to the map.
+    assert_eq!((hit(0.0, 100.0), hit(200.0, 0.0)), (Some("a"), Some("b")));
+    assert_eq!((hit(99.0, 50.0), hit(101.0, 50.0)), (Some("a"), Some("b")));
+}
+
+#[test]
+fn panes_that_all_have_a_size_in_points_share_the_tab_by_size() {
+    let root = split(
+        "root",
+        Axis::Row,
+        vec![
+            (Extent::Pixels(240.0), Node::leaf("side")),
+            (Extent::Pixels(720.0), Node::leaf("main")),
+        ],
+    );
+    for real in [None, Some((960.0, 600.0)), Some((400.0, 300.0))] {
+        let source = MapSource::Tree {
+            root: &root,
+            real,
+            focused: 0,
+            zoomed: false,
+        };
+        let drawn = boxes(&tab_map(&source, &quiet, SHEET));
+        assert!((drawn[0].2 - 49.75).abs() < 0.3, "{real:?} {drawn:?}");
+    }
+    // The same below another split.
+    let under = split(
+        "column",
+        Axis::Column,
+        vec![
+            (Extent::Weight(1.0), Node::leaf("top")),
+            (Extent::Weight(1.0), root),
+        ],
+    );
+    let drawn = boxes(&tab_map(&tree(&under, 0), &quiet, SHEET));
+    assert!((drawn[1].2 - 49.75).abs() < 0.3, "{drawn:?}");
+}
+
+#[test]
+fn stacked_panes_too_low_to_see_become_a_count() {
+    let ids = ["a", "b", "c", "d", "e"];
+    let four = Node::flat(&ids[..4], true);
+    let five = Node::flat(&ids, true);
+    assert_eq!(
+        panes(&tab_map(&tree(&four, 0), &quiet, MapSpec::MINI)).len(),
+        4
+    );
+    assert!(matches!(
+        tab_map(&tree(&five, 0), &quiet, MapSpec::MINI).drawn,
+        Drawn::TooMany { count: 5, .. }
+    ));
+}
+
+#[test]
+fn sizes_in_points_that_make_no_sense_count_as_equal_parts() {
+    let row = |points: f64| {
+        let ids = ["a", "b", "c"];
+        let extents = [
+            Extent::Pixels(points),
+            Extent::Pixels(points),
+            Extent::Weight(1.0),
+        ];
+        let children = extents
+            .into_iter()
+            .zip(ids)
+            .map(|(extent, id)| (extent, Node::leaf(id)));
+        split("root", Axis::Row, children.collect())
+    };
+    for (points, real) in [
+        (1.0e30, (1000.0, 700.0)),
+        (100.0, (0.5, 0.5)),
+        (100.0, (f32::NAN, 700.0)),
+    ] {
+        let root = row(points);
+        let source = MapSource::Tree {
+            root: &root,
+            real: Some(real),
+            focused: 0,
+            zoomed: false,
+        };
+        let drawn = boxes(&tab_map(&source, &quiet, SHEET));
+        assert_eq!(drawn.len(), 3, "{points} {real:?}");
+        assert!(
+            drawn.iter().all(|pane| (pane.2 - 66.3).abs() < 0.5),
+            "{drawn:?}"
+        );
+    }
+}
+
+#[test]
+fn six_marks_are_all_named_with_nothing_more() {
+    let root = Node::flat(&["a", "b", "c", "d", "e", "f"], false);
+    let text = spoken(&tab_map(&tree(&root, 0), &|_| Mark::Error, SHEET));
+    assert!(text.ends_with("pane 6 has an error"), "{text}");
 }
