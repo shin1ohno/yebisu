@@ -72,7 +72,7 @@ pub struct Start {
     pub labels: BTreeMap<String, String>,
     /// A name for it.
     pub name: Option<String>,
-    /// The added machine to start it on; none is the core's own.
+    /// The machine to start it on; none is the core's own.
     pub on: Option<String>,
 }
 
@@ -213,7 +213,7 @@ impl DemoHerd {
     /// Starts a terminal and returns its address.
     pub fn run(&mut self, start: Start) -> Result<String> {
         let other = match start.on.as_deref() {
-            None => false,
+            None | Some(MACHINE) => false,
             Some(OTHER_MACHINE) => true,
             Some(_) => return Err(Error::Missing("machine")),
         };
@@ -222,7 +222,8 @@ impl DemoHerd {
         }
         let command = start.argv.iter().map(String::len).sum::<usize>() + start.argv.len();
         bounded("command", command, MAX_COMMAND)?;
-        let cwd = start.cwd.as_deref().unwrap_or("/home/demo");
+        let cwd = start.cwd.as_deref().filter(|cwd| !cwd.is_empty());
+        let cwd = cwd.unwrap_or("/home/demo");
         plain("folder", cwd, MAX_FOLDER)?;
         if let Some(name) = &start.name {
             plain("name", name, MAX_NAME)?;
@@ -245,7 +246,7 @@ impl DemoHerd {
         let app = start.argv.first().and_then(|command| agent::app(command));
         let program = match app {
             Some(app) => Program::Agent(Box::new(agent::Agent::idle(app, 0))),
-            None => Program::Shell(shell::Shell::new(machine)),
+            None => Program::Shell(shell::Shell::new(machine, cwd)),
         };
         let greeting = match app {
             Some(_) => "This agent is made up. Write something to it.",
@@ -263,13 +264,17 @@ impl DemoHerd {
         Ok(address)
     }
 
-    /// Ends the terminal at `address` and the helpers its agent started.
+    /// Ends the terminal at `address` and the helpers its agent started, but
+    /// not a helper that a space shows: a person closes that pane.
     pub fn kill(&mut self, address: &str) -> Result<()> {
         self.find_live(address)?;
         let mut ending = vec![address.to_owned()];
         while let Some(address) = ending.pop() {
             let helpers = self.terminals().filter(|record| record.live());
-            let helpers = helpers.filter(|record| record.parent.as_deref() == Some(&address));
+            let helpers = helpers.filter(|record| {
+                let shown = record.labels.contains_key("herdr.space");
+                !shown && record.parent.as_deref() == Some(&address)
+            });
             ending.extend(helpers.map(|record| record.address.clone()));
             if let Ok(at) = self.find_live(&address) {
                 self.change(at, |terminal, now| terminal.end("killed", None, now));
@@ -303,7 +308,8 @@ impl DemoHerd {
     }
 
     /// Takes a file of `bytes` bytes for the terminal at `address`, and
-    /// returns the path to paste. Only the name is kept.
+    /// returns the path to paste, one no other file has. Only the path is
+    /// kept, and it is one word for a shell.
     pub fn put(&mut self, address: &str, name: &str, bytes: usize) -> Result<String> {
         let at = self.find_live(address)?;
         plain("name", name, MAX_NAME)?;
@@ -315,15 +321,20 @@ impl DemoHerd {
         if files.len() >= MAX_FILES {
             return Err(Error::Full("the terminal's files"));
         }
-        let name = match (files.len(), name.rsplit_once('.')) {
-            (0, _) => name.to_owned(),
-            (older, Some((stem, end))) if !stem.is_empty() => {
-                format!("{stem}-{}.{end}", older + 1)
-            }
-            (older, _) => format!("{name}-{}", older + 1),
+        let word = |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || "._-+,@%".contains(c);
+        let name = name.replace(|c| !word(c), "_");
+        let (stem, end) = match name.rfind('.') {
+            Some(dot) if dot > 0 => name.split_at(dot),
+            _ => (name.as_str(), ""),
         };
         let folder = address.replace('/', "-");
-        let path = format!("/home/demo/.local/state/herdr-core/put/{folder}/{name}");
+        let folder = format!("/home/demo/.local/state/herdr-core/put/{folder}");
+        let mut path = format!("{folder}/{name}");
+        let mut number = 1;
+        while files.contains(&path) {
+            number += 1;
+            path = format!("{folder}/{stem}-{number}{end}");
+        }
         files.push(path.clone());
         Ok(path)
     }

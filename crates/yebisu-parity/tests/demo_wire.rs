@@ -431,7 +431,24 @@ fn broken_requests_and_floods_are_bounded() -> Outcome {
     }
     let get = json!({"id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}).to_string();
     let flood = encode(0, DATA, get.as_bytes()).repeat(100);
-    let ended = (0..10_000).any(|_| peer.session.feed(&mut herd, &flood).is_err());
+    let ended = (0..300).any(|_| peer.session.feed(&mut herd, &flood).is_err());
     assert!(ended, "output without a reader is bounded");
+    Ok(())
+}
+
+#[test]
+fn a_call_that_cannot_be_answered_does_nothing() -> Outcome {
+    let mut herd = DemoHerd::new(0);
+    let (mut peer, _) = Peer::connect(&mut herd)?;
+    let attach = json!({"terminal": "t1", "cols": 90, "rows": 30});
+    for _ in 0..200 {
+        let call = json!({"method": "terminal.attach", "params": attach}).to_string();
+        peer.send(&mut herd, 0, DATA, call.as_bytes())?;
+    }
+    let kill = json!({"id": "x", "method": "terminal.kill", "params": {"terminal": "t1"}});
+    peer.send(&mut herd, 0, DATA, kill.to_string().as_bytes())?;
+    assert!(herd.terminal("t1")?.live(), "refused, and not done either");
+    assert_eq!(herd.terminal("t1")?.cols, 80);
+    peer.attach(&mut herd, "t1", (90, 30), false)?;
     Ok(())
 }

@@ -449,3 +449,73 @@ fn size_count_and_work_are_bounded() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn lines_may_end_as_notes_and_old_editors_end_them() -> Result<()> {
+    // A soft return in Notes is U+2028; other apps paste U+2029 or a bare CR.
+    for end in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+        let text = ["Host mini", "  HostName mini.local", "  User shin", ""].join(end);
+        let report = read_pasted_config(&text)?;
+        assert_eq!(
+            rows(&report),
+            [row("mini", "shin@mini.local", "")],
+            "{end:?}"
+        );
+        assert_eq!(report.skipped_lines, 0, "{end:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_jump_keeps_the_jumps_before_it() -> Result<()> {
+    // `inner` is on its own route. ssh still goes through `outer` to it.
+    let report = read_pasted_config(
+        "Host outer\n  HostName outer.example\n\
+         Host inner\n  HostName 10.0.0.2\n\
+         Host db\n\
+         Host * !outer\n  ProxyJump outer,inner\n",
+    )?;
+    assert_eq!(
+        rows(&report),
+        [
+            row("outer", "outer.example", ""),
+            row("inner", "10.0.0.2", "outer.example"),
+            row("db", "db", "outer.example,10.0.0.2"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_route_through_one_machine_twice_is_refused() -> Result<()> {
+    // herdr_ssh refuses a route that names one host and port twice, also
+    // under two names or accounts.
+    let report = read_pasted_config(
+        "Host twice\n  ProxyJump a,b\n\
+         Host a\n  ProxyJump b\n\
+         Host same\n  ProxyJump c,root@C.:22\n\
+         Host back\n  HostName 10.0.0.9\n  ProxyJump side\n\
+         Host side\n  ProxyJump front\n\
+         Host front\n  HostName 10.0.0.9\n\
+         Host ports\n  ProxyJump c,c:2222\n",
+    )?;
+    assert_eq!(
+        refused(&report),
+        [
+            ("twice", Blocked::TooManyJumps),
+            ("same", Blocked::TooManyJumps),
+            ("back", Blocked::TooManyJumps),
+        ]
+    );
+    assert_eq!(report.candidates.len(), 4);
+    assert!(Blocked::TooManyJumps.text().contains("twice"));
+
+    // The computer that has the file is put first on the way to its own
+    // loopback, so it cannot come later as well.
+    let report = on_studio(
+        "Host odd\n  ProxyJump lo,studio.local\nHost lo\n  HostName ::1\n  Port 7\n",
+        &[],
+    )?;
+    assert_eq!(refused(&report), [("odd", Blocked::TooManyJumps)]);
+    Ok(())
+}

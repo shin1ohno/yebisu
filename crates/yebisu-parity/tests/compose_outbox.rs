@@ -216,15 +216,52 @@ fn a_changed_pane_or_a_slow_upload_is_cancelled_before_the_draft_returns() -> Re
 }
 
 #[test]
-fn a_paste_that_won_the_race_with_cancel_counts_as_sent() -> Result<()> {
+fn a_paste_that_won_the_race_with_cancel_counts_as_sent_without_return() -> Result<()> {
     let here = target();
+    // The worker pasted while the person tapped Cancel.
     let mut out = outbox("see", 1, true)?;
     out.step(1_000, Some(&here));
     out.cancel();
     assert_eq!(out.step(1_100, Some(&here)), Step::Cancel);
     assert!(out.report(ID, 1_200, Report::Pasted));
+    assert_eq!(
+        out.step(1_300, Some(&here)),
+        Step::Finish(Sent::ReturnSkipped)
+    );
+    // The text is out, and the person taps Cancel before Return.
+    let mut out = outbox("see", 0, true)?;
+    out.step(1_000, Some(&here));
+    out.report(ID, 1_001, Report::Pasted);
+    out.cancel();
+    assert_eq!(
+        out.step(1_300, Some(&here)),
+        Step::Finish(Sent::ReturnSkipped)
+    );
+    // Return is pressed already: Cancel comes too late.
+    let mut out = outbox("see", 0, true)?;
+    out.step(1_000, Some(&here));
+    out.report(ID, 1_001, Report::Pasted);
     assert_eq!(out.step(1_300, Some(&here)), Step::Return);
+    out.cancel();
     assert_eq!(out.step(1_333, Some(&here)), Step::Finish(Sent::WithReturn));
+    // With the switch off, nothing was skipped.
+    let mut out = outbox("see", 0, false)?;
+    out.step(1_000, Some(&here));
+    out.report(ID, 1_001, Report::Pasted);
+    out.cancel();
+    assert_eq!(out.step(1_300, Some(&here)), Step::Finish(Sent::TextOnly));
+    Ok(())
+}
+
+#[test]
+fn a_slow_paste_that_went_out_still_gets_its_return() -> Result<()> {
+    let here = target();
+    let mut out = outbox("ls", 0, true)?;
+    out.step(1_000, Some(&here));
+    let late = 1_000 + PASTE_WAIT_MS;
+    assert_eq!(out.step(late, Some(&here)), Step::Cancel);
+    assert!(out.report(ID, late + 10, Report::Pasted));
+    assert_eq!(out.step(late + 500, Some(&here)), Step::Return);
     Ok(())
 }
 
@@ -260,6 +297,25 @@ fn cancel_before_the_paste_sends_nothing() -> Result<()> {
         out.step(1_000, Some(&target())),
         Step::Restore(SendFailure::Cancelled)
     );
+    Ok(())
+}
+
+#[test]
+fn cancel_during_the_upload_or_the_paste_asks_once_and_says_cancelled() -> Result<()> {
+    let here = target();
+    for photos in [1, 0] {
+        let mut out = outbox("see", photos, true)?;
+        assert_ne!(out.step(1_000, Some(&here)), Step::Wait);
+        out.cancel();
+        assert_eq!(out.phase(), Phase::Cancelling);
+        assert_eq!(out.step(1_001, Some(&here)), Step::Cancel);
+        assert_eq!(out.step(1_002, Some(&here)), Step::Wait);
+        assert!(out.report(ID, 1_003, Report::Failed(SendFailure::Refused)));
+        assert_eq!(
+            out.step(1_004, Some(&here)),
+            Step::Restore(SendFailure::Cancelled)
+        );
+    }
     Ok(())
 }
 
@@ -311,7 +367,7 @@ fn no_order_of_events_pastes_twice() -> Result<()> {
         let mut out = outbox("see", photos, below(2) == 0)?;
         let mut now = 1_000;
         let (mut pastes, mut uploads, mut returns, mut cancels) = (0, 0, 0, 0);
-        let mut worker_pasted = false;
+        let (mut worker_pasted, mut stopped) = (false, false);
         let mut end = None;
         for _ in 0..400 {
             now += below(4_000);
@@ -326,6 +382,7 @@ fn no_order_of_events_pastes_twice() -> Result<()> {
                 Step::Return => {
                     returns += 1;
                     assert!(pastes == 1 || worker_pasted, "{round}");
+                    assert!(!stopped, "{round}");
                     assert_eq!(front, Some(&here), "{round}");
                 }
                 Step::Cancel => cancels += 1,
@@ -337,6 +394,7 @@ fn no_order_of_events_pastes_twice() -> Result<()> {
             }
             if below(12) == 0 {
                 out.cancel();
+                stopped = true;
             }
             let report = match below(24) {
                 0 => Report::Pasted,
