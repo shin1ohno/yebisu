@@ -153,12 +153,16 @@ fn input_after_the_end_fails_the_gesture_it_belongs_to() {
 /// A late receipt says nothing about what the owner saw or pressed.
 #[test]
 fn late_input_fails_only_the_claims_about_input() {
-    let mut one = types("one", "neko");
+    let pressed = json!(
+        {"check": "seen", "what": {"is": "any_key", "origin": "hardware"}, "times": {"at_least": 4}});
+    let mut one = gesture(
+        "one",
+        json!([pressed, {"check": "receives", "stream": "neko", "at": "h1/p1"}]),
+    );
     let Some(claims) = one["claims"].as_array_mut() else {
         panic!("no claims")
     };
-    claims.push(json!({"items": ["i/key"], "say": "key", "source": "hand", "checks": [
-        {"check": "seen", "what": {"is": "any_key", "origin": "hardware"}, "times": {"at_least": 4}}]}));
+    claims.push(json!({"items": ["i/key"], "say": "key", "source": "hand", "checks": [pressed]}));
     claims.push(
         json!({"items": ["i/not"], "say": "not", "source": "hand", "checks": [
         {"check": "receives", "stream": "neko", "at": "h1/p1"},

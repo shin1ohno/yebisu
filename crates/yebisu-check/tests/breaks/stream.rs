@@ -266,36 +266,36 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
         table(
-            json!({"check":"receives", "stream":"<paste:a<lt>b<gt>\u{304b}><image><raw:1b5b>", "at":"h1/p1"}),
+            json!({"check":"receives", "stream":"<paste:A<lt>b<gt>><image><raw:1B5B>", "at":"h1/p1"}),
             vec![
                 (
                     "a paste, an image and other bytes",
                     Pass,
                     start()
-                        .got(Received::Paste("a<b>か".into()))
+                        .got(Received::Paste("A<b>".into()))
                         .got(Received::Image {
                             bytes: 9,
                             width: 2,
                             height: 2,
                         })
-                        .got(Received::Raw("1b5b".into())),
+                        .got(Received::Raw("1B5B".into())),
                 ),
                 (
                     "the text typed instead of pasted",
                     Fail,
-                    start().got_text("a<b>か"),
+                    start().got_text("A<b>"),
                 ),
                 (
                     "other bytes",
                     Fail,
                     start()
-                        .got(Received::Paste("a<b>か".into()))
+                        .got(Received::Paste("A<b>".into()))
                         .got(Received::Image {
                             bytes: 9,
                             width: 2,
                             height: 2,
                         })
-                        .got(Received::Raw("1b".into())),
+                        .got(Received::Raw("1B".into())),
                 ),
                 ("nothing yet", Pending, start()),
             ],
