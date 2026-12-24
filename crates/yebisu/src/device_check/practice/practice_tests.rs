@@ -1,0 +1,385 @@
+//! Addresses, acts and lifetimes, and the rig the daemon tests share: running
+//! hosts with a tape, and the production clients dialed into them.
+use super::*;
+use crate::{
+    device_check::tap::{Tape, tests::turn},
+    live::Live,
+};
+use sheprd_client::protocol::{
+    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, FrameData, PaneSurfacePane,
+};
+use std::{cell::RefCell, sync::MutexGuard, time::Instant};
+use yebisu_check::event::{Event, KeyPhase, Received};
+
+/// Longer than anything here takes, shorter than a stuck test may last.
+const LIMIT: Duration = Duration::from_secs(20);
+
+pub(super) struct Rig {
+    pub(super) practice: Practice,
+    tape: Tape,
+    seen: RefCell<Vec<Event>>,
+    turn: MutexGuard<'static, ()>,
+}
+
+impl Rig {
+    pub(super) fn start() -> Self {
+        let turn = turn();
+        let tape = Tape::start();
+        Self {
+            practice: Practice::start(),
+            tape,
+            seen: RefCell::default(),
+            turn,
+        }
+    }
+
+    /// Ends the hosts and the tape; no other test records before the turn ends.
+    fn end(self) -> MutexGuard<'static, ()> {
+        drop(self.practice);
+        self.turn
+    }
+
+    /// Does an act written as a catalog writes it.
+    #[track_caller]
+    pub(super) fn act(&self, act: &str) {
+        let parsed: Act = serde_json::from_str(act).unwrap_or_else(|e| panic!("{act}: {e}"));
+        let done = self.practice.act(&parsed);
+        assert!(done.unwrap_or_else(|e| panic!("{act}: {e}")), "{act}");
+    }
+
+    pub(super) fn events(&self) -> Vec<Event> {
+        let new = self.tape.take().into_iter().map(|(_, event)| event);
+        self.seen.borrow_mut().extend(new);
+        self.seen.borrow().clone()
+    }
+
+    /// Waits until the record satisfies `done` and returns it.
+    #[track_caller]
+    pub(super) fn wait(&self, what: &str, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let events = self.events();
+            if done(&events) {
+                return events;
+            }
+            assert!(Instant::now() < deadline, "{what}: {events:#?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[track_caller]
+    pub(super) fn wait_did(&self, host: &str, did: &str) {
+        self.wait(did, |events| hosts_acts(events, host).contains(&did));
+    }
+
+    /// Waits for `count` inputs and returns all there are, as `at` and what.
+    #[track_caller]
+    pub(super) fn received(&self, count: usize) -> Vec<(String, Received)> {
+        inputs(&self.wait("input", |events| inputs(events).len() >= count))
+    }
+}
+
+pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
+    let received = events.iter().filter_map(|event| match event {
+        Event::Received { at, what } => Some((at.to_string(), what.clone())),
+        _ => None,
+    });
+    received.collect()
+}
+
+pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a str)> {
+    let requests = events.iter().filter_map(|event| match event {
+        Event::Request {
+            host,
+            method,
+            target,
+        } if host == from => Some((method.as_str(), target.as_deref().unwrap_or_default())),
+        _ => None,
+    });
+    requests.collect()
+}
+
+pub(super) fn hosts_acts<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
+    let acts = events.iter().filter_map(|event| match event {
+        Event::Host { host, did } if host == from => Some(did.as_str()),
+        _ => None,
+    });
+    acts.collect()
+}
+
+pub(super) fn text(text: &str) -> Received {
+    Received::Text(text.to_owned())
+}
+pub(super) fn key(chord: &str, phase: KeyPhase) -> Received {
+    Received::Key {
+        chord: chord.to_owned(),
+        phase,
+    }
+}
+
+pub(super) fn press(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
+    phase(code, modifiers, ClientKeyKind::Press)
+}
+pub(super) fn phase(
+    code: ClientKeyCode,
+    modifiers: u8,
+    kind: ClientKeyKind,
+) -> ClientPaneInputEvent {
+    ClientPaneInputEvent::Key {
+        code,
+        modifiers,
+        kind,
+        repeat_count: 1,
+        shifted_codepoint: None,
+        generated_text: None,
+        tracks_release: false,
+        physical_key_id: None,
+        windows_record: None,
+    }
+}
+pub(super) fn commit(text: &str) -> ClientPaneInputEvent {
+    ClientPaneInputEvent::TextCommit(text.to_owned())
+}
+
+/// A PNG of this size.
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap_or_else(|e| panic!("{e}"));
+    bytes.into_inner()
+}
+
+/// The text of a frame's rows within `area`, blanks trimmed.
+pub(super) fn rows(frame: &FrameData, area: (u16, u16, u16, u16)) -> Vec<String> {
+    let (x, y, width, height) = area;
+    (y..y + height)
+        .map(|row| {
+            let start = usize::from(row) * usize::from(frame.width) + usize::from(x);
+            let cells = &frame.cells[start..start + usize::from(width)];
+            let mut text = String::new();
+            for (index, cell) in cells.iter().enumerate() {
+                // The second cell of a wide character is no blank.
+                let wide = index > 0 && {
+                    let before = &cells[index - 1].symbol;
+                    unicode_width::UnicodeWidthStr::width(before.as_str()) == 2
+                };
+                if !wide {
+                    text.push_str(&cell.symbol);
+                }
+            }
+            text.trim_end().to_owned()
+        })
+        .collect()
+}
+
+/// The production Herdr 1 client with the app's reducer behind it.
+pub(super) struct Viewer {
+    pub(super) client: sheprd_client::Client,
+    pub(super) live: Live,
+    pub(super) boot: String,
+}
+
+impl Viewer {
+    #[track_caller]
+    pub(super) fn dial(host: &str) -> Self {
+        let client = dial_herdr1(host).unwrap_or_else(|e| panic!("{host}: {e}"));
+        let mut viewer = Self {
+            client,
+            live: Live::default(),
+            boot: String::new(),
+        };
+        viewer.wait("the first frame", |live| live.surface.is_some());
+        viewer.boot = viewer.live.boot.clone().unwrap_or_default();
+        viewer
+    }
+
+    #[track_caller]
+    pub(super) fn wait(&mut self, what: &str, done: impl Fn(&Live) -> bool) {
+        let deadline = Instant::now() + LIMIT;
+        while !done(&self.live) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.client.events.recv_timeout(left) {
+                Ok(event) => self.live.apply(event),
+                Err(error) => panic!("{what}: {error}, {:?}", self.lines()),
+            }
+        }
+    }
+
+    #[track_caller]
+    pub(super) fn wait_line(&mut self, line: &str) {
+        self.wait(line, |live| {
+            let frame = live.surface.as_ref().map(|surface| &surface.frame);
+            frame.is_some_and(|f| all_rows(f).iter().any(|row| row.trim_end() == line))
+        });
+    }
+
+    pub(super) fn lines(&self) -> Vec<String> {
+        let surface = self.live.surface.as_ref();
+        surface.map_or_else(Vec::new, |surface| all_rows(&surface.frame))
+    }
+
+    pub(super) fn panes(&self) -> Vec<PaneSurfacePane> {
+        let surface = self.live.surface.as_ref();
+        surface.map_or_else(Vec::new, |surface| surface.panes.clone())
+    }
+
+    #[track_caller]
+    pub(super) fn input(&self, pane: &str, event: ClientPaneInputEvent) {
+        let sent = self.client.handle.send_input(&self.boot, pane, [event]);
+        sent.unwrap_or_else(|e| panic!("{pane}: {e}"));
+    }
+
+    /// Types `line` and Return.
+    pub(super) fn run(&self, pane: &str, line: &str) {
+        self.input(pane, commit(line));
+        self.input(pane, press(ClientKeyCode::Enter, 0));
+    }
+
+    /// Sends a request and waits for its answer.
+    #[track_caller]
+    pub(super) fn request(
+        &mut self,
+        method: sheprd_client::Method,
+        params: serde_json::Value,
+    ) -> serde_json::Value {
+        let sent = self.client.handle.request(&self.boot, method, params);
+        let id = sent.unwrap_or_else(|e| panic!("{method}: {e}"));
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let event = self.client.events.recv_timeout(left);
+            let event = event.unwrap_or_else(|e| panic!("{method}: {e}"));
+            let answer = match &event {
+                sheprd_client::ClientEvent::Response {
+                    request_id,
+                    response,
+                } if *request_id == id => Some(response.clone()),
+                sheprd_client::ClientEvent::CommandRejected { reason, .. } => {
+                    panic!("{method}: {reason}")
+                }
+                _ => None,
+            };
+            self.live.apply(event);
+            if let Some(answer) = answer {
+                return answer;
+            }
+        }
+    }
+}
+
+fn all_rows(frame: &FrameData) -> Vec<String> {
+    rows(frame, (0, 0, frame.width, frame.height))
+}
+
+#[test]
+fn only_the_reserved_domain_is_a_practice_host() {
+    assert_eq!(address("h1"), "h1@practice.invalid");
+    assert_eq!(name(&address("h2b")), Some("h2b"));
+    for real in ["h1", "me@example.com", "h1@practice.invalid.example.com"] {
+        assert_eq!(name(real), None);
+    }
+}
+
+#[test]
+fn an_act_of_the_app_is_left_to_it_and_a_wrong_one_is_an_error() {
+    let rig = Rig::start();
+    let act = |text: &str| {
+        let act: Act = serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        rig.practice.act(&act).map_err(|error| error.to_string())
+    };
+    for own in [
+        r#"{"do":"open","host":"h1"}"#,
+        r#"{"do":"set","option":"density","value":"compact"}"#,
+        r#"{"do":"copy_text","text":"x"}"#,
+        r#"{"do":"copy_image","width":4,"height":4}"#,
+        r#"{"do":"auto","name":"x"}"#,
+    ] {
+        assert_eq!(act(own), Ok(false), "{own}");
+    }
+    assert_eq!(act(r#"{"do":"drop","host":"h1b"}"#), Ok(true));
+    for wrong in [
+        r#"{"do":"drop","host":"h3"}"#,
+        r#"{"do":"popup","host":"h2","show":true}"#,
+        r#"{"do":"focus_pane","host":"h2","pane":"p2"}"#,
+    ] {
+        assert!(act(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_dial_needs_running_hosts_of_that_herdr() {
+    let rig = Rig::start();
+    assert!(dial_herdr1("h2").is_err() && dial_herdr1("h9").is_err());
+    assert!(dial_herdr2("h1", "default").is_err());
+    assert!(dial_herdr2("h2", "space-1").is_err());
+    let _turn = rig.end();
+    let error = dial_herdr1("h1").err().map(|error| error.to_string());
+    assert_eq!(error, Some(Error::NotRunning.to_string()));
+}
+
+/// The hosts end with the last clone, and every connection and thread with
+/// them, though the app still holds its ends.
+#[test]
+fn dropping_the_practice_ends_its_connections_and_threads() {
+    let rig = Rig::start();
+    let mut one = Viewer::dial("h1");
+    let two = dial_herdr2("h2", "default").unwrap_or_else(|e| panic!("{e}"));
+    // A program that never rests must not keep its host.
+    one.run("p1", "flood 100000000");
+    let clone = rig.practice.clone();
+    let _turn = rig.end();
+    assert!(dial_herdr1("h1b").is_ok(), "a clone still runs the hosts");
+    std::thread::scope(|scope| {
+        scope.spawn(|| drop(clone));
+        one.wait("the end", |live| !live.connected && live.boot.is_some());
+    });
+    let deadline = Instant::now() + LIMIT;
+    while !two.core().is_lost() {
+        assert!(Instant::now() < deadline, "Herdr 2 stays connected");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    #[cfg(target_os = "linux")]
+    loop {
+        let tasks = std::fs::read_dir("/proc/self/task").unwrap_or_else(|e| panic!("{e}"));
+        let left: Vec<String> = tasks
+            .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("comm")).ok())
+            .filter(|name| name.starts_with("practice-"))
+            .collect();
+        if left.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "still running: {left:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// With nothing to do a host sleeps: no thread of it uses the processor.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_host_does_not_spin() {
+    let rig = Rig::start();
+    let _one = Viewer::dial("h1");
+    let ticks = || -> u64 {
+        let tasks = std::fs::read_dir("/proc/self/task").unwrap_or_else(|e| panic!("{e}"));
+        tasks
+            .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("stat")).ok())
+            .filter(|stat| stat.contains("(practice-"))
+            .filter_map(|stat| {
+                let fields = stat.rsplit(')').next()?.split_whitespace();
+                let used: Vec<u64> = fields
+                    .skip(11)
+                    .take(2)
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                Some(used.iter().sum::<u64>())
+            })
+            .sum()
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let before = ticks();
+    std::thread::sleep(Duration::from_millis(600));
+    // A spinning thread would use about 60 ticks of 10 ms.
+    assert!(ticks() - before <= 3, "{} ticks", ticks() - before);
+    drop(rig);
+}
