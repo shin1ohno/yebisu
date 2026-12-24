@@ -12,7 +12,6 @@
 //!
 //! A gesture keeps the row it started on: every later step, its momentum too,
 //! is delivered where the finger went down.
-#![allow(dead_code, reason = "the header and the rows take it up next")]
 use gpui::{Div, ScrollDelta, ScrollEvent, ScrollSource, Stateful, TouchPhase, div, prelude::*};
 use std::time::Instant;
 use yebisu_parity::gesture::{LayoutDirection, Millis, Phase, Source, Step};
@@ -24,6 +23,7 @@ pub(crate) const READS: LayoutDirection = LayoutDirection::LeftToRight;
 #[derive(Debug, Default)]
 pub(crate) struct SwipeState {
     pub(crate) clock: Clock,
+    pub(in crate::shell) header: super::header_swipe::HeaderSwipe,
 }
 
 /// The one clock of all swipes; a test sets it by hand.
