@@ -1,5 +1,9 @@
 //! Terminal appearance persisted by SettingsHost; defaults retain owner metrics.
 use crate::{Error, Result};
+use gpui::{Font, FontFallbacks, font};
+
+/// The face in the app bundle: terminal text and every Nerd Font icon.
+pub(crate) const BUNDLED: &str = "SauceCodePro Nerd Font Mono";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TerminalFont {
@@ -10,11 +14,20 @@ impl Default for TerminalFont {
     fn default() -> Self {
         Self {
             size: None,
-            family: "SauceCodePro Nerd Font Mono".into(),
+            family: BUNDLED.into(),
         }
     }
 }
 impl TerminalFont {
+    /// The face the terminal paints, and measures IME bounds, with. Another
+    /// family takes the icons it lacks from the bundled one.
+    pub fn face(&self) -> Font {
+        let mut face = font(self.family.clone());
+        if self.family != BUNDLED {
+            face.fallbacks = Some(FontFallbacks::from_fonts(vec![BUNDLED.into()]));
+        }
+        face
+    }
     pub fn metrics(&self, compact: bool) -> (f32, f32) {
         let (size, height) = if compact { (12., 17.) } else { (14., 20.) };
         self.size

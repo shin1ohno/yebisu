@@ -10,7 +10,7 @@ use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
     terminal_painter::TerminalPainter, theme::Theme,
 };
-use gpui::{AnyElement, ClipboardItem, Context, div, font, prelude::*, rgb};
+use gpui::{AnyElement, ClipboardItem, Context, div, prelude::*, rgb};
 use sheprd_client::{ConnectOptions, ConnectTarget};
 
 /// The accessibility label of the terminal input area's QA mark.
@@ -335,7 +335,7 @@ impl Smoke {
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
                     let (font_size,line_height) = this.terminal_font_metrics(window);
-                    let face = font(this.terminal.font.family.clone());
+                    let face = this.terminal.font.face();
                     let search_highlights = this.find_highlights();
                     let search_highlight_count = search_highlights.len();
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
