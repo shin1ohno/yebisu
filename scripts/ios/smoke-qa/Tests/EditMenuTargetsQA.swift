@@ -8,6 +8,11 @@ import XCTest
 // `L61 TARGET {json}` line and saved as a screenshot; scripts/ios/sh1_152_targets.py judges the
 // lines after the run and marks each click on its screenshot.
 final class EditMenuTargetsQA: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     private struct Target {
         let name: String
         let point: CGPoint
