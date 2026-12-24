@@ -10,6 +10,8 @@ pub(crate) struct Glyph {
     pub(crate) style: Style,
     /// Typed and not yet confirmed.
     pub(crate) guess: bool,
+    /// What was typed, where the program shows its suggestion's letter case.
+    pub(crate) typed: Option<Sym>,
 }
 
 impl Glyph {
@@ -19,6 +21,28 @@ impl Glyph {
             width: u8::try_from(symbol.width().clamp(1, 2)).unwrap_or(1),
             style,
             guess,
+            typed: None,
+        }
+    }
+
+    /// The same letter, perhaps in the other case.
+    pub(crate) fn alike(&self, shown: &str) -> bool {
+        self.sym.as_str() == shown
+            || self.sym.as_str().to_lowercase() == shown.to_lowercase()
+                && !shown.trim().is_empty()
+    }
+
+    /// Takes the letter as the program shows it.
+    pub(crate) fn show_as(&mut self, shown: &str) {
+        let typed = self.typed.take().unwrap_or_else(|| self.sym.clone());
+        self.sym = Sym::new(shown);
+        self.typed = (typed != self.sym).then_some(typed);
+    }
+
+    /// Shows what was typed again.
+    pub(crate) fn restore(&mut self) {
+        if let Some(typed) = self.typed.take() {
+            self.sym = typed;
         }
     }
 

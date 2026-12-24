@@ -14,6 +14,9 @@ LAB_VARIANT=twoline bash/run.sh          # or: hc run --bg --json -- env ... bas
 - `<id>/run.sh` needs an **empty** `LAB_RUN_DIR` and `LAB_MOCK_URL`. `LAB_VARIANT`
   and `LAB_VERSION` are optional; `manifest.json` lists them, with the text that
   means "ready", the keys that leave, the kind of cursor and the special keys.
+- `password` with the variants `shell`, `nobody`, `zsh` and `fish` waits at a prompt,
+  so that the command that asks is typed too: `read -s x`, `./mask '*'`, `./slow`,
+  `./form`, `ssh -F ../ssh_config lab-host`, `sudo true`, `passwd`.
 - `fetch.sh` installs the extra Claude Code and Codex versions into `LAB_PROGS`
   (default `/tmp/typing-lab-progs`), outside the repository.
 - `mock_llm.py` takes its speed, length and language from the environment; the

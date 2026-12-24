@@ -1,6 +1,8 @@
 //! What the engine reads: one terminal's cells and cursor, borrowed from the
 //! caller for one call. Everything here is untrusted program output.
 
+use std::fmt;
+
 /// A cell's look, in Herdr's own encoding; the engine only copies and
 /// compares it (`DIM` and `REVERSED` are the two bits it reads).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -24,11 +26,21 @@ impl Style {
 }
 
 /// One cell. A wide character's second column is a `spacer` with no symbol.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Cell<'a> {
     pub symbol: &'a str,
     pub style: Style,
     pub spacer: bool,
+}
+
+/// Never prints the symbol.
+impl fmt::Debug for Cell<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cell")
+            .field("style", &self.style)
+            .field("spacer", &self.spacer)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

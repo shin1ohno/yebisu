@@ -41,7 +41,8 @@ pub fn label(event: &ClientPaneInputEvent) -> String {
 pub fn explain(loaded: &Loaded, profile: &Profile, setup: &Setup, all: bool) -> String {
     let (session, truths) = (&loaded.session, &loaded.truths);
     let timeline = &session.timeline;
-    let schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
+    let mut schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
+    schedule.hints = setup.hints;
     let mut scorer = Scorer::new(session, truths, &schedule, setup.app.draw, true);
     let mut engine = setup.engine.start(timeline, truths);
     replay::run(session, &schedule, &mut *engine, &mut scorer);

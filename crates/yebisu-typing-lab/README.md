@@ -72,7 +72,9 @@ truth: if it is not at 100 % visible and 0 wrong, the scorer is wrong.
 `--app new` adds one 120 Hz frame (8.3 ms) before a change is on the display.
 `--app old` also adds what the polling app adds: U(0,8) + U(0,10) ms to a key
 and U(0,33) ms to a frame. `--app 1,2` or `1,2,0` gives key, frame and display
-delays in ms. `--no-receipts` stops the answers for `Engine::received`.
+delays in ms. `--no-receipts` stops the answers for `Engine::received`;
+`--no-hints` also keeps the program's name, bracketed paste and the alternate
+screen from the engine, as on Herdr 1.
 `--files` lists every recording, `--json` prints everything.
 
 | Column | Meaning |
@@ -92,6 +94,13 @@ can confirm; `stale-suggestion` keys were right, but the grey text after the
 caret was still the old one; `stray` guesses came before any key; `never` keys
 never stood on the screen; `emulator-not-server` cells differ between this
 emulator and `hc read`, without any guess.
+
+With `YEBISU_LAB_TRACE=1` both commands also print the engine's own view after
+every event (`Engine::trace`): how far the line is trusted, and what it holds
+of each pending key. It shows no text.
+
+Start `record` without a shell's `&`, or through `env --default-signal=INT`: a
+job in the background ignores Ctrl-C, and Python and Node inherit that.
 
 ## Limits
 

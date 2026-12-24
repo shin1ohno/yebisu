@@ -39,6 +39,8 @@ pub struct Setup {
     pub app: App,
     pub engine: Kind,
     pub receipts: bool,
+    /// What only Herdr 2 tells about the program.
+    pub hints: bool,
 }
 
 /// Sums over keys; every field can be added.
@@ -210,7 +212,8 @@ pub fn share(part: usize, whole: usize) -> f64 {
 /// Replays one session and scores it.
 pub fn score(loaded: &Loaded, profile: &Profile, setup: &Setup) -> Totals {
     let session = &loaded.session;
-    let schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
+    let mut schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
+    schedule.hints = setup.hints;
     let mut scorer = Scorer::new(session, &loaded.truths, &schedule, setup.app.draw, false);
     let mut engine = setup.engine.start(&session.timeline, &loaded.truths);
     let faults = replay::run(session, &schedule, &mut *engine, &mut scorer);

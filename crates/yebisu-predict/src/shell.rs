@@ -19,6 +19,9 @@ pub(crate) enum Editor {
     Fish,
     /// Node's `readline`.
     Node,
+    /// less: letters are commands but for `/` and `?`, which open a line to
+    /// type in on the last row.
+    Pager,
     /// Python 3.13's own prompt.
     Pyrepl,
     /// The kernel's line discipline: no editor at all.
@@ -54,6 +57,14 @@ pub(crate) fn press(
     style: Style,
     whole: bool,
 ) -> (Option<Edit>, Option<State>) {
+    if editor == Editor::Pager {
+        return paged(state, key, style);
+    }
+    if let Key::Text(text) = key
+        && editor == Editor::Fish
+    {
+        return typed_in_fish(state, text, style);
+    }
     if matches!(key, Key::Text(_) | Key::Paste(_)) {
         return apply(state, key, style);
     }
@@ -66,7 +77,13 @@ pub(crate) fn press(
     let Some(deed) = editor.deed(key, &state.line) else {
         return match editor {
             Editor::Tty => (None, None),
-            _ => apply(state, key, style),
+            _ => {
+                let (edit, next) = apply(state, key, style);
+                match key {
+                    Key::Named(name, _) if edit.is_some() => (Some(Edit::Bound(*name)), next),
+                    _ => (edit, next),
+                }
+            }
         };
     };
     let line = &state.line;
@@ -79,12 +96,70 @@ pub(crate) fn press(
         Deed::Cut(from, to) => {
             next.line.glyphs.drain(from..to);
             next.line.caret = from;
-            next.ghost.clear();
+            if from < to {
+                next.ghost.clear();
+                next.line.glyphs.iter_mut().for_each(Glyph::restore);
+            }
             from == to
         }
     };
     let edit = kind(key, line.at_end());
     (Some(edit), (whole || !idle).then_some(next))
+}
+
+/// less: `/` and what is typed behind it.
+fn paged(state: &State, key: &Key, style: Style) -> (Option<Edit>, Option<State>) {
+    let line = &state.line;
+    let searching = line.floor == 1
+        && line
+            .glyphs
+            .first()
+            .is_some_and(|glyph| matches!(glyph.sym.as_str(), "/" | "?"));
+    match key {
+        Key::Text(_) if searching => apply(state, key, style),
+        Key::Named(Named::Backspace, mods) if searching && mods.is_none() => {
+            let next = (line.caret > 1 && line.at_end()).then(|| {
+                let mut next = state.clone();
+                next.line.backspace();
+                next
+            });
+            (Some(Edit::Backspace), next)
+        }
+        Key::Text(text) if !searching && matches!(text.as_str(), "/" | "?") => {
+            let glyph = Glyph::new(text, Style::default(), true);
+            let next = State {
+                line: Line {
+                    glyphs: vec![glyph],
+                    caret: 1,
+                    floor: 1,
+                    ..Line::default()
+                },
+                ghost: Vec::new(),
+            };
+            (Some(Edit::Insert), Some(next))
+        }
+        _ => (None, None),
+    }
+}
+
+/// fish suggests without regard to case, and then shows the whole word as it
+/// suggests it.
+fn typed_in_fish(state: &State, text: &str, style: Style) -> (Option<Edit>, Option<State>) {
+    let ahead = state
+        .ghost
+        .first()
+        .is_some_and(|ghost| state.line.at_end() && ghost.alike(text));
+    if !ahead {
+        let mut plain = state.clone();
+        plain.line.glyphs.iter_mut().for_each(Glyph::restore);
+        return apply(&plain, &Key::Text(text.to_owned()), style);
+    }
+    let mut next = state.clone();
+    let shown = next.ghost.remove(0).sym;
+    let mut glyph = Glyph::new(text, style, true);
+    glyph.show_as(shown.as_str());
+    next.line.insert(glyph);
+    (Some(Edit::Insert), Some(next))
 }
 
 /// The suggestion's first `taken` characters become typed text.
@@ -96,6 +171,18 @@ fn accept(state: &State, taken: usize, style: Style) -> Option<State> {
         next.line.insert(glyph);
     }
     (taken > 0).then_some(next)
+}
+
+/// Keys that are not known to only edit or move, or to end the line: they may
+/// start a search, a count or a command mode.
+pub(crate) fn may_change_mode(key: &Key) -> bool {
+    match key {
+        Key::Named(name, _) => matches!(name, Named::Esc | Named::Insert),
+        Key::Chord(c, mods) if mods.ctrl => !"abcdefghijklmnptuwyz_/".contains(*c),
+        Key::Chord(c, _) => !"bcdfltuy.<>_*".contains(*c),
+        Key::Other => true,
+        Key::Text(_) | Key::Paste(_) => false,
+    }
 }
 
 /// The kind under which the outcome of a known key is remembered.
@@ -127,6 +214,7 @@ fn kind(key: &Key, at_end: bool) -> Edit {
             'f' => Edit::MoveRight,
             'h' => Edit::Backspace,
             'k' => Edit::KillEnd,
+            'l' => Edit::Redraw,
             'u' => Edit::KillStart,
             _ => Edit::KillWord,
         },
@@ -134,14 +222,14 @@ fn kind(key: &Key, at_end: bool) -> Edit {
     }
 }
 
-/// Programs that read lines from the terminal as the kernel gives them, and
-/// never turn its echo off.
-pub(crate) fn plain_reader(name: &str) -> bool {
-    matches!(
-        name,
+/// Programs that read lines from the terminal as the kernel gives them.
+fn plain_reader(name: &str) -> bool {
+    const READERS: [&str; 11] = [
         // keep-sorted start
-        "bc" | "cat" | "dc" | "ed" | "grep" | "head" | "sed" | "sort" | "tail" | "tee" | "wc" // keep-sorted end
-    )
+        "bc", "cat", "dc", "ed", "grep", "head", "sed", "sort", "tail", "tee", "wc",
+        // keep-sorted end
+    ];
+    READERS.contains(&name)
 }
 
 impl Editor {
@@ -151,6 +239,7 @@ impl Editor {
         Some(match base_name(program) {
             "bash" => Self::Bash,
             "fish" => Self::Fish,
+            "less" | "man" | "more" => Self::Pager,
             "node" => Self::Node,
             name if name.starts_with("python") => {
                 if bracketed? {
@@ -170,6 +259,9 @@ impl Editor {
         let (Key::Named(..) | Key::Chord(..)) = key else {
             return true;
         };
+        if self == Self::Pager {
+            return matches!(key, Key::Named(Named::Backspace, _));
+        }
         let letter = || Glyph::new("a", Style::default(), false);
         let line = Line {
             glyphs: vec![letter(), letter()],
@@ -219,6 +311,8 @@ impl Editor {
             'f' => Deed::Move((at + 1).min(last)),
             'h' => Deed::Cut(at.saturating_sub(1).max(start.min(at)), at),
             'k' => Deed::Cut(at, last),
+            // The prompt moves to the top with the line as it is.
+            'l' => Deed::Move(at),
             'u' if self == Self::Zsh => Deed::Cut(start.min(at), last),
             'u' => Deed::Cut(start.min(at), at),
             'w' => match self {
@@ -253,7 +347,7 @@ impl Editor {
         let bound = match self {
             Self::Bash | Self::Fish => true,
             Self::Node => !alt,
-            Self::Pyrepl | Self::Tty | Self::Zsh => false,
+            Self::Pager | Self::Pyrepl | Self::Tty | Self::Zsh => false,
         };
         match name {
             Named::Backspace if alt && self != Self::Tty => {

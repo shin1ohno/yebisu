@@ -118,7 +118,7 @@ fn insert(
     let first = state.line.caret == state.line.floor && !inside;
     let edit = match (as_kind, first, text.chars().next()) {
         (Some(kind), ..) => kind,
-        (None, true, Some(c)) if c.is_ascii_punctuation() => Edit::First(c),
+        (None, true, Some(c)) if c.is_ascii_punctuation() => Edit::First(c.into()),
         _ if inside => Edit::InsertInside,
         _ if wide => Edit::Wide,
         _ => Edit::Insert,

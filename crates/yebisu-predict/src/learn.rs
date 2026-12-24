@@ -4,6 +4,7 @@
 use crate::{Key, Named, grid::Grid, line::Line, trust::Trust};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    fmt,
     hash::{Hash, Hasher},
 };
 
@@ -18,9 +19,11 @@ pub(crate) enum Edit {
     Accept,
     Backspace,
     BackspaceInside,
+    /// A key that does what the user's own files say.
+    Bound(Named),
     Delete,
     End,
-    First(char),
+    First(Mark),
     Home,
     Insert,
     InsertInside,
@@ -33,6 +36,7 @@ pub(crate) enum Edit {
     MoveRight,
     Newline,
     Paste,
+    Redraw,
     RowDown,
     RowEnd,
     RowStart,
@@ -44,13 +48,30 @@ pub(crate) enum Edit {
     // keep-sorted end
 }
 
+/// A character that some programs take as a command, unprinted.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Mark(char);
+
+impl From<char> for Mark {
+    fn from(c: char) -> Self {
+        Self(c)
+    }
+}
+
+impl fmt::Debug for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("#")
+    }
+}
+
 impl Edit {
     /// Edits whose meaning differs between programs: one right guess has to
     /// be seen before the next is drawn.
-    fn needs_proof(self) -> bool {
+    pub(crate) fn needs_proof(self) -> bool {
         matches!(
             self,
-            Self::Home
+            Self::Bound(_)
+                | Self::Home
                 | Self::End
                 | Self::KillEnd
                 | Self::KillStart
@@ -124,10 +145,11 @@ impl Learned {
 
     /// Whether a guess of this kind may be drawn. `boxed`: the program is
     /// one whose keys are known, so only its version may differ.
-    pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool) -> bool {
+    /// `known`: what the key does was observed on this very line editor.
+    pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool, known: bool) -> bool {
         match self.edits.get(&(prompt, edit)) {
             None if boxed => !matches!(edit, Edit::First(_)),
-            None => !edit.needs_proof(),
+            None => known || !edit.needs_proof(),
             Some(record) if record.bad == 0 => true,
             Some(record) => record.streak >= RETRY.saturating_mul(record.bad),
         }
@@ -147,7 +169,7 @@ fn sigil(text: &str) -> Option<char> {
 
 /// Programs that ask for secrets: their prompts are never trusted from
 /// memory, whatever they look like.
-fn asks_secrets(program: &str) -> bool {
+pub(crate) fn asks_secrets(program: &str) -> bool {
     let name = program.rsplit('/').next().unwrap_or(program);
     [
         // keep-sorted start

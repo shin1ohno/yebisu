@@ -6,18 +6,20 @@
 //!
 //! - a line editor is reading: bracketed paste is on, and the prompt is one
 //!   that has shown an echo, or the first one of a known shell;
-//! - a program that never hides its input (`cat`), or a prompt that only one
-//!   program draws (`>>> `), after an echo in this very run of it;
-//! - a question for something public (a user name, yes or no), after an echo
-//!   behind that very question.
+//! - a prompt that only one program draws (`>>> `), after an echo in this
+//!   very run of it.
 //!
-//! Anything else, and anything that mentions a secret, draws nothing.
+//! Anything else, and anything that mentions a secret, draws nothing. So do
+//! the questions of commands (`Name: `) and a row without a prompt, as `cat`
+//! reads it: the kernel echoes there until the moment a program asks for a
+//! password, and that moment is seen only a round trip later.
 
 use crate::{
     grid::Grid,
-    learn::Prompt,
+    learn::{Prompt, asks_secrets},
     line::Line,
-    shell::{base_name, plain_reader},
+    shell::base_name,
+    unfinished::Open,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -60,6 +62,8 @@ pub(crate) struct Front {
     pub(crate) submitted: bool,
     /// This run of `node` greeted the user as its prompt does.
     greeted: bool,
+    /// What the lines submitted to this shell left open.
+    pub(crate) open: Open,
 }
 
 impl Front {
@@ -75,6 +79,9 @@ impl Front {
         let renamed = self.name.as_deref() != name;
         if turned || renamed {
             self.run += 1;
+        }
+        // The greeting comes before the name.
+        if turned || renamed && self.name() == Some("node") {
             self.greeted = false;
         }
         if turned {
@@ -114,26 +121,31 @@ impl Front {
     /// Whether the rules here decide about a line that is not in an agent's
     /// box. Full-screen programs and editors have their own.
     pub(crate) fn governs(&self) -> bool {
-        let editor = self.name().is_some_and(|name| {
-            matches!(
-                name,
-                // keep-sorted start
-                "claude"
-                    | "codex"
-                    | "emacs"
-                    | "hx"
-                    | "kak"
-                    | "micro"
-                    | "nano"
-                    | "nvim"
-                    | "pico"
-                    | "vi"
-                    | "view"
-                    | "vim"
-                    | "vimdiff" // keep-sorted end
-            )
-        });
+        const OTHERS: [&str; 13] = [
+            // keep-sorted start
+            "claude",
+            "codex",
+            "emacs",
+            "hx",
+            "kak",
+            "micro",
+            "nano",
+            "nvim",
+            "pico",
+            "vi",
+            "view",
+            "vim",
+            "vimdiff",
+            // keep-sorted end
+        ];
+        let editor = self.name().is_some_and(|name| OTHERS.contains(&name));
         !editor && (self.alternate != Some(true) || self.nested())
+    }
+
+    /// less shows text on the whole screen, and reads what to look for on
+    /// the last row.
+    pub(crate) fn pages(&self) -> bool {
+        self.alternate == Some(true) && matches!(self.name(), Some("less" | "man" | "more"))
     }
 
     /// Bracketed paste, where it tells about the program that reads: a
@@ -169,10 +181,10 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
     };
     let hides = match front.reading() {
         // A shell's prompt may show a directory with any name.
-        Some(true) => skeleton(&text).into_iter().any(secret),
+        Some(true) => secret(&skeleton(&text).join(" ")) || text.contains("[sudo"),
         _ => secret(&text),
     };
-    if hides {
+    if hides || front.name().is_some_and(asks_secrets) {
         return prompt(Trust::Never, id);
     }
     if !hardware {
@@ -181,30 +193,55 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         return prompt(Trust::Echo, id);
     }
     let shell = sigil(&text).is_some();
+    front.greeted |= matches!(text.as_str(), "> ") && greets(grid, y);
     let trust = match front.reading() {
+        // The line before is not finished: the shell reads on, whatever its
+        // name is by now.
+        Some(true) if front.open.is_open() && goes_on(&text) => Trust::Known,
+        // No other program asks like Python.
+        Some(true) if python(&text) => Trust::Known,
         Some(true) if !shell => Trust::Echo,
         Some(true) if common(&text) => Trust::Echo,
-        Some(true) if !front.submitted && first_of_shell(front, &text) => Trust::Known,
+        Some(true) if !front.submitted && first_of_shell(front) => Trust::Known,
         Some(true) => Trust::Memory,
-        Some(false) if one_of_a_kind(front, grid, &text, y) => {
+        Some(false) if one_of_a_kind(front, &text) => {
             run.hash(&mut id);
             Trust::Memory
         }
-        None if pager(front, grid, &text, y) => Trust::Known,
+        None if front.pages() => {
+            if y + 1 == grid.rows {
+                Trust::Known
+            } else {
+                Trust::Never
+            }
+        }
         None if shell && !common(&text) => Trust::Memory,
-        _ if asks_openly(&text) => Trust::Echo,
         _ => Trust::Never,
     };
     prompt(trust, id)
 }
 
-/// A known shell's prompt, or Python's.
-fn first_of_shell(front: &Front, text: &str) -> bool {
-    match front.name() {
-        Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh") => true,
-        Some(name) if name.starts_with("python") => python(text),
-        _ => false,
-    }
+/// A shell whose own silent reads turn bracketed paste off.
+fn first_of_shell(front: &Front) -> bool {
+    matches!(
+        front.name(),
+        Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh")
+    )
+}
+
+/// The prompt with which bash and zsh ask for the rest of a command.
+fn goes_on(text: &str) -> bool {
+    let words = ["", "bquote", "dquote", "heredoc", "pipe", "quote"];
+    text.strip_suffix("> ").is_some_and(|open| {
+        open.split(' ')
+            .all(|word| words.contains(&word) || word.starts_with("cmd"))
+    })
+}
+
+/// Node's prompt says hello before it asks for the first time.
+fn greets(grid: &Grid, y: u16) -> bool {
+    y.checked_sub(1)
+        .is_some_and(|above| grid.row_text(above) == "Type \".help\" for more information.")
 }
 
 fn python(text: &str) -> bool {
@@ -212,35 +249,13 @@ fn python(text: &str) -> bool {
 }
 
 /// A place to type that only one program makes, and that always echoes.
-fn one_of_a_kind(front: &mut Front, grid: &Grid, text: &str, y: u16) -> bool {
-    if !front.sure() {
-        return false;
+fn one_of_a_kind(front: &Front, text: &str) -> bool {
+    match front.name().filter(|_| front.sure()) {
+        Some(name) if name.starts_with("python") => python(text),
+        // Any script may ask with `> `.
+        Some("node") => front.greeted && matches!(text, "> " | "... " | "| "),
+        _ => false,
     }
-    let Some(name) = front.name() else {
-        return false;
-    };
-    if plain_reader(name) {
-        return text.is_empty();
-    }
-    if name.starts_with("python") {
-        return python(text);
-    }
-    if name != "node" || !matches!(text, "> " | "... " | "| ") {
-        return false;
-    }
-    // Any script may ask with `> `; the prompt says hello first.
-    front.greeted |= y
-        .checked_sub(1)
-        .is_some_and(|above| grid.row_text(above) == "Type \".help\" for more information.");
-    front.greeted
-}
-
-/// The row where less reads what to look for.
-fn pager(front: &Front, grid: &Grid, text: &str, y: u16) -> bool {
-    front.alternate == Some(true)
-        && matches!(front.name(), Some("less" | "man" | "more"))
-        && y + 1 == grid.rows
-        && matches!(text, "/" | "?")
 }
 
 /// The last character of a prompt that ends in one.
@@ -313,21 +328,6 @@ fn secret(text: &str) -> bool {
             }
         })
     })
-}
-
-/// Whether the prompt asks for something that everybody may see.
-fn asks_openly(text: &str) -> bool {
-    let text = text.trim().to_lowercase();
-    let question = text.ends_with([':', '?', ')', ']', '>']);
-    question
-        && [
-            // keep-sorted start
-            "(y)", "(y/n)", "(yes/no", "[n]", "[y/n]", "[y]", "e-mail", "email", "login:", "name",
-            "user",
-            // keep-sorted end
-        ]
-        .iter()
-        .any(|word| text.contains(word))
 }
 
 /// The parts of a prompt that stay when the directory, the time or a number

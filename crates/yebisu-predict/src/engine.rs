@@ -19,6 +19,8 @@ mod boxes;
 pub(crate) use boxes::sent_copies;
 #[path = "engine_line.rs"]
 mod lines;
+#[path = "engine_page.rs"]
+mod page;
 
 /// How long a screen that fits no guess may be a half-drawn one.
 const HALF_DRAWN: Duration = Duration::from_millis(80);
@@ -62,9 +64,17 @@ pub(crate) struct Lock {
     proven: bool,
     /// Since when the screen fits none of the guesses.
     missed: Option<Duration>,
+    /// When this line was first on the screen.
+    born: Duration,
+    /// It was trusted when another program began to read.
+    shown: bool,
     /// The line is no longer on the screen; it is kept to tell when its
     /// submit was taken.
     gone: bool,
+    /// The editor may show a letter in its suggestion's case.
+    pub(crate) folds: bool,
+    /// A key may have changed what letters do (a search, a command mode).
+    odd: bool,
 }
 
 /// Predicted echo for one terminal of one connection. Make a new one (or
@@ -103,8 +113,10 @@ impl Engine {
         self.counters.keys = self.counters.keys.saturating_add(1);
         let pieces = self.meant(key).map_or_else(|| pieces(key), |key| vec![key]);
         if self.pending.len() + pieces.len() > MAX_PENDING {
+            // Some of them may still be read, by a prompt that shows them.
             self.unlock();
             self.pending.clear();
+            self.learned = Learned::default();
         }
         let first = self.pending.len();
         let last = pieces.len().saturating_sub(1);
@@ -176,18 +188,14 @@ impl Engine {
         }
         self.heard = now;
         self.grid.read(screen);
-        if self.program.as_deref() != hint.program {
-            self.program = hint.program.map(str::to_owned);
-        }
-        let modes = (hint.bracketed_paste, hint.alternate_screen);
-        let turned = modes != self.modes;
-        self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
-        self.modes = modes;
-        self.front
-            .hear(now, hint.program, hint.bracketed_paste, hint.alternate_screen);
-        self.grid.outside.hear(&hint, resized);
-        if turned && self.on_line() {
+        if self.hear(now, hint, resized) && self.on_line() {
+            self.withdraw();
             self.miss(now, true);
+            self.draw();
+            return Ok(());
+        }
+        if self.pages() {
+            self.page(now);
             self.draw();
             return Ok(());
         }
@@ -198,6 +206,33 @@ impl Engine {
         }
         self.draw();
         Ok(())
+    }
+
+    /// The hint changed without a new screen: the server reports a program's
+    /// name later than what the program draws.
+    pub fn hint(&mut self, now: Duration, hint: Hint<'_>) {
+        if self.hear(now, hint, false) && self.on_line() {
+            // The screen that shows why is on its way.
+            self.withdraw();
+        } else {
+            self.rejudge();
+        }
+        self.draw();
+    }
+
+    /// Takes the hint in; true when another program reads now.
+    fn hear(&mut self, now: Duration, hint: Hint<'_>, resized: bool) -> bool {
+        if self.program.as_deref() != hint.program {
+            self.program = hint.program.map(str::to_owned);
+        }
+        let modes = (hint.bracketed_paste, hint.alternate_screen);
+        let turned = modes != self.modes;
+        self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
+        self.modes = modes;
+        self.front
+            .hear(now, hint.program, hint.bracketed_paste, hint.alternate_screen);
+        self.grid.outside.hear(&hint, resized);
+        turned
     }
 
     /// Time passed without a key or a frame. Returns true when the overlay
@@ -243,9 +278,15 @@ impl Engine {
         self.overlay.as_ref()
     }
 
-    /// Since when the oldest key that is still unanswered waits.
+    /// Since when the oldest key that is still unanswered waits. A key that
+    /// the server had, and one that nothing will ever show, are not waited
+    /// for.
     pub fn waiting_since(&self) -> Option<Duration> {
-        self.pending.front().map(|pending| pending.at)
+        let silent = self.on_line();
+        let waits = |pending: &&Pending| {
+            pending.number > self.received.0 && (pending.seen || !silent)
+        };
+        self.pending.iter().find(waits).map(|pending| pending.at)
     }
 
     /// Forgets every pending key and guess, keeping what was learned about
@@ -288,8 +329,12 @@ impl Engine {
             None => Some(&lock.base),
             Some(last) => self.pending.get(last).and_then(|p| p.state.as_ref()),
         };
-        let Some(state) = state else {
-            return (None, None);
+        let prompt = State::default();
+        let state = match state {
+            Some(state) => state,
+            // Whatever a command did, less waits for the next one.
+            None if self.pages() => &prompt,
+            None => return (None, None),
         };
         let (edit, next) = self.pressed(&lock.field, state, key);
         // A line that leaves its known rows cannot be placed.
@@ -493,7 +538,11 @@ impl Engine {
             prompt,
             proven,
             missed: None,
+            born: now,
+            shown: false,
             gone: false,
+            folds: false,
+            odd: false,
         });
         self.remember_box();
         self.replay();
@@ -549,11 +598,14 @@ impl Engine {
         let Some(lock) = &self.lock else {
             return;
         };
+        let ruled = lock.prompt.trust.is_some();
         if let Some(pending) = self.pending.front()
             && count > 0
             && pending.state.is_some()
         {
-            if let Some(edit) = pending.edit {
+            // Output of another program spoils any line: that says nothing
+            // about plain typing.
+            if let Some(edit) = pending.edit.filter(|edit| !ruled || edit.needs_proof()) {
                 self.learned.wrong(lock.prompt.id, edit);
             }
             if pending.drawn {
@@ -582,7 +634,7 @@ impl Engine {
     /// When `pending` can no longer be on its way.
     fn settled(&self, pending: &Pending) -> Option<Duration> {
         let (keys, at) = self.received;
-        if pending.kept {
+        if pending.kept || self.may_be_read_later(pending) {
             return None;
         }
         if pending.number <= keys {
@@ -647,10 +699,19 @@ impl Engine {
         let Some(lock) = &self.lock else {
             return;
         };
-        if lock.missed.is_some() || !self.trusted(lock) {
+        let hidden = lock.missed.is_some() || !self.trusted(lock);
+        let ruled = lock.prompt.trust.is_some();
+        let drawable = if ruled {
+            self.drawable(!hidden)
+        } else {
+            self.pending.len()
+        };
+        for pending in self.pending.iter_mut().skip(drawable) {
+            pending.drawn = false;
+        }
+        if hidden {
             return;
         }
-        let ruled = lock.prompt.trust.is_some();
         let known: Vec<bool> = self
             .pending
             .iter()
@@ -658,13 +719,17 @@ impl Engine {
             .collect();
         let id = lock.prompt.id;
         let boxed = matches!(lock.field.wrap, Wrap::Box(_));
+        let pages = self.pages();
         let learned = &self.learned;
         let mut shown = None;
-        for (pending, known) in self.pending.iter_mut().zip(known) {
+        for (pending, known) in self.pending.iter_mut().zip(known).take(drawable) {
             let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
+                if pages {
+                    continue;
+                }
                 break;
             };
-            if ruled && !pending.seen || !learned.reliable(id, edit, boxed || known) {
+            if !learned.reliable(id, edit, boxed, known) {
                 break;
             }
             pending.drawn = true;
@@ -703,6 +768,15 @@ fn typed_style(state: &State) -> Style {
         })
 }
 
+#[cfg(test)]
+#[path = "fuzz_tests.rs"]
+mod fuzz_tests;
+#[cfg(test)]
+#[path = "line_tests.rs"]
+mod line_tests;
+#[cfg(test)]
+#[path = "fuzz/world.rs"]
+mod world;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;

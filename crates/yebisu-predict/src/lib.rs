@@ -33,11 +33,14 @@ mod key;
 mod learn;
 mod line;
 mod overlay;
+mod reader;
 mod rtt;
 mod screen;
+mod scroll;
 mod shell;
 mod sym;
 mod trust;
+mod unfinished;
 mod wrap;
 
 pub use counters::{BUCKETS_MS, Counters};

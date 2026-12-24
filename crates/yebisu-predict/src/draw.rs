@@ -41,7 +41,8 @@ pub(crate) fn fit(
             return false;
         }
         let shift = i32::from(caret.y) - i32::from(laid.caret.1);
-        if fixed && shift != 0 {
+        let below = i32::from(laid.end.1) + 1 - i32::from(grid.rows);
+        if fixed && shift != -below.max(0) {
             return false;
         }
         let row = |y: u16| u16::try_from(i32::from(y) + shift).ok();
@@ -51,9 +52,10 @@ pub(crate) fn fit(
             .iter()
             .zip(&laid.places)
             .all(|(glyph, &(x, y))| {
-                row(y)
-                    .and_then(|y| grid.slot(x, y))
-                    .is_some_and(|slot| same_symbol(slot.sym.as_str(), glyph.sym.as_str()))
+                row(y).and_then(|y| grid.slot(x, y)).is_some_and(|slot| {
+                    let shown = slot.sym.as_str();
+                    same_symbol(shown, glyph.sym.as_str()) || lock.folds && glyph.alike(shown)
+                })
             });
         same && (laid.end.1..=reach.0).all(|y| {
             let from = if y == laid.end.1 {
@@ -113,6 +115,9 @@ pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
         for (glyph, &(x, y)) in state.line.glyphs.iter_mut().zip(&laid.places) {
             glyph.guess = false;
             if let Some(slot) = grid.slot(x, y) {
+                if slot.sym != glyph.sym && glyph.alike(slot.sym.as_str()) {
+                    glyph.show_as(slot.sym.as_str());
+                }
                 glyph.style = slot.style;
                 if (x, y) == laid.caret {
                     glyph.style = under_caret(grid, slot.style);
@@ -210,6 +215,9 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
     }
     let base = lock.field.lay(&lock.base.line, grid.rows)?;
     let laid = lock.field.lay(&state.line, grid.rows)?;
+    if laid.end.1.max(laid.caret.1) >= grid.rows {
+        return crate::scroll::overlay(grid, lock, state, &laid);
+    }
     let mut cells = Vec::new();
     let look = match lock.caret.kind {
         CaretKind::Drawn(look) => Some(look),
@@ -246,6 +254,15 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         let style = caret_style(glyph.style, (x, y));
         let symbol = glyph.sym.as_str();
         put(x, y, symbol, style, glyph.width, glyph.guess);
+    }
+    let marks = lock.field.marks(&laid, &state.line);
+    for &(x, y) in &marks {
+        put(x, y, "\\", Style::default(), 1, false);
+    }
+    for (x, y) in lock.field.marks(&base, &lock.base.line) {
+        if !marks.contains(&(x, y)) {
+            put(x, y, " ", Style::default(), 1, false);
+        }
     }
     // The suggestion that is left, then blanks over what stood there before.
     let (mut x, y) = laid.end;
