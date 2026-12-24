@@ -550,12 +550,32 @@ pub(crate) fn run() {
     });
 }
 
+/// GPUI's limits on how often this window draws, which a key's echo waits for
+/// when the frame before it (output of an agent, say) was only just drawn.
+///
+/// * Inactive (30 a second) stays. UIKit takes text only for a scene that is
+///   `ForegroundActive`, the focused one also in Split View and Stage Manager,
+///   and herdr-uikit gives up the text responder in any other. So it slows
+///   only output nobody types at, such as behind Control Center.
+/// * Low Power Mode is 60 a second instead of GPUI's 30, which could add 33 ms
+///   to a key. herdr-uikit does not report the mode yet; iPadOS itself lowers
+///   the display to 60 Hz in it, so more frames than that cost nothing extra.
+/// * Serious heat (60 a second) stays: at most 17 ms on a key, and a hotter
+///   iPad slows every step of it instead.
+#[cfg(target_os = "ios")]
+fn window_options() -> WindowOptions {
+    WindowOptions {
+        low_power_frame_interval: Some(std::time::Duration::from_micros(16_667)),
+        ..WindowOptions::default()
+    }
+}
+
 /// Opens the app's window with a new view: at launch, and again when the user
 /// opens the app after its last window closed. What must happen once per
 /// process stays in `run`.
 #[cfg(target_os = "ios")]
 fn open_main_window(cx: &mut App) {
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    match cx.open_window(window_options(), |window, cx| {
         let entity = cx.new(Smoke::new);
         let notification_owner = entity.downgrade();
         cx.on_system_notification_response(move |response, cx| {
