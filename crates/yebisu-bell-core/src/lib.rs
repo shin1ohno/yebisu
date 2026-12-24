@@ -11,6 +11,8 @@
 //! - [`answer`]: the signed answer envelope;
 //! - [`desk`]: every question of one origin, and the only place that accepts an answer;
 //! - [`seal`]: bytes only one device can open;
+//! - [`notice`]: complete pushes for one device; [`receipt`]: what it did with them;
+//! - [`session`]: what a device or a satellite signs to prove who it is;
 //! - [`ask`]: what an agent adapter hands over; [`fleet`]: what all agents do;
 //! - [`record`]: the lines of the host record.
 
@@ -22,8 +24,11 @@ mod error;
 pub mod fleet;
 pub mod framed;
 pub mod id;
+pub mod notice;
+pub mod receipt;
 pub mod record;
 pub mod seal;
+pub mod session;
 pub mod text;
 pub mod trust;
 

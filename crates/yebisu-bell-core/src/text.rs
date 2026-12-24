@@ -5,12 +5,15 @@
 pub const REPLACEMENT: char = '\u{fffd}';
 const ELLIPSIS: &str = " … ";
 
-/// Characters that are invisible, or that change how others are drawn.
+/// Characters that are invisible, or that change how others are drawn. The
+/// variation selectors `U+FE00..=U+FE0F` are left alone: common emoji end in
+/// one, and it can neither hide nor reorder a word.
 fn deceptive(character: char) -> bool {
     matches!(character,
         '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
         | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
         | '\u{e0000}'..='\u{e0fff}')
 }
 
@@ -86,4 +89,17 @@ pub fn cut(text: &str, limit: usize) -> (String, bool) {
         format!("{}{ELLIPSIS}{}", &text[..head], &text[tail..]),
         true,
     )
+}
+
+/// The start of `text` in at most `limit` bytes, with a mark when more follows.
+/// For a preview only: unlike [`cut`] it does not show how the text ends.
+pub fn start(text: &str, limit: usize) -> String {
+    const MORE: &str = "…";
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    match limit.checked_sub(MORE.len()) {
+        Some(room) => format!("{}{MORE}", &text[..floor(text, room)]),
+        None => String::new(),
+    }
 }

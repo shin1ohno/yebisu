@@ -3,7 +3,7 @@
 
 use crate::{
     Error, Result,
-    framed::{CARD, Framed},
+    framed::{self, CARD, Framed},
     id::{Digest, EvidenceHash, HostId, QuestionId},
     text,
     trust::Level,
@@ -156,14 +156,18 @@ impl Draft {
     /// Cleans and cuts every text, checks the shape and fixes the digest.
     ///
     /// A choice that would allow something whose text was cut needs presence:
-    /// only the app, which loads the complete evidence, may then allow it.
+    /// only the app, which loads the complete evidence, may then allow it. The
+    /// title counts, because it names the tool that would run.
     pub fn finish(self) -> Result<Card> {
         let (body, body_cut) = text::cut(&text::clean(&self.body), MAX_BODY);
         let line = |value: &str, limit| text::cut(&text::clean_line(value), limit);
+        let (title, title_cut) = line(&self.title, MAX_TITLE);
         let mut parts = self.parts;
-        let mut cut_question = body_cut;
+        let mut cut_question = body_cut || title_cut;
         for part in &mut parts {
-            part.header = line(&part.header, MAX_HEADER).0;
+            let (header, cut) = line(&part.header, MAX_HEADER);
+            part.header = header;
+            cut_question |= cut;
             let (shown, cut) = text::cut(&text::clean(&part.text), MAX_TEXT);
             part.text = shown;
             cut_question |= cut;
@@ -193,7 +197,7 @@ impl Draft {
             agent: line(&self.agent, MAX_NAME).0,
             place: line(&self.place, MAX_NAME).0,
             kind: self.kind,
-            title: line(&self.title, MAX_TITLE).0,
+            title,
             body,
             body_cut,
             parts,
@@ -212,6 +216,11 @@ impl Draft {
 impl Card {
     /// The digest over everything a person sees or presses.
     pub fn compute_digest(&self) -> Digest {
+        Digest::from_bytes(framed::sha256(&self.digest_bytes()))
+    }
+
+    /// The bytes that [`Self::compute_digest`] hashes.
+    pub fn digest_bytes(&self) -> Vec<u8> {
         let mut framed = Framed::new(CARD)
             .bytes(self.question.as_bytes())
             .bytes(self.host.as_bytes())
@@ -238,14 +247,12 @@ impl Card {
                     .text(choice.need.name());
             }
         }
-        Digest::from_bytes(
-            framed
-                .text(self.reply.name())
-                .bytes(self.evidence.as_bytes())
-                .u64(self.asked_ms)
-                .u64(self.expires_ms)
-                .sha256(),
-        )
+        framed
+            .text(self.reply.name())
+            .bytes(self.evidence.as_bytes())
+            .u64(self.asked_ms)
+            .u64(self.expires_ms)
+            .finish()
     }
 
     /// Refuses a card that breaks the contract, whoever made it.
@@ -253,16 +260,16 @@ impl Card {
         if self.v != 1 {
             return Err(Error::Version);
         }
-        let named = [
+        let lines = [
             ("host_name", &self.host_name, MAX_NAME),
             ("agent", &self.agent, MAX_NAME),
             ("place", &self.place, MAX_NAME),
             ("title", &self.title, MAX_TITLE),
-            ("body", &self.body, MAX_BODY),
         ];
-        for (name, value, limit) in named {
-            shown(name, value, limit)?;
+        for (name, value, limit) in lines {
+            shown_line(name, value, limit)?;
         }
+        shown("body", &self.body, MAX_BODY)?;
         if self.parts.len() > MAX_PARTS {
             return Err(Error::Size("parts"));
         }
@@ -272,13 +279,18 @@ impl Card {
         }
         let mut seen: Vec<&str> = Vec::new();
         for part in &self.parts {
-            shown("header", &part.header, MAX_HEADER)?;
+            shown_line("header", &part.header, MAX_HEADER)?;
             shown("text", &part.text, MAX_TEXT)?;
             if part.choices.len() > MAX_CHOICES {
                 return Err(Error::Size("choices"));
             }
             for choice in &part.choices {
-                shown("label", &choice.label, MAX_LABEL)?;
+                shown_line("label", &choice.label, MAX_LABEL)?;
+                let presence = matches!(choice.effect, Effect::AllowMore)
+                    || (self.body_cut && matches!(choice.effect, Effect::Allow));
+                if presence && choice.need != Level::Presence {
+                    return Err(Error::Shape("need"));
+                }
                 let id = choice.id.as_str();
                 let plain = !id.is_empty()
                     && id.len() <= MAX_CHOICE_ID
@@ -305,7 +317,16 @@ impl Card {
     }
 }
 
-fn shown(name: &'static str, value: &str, limit: usize) -> Result<()> {
+/// Like [`shown`], on one line. Devices list labels by number, so a line feed
+/// in one could draw a choice that does not exist.
+fn shown_line(name: &'static str, value: &str, limit: usize) -> Result<()> {
+    shown(name, value, limit)?;
+    (!value.contains('\n'))
+        .then_some(())
+        .ok_or(Error::Characters(name))
+}
+
+pub(crate) fn shown(name: &'static str, value: &str, limit: usize) -> Result<()> {
     if value.len() > limit {
         return Err(Error::Size(name));
     }

@@ -21,9 +21,9 @@ use std::collections::{HashMap, VecDeque};
 /// the rest at the terminal and says so in its record.
 pub const MAX_OPEN: usize = 256;
 /// Closed questions kept, so a late answer learns why it came too late.
-const MAX_CLOSED: usize = 1_024;
+pub const MAX_CLOSED: usize = 1_024;
 /// Decided requests kept, so a retried press gets its first result.
-const MAX_DECIDED: usize = 4_096;
+pub const MAX_DECIDED: usize = 4_096;
 
 /// Why a question no longer takes an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,8 +123,25 @@ pub struct Desk {
     /// Open and committing questions, oldest first.
     waiting: Vec<QuestionId>,
     closed: VecDeque<QuestionId>,
+    /// Closed by [`Desk::decide`] because their time was over, and not yet
+    /// returned by [`Desk::expire`], which is how the caller learns of them.
+    unreported: Vec<QuestionId>,
     decided: HashMap<Press, Decided>,
     decided_order: VecDeque<Press>,
+}
+
+/// How much a desk remembers. Every number has a fixed bound, whatever devices
+/// and agents do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Open or being handed over; at most [`MAX_OPEN`].
+    pub waiting: usize,
+    /// Closed and still explained; at most [`MAX_CLOSED`].
+    pub closed: usize,
+    /// Presses whose result a retry gets; at most [`MAX_DECIDED`].
+    pub decided: usize,
+    /// Expired and not yet returned by [`Desk::expire`]; at most [`MAX_CLOSED`].
+    pub unreported: usize,
 }
 
 impl Desk {
@@ -192,8 +209,14 @@ impl Desk {
         }
     }
 
-    /// Closes what has expired and returns it.
+    /// Closes what has expired and returns every expired question once, those
+    /// included that an answer found expired in the meantime.
     pub fn expire(&mut self, now: u64) -> Vec<QuestionId> {
+        self.close_expired(now);
+        std::mem::take(&mut self.unreported)
+    }
+
+    fn close_expired(&mut self, now: u64) {
         let due: Vec<QuestionId> = self
             .waiting
             .iter()
@@ -204,9 +227,23 @@ impl Desk {
             })
             .copied()
             .collect();
-        due.into_iter()
-            .filter(|question| self.close(question, Closed::Expired))
-            .collect()
+        for question in due {
+            if self.close(&question, Closed::Expired) {
+                self.unreported.push(question);
+            }
+        }
+        // Only a caller that never asks reaches this bound.
+        let excess = self.unreported.len().saturating_sub(MAX_CLOSED);
+        self.unreported.drain(..excess);
+    }
+
+    pub fn held(&self) -> Held {
+        Held {
+            waiting: self.waiting.len(),
+            closed: self.entries.len().saturating_sub(self.waiting.len()),
+            decided: self.decided.len().max(self.decided_order.len()),
+            unreported: self.unreported.len(),
+        }
     }
 
     /// Closes everything that is open, because a change may have been missed.
@@ -239,7 +276,7 @@ impl Desk {
                 .outcome
                 .map_or(Decision::InProgress, Decision::Final);
         }
-        self.expire(now);
+        self.close_expired(now);
         let outcome = match self.entries.get_mut(&answer.question) {
             None => Outcome::Closed(Closed::UnknownQuestion),
             Some(entry) => match &entry.state {
@@ -312,10 +349,20 @@ impl Desk {
         {
             self.decided_order.push_back(press);
         }
-        // An entry still in progress is young, so the bound never reaches it
-        // before it settles: MAX_OPEN is far below MAX_DECIDED.
+        // A press that is being handed over goes to the back instead: a hand-over
+        // may hang while a device keeps sending, and its retry must still hear
+        // the real end. At most MAX_OPEN are in progress, so this ends.
         while self.decided_order.len() > MAX_DECIDED {
-            if let Some(oldest) = self.decided_order.pop_front() {
+            let Some(oldest) = self.decided_order.pop_front() else {
+                break;
+            };
+            let in_progress = self
+                .decided
+                .get(&oldest)
+                .is_some_and(|decided| decided.outcome.is_none());
+            if in_progress {
+                self.decided_order.push_back(oldest);
+            } else {
                 self.decided.remove(&oldest);
             }
         }

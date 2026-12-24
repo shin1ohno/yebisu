@@ -82,13 +82,7 @@ impl Answer {
         if self.reply.is_some() != self.answers.is_empty() {
             return Err(Error::Shape("answer"));
         }
-        let named = !self.surface.is_empty()
-            && self.surface.len() <= MAX_SURFACE
-            && self
-                .surface
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
-        named.then_some(()).ok_or(Error::Shape("surface"))
+        surface(&self.surface)
     }
 
     /// The bytes the device signs.
@@ -184,6 +178,17 @@ impl Answer {
         }
         Ok(())
     }
+}
+
+/// Where a person pressed or saw something: a short word, because it is
+/// written to the record, where no text of a person or an agent may go.
+pub(crate) fn surface(value: &str) -> Result<()> {
+    let named = !value.is_empty()
+        && value.len() <= MAX_SURFACE
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+    named.then_some(()).ok_or(Error::Shape("surface"))
 }
 
 /// Text a person wrote: bounded, not blank, and free of anything that is not
