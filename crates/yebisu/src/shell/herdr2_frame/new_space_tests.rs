@@ -723,12 +723,12 @@ fn issue_1620_the_wide_layout_makes_a_space_after_the_last_one_closed(
     });
 }
 
-/// The same on Herdr 1, whose host lists no workspace any more.
-#[gpui::test]
-fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
+type Receipts = std::sync::mpsc::Receiver<sheprd_client::protocol::ClientMessage>;
+
+/// A wide window on a Herdr 1 host that lists no workspace any more.
+fn without_workspaces(
     cx: &mut gpui::TestAppContext,
-) {
-    use sheprd_client::protocol::ClientMessage;
+) -> (gpui::Entity<Smoke>, Receipts, &mut gpui::VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(gpui::size(px(1376.), px(1032.)));
     let (client, receipts) =
@@ -762,10 +762,14 @@ fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         empty(&mut inbox);
     });
-    tap_new_space_button(&view, cx);
-    click(cx, "new-space-host-0");
+    view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    click(cx, "new-space-create-0");
+    (view, receipts, cx)
+}
+
+/// The methods the host was asked for.
+fn requested(receipts: &Receipts) -> Vec<serde_json::Value> {
+    use sheprd_client::protocol::ClientMessage;
     let mut requests = Vec::new();
     while let Ok(message) = receipts.recv_timeout(std::time::Duration::from_secs(1)) {
         if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
@@ -774,5 +778,26 @@ fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
             requests.push(request["method"].clone());
         }
     }
-    assert_eq!(requests, ["workspace.create"]);
+    requests
+}
+
+/// The same on Herdr 1, whose host lists no workspace any more.
+#[gpui::test]
+fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, receipts, cx) = without_workspaces(cx);
+    tap_new_space_button(&view, cx);
+    click(cx, "new-space-host-0");
+    cx.run_until_parked();
+    click(cx, "new-space-create-0");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
+}
+
+/// The tab row's + with no space open is drawn, and starts a space.
+#[gpui::test]
+fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui::TestAppContext) {
+    let (_view, receipts, cx) = without_workspaces(cx);
+    click(cx, "shell-new-tab");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
 }
