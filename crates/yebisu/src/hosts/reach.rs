@@ -16,8 +16,12 @@ const NO_ANSWER: [&str; 5] = [
 ];
 
 /// iPadOS refuses a local address without a word when Local Network is off.
-const LOCAL_HINT: &str = "Check its SSH port and firewall (Remote Login on a Mac), and Local Network for yebisu in iPadOS Settings.";
+const LOCAL_HINT: &str =
+    "Check its SSH port and firewall, and Local Network for yebisu in iPadOS Settings.";
 const HINT: &str = "Check its SSH port, firewall and VPN.";
+/// Nothing listens for SSH on a Mac until this is on (herdr-app#1213).
+const MAC_HINT: &str =
+    "If it is a Mac, turn on Remote Login in its System Settings > General > Sharing.";
 
 /// Whether `text` says that a host did not answer.
 pub(crate) fn no_answer(text: &str) -> bool {
@@ -30,8 +34,14 @@ pub(crate) fn explain(text: &str, dialed: &str) -> String {
     if !no_answer(text) {
         return text.to_owned();
     }
-    let hint = if local(dialed) { LOCAL_HINT } else { HINT };
-    format!("{}. {hint}", text.trim_end_matches('.'))
+    let local = local(dialed);
+    let hint = if local { LOCAL_HINT } else { HINT };
+    let text = format!("{}. {hint}", text.trim_end_matches('.'));
+    if local || private_name(dialed) {
+        format!("{text} {MAC_HINT}")
+    } else {
+        text
+    }
 }
 
 /// A scan's failure in words. `Other` is a broken protocol there: no key was
@@ -60,6 +70,21 @@ fn local(target: &str) -> bool {
         Err(_) => [".local", ".lan", ".home.arpa"]
             .iter()
             .any(|suffix| host.ends_with(suffix)),
+    }
+}
+
+/// Whether `target` is in a tailnet, or a name without a domain, which only
+/// the user's own network or tailnet can know: it may be a Mac. A server on
+/// the internet is not.
+fn private_name(target: &str) -> bool {
+    let Ok(target) = Target::parse(target) else {
+        return false;
+    };
+    let host = target.host.trim_end_matches('.').to_ascii_lowercase();
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64,
+        Ok(IpAddr::V6(ip)) => in_tailnet(ip),
+        Err(_) => host.ends_with(".ts.net") || !host.contains('.'),
     }
 }
 

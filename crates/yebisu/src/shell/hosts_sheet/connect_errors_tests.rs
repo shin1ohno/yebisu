@@ -177,3 +177,42 @@ fn review_1512010987_a_direct_host_that_refuses_the_key_says_what_to_do() {
     );
     assert!(text.contains("(through sh1@pro-dev2.home.local)"), "{text}");
 }
+
+/// herdr-app#1213: a Mac whose Remote Login is off does not answer, on the
+/// home network and in a tailnet alike. The text says where to turn it on.
+#[test]
+fn issue_1213_a_mac_that_does_not_answer_names_remote_login() {
+    let shown = |text: &str, target: &str, hops: &[String]| {
+        stop_error(ScanStop::Other(Error::Ssh(text.into())), hops, target).to_string()
+    };
+    const WHERE: &str =
+        "If it is a Mac, turn on Remote Login in its System Settings > General > Sharing.";
+    for target in [
+        "alex@mac.tailnet.ts.net",
+        "alex@100.64.0.7",
+        "alex@[fd7a:115c:a1e0::7]",
+        "alex@mac",
+        "alex@mac.local",
+        "alex@192.168.1.7:2222",
+    ] {
+        for failure in ["the host is unreachable", "the host did not answer in time"] {
+            let text = shown(failure, target, &[]);
+            assert!(
+                text.contains(failure) && text.contains(WHERE),
+                "{target}: {text}"
+            );
+        }
+        for failure in ["authentication refused", "the host key is not trusted"] {
+            let text = shown(failure, target, &[]);
+            assert!(!text.contains("Remote Login"), "{text}");
+        }
+    }
+    let public = shown("the host is unreachable", "root@203.0.113.5", &[]);
+    assert!(
+        !public.contains("Remote Login"),
+        "a server on the internet: {public}"
+    );
+    // Through a jump the last jump was the one that could not reach it.
+    let routed = shown("the host is unreachable", T, &[J.to_owned()]);
+    assert!(!routed.contains("Remote Login"), "{routed}");
+}

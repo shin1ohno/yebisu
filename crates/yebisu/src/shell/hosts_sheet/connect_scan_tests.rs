@@ -367,7 +367,7 @@ fn yt_12b_a_failure_at_the_jump_names_the_jump_and_is_no_key_mismatch() -> Row {
                 })
             },
             // This iPad dials the first jump itself, so its hint is here.
-            "sh1@work-pro.home.local is unreachable. Check its SSH port and firewall (Remote Login on a Mac), and Local Network for yebisu in iPadOS Settings.",
+            "sh1@work-pro.home.local is unreachable. Check its SSH port and firewall, and Local Network for yebisu in iPadOS Settings. If it is a Mac, turn on Remote Login in its System Settings > General > Sharing.",
         ),
     ];
     for (routed, text) in rows {
