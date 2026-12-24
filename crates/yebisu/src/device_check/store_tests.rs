@@ -61,7 +61,7 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
         ms: known,
         ..saved()
     });
-    store.results(results(&build(), name, "bench", false, &[]));
+    store.results(results(&build(), name, "bench", false, true, &[]));
     for seq in known + 1..=logged {
         store.event(launch(seq));
     }
@@ -83,6 +83,7 @@ fn an_unfinished_session_comes_back_with_the_events_its_state_missed() {
     let found = unfinished_of(start(&root).1).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, dir);
     assert_eq!(found.build, Some(build()));
+    assert!(found.hands);
     let seqs: Vec<u64> = found.tail.iter().map(|event| event.seq).collect();
     assert_eq!(seqs, [4001, 4002, 4003]);
     assert_eq!(found.length, read(&dir.join(EVENTS)).len() as u64);
@@ -138,7 +139,7 @@ fn only_the_newest_session_goes_on_and_a_finished_one_does_not() {
     let found = unfinished_of(replies).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, second);
     store.go_on(found.dir, found.length);
-    store.finish(results(&build(), "2", "bench", true, &[]));
+    store.finish(results(&build(), "2", "bench", true, false, &[]));
     wait(&mut store);
     assert_eq!(json(&second.join(RESULTS))["finished"], true);
     assert!(

@@ -31,6 +31,12 @@ fn every_option_of_the_settings_file_can_be_set_and_nothing_else() {
         let before = values.clone();
         set(&mut values, option, value).unwrap_or_else(|error| panic!("{option}: {error}"));
         assert_ne!(values, before, "{option} changed nothing");
+        assert_eq!(get(&values, option).as_ref(), Some(value), "{option}");
+        // And back again, as the next gesture needs it.
+        let mut back = values.clone();
+        let old = get(&before, option).unwrap_or_else(|| panic!("{option}"));
+        set(&mut back, option, &old).unwrap_or_else(|error| panic!("{option}: {error}"));
+        assert_eq!(back, before, "{option}");
     }
     let root = crate::device_check::bench_tests::scratch("acts-options");
     crate::settings::save_copy(&root, &values).unwrap_or_else(|error| panic!("{error}"));

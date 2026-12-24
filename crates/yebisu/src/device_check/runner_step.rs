@@ -5,10 +5,10 @@ use super::{
     acts,
     store::{self, Store},
 };
-use crate::{Error, Result, app::Smoke};
+use crate::{Error, Result, app::Smoke, settings::Values};
 use gpui::Context;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant, SystemTime},
 };
 use yebisu_check::{
@@ -77,6 +77,13 @@ pub(super) struct Run {
     /// The stage whose setup page was shown.
     stage: String,
     acts: VecDeque<Act>,
+    /// The gesture's own checks. They run in the owner's turn: a result from
+    /// before it would be no evidence.
+    autos: Vec<Act>,
+    /// The options this gesture set, and those of the gesture before it that
+    /// have to go back.
+    touched: BTreeSet<String>,
+    revert: BTreeSet<String>,
     /// The practice hosts opened so far.
     pub(super) opened: Vec<String>,
     /// The one being opened, and since when.
@@ -105,6 +112,9 @@ impl Run {
             written,
             stage: String::new(),
             acts: VecDeque::new(),
+            autos: Vec::new(),
+            touched: BTreeSet::new(),
+            revert: BTreeSet::new(),
             opened: Vec::new(),
             opening: None,
             arranged: None,
@@ -146,6 +156,10 @@ impl Run {
         Self {
             answers: answers(&session),
             opened: opened_hosts(session.catalog(), session.position().0),
+            // They are still set: the settings file outlived the process.
+            touched: session.gesture().map(set_options).unwrap_or_default(),
+            autos: Vec::new(),
+            revert: BTreeSet::new(),
             session,
             phase: Phase::Doing,
             kit,
@@ -204,10 +218,19 @@ impl Run {
         &mut self,
         app: &mut Smoke,
         store: &mut Store,
-        owner_safe: bool,
+        owner: Option<&Values>,
         now: Instant,
         cx: &mut Context<Smoke>,
     ) -> bool {
+        // `owner` holds the owner's settings once they are safe on the disk;
+        // nothing was set before that.
+        let owner_safe = owner.is_some();
+        if let Some(owner) = owner.filter(|_| !self.revert.is_empty()) {
+            let options = std::mem::take(&mut self.revert);
+            if let Err(error) = acts::revert(app, &options, owner, cx) {
+                tracing::warn!(%error, "device session options not reverted");
+            }
+        }
         match self.phase {
             Phase::Setup | Phase::Broken(_) => false,
             Phase::Preparing => match self.arrange(app, store, owner_safe, now, cx) {
@@ -274,13 +297,17 @@ impl Run {
             };
             let done = match self.kit.hosts.act(&act) {
                 Ok(true) => Ok(()),
-                Ok(false) => acts::perform(app, &act, self.since, cx).map(|()| {
-                    if let Act::Open { host } = &act {
+                Ok(false) => acts::perform(app, &act, self.since, cx).map(|()| match &act {
+                    Act::Open { host } => {
                         self.opening = Some((host.clone(), now));
                         if !self.opened.contains(host) {
                             self.opened.push(host.clone());
                         }
                     }
+                    Act::Set { option, .. } => {
+                        self.touched.insert(option.clone());
+                    }
+                    _ => {}
                 }),
                 Err(error) => Err(error),
             };
@@ -313,6 +340,7 @@ impl Run {
         self.since = SystemTime::now();
         self.stirred = now;
         self.answers.clear();
+        self.acts.extend(std::mem::take(&mut self.autos));
         self.save(store);
     }
 
@@ -321,6 +349,7 @@ impl Run {
         self.answers.clear();
         self.acts.clear();
         self.opening = None;
+        self.revert.append(&mut self.touched);
         self.since = SystemTime::now();
         let new_stage = match self.session.gesture() {
             None => return self.finish(store),
@@ -336,15 +365,19 @@ impl Run {
     }
 
     fn prepare(&mut self, now: Instant) {
-        self.acts = self
-            .gesture()
-            .map(|gesture| gesture.prepare.iter().cloned().collect())
-            .unwrap_or_default();
+        let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
+        let (autos, acts): (Vec<Act>, Vec<Act>) = prepare
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|act| matches!(act, Act::Auto { .. }));
         self.arranged = None;
         self.stirred = now;
-        self.phase = if self.acts.is_empty() {
+        self.phase = if acts.is_empty() && self.revert.is_empty() {
+            self.acts = autos.into();
             Phase::Doing
         } else {
+            self.autos = autos;
+            self.acts = acts.into();
             Phase::Preparing
         };
     }
@@ -356,6 +389,7 @@ impl Run {
         }
         self.prepare(now);
         if self.phase == Phase::Doing {
+            // Whatever happened while the owner connected things is over.
             self.start(store, now);
         }
     }
@@ -437,6 +471,7 @@ impl Run {
             &self.kit.name,
             &self.session.catalog().id,
             finished,
+            self.phase == Phase::Doing,
             self.session.results(),
         )
     }
@@ -452,6 +487,19 @@ fn answers(session: &Session) -> BTreeMap<String, String> {
         .skip(saved.start)
         .filter_map(|event| match event.event {
             Event::Answer { question, choice } => Some((question, choice)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn set_options(gesture: &Gesture) -> BTreeSet<String> {
+    let cued = gesture.cues.iter().map(|cue| &cue.act);
+    gesture
+        .prepare
+        .iter()
+        .chain(cued)
+        .filter_map(|act| match act {
+            Act::Set { option, .. } => Some(option.clone()),
             _ => None,
         })
         .collect()

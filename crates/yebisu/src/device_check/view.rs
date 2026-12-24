@@ -26,8 +26,8 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, MouseButton, Rgba, Role, ScrollHandle,
-    SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, ElementId, HitboxBehavior, MouseButton, Rgba, Role,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use place::Edge;
 use place::{Placed, Span, place};
@@ -414,24 +414,35 @@ fn sheet(app: &Smoke, page: AnyElement, warning: Option<String>, window: &Window
         .bg::<Rgba>(tint::SHEET_SCRIM.into())
         .text_points(text::BASE)
         .text_color(rgb(color::TEXT))
+        // The whole page is in front, not only its panel.
+        .child(
+            canvas(
+                {
+                    let front = app.front_layers.clone();
+                    move |bounds, window, _| {
+                        front.push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
         .pt(px(area.top))
         .pb(viewport.height - px(area.bottom))
         .flex()
         .items_center()
         .justify_center()
         .child(
-            div().w(px(width)).max_h_full().child(front_layer(
-                panel("device-check-sheet")
-                    .max_h(px(area.bottom - area.top))
-                    .overflow_y_scroll()
-                    .rounded(px(radius::SHEET))
-                    .shadow(vec![shadow::SHEET.box_shadow()])
-                    .p(px(metric::SIDE))
-                    .children(warning.map(warning_line))
-                    .child(page)
-                    .into_any_element(),
-                app.front_layers.clone(),
-            )),
+            panel("device-check-sheet")
+                .w(px(width))
+                .max_h(px(area.bottom - area.top))
+                .overflow_y_scroll()
+                .rounded(px(radius::SHEET))
+                .shadow(vec![shadow::SHEET.box_shadow()])
+                .p(px(metric::SIDE))
+                .children(warning.map(warning_line))
+                .child(page),
         )
         .into_any_element()
 }

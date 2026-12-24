@@ -43,6 +43,7 @@ const CATALOG: &str = r#"{
                "checks": [{"check": "answer", "question": "where", "is": ["below"]}]}]},
   {"id": "restart", "stage": "again", "title": "強制終了して開き直す", "steps": ["アプリを終了して開く"], "seconds": 60, "free_input": true,
    "prepare": [{"do": "open", "host": "h1"}, {"do": "delay", "host": "h1", "ms": 5}],
+   "cues": [{"when": {"is": "any_input"}, "act": {"do": "print", "host": "h1", "text": "seen"}}],
    "claims": [{"items": ["t/3"], "say": "開き直した", "source": "hand",
                "checks": [{"check": "seen", "what": {"is": "relaunched"}, "times": {"exactly": 1}}]},
               {"items": ["t/4"], "say": "その前に ctrl-c が届いた", "source": "hand",

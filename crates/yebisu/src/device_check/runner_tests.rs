@@ -142,6 +142,9 @@ fn only_what_happens_in_the_owners_turn_is_evidence(cx: &mut TestAppContext) {
     assert_eq!(gesture(&view, cx).0, "type", "the quiet time is not over");
     poll_ahead(&view, cx, QUIET);
     assert_eq!(gesture(&view, cx).0, "look");
+    assert_eq!(phase(&view, cx), Phase::Preparing, "the option goes back");
+    owners_turn(&view, cx);
+    assert!(!option_key(&view, cx), "it was set for one gesture");
 
     files_written(&view, cx);
     let results = bench.results();
@@ -353,6 +356,7 @@ fn a_relaunch_the_gesture_asks_for_is_part_of_it(cx: &mut TestAppContext) {
         first_turn(&view, cx);
         received("before");
         poll_ahead(&view, cx, Duration::ZERO);
+        assert!(matches!(host_acts().as_slice(), [.., Act::Print { .. }]));
         // The process ends without a word: the state is older than the log.
         files_written(&view, cx);
         view.update(cx, |this, _| this.device_check = DeviceCheck::default());
@@ -375,6 +379,7 @@ fn a_relaunch_the_gesture_asks_for_is_part_of_it(cx: &mut TestAppContext) {
         "the new hosts take their part again"
     );
     poll_ahead(&view, cx, QUIET);
+    assert!(host_acts().is_empty(), "the cue was followed before");
     assert_eq!(gesture(&view, cx).0, "alone");
     files_written(&view, cx);
     let log = bench.log();
@@ -387,6 +392,61 @@ fn a_relaunch_the_gesture_asks_for_is_part_of_it(cx: &mut TestAppContext) {
         statuses(&bench.results()),
         [pair("t/3", "pass"), pair("t/4", "pass")]
     );
+}
+
+#[gpui::test]
+fn a_relaunch_before_the_owners_turn_is_no_evidence(cx: &mut TestAppContext) {
+    let bench = Bench::new("early-relaunch");
+    let mut second = cx.clone();
+    {
+        let (view, cx) = bench.launch(catalog_from("restart"), cx);
+        press(&view, cx, Press::Begin);
+        assert_eq!(phase(&view, cx), Phase::Setup);
+        files_written(&view, cx);
+        view.update(cx, |this, _| this.device_check = DeviceCheck::default());
+    }
+    let (view, cx) = bench.launch(catalog_from("restart"), &mut second);
+    view.update(cx, |this, _| {
+        assert!(this.device_check.run().is_none());
+        assert!(matches!(this.device_check.card, Some(Card::Start(_))));
+    });
+}
+
+#[gpui::test]
+fn a_check_of_the_app_alone_closes_its_gesture(cx: &mut TestAppContext) {
+    let bench = Bench::new("alone");
+    let text = r#"{"id": "auto", "stages": [{"id": "s", "title": "アプリだけ", "setup": []}], "gestures": [
+      {"id": "files", "stage": "s", "title": "設定の保存", "steps": ["待つ"], "seconds": 5,
+       "prepare": [{"do": "auto", "name": "settings_round_trip"}, {"do": "auto", "name": "build"}],
+       "claims": [{"items": ["a/1"], "say": "設定が戻る", "source": "auto",
+                   "checks": [{"check": "auto", "name": "settings_round_trip"}]}]},
+      {"id": "build", "stage": "s", "title": "ビルド", "steps": ["待つ"], "seconds": 5,
+       "prepare": [{"do": "auto", "name": "build"}],
+       "claims": [{"items": ["a/2"], "say": "コミットがわかる", "source": "auto",
+                   "checks": [{"check": "auto", "name": "build"}]}]}]}"#;
+    let own = Catalog::parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = bench.launch(own, cx);
+    first_turn(&view, cx);
+    wait(&view, cx, "the check", |this| {
+        this.device_check
+            .run()
+            .is_some_and(|run| run.standing() == Standing::Settled)
+    });
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(gesture(&view, cx).0, "build");
+    wait(&view, cx, "the second check", |this| {
+        this.device_check
+            .run()
+            .is_some_and(|run| run.standing() == Standing::Failed)
+    });
+    view.update(cx, |this, _| {
+        let Some(Card::Step(step)) = &this.device_check.card else {
+            panic!("no step card");
+        };
+        // A test build names no commit; the card says so.
+        assert!(matches!(&step.claims[0].state,
+            crate::device_check::view_model::State::Wrong(why) if why.contains("commit")));
+    });
 }
 
 #[gpui::test]

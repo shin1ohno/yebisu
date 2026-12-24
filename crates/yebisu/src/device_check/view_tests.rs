@@ -487,6 +487,36 @@ fn the_start_page_covers_the_app_and_begins_by_touch(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-page");
+    let (view, cx) = bench.launch(catalog(), cx);
+    let wire = answer_dials(&view, cx);
+    view.update(cx, |this, cx| {
+        let address = practice::address("h1");
+        this.select_host_kind(&address, crate::shell::HerdrKind::Herdr1);
+        this.start_host_connection(address, cx);
+    });
+    wait(&view, cx, "the host", |this| {
+        this.terminal.live.surface.is_some()
+    });
+    draw(&view, cx);
+    bounds(cx, "device-check-sheet");
+    let before = untouched(&view, cx);
+    reached(&view, cx, &wire);
+    let beside = point(px(600.), px(920.));
+    assert!(before.grid.contains(&beside));
+    assert!(!bounds(cx, "device-check-sheet").contains(&beside));
+    touch(cx, TouchPhase::Started, beside);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    touch(cx, TouchPhase::Moved, beside + point(px(0.), px(-200.)));
+    touch(cx, TouchPhase::Ended, beside + point(px(0.), px(-200.)));
+    cx.simulate_click(beside, Modifiers::none());
+    draw(&view, cx);
+    assert_eq!(untouched(&view, cx), before);
+    assert_eq!(reached(&view, cx, &wire), Vec::<String>::new());
+}
+
 /// The view asks for no focus and no keyboard, so nothing in it can close one.
 #[test]
 fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {

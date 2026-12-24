@@ -52,6 +52,14 @@ ios-p2:
 ipad:
     python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
 
+# The app with the guided device session in it (docs/device-session.md); same identifier, hosts and keys as `just ipad`.
+ipad-session:
+    python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --session --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
+
+# What the sessions on the iPad recorded, into target/device-check/.
+ipad-session-results:
+    bash scripts/ios/device.sh --session-results "$PWD/target/device-check" --device M5
+
 ipad-history $RUN_ID:
     python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --run-id "$RUN_ID" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
 

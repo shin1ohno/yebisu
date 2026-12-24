@@ -53,6 +53,8 @@ pub(super) struct Unfinished {
     pub(super) length: u64,
     /// The build its results belong to, if that can be read.
     pub(super) build: Option<Build>,
+    /// The owner's turn in the running gesture had begun.
+    pub(super) hands: bool,
     /// Time since its last event.
     pub(super) idle: Duration,
 }
@@ -208,12 +210,14 @@ impl Store {
     }
 }
 
-/// `results.json`. `scripts/device_check` reads it.
+/// `results.json`. `scripts/device_check` reads it. `hands` says whether the
+/// running gesture had come to the owner's turn, for a relaunch.
 pub(super) fn results(
     build: &Build,
     session: &str,
     catalog: &str,
     finished: bool,
+    hands: bool,
     claims: &[ClaimResult],
 ) -> Value {
     json!({
@@ -221,6 +225,7 @@ pub(super) fn results(
         "session": session,
         "catalog": catalog,
         "finished": finished,
+        "hands": hands,
         "claims": claims,
         "items": items(claims),
     })
@@ -400,16 +405,19 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         .ok()
         .and_then(|at| SystemTime::now().duration_since(at).ok())
         .unwrap_or_default();
-    let build = fs::read(dir.join(RESULTS))
+    let mut results: Value = fs::read(dir.join(RESULTS))
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|mut results| serde_json::from_value(results["build"].take()).ok());
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let hands = results["hands"] == true;
+    let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {
         dir,
         saved,
         tail,
         length,
         build,
+        hands,
         idle,
     }))
 }

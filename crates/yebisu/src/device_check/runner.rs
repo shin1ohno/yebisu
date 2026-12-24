@@ -194,8 +194,11 @@ impl DeviceCheck {
             run.record(store, Event::Lost { count: lost }, now);
             self.warning = Some(format!("{lost} records were not written"));
         }
-        let safe = matches!(self.owner, Owner::Kept { safe: true, .. });
-        let changed = run.poll(app, store, safe, now, cx);
+        let owner = match &self.owner {
+            Owner::Kept { values, safe: true } => Some(&**values),
+            _ => None,
+        };
+        let changed = run.poll(app, store, owner, now, cx);
         for host in &run.opened {
             acts::list(app, &practice::address(host));
         }
@@ -266,7 +269,8 @@ impl DeviceCheck {
         });
         let goes_on = launch
             && unfinished.as_ref().is_some_and(|found| {
-                found.idle < RELAUNCH_LIMIT
+                found.hands
+                    && found.idle < RELAUNCH_LIMIT
                     && found.build.as_ref() == Some(&auto::build())
                     && self
                         .session_of(found)

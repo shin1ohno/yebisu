@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
 use serde_json::Value;
-use std::time::SystemTime;
+use std::{collections::BTreeSet, time::SystemTime};
 use yebisu_check::{catalog::Act, event::Event};
 
 /// The largest side of a generated image.
@@ -200,6 +200,44 @@ pub(super) fn set(values: &mut Values, option: &str, value: &Value) -> Result<()
         }
     }
     values.font.validate()
+}
+
+/// An option's value as [`set`] takes it.
+pub(super) fn get(values: &Values, option: &str) -> Option<Value> {
+    Some(match option {
+        "board_hidden" => values.board_hidden.into(),
+        "compact" => values.compact.into(),
+        "copy_on_select" => values.copy_on_select.into(),
+        "drag_select" => values.drag_select.into(),
+        "terminal_priority" => values.terminal_priority.into(),
+        "terminal_font_size" => values.font.size.into(),
+        "terminal_font_family" => values.font.family.clone().into(),
+        "text_scale_percent" => values.text_scale.percent().into(),
+        "theme" => values.theme.key().into(),
+        _ => {
+            let field = FIELDS.iter().find(|field| field.key == option)?;
+            let on = (field.get)(values);
+            if on { field.on } else { field.off }.into()
+        }
+    })
+}
+
+/// Gives the options a gesture set their values from `owner` again. What the
+/// owner changed by hand meanwhile stays until the session ends.
+pub(super) fn revert(
+    app: &mut Smoke,
+    options: &BTreeSet<String>,
+    owner: &Values,
+    cx: &mut Context<Smoke>,
+) -> Result<()> {
+    let mut values = app.settings_values();
+    for option in options {
+        if let Some(value) = get(owner, option) {
+            set(&mut values, option, &value)?;
+        }
+    }
+    app.apply_settings(values, cx);
+    Ok(())
 }
 
 /// Encodes the image off the UI thread; the pasteboard itself is UIKit's.
