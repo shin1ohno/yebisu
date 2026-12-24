@@ -198,3 +198,25 @@ fn issue_1286_a_running_space_with_no_layout_stays_when_the_list_is_cut() {
     );
     assert_eq!(rows(&list), default_only());
 }
+
+/// A startup file on the host that prints (a greeting in .bashrc) is no part of
+/// the list: its spaces that are gone must still leave.
+#[test]
+fn issue_1286_a_greeting_before_the_list_keeps_no_space_that_is_gone() {
+    let space = "space-1795510128787".to_owned();
+    let lists: [&[u8]; 2] = [
+        b"Welcome!\n[\"motd\",null]\n\n\"begin\"\n[\"default\",[\"c0ffee\",[],1]]\n\"end\"\n",
+        b"Welcome!\n\0default\0\0",
+    ];
+    for (index, output) in lists.into_iter().enumerate() {
+        let store = Store::new(&format!("motd{index}"));
+        store.save(&space);
+        let list = SessionList::default();
+        for _ in 0..3 {
+            poll(&list, &store, Some(output));
+        }
+        let names: Vec<_> = rows(&list).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["default"], "output {index}");
+        assert!(saved_spaces(&store).is_empty(), "output {index}");
+    }
+}

@@ -179,7 +179,7 @@ fn issue_1618_a_whole_list_says_that_it_is_whole() -> crate::Result<()> {
     let output = on_host(DISCOVER, &home.0, "/usr/bin:/bin");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "[\"one\", null]\n\"end\"\n"
+        "\n\"begin\"\n[\"one\", null]\n\"end\"\n"
     );
     // The names-only list of a host without python3.
     let output = on_host(DISCOVER, &home.0, "/nonexistent");

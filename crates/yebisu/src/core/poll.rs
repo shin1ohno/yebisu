@@ -367,7 +367,9 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
             && !name.chars().any(char::is_control)
             && sheprd_client::core_connect_command(name).is_ok()
     };
-    if let Some(names) = output.strip_prefix(b"\0") {
+    // A login shell's greeting may come before either list; no row has a NUL.
+    if let Some(start) = output.iter().position(|byte| *byte == 0) {
+        let names = &output[start + 1..];
         return Snapshot {
             observed: names
                 .split(|byte| *byte == 0)
@@ -383,12 +385,20 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
     }
     let mut observed = Observations::new();
     let mut unknown = BTreeSet::new();
-    // `discover.py` ends a whole list with the line `"end"`, one it had to cut
-    // with `"cut"`. Any line that is no row may stand for one.
+    // `discover.py` starts its list with the line `"begin"` and ends a whole one
+    // with `"end"`, one it had to cut with `"cut"`. Any line between them that
+    // is no row may stand for one.
     let mut unreadable = false;
     let mut ended = false;
     for line in output.split(|byte| *byte == b'\n') {
         if line.is_empty() {
+            continue;
+        }
+        if line == b"\"begin\"" {
+            // What a startup file printed before the list is no part of it.
+            unreadable = false;
+            observed.clear();
+            unknown.clear();
             continue;
         }
         ended = line == b"\"end\"";
