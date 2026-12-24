@@ -129,3 +129,39 @@ fn issue_1962_panes_with_room_for_text_stay_split(cx: &mut TestAppContext) {
     });
     assert!(zoom_requests(&peer).is_empty());
 }
+
+/// The rows and columns of the report: ten panes, each split from the one
+/// before. Its last panes are too small to hold even their border.
+#[gpui::test]
+fn issue_1962_panes_of_one_row_or_two_columns_are_never_drawn(cx: &mut TestAppContext) {
+    let along = |sizes: &[u16]| {
+        let starts = sizes.iter().scan(0, |at, size| {
+            let start = *at;
+            *at += size;
+            Some((start, *size))
+        });
+        starts.collect::<Vec<_>>()
+    };
+    // Beside a pane as high as the column, so the tab is no plain stack.
+    let down = [(0, 0, 60, 50)].into_iter().chain(
+        along(&[24, 12, 6, 3, 2, 1, 1, 1])
+            .into_iter()
+            .map(|(y, rows)| (60, y, 60, rows)),
+    );
+    // Below a pane as wide as the column, so it is no plain row.
+    let right = [(0, 0, 120, 25)].into_iter().chain(
+        along(&[60, 29, 13, 6, 4, 2, 2, 2, 2])
+            .into_iter()
+            .map(|(x, columns)| (x, 25, columns, 25)),
+    );
+    for (what, rects) in [
+        ("down", down.collect::<Vec<_>>()),
+        ("right", right.collect()),
+    ] {
+        let peer = connected(cx);
+        peer.view.update(cx, |this, _| {
+            enforce(this, &rects, 1200., 1000.);
+        });
+        assert_eq!(zoom_requests(&peer).len(), 1, "{what}");
+    }
+}
