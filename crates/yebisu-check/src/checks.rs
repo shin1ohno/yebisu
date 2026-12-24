@@ -4,7 +4,7 @@
 //!
 //! The catalog names checks with their arguments (`{"check":"receives", ...}`);
 //! every check here has a test that passes on a good record and deliberate
-//! breaks of that record that fail it (tests/breaks_*.rs).
+//! breaks of that record that fail it (tests/breaks/).
 use crate::event::{self, Event, Field, KeyPhase, Origin, Received, Stamped, base};
 use serde::{Deserialize, Serialize};
 
