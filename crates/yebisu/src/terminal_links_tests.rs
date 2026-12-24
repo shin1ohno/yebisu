@@ -7,6 +7,8 @@ use sheprd_client::protocol::{
 };
 use unicode_width::UnicodeWidthChar;
 
+#[path = "terminal_links_tests/copy.rs"]
+mod copy;
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
 #[path = "terminal_links_tests/gates.rs"]

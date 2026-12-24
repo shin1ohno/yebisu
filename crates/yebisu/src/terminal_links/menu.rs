@@ -1,9 +1,12 @@
 //! The touch card's view (`touch.rs` owns its state): the literal
-//! destination, an explicit hyperlink's drawn text beside it, and Open in
-//! Browser, Copy/Paste… and Cancel. It floats over the terminal near the
+//! destination, an explicit hyperlink's drawn text beside it, and Copy Link
+//! (or Copy Path), Open in Browser, Cancel and Copy/Paste…. It floats over the terminal near the
 //! press, inside the terminal's bounds, and reserves no layout height. It is
 //! a front layer: presses and scrolls on it never reach the terminal.
-use super::touch::{Card, Phase, Proof};
+use super::{
+    copy::Copies,
+    touch::{Card, Phase, Proof},
+};
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -17,7 +20,7 @@ use gpui::{
 /// The card's widest width and its fixed height, which the actions and a
 /// scrolling destination share.
 pub(crate) const CARD_WIDTH: f32 = 380.;
-pub(crate) const CARD_HEIGHT: f32 = 236.;
+pub(crate) const CARD_HEIGHT: f32 = 236. + metric::TOUCH + metric::TIGHT_GAP;
 /// The card's distance from the terminal's edges.
 const MARGIN: f32 = metric::SMALL_INSET;
 /// The most of a refused destination the card draws; a proven one is at
@@ -25,6 +28,8 @@ const MARGIN: f32 = metric::SMALL_INSET;
 const MAX_SHOWN: usize = 8192;
 
 pub(crate) const OPEN_LABEL: &str = "Open in Browser";
+pub(crate) const COPY_LINK_LABEL: &str = "Copy Link";
+pub(crate) const COPY_PATH_LABEL: &str = "Copy Path";
 pub(crate) const COPY_PASTE_LABEL: &str = "Copy/Paste…";
 pub(crate) const CANCEL_LABEL: &str = "Cancel";
 const CARD_LABEL: &str = "Link";
@@ -62,12 +67,13 @@ pub(crate) fn card_width(canvas_width: f32) -> f32 {
         .max(metric::TOUCH * 3.)
 }
 
-/// A destination as drawn: control characters become U+FFFD, so the text
+/// A destination as drawn: control and unseen characters become U+FFFD, so the text
 /// drawn is the text named, one visible glyph each; long refused text is cut.
-fn drawn(target: &str) -> String {
+pub(super) fn drawn(target: &str) -> String {
+    let hidden = |ch: char| ch.is_control() || super::plain::unseen(ch);
     let mut shown: String = target
         .chars()
-        .map(|ch| if ch.is_control() { '\u{fffd}' } else { ch })
+        .map(|ch| if hidden(ch) { '\u{fffd}' } else { ch })
         .collect();
     if shown.len() > MAX_SHOWN {
         let mut end = MAX_SHOWN;
@@ -99,7 +105,9 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.revalidate_url_card(window);
-        let card = self.terminal.url_actions.card.clone()?;
+        let Some(card) = self.terminal.url_actions.card.clone() else {
+            return self.render_link_preview(window);
+        };
         let canvas = self.terminal.canvas_bounds?;
         let width = card_width(f32::from(canvas.size.width));
         let (x, y) = card_origin(
@@ -114,6 +122,13 @@ impl Smoke {
         let token = card.token;
         let ready = card.ready_target().is_some();
         let target = card.shown_target().map(drawn);
+        let copy = match card.copies() {
+            Some(Copies::Path(_)) => CardButton::CopyPath,
+            Some(Copies::Link(_)) => CardButton::CopyLink,
+            None if card.names_path() => CardButton::CopyPath,
+            None => CardButton::CopyLink,
+        };
+        let copies = card.copies().is_some();
         let body = div()
             .id("url-card")
             .debug_selector(|| "url-card".into())
@@ -161,13 +176,14 @@ impl Smoke {
                     .child(format!("Link text: {}", drawn(label)))
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(px(metric::INLINE_GAP))
-                    .child(card_button(CardButton::Cancel, token, true, cx))
-                    .child(card_button(CardButton::CopyPaste, token, true, cx))
+                card_row()
+                    .child(card_button(copy, token, copies, cx))
                     .child(card_button(CardButton::Open, token, ready, cx)),
+            )
+            .child(
+                card_row()
+                    .child(card_button(CardButton::Cancel, token, true, cx))
+                    .child(card_button(CardButton::CopyPaste, token, true, cx)),
             )
             .children(crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD, CARD_LABEL));
         let layer =
@@ -185,9 +201,16 @@ impl Smoke {
     }
 }
 
+/// One row of the card's buttons.
+fn card_row() -> gpui::Div {
+    div().flex().flex_none().gap(px(metric::INLINE_GAP))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CardButton {
     Open,
+    CopyLink,
+    CopyPath,
     CopyPaste,
     Cancel,
 }
@@ -195,12 +218,17 @@ enum CardButton {
 fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smoke>) -> AnyElement {
     let (id, label) = match kind {
         CardButton::Open => ("url-card-open", OPEN_LABEL),
+        CardButton::CopyLink => ("url-card-copy-link", COPY_LINK_LABEL),
+        CardButton::CopyPath => ("url-card-copy-path", COPY_PATH_LABEL),
         CardButton::CopyPaste => ("url-card-copy-paste", COPY_PASTE_LABEL),
         CardButton::Cancel => ("url-card-cancel", CANCEL_LABEL),
     };
     // One `qa_ax::mark` call per identifier, as qa-ax-ids-check.py reads them.
     let mark = match kind {
         CardButton::Open => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_OPEN, OPEN_LABEL),
+        CardButton::CopyLink | CardButton::CopyPath => {
+            crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY, label)
+        }
         CardButton::CopyPaste => {
             crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY_PASTE, COPY_PASTE_LABEL)
         }
@@ -235,6 +263,9 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         .when(enabled, |button| {
             button.on_click(cx.listener(move |this, _, window, cx| match kind {
                 CardButton::Open => this.url_card_open(token, window, cx),
+                CardButton::CopyLink | CardButton::CopyPath => {
+                    this.url_card_copy(token, window, cx)
+                }
                 CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
                 CardButton::Cancel => this.url_card_cancel(token, cx),
             }))

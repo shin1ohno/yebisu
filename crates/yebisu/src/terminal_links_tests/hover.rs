@@ -98,3 +98,54 @@ fn releasing_the_last_modifier_submits_the_pending_retirement(cx: &mut TestAppCo
         "the Control release did not submit the retirement"
     );
 }
+
+/// #314: a link drawn as one address that opens another says where it goes
+/// while Command is held, before the click.
+#[gpui::test]
+fn issue_314_a_labelled_link_shows_where_it_goes(cx: &mut TestAppContext) {
+    const OTHER: &str = "https://other.example/x?y=1";
+    let (view, cx, wire) = connected(cx);
+    let at = target(&view, cx, "osc8");
+    // The cells of the fixture's link, drawn as another site's address.
+    view.update(cx, |this, _| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let mut label = "https://good.exa".chars();
+        let link = surface.frame.hyperlinks.iter().position(|l| l == qa::OSC8);
+        for cell in &mut surface.frame.cells {
+            if cell.hyperlink.map(|index| index as usize) == link {
+                cell.symbol = label.next().unwrap_or(' ').to_string();
+            }
+        }
+        for link in &mut surface.frame.hyperlinks {
+            if link == qa::OSC8 {
+                *link = OTHER.into();
+            }
+        }
+        this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+    });
+    let preview = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        let drawn = cx.debug_bounds("link-preview").is_some();
+        let text = view.update(cx, |this, _| {
+            this.terminal.link_hover.previewed().map(str::to_owned)
+        });
+        assert_eq!(drawn, text.is_some());
+        text
+    };
+    hover(cx, at, Modifiers::default());
+    assert_eq!(preview(&view, cx), None, "without Command");
+    cx.simulate_modifiers_change(command());
+    cx.run_until_parked();
+    assert_eq!(preview(&view, cx).as_deref(), Some(OTHER));
+    cx.simulate_modifiers_change(Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(preview(&view, cx), None, "Command released");
+    // An address that shows itself needs no preview.
+    let plain = target(&view, cx, "plain");
+    hover(cx, plain, command());
+    assert_eq!(preview(&view, cx), None, "a plain address");
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(super::tap::received(&view, cx, &wire), []);
+}

@@ -1,0 +1,179 @@
+//! Copy Link and Copy Path on the link card (parity #1362, #1751, #426).
+//!
+//! What is copied is the whole text the card shows, never the label a link
+//! is drawn as, and only once the finger lifted. A link that yebisu does not
+//! open, such as `ssh://` or a file path, can still be copied: it goes to the
+//! clipboard and to nothing else. An address whose end is not proven, or text
+//! with characters nobody can see, is not copied at all.
+use super::{
+    Refusal, plain,
+    touch::{CHANGED, Card, CardContext, Proof},
+};
+use crate::app::Smoke;
+use gpui::{ClipboardItem, Context, Window};
+
+/// The longest path the card copies.
+const MAX_PATH_BYTES: usize = 4096;
+
+/// What the card's Copy button writes to the clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Copies<'a> {
+    Link(&'a str),
+    Path(&'a str),
+}
+
+impl Copies<'_> {
+    fn text(self) -> String {
+        match self {
+            Self::Link(text) | Self::Path(text) => text.to_owned(),
+        }
+    }
+
+    fn done(self) -> &'static str {
+        match self {
+            Self::Link(_) => "Link copied",
+            Self::Path(_) => "Path copied",
+        }
+    }
+}
+
+impl Card {
+    /// What Copy writes now; `None` disables it.
+    pub(crate) fn copies(&self) -> Option<Copies<'_>> {
+        if self.held {
+            return None;
+        }
+        match &self.proof {
+            Proof::Proven(url) => Some(Copies::Link(url)),
+            Proof::Refused(Refusal::Path) => self.path.as_deref().map(Copies::Path),
+            Proof::Refused(Refusal::Scheme(_) | Refusal::Credentials) => self
+                .destination
+                .as_deref()
+                .filter(|text| plain::copyable(text))
+                .map(Copies::Link),
+            Proof::Refused(_) | Proof::Resolving => None,
+        }
+    }
+
+    /// Whether the card is about a file path, copyable or not.
+    pub(crate) fn names_path(&self) -> bool {
+        self.proof == Proof::Refused(Refusal::Path)
+    }
+}
+
+/// The path `text` names, as a terminal on its host would find it: a relative
+/// one goes on from `folder`, the folder of the program in the pane. Without
+/// a known folder it stays as shown. The `:12:3` a compiler prints after a
+/// path is left out, as no tool takes it back.
+pub(super) fn path(text: &str, folder: Option<&str>) -> Option<String> {
+    let path = match plain::scheme(text) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file") => file_address(text)?,
+        _ => without_position(text).to_owned(),
+    };
+    let path = match folder.filter(|folder| folder.starts_with('/')) {
+        Some(folder) if !path.starts_with(['/', '~']) => {
+            let mut relative = path.as_str();
+            while let Some(rest) = relative.strip_prefix("./") {
+                relative = rest;
+            }
+            format!("{}/{relative}", folder.trim_end_matches('/'))
+        }
+        _ => path,
+    };
+    (!path.is_empty()
+        && path.len() <= MAX_PATH_BYTES
+        && !path.chars().any(|c| c.is_control() || plain::unseen(c)))
+    .then_some(path)
+}
+
+/// `text` without the line and column after it: `a.rs:12`, `a.rs:12:3`.
+fn without_position(text: &str) -> &str {
+    let mut path = text;
+    for _ in 0..2 {
+        match path.rsplit_once(':') {
+            Some((before, number))
+                if !before.is_empty()
+                    && !number.is_empty()
+                    && number.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                path = before;
+            }
+            _ => break,
+        }
+    }
+    path
+}
+
+/// The path of a `file:` address, its percent escapes read.
+fn file_address(text: &str) -> Option<String> {
+    let rest = text.split_once(':')?.1;
+    let path = match rest.strip_prefix("//") {
+        // The host names the machine the pane is on, or nothing.
+        Some(rest) => &rest[rest.find('/')?..],
+        None => rest,
+    };
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut left = path.as_bytes();
+    while let Some((&byte, rest)) = left.split_first() {
+        let escaped = (byte == b'%')
+            .then(|| rest.get(..2))
+            .flatten()
+            .filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        match escaped {
+            Some(value) => {
+                bytes.push(value);
+                left = &rest[2..];
+            }
+            None => {
+                bytes.push(byte);
+                left = rest;
+            }
+        }
+    }
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|path| path.starts_with('/'))
+}
+
+impl Smoke {
+    /// The folder of the program in the pane `context` was read from, as the
+    /// host last said: the foreground program's, not the one the shell
+    /// started in. `None` when the host did not say.
+    pub(super) fn link_folder(&self, context: &CardContext) -> Option<String> {
+        let pane = context.pane.as_ref().map(|(pane, ..)| pane.as_str());
+        if self.terminal.core_mode {
+            return self.terminal.core.as_ref()?.folder(pane?);
+        }
+        let snapshot = self.terminal.live.snapshot.as_ref()?;
+        let pane = pane.or(snapshot.focused_pane_id.as_deref())?;
+        let pane = snapshot.panes.iter().find(|p| p.pane_id == pane)?;
+        pane.foreground_cwd.clone().or_else(|| pane.cwd.clone())
+    }
+
+    /// Copy Link or Copy Path, for the card `token` named when it was drawn:
+    /// the clipboard takes the text and the card closes. Nothing opens and
+    /// nothing goes to the terminal.
+    pub(crate) fn url_card_copy(&mut self, token: u64, window: &Window, cx: &mut Context<Self>) {
+        let actions = &mut self.terminal.url_actions;
+        let ready = actions
+            .card
+            .take_if(|card| card.token == token && card.copies().is_some());
+        let Some(card) = ready else {
+            actions.stale += 1;
+            crate::qa_ax::count("url_card_stale");
+            return;
+        };
+        if !self.url_card_current(&card, Some(window)) {
+            self.link_status(CHANGED.into());
+            self.url_card_receipt("revoked");
+        } else if let Some(copies) = card.copies() {
+            cx.write_to_clipboard(ClipboardItem::new_string(copies.text()));
+            self.link_status(copies.done().into());
+            crate::qa_ax::count("url_card_copy");
+            self.url_card_receipt("copied");
+        }
+        cx.notify();
+    }
+}

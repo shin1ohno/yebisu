@@ -18,6 +18,8 @@ use std::ops::Range;
 pub(crate) struct Hover {
     position: Option<Point<Pixels>>,
     shown: Vec<(u16, Range<u16>)>,
+    /// The address the last draw showed beside a labelled link (`preview.rs`).
+    pub(super) previewed: Option<String>,
     /// Whether the window was active at the last render.
     active: Option<bool>,
     /// Set when the scene became active again: a key released while
@@ -28,6 +30,17 @@ pub(crate) struct Hover {
 }
 
 impl Hover {
+    /// Where the pointer rests over the terminal.
+    pub(super) fn position(&self) -> Option<Point<Pixels>> {
+        self.position
+    }
+
+    /// The address shown beside the hovered link now.
+    #[cfg(test)]
+    pub(crate) fn previewed(&self) -> Option<&str> {
+        self.previewed.as_deref()
+    }
+
     /// The rows underlined now.
     #[cfg(test)]
     pub(crate) fn underlined(&self) -> &[(u16, Range<u16>)] {
@@ -61,15 +74,16 @@ impl TerminalView {
     /// The rows of the web address under the resting pointer while Command
     /// is held; none otherwise.
     pub(crate) fn hovered_web_rows(&self, command: bool) -> Vec<(u16, Range<u16>)> {
-        let Some(position) = self.link_hover.position.filter(|_| command) else {
-            return Vec::new();
-        };
-        let Some((_, surface)) = self.coherent_frame() else {
-            return Vec::new();
-        };
-        let Some((column, row)) = self.geometry.cell_at(&surface, position, None) else {
-            return Vec::new();
-        };
+        self.hovered_web_link(command)
+            .map(|link| link.rows().collect())
+            .unwrap_or_default()
+    }
+
+    /// The link that opens under the resting pointer while Command is held.
+    pub(super) fn hovered_web_link(&self, command: bool) -> Option<Link> {
+        let position = self.link_hover.position.filter(|_| command)?;
+        let (_, surface) = self.coherent_frame()?;
+        let (column, row) = self.geometry.cell_at(&surface, position, None)?;
         match pane_link_at(&surface, column, row, self.core_mode) {
             // Only an address that opens as read: a candidate Herdr must
             // still resolve, or one Herdr 2's marks cannot settle, shows no
@@ -80,8 +94,8 @@ impl TerminalView {
                     unproven: false,
                     ..
                 },
-            ) => link.rows().collect(),
-            _ => Vec::new(),
+            ) => Some(link),
+            _ => None,
         }
     }
 

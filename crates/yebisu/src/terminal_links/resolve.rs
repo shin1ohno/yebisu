@@ -260,6 +260,10 @@ impl Smoke {
         // before it, as it does where no row edge is met.
         let address = text.get(..plain::address_end(&text));
         let url = address.and_then(plain::web).ok_or(Refusal::NoAddress)?;
+        let url = match plain::target(url) {
+            super::Target::Web(url) => url,
+            super::Target::Refused(refusal) => return Err(refusal),
+        };
         Ok(Resolved {
             url,
             joined: regions.len() > 1,

@@ -10,7 +10,8 @@ This works on Herdr 1 and Herdr 2 panes.
 |---|---|
 | A plain `http://` or `https://` address in the text | Opens, exactly as shown |
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
-| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target |
+| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
+| A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
 | A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
@@ -32,6 +33,10 @@ that is no link is an ordinary press too. A press that opens or refuses a link
 reaches nothing else: no focus change, no selection, no keyboard request and no
 byte for the terminal.
 
+A secondary click (a trackpad's two-finger tap, or Control and click) on a
+link shows the same link card at once, with Copy/Paste… for the edit menu it
+replaces there. Elsewhere it opens the edit menu, as before.
+
 The status line names only the host of an opened address (`Opening example.com
 in the browser`), since a path or query may hold a token.
 
@@ -47,6 +52,8 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 |---|---|
 | The destination | The exact address that would open, drawn whole (it wraps inside the card and scrolls). For an OSC 8 link the label it is drawn as is shown beside it as `Link text: …`, never used as the address |
 | Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
+| Copy Link | Writes the whole address to the clipboard, never the label, and closes the card. Enabled after the lift, for a proven address and for a whole link yebisu does not open (`ssh://`, `mailto:`), which the person may take elsewhere |
+| Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out, and a path with a control character is not copied |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
 
@@ -78,6 +85,14 @@ the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
 closes it, and another key closes it and is typed as usual.
 
+## Where a labelled link goes
+
+An OSC 8 hyperlink can be drawn as one address and open another. While
+Command is held and the pointer rests on a link whose text is not its address,
+a small box under the pointer shows the address (at most three rows; it starts
+with the host). It takes no press and no layout room. A finger has no hover,
+so its Command tap on such a link shows the link card instead of opening.
+
 ## The Command underline
 
 While Command is held and the pointer rests on a web address that would
@@ -99,6 +114,12 @@ Terminal content is untrusted (AGENTS.md):
   names, byte for byte. Nothing is resolved, completed, unescaped or run, and
   no shell is involved. Blanks and control characters end an address; an
   address with one inside it is not opened.
+- An address with a user name or password before its host never opens: they
+  would leave the app with it, and `https://bank.example@evil.example/` reads
+  as the first site. An address with zero-width or direction-changing
+  characters is no address, and the card draws `U+FFFD` for each.
+- The person sees the real target before anything leaves the app. Copying
+  writes to the clipboard only, after a tap on the card.
 - The open is GPUI's platform open. On iPadOS that is UIKit's
   `openURL:options:completionHandler:` on the main thread (herdr-uikit
   `platform/system.rs`), which returns at once, so rendering never waits.

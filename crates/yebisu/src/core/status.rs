@@ -145,6 +145,9 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// The parent, names, folder and size of each terminal (`kin::facts`).
     facts: Arc<Facts>,
+    /// The folder of each terminal's foreground program. The folder a
+    /// terminal started in is not it: a shell moves on (parity #426).
+    folders: BTreeMap<String, String>,
     /// Counts the lists.
     serial: u64,
     /// The terminals that a Herdr client pinned (`agent_labels`).
@@ -286,6 +289,17 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The folder of the program in terminal `address`, if the last list
+    /// said one.
+    pub(crate) fn folder(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .folders
+            .get(address)
+            .cloned()
+    }
+
     pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
         self.listing
             .lock()
@@ -343,6 +357,13 @@ impl StatusMailbox {
             .iter()
             .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
             .collect();
+        listing.folders = terminals
+            .iter()
+            .filter_map(|terminal| {
+                let folder = &terminal.foreground.as_ref()?.cwd;
+                (!folder.is_empty()).then(|| (terminal.address.clone(), folder.clone()))
+            })
+            .collect();
         listing.lives(terminals);
         listing.lost = terminals
             .iter()
@@ -358,6 +379,13 @@ impl StatusMailbox {
         listing.facts = facts;
         drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
+    }
+
+    /// Publishes one list as the poll does.
+    #[cfg(test)]
+    pub(crate) fn publish_list(&self, terminals: &[Terminal]) {
+        let statuses = self.note(terminals);
+        self.publish(statuses);
     }
 
     #[cfg(test)]

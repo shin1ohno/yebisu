@@ -240,6 +240,7 @@ enum QAIds {
     // Option B: the touch-and-hold link card (SmokeQA+UrlTouch.swift).
     static let urlCard = "qa.url-card"
     static let urlCardOpen = "qa.url-card.open"
+    static let urlCardCopy = "qa.url-card.copy"
     static let urlCardCopyPaste = "qa.url-card.copy-paste"
     static let urlCardCancel = "qa.url-card.cancel"
 }

@@ -51,8 +51,11 @@ pub(crate) struct Card {
     /// What an explicit hyperlink is drawn as, when its destination differs
     /// from what the pane shows; the card names both.
     pub(crate) label: Option<String>,
-    /// An explicit hyperlink's destination, literal, even when refused.
+    /// An explicit hyperlink's destination, literal, even when refused, or
+    /// the whole text of a refused link the pane shows.
     pub(crate) destination: Option<String>,
+    /// The path a refused file link names on the pane's host (`copy.rs`).
+    pub(crate) path: Option<String>,
     pub(crate) context: CardContext,
 }
 
@@ -96,12 +99,12 @@ impl Card {
         }
     }
 
-    /// The destination the card shows: the proven address, or an explicit
-    /// hyperlink's literal destination.
+    /// The destination the card shows: the proven address, the path Copy
+    /// Path copies, or the literal destination.
     pub(crate) fn shown_target(&self) -> Option<&str> {
         match &self.proof {
             Proof::Proven(url) => Some(url),
-            _ => self.destination.as_deref(),
+            _ => self.path.as_deref().or(self.destination.as_deref()),
         }
     }
 }
@@ -230,7 +233,7 @@ impl Smoke {
 
     /// Whether `card` may still act: nothing blocks a card, and the context
     /// read now at its point is the one it was shown in.
-    fn url_card_current(&self, card: &Card, window: Option<&Window>) -> bool {
+    pub(super) fn url_card_current(&self, card: &Card, window: Option<&Window>) -> bool {
         self.url_card_blocker(window).is_none()
             && self
                 .url_card_context(card.context.point())
@@ -246,6 +249,19 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.url_card_show(at, true, window, cx)
+    }
+
+    /// Shows the card for the link at `at`: `held` while a finger still
+    /// presses it, or ready at once for a pointer's secondary click and a
+    /// Command press (`open.rs`), which end where they begin.
+    pub(crate) fn url_card_show(
+        &mut self,
+        at: Point<Pixels>,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // A new press replaces any card, whatever it becomes.
         self.revoke_url_card(None);
         if self.url_card_blocker(Some(window)).is_some() {
@@ -257,7 +273,20 @@ impl Smoke {
         let Some(surface) = self.terminal.coherent_frame().map(|(_, surface)| surface) else {
             return false;
         };
-        let destination = explicit_destination(&surface, context.cell);
+        let refused = context.link.as_ref().filter(|link| {
+            !link.unproven && !context.hyperlink && matches!(link.target, Target::Refused(_))
+        });
+        let destination = explicit_destination(&surface, context.cell)
+            .or_else(|| refused.map(|link| drawn_text(&surface, link).replace(' ', "")));
+        let path = match &context.link {
+            Some(Link {
+                target: Target::Refused(Refusal::Path),
+                ..
+            }) => destination
+                .as_deref()
+                .and_then(|text| super::copy::path(text, self.link_folder(&context).as_deref())),
+            _ => None,
+        };
         let (proof, label) = match &context.link {
             Some(
                 link @ Link {
@@ -285,10 +314,11 @@ impl Smoke {
         let token = self.terminal.url_actions.next_token();
         let mut card = Card {
             token,
-            held: true,
+            held,
             proof,
             label,
             destination,
+            path,
             context,
         };
         if card.proof == Proof::Resolving
@@ -564,7 +594,7 @@ impl Smoke {
     /// The card's state for QA and the observation log: the token, phase
     /// and the target's host, length and digest, never the address itself
     /// outside QA.
-    fn url_card_receipt(&mut self, event: &'static str) {
+    pub(super) fn url_card_receipt(&mut self, event: &'static str) {
         let card = self.terminal.url_actions.card.as_ref();
         let target = card.and_then(Card::shown_target).map(str::to_owned);
         let summary = serde_json::json!({
@@ -627,24 +657,31 @@ fn label(surface: &PaneSurfaceFrame, link: &Link, hyperlink: bool) -> Option<Str
     if !hyperlink {
         return None;
     }
-    let frame = &surface.frame;
-    let width = usize::from(frame.width);
-    let text: String = link
-        .rows()
-        .flat_map(|(row, columns)| {
-            let start = usize::from(row) * width;
-            frame
-                .cells
-                .get(start + usize::from(columns.start)..start + usize::from(columns.end))
-                .unwrap_or_default()
-                .iter()
-                .map(super::shown)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let text = text.trim().to_owned();
+    let text = drawn_text(surface, link).trim().to_owned();
     match &link.target {
         Target::Web(url) if *url == text => None,
         _ => Some(text),
     }
+}
+
+/// The text the pane shows in the cells of `link`, its rows joined.
+pub(super) fn drawn_text(surface: &PaneSurfaceFrame, link: &Link) -> String {
+    let frame = &surface.frame;
+    let width = usize::from(frame.width);
+    link.rows()
+        .flat_map(|(row, columns)| {
+            let start = usize::from(row) * width;
+            let cells = frame
+                .cells
+                .get(start + usize::from(columns.start)..start + usize::from(columns.end))
+                .unwrap_or_default();
+            // A wide glyph's second cell adds no blank to the text.
+            cells
+                .iter()
+                .zip(super::continuations(cells))
+                .filter(|(_, continuing)| !continuing)
+                .map(|(cell, _)| super::shown(cell))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }

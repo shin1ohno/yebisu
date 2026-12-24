@@ -6,7 +6,9 @@
 //! A press it takes reaches nothing else: no focus change, no selection, no
 //! keyboard request and no byte for the terminal. A press it does not take
 //! (no Command, or no link under it) goes on as before.
-use super::{Link, Refusal, Target, pane_hyperlink_at, pane_link_at, plain};
+use super::{
+    Link, Refusal, Target, pane_hyperlink_at, pane_link_at, plain, preview::hidden_target,
+};
 use crate::{actions::KeyStatus, app::Smoke};
 use gpui::{Context, MouseDownEvent, Pixels, Point, Window};
 use sha2::{Digest, Sha256};
@@ -47,6 +49,15 @@ impl Smoke {
                 } else {
                     self.refuse_link(&Refusal::Unproven);
                 }
+            }
+            // A label that is not the address, with no preview of it beside
+            // the pointer: the card names the address and asks first.
+            Some(ref link)
+                if hidden_target(&surface, link).is_some_and(|target| {
+                    self.terminal.link_hover.previewed.as_deref() != Some(target)
+                }) =>
+            {
+                return self.url_card_show(event.position, false, window, cx);
             }
             // Read across rows and not unproven: a wrap Herdr 2's soft-wrap
             // marks proved, which no row shows whole.
