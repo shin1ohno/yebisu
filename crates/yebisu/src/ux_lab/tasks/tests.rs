@@ -48,8 +48,8 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The question's screen as a terminal of `cols` columns shows it, one text.
-fn screen(agent: &AgentSpec, question: &Question, cols: u16) -> String {
+/// The rows a terminal of `cols` columns shows of a question.
+fn rows(agent: &AgentSpec, question: &Question, cols: u16) -> Vec<String> {
     let spec = AgentSpec {
         plan: vec![Step::Ask(question.clone())],
         past: Vec::new(),
@@ -57,8 +57,9 @@ fn screen(agent: &AgentSpec, question: &Question, cols: u16) -> String {
         ..agent.clone()
     };
     let mut agent = Agent::new(spec, "/home/owner/src/x", 0.0, &mut Vec::new());
-    let shown = plain(&agent.paint(true).replace("\x1b[?2026", "\x1b[2026"));
-    squeezed(&shown.replace(['│', '\r', '\n'], " "))
+    let shown = plain(&agent.paint(true));
+    let row = |row: &str| squeezed(&row.replace('│', " "));
+    shown.split("\r\n").map(row).collect()
 }
 
 #[test]
@@ -122,11 +123,15 @@ fn every_question_can_be_decided_from_its_screen() {
                     asked += 1;
                     assert!(setup.truth.agents.contains(&place));
                     for cols in [54, 80, 124] {
-                        let text = screen(agent, question, cols);
+                        let rows = rows(agent, question, cols);
+                        let text = rows.join(" ");
                         let read =
                             |m: &&Meant| m.after_reading.iter().all(|w| text.contains(w.as_str()));
                         let fits: Vec<_> = meant.iter().filter(read).collect();
                         assert_eq!(fits.len(), 1, "{name} {seed} {cols}: {text}\n{fits:?}");
+                        // Each of the words stands in one row.
+                        let in_row = |w: &String| rows.iter().any(|row| row.contains(w.as_str()));
+                        assert!(fits[0].after_reading.iter().all(in_row), "{cols}: {rows:?}");
                         // What the owner means is what the fleet calls right.
                         let option = question.want.map(|want| question.options[want - 1].clone());
                         assert_eq!(fits[0].option, option);
