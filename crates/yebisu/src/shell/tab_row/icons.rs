@@ -13,6 +13,10 @@ pub(in crate::shell) enum Icon {
     PopoverArrow,
 }
 
+/// The line of the Split right icon between its two halves: a pane beside
+/// the other, so it stands upright. Split down needs an icon of its own.
+pub(in crate::shell) const SPLIT_RIGHT_LINE: [(f32, f32); 2] = [(10., 4.), (10., 16.)];
+
 impl Icon {
     // Canvas icon sizes: Main.dc.html:149–158, :185–189; Selection.dc.html:92;
     // ModsMax.dc.html:191; Shortcuts.dc.html:63.
@@ -54,7 +58,7 @@ impl Icon {
                     Self::NewTab => lines(&[&[(10., 4.), (10., 16.)], &[(4., 10.), (16., 10.)]]),
                     Self::Split => lines(&[
                         &[(3., 4.), (17., 4.), (17., 16.), (3., 16.), (3., 4.)],
-                        &[(10., 4.), (10., 16.)],
+                        &SPLIT_RIGHT_LINE,
                     ]),
                     Self::More => {
                         for x in [5., 10., 15.] {

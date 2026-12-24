@@ -23,8 +23,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TouchDragEvent, TouchPhase, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, rgb,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TouchDragEvent, TouchPhase, WeakEntity,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 
 const CONFIRM_WIDTH: f32 = 300.;
@@ -369,23 +369,6 @@ impl Smoke {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left)
-                    && this.shell.panes.drag.is_some()
-                {
-                    this.resize_move(event.position);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    if let Err(error) = this.resize_release(event.position) {
-                        this.terminal.live.status = error.to_string();
-                    }
-                    cx.notify();
-                }),
             );
         // A finger's drag: claimed here, never the terminal's scroll.
         let front_layers = self.front_layers.clone();
@@ -398,6 +381,7 @@ impl Smoke {
                     hitbox
                 },
                 move |_, hitbox, window, _| {
+                    follow_pointer(&owner, window);
                     window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
                             || !hitbox.is_hovered_at(event.start_position, window)
@@ -527,6 +511,38 @@ impl Smoke {
         );
         layer.child(bar).into_any_element()
     }
+}
+
+/// A held line follows the pointer anywhere in the window and is let go
+/// wherever the button is (#1820): the bar over the layer, the sidebar and
+/// other blocking elements are not the layer's to hover.
+fn follow_pointer(owner: &WeakEntity<Smoke>, window: &mut Window) {
+    let mover = owner.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let _ = mover.update(cx, |this, cx| {
+            if this.shell.panes.drag.is_some() {
+                this.resize_move(event.position);
+                cx.notify();
+            }
+        });
+    });
+    let owner = owner.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+            return;
+        }
+        let _ = owner.update(cx, |this, cx| {
+            if this.shell.panes.drag.is_some() {
+                if let Err(error) = this.resize_release(event.position) {
+                    this.terminal.live.status = error.to_string();
+                }
+                cx.notify();
+            }
+        });
+    });
 }
 
 /// A line's two ends in window points.
