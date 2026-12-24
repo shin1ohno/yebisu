@@ -56,10 +56,10 @@ pub fn parse(name: &str) -> Result<ClientPaneInputEvent> {
         "pageup" => ClientKeyCode::PageUp,
         "right" => ClientKeyCode::Right,
         "space" => ClientKeyCode::Char(' '),
-        "tab" if modifiers & SHIFT != 0 => ClientKeyCode::BackTab,
-        "tab" => ClientKeyCode::Tab,
         "up" => ClientKeyCode::Up,
         // keep-sorted end
+        "tab" if modifiers & SHIFT != 0 => ClientKeyCode::BackTab,
+        "tab" => ClientKeyCode::Tab,
         _ => {
             let mut chars = rest.chars();
             match (chars.next(), chars.as_str()) {

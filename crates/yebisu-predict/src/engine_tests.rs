@@ -339,3 +339,32 @@ fn a_painted_caret_moves_with_the_guess() {
         [(3, "b".to_owned(), false), (4, " ".to_owned(), true)]
     );
 }
+
+/// The app sleeps until `deadline`: one that stays in the past would spin.
+#[test]
+fn a_tick_always_moves_the_deadline() {
+    let hidden = |rows: &[&str]| {
+        let mut page = Page::new(rows, 0, 0);
+        page.cursor.visible = false;
+        page
+    };
+    for lost_caret in [false, true] {
+        let mut desk = at_known_prompt();
+        desk.text("abc");
+        if lost_caret {
+            let page = hidden(&["menu", "one", "two"]);
+            assert!(desk.engine.frame(desk.now, &page, Hint::default()).is_ok());
+        }
+        desk.engine.received(desk.now, desk.engine.counters().keys);
+        for _ in 0..8 {
+            let Some(due) = desk.engine.deadline() else {
+                break;
+            };
+            desk.now = due.max(desk.now);
+            desk.engine.tick(desk.now);
+            assert!(desk.engine.deadline().is_none_or(|next| next > desk.now));
+        }
+        assert_eq!(desk.engine.deadline(), None);
+        assert_eq!(desk.drawn(), "");
+    }
+}

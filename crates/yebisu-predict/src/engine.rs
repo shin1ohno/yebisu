@@ -159,7 +159,7 @@ impl Engine {
     }
 
     /// Time passed without a key or a frame. Returns true when the overlay
-    /// changed.
+    /// changed. Afterwards `deadline` is later than `now`, or none.
     pub fn tick(&mut self, now: Duration) -> bool {
         if self.deadline().is_none_or(|deadline| now < deadline) {
             return false;
@@ -167,21 +167,32 @@ impl Engine {
         let before = self.overlay.clone();
         if self.expired(now) {
             self.swallowed(now);
-        } else {
+        }
+        if self.missed_since().is_some_and(|since| since <= now) {
             self.relock(now, false);
+            if self.missed_since().is_some_and(|since| since <= now) {
+                // No line was found on this screen: wait for another one.
+                self.unlock();
+            }
         }
         self.draw();
         before != self.overlay
     }
 
-    /// When `tick` next has something to do, if it does.
-    pub fn deadline(&self) -> Option<Duration> {
-        let missed = self
-            .lock
+    /// When a screen that fits no guess stops counting as half drawn.
+    fn missed_since(&self) -> Option<Duration> {
+        self.lock
             .as_ref()
             .and_then(|lock| lock.missed)
-            .map(|since| since + HALF_DRAWN);
-        [missed, self.expiry()].into_iter().flatten().min()
+            .map(|since| since + HALF_DRAWN)
+    }
+
+    /// When `tick` next has something to do, if it does.
+    pub fn deadline(&self) -> Option<Duration> {
+        [self.missed_since(), self.expiry()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// What to draw over the confirmed screen; `None` draws it as it is.
@@ -516,7 +527,9 @@ impl Engine {
         }
         if count == self.pending.len() {
             self.relock(now, false);
-            return;
+            if self.pending.len() < count {
+                return;
+            }
         }
         self.blame(count);
         self.pending.drain(..count);
