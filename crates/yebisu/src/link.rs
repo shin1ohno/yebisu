@@ -219,6 +219,25 @@ impl Drop for Link {
     }
 }
 
+/// Adds the typed text `next` to `last`, so that a fast run of letters waits as
+/// one event. A control character stays its own event: programs read a Return
+/// inside a run of text as a pasted line break.
+pub(crate) fn join_typed(
+    last: &mut sheprd_client::protocol::ClientPaneInputEvent,
+    next: &sheprd_client::protocol::ClientPaneInputEvent,
+) -> bool {
+    use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+    let (TextCommit(last), TextCommit(next)) = (last, next) else {
+        return false;
+    };
+    let plain = |text: &str| !text.contains(char::is_control);
+    let joins = plain(last) && plain(next);
+    if joins {
+        last.push_str(next);
+    }
+    joins
+}
+
 /// The most events, and the most bytes of typed text, a `HeldInput` keeps.
 const HELD_EVENTS: usize = 64;
 pub(crate) const HELD_TEXT: usize = 16 * 1024;
@@ -255,16 +274,13 @@ impl HeldInput {
             if held > 0 && held + text.len() > HELD_TEXT {
                 return false;
             }
-            // A control character stays its own event: programs read a Return
-            // inside a run of text as a pasted line break.
-            let plain = |text: &str| !text.contains(char::is_control);
-            if let Some(TextCommit(last)) = self.fifo.back_mut()
-                && plain(last)
-                && plain(text)
-            {
-                last.push_str(text);
-                return true;
-            }
+        }
+        if self
+            .fifo
+            .back_mut()
+            .is_some_and(|last| join_typed(last, &event))
+        {
+            return true;
         }
         if self.fifo.len() >= HELD_EVENTS {
             return false;
