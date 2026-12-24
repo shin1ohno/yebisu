@@ -13,15 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The same five variants on four hosts, each in another place of the order.
-          - name: a
-            blocks: 'baseline:300 runner:420 noanim:420 trace:360 balance:420'
-          - name: b
-            blocks: 'noanim:420 balance:420 baseline:300 runner:420 trace:360'
-          - name: c
-            blocks: 'trace:360 baseline:300 balance:420 noanim:420 runner:420'
-          - name: d
-            blocks: 'runner:420 trace:360 balance:420 baseline:300 noanim:420'
+          # The guard as fix/qa-idle-guard has it: with a count leaked on purpose, and on natural stalls.
+          - name: final-1
+            blocks: 'leak:60 leak-runner:300 runner:900 baseline:300'
+          - name: final-2
+            blocks: 'runner:900 leak-runner:300 baseline:300'
     name: measure (${{ matrix.name }})
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer

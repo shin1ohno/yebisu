@@ -1,67 +1,6 @@
-import ObjectiveC
 import XCTest
 
-/// Pilot (never merged). XCTest waits for the app's animations before and after every event, and one
-/// lost stop inside UIKit makes each of those waits last 60 s. This gives the animation half a limit;
-/// when it is reached, the rest of that app process goes on without it. The event loop half keeps
-/// XCTest's own limit.
-enum QAIdleGuard {
-    static let limit = 10.0
-    private(set) static var stuck = Set<Int32>()
-    private static var seen = Set<Int32>()
-
-    /// nil when installed, else the private name this Xcode no longer has.
-    static func install() -> String? {
-        typealias Wait = @convention(c) (NSObject, Selector, Bool, Bool, Bool) -> Void
-        typealias Pid = @convention(c) (NSObject, Selector) -> Int32
-        typealias Get = @convention(c) () -> Double
-        typealias Put = @convention(c) (Double) -> Void
-        let wait = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:usingActivity:isPreEvent:")
-        let pid = NSSelectorFromString("processID")
-        let finished = NSSelectorFromString("animationsHaveFinished")
-        let bundle = NSSelectorFromString("bundleID")
-        guard let type = NSClassFromString("XCUIApplicationProcess") else { return "XCUIApplicationProcess" }
-        guard let method = class_getInstanceMethod(type, wait) else { return "\(wait)" }
-        let encoding = method_getTypeEncoding(method).map { String(cString: $0) } ?? ""
-        guard encoding == "v28@0:8B16B20B24" else { return "\(wait) encoded \(encoding)" }
-        guard let pidMethod = class_getInstanceMethod(type, pid) else { return "processID" }
-        guard let finishedMethod = class_getInstanceMethod(type, finished),
-              method_getTypeEncoding(finishedMethod).map({ String(cString: $0) }) == "B16@0:8" else { return "animationsHaveFinished" }
-        guard class_getInstanceMethod(type, bundle) != nil else { return "bundleID" }
-        let all = UnsafeMutableRawPointer(bitPattern: -2)
-        guard let get = dlsym(all, "_XCTApplicationStateTimeout") else { return "_XCTApplicationStateTimeout" }
-        guard let put = dlsym(all, "_XCTSetApplicationStateTimeout") else { return "_XCTSetApplicationStateTimeout" }
-        let original = unsafeBitCast(method_getImplementation(method), to: Wait.self)
-        let processID = unsafeBitCast(method_getImplementation(pidMethod), to: Pid.self)
-        typealias Ask = @convention(c) (NSObject, Selector) -> Bool
-        let animationsFinished = unsafeBitCast(method_getImplementation(finishedMethod), to: Ask.self)
-        let timeout = unsafeBitCast(get, to: Get.self)
-        let setTimeout = unsafeBitCast(put, to: Put.self)
-        let block: @convention(block) (NSObject, Bool, Bool, Bool) -> Void = { process, animations, activity, pre in
-            let id = processID(process, pid)
-            guard animations, seen.contains(id) else {
-                seen.insert(id)
-                return original(process, wait, animations, activity, pre)
-            }
-            original(process, wait, false, activity, pre)
-            guard !stuck.contains(id) else { return }
-            let before = timeout()
-            setTimeout(limit)
-            let start = Date()
-            original(process, wait, true, false, pre)
-            let took = Date().timeIntervalSince(start)
-            setTimeout(before)
-            guard took >= limit - 0.5 else { return }
-            let done = animationsFinished(process, finished)
-            let name = process.perform(bundle)?.takeUnretainedValue() as? String ?? "?"
-            if !done { stuck.insert(id) }
-            print("QA-IDLE-\(done ? "SLOW" : "STUCK") {\"bundle\":\"\(name)\",\"pid\":\(id),\"pre\":\(pre),\"waited\":\(took)}")
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-        return nil
-    }
-}
-
+/// Pilot (never merged): repeats the step that stalls and prints one line per cycle for run.py.
 final class IdlePilotQA: XCTestCase {
     private var app: XCUIApplication!
     private var qa: QAAx!
@@ -91,7 +30,7 @@ final class IdlePilotQA: XCTestCase {
         let variant = environment["IDLE_PILOT_VARIANT"] ?? "baseline"
         let guarded = variant.hasSuffix("runner")
         if guarded {
-            let missing = QAIdleGuard.install()
+            let missing = QAIdleGuard.missing
             print("PILOT GUARD \(missing ?? "installed")")
             if missing != nil { return }
         }
@@ -151,10 +90,8 @@ final class IdlePilotQA: XCTestCase {
         fields["tap"] = tap
         if stopWhenStalled, stalled(tap) { return fields.merging(["at": "tap", "stalled": true]) { $1 } }
         fields["tap_closed"] = pasteMenu.waitForNonExistence(timeout: 3)
-        let id = Int32(state.launch)
         let long = ([escape, tap] + clicks).max() ?? 0
         fields["keyboard_after"] = qa.read()?.keyboard ?? -1
-        fields["stuck"] = QAIdleGuard.stuck.contains(id)
         fields["stalled"] = stalled(long)
         fields["issues"] = issues.count - before
         return fields

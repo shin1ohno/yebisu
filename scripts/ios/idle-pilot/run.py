@@ -25,7 +25,7 @@ OUT = ROOT / "target/idle-pilot"
 APP = "com.shin1ohno.yebisu"
 MODES = {"noanim": "noanim", "trace": "trace", "balance": "balance", "leak": "leak", "leak-runner": "leak"}
 STALL = "App animations complete notification not received"
-SHOWN = ("PILOT ", "QA-IDLE-STUCK", STALL, "Test Case", "rror:")
+SHOWN = ("PILOT ", "QA-IDLE-", STALL, "Test Case", "rror:")
 APP_EVENTS = ("stuck", "cleared", "freed-open", "double-start", "balanced", "animations", "leaked", "hook")
 
 
@@ -76,7 +76,14 @@ def inactive(variant, lines, app):
 
 def summary(lines):
     """What one block's output says: cycles, stalls and the longest and median event times."""
-    records = [json.loads(line.split("PILOT ", 1)[1]) for line in lines if "PILOT {" in line]
+    records, stuck = [], set()
+    for line in lines:
+        if "QA-IDLE-STUCK {" in line:
+            stuck.add(json.loads(line.split("QA-IDLE-STUCK ", 1)[1])["pid"])
+        elif "PILOT {" in line:
+            records.append(json.loads(line.split("PILOT ", 1)[1]))
+            if records[-1]["kind"] == "cycle":
+                records[-1]["stuck"] = records[-1].get("pid") in stuck
     cycles = [r for r in records if r["kind"] == "cycle" and "error" not in r]
     events = sorted(value for r in cycles for value in [r.get("escape", 0), r.get("tap", 0), *r["clicks"]] if value)
     return {
@@ -91,6 +98,8 @@ def summary(lines):
         "stalled_cycles": sum(r["stalled"] for r in cycles),
         "stall_lines": sum(STALL in line for line in lines),
         "guard_hits": sum("QA-IDLE-STUCK" in line for line in lines),
+        "late": sum("QA-IDLE-LATE" in line for line in lines),
+        "caught_event_max": max((value for r in cycles if r["stuck"] for value in [r.get("escape", 0), r.get("tap", 0), *r["clicks"]]), default=None),
         "event_median": events[len(events) // 2] if events else None,
         "event_max": events[-1] if events else None,
         "done": any(r["kind"] == "done" for r in records),
