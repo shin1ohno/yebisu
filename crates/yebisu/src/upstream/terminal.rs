@@ -128,12 +128,21 @@ pub(crate) fn cell_background(cell: &CellData, theme: &Theme) -> u32 {
 /// whose program chose the same colour twice, stay unreadable on purpose.
 pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     let (fg, bg) = chosen_colors(cell, theme);
-    let concealed =
-        cell.modifier & HIDDEN != 0 || (fg == bg && !is_default(cell.fg) && !is_default(cell.bg));
-    if concealed || crate::terminal_contrast::is_drawing(&cell.symbol) {
+    if concealed(cell, theme) || crate::terminal_contrast::is_drawing(&cell.symbol) {
         return (fg, bg);
     }
     (crate::terminal_contrast::readable(fg, bg), bg)
+}
+
+/// Whether the program of `cell` means its text not to be seen. The colours
+/// are compared as chosen: dimming rounds the same colour to two. A 24-bit
+/// text colour that is the theme's background is no coincidence, the program
+/// asked for that background; an ANSI black on black is.
+fn concealed(cell: &CellData, theme: &Theme) -> bool {
+    let chosen = !is_default(cell.fg) && (!is_default(cell.bg) || cell.fg >> 24 == 2);
+    cell.modifier & HIDDEN != 0
+        || chosen
+            && color(cell.fg, theme.foreground, theme) == color(cell.bg, theme.background, theme)
 }
 
 fn chosen_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {

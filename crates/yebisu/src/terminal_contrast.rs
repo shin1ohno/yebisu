@@ -86,6 +86,7 @@ pub(crate) fn is_drawing(symbol: &str) -> bool {
     symbol.chars().next().is_some_and(|ch| {
         matches!(ch,
             '\u{2500}'..='\u{259f}'
+            | '\u{25e2}'..='\u{25e5}'
             | '\u{2800}'..='\u{28ff}'
             | '\u{e0b0}'..='\u{e0d7}'
             | '\u{1fb00}'..='\u{1fbff}')

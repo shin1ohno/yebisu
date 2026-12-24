@@ -55,12 +55,19 @@ fn issue_173_every_theme_draws_coloured_text_readably() {
             colored(ansi(4), ansi(2), HIDDEN),
             colored(ansi(4), ansi(4), 0),
             colored(ansi(0), ansi(0), 0),
+            colored(ansi(4), ansi(4), DIM),
+            colored(ansi(4), ansi(4), REVERSED),
+            colored((2 << 24) | theme.background, 0, 0),
         ] {
             let (fg, bg) = cell_colors(&hidden, &theme);
-            assert_eq!(fg, bg, "{hidden:?} is revealed");
+            // Dimming rounds each channel down by one at most.
+            let close = [16, 8, 0]
+                .into_iter()
+                .all(|shift| ((fg >> shift) & 0xff).abs_diff((bg >> shift) & 0xff) <= 1);
+            assert!(close, "{hidden:?} is revealed: {fg:06x} on {bg:06x}");
         }
         // Drawing meets the colours beside it, so it keeps its own.
-        for symbol in ["│", "█", "░", "⣿", "\u{e0b0}", "\u{1fb15}"] {
+        for symbol in ["│", "█", "░", "⣿", "◢", "\u{e0b0}", "\u{1fb15}"] {
             let drawing = CellData {
                 symbol: symbol.into(),
                 ..colored(ansi(4), ansi(2), 0)
