@@ -133,3 +133,9 @@ src/base/SocketHandler.hpp, src/base/BackedReader.cpp and BackedWriter.cpp, and
 the packet crypto and proofs of src/base/CryptoHandler.cpp. No code is copied;
 PROVENANCE.tsv records the sources. No upstream NOTICE file was present at that
 revision.
+
+The UX lab's browser build (scripts/ux-lab/web/) carries patches for the Rust
+standard library, Zed's gpui_web, alacritty_terminal and herdr-gpui, and
+compiles patched copies of them. scripts/ux-lab/web/NOTICE.md names their
+authors, revisions, licences and the changes. Nothing of it is in the shipped
+app.

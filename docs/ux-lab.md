@@ -32,9 +32,12 @@ scripts/ux-lab/lab.py            build a lab from the working tree or any commit
 scripts/ux-lab/virtual_clock.c   simulated time for every thread
 scripts/ux-lab/gpui-lab.patch    exposes what a frame drew; behaviour unchanged
 scripts/ux-lab/tournament.py     designs, seeds, racing, ranking, report
+scripts/ux-lab/web/              the same app in a browser; the comparison page
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs host.rs               agents on a plan; a machine on a socket
   screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
+  search_view.rs                 stand-in for UIKit's search panel
+  web.rs                         the browser's entry, compiled only there
   person/                        timing, noticing, reading, slips, decisions
   tasks/                         tasks, their success and their errors
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
@@ -107,3 +110,34 @@ back times and mistakes. Until then every report says "public timing data".
 - `mind/` pursues a `Goal` through `Screen` alone:
   `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
 - `person/` knows how long acts take and how they fail; it knows no goal.
+
+## In a browser
+
+The complete app also runs as WebAssembly in a page, with the same simulated
+fleet in the same module, so that the owner can try two designs on an iPad.
+
+```
+export YEBISU_UX_WORK=/somewhere/with/10/GB  NODE_PATH=$(npm root -g)
+W=$YEBISU_UX_WORK/web
+python3 scripts/ux-lab/web/build.py --name web [--commit REV] [--quick] --out $W/app
+python3 scripts/ux-lab/web/site.py --app $W/app --out $W/site
+node scripts/ux-lab/web/tools/posters.js $W/site        # the page's two pictures
+node scripts/ux-lab/web/tools/tour.js $W/site $W/tour chromium new
+node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # after a --quick build
+```
+
+- `tree.py` turns a copy of the app into the browser tree. `cfg(ux_web)` joins
+  the predicates that already let host tests build the app's code. Rules do
+  that, and the few edits stop the build when they no longer fit.
+- `parts.py` prepares patched copies of std, GPUI's browser platform,
+  herdr-gpui and alacritty_terminal at the versions the app pins
+  (`web/NOTICE.md`), and downloads wasm-bindgen and Binaryen by sha256.
+- The app blocks real threads; a page has one. The patched std makes every
+  thread a coroutine that Asyncify can take off its stack while it waits.
+- `link.py` leaves drawing code out of Asyncify, or the file is too large. That
+  list is judged by name, and a wrong entry corrupts memory without a message.
+  Run `tools/stacks.js` after changes to threads or to the list.
+- Different from the iPad: UIKit's parts are missing or stand-ins (search panel,
+  edit menu, key row, rename field), Inter stands in for SF, and the browser
+  has its own keyboard. The page is for trying a design, not for IME, hardware
+  keyboards or final times.

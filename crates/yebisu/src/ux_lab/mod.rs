@@ -13,6 +13,8 @@ mod host;
 mod screen;
 mod search_view;
 mod sight;
+#[cfg(ux_web)]
+pub(crate) mod web;
 
 use sheprd_core_client::CoreBackend;
 use std::sync::{Mutex, PoisonError};
