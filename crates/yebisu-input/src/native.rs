@@ -103,7 +103,6 @@ impl<T: Clone + PartialEq> Core<T> {
             }
         } else if !text.is_empty() {
             self.note_typing(&text);
-            let by_hardware = !self.awaited.is_empty();
             let place = self.typed_at(&text);
             if place != self.place {
                 // The first letter of a composition for a place that is gone
@@ -115,7 +114,7 @@ impl<T: Clone + PartialEq> Core<T> {
                     age: Age::Fresh,
                 });
             } else {
-                self.start_composition(range, &text, selected, by_hardware, keys, &mut out);
+                self.start_composition(range, &text, selected, keys, &mut out);
             }
         }
         self.run_late(keys, &mut out);
@@ -159,7 +158,6 @@ impl<T: Clone + PartialEq> Core<T> {
         range: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        by_hardware: bool,
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) {
@@ -190,7 +188,6 @@ impl<T: Clone + PartialEq> Core<T> {
                 }
             }
         }
-        self.by_hardware = by_hardware;
         self.set_marked(range, text, selected);
     }
 
@@ -252,7 +249,6 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Nowhere => {}
         }
-        self.by_hardware = false;
         if over {
             self.prefix.clear();
         }
@@ -449,14 +445,23 @@ impl<T: Clone + PartialEq> Core<T> {
             return true;
         }
         self.settle(None, out);
-        if self
-            .settled
-            .as_ref()
-            .is_some_and(|settled| settled.is(text))
-            && !pressed
-        {
-            self.settled = None;
-            return true;
+        if pressed {
+            return false;
+        }
+        if let Some(settled) = &mut self.settled {
+            if settled.is(text) {
+                self.settled = None;
+                return true;
+            }
+            // The first part of it: the rest is still to come.
+            if !settled.echo
+                && !text.is_empty()
+                && let Some(rest) = settled.whole().strip_prefix(text)
+            {
+                settled.prefix.clear();
+                settled.text = rest.into();
+                return true;
+            }
         }
         false
     }
