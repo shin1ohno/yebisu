@@ -19,6 +19,8 @@ pub enum Error {
     AlreadySent,
     #[error("{0} is not ready")]
     NotReady(&'static str),
+    #[error("this SSH target cannot be used: {0}")]
+    Target(&'static str),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
