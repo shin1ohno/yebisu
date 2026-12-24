@@ -36,6 +36,27 @@ pub(crate) enum Banner {
     Other,
 }
 
+/// Programs that run an editor and keep their own name in front.
+fn hides_editor(name: &str) -> bool {
+    matches!(
+        name,
+        "bash"
+            | "crontab"
+            | "doas"
+            | "fish"
+            | "gh"
+            | "git"
+            | "hg"
+            | "jj"
+            | "ssh"
+            | "sudo"
+            | "svn"
+            | "tmux"
+            | "visudo"
+            | "zsh"
+    )
+}
+
 /// The program that draws this screen, if its keys are known.
 pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<Kind> {
     if hint.alternate_screen == Some(false) {
@@ -67,7 +88,9 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
             && (1..grid.cols.min(6)).all(|x| grid.blank(x, y))
     };
     let filled = (0..last).rev().take(4).filter(|&y| fills(y)).count() >= 2;
-    if filled || banner(grid) == Banner::Insert {
+    // The mode line alone is not enough: an agent's input box has one too.
+    let hides = name.is_none_or(hides_editor);
+    if filled || hides && banner(grid) == Banner::Insert {
         // Neovim asks for a cursor shape as it starts, vim does not.
         let shaped = grid.caret.is_some_and(|caret| caret.shape != 0);
         return Some(match before {

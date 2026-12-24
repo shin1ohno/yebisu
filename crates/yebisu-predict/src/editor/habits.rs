@@ -31,7 +31,6 @@ pub(crate) enum Above {
 /// once it is proven, or where the program always does it that way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Act {
-    // keep-sorted start
     /// An arrow key while typing.
     Arrow,
     /// A line under one that opens or leaves a block, as deep as the window
@@ -89,7 +88,6 @@ pub(crate) enum Act {
     Type,
     /// Backspace takes this many blanks, a level of the code's indent.
     Unindent(u8),
-    // keep-sorted end
 }
 
 /// `o` indents as enter does. Only the sign of a comment may differ.

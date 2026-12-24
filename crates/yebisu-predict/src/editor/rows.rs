@@ -13,37 +13,37 @@ use crate::{
 use std::sync::Arc;
 use unicode_width::UnicodeWidthChar;
 
-/// Ex commands that ask nothing and stay in the editor.
-const PLAIN: [&str; 26] = [
-    // keep-sorted start
-    "b",
-    "bn",
-    "bnext",
-    "bp",
-    "close",
-    "e",
-    "edit",
-    "new",
-    "noh",
-    "nohlsearch",
-    "on",
-    "only",
-    "se",
-    "set",
-    "setlocal",
-    "sort",
-    "sp",
-    "split",
-    "tabnew",
-    "up",
-    "update",
-    "vs",
-    "vsplit",
-    "w",
-    "wa",
-    "write",
-    // keep-sorted end
-];
+/// Whether an ex command asks nothing and stays in the editor.
+fn asks_nothing(word: &str) -> bool {
+    matches!(
+        word,
+        "b" | "bn"
+            | "bnext"
+            | "bp"
+            | "close"
+            | "e"
+            | "edit"
+            | "new"
+            | "noh"
+            | "nohlsearch"
+            | "on"
+            | "only"
+            | "se"
+            | "set"
+            | "setlocal"
+            | "sort"
+            | "sp"
+            | "split"
+            | "tabnew"
+            | "up"
+            | "update"
+            | "vs"
+            | "vsplit"
+            | "w"
+            | "wa"
+            | "write"
+    )
+}
 
 impl Stepper<'_> {
     /// Starts typing a command or a pattern after `prompt`.
@@ -255,5 +255,5 @@ fn plain(entry: &Line) -> bool {
         .split(|c: char| !c.is_ascii_alphabetic())
         .next()
         .unwrap_or("");
-    PLAIN.contains(&word) && !text.contains('|')
+    asks_nothing(word) && !text.contains('|')
 }
