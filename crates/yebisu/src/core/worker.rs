@@ -74,6 +74,7 @@ pub(super) fn run(
     let (stop, input_epoch, column, writes_ready) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
+    let copies = super::clipboard::of(&backend);
     let storage = store::LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -644,6 +645,8 @@ pub(super) fn run(
             if !qa_drained {
                 changed |= poll::drain(&mut active, &mut pass, &mut epoch)?;
             }
+            // Before a pane whose program just ended leaves the tab.
+            copies.deliver(&saved.ids, inbox);
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         if let Some(qa) = &qa
@@ -758,6 +761,8 @@ pub(super) fn run(
                     publish_sessions(session_list, epoch, &sessions);
                     published_epoch = Some(epoch);
                 }
+                // Not yet taken: the newer view keeps them.
+                live.clipboard = std::mem::take(&mut inbox.clipboard);
                 *inbox = live;
             }
         } else if let Some(error) = command_error

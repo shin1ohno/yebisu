@@ -1,3 +1,4 @@
+pub(crate) mod copies;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod pane_names;
@@ -8,7 +9,7 @@ use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
     terminal_painter::TerminalPainter, theme::Theme,
 };
-use gpui::{AnyElement, ClipboardItem, Context, div, font, prelude::*, rgb};
+use gpui::{AnyElement, Context, div, font, prelude::*, rgb};
 use sheprd_client::{ConnectOptions, ConnectTarget};
 
 /// The accessibility label of the terminal input area's QA mark.
@@ -293,10 +294,9 @@ impl Smoke {
             }
             return;
         }
+        self.settle_copies();
         if let Some(mut live) = self.terminal.link.take_update() {
-            for text in live.clipboard.drain(..) {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+            self.write_copies(&mut live, cx);
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);

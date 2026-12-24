@@ -2,6 +2,7 @@
 mod attach;
 #[cfg(test)]
 mod attach_tests;
+pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -926,9 +927,9 @@ fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
     if enabled {
         let (stream, accounting, lost) = history_transport::Observed::new(stream);
         history_transport::register(accounting, lost)?;
-        return Ok(history::backend(sheprd_core_client::Core::over(stream)?));
+        return clipboard::over(stream);
     }
-    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
+    clipboard::over(stream)
 }
 
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;

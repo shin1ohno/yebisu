@@ -182,6 +182,15 @@ impl Link {
         result.clipboard = clipboard;
         Some(result)
     }
+    /// Drops the copies nobody took yet; false while the reader holds the
+    /// mailbox.
+    pub fn drop_copies(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard.clear();
+        true
+    }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
     }
