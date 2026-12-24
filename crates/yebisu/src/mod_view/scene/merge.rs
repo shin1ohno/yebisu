@@ -78,6 +78,9 @@ fn is_plain(node: &SceneNode) -> bool {
     node.kind == Kind::Text
         && node.click.is_none()
         && node.key.is_none()
+        && node.hover.is_none()
+        && node.size.is_none()
+        && node.layout.is_none()
         && node.children.is_empty()
         && node.view.is_none()
         && node.look == Look::default()

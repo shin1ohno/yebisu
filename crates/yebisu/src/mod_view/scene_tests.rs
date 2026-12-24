@@ -60,17 +60,17 @@ fn r1_every_fixture_passes_the_renderers_receiving_rules() {
 #[test]
 fn r1_a_name_outside_the_reflection_tables_is_refused_by_the_renderer() -> Result<()> {
     let unknown = Op::Callback {
-        name: "on_hover".into(),
+        name: "on_drop".into(),
         id: yebisu_mod_wire::Counter(3),
     };
     let publish = publication(1, 1, vec![with(Component::Div, None, &[], vec![unknown])])?;
     let mut session = Session::new()?;
     // A runner whose tables differ: it encodes what this renderer never listed.
     let mut theirs = tables();
-    theirs.callbacks.insert("on_hover".into());
+    theirs.callbacks.insert("on_drop".into());
     let bytes = session.encode_with(publish, &theirs)?;
     let result = session.adopt_bytes(&bytes);
-    assert_eq!(result, Err(Error::UnsupportedOp("on_hover".into())));
+    assert_eq!(result, Err(Error::UnsupportedOp("on_drop".into())));
     Ok(())
 }
 

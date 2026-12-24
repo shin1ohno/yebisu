@@ -56,11 +56,12 @@ fn r7_keys_go_to_the_last_tapped_key_node_only() {
 
 #[test]
 fn r7_a_new_generation_drops_the_focused_node() {
+    // One that is still there keeps the keys (`report_tests.rs`, #1464).
     let mut state = state(Fixture::Form);
     assert!(state.hit(Hit::Tap(2)));
-    let mut next = Fixture::Form
+    let mut next = Fixture::Nested
         .adopt()
-        .unwrap_or_else(|e| panic!("form: {e}"));
+        .unwrap_or_else(|e| panic!("nested: {e}"));
     next.generation = 2;
     state.install(Ok(next));
     assert_eq!(state.focused, None);

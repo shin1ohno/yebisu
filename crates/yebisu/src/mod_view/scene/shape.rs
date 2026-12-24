@@ -269,6 +269,10 @@ fn plain(node: &SceneNode, gap: bool) -> bool {
         && node.look.group_hover.is_none()
         && node.click.is_none()
         && node.key.is_none()
+        && node.hover.is_none()
+        && node.size.is_none()
+        && node.layout.is_none()
+        && node.entity.is_none()
         && node.children.is_empty()
         && (roomless || absolute)
 }

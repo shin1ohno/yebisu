@@ -1,7 +1,7 @@
 //! What a node has beyond its box: its label for a screen reader, the styles
 //! it takes under the pointer, its picture or shape, and the placeholder of a
 //! component yebisu cannot draw.
-use super::{Hit, Route, picture, shape};
+use super::{Hit, Painter, Route, picture, shape};
 use crate::{
     mod_view::{
         Kind, ModViewState, Scene, SceneNode, Style,
@@ -25,19 +25,19 @@ const FROSTED: u32 = 0xE0;
 pub(super) fn node(
     mut element: Stateful<Div>,
     index: usize,
-    scene: &Scene,
     node: &SceneNode,
-    state: &ModViewState,
+    painter: &Painter,
 ) -> Stateful<Div> {
+    let scene = &painter.scene;
     if let Some((role, label)) = node.spoken() {
         element = element.role(role).aria_label(label);
     }
     element = placed(element, &node.style);
-    if !state.inert() {
-        element = states(element, scene, &node.look, state.pointer);
+    if !painter.inert {
+        element = states(element, scene, &node.look, painter.pointer);
     }
     match node.kind {
-        Kind::Image | Kind::Svg => picture::draw(element, index, node, &state.pictures),
+        Kind::Image | Kind::Svg => picture::draw(element, index, node, &painter.pictures),
         Kind::Path => shape::draw(element, index, scene),
         Kind::Unknown(component) => element
             .debug_selector(move || format!("mod-unknown-{index}"))

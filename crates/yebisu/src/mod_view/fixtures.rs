@@ -215,7 +215,12 @@ impl Fixture {
 
     /// Encodes, adopts and converts the fixture in a fresh session.
     pub(crate) fn adopt(self) -> Result<Scene> {
-        Session::new()?.adopt(self.publish(1)?)
+        self.adopt_as("fixture")
+    }
+
+    /// The same, as the mod `name`.
+    pub(crate) fn adopt_as(self, name: &str) -> Result<Scene> {
+        Session::named(name)?.adopt(self.publish(1)?)
     }
 }
 
@@ -224,6 +229,7 @@ impl Fixture {
 pub(crate) struct Session {
     receiver: CopyReceiver,
     context: wire::ReceiveContext,
+    name: String,
     tables: wire::ValidationTables,
     host: wire::ResourceLedger,
     app: wire::ResourceLedger,
@@ -231,15 +237,20 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new() -> Result<Self> {
+        Self::named("fixture")
+    }
+
+    /// The session of the one copy of mod `name`.
+    pub(crate) fn named(name: &str) -> Result<Self> {
         let tables = tables();
         let limits = wire::NegotiatedLimits::default();
         let nonce = id(9)?;
         let copy = wire::CopyInfo {
-            id: "fixture".into(),
+            id: name.into(),
             incarnation: id(3)?,
             r#mod: wire::ModIdentity {
                 location: wire::ModLocation::HerdrApp,
-                name: "fixture".into(),
+                name: name.into(),
             },
         };
         let handshake = ClientHandshake::new(
@@ -266,6 +277,7 @@ impl Session {
         Ok(Self {
             receiver: CopyReceiver::new(context.clone(), limits.clone(), tables.clone())?,
             context,
+            name: name.into(),
             tables,
             host: wire::ResourceLedger::negotiated(&limits)?,
             app: wire::ResourceLedger::negotiated(&limits)?,
@@ -301,7 +313,7 @@ impl Session {
             host: &mut self.host,
             app: &mut self.app,
         };
-        let source = Source::of(self.receiver.context());
+        let source = Source::of(self.receiver.context(), &self.name);
         match self.receiver.adopt_bytes(bytes, &mut scopes) {
             Ok(adopted) => Scene::from_publish(source, adopted),
             Err(error) => Err(named(error, bytes, &self.tables)),
@@ -309,9 +321,19 @@ impl Session {
     }
 
     pub(crate) fn adopt(&mut self, publish: wire::Publish) -> Result<Scene> {
+        if let Some(error) = too_many_rows(&publish) {
+            return Err(error);
+        }
         let bytes = self.encode(publish)?;
         self.adopt_bytes(&bytes)
     }
+}
+
+/// The receiver refuses a longer list by the name of its limit alone.
+fn too_many_rows(publish: &wire::Publish) -> Option<Error> {
+    let rows = publish.list_manifests.iter().map(|list| list.item_count);
+    let most = rows.max().filter(|&rows| rows > wire::limits::LIST_ITEMS)?;
+    Some(Error::TooManyRows(most))
 }
 
 /// The receiver refuses an operation outside its tables without its name.
@@ -323,11 +345,15 @@ fn named(
 ) -> Error {
     if matches!(
         error,
-        yebisu_mod_renderer::Error::Wire(wire::Error::Unknown(_))
+        yebisu_mod_renderer::Error::Wire(wire::Error::Unknown(_) | wire::Error::Limit(_))
     ) && let Ok(envelope) = serde_json::from_slice::<wire::Envelope<wire::Publish>>(bytes)
-        && let Some(name) = tables::unlisted_op(&envelope.body, tables)
     {
-        return Error::UnsupportedOp(name.into());
+        if let Some(error) = too_many_rows(&envelope.body) {
+            return error;
+        }
+        if let Some(name) = tables::unlisted_op(&envelope.body, tables) {
+            return Error::UnsupportedOp(name.into());
+        }
     }
     error.into()
 }

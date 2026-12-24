@@ -1,0 +1,294 @@
+//! Lists of many rows: only what shows is laid out, the runner's scroll
+//! request is carried out exactly, and the offset is told.
+use super::draw_tests::{Host, SLOT_H, SLOT_W, SLOT_X, SLOT_Y, bounds, frame, host_scene, ok};
+use super::fixtures::{Session, dim, publication, style, with, with_list};
+use super::*;
+use gpui::{Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px};
+use yebisu_mod_wire::{
+    Component, Counter, EntityState, ListKind, ListSizes, Node, Point, Publish, ScrollRequest,
+    SubscriptionEvent,
+};
+
+type Drawn<'a> = (Entity<Host>, &'a mut VisualTestContext);
+
+/// `chain`, then a virtual list of rows this high, all of them sent.
+fn virtual_list(rev: u64, chain: Vec<Node>, heights: &[f64]) -> Publish {
+    let at = chain.len();
+    let rows: Vec<usize> = (at + 1..=at + heights.len()).collect();
+    let mut nodes = chain;
+    nodes.push(with(Component::VirtualList, None, &rows, vec![]));
+    nodes.extend(
+        rows.iter()
+            .map(|_| with(Component::Text, Some("row"), &[], vec![])),
+    );
+    let sizes = ListSizes::Sizes(heights.to_vec());
+    let publish = ok(publication(rev, rev, nodes));
+    ok(with_list(
+        publish,
+        at,
+        ListKind::Virtual,
+        heights.len(),
+        sizes,
+    ))
+}
+
+fn column() -> Node {
+    with(Component::VFlex, None, &[1], vec![ok(style("size_full"))])
+}
+
+fn scroll_state(publish: &mut Publish, id: &str, row: usize) {
+    for entity in &mut publish.entities_full {
+        entity.subscriptions.events = vec![SubscriptionEvent::Scroll];
+        if let EntityState::VirtualScroll { request, .. } = &mut entity.state {
+            *request = Some(ScrollRequest {
+                id: id.into(),
+                index: row,
+            });
+        }
+    }
+}
+
+fn follow(publish: &mut Publish) {
+    for entity in &mut publish.entities_full {
+        if matches!(entity.state, EntityState::VirtualScroll { .. }) {
+            entity.subscriptions.events = vec![SubscriptionEvent::Scroll];
+        }
+    }
+}
+
+fn scroll(cx: &mut VisualTestContext, y: f32) {
+    cx.simulate_event(ScrollEvent {
+        position: point(px(SLOT_X + 10.), px(SLOT_Y + 60.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+fn painted(cx: &mut VisualTestContext, index: usize) -> bool {
+    let name: &'static str = Box::leak(format!("mod-node-{index}").into_boxed_str());
+    cx.debug_bounds(name).is_some()
+}
+
+fn offsets(view: &Entity<Host>, cx: &mut VisualTestContext) -> Vec<(usize, f32)> {
+    let events = view.update(cx, |host, _| host.state.events.drain());
+    let offset = |event: &ModEvent| match event.kind {
+        EventKind::Scroll { y, .. } => Some((event.target, y)),
+        _ => None,
+    };
+    events.iter().filter_map(offset).collect()
+}
+
+#[gpui::test]
+fn issue_213_a_lazy_list_draws_the_rows_on_the_screen(cx: &mut TestAppContext) {
+    let root = with(Component::Div, None, &[1], vec![dim("h", 200.)]);
+    let publish = virtual_list(1, vec![root], &[28.; 50]);
+    let (view, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+    assert_eq!(view.read_with(cx, |host, _| host.state.error.clone()), None);
+    assert_eq!(frame(cx, 1).3, 200.);
+    // Rows 0 and 49 are nodes 2 and 51.
+    assert_eq!(frame(cx, 2).1, 0.);
+    assert!(!painted(cx, 51), "a row nobody sees was laid out");
+    scroll(cx, -5_000.);
+    assert!(painted(cx, 51));
+    let last = bounds(cx, 51);
+    assert_eq!(f32::from(last.top()) - SLOT_Y, 200. - 28.);
+    assert!(!painted(cx, 2));
+}
+
+#[gpui::test]
+fn issue_1148_the_asked_row_is_at_the_top(cx: &mut TestAppContext) {
+    let heights: Vec<f64> = [40., 60., 80.].into_iter().cycle().take(200).collect();
+    let publish = virtual_list(1, vec![column()], &heights);
+    let mut session = ok(Session::new());
+    let (view, cx) = host_scene(cx, ok(session.adopt(publish)));
+    view.update(cx, |host, _| host.size = (SLOT_W, 480.));
+    let end = 200. / 3. * 180. - 480.;
+    assert!(end > 11_000.);
+    let mut ask = |rev: u64, row: usize, cx: &mut VisualTestContext| {
+        let mut publish = virtual_list(rev, vec![column()], &heights);
+        scroll_state(&mut publish, &format!("request-{rev}"), row);
+        let scene = ok(session.adopt(publish));
+        view.update(cx, |host, cx| {
+            host.state.install(Ok(scene));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    ask(2, 101, cx);
+    // Row 101 is node 103.
+    let top = frame(cx, 103).1;
+    assert!(top.abs() < 0.5, "{top}");
+    assert!(!painted(cx, 102), "row 100 shows above the asked one");
+    assert_eq!(offsets(&view, cx), [(1, 6_040.)]);
+    // The person scrolls on; the same request does not pull the list back.
+    scroll(cx, -50.);
+    assert_eq!(offsets(&view, cx), [(1, 6_090.)]);
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(frame(cx, 103).1, -50.);
+    // From the end of the list it is the same place.
+    scroll(cx, -50_000.);
+    ask(3, 101, cx);
+    assert!(frame(cx, 103).1.abs() < 0.5);
+    ask(4, 199, cx);
+    let last = frame(cx, 201);
+    // It is 60 points high.
+    assert!((last.1 + 60. - 480.).abs() < 0.5, "{last:?}");
+}
+
+#[gpui::test]
+fn issue_828_the_runner_is_told_how_far_a_list_is_scrolled(cx: &mut TestAppContext) {
+    let chain = vec![
+        with(
+            Component::VFlex,
+            None,
+            &[1, 2],
+            vec![ok(style("size_full"))],
+        ),
+        with(Component::Text, Some("header"), &[], vec![dim("h", 24.)]),
+    ];
+    let mut publish = virtual_list(1, chain, &[20.; 100]);
+    follow(&mut publish);
+    let (view, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+    view.update(cx, |host, cx| {
+        host.size = (300., 400.);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(offsets(&view, cx), [], "an unmoved list was reported");
+    scroll(cx, -20.);
+    scroll(cx, -30.);
+    // Rows 1 and 2 are nodes 4 and 5: row 2 starts 10 points above the list.
+    assert!(!painted(cx, 4));
+    assert_eq!(frame(cx, 5).1, 24. - 10.);
+    let events = view.update(cx, |host, _| host.state.events.drain());
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].kind, EventKind::Scroll { x: 0., y: 50. });
+    let action = ok(events[0].to_action(1, "e".into(), "l".into()));
+    assert_eq!(action.kind, yebisu_mod_wire::ActionKind::Scroll);
+    assert_eq!(
+        (action.target, action.data.point),
+        (2, Some(Point { x: 0., y: 50. }))
+    );
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(offsets(&view, cx), [], "a redraw was reported");
+}
+
+#[gpui::test]
+fn issue_828_rows_of_unknown_height_take_the_height_they_have(cx: &mut TestAppContext) {
+    // Estimated at 10 points, really 30.
+    let rows: Vec<usize> = (2..102).collect();
+    let mut nodes = vec![column(), with(Component::List, None, &rows, vec![])];
+    nodes.extend(
+        rows.iter()
+            .map(|_| with(Component::Text, Some("row"), &[], vec![dim("h", 30.)])),
+    );
+    let publish = ok(publication(1, 1, nodes));
+    let publish = ok(with_list(
+        publish,
+        1,
+        ListKind::Measured,
+        100,
+        ListSizes::Estimate(10.),
+    ));
+    let (_, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+    assert_eq!((frame(cx, 2).1, frame(cx, 3).1), (0., 30.));
+    // The end is found in a few steps, and then nothing is under it.
+    for _ in 0..12 {
+        scroll(cx, -5_000.);
+    }
+    let last = frame(cx, 101);
+    assert_eq!((last.1 + last.3, last.3), (SLOT_H, 30.));
+    // Going up, rows that come in do not move the ones that show.
+    let before = frame(cx, 95).1;
+    scroll(cx, 45.);
+    assert_eq!(frame(cx, 95).1, before + 45.);
+}
+
+#[gpui::test]
+fn issue_1743_ten_thousand_rows_cost_only_what_shows(cx: &mut TestAppContext) {
+    let nodes = |rows: usize| {
+        let sent: Vec<usize> = (2..2 + rows).collect();
+        let mut nodes = vec![column(), with(Component::VirtualList, None, &sent, vec![])];
+        nodes.extend(
+            sent.iter()
+                .map(|_| with(Component::Text, Some("row"), &[], vec![])),
+        );
+        nodes
+    };
+    let list = |rows: usize| {
+        let sizes = ListSizes::Sizes(vec![24.; rows]);
+        let publish = ok(publication(1, 1, nodes(40)));
+        ok(with_list(publish, 1, ListKind::Virtual, rows, sizes))
+    };
+    let (view, vcx) = host_scene(cx, ok(ok(Session::new()).adopt(list(10_000))));
+    let content = view.read_with(vcx, |host, _| {
+        let scene = host
+            .state
+            .scene
+            .clone()
+            .unwrap_or_else(|| panic!("no scene"));
+        let list = scene.nodes[1]
+            .list
+            .clone()
+            .unwrap_or_else(|| panic!("no list"));
+        host.state.lists.view(&list).content(&list, 0.)
+    });
+    assert_eq!(content, 240_000.);
+    assert!(painted(vcx, 2) && !painted(vcx, 40));
+    // Deep in the rows that were not sent the list still says so.
+    scroll(vcx, -100_000.);
+    let said = vcx
+        .debug_bounds("mod-list-unsent-1")
+        .unwrap_or_else(|| panic!("blank rows say nothing"));
+    assert_eq!(f32::from(said.top()), SLOT_Y);
+    // One row more is refused by the pinned wire; the notice names why.
+    let refused = ok(Session::new()).adopt(list(10_001));
+    let words = "a list has 10001 rows; 10000 is the most";
+    assert_eq!(
+        refused.map(|_| ()).map_err(|e| e.to_string()),
+        Err(words.into())
+    );
+}
+
+#[test]
+fn issue_1743_a_longer_list_is_named_from_the_bytes_of_the_runner() {
+    let mut session = ok(Session::new());
+    let publish = virtual_list(1, vec![column()], &[24.; 2]);
+    let bytes = ok(session.encode(publish));
+    let text = String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}"));
+    let longer = text.replace("\"item_count\":2", "\"item_count\":10001");
+    assert_ne!(text, longer);
+    let refused = session.adopt_bytes(longer.as_bytes());
+    assert_eq!(refused, Err(Error::TooManyRows(10_001)));
+}
+
+#[test]
+fn a_kept_list_starts_where_the_runner_has_it() {
+    let mut publish = virtual_list(1, vec![column()], &[20.; 100]);
+    for entity in &mut publish.entities_full {
+        if let EntityState::VirtualScroll {
+            offset,
+            content_rev,
+            ..
+        } = &mut entity.state
+        {
+            *offset = Point { x: 0., y: 300. };
+            *content_rev = Counter(2);
+        }
+    }
+    let scene = ok(ok(Session::new()).adopt(publish));
+    let list = scene.nodes[1]
+        .list
+        .clone()
+        .unwrap_or_else(|| panic!("no list"));
+    let lists = Lists::default();
+    let fork = {
+        assert_eq!(lists.view(&list).handle.offset().y, px(-300.));
+        lists.fork()
+    };
+    lists.view(&list).handle.set_offset(point(px(0.), px(-10.)));
+    assert_eq!(fork.view(&list).handle.offset().y, px(-300.));
+}

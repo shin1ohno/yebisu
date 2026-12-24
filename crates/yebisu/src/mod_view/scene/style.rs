@@ -18,6 +18,8 @@ pub(crate) struct Style {
     /// Text of this size at 100% app zoom, here and in what inherits it.
     pub(crate) text_size: Option<f32>,
     pub(crate) max_height: Option<f32>,
+    /// The text is cut after this many lines.
+    pub(crate) lines: Option<usize>,
     /// The node scrolls what does not fit it.
     pub(crate) scroll_x: bool,
     pub(crate) scroll_y: bool,
@@ -67,6 +69,7 @@ impl Style {
             "opacity" => self.opacity = Some(dimension(name, args)?.min(1.)),
             "backdrop_blur" => self.blur = Some(dimension(name, args)?),
             "max_h" => self.max_height = Some(dimension(name, args)?),
+            "line_clamp" => self.lines = Some(dimension(name, args)?.max(1.) as usize),
             "text_size" => {
                 let points = dimension(name, args)?;
                 self.text_size = Some(points.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end()));

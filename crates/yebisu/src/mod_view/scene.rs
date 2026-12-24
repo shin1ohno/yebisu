@@ -5,6 +5,7 @@ mod list;
 mod look;
 mod merge;
 mod picture;
+mod same;
 mod shape;
 mod source;
 mod style;
@@ -13,10 +14,11 @@ mod tint;
 mod window;
 
 pub(crate) use field::Field;
-pub(crate) use list::List;
+pub(crate) use list::{List, ScrollRequest};
 pub(crate) use look::{Look, unknown};
 pub(crate) use merge::Run;
 pub(crate) use picture::{Asset, Picture};
+pub(crate) use same::Same;
 pub(crate) use shape::{Shape, Spot, Step};
 pub(crate) use source::Source;
 pub(crate) use style::Style;
@@ -29,8 +31,8 @@ use super::{
     Error, Result,
     markdown::{Budget, Document},
     tables::{
-        CONTENT, GROUP_HOVER, ON_CLICK, ON_KEY_DOWN, OVERLAY_WINDOW, SCROLL_X, SCROLL_Y,
-        SCROLLABLE, TRIGGER,
+        CONTENT, GROUP_HOVER, ON_CLICK, ON_HOVER, ON_KEY_DOWN, ON_SIZE_CHANGE, ON_TEXT_LAYOUT,
+        OVERLAY_WINDOW, SCROLL_X, SCROLL_Y, SCROLLABLE, TRIGGER,
     },
 };
 use yebisu_mod_wire as wire;
@@ -85,6 +87,12 @@ pub(crate) struct SceneNode {
     pub(crate) click: Option<u64>,
     pub(crate) key: Option<u64>,
     pub(crate) look: Look,
+    pub(crate) hover: Option<u64>,
+    /// Wants the node's size, and the layout of its text.
+    pub(crate) size: Option<u64>,
+    pub(crate) layout: Option<u64>,
+    /// The only ID of a node that lasts over publications.
+    pub(crate) entity: Option<wire::EntityRef>,
     pub(crate) children: Vec<usize>,
 }
 
@@ -158,13 +166,6 @@ impl Scene {
         let view = self.node(index)?.view.as_ref()?;
         Some(&view.document)
     }
-
-    /// Whether the same runner published `other` after this scene. A runner
-    /// never reuses a generation, so an older one is an older publication.
-    pub(crate) fn precedes(&self, other: &Self) -> bool {
-        self.source == other.source
-            && (self.generation, self.pub_rev) < (other.generation, other.pub_rev)
-    }
 }
 
 fn kind(component: wire::Component) -> Kind {
@@ -203,7 +204,7 @@ impl Reader<'_> {
     fn node(&mut self, wire: &wire::Node) -> Result<SceneNode> {
         let kind = kind(wire.component);
         let list = (kind == Kind::List)
-            .then(|| List::of(wire, self.generation, self.manifests))
+            .then(|| List::of(wire, self.generation, self.manifests, &self.entities))
             .transpose()?;
         let field = (kind == Kind::Field)
             .then(|| Field::of(wire, &self.entities))
@@ -225,6 +226,10 @@ impl Reader<'_> {
                 shape: (kind == Kind::Path).then(Shape::default),
                 ..Look::default()
             },
+            hover: None,
+            size: None,
+            layout: None,
+            entity: wire.entity.clone(),
             children: wire.children.clone(),
         };
         let mut text = text::TextOps::default();
@@ -252,6 +257,9 @@ fn apply(node: &mut SceneNode, text: &mut text::TextOps, op: &wire::Op) -> Resul
             match name.as_str() {
                 ON_CLICK => node.click = Some(id.0),
                 ON_KEY_DOWN => node.key = Some(id.0),
+                ON_HOVER => node.hover = Some(id.0),
+                ON_SIZE_CHANGE => node.size = Some(id.0),
+                ON_TEXT_LAYOUT => node.layout = Some(id.0),
                 other => return Err(Error::UnsupportedOp(other.into())),
             }
             Ok(())

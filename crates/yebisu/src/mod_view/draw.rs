@@ -5,6 +5,7 @@ mod document;
 mod field;
 mod list;
 mod look;
+mod measure;
 mod picture;
 mod pointer;
 mod shape;
@@ -14,16 +15,19 @@ mod text;
 #[cfg(test)]
 pub(crate) use look::fill;
 
-use super::{Kind, ModViewState, Scene, SceneNode, Selection, Style, TextHit, TextView, notice};
+use super::{
+    Kind, Lists, ModViewState, Pictures, Scene, SceneNode, Selection, Style, TextHit, TextLayout,
+    TextView, notice,
+};
 use crate::shell::{style::text::BASE, text_size::TextPoints};
 use gpui::{
     AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Stateful, Window,
     div, prelude::*, px,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 /// What the drawn region reports to its owner.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Hit {
     /// A tap on node `index`, the innermost node with a callback under it.
     Tap(usize),
@@ -35,6 +39,16 @@ pub(crate) enum Hit {
     Link(String),
     /// A pointer came over the window, or a finger is used instead.
     Pointer(bool),
+    /// The pointer came over node `index`, or left it.
+    Hover(usize, bool),
+    /// Node `index` was laid out this wide and high.
+    Size(usize, f32, f32),
+    /// List `index` is drawn at this offset.
+    Scroll(usize, f32, f32),
+    /// The text of node `index` was laid out.
+    Layout(usize, TextLayout),
+    /// Rows came out at another height than expected.
+    Resized,
 }
 
 /// The owner's handler; it decides whether a hit becomes an event.
@@ -63,22 +77,24 @@ const FADED_OPACITY: f32 = 0.4;
 /// line when the latest publication was refused.
 pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> AnyElement {
     let inert = state.inert();
-    let scene = state.scene.as_deref();
-    if let Some(scene) = &state.scene {
+    let scene = state.scene.as_ref();
+    if let Some(scene) = scene {
         state.pictures.follow(scene);
     }
     let watch = look::watch(state, route.clone());
     let root = scene.and_then(|scene| {
         let painter = Painter {
-            scene,
-            state,
+            scene: scene.clone(),
+            pictures: state.pictures.clone(),
+            pointer: state.pointer,
             inert,
-            focus,
-            route: &route,
+            focus: focus.clone(),
+            route: route.clone(),
+            lists: state.lists.clone(),
             focused: state.focused,
             selection: state.selection,
             copy_on_select: state.copy_on_select,
-            units: Cell::new(UNITS),
+            units: Rc::new(Cell::new(UNITS)),
         };
         painter.node(scene.root, Room::REGION)
     });
@@ -179,20 +195,26 @@ impl Room {
     }
 }
 
-struct Painter<'a> {
-    scene: &'a Scene,
-    state: &'a ModViewState,
+/// Draws one frame. Its clones draw the rows of lists, once their place is
+/// known.
+#[derive(Clone)]
+struct Painter {
+    scene: Arc<Scene>,
+    pictures: Pictures,
+    /// A pointer is used, which can hover.
+    pointer: bool,
     inert: bool,
-    focus: &'a FocusHandle,
-    route: &'a Route,
+    focus: FocusHandle,
+    route: Route,
+    lists: Lists,
     focused: Option<usize>,
     selection: Option<Selection>,
     copy_on_select: bool,
-    /// What this frame may still draw of its text views.
-    units: Cell<usize>,
+    /// What this frame may still draw of its text views, with all clones.
+    units: Rc<Cell<usize>>,
 }
 
-impl Painter<'_> {
+impl Painter {
     fn node(&self, index: usize, room: Room) -> Option<AnyElement> {
         let node = self.scene.node(index)?;
         if node.kind == Kind::HoverCard {
@@ -207,7 +229,7 @@ impl Painter<'_> {
             _ => element,
         };
         element = styled(element, &node.style);
-        element = look::node(element, index, self.scene, node, self.state);
+        element = look::node(element, index, node, self);
         if let Some(text) = &node.text
             && !matches!(node.kind, Kind::Image | Kind::Svg | Kind::Unknown(_))
         {
@@ -223,19 +245,25 @@ impl Painter<'_> {
                 field,
                 room.text.with(&node.style),
                 node.style.height.is_some() || node.style.fill || node.style.grow,
-                caret.then_some(self.focus),
+                caret.then_some(&self.focus),
             );
         }
+        // A placeholder stands for all that is in it.
         let whole = !matches!(node.kind, Kind::Unknown(_));
-        let children = node
-            .children
-            .iter()
-            .filter(|_| whole)
-            .map(|&child| self.node(child, room.inside(node)));
         element = match &node.list {
-            Some(list) => list::rows(element, index, list, &node.style, room, children),
-            None => element.children(children.flatten()),
+            Some(list) => list::rows(element, index, node, list, room, self),
+            None => {
+                let children = node.children.iter().filter(|_| whole);
+                element.children(children.filter_map(|&child| self.node(child, room.inside(node))))
+            }
         };
+        element = measure::node(element, index, node, &self.route);
+        if !self.inert && node.hover.is_some() {
+            let route = self.route.clone();
+            element = element.on_hover(move |over, window, cx| {
+                route(Hit::Hover(index, *over), window, cx);
+            });
+        }
         if !self.inert && (node.click.is_some() || node.takes_keys()) {
             let route = self.route.clone();
             let focus = self.focus.clone();
@@ -253,7 +281,7 @@ impl Painter<'_> {
     }
 }
 
-impl Painter<'_> {
+impl Painter {
     fn text_view(
         &self,
         element: Stateful<Div>,
@@ -307,6 +335,9 @@ fn styled(mut element: Stateful<Div>, style: &Style) -> Stateful<Div> {
     }
     if style.scroll_y {
         element = element.overflow_y_scroll();
+    }
+    if let Some(lines) = style.lines {
+        element = element.line_clamp(lines);
     }
     if let Some(points) = style.text_size {
         element = element.text_points(points);

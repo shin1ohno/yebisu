@@ -50,6 +50,8 @@ fn issue_639_each_refusal_is_logged_once_by_a_static_code() {
         Error::UnsupportedOp("SECRET".into()),
         Error::StyleArgument("w".into()),
         Error::UnknownFixture("missing".into()),
+        Error::TooManyRows(10_001),
+        Error::Skipped("SECRET".into()),
     ];
     let mut state = ModViewState::default();
     let mut codes = recorded(|| {

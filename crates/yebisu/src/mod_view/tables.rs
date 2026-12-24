@@ -18,12 +18,13 @@ pub(crate) const STYLES: [(u16, &str); 9] = [
     (8, "visible"),
 ];
 /// Styles with one argument: dimensions in points and two colours.
-pub(crate) const PARAM_STYLES: [&str; 13] = [
+pub(crate) const PARAM_STYLES: [&str; 14] = [
     "backdrop_blur",
     "bg",
     "gap",
     "h",
     "left",
+    "line_clamp",
     "max_h",
     "opacity",
     "p",
@@ -90,6 +91,19 @@ pub(crate) const METHODS: [&str; 14] = [
 ];
 pub(crate) const ON_CLICK: &str = "on_click";
 pub(crate) const ON_KEY_DOWN: &str = "on_key_down";
+pub(crate) const ON_HOVER: &str = "on_hover";
+/// The node's size in the unit its `w` and `h` take.
+pub(crate) const ON_SIZE_CHANGE: &str = "on_size_change";
+/// A text's lines, height and whether they fit; the desktop has not named
+/// this one yet.
+pub(crate) const ON_TEXT_LAYOUT: &str = "on_text_layout";
+const CALLBACKS: [&str; 5] = [
+    ON_CLICK,
+    ON_KEY_DOWN,
+    ON_HOVER,
+    ON_SIZE_CHANGE,
+    ON_TEXT_LAYOUT,
+];
 
 pub(crate) fn tables() -> wire::ValidationTables {
     wire::ValidationTables {
@@ -103,10 +117,7 @@ pub(crate) fn tables() -> wire::ValidationTables {
             .chain(&PATH_STEPS)
             .map(|s| (*s).to_string())
             .collect(),
-        callbacks: [ON_CLICK, ON_KEY_DOWN]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+        callbacks: CALLBACKS.iter().map(|s| (*s).to_string()).collect(),
         actions: BTreeSet::new(),
         slots: [TRIGGER, CONTENT, GROUP_HOVER]
             .iter()
