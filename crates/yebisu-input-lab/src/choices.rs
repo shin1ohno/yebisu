@@ -1,7 +1,7 @@
 //! Which steps are possible in a state.
 use crate::{
     app::{Link, Name, Surface},
-    ghost::What,
+    ghost::{Token, What},
     machine::Machine,
     sim::Sim,
     step::{Key, Reset, Source, Step},
@@ -140,7 +140,8 @@ impl<M: Machine> Sim<M> {
                 steps.push(Step::Press(Key::Second));
             }
             if room
-                && free(Key::Letter)
+                && free(Key::Accent)
+                && !self.uikit.accented
                 && self.uikit.source == Source::Plain
                 && self.uikit.accent.is_none()
                 && !self.accent_used()
@@ -164,7 +165,9 @@ impl<M: Machine> Sim<M> {
                         .filter(|key| free(*key))
                         .map(Step::Press),
                 );
-                if !self.paste && free(Key::Paste) {
+                let pastes = |token: &&Token| matches!(token.what, What::Paste | What::PasteKey);
+                let pasting = self.ghost.tokens.iter().filter(pastes).count();
+                if !self.paste && pasting == 0 && free(Key::Paste) {
                     steps.push(Step::Press(Key::Paste));
                 }
             }
