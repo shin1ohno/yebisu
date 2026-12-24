@@ -263,6 +263,8 @@ UNRELATED = {
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
+    "network_path": "outside the checks: the route lookup of the auto-redial (core_redial.rs), whose policy is off on a "
+                    "QA launch",
     "notification_settings": "unreferenced",
     "notification_view": "outside the checks: notification banner, called from app.rs",
     "notifications": "delivery and sound; only notifications/preferences.rs is matched",
