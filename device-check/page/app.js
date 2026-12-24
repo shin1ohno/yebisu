@@ -4,6 +4,7 @@ import { HANDS } from "./hands.js";
 import { showItems } from "./items.js";
 
 const $ = id => document.getElementById(id);
+const kana = $("kana"); // never leaves the document: that would end a conversion
 const make = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children.filter(child => child != null && child !== false));
@@ -17,6 +18,8 @@ const wait = time => new Promise(done => setTimeout(done, time));
 let judge;
 let state;
 let tape = [];
+let order = []; // every gesture of the ten minutes
+let first = 0; // where this run began in it
 let playing = 0; // grows when a running demonstration must stop
 const answers = {};
 
@@ -33,18 +36,24 @@ function step(request) {
   const attempt = state?.attempt;
   state = judge({ ms: ms(), ...request });
   for (const act of state.acts) ipad.act(act);
+  if (state.gesture && order.length) $("jump").value = state.gesture.id;
   if (state.gesture?.id !== gesture || state.attempt !== attempt) {
     for (const key of Object.keys(answers)) delete answers[key];
     ipad.settle();
+    if (state.stage?.id === "ime") ipad.upright();
     paint();
   }
 }
-function start() {
+function start(from = "") {
   playing++;
+  ipad.demo = null;
   ipad.reset();
   tape = [];
   state = undefined;
-  state = judge({ op: "start", ms: ms() });
+  state = judge({ op: "start", from, ms: ms() });
+  if (!order.length) order = state.gestures;
+  first = Math.max(0, order.findIndex(gesture => gesture.id === from));
+  if (state.stage?.id === "ime") ipad.upright();
   ipad.snapshot();
   for (const act of state.gesture.prepare ?? []) ipad.act(act);
   paint();
@@ -72,13 +81,13 @@ function paneOf(name, shell, active) {
   pane.onpointerdown = event => {
     event.preventDefault();
     ipad.tap();
-    $("kana").focus({ preventScroll: true });
+    kana.focus({ preventScroll: true });
   };
   return pane;
 }
 function draw() {
   const now = ipad.now;
-  $("screen").classList.toggle("turned", ipad.turned);
+  $("screen").classList.toggle("upright", !ipad.turned);
   const names = now.split ? ["p1", "p2"] : [now.focus];
   const panes = names.map(name => paneOf(name, now.panes[name], !now.popup && name === now.focus));
   $("panes").replaceChildren(...panes);
@@ -91,8 +100,7 @@ function draw() {
   // The input field sits at the cursor, so the visitor's own candidate window opens there.
   const cursor = $("cursor")?.getBoundingClientRect();
   const area = $("panes").getBoundingClientRect();
-  if (cursor) Object.assign($("kana").style, { left: `${cursor.left - area.left}px`, top: `${cursor.top - area.top}px` });
-  $("panes").append($("kana"));
+  if (cursor) Object.assign(kana.style, { left: `${cursor.left - area.left}px`, top: `${cursor.top - area.top}px` });
   showCandidates();
   const low = cursor && cursor.top - area.top < area.height * 0.5;
   $("card").classList.toggle("low", Boolean(low));
@@ -125,7 +133,7 @@ function paint() {
       make("div", {}, make("h3", { textContent: "記録が付きました" }),
         make("p", { textContent: `確認できた ${count("pass")}件、違った ${count("fail")}件、見ていない ${count("not_observed") + count("not_possible")}件。` })),
       make("p", { textContent: "これはブラウザでの試しなので、実機の結果としては数えません。" }),
-      make("footer", {}, make("div", { className: "btns" }, make("button", { textContent: "はじめから", onclick: start }))));
+      make("footer", {}, make("div", { className: "btns" }, make("button", { textContent: "はじめから", onclick: () => start() }))));
     return;
   }
   const minutes = Math.max(1, Math.round(state.secondsLeft / 60));
@@ -148,11 +156,11 @@ function paint() {
       ? make("button", { textContent: "失敗として記録して次へ", onclick: () => { playing++; ipad.demo = null; step({ op: "close", reason: null }); focusInput(); } })
       : make("button", { textContent: "今はできない", onclick: () => { playing++; ipad.demo = null; step({ op: "close", reason: "今はできない" }); focusInput(); } }));
   card.replaceChildren(
-    make("header", {}, make("span", { textContent: `${state.stage?.title ?? ""} · ${state.at + 1} / ${state.of}` }), make("span", { textContent: `残り 約${minutes}分` })),
+    make("header", {}, make("span", { textContent: `${state.stage?.title ?? ""} · ${first + state.at + 1} / ${order.length}` }), make("span", { textContent: `残り 約${minutes}分` })),
     make("div", {}, make("h3", { textContent: gesture.title }), list, gesture.text ? make("div", { className: "type", textContent: gesture.text }) : null),
     claims, ...asks, make("footer", {}, buttons));
 }
-const focusInput = () => $("kana").focus({ preventScroll: true });
+const focusInput = () => kana.focus({ preventScroll: true });
 
 // ---- what was recorded
 function say({ k, ...event }) {
@@ -179,7 +187,6 @@ function showTape() {
 
 // ---- the visitor's hands
 function listen() {
-  const kana = $("kana");
   let composing = false;
   const mine = () => { if (ipad.demo) { playing++; ipad.demo = null; } };
   kana.addEventListener("keydown", event => {
@@ -204,7 +211,9 @@ function listen() {
   });
   kana.addEventListener("input", event => { if (!event.isComposing) kana.value = ""; });
   $("demo").onclick = demonstrate;
-  $("restart").onclick = start;
+  $("restart").onclick = () => start();
+  $("jump").append(...order.map(({ id, title }, index) => make("option", { value: id, textContent: `${index + 1}. ${title}` })));
+  $("jump").onchange = event => { start(event.target.value); focusInput(); };
   $("fault").append(...Object.entries(FAULTS).map(([value, textContent]) => make("option", { value, textContent })));
   $("fault").onchange = event => { ipad.fault = event.target.value; };
 }
@@ -234,8 +243,8 @@ async function demonstrate() {
 
 try {
   judge = await loadJudge();
-  listen();
   start();
+  listen();
   draw();
   // Repaint only when something can be seen to have changed: a button must not move under a finger.
   let shown = "";

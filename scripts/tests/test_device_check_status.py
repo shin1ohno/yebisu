@@ -74,7 +74,8 @@ class State(unittest.TestCase):
     def test_a_hand_waits_for_the_session_and_is_open_without_a_gesture(self):
         self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"]), "session")
         self.assertEqual(self.now({"item": "a", "route": "device_auto"}, ["g"]), "automatic")
-        self.assertEqual(self.now({"item": "a", "route": "hand"}), "open")
+        self.assertEqual(self.now({"item": "a", "route": "hand"}), "planned")
+        self.assertEqual(status.state("a", {}, {}, {})[0], "open")
         self.assertEqual(self.now({"item": "a", "route": "real_host"}), "host")
 
     def test_a_failure_on_the_device_outranks_a_machine_proof(self):
@@ -97,7 +98,7 @@ class State(unittest.TestCase):
 
 class Page(unittest.TestCase):
     def test_names_are_replaced(self):
-        text = "cd /Users/someone/ManagedProjects/x/tools/just; ssh me@box.home.local; 100.1.2.3; me@100.1.2.3; 127.0.0.1"
+        text = "cd /Users/someone/ManagedProjects/x/tools/just; ssh me@box.home.local; 100.1.2.3; me@100.1.2.3; 127.0.0.1; チームAL9567565Uを、ホストpro-devへ、端末01234567-89AB-CDEF-0123-456789ABCDEFの"
         shown = status.redact(text)
         self.assertIsNone(status.FORBIDDEN.search(shown), shown)
         self.assertIn("127.0.0.1", shown)

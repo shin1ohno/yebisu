@@ -7,7 +7,7 @@ const make = (tag, props = {}, ...children) => {
 };
 export const STATES = {
   proven: "機械で証明済み", passed: "実機で合格", failed: "実機で不合格", session: "手で確かめる",
-  automatic: "実機で自動", host: "ホストが要る", to_prove: "証明を作る", decision: "判断が要る", open: "まだ割り当てなし",
+  automatic: "実機で自動", host: "ホストが要る", planned: "手が要る（案内は未作成）", to_prove: "証明を作る", decision: "判断が要る", open: "仕分け中",
 };
 const TOPICS = {
   ime: "日本語入力", keyboard: "キーボード", shortcut: "ショートカット", touch: "指の操作", selection: "選択", clipboard: "コピーと貼り付け",
@@ -29,7 +29,7 @@ export async function showItems() {
   const steps = new Set(rows.map(row => row.p)).size;
   const share = number => `${(100 * number / rows.length).toFixed(1)}%`;
   $("total").textContent = `文書の${steps}手順は、単一の観察にすると${rows.length.toLocaleString("ja")}件です。`;
-  for (const [id, states] of [["f-machine", ["proven"]], ["f-hand", ["session", "host"]], ["f-device", ["passed"]]]) {
+  for (const [id, states] of [["f-machine", ["proven"]], ["f-hand", ["session", "host", "planned"]], ["f-device", ["passed"]]]) {
     $(id).textContent = states.reduce((sum, state) => sum + count[state], 0).toLocaleString("ja");
   }
   const most = Math.max(...Object.values(count));

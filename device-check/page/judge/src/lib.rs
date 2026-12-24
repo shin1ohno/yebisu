@@ -56,21 +56,14 @@ fn run(request: &Value) -> Result<Value, String> {
     let mut slot = hold(&SESSION);
     if text("op") == "start" {
         let catalog = Catalog::shipped().map_err(|error| error.to_string())?;
-        let until = text("until").to_owned();
-        let mut open = true;
-        let catalog = match until.as_str() {
-            "" => catalog,
-            _ => {
-                let mut keep = Vec::new();
-                for gesture in &catalog.gestures {
-                    if open {
-                        keep.push(gesture.id.clone());
-                    }
-                    open &= gesture.id != until;
-                }
-                catalog.select(|gesture| keep.contains(&gesture.id))
-            }
-        };
+        // The page can begin at any gesture; the app always begins at the first.
+        let from = text("from");
+        let first = catalog.gestures.iter().position(|gesture| gesture.id == from);
+        let kept: Vec<String> = catalog.gestures[first.unwrap_or(0)..]
+            .iter()
+            .map(|gesture| gesture.id.clone())
+            .collect();
+        let catalog = catalog.select(|gesture| kept.contains(&gesture.id));
         let mut session = Session::new(catalog, ms);
         let acts = arrange(&mut session, ms);
         let state = describe(&session, acts);
@@ -136,6 +129,9 @@ fn describe(session: &Session, acts: Vec<Act>) -> Value {
         "standing": standing,
         "at": at,
         "of": of,
+        "gestures": session.catalog().gestures.iter()
+            .map(|gesture| json!({"id": gesture.id, "title": gesture.title}))
+            .collect::<Vec<_>>(),
         "secondsLeft": session.seconds_left(),
         "acts": acts,
         "results": session.results(),

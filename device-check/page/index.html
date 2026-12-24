@@ -32,7 +32,7 @@
           <div class="row"><span class="dot off"></span>練習用ホスト 2<small>Herdr 2 · 後半で使います</small></div>
         </aside>
         <div class="tabs"><span>1 · sh</span></div>
-        <div class="panes" id="panes"><textarea class="kana" id="kana" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="練習用の端末への入力"></textarea></div>
+        <div class="area"><div class="panes" id="panes"></div><textarea class="kana" id="kana" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="練習用の端末への入力"></textarea></div>
         <div class="status"><span id="where"></span><span>Shortcuts</span></div>
         <section class="card" id="card" aria-live="polite" aria-label="確認の案内">判定器を読み込んでいます。</section>
       </div>
@@ -42,6 +42,8 @@
         <h3>最初の10分を試す</h3>
         <p>端末をクリックして、ご自分のキーボードと日本語入力で進められます。判定しているのは、アプリに入る判定器と同じものです。</p>
         <div class="btns"><button type="button" id="demo">お手本の手で進める</button><button type="button" id="restart">はじめから</button></div>
+        <label for="jump">途中の動作から始める</label>
+        <select id="jump"></select>
         <label for="fault">わざと壊して、判定が気づくか見る</label>
         <select id="fault"></select>
       </div>
@@ -58,6 +60,11 @@
     <h2>あなたに必要なこと</h2>
     <ul class="needs">
 <!-- needs -->
+      <li><b>いまは何も要りません</b><span>実機を使う前に終えられる作業を先に進めています。準備ができたら、ここと会話でお知らせします。</span></li>
+      <li><b>署名の解除とインストールを1回</b><span>署名用キーチェーンをMacの画面で解除し、確認用の版をiPadに入れます。パスワードはMacの画面にだけ入れ、エージェントには渡しません。</span></li>
+      <li><b>iPadと約1時間</b><span>外付けキーボードが要ります。Pencilとトラックパッドは、手元にあれば使います。なければ、その項目だけ「今はできない」と記録します。</span></li>
+      <li><b>自由に使ってよいホストを1つ</b><span>本物のSSHとHerdrでしか確かめられない項目に使います。中身の準備はスクリプトで済むようにします。</span></li>
+      <li><b>古くなった記述への判断</b><span>手順書の316か所が、いまのアプリの画面や文言と食い違っています。内容が通じるものは読み替え、決めてほしいものだけを後で質問にまとめます。</span></li>
     </ul>
   </div>
 </section>
@@ -83,6 +90,9 @@
     <p style="margin-top:10px">「機械で証明済み」は、原文と同じ内容を確かめる証拠があり、わざと壊すとその証拠が失敗し、別の査読者が同意したものだけです。シミュレーターの結果は、日本語入力、外付けキーボード、指の操作の証明には使いません。このページで試した結果も数えません。</p>
     <ul class="log">
 <!-- log -->
+      <li><time>12月24日</time><span>最初の10分をこのページで試せるようにしました。14の動作で、わざと入れた6種類の故障に判定が気づきます。アプリ本体への組み込みは作業中で、iPadではまだ動いていません。</span></li>
+      <li><time>12月24日</time><span>手順を単独の観察に分け終えました。原文の引用と行番号つきで、文書の文が変わると検査が失敗します。</span></li>
+      <li><time>12月24日</time><span>過去の本物の不具合による検出力の測定は、作業中のエージェントに見せない別の組で準備しています。件数だけを後で載せます。</span></li>
     </ul>
   </div>
 </section>

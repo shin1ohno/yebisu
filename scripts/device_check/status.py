@@ -14,9 +14,10 @@ States
   session     the session asks for it; no result yet
   automatic   the app checks it alone during the session; no result yet
   host        needs the disposable host; no result yet
+  planned     needs a hand or the device, but no gesture asks for it yet
   to_prove    a machine can prove it, but the proof or its break is missing
   decision    the wording is out of date; the owner decides
-  open        nothing covers it yet
+  open        nobody has decided yet what can prove it
 """
 import argparse
 import json
@@ -32,7 +33,7 @@ ROOT = inventory.ROOT
 PROOFS = ROOT / "device-check" / "proofs"
 RESULTS = ROOT / "device-check" / "results"
 CATALOG = ROOT / "crates" / "yebisu-check" / "catalog" / "session.json"
-STATES = ("proven", "passed", "failed", "session", "automatic", "host", "to_prove", "decision", "open")
+STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "open")
 # What only a real device can show. A result from anywhere else is ignored.
 DEVICE = {"device", "mac"}
 HANDS = {"hand", "eye", "device_auto", "real_host"}
@@ -40,22 +41,23 @@ WAITING = {"hand": "session", "eye": "session", "device_auto": "automatic", "rea
 
 # Names that must not leave the repository's own documents, and what replaces them.
 REDACTIONS = (
+    # No \b: Japanese letters count as word characters, so a name next to one has no boundary.
     (re.compile(r"/Users/[A-Za-z0-9._-]+"), "~"),
     (re.compile(r"/home/[A-Za-z0-9._-]+"), "~"),
     (re.compile(r"~/ManagedProjects/[^\s`'\"]*tools/just"), "just"),
-    (re.compile(r"\b[A-Za-z0-9_]+@(?:[A-Za-z0-9-]+\.)+(?:local|home)\b"), "user@host"),
-    (re.compile(r"\b[A-Za-z0-9_]+@\d{1,3}(?:\.\d{1,3}){3}\b"), "user@address"),
-    (re.compile(r"\b(?:[A-Za-z0-9-]+\.)*home\.local\b"), "host"),
-    (re.compile(r"\b(?!127\.0\.0\.1\b)\d{1,3}(?:\.\d{1,3}){3}\b"), "address"),
-    (re.compile(r"\b(?:pro-dev|work-pro)\b"), "host"),
-    (re.compile(r"\bAL9567565U\b"), "TEAM"),
-    (re.compile(r"\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b"), "ID"),
-    (re.compile(r"\bcom\.shin1ohno\.yebisu\b"), "the app's bundle identifier"),
+    (re.compile(r"[A-Za-z0-9_]+@(?:[A-Za-z0-9-]+\.)+(?:local|home)(?![A-Za-z0-9])"), "user@host"),
+    (re.compile(r"[A-Za-z0-9_]+@\d{1,3}(?:\.\d{1,3}){3}(?!\d)"), "user@address"),
+    (re.compile(r"(?:[A-Za-z0-9-]+\.)*home\.local"), "host"),
+    (re.compile(r"(?<![\d.])(?!127\.0\.0\.1(?!\d))\d{1,3}(?:\.\d{1,3}){3}(?!\d)"), "address"),
+    (re.compile(r"(?:pro-dev|work-pro)"), "host"),
+    (re.compile(r"AL9567565U"), "TEAM"),
+    (re.compile(r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}"), "ID"),
+    (re.compile(r"com\.shin1ohno\.yebisu"), "the app's bundle identifier"),
     (re.compile(r"shin1ohno"), "owner"),
 )
 FORBIDDEN = re.compile(
     r"shin1ohno|home\.local|AL9567565U|pro-dev|work-pro|/Users/|/home/"
-    r"|\b(?!127\.0\.0\.1\b)\d{1,3}(?:\.\d{1,3}){3}\b|[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}")
+    r"|(?<![\d.])(?!127\.0\.0\.1(?!\d))\d{1,3}(?:\.\d{1,3}){3}(?!\d)|[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}")
 
 
 class StatusError(Exception):
@@ -124,7 +126,7 @@ def state(item, proofs, gestures, results):
     if latest and latest["status"] in ("pass", "fail"):
         return ("passed" if latest["status"] == "pass" else "failed"), ids, latest
     if record is None:
-        return "open", ids, latest
+        return ("session" if ids else "open"), ids, latest
     if proven(record):
         return "proven", ids, latest
     if record["route"] == "decision":
@@ -133,13 +135,13 @@ def state(item, proofs, gestures, results):
         return "to_prove", ids, latest
     if ids:
         return WAITING[record["route"]], ids, latest
-    return ("host" if record["route"] == "real_host" else "open"), ids, latest
+    return ("host" if record["route"] == "real_host" else "planned"), ids, latest
 
 
-def merge():
+def merge(catalog=CATALOG):
     parts = inventory.load()
     known = inventory.items(parts)
-    proofs, gestures = records(), asked()
+    proofs, gestures = records(), asked(catalog)
     for name in [*proofs, *gestures]:
         if name not in known:
             raise StatusError(f"{name} is not in the inventory")
@@ -198,8 +200,9 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", type=Path)
     parser.add_argument("--page", type=Path)
+    parser.add_argument("--catalog", type=Path, default=CATALOG)
     options = parser.parse_args(arguments)
-    merged = merge()
+    merged = merge(options.catalog)
     if options.json:
         options.json.write_text(json.dumps(merged, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
     if options.page:

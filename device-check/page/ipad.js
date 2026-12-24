@@ -13,6 +13,8 @@ export const FAULTS = {
   lose: "回転すると変換が消える",
 };
 const utf16 = text => text.length;
+const CELL = 8.4;
+const LINE = 20;
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Process", "Unidentified"]);
 const NAMES = {
   Enter: "enter", Backspace: "backspace", Escape: "escape", Tab: "tab", " ": "space",
@@ -39,7 +41,8 @@ export class Ipad {
     this.mark = null;
     this.fence = false;
     this.held = new Set();
-    this.turned = false;
+    this.turned = true; // landscape; the stage with conversions begins upright
+    this.indent = 0;
     this.lost = null;
     this.generation = 1;
   }
@@ -60,9 +63,19 @@ export class Ipad {
     this.record({ k: "keyboard", placement: "hidden", frame: { x: 0, y: 0, w: 0, h: 0 }, hardware: true });
     this.record({ k: "link", host: this.host, state: "connected", generation: this.generation });
   }
+  get columns() {
+    return this.turned ? 128 : 87;
+  }
+  // Portrait first, as the session asks for it; `turned` is landscape.
+  get area() {
+    return { x: 300, y: 72, w: this.columns * CELL, h: (this.turned ? 44 : 60) * LINE };
+  }
   geometry() {
-    const [width, height, columns, rows] = this.turned ? [1032, 1376, 118, 58] : [1376, 1032, 129, 44];
-    this.record({ k: "geometry", width, height, columns, rows, terminal: { x: this.turned ? 0 : 300, y: 72, w: columns * 8.4, h: rows * 20 } });
+    const [width, height] = this.turned ? [1376, 1032] : [1032, 1376];
+    this.record({ k: "geometry", width, height, columns: this.columns, rows: this.area.h / LINE, terminal: this.area });
+  }
+  upright() {
+    if (this.turned) this.rotate();
   }
   rotate() {
     this.turned = !this.turned;
@@ -115,13 +128,16 @@ export class Ipad {
   candidate() {
     if (!this.mark) return;
     const [start, end] = this.mark.selected ?? [0, utf16(this.mark.text)];
-    const cell = 8.4;
-    const width = text => [...text].reduce((sum, c) => sum + (c.codePointAt(0) > 0x2e7f ? 2 : 1), 0) * cell;
-    const cursor = { x: (this.turned ? 0 : 300) + 16, y: 72 + 24 * 20 };
-    const painted = { x: cursor.x + width(this.mark.text.slice(0, start)), y: cursor.y, w: width(this.mark.text.slice(start, end)), h: 20 };
-    const offered = this.fault === "caret" ? { ...painted, x: cursor.x } : painted;
-    const terminal = { x: this.turned ? 0 : 300, y: 72, w: 129 * cell, h: 44 * 20 };
-    this.record({ k: "candidate", range: [start, end], offered, painted, area: terminal });
+    const wide = text => [...text].reduce((sum, c) => sum + (c.codePointAt(0) > 0x2e7f ? 2 : 1), 0);
+    const area = this.area;
+    const first = 2 + this.indent;
+    // The place of a column that may have wrapped to the next line.
+    const place = column => ({ x: area.x + (column % this.columns) * CELL, y: area.y + (12 + Math.floor(column / this.columns)) * LINE });
+    const at = first + wide(this.mark.text.slice(0, start));
+    const room = this.columns - (at % this.columns);
+    const painted = { ...place(at), w: Math.max(1, Math.min(room, wide(this.mark.text.slice(start, end)))) * CELL, h: LINE };
+    const offered = this.fault === "caret" ? { ...painted, ...place(first) } : painted;
+    this.record({ k: "candidate", range: [start, end], offered, painted, area });
   }
   discard(why) {
     if (!this.mark) return;
@@ -131,7 +147,14 @@ export class Ipad {
     this.record({ k: "discard", field: "terminal", why });
   }
   // ---- keys
-  key(key, { ctrl = false, repeat = false, up = false, origin = "hardware" } = {}) {
+  // Text without a key: the emoji list, dictation.
+  insert(text) {
+    if (this.fence) return;
+    this.record({ k: "commit", field: "terminal", text, composing: false, accepted: true });
+    this.send(text);
+    this.draw();
+  }
+  key(key, { ctrl = false, repeat = false, up = false, released = false, origin = "hardware" } = {}) {
     if (MODIFIERS.has(key)) return false;
     const name = NAMES[key] ?? key.toLowerCase();
     const chord = ctrl ? `ctrl-${name}` : name;
@@ -140,10 +163,11 @@ export class Ipad {
     const say = outcome => this.record({ k: "key", phase, chord, origin, outcome });
     if (up) {
       if (!this.held.delete(name)) return false;
-      const held = this.chords?.get(name) ?? chord;
+      // The host is told about the key it saw pressed, whatever is still held.
+      const held = this.chords?.get(name);
       this.chords?.delete(name);
-      this.record({ k: "key", phase, chord: held, origin, outcome: "terminal" });
-      if (!printable || ctrl || this.now.report) this.sendKey(held, "up");
+      this.record({ k: "key", phase, chord: released ? name : (held ?? chord), origin, outcome: held ? "terminal" : "input_method" });
+      if (held && (!printable || held !== name || this.now.report)) this.sendKey(held, "up");
       if (this.fault === "repeat" && this.repeated === held) {
         this.record({ k: "key", phase: "repeat", chord: held, origin, outcome: "terminal" });
         this.sendKey(held, "repeat");
@@ -152,12 +176,10 @@ export class Ipad {
       return true;
     }
     this.held.add(name);
+    // While text is being converted UIKit keeps the press for the input method.
+    if (this.mark) return false;
     (this.chords ??= new Map()).set(name, chord);
     if (repeat) this.repeated = chord;
-    if (this.mark) {
-      say("input_method");
-      return false;
-    }
     if (this.fence) {
       say({ dropped: "fenced" });
       return true;
@@ -191,6 +213,12 @@ export class Ipad {
           this.host = act.host;
           this.record({ k: "link", host: act.host, state: "connected", generation: ++this.generation });
         }
+        Object.assign(this.now, { panes: { p1: new Shell(), p2: new Shell() }, focus: "p1", split: false, popup: null, report: false });
+        this.indent = 0;
+        this.settle();
+        break;
+      case "indent":
+        this.indent = this.columns - act.left;
         break;
       case "shell":
         for (const shell of [host.panes[host.focus]]) {
@@ -206,15 +234,15 @@ export class Ipad {
         host.report = act.on;
         break;
       case "focus_pane":
+        did(`focus_pane ${act.pane}`);
         host.split = true;
         if (host === this.now) this.discard("destination changed");
         host.focus = act.pane.split("/").pop();
-        did(`focus_pane ${act.pane}`);
         break;
       case "popup":
+        did(act.show ? "popup" : "popup_closed");
         if (host === this.now) this.discard("destination changed");
         host.popup = act.show ? new Shell() : null;
-        did(act.show ? "popup" : "popup_closed");
         break;
       case "auto":
         this.record({ k: "auto", name: act.name, ok: true, detail: "ページでは実行しません" });

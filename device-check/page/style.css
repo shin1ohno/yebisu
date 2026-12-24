@@ -9,7 +9,7 @@
 html{scroll-padding-top:16px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
 a{color:var(--link)}
-h1,h2,h3{line-height:1.25;margin:0;text-wrap:balance}
+h1,h2,h3{line-height:1.25;margin:0;text-wrap:balance;word-break:auto-phrase}
 h1{font-size:clamp(30px,4.6vw,48px);font-weight:900;letter-spacing:-.01em}
 h2{font-size:clamp(24px,3vw,34px);font-weight:900}
 h3{font-size:18px;font-weight:700}
@@ -28,9 +28,10 @@ button{min-height:44px;cursor:pointer}
 .figures dt{font-size:14px;color:var(--fieldsoft)}
 /* the iPad */
 .ipad{background:#07090c;border-radius:clamp(18px,2.6vw,34px);padding:clamp(8px,1.2vw,16px);box-shadow:0 1px 0 #ffffff33 inset,0 26px 50px -22px #00141c99}
+.ipad:has(.upright){max-width:752px;margin:0 auto}
 .screen{position:relative;display:grid;grid-template-columns:210px minmax(0,1fr);grid-template-rows:38px minmax(0,1fr) 36px;height:clamp(560px,64vw,740px);background:var(--a-bg);color:var(--a-text);border-radius:clamp(10px,1.5vw,20px);overflow:hidden;font-size:14px;line-height:1.5}
-.screen.turned{height:clamp(600px,82vw,900px);max-width:720px;margin:0 auto;grid-template-columns:minmax(0,1fr)}
-.screen.turned aside{display:none}
+.screen.upright{height:clamp(600px,82vw,900px);max-width:720px;margin:0 auto;grid-template-columns:minmax(0,1fr)}
+.screen.upright aside{display:none}
 .screen aside{grid-row:1/4;background:var(--a-surface);border-right:1px solid var(--a-raised);padding:10px 0;display:flex;flex-direction:column;gap:2px}
 .screen aside b{padding:0 14px 8px;font-size:15px}
 .screen aside i{font-style:normal;font-size:12px;color:var(--a-muted);padding:8px 14px 4px}
@@ -42,7 +43,8 @@ button{min-height:44px;cursor:pointer}
 .tabs{background:var(--a-surface);display:flex;border-bottom:1px solid var(--a-raised)}
 .tabs span{padding:8px 16px;border-bottom:2px solid var(--a-accent);background:#88c0d038;font-weight:700;font-size:13px}
 .status{background:var(--a-surface);border-top:1px solid var(--a-raised);padding:7px 14px;font-size:13px;display:flex;justify-content:space-between;gap:12px;color:var(--a-muted);white-space:nowrap;overflow:hidden}
-.panes{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);overflow:hidden}
+.area{position:relative;overflow:hidden}
+.panes{position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);overflow:hidden}
 .pane{position:relative;padding:12px 14px;overflow:hidden;font:15px/22px "Source Code Pro",Menlo,"Hiragino Sans","Noto Sans JP",monospace;display:flex;flex-direction:column;justify-content:flex-end;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .pane+.pane{border-left:1px solid var(--a-line)}
 .pane.idle{opacity:.55}
@@ -54,8 +56,8 @@ button{min-height:44px;cursor:pointer}
 .cand{position:absolute;z-index:4;background:#f4f4f6;color:#111;border-radius:9px;box-shadow:0 8px 24px #000a;padding:4px;font:15px/1.5 "Hiragino Sans","Noto Sans JP",sans-serif;pointer-events:none}
 .cand span{display:block;padding:2px 14px;border-radius:6px}.cand span:first-child{background:#0a66d8;color:#fff}
 /* the session's card */
-.card{position:absolute;z-index:3;left:12px;right:12px;top:10px;background:#23232bf7;border:1px solid var(--a-line);border-radius:14px;padding:12px 16px 14px;box-shadow:0 12px 30px #0009;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:8px 24px;max-height:72%;overflow:auto}
-.card.low{top:auto;bottom:10px}
+.card{position:absolute;z-index:3;left:222px;right:12px;top:48px;background:#23232bf7;border:1px solid var(--a-line);border-radius:14px;padding:12px 16px 14px;box-shadow:0 12px 30px #0009;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:8px 24px;max-height:72%;overflow:auto}
+.card.low{top:auto;bottom:46px}.screen.upright .card{left:12px;grid-template-columns:minmax(0,1fr)}
 .card header{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;color:var(--a-muted);font-size:13px}
 .card h3{color:#fff;font-size:18px;margin-bottom:4px}
 .card ol{margin:0;padding-left:1.4em}.card li{padding:1px 0}
@@ -78,7 +80,7 @@ button{min-height:44px;cursor:pointer}
 .bench .btns button,.bench select{background:var(--fieldink);color:var(--field);border:0;border-radius:10px;padding:8px 18px;min-height:48px;font-weight:700}
 .bench select{font-weight:500;padding-right:10px;max-width:100%}
 .bench label{display:block;font-size:14px;margin-top:10px}
-.tape{list-style:none;margin:0;padding:0;font:14px/1.5 "Source Code Pro",Menlo,"Hiragino Sans",monospace;min-height:12em}
+.tape{list-style:none;margin:8px 0 0;padding:0;font:14px/1.5 "Source Code Pro",Menlo,"Hiragino Sans",monospace;min-height:12em}
 .tape li{display:grid;grid-template-columns:4.4em 6em minmax(0,1fr);gap:8px;border-top:1px solid #0b1a2030;padding:3px 0;overflow-wrap:anywhere}
 .tape time{font-variant-numeric:tabular-nums;color:var(--fieldsoft)}
 /* what is needed */
@@ -87,7 +89,7 @@ button{min-height:44px;cursor:pointer}
 .needs b{display:block;font-size:18px}.needs span{color:var(--soft)}
 /* states */
 .bars{margin:20px 0 26px;display:grid;gap:6px}
-.bars button{display:grid;grid-template-columns:11.5em minmax(0,1fr) 7.5em;gap:14px;align-items:center;background:none;border:0;border-radius:8px;padding:4px 6px;text-align:left}
+.bars button{display:grid;grid-template-columns:14em minmax(0,1fr) 8.5em;gap:14px;align-items:center;background:none;border:0;border-radius:8px;padding:4px 6px;text-align:left}
 .bars button[aria-pressed=true]{background:var(--panel);box-shadow:0 0 0 2px var(--ink) inset}
 .bars i{display:block;height:18px;border-radius:3px;background:var(--soft);min-width:2px}
 .bars span:last-child{text-align:right;font-variant-numeric:tabular-nums}
@@ -96,12 +98,12 @@ button{min-height:44px;cursor:pointer}
 .tools input,.tools select{min-height:44px;border:1.5px solid var(--rule);border-radius:9px;background:var(--bg);padding:6px 12px;font-size:16px;max-width:100%}
 .tools input{flex:1 1 16em}
 .item{border-top:1px solid var(--rule)}
-.item summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:8.5em minmax(0,1fr) auto;gap:4px 14px;padding:11px 4px;align-items:baseline}
+.item summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:9.5em minmax(0,1fr) auto;gap:4px 14px;padding:11px 4px;align-items:baseline}
 .item summary::-webkit-details-marker{display:none}
 .item[open] summary{font-weight:700}
 .item small{color:var(--soft);font-size:13px;font-weight:400;overflow-wrap:anywhere}
 .tag{font-size:13px;font-weight:700;white-space:nowrap}
-.t-proven,.t-passed{color:var(--pass)}.t-failed{color:var(--fail)}.t-decision,.t-to_prove,.t-host{color:var(--wait)}.t-session,.t-automatic,.t-open{color:var(--soft)}
+.t-proven,.t-passed{color:var(--pass)}.t-failed{color:var(--fail)}.t-decision,.t-to_prove,.t-host{color:var(--wait)}.t-session,.t-automatic,.t-planned,.t-open{color:var(--soft)}
 .item dl{margin:0 0 16px;padding:12px 16px;background:var(--panel);border-radius:10px;display:grid;grid-template-columns:7em minmax(0,1fr);gap:6px 14px;font-size:15px}
 .item dt{color:var(--soft)}.item dd{margin:0;overflow-wrap:anywhere}
 .more{display:block;margin:18px auto 0;border:2px solid var(--ink);background:none;border-radius:10px;padding:8px 26px;font-weight:700}
@@ -109,6 +111,6 @@ button{min-height:44px;cursor:pointer}
 .log time{color:var(--soft);font-variant-numeric:tabular-nums}
 .note{color:var(--soft);font-size:14px;margin-top:10px}
 @media(max-width:860px){.head,.bench,.needs{grid-template-columns:minmax(0,1fr)}.figures{justify-content:flex-start}
-.screen{grid-template-columns:minmax(0,1fr);height:700px}.screen aside{display:none}.card{grid-template-columns:minmax(0,1fr);max-height:66%}}
+.screen{grid-template-columns:minmax(0,1fr);height:700px}.screen aside{display:none}.card{left:12px;grid-template-columns:minmax(0,1fr);max-height:66%}}
 @media(max-width:600px){.bars button{grid-template-columns:9em minmax(0,1fr) 6.4em;gap:8px;font-size:14px}.item summary{grid-template-columns:minmax(0,1fr)}.item dl{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:minmax(0,1fr)}.ipad{margin-inline:-6px}}
 @media(prefers-reduced-motion:no-preference){.claims .pass em{animation:in .25s}@keyframes in{from{opacity:0}}}
