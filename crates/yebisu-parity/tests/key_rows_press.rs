@@ -143,6 +143,28 @@ fn a_custom_chord_adds_the_latch() -> Result<()> {
     Ok(())
 }
 
+/// UIKit names Shift with a symbol key by the symbol and clears Shift
+/// (herdr-uikit keymap.rs), and the bindings and the encoder expect that:
+/// `alt+shift+.` sent as it is would reach the shell as Alt with a period.
+#[test]
+fn a_shifted_symbol_is_sent_as_a_hardware_press_names_it() -> Result<()> {
+    for (chord, latch, effect) in [
+        ("alt+shift+.", NONE, key("alt+>")?),
+        ("ctrl+shift+/", NONE, key("ctrl+?")?),
+        ("shift+.", ALT, key("alt+>")?),
+        ("cmd+shift+]", NONE, command("cmd+}")?),
+        ("alt+shift+[", CMD, command("alt+cmd+{")?),
+        // Letters and named keys keep Shift.
+        ("cmd+shift+p", NONE, command("cmd+shift+p")?),
+        ("ctrl+shift+tab", NONE, key("ctrl+shift+tab")?),
+        ("alt+shift+é", NONE, key("alt+shift+é")?),
+    ] {
+        let rows = with(Sends::Chord(chord.into()))?;
+        assert_eq!(press(&rows, 1000, latch, false), did([effect]), "{chord}");
+    }
+    Ok(())
+}
+
 /// `git status` with Return arrives as text and then a real Return key.
 #[test]
 fn a_snippet_is_text_and_then_return() -> Result<()> {

@@ -276,3 +276,137 @@ fn rows_are_sorted_by_name_and_names_are_cleaned() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_bare_name_gives_way_to_one_that_other_networks_know() -> Result<()> {
+    // Nothing on an iPad resolves a bare `mini`, but `mini.local` answers.
+    let mut found = config("Host mini\n  User shin\n")?;
+    found.push(bonjour("Shin's mini", "mini.local")?);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["mini shin@mini.local [SSH config · Bonjour]"]
+    );
+    found.extend(tailnet(&["mini.tail1.ts.net"])?);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["mini shin@mini.tail1.ts.net [SSH config · Tailscale · Bonjour]"]
+    );
+    // Behind a jump, the jump resolves the name.
+    let mut found = config("Host mini\n  ProxyJump gate\n")?;
+    found.push(bonjour("mini", "mini.local")?);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["mini mini [SSH config]", "mini mini.local [Bonjour]"]
+    );
+    // An alias joins two ports. The config's port stays with its own name.
+    let mut found = config("Host mini\n  Port 2222\n")?;
+    found.extend(known_to_herdr(&strings(&["mini"]), None));
+    found.push(bonjour("mini", "mini.local")?);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["mini mini:2222 [SSH config · Herdr · Bonjour]"]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_account_somebody_wrote_beats_an_assumed_one() -> Result<()> {
+    let studio = SshTarget::parse("shin@studio.local")?;
+    // The config has no User, so shin is only what ssh on studio would try.
+    let mut found = read_ssh_config("Host nas\n", Some(&studio), &mut |_| None)?.candidates;
+    found.extend(known_to_herdr(&strings(&["admin@nas"]), Some(&studio)));
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["nas admin@nas [SSH config · Herdr]"]
+    );
+    // One that the config writes stays.
+    let text = "Host nas\n  User ops\n";
+    let mut found = read_ssh_config(text, Some(&studio), &mut |_| None)?.candidates;
+    found.extend(known_to_herdr(&strings(&["admin@nas"]), Some(&studio)));
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["nas ops@nas [SSH config · Herdr]"]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_entry_does_not_take_the_account_of_another_entry() -> Result<()> {
+    // `ssh vps` signs in with the person's own name, never as root.
+    let text = "Host vps\n  HostName vps.example\n\
+                Host vps-root\n  HostName vps.example\n  User root\n";
+    let found = config(text)?;
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["vps vps.example [SSH config]"]
+    );
+    // The same entry, read on the computer that has it, does say.
+    let studio = SshTarget::parse("shin@studio.local")?;
+    let mut both = found.clone();
+    both.extend(read_ssh_config(text, Some(&studio), &mut |_| None)?.candidates);
+    assert_eq!(
+        rows(&suggest(&both, &[])),
+        ["vps shin@vps.example [SSH config]"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_row_knows_a_computer_to_go_through_from_any_source() -> Result<()> {
+    let studio = SshTarget::parse("shin@studio.local")?;
+    let status = br#"{"Peer":{"a":{"DNSName":"rack.tail1.ts.net.","OS":"linux","Online":true}}}"#;
+    let mut found = config("Host rack\n  HostName rack.tail1.ts.net\n")?;
+    found.extend(read_tailscale_status(status, Some(&studio))?.candidates);
+    let list = suggest(&found, &[]);
+    assert_eq!(list.rows.len(), 1);
+    assert_eq!(list.rows[0].seen_on, Some(studio));
+    Ok(())
+}
+
+#[test]
+fn a_machine_behind_one_jump_is_one_row_for_any_account_of_the_jump() -> Result<()> {
+    let found = config(
+        "Host db\n  HostName 10.0.0.5\n  ProxyJump gate.example\n\
+         Host db2\n  HostName 10.0.0.5\n  ProxyJump ops@gate.example\n",
+    )?;
+    assert_eq!(rows(&suggest(&found, &[])), ["db 10.0.0.5 [SSH config]"]);
+    Ok(())
+}
+
+#[test]
+fn a_name_is_shown_instead_of_an_address_when_one_is_known() -> Result<()> {
+    let mut found = known_to_herdr(&strings(&["shin@100.64.0.0"]), None);
+    found.extend(tailnet(&["rack.tail1.ts.net"])?);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["rack shin@100.64.0.0 [Herdr · Tailscale]"]
+    );
+    // An IPv6 address is complete as well. No other name replaces it.
+    let status = br#"{"Peer":{"a":{"DNSName":"rack.tail1.ts.net.","OS":"linux","Online":true,
+        "TailscaleIPs":["fd7a:115c:a1e0::5"]}}}"#;
+    let mut found = known_to_herdr(&strings(&["shin@[fd7a:115c:a1e0::5]"]), None);
+    found.extend(read_tailscale_status(status, None)?.candidates);
+    assert_eq!(
+        rows(&suggest(&found, &[])),
+        ["rack shin@[fd7a:115c:a1e0::5] [Herdr · Tailscale]"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_large_tailnet_does_not_push_out_the_other_sources() -> Result<()> {
+    let names: Vec<String> = (0..MAX_SUGGESTIONS + 6)
+        .map(|n| format!("a{n:03}.tail1.ts.net"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut found = tailnet(&names)?;
+    found.push(bonjour("b", "b.local")?);
+    found.extend(config("Host work\n  HostName work.example\n")?);
+    let list = suggest(&found, &[]);
+    assert_eq!(list.rows.len(), MAX_SUGGESTIONS);
+    assert_eq!(list.left_out, 8);
+    assert_eq!(list.rows[0].name, "a000");
+    let last: Vec<&str> = list.rows[61..].iter().map(|row| &*row.name).collect();
+    assert_eq!(last, ["a061", "b", "work"]);
+    Ok(())
+}

@@ -10,8 +10,9 @@
 //! - `view`: what a surface draws. `press`: what a press does.
 //! - `decode` and `encode`: the file. The app reads and writes it.
 //!
-//! What this build does not know in a file is hidden and written back. What
-//! it cannot hold is refused, so that no file is silently cut.
+//! What this build does not know in a file is hidden and written back. Keys
+//! that do not fit on a surface go to its menu. What fits nowhere is refused,
+//! so that no file is silently cut.
 
 pub mod catalog;
 mod chord;

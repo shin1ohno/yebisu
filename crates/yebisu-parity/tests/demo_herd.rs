@@ -152,6 +152,18 @@ fn a_pasted_answer_waits_for_return_and_other_text_never_says_yes() -> Outcome {
 }
 
 #[test]
+fn esc_on_a_question_keeps_what_was_written() -> Outcome {
+    let mut herd = DemoHerd::new(0);
+    herd.input("t1", &paste("先に型だけ見て"))?;
+    herd.input("t1", ESC)?;
+    assert_eq!(state(&herd, "t1")?, Some(AgentState::Idle));
+    assert!(shown(&herd, "t1")?.contains("❯ 先に型だけ見て"));
+    herd.input("t1", ENTER)?;
+    assert_eq!(state(&herd, "t1")?, Some(AgentState::Working));
+    Ok(())
+}
+
+#[test]
 fn esc_interrupts_a_working_agent_for_good() -> Outcome {
     let mut herd = DemoHerd::new(0);
     herd.advance(2_000);
@@ -281,6 +293,23 @@ fn the_shell_edits_whole_characters_and_runs_a_few_commands() -> Outcome {
     assert!(shown(&herd, "t2")?.ends_with("% "));
     herd.input("t2", b"clear\r")?;
     assert!(!shown(&herd, "t2")?.contains("git status"));
+    Ok(())
+}
+
+#[test]
+fn a_character_may_come_in_two_pieces() -> Outcome {
+    let mut herd = DemoHerd::new(0);
+    let text = "語👍";
+    for at in 1..text.len() {
+        herd.input("t2", &text.as_bytes()[..at])?;
+        herd.input("t2", &text.as_bytes()[at..])?;
+        assert!(shown(&herd, "t2")?.ends_with("% 語👍"), "cut at {at}");
+        herd.input("t2", b"\x15")?;
+    }
+    // Bytes that can never be text are shown as such, and end nothing.
+    herd.input("t2", &[0xff, b'a', 0xc3])?;
+    herd.input("t2", b"b")?;
+    assert!(shown(&herd, "t2")?.ends_with("% \u{fffd}a\u{fffd}b"));
     Ok(())
 }
 

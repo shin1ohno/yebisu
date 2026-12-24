@@ -354,10 +354,80 @@ fn offsets_stay_on_characters_after_any_sequence() -> Result<()> {
             assert_eq!(e.text_in(&span).0, span, "{round}");
         }
         assert!(e.marked().is_none() || e.provisional().is_none(), "{round}");
+        if let Some(mark) = e.marked() {
+            let caret = e.selected();
+            assert!(!mark.is_empty(), "{round}");
+            assert!(
+                mark.start <= caret.start && caret.end <= mark.end,
+                "{round}"
+            );
+        }
         assert!(!e.text().contains(['\u{1b}', '\r']), "{round}");
         if units > 60 {
             e = Editor::default();
         }
     }
+    Ok(())
+}
+
+#[test]
+fn text_put_beside_the_marked_text_is_not_part_of_it() -> Result<()> {
+    for (at, before, after) in [
+        (4, "ab日本x", "ab二本x"),
+        (2, "abx日本", "abx二本"),
+        (0, "xab日本", "xab二本"),
+    ] {
+        let mut e = typed("ab")?;
+        e.mark(None, "日本", Some(1..1))?;
+        e.replace(Some(at..at), "x")?;
+        assert_eq!(e.text(), before);
+        // The caret stays in the composition, where the next key goes.
+        let mark = e.marked().ok_or(Error::Missing("the mark"))?;
+        assert_eq!(e.text_in(&mark).1, "日本");
+        assert!(mark.start <= e.selected().start && e.selected().end <= mark.end);
+        e.mark(None, "二本", None)?;
+        assert_eq!(e.text(), after);
+    }
+    Ok(())
+}
+
+#[test]
+fn text_that_cleans_to_nothing_changes_nothing() -> Result<()> {
+    let mut e = typed("keep me")?;
+    e.select(0..4, true);
+    let before = e.clone();
+    e.mark(None, "\u{1b}", None)?;
+    e.replace(None, "\u{7f}")?;
+    e.paste("")?;
+    // The recognizer heard no word yet.
+    e.set_provisional("")?;
+    assert_eq!(e, before);
+    // A keyboard can give Return as CR.
+    e.select(4..4, false);
+    e.replace(None, "\r")?;
+    e.paste("\r")?;
+    assert_eq!(e.text(), "keep\n\n me");
+    Ok(())
+}
+
+#[test]
+fn shift_and_an_arrow_shorten_a_selection_by_one() -> Result<()> {
+    let mut e = typed("abcd")?;
+    e.select(1..4, false);
+    e.key(EditKey::Left, true);
+    assert_eq!((e.selected(), e.reversed()), (1..3, false));
+    e.select(0..3, true);
+    e.key(EditKey::Right, true);
+    assert_eq!((e.selected(), e.reversed()), (1..3, true));
+    Ok(())
+}
+
+#[test]
+fn a_selection_in_dictated_words_that_go_away_is_a_plain_caret() -> Result<()> {
+    let mut e = Editor::default();
+    e.set_provisional("one two")?;
+    e.select(4..7, true);
+    e.set_provisional("one")?;
+    assert_eq!((e.selected(), e.reversed()), (3..3, false));
     Ok(())
 }

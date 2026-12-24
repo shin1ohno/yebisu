@@ -94,7 +94,7 @@ pub fn search(entries: &[Entry], query: &str, limit: usize) -> Vec<Hit> {
     found.sort_by_key(|(matched, entry)| {
         (
             Reverse(*matched),
-            calls(entry.mark),
+            entry.mark != Mark::NeedsYou,
             Reverse(entry.last_used_ms),
         )
     });
@@ -111,15 +111,6 @@ pub fn search(entries: &[Entry], query: &str, limit: usize) -> Vec<Hit> {
             depth: depth(entry.key, &parents),
         })
         .collect()
-}
-
-/// Terminals that ask for the person come first, one with an error next.
-fn calls(mark: Mark) -> u8 {
-    match mark {
-        Mark::NeedsYou => 0,
-        Mark::Error => 1,
-        _ => 2,
-    }
 }
 
 fn depth(key: u64, parents: &BTreeMap<u64, Option<u64>>) -> usize {
@@ -165,7 +156,7 @@ impl Query {
         let place = [
             &entry.space,
             &entry.tab,
-            &entry.folder,
+            end_of(&entry.folder),
             &entry.host,
             &entry.address,
         ];
@@ -185,6 +176,12 @@ impl Query {
         }
         Some(weakest)
     }
+}
+
+/// The part of a path that is read: people look for its last folder.
+fn end_of(path: &str) -> &str {
+    let start = path.char_indices().rev().nth(FIELD_CHARS - 1);
+    start.map_or(path, |(at, _)| &path[at..])
 }
 
 /// True when `field` starts with `query`. Agents put a symbol before their

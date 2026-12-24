@@ -2,9 +2,9 @@
 //! prepared answers. It starts no program and reads no file.
 use super::{
     agent::{app, edit},
-    draft::Draft,
+    draft::{CUT, Draft},
     keys::Key,
-    line::{Line, Tone, line, span},
+    line::{Line, Tone, clean, line, span},
     script,
     terminal::{Next, Reply},
     view::Region,
@@ -13,7 +13,8 @@ use super::{
 /// Commands kept for the Up key, and lines run from one paste.
 const MAX_HISTORY: usize = 50;
 const MAX_COMMANDS: usize = 32;
-/// The longest command that the history keeps, in bytes.
+/// The longest command that the history keeps, and the longest folder, in
+/// bytes.
 const MAX_KEPT: usize = 4 << 10;
 
 const HELP: [&str; 6] = [
@@ -28,19 +29,24 @@ const HELP: [&str; 6] = [
 #[derive(Clone, Debug)]
 pub(super) struct Shell {
     machine: String,
+    folder: String,
     draft: Draft,
     history: Vec<String>,
     /// The place in the history that the Up key reached.
     back: usize,
+    /// What was written before the Up key.
+    written: Draft,
 }
 
 impl Shell {
-    pub(super) fn new(machine: &str) -> Self {
+    pub(super) fn new(machine: &str, folder: &str) -> Self {
         Self {
             machine: machine.to_owned(),
+            folder: clean(folder, MAX_KEPT).0,
             draft: Draft::default(),
             history: Vec::new(),
             back: 0,
+            written: Draft::default(),
         }
     }
 
@@ -66,8 +72,7 @@ impl Shell {
         let cols = usize::from(cols).saturating_sub(1);
         let mut region = Region::default();
         if self.draft.cut {
-            let cut = "The demo takes 64 KiB; the rest was cut";
-            region.push(line(Tone::Dim, cut));
+            region.push(line(Tone::Dim, CUT));
         }
         let prompt = if cols < 40 {
             line(Tone::Good, "% ")
@@ -105,10 +110,14 @@ impl Shell {
         if back == self.back {
             return;
         }
+        if self.back == 0 {
+            self.written = std::mem::take(&mut self.draft);
+        }
         self.back = back;
-        let kept = self.history.len() - back;
-        let text = self.history.get(kept).cloned().unwrap_or_default();
-        self.draft.set(&text);
+        match self.history.get(self.history.len() - back) {
+            Some(text) => self.draft.set(text),
+            None => self.draft = std::mem::take(&mut self.written),
+        }
     }
 
     /// Prints the prompt with the draft and `end` behind it.
@@ -140,6 +149,12 @@ impl Shell {
                 return;
             }
         }
+        let left = text.lines().count().saturating_sub(MAX_COMMANDS);
+        if left > 0 {
+            let left =
+                format!("The demo runs {MAX_COMMANDS} at once: {left} more lines did not run");
+            reply.say(line(Tone::Warn, left));
+        }
     }
 
     fn run(&self, command: &str, reply: &mut Reply) {
@@ -152,7 +167,8 @@ impl Shell {
             ("", _) => {}
             ("help", _) => HELP.iter().for_each(|text| say(text)),
             ("ls", _) => say("Cargo.toml  README.md  docs  src  tests"),
-            ("pwd", _) => say("/home/demo"),
+            ("pwd", _) => say(&self.folder),
+            ("cd", _) => say("cd: the demo stays in this folder"),
             ("whoami", _) => say("demo"),
             ("hostname", _) => say(&self.machine),
             ("echo", text) => say(unquoted(text)),

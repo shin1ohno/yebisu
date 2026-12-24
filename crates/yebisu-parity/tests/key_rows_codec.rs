@@ -57,6 +57,28 @@ fn an_unchanged_bar_writes_no_surface() -> Result<()> {
     Ok(())
 }
 
+/// A file that spells out today's keys is today's bar, as after an edit that
+/// puts them back.
+#[test]
+fn a_file_with_todays_keys_is_the_default() -> Result<()> {
+    let bar = json!({
+        "keys": ["ctrl", "alt", "esc", "tab", "arrows", "cmd", "more"],
+        "menu": ["backtick", "caret", "backslash", "bracket-left", "bracket-right", "less",
+            "greater", "paste", "prefix", "pipe", "tilde", "slash", "minus", "hide"]
+    });
+    let mut rows = read(&json!({"version": 1, "bar": bar}))?;
+    assert!(rows.is_default(Surface::Bar));
+    assert_eq!(rows, KeyRows::default());
+    let stay = Edit::Move {
+        surface: Surface::Bar,
+        entry: B(0),
+        zone: Zone::Keys,
+        index: 0,
+    };
+    assert_eq!(rows.apply(stay)?, Applied::Nothing);
+    Ok(())
+}
+
 #[test]
 fn every_key_and_every_edit_survives_the_file() -> Result<()> {
     let mut rows = KeyRows::default();
@@ -91,14 +113,16 @@ fn every_key_and_every_edit_survives_the_file() -> Result<()> {
 fn what_this_build_does_not_know_is_hidden_and_kept() -> Result<()> {
     let file = json!({
         "version": 1,
-        "next_id": 1005,
+        "next_id": 1007,
         "haptics": {"style": "light"},
         "custom": [
             {"id": 1000, "label": "m", "name": "Macro", "steps": ["ctrl+a", "x"]},
             {"id": 1001, "label": "h", "name": "h", "chord": "hyper+h"},
             {"id": 1002, "label": "far too long a label", "name": "l", "chord": "ctrl+l"},
             {"id": 1003, "label": "b", "name": "b", "chord": "ctrl+b", "text": "b"},
-            {"id": 1004, "label": "⌃R", "name": "r", "chord": "ctrl+r", "icon": "clock"}
+            {"id": 1004, "label": "⌃R", "name": "r", "chord": "ctrl+r", "icon": "clock"},
+            {"id": 1005, "label": {"symbol": "clock"}, "name": "c", "chord": "ctrl+c"},
+            {"id": 1006, "label": "ls", "name": "ls", "text": "ls", "enter": "shift"}
         ],
         "row": {
             "keys": ["ctrl", "trackpad", "custom:1000", "esc", {"key": "tab", "wide": true}, "more", "custom:1004"],
@@ -148,7 +172,7 @@ fn what_this_build_does_not_know_is_hidden_and_kept() -> Result<()> {
         written["custom"][4],
         json!({"id": 1004, "label": "⌃S", "name": "s", "chord": "ctrl+s", "icon": "clock"})
     );
-    for index in 0..4 {
+    for index in [0, 1, 2, 3, 5, 6] {
         assert_eq!(written["custom"][index], file["custom"][index]);
     }
     let kept: Vec<_> = written["row"]["keys"]
@@ -340,19 +364,18 @@ fn a_file_over_a_limit_is_refused_and_not_cut() {
     let large = |what, limit| Err(Error::TooLarge { what, limit });
     let file = vec![b' '; 256 * 1024 + 1];
     assert_eq!(decode(&file), large("the key bar file", 256 * 1024));
+    let mut file = b"{\"version\":1}".to_vec();
+    file.resize(256 * 1024, b' ');
+    assert_eq!(decode(&file), Ok(KeyRows::default()));
 
-    let names = [
-        "ctrl", "alt", "esc", "tab", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
-        "f11", "f12",
-    ];
+    // What fits on neither list is refused.
+    let custom: Vec<_> = (1000..1041)
+        .map(|id| json!({"id": id, "label": "x", "chord": "ctrl+x"}))
+        .collect();
+    let menu: Vec<_> = (1000..1041).map(|id| format!("custom:{id}")).collect();
     assert_eq!(
-        read(&json!({"version": 1, "row": {"keys": names}})),
-        large("the key row", 15)
-    );
-    assert!(read(&json!({"version": 1, "row": {"keys": names[1..]}})).is_ok());
-    assert_eq!(
-        read(&json!({"version": 1, "bar": {"keys": names[..8]}})),
-        large("the shortcuts bar", 7)
+        read(&json!({"version": 1, "custom": custom, "row": {"menu": menu}})),
+        large("the ⋯ menu", 40)
     );
     let unknown = vec!["new"; 129];
     assert_eq!(
@@ -366,6 +389,63 @@ fn a_file_over_a_limit_is_refused_and_not_cut() {
         read(&json!({"version": 1, "custom": custom})),
         large("the list of custom keys", 64)
     );
+}
+
+/// A build whose row holds more keys, or that knows keys which an older
+/// build hid while it filled the row, can leave more than fit. The last ones
+/// go to the menu: a refused file would take every key and snippet away.
+#[test]
+fn keys_that_do_not_fit_go_to_the_menu() -> Result<()> {
+    let names = [
+        "ctrl", "alt", "esc", "tab", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10",
+        "f11", "new", "f12", "more",
+    ];
+    let file = json!({"version": 1, "row": {"keys": names, "menu": ["future", "paste"]}});
+    let rows = read(&file)?;
+    let on = rows.entries(Surface::Row, Zone::Keys);
+    assert_eq!(on.len(), 15);
+    // The menu's button cannot be in the menu, so it stays.
+    assert_eq!(on.last(), Some(&More));
+    assert_eq!(
+        rows.entries(Surface::Row, Zone::Menu),
+        [B(116), B(117), B(16)]
+    );
+    let written = write(&rows)?;
+    assert_eq!(written["row"]["keys"][14], "new");
+    assert_eq!(
+        written["row"]["menu"],
+        json!(["f11", "f12", "future", "paste"])
+    );
+    assert_eq!(decode(&encode(&rows)?)?, rows);
+
+    let full = json!({"version": 1, "row": {"keys": names[..15]}});
+    assert_eq!(write(&read(&full)?)?["row"]["keys"], full["row"]["keys"]);
+    let bar = read(&json!({"version": 1, "bar": {"keys": names[..8]}}))?;
+    assert_eq!(bar.entries(Surface::Bar, Zone::Keys).len(), 7);
+    assert_eq!(bar.entries(Surface::Bar, Zone::Menu), [B(109)]);
+    Ok(())
+}
+
+/// A key that is there twice is refused, also where it would not fit, and
+/// thousands of copies take no time.
+#[test]
+fn a_repeated_key_that_does_not_fit_is_refused() {
+    let repeated = Err(Error::Invalid("the shortcuts bar"));
+    let names = ["ctrl", "alt", "esc", "tab", "f1", "f2", "f3", "f4", "f4"];
+    assert_eq!(
+        read(&json!({"version": 1, "bar": {"keys": names}})),
+        repeated
+    );
+    assert_eq!(
+        read(&json!({"version": 1, "bar": {"keys": names[..8], "menu": ["f4"]}})),
+        repeated
+    );
+    let many = vec!["f1"; 40_000];
+    let limit = Err(Error::TooLarge {
+        what: "the shortcuts bar",
+        limit: 128,
+    });
+    assert_eq!(read(&json!({"version": 1, "bar": {"keys": many}})), limit);
 }
 
 /// An id that the file has ever used, even only on a surface, never names a
@@ -397,5 +477,8 @@ fn the_next_id_is_past_every_id_in_the_file() -> Result<()> {
     }
     let last = json!({"version": 1, "row": {"menu": [format!("custom:{}", i32::MAX)]}});
     assert_eq!(add(last), Err(Error::Full("the list of custom key ids")));
+    // The state after the last id was used can be read again.
+    let used = json!({"version": 1, "next_id": 1_u32 << 31});
+    assert_eq!(add(used), Err(Error::Full("the list of custom key ids")));
     Ok(())
 }

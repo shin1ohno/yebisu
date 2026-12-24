@@ -12,7 +12,8 @@ use super::{
     view::EDIT_ID,
 };
 
-/// One thing for the caller to do, in order.
+/// One thing for the caller to do, in order. Chords are named as a hardware
+/// press is: `alt+>` and never `alt+shift+.`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// Press and release a key; encode Alt as Alt, whatever Option key is set to.
@@ -114,7 +115,7 @@ fn custom(rows: &KeyRows, id: u32, latch: Mods, composing: bool) -> Press {
 }
 
 fn chord(chord: &Chord, latch: Mods, composing: bool) -> Press {
-    let chord = chord.with_latch(latch);
+    let chord = chord.with_latch(latch).pressed();
     if composing && !chord.ends_composition() {
         return Press::latched(latch);
     }

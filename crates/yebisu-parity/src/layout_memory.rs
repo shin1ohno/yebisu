@@ -51,9 +51,7 @@ impl LayoutMemory {
                 limit: MAP_PANES,
             });
         }
-        let rects: Vec<PaneRect> = panes.iter().map(|(_, rect)| *rect).collect();
-        let ids: HashSet<&str> = panes.iter().map(|(id, _)| id.as_str()).collect();
-        if ids.len() != panes.len() || !ids.iter().all(|id| usable(id)) || !drawable(&rects) {
+        if !panes.iter().all(|(id, _)| usable(id)) || !drawable(panes) {
             return Err(Error::Invalid("pane layout"));
         }
         let old = self

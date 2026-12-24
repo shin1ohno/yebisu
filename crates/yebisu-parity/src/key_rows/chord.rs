@@ -225,6 +225,20 @@ impl Chord {
         })
     }
 
+    /// The chord as a hardware press names it: Shift with a symbol key is the
+    /// symbol without Shift (herdr-uikit's keymap), which key bindings and the
+    /// terminal's encoder expect.
+    pub(super) fn pressed(mut self) -> Self {
+        let mut chars = self.key.chars();
+        if let (true, Some(ch), None) = (self.mods.shift, chars.next(), chars.next())
+            && let Some(symbol) = shifted_symbol(ch)
+        {
+            self.key = symbol.to_string();
+            self.mods.shift = false;
+        }
+        self
+    }
+
     /// Whether the press ends a composition: interrupt and end of input are
     /// never an edit of marked text (`ends_composition` in the app).
     pub(super) fn ends_composition(&self) -> bool {
