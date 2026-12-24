@@ -270,14 +270,16 @@ The 2026-11-16 merge rule covered L15, L16, A, B and P12-shot. P12-fixture
 (first seen 2026-11-17) was outside that rule.
 C-snapshot and C-anim left the list when PR 58 merged (716018a), and C-paint
 was never on it. Since PR 58 merged, treat failures with those signatures
-as new defects. L19 and L20 track work on L15 and A/B.
+as new defects. The C-anim line alone is no longer such a failure: a process
+that `QAIdleGuard` caught prints it at every wait. L19 and L20 track work on
+L15 and A/B.
 
 | Class | Log signature (grep) | Rate | Cause | Fix / open item | Evidence |
 |---|---|---|---|---|---|
 | L15 | `Missing source-defined control: Paste` (`OCR attempt [0-2] for Paste`, then `missing-control`) | 11/41 P9 runs whose head has the Settings button; 0/49 without | The OCR after a `QA image ready` finds no control: no standalone `Paste` after the second one (4 of 11), no `Paste image` after the first one (7 of 11). What Vision returns is `[unproven]` | 4 of 11 (second `Paste`): PR 57, merged 1de7020. 7 of 11 (first `Paste image` misread): open, L19, after PR 57 | run 43746802879/1 job 132911829322 (artifact 14175507358); run 43754156237/1 job 132934538869 (14177458803) |
 | L16 | `image receipts incomplete: puts=3 paths=3 text=0`, with the logged tap box at x=0.215 | 3 of the 41 jobs that reached SH1-154 in the L16 scan; a 4th job was added later | The second text `Paste` tap landed on `Paste image` (box x=0.215, the right one is 0.151), so no `P8-shadow` text arrived. A `text=0` whose tap box is x=0.151 has another cause (job 132483179735, head 1954cab, no Settings button): not L16 | PR 57, merged 1de7020; 3 of 3 `simulator-smoke` passes at its head 756f70b (run 43766302928) | run 43736757874 jobs 132881022688, 132900139639; run 43760942018 job 132955457568; added job 132969174547 |
 | C-snapshot | `SmokeQA.swift:23: error: ... Failed to get matching snapshot: Timed out` | 3/98 P0 runs | `app.activate()` right after Home does not take effect and no characters reach the app (the app stderr shows 8 `input committed` lines, all for `P0-input`; none for `-returned`), so the `typeText("-rotated")` at `SmokeQA.swift:23` times out. Happens on a freshly booted, slow Simulator. That the app stays suspended, and the press/activate ordering, are `[unproven]` | PR 58 (merged, 716018a) replaces the fixed sleeps after Home, `activate()` and `typeText` with state waits. A failed wait now stops the test at once with `initial activate(): app.state is ...`, `app left the foreground after press(.home): app.state is ...` or `activate() after press(.home): app.state is ...` (`SmokeQA.swift` `requireState`, 30 s each); since PR 58 merged, a non-foreground state after `activate()` is a new defect, not a known class | run 43730444891/7 job 132946288166 (artifact 14179437935); run 43720814607/1 job 132832187258; run 43729845313/2 job 132888134849 |
-| C-anim | `App animations complete notification not received` (60 s waits, 25 times, job cancelled at 40 min) | 1/92 P9 runs | `animationsHaveFinished` stays NO after `P9-native\n`; what keeps animating is `[unproven]` | PR 58 (merged, 716018a) caps `testP9Core` at 150 s (XCTest rounds it up to 3 minutes; `-test-timeouts-enabled YES` in `p9-check.py`), so a hang now ends with `Test Case '-[SmokeOracle.SmokeQA testP9Core]' exceeded execution time allowance of 3 minutes` (negative control: run 43790640783, 02:25:17.999 to 02:28:17.998); the QA build writes an `animations-running` record with each layer's class and `animationKeys()` into `p0-smoke.jsonl` once an animation stays for 10 s. It does not fix the cause; since PR 58 merged, a failure with this signature is a new defect. Integration 3 (L8) set the cap to 210 s (4 minutes). In run 44276079121 (job 134704511383) the test finished every step in 209.8 s against 96-121 s before L8: about 30 s for the five `...` menu trips (cut by `tapMenuItem`, one OCR pass per trip) and one 60.09 s wait (`App animations complete notification not received` after `P9-pane1\n`, with an `animations-running` record for `CASDFElementLayer` 10 s after the Reconnect tap). The cap keeps room for the body plus one such wait, as 3 minutes did before | run 43730444891/4 job 132914175740 (artifact 14176482747) |
+| C-anim | `App animations complete notification not received` (60 s waits, 25 times, job cancelled at 40 min) | 1/92 P9 runs | `animationsHaveFinished` stays NO after `P9-native\n`; XCTest counts a keyboard animation's start twice and its stop once (measured in edit-menu's steps, `[unproven]` for P9) | PR 58 (merged, 716018a) caps `testP9Core` at 150 s (XCTest rounds it up to 3 minutes; `-test-timeouts-enabled YES` in `p9-check.py`), so a hang now ends with `Test Case '-[SmokeOracle.SmokeQA testP9Core]' exceeded execution time allowance of 3 minutes` (negative control: run 43790640783, 02:25:17.999 to 02:28:17.998); the QA build writes an `animations-running` record with each layer's class and `animationKeys()` into `p0-smoke.jsonl` once an animation stays for 10 s. It does not fix the cause. Since `QAIdleGuard.swift` such a wait ends after 10 s, then 3 s, and the job shows an `idle-stuck` warning ([cause and limits](#palette-idle-stall-class-c-anim)), so the allowance now ends only a run loop that never gets idle. Integration 3 (L8) set the cap to 210 s (4 minutes). In run 44276079121 (job 134704511383) the test finished every step in 209.8 s against 96-121 s before L8: about 30 s for the five `...` menu trips (cut by `tapMenuItem`, one OCR pass per trip) and one 60.09 s wait (`App animations complete notification not received` after `P9-pane1\n`, with an `animations-running` record for `CASDFElementLayer` 10 s after the Reconnect tap). The cap keeps room for the body plus one such wait, as 3 minutes did before | run 43730444891/4 job 132914175740 (artifact 14176482747) |
 | C-paint | `input result expected 'P0-input', received 'P0-inpu'` | 1 job seen | A fixed `sleep(2)` after `typeText` ended before the last character was drawn | PR 58 (merged, 716018a) waits for the typed text on screen; a miss now fails as `typed '<text>' received: '<word>' not on screen after 20 s` (the `-rotated` step keeps its sleeps, the keyboard covers the field); since PR 58 merged, a failure with this signature is a new defect | run 43684762210/1 job 132722801994 |
 | A1 / A2 | A1: `OS menu still open 5 s after the pick tap ... (class A)` (the menu stayed open; since issue #142 stage 3 a proven A1 is tapped once more, `pick-retry`, and a second miss is `pick lost twice in case <case>`). A2: the oracle's `tap lost (class A2) in case <case>: <stage>; <builds>`, where `<stage>` is `no menu-perform`, `menu-perform no_tag` or `no_sender`, `menu-deliver stale_generation`, `no_callback` or `callback_running`, `menu-global`, `menu-perform without menu-deliver`, `pick tap reached the app (...)` or `menu-deliver delivered: the command reached GPUI; it stopped in GPUI or yebisu` | A2 5 (2 on main), 2026-11-20 to 11-23 (issue #142); A1 2/52 P12 runs before PR 100 | A2: SpringBoard closed its menu without performing the item after a pointer click (indirect evidence: in 6 lost picks the menu bar closed 0.76-0.86 s after the click, in 0 of 39 received picks within 1.0 s). A1: BackBoard reinitialized the touch digitizer and cancelled the contact (job 136312328508, primary evidence) | Issue #142: the pick and dismiss are taps again (PR #158); the app's input receipts name where a command stopped (PR #147); an A1 is resent once only when the app shows no menu-perform, no touch and no screen change since the swipe; A2 and the SDK or app defect rows fail without a resend (decision table in "P12 receipts, retries and negative controls") | Before: run 44743338211/1 job 136312328508 (artifact 14635411736, exported `system.logarchive`, 14:10:37 UTC); run 44704476837/1 job 136180580090 (artifact 14617634414, 09:48:41 UTC); run 43730444891/3 job 132903694966 (14174842401); run 43717998985/1 job 132823606035 (14164345944). After: [run 45519614338 job 138887958418](https://github.com/shin1ohno/yebisu/actions/runs/45519614338/job/138887958418) (P12 on the touch path, `retries` empty, receipts menu-perform 9, menu-deliver 9) |
 | B | `OS menu bar not revealed (class B)` in `xctest.stdout` (PR 59, merged c7013bb); before PR 59: `Installed OS application menu must be revealed and reachable` (`P12QA.swift:68`, `:81` since PR 55) | 4/52 P12 runs; 2 more of the 3 P12 jobs of 2026-11-17 | The top-edge swipe does not reveal the menu bar or `•••`. Cause `[unproven]`. In both new failures the swipe call took 5.6 s and 5.7 s (`xctest.stdout`: from `Synthesize event` to the idle wait after `Press Application`), against 0.6 to 1.1 s for 14 of the 15 swipes that revealed it (the 15th took 4.2 s); the XCTest gesture was spread over a stalled Simulator. The PR 59 precondition record does not separate them: Window Controls absent, app window not focused, `runningForeground` in all 10 reveals of job 134059155142 (3.2 to 53.1 s since the last close) and in both failures (3.3 s, 35.6 s) | Open: L20 (PR 59 merged, c7013bb: observation only). P12 reliability PR: `P12QA.revealMenuBar` swipes once more when the bar is absent after 10 s and logs a `reveal-retry` (reason, swipe seconds) that the oracle accepts once per case and prints in the verdict `retries`; a second miss still fails as class B, and the XCTest assertion after the reveal is unchanged | run 44077223916/1 job 134018333353 (`xctest.stdout:708`, case palette); run 44117720382/1 job 134160368350 (`xctest.stdout:628`, case rearm); run 43699190351/1 job 132766634071; run 43729845313/1 job 132859692803; run 43754156237/4 job 132956853113; run 43730444891/9 job 132960855571 |
@@ -461,7 +463,10 @@ The 2026-11-20 owner decision sets the rerun rule in step 5.)
    is proven not running, or when no touch reached GPUI after a launch. An `xcodebuild test`
    that ran no test is sent once more when it found no device (class D) or its test runner
    never got to a test (classes R and R2); the budget step shows it as a warning. A green job that
-   includes such resends counts as green for main and before TestFlight.
+   includes such resends counts as green for main and before TestFlight. So does a green job with an
+   `idle-stuck` warning (class C-anim). The same step fails a job with too many of them as
+   `App animation never ends`; [the class's section](#palette-idle-stall-class-c-anim) says how to tell
+   an animation of the app's own from UIKit's fault.
 5. Never rerun a failed job. Fix flaky tests and verify the fix in CI on the
    new commit. A job that never received a runner may be rerun once, as
    described below. Cite the run and job IDs in the PR.
@@ -610,7 +615,8 @@ No UI test reads text off the screen to find, press or confirm a control. The OC
   `launch-retry` and P12's `reveal-retry`, `pick-retry`, `open-retry`). `sim_ready.run_test` prints
   the same line for a whole `xcodebuild test` (kinds `destination-retry` and `runner-retry`);
   every hosted check appends one line to `target/sim-resends.jsonl`, also with none, and the
-  job's `Simulator input resend budget` step (`resend_budget.py judge`) fails above 3.
+  job's `Simulator input resend budget` step (`resend_budget.py judge`) fails above 3. The line also
+  keeps the check's `QA-IDLE-STUCK` records (class C-anim), which have limits of their own.
 - Home: `QAAx.pressHome` presses Home once more only when the app stayed in front and
   `lifecycle_inactive` did not grow (`home-retry`); `QA_HOME_DROP=<n>` is its negative control.
 - Wait on `qa.state`, not on a delay or the screen. A test waits for the field its step changes
@@ -868,9 +874,10 @@ input-focus oracle. The owner still performs the physical device checklist in
 
 ### Palette idle stall (class C-anim)
 
-Some palette runs fail after XCTest waits 60 s before every action ("App animations complete
-notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=<mode>` passed to
-`palette-check.py` (Simulator QA only, `animation_qa.rs`) shows where that wait comes from.
+Before `QAIdleGuard.swift` some palette runs failed after XCTest waited 60 s before every action
+("App animations complete notification not received"). The opt-in probe
+`TEST_RUNNER_PALETTE_ANIMATION_QA=<mode>` passed to `palette-check.py` (Simulator QA only,
+`animation_qa.rs`) shows where that wait comes from.
 
 - **Modes.**
   - `flag1` writes an `idle-probe` record each second for 190 s after every palette close. A
@@ -884,14 +891,28 @@ notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=
   - XCTest's flag turns on at a first-responder handoff between the palette field and the
     terminal input, here a ⌘⇧P open, and never clears.
   - XCTest's in-app notifier counts UIView animations by swizzling UIViewAnimationState's start
-    and stop. One animation from that handoff never reports its stop, so the count stays above
-    zero.
+    and stop, and after that handoff the count stays above zero.
   - Meanwhile the app paints about one frame a second, as in passing runs. No layer the app owns
     is animated, and its events match a passing run's.
   - The animations in flight at those handoffs belong to UIKit's keyboard
     (`UIKeyboardItemContainerView`, `_UIRemoteKeyboardPlaceholderView`, `UIInputSetHostView`,
-    `UIKBBackdropView`) and the SDK's keyboard accessory row. Which one never stops is
-    `[unproven]`.
+    `UIKBBackdropView`) and the SDK's keyboard accessory row.
+- **The cause: one animation, two starts, one stop.** A recorder in the app's process followed each
+  animation of `UIViewAnimationState` (a measurement branch, never merged: commit 1a469b6, run 51544723197).
+  - The trigger was a click that opened the edit menu, Escape from a hardware key, and the software
+    keyboard rising again. UIKit interrupted the keyboard's 0.383 s animation 0-9 ms after it began.
+    Two of the 6 stalls in the edit-menu jobs of 2026-12-20 to 12-24 came at the first tap after a
+    launch instead, also after the keyboard rose; that they are the same fault is `[unproven]`.
+  - Core Animation then reported the start of the same animation twice in the same millisecond and
+    its stop once (`finished` = NO). XCTest adds one per start and takes one per stop.
+  - All 13 faults the recorder caught had this shape (25 animations, every one of the keyboard's
+    window). Without a remedy 9 of 69 such steps stalled; 1 to 4 animations were miscounted at once.
+  - Neither the views nor the animations are the app's own.
+- **Remedies compared on three hosted runners (same run).** A 60 s wait came in 0 of 94 steps with a
+  limit in the test runner, which caught 8 processes; in 0 of 109 with UIView animations off in the
+  app; and in 0 of 96 with the count corrected in the app. The limit was chosen because it tests the
+  app as it ships. In that run it skipped the animation wait after the first 10 s; the 3 s below
+  came later.
 - **One keyboard request per close does not remove it (PR 315).** Before PR 315 a palette close
   asked UIKit for the terminal's keyboard twice ("palette-close", then "switch-restore" from the
   next render). With `flag1` on DGYK, three four-case runs at d65626f stalled in 1 of 10 cases run
@@ -899,8 +920,27 @@ notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=
   hit the 10-minute allowance, so not every run reached all four cases. At the head one stall
   began at a backdrop close whose only request was "palette-close", another at a ⌘⇧P open.
 - **The same class without a palette.** P9's C-anim (above) has this signature, a
-  `CASDFElementLayer` animation that did not end.
+  `CASDFElementLayer` animation that did not end. The keyboard's `UIKit.UISDFView` was the view most
+  often miscounted (11 of 25); that P9 met the same fault is `[unproven]`.
 - **Do not hide it.** Lengthening the peer's or XCTest's timeouts would only hide it.
+- **What bounds it now: `QAIdleGuard.swift`.** The test runner keeps XCTest's waits and bounds only the
+  animation half: 10 s, then 3 s per wait in a process that ran into it once. The longest of some 9800
+  healthy event waits took 2.09 s, so no step runs earlier than it would in a healthy process. The
+  app and the run loop half (60 s) are unchanged.
+  - It is reported, not hidden: one `QA-IDLE-STUCK {"pid": ...}` line per caught process and an
+    `idle-stuck` warning on the job. The job fails as `App animation never ends` above 3 processes, or
+    when each of its check runs caught one. UIKit's fault caught at most 2 processes in each of 15
+    edit-menu jobs.
+  - **Telling the app from UIKit.** Find each `QA-IDLE-STUCK` line in the job log and the event before
+    it. UIKit's fault starts after the software keyboard moved, in one process or two, at different
+    steps. An animation of the app's own is caught in every process that shows its screen, at the same
+    step in each run. If it runs on one screen only, the job may stay green: the same check warning in
+    run after run is the sign. The layers are named by the `animations-running` records in the
+    evidence (only cases launched with `YEBISU_CORE_QA`), or on a Mac by the probe above with `flag`.
+  - `QA-IDLE-LATE` is a wait that ran out although the reply came in the end (a host that stood still).
+  - It uses XCTest names that are not public. `QAAxLogicTests.testTheIdleGuardIsInstalled`
+    (`simulator-smoke`) fails when an Xcode update changes one; the job log's `QA-IDLE-GUARD` line
+    says which.
 
 ## Physical scrollback collector
 
