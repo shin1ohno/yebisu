@@ -11,6 +11,7 @@ use yebisu_typing_lab::{
     Error, Result,
     explain::explain,
     net::{App, Profile},
+    numbers::numbers,
     predictor::Kind,
     record::{Options, record_to},
     report::{Loaded, Setup, Totals, headings, line, score, title},
@@ -19,8 +20,9 @@ use yebisu_typing_lab::{
 const USAGE: &str = "\
 yebisu-typing-lab record --script <file.json> --out <file.jsonl> [--hc <herdr-core>]
                          [--programs <dir>] [--typists <dir>] [--uplink <net>]
-yebisu-typing-lab replay --net <net,...|all> [--engine none|predict|oracle] [--app new|old|<ms,ms>]
+yebisu-typing-lab replay --net <net,...|all> [--engine none|predict|oracle|liar] [--app new|old|<ms,ms>]
                          [--no-receipts] [--json] [--files] [--jobs <n>] <files or dirs...>
+yebisu-typing-lab numbers --net <net,...|all> [--engine-commit <hash>] [--jobs <n>] <files or dirs...>
 yebisu-typing-lab explain --net <net> [--engine ...] [--app ...] [--no-receipts] [--all] <file>
 
 <net> is rtt<ms>, rtt<ms>-lossy or rtt<ms>-stall, with an optional @<seed>.
@@ -82,6 +84,12 @@ impl Arguments {
             .unwrap_or_else(|| default.into())
     }
 
+    fn jobs(&self) -> Result<usize> {
+        self.value("--jobs")
+            .map_or(Ok(4), str::parse)
+            .map_err(|_| Error::Usage("--jobs needs a number".to_owned()))
+    }
+
     fn setup(&self) -> Result<Setup> {
         Ok(Setup {
             app: App::parse(self.value("--app").unwrap_or("new"))?,
@@ -112,6 +120,7 @@ fn run() -> Result<()> {
         Some("record") => run_record(args),
         Some("replay") => run_replay(args),
         Some("explain") => run_explain(args),
+        Some("numbers") => run_numbers(args),
         _ => Err(Error::Usage(USAGE.to_owned())),
     }
 }
@@ -177,6 +186,22 @@ fn recordings(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// Reads `paths` and names the steps that cannot be scored.
+fn load(paths: &[PathBuf], jobs: usize) -> Result<Vec<Loaded>> {
+    let loaded = parallel(paths.len(), jobs, |index| Loaded::read(&paths[index]))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    for recording in &loaded {
+        for step in &recording.shown_secrets {
+            eprintln!(
+                "NOT SCORED {} step {step}: marked secret, but the server showed it",
+                recording.path.display()
+            );
+        }
+    }
+    Ok(loaded)
+}
+
 /// Does `work` for every number below `count` on up to `jobs` threads.
 fn parallel<T: Send>(count: usize, jobs: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
@@ -216,20 +241,15 @@ fn run_replay(args: impl Iterator<Item = String>) -> Result<()> {
     let profiles = Profile::list(args.required("--net")?)?;
     let setup = args.setup()?;
     let paths = recordings(&args.rest)?;
-    let jobs = args
-        .value("--jobs")
-        .map_or(Ok(4), str::parse)
-        .map_err(|_| Error::Usage("--jobs needs a number".to_owned()))?;
-    let results = parallel(paths.len(), jobs, |index| {
-        let loaded = Loaded::read(&paths[index])?;
-        let scores: Vec<Totals> = profiles
+    let jobs = args.jobs()?;
+    let loaded = load(&paths, jobs)?;
+    let scores = parallel(loaded.len(), jobs, |index| {
+        profiles
             .iter()
-            .map(|profile| score(&loaded, profile, &setup))
-            .collect();
-        Ok((loaded, scores))
-    })
-    .into_iter()
-    .collect::<Result<Vec<_>>>()?;
+            .map(|profile| score(&loaded[index], profile, &setup))
+            .collect::<Vec<Totals>>()
+    });
+    let results: Vec<(Loaded, Vec<Totals>)> = loaded.into_iter().zip(scores).collect();
 
     let mut nets = Vec::new();
     for (index, profile) in profiles.iter().enumerate() {
@@ -293,6 +313,39 @@ fn run_replay(args: impl Iterator<Item = String>) -> Result<()> {
         });
         println!("{report}");
     }
+    Ok(())
+}
+
+/// The commit that last changed the engine, with `+` when files differ from
+/// it: what was built in if the build is as new as the tree.
+fn engine_commit() -> Option<String> {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git").args(args).output().ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
+        output.status.success().then(|| text.trim().to_owned())
+    };
+    let engine = ":/crates/yebisu-predict";
+    let commit =
+        git(&["log", "-1", "--format=%h", "--", engine]).filter(|hash| !hash.is_empty())?;
+    let changed = git(&["status", "--porcelain", "--", engine])?;
+    Some(commit + if changed.is_empty() { "" } else { "+" })
+}
+
+fn run_numbers(args: impl Iterator<Item = String>) -> Result<()> {
+    let args = Arguments::parse(args, &["--net", "--engine-commit", "--jobs"], &[])?;
+    let profiles = Profile::list(args.required("--net")?)?;
+    let paths = recordings(&args.rest)?;
+    let jobs = args.jobs()?;
+    let loaded = load(&paths, jobs)?;
+    let commit = args
+        .value("--engine-commit")
+        .map(str::to_owned)
+        .or_else(engine_commit)
+        .unwrap_or_else(|| "unknown".to_owned());
+    let table = numbers(&loaded, &profiles, &commit, |count, work| {
+        parallel(count, jobs, work)
+    })?;
+    println!("{}", serde_json::to_string_pretty(&table)?);
     Ok(())
 }
 

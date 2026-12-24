@@ -104,6 +104,7 @@ impl Smoke {
             command_control,
             caret_anchor,
             reconnect_automatic,
+            typing_at_once: self.typing.at_once,
             sidebar_density: self.shell.sidebar.density,
             text_scale: self.text_scale.chosen,
         }
@@ -175,6 +176,7 @@ impl Smoke {
             self.handoff.copy_on_select = host.draft.copy_on_select;
             self.shell.sidebar.density = host.draft.sidebar_density;
             self.text_scale.chosen = host.draft.text_scale;
+            self.typing.at_once = host.draft.typing_at_once;
             self.adopt_input_settings(&values);
             cx.notify();
         }
@@ -325,6 +327,7 @@ impl Smoke {
         self.handoff.copy_on_select = values.copy_on_select;
         self.shell.sidebar.density = values.sidebar_density;
         self.text_scale.chosen = values.text_scale;
+        self.typing.at_once = values.typing_at_once;
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {
             host.edit(values);
