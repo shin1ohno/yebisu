@@ -10,7 +10,7 @@ use crate::find::{
 };
 use sheprd_backend::Size;
 use sheprd_client::scrollback::{SearchDirection, TextPoint, TextRange};
-use sheprd_core_client::{CoreBackend, wire::Attach};
+use sheprd_core_client::{Attachment, CoreBackend, wire::Attach};
 use sheprd_terminal::{Emulator, Scroll};
 use std::{
     sync::{
@@ -24,9 +24,9 @@ use std::{
 const QUEUE: usize = 8;
 /// Cells of history asked for (the fork's `MAX_REPLAY_CELLS`).
 const MAX_REPLAY_CELLS: u32 = 2_000_000;
-const TICK: Duration = Duration::from_millis(20);
+pub(super) const TICK: Duration = Duration::from_millis(20);
 /// A history that stopped arriving for this long is all there is.
-const QUIET: Duration = Duration::from_millis(300);
+pub(super) const QUIET: Duration = Duration::from_millis(300);
 /// The longest wait for a history that keeps arriving, or never does.
 const FIRST_READ: Duration = Duration::from_secs(8);
 
@@ -118,20 +118,32 @@ impl Finder {
     }
 }
 
-fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Result<()> {
-    let mut size = first.size;
+/// A second view of `pane` that types nothing and sizes nothing, and the rows
+/// of history it was asked for.
+pub(super) fn observe(
+    backend: &CoreBackend,
+    pane: &str,
+    size: Size,
+    history: u32,
+) -> sheprd_core_client::Result<(Attachment, u32)> {
     // As the drawn view's own replay is bounded: a wide terminal gives fewer.
-    let replay = CORE_ATTACH_HISTORY_LINES.min(MAX_REPLAY_CELLS / u32::from(size.cols()));
-    let attached = backend.core().attach(&Attach {
+    let replay = history.min(MAX_REPLAY_CELLS / u32::from(size.cols()));
+    let attachment = backend.core().attach(&Attach {
         cols: size.cols(),
         rows: size.rows(),
         history: replay,
         observe: true,
-        terminal: &first.pane,
+        terminal: pane,
         ..Attach::default()
-    });
-    let attachment = match attached {
-        Ok(attachment) => attachment,
+    })?;
+    Ok((attachment, replay))
+}
+
+fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Result<()> {
+    let mut size = first.size;
+    let (attachment, replay) = match observe(backend, &first.pane, size, CORE_ATTACH_HISTORY_LINES)
+    {
+        Ok(opened) => opened,
         Err(error) => {
             first.answer(Err(State::SendFailed));
             return Err(error.into());
@@ -220,14 +232,14 @@ fn arrived(rows: u64, whole: u64, quiet: Option<Duration>, waited: Duration) -> 
     quiet.is_some_and(|quiet| rows >= whole || quiet >= QUIET) || waited >= FIRST_READ
 }
 
-fn rows(emulator: &Emulator) -> u64 {
+pub(super) fn rows(emulator: &Emulator) -> u64 {
     let metrics = emulator.scroll_metrics();
     metrics.history as u64 + u64::from(metrics.rows)
 }
 
 /// Every match in the history and the screen. The view moves over them page
 /// by page and ends at the bottom, where output keeps it.
-fn search(emulator: &mut Emulator, query: &str) -> Vec<TextRange> {
+pub(super) fn search(emulator: &mut Emulator, query: &str) -> Vec<TextRange> {
     let mut matcher = Matcher::new(query);
     let mut next = 0;
     emulator.scroll(Scroll::Top);

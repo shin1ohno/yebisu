@@ -12,6 +12,8 @@ pub(crate) enum Event {
     Close,
     OwnEscape,
     Next(bool),
+    /// Down or up in the list under the bar.
+    Move(bool),
 }
 pub(crate) struct Field {
     pub focus: FocusHandle,
@@ -20,6 +22,8 @@ pub(crate) struct Field {
     bounds: Option<Bounds<Pixels>>,
     painter: TerminalPainter,
     oversized: bool,
+    /// A list hangs under the bar, so the arrows move in it.
+    pub list: bool,
     successor: Option<(WeakEntity<Smoke>, u64)>,
 }
 impl EventEmitter<Event> for Field {}
@@ -34,6 +38,7 @@ impl Field {
             bounds: None,
             painter,
             oversized: false,
+            list: false,
             successor: None,
         }
     }
@@ -202,6 +207,8 @@ impl Field {
             if !event.is_held {
                 cx.emit(Event::Next(event.keystroke.modifiers.shift));
             }
+        } else if self.list && matches!(key, "up" | "down") && self.input.marked.is_none() {
+            cx.emit(Event::Move(key == "down"));
         } else if event.keystroke.modifiers.platform && matches!(key, "a" | "c" | "x" | "v") {
             match key {
                 "a" => {

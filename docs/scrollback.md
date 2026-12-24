@@ -271,3 +271,9 @@ older than that are not searched, even while the drawn view still holds them.
 The drawn view scrolls to a match with the wheel, so a terminal whose program
 reads the mouse shows the count but does not move. Letter case counts only when
 the query has a capital letter.
+
+All in the bar searches every live terminal of each connected Herdr 2 (issue
+1633, `core/find_all.rs`): one after another, the last 2,000 rows of at most 64
+terminals per connection, by an observing view that ends at once. Only that tap
+reads them. A Herdr 1 daemon answers only for the pane it draws, so its host is
+listed as not searched, as is a terminal that does not answer within 3 s.

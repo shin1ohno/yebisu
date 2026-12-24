@@ -232,4 +232,4 @@ impl Smoke {
 
 #[cfg(test)]
 #[path = "core_find_tests.rs"]
-mod tests;
+pub(crate) mod tests;

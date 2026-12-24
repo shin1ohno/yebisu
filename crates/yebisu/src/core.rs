@@ -32,6 +32,7 @@ mod ended_spaces;
 mod ended_spaces_tests;
 pub(crate) mod escape;
 pub(crate) mod find;
+pub(crate) mod find_all;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -207,6 +208,8 @@ pub(crate) enum Command {
     CloseDocSpace(String),
     /// Searches a pane's history and screen, for the open find bar.
     Find(find::Ask),
+    /// Searches every terminal of the connection.
+    FindAll(find_all::AskAll),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;

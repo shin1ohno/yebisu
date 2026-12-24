@@ -3,6 +3,7 @@
 pub(crate) mod adapter;
 pub(crate) mod closing_press;
 pub(crate) mod core_find;
+pub(crate) mod everywhere;
 pub(crate) mod field;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_probe;

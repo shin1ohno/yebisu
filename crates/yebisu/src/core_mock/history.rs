@@ -48,6 +48,8 @@ struct State {
     /// Lines a terminal holds; `None` while the fixture is off.
     retain: Option<u64>,
     scripts: BTreeMap<String, Script>,
+    /// Terminals whose attach is answered but never painted.
+    silent: Vec<String>,
 }
 
 impl State {
@@ -110,6 +112,11 @@ impl Store {
     /// The next first paint is followed at once by `count` printed lines.
     pub(crate) fn print_behind_next_paint(&self, count: u64) {
         self.lock().after_attach = count;
+    }
+
+    /// `terminal` never paints from now on, as over a stalled link.
+    pub(crate) fn silence(&self, terminal: &str) {
+        self.lock().silent.push(terminal.to_owned());
     }
 
     /// Every attach `terminal` received, oldest first.
@@ -176,8 +183,12 @@ impl Connection {
             observe: params["observe"].as_bool().unwrap_or(false),
             rows: params["rows"].as_u64().unwrap_or(0),
         };
+        let silent = state.silent.iter().any(|silent| silent == terminal);
         let script = state.scripts.entry(terminal.to_owned()).or_default();
         script.attaches.push(record.clone());
+        if silent {
+            return Some(Vec::new());
+        }
         let held = script.end - script.start;
         let screen = held.min(record.rows);
         let history = (held - screen).min(record.history);

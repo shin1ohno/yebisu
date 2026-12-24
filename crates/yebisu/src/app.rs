@@ -18,6 +18,8 @@ pub(crate) struct Smoke {
     /// A Find request the busy reader mailbox refused, submitted again from
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
+    /// The search to repeat in the terminal chosen from the list of all matches.
+    pub(crate) find_jump: Option<crate::find::everywhere::Jump>,
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
@@ -212,6 +214,7 @@ impl Smoke {
             find: None,
             find_handoff: Default::default(),
             find_open_retry: None,
+            find_jump: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
             copies: Default::default(),
@@ -369,6 +372,7 @@ impl Render for Smoke {
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
         self.schedule_page_retry(window, cx);
+        self.schedule_find_jump(window, cx);
         self.reconcile_palette(window, cx);
         self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the

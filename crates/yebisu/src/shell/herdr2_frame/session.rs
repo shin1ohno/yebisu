@@ -96,6 +96,12 @@ const IPAD_ONLY: &str = "iPad only";
 /// The `default` row of a document the official app could not read (Q1).
 const UNREADABLE: &str = "Can't read the herdr-app layout";
 
+/// The name of the space `address` has its tab in.
+pub(crate) fn space_name(session: &SessionInfo, address: &str) -> Option<String> {
+    let place = terminals::places(session).remove(address);
+    place.map(|place| place.space)
+}
+
 /// The agents of each space row, by its id.
 type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
 

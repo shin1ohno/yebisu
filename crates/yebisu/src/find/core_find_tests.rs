@@ -9,14 +9,14 @@ use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::scrollback::SearchDirection::{Backward, Forward};
 use std::sync::mpsc::Receiver;
 
-type Opened<'a> = (
+pub(crate) type Opened<'a> = (
     gpui::Entity<Smoke>,
     Receiver<(u32, Vec<u8>)>,
     &'a mut VisualTestContext,
 );
 
 /// A Herdr 2 terminal that printed `lines` numbered lines (`t1:0000000`, …).
-fn printed<'a>(cx: &'a mut TestAppContext, host: &Host, lines: u64) -> Opened<'a> {
+pub(crate) fn printed<'a>(cx: &'a mut TestAppContext, host: &Host, lines: u64) -> Opened<'a> {
     host.history().enable(100_000);
     host.history().print("t1", lines);
     let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
@@ -54,10 +54,11 @@ fn printed<'a>(cx: &'a mut TestAppContext, host: &Host, lines: u64) -> Opened<'a
     (view, wire, cx)
 }
 
-fn settle(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn settle(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     for _ in 0..30 {
         view.update(cx, |this, cx| {
             this.poll_terminal(cx);
+            this.poll_find(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -65,7 +66,7 @@ fn settle(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     }
 }
 
-fn wait(
+pub(crate) fn wait(
     view: &gpui::Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -90,7 +91,7 @@ fn wait(
 }
 
 /// The text drawn, row by row.
-fn shown(this: &Smoke) -> String {
+pub(crate) fn shown(this: &Smoke) -> String {
     let Some(surface) = &this.terminal.live.surface else {
         return String::new();
     };
@@ -107,23 +108,24 @@ fn label(bar: &crate::find_view::FindBar) -> String {
     })
 }
 
-fn reads(this: &Smoke, expected: &str) -> bool {
+pub(crate) fn reads(this: &Smoke, expected: &str) -> bool {
     this.find.as_ref().is_some_and(|bar| label(bar) == expected)
 }
 
-/// The text under the highlight of the current match.
-fn marked(this: &Smoke) -> Option<String> {
+/// The text of the row with the highlight of the current match.
+pub(crate) fn marked(this: &Smoke) -> Option<String> {
     let surface = this.terminal.live.surface.clone()?;
     let marks = this.find_highlights();
     let mark = marks
         .iter()
         .find(|mark| mark.tint == crate::terminal_painter::Tint::CurrentMatch)?;
     let row = usize::from(mark.row) * usize::from(surface.frame.width);
-    let cells = &surface.frame.cells[row..row + usize::from(mark.columns.end)];
-    Some(cells.iter().map(|cell| cell.symbol.as_str()).collect())
+    let cells = &surface.frame.cells[row..row + usize::from(surface.frame.width)];
+    let text = cells.iter().map(|cell| cell.symbol.as_str());
+    Some(text.collect::<String>().trim_end().to_owned())
 }
 
-fn type_query(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, query: &str) {
+pub(crate) fn type_query(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, query: &str) {
     let field = view.read_with(cx, |this, _| {
         let bar = this.find.as_ref().unwrap_or_else(|| {
             let live = &this.terminal;

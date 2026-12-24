@@ -396,7 +396,7 @@ impl Smoke {
                         cx,
                     ))
                     .child(rule()),
-                ColumnSlot::FindBar => column.children(self.render_find_bar(cx)),
+                ColumnSlot::FindBar => column.children(self.render_find_bar(false, cx)),
                 // The edit bar is absolute (edit_bar.rs): placed inside the
                 // relative terminal slot it floats over the terminal's top
                 // edge, never over the tab row above it (review SF-1).

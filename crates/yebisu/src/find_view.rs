@@ -5,6 +5,7 @@ use crate::{
         Search, State, adapter,
         closing_press::ClosingPress,
         core_find::{self, CoreFind},
+        everywhere::Everywhere,
         field::{Event, Field},
     },
     live::Live,
@@ -30,6 +31,8 @@ pub(crate) struct FindBar {
     /// The search of a Herdr 2 terminal; `None` over Herdr 1, whose daemon
     /// searches.
     pub core: Option<CoreFind>,
+    /// The matches in every terminal, once asked for.
+    pub everywhere: Option<Everywhere>,
     _changed: Subscription,
 }
 
@@ -41,6 +44,12 @@ impl FindBar {
     }
 }
 impl FindBar {
+    pub(crate) fn set_everywhere(&mut self, list: Option<Everywhere>, cx: &mut App) {
+        let open = list.is_some();
+        self.field.update(cx, |field, _| field.list = open);
+        self.everywhere = list;
+    }
+
     /// True while the search field, not the terminal, is UIKit's editing target.
     pub(crate) fn owns_text_editing(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
@@ -155,6 +164,17 @@ impl Smoke {
                         }
                     }
                 }
+                Event::Move(down) => {
+                    if let Some(list) = this.find.as_mut().and_then(|b| b.everywhere.as_mut()) {
+                        list.step(*down);
+                    }
+                }
+                Event::Next(_) if this.find.as_ref().is_some_and(|b| b.everywhere.is_some()) => {
+                    // The press belongs to the UI through its release.
+                    this.actions.consumed.insert("enter".into());
+                    this.open_found(None, window, cx);
+                    return;
+                }
                 Event::Next(backward) => {
                     if let Some(bar) = &mut this.find {
                         bar.search.step(if *backward {
@@ -181,6 +201,7 @@ impl Smoke {
             search,
             inbox,
             core,
+            everywhere: None,
             _changed: changed,
         });
         window.notify_text_input_changed(&self.terminal_focus);
@@ -246,6 +267,7 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
+        self.poll_find_everywhere(cx);
         if self.find.as_ref().is_some_and(|bar| bar.core.is_some()) {
             return self.poll_core_find(cx);
         }
@@ -365,8 +387,20 @@ impl Smoke {
     }
     /// The open find bar: one 44 pt row at the top of the terminal column,
     /// directly under the tab row (q8). `None` while closed.
-    pub(crate) fn render_find_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_find_bar(
+        &mut self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // Arrows leave the field room in a narrow window.
+        let (previous, next) = if compact {
+            ("↑", "↓")
+        } else {
+            ("Previous", "Next")
+        };
+        let list = self.render_everywhere(cx);
         let bar = self.find.as_ref()?;
+        let everywhere = !bar.search.query.is_empty() && self.can_find_everywhere();
         let label = bar
             .search
             .result
@@ -399,7 +433,8 @@ impl Smoke {
                     .child(
                         div()
                             .id("search-previous")
-                            .child("Previous")
+                            .aria_label("Previous")
+                            .child(previous)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(bar) = &mut this.find {
                                     bar.search.step(SearchDirection::Backward);
@@ -407,21 +442,38 @@ impl Smoke {
                                 this.poll_find(cx);
                             })),
                     )
-                    .child(div().id("search-next").child("Next").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some(bar) = &mut this.find {
-                                bar.search.step(SearchDirection::Forward);
-                            }
-                            this.poll_find(cx);
-                        },
-                    )))
+                    .child(
+                        div()
+                            .id("search-next")
+                            .aria_label("Next")
+                            .child(next)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(bar) = &mut this.find {
+                                    bar.search.step(SearchDirection::Forward);
+                                }
+                                this.poll_find(cx);
+                            })),
+                    )
+                    .when(everywhere, |controls| {
+                        controls.child(
+                            div()
+                                .id("search-everywhere")
+                                .debug_selector(|| "search-everywhere".into())
+                                .aria_label("Find in every terminal")
+                                .child("All")
+                                .on_click(cx.listener(|this, _, _, cx| this.find_everywhere(cx))),
+                        )
+                    })
                     .child(
                         div()
                             .id("search-close")
+                            .debug_selector(|| "search-close".into())
                             .child("Close")
                             .on_click(cx.listener(Self::close_find_click)),
                     ),
             )
+            .relative()
+            .children(list)
             .into_any_element();
         Some(bar)
     }
