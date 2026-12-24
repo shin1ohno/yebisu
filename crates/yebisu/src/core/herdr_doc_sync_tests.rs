@@ -215,3 +215,49 @@ fn dropping_the_reader_ends_it_within_the_bound() {
     drop(running);
     assert!(started.elapsed() < BOUND);
 }
+
+/// While a tab works, lists that fail and documents that change take no tab
+/// off the strip.
+#[test]
+fn issue_843_tabs_stay_drawn_while_lists_fail() {
+    use crate::core::{doc_tabs::DocTabs, store::Workspace};
+    let host = Host::default();
+    host.set_live(&["t1", "t2", "t30"]);
+    host.doc().set_silent(two_spaces());
+    let mut running = start(host, Duration::from_millis(100));
+    let mut doc = DocTabs::default();
+    let mut workspace = Workspace::default();
+    let drawn = |workspace: &Workspace| {
+        workspace
+            .tabs
+            .iter()
+            .map(|tab| tab.label.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = running
+        .next(BOUND, version(1))
+        .unwrap_or_else(|| panic!("no first read"));
+    assert!(doc.take(first, &mut workspace));
+    assert_eq!(drawn(&workspace), ["1", "logs"]);
+    running.host.doc().describe(
+        "t1",
+        json!({"foreground": {"pid": 9, "name": "cargo", "argv": ["cargo", "build"]}}),
+    );
+    let working = running
+        .next(BOUND, |snapshot| snapshot.busy == ["t1"])
+        .unwrap_or_else(|| panic!("t1 is not busy"));
+    assert!(doc.take(working, &mut workspace));
+    for change in 2..5 {
+        // Each read of a new document gets no list.
+        running.host.doc().fail_lists(1);
+        let mut value = two_spaces();
+        value["external"] = json!(change);
+        running.host.doc().set_external(value);
+        let snapshot = running
+            .next(BOUND, version(change))
+            .unwrap_or_else(|| panic!("version {change} was not read"));
+        assert_eq!(snapshot.live, ["t1", "t2", "t30"], "version {change}");
+        doc.take(snapshot, &mut workspace);
+        assert_eq!(drawn(&workspace), ["1", "logs"], "version {change}");
+    }
+}

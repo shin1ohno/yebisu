@@ -25,6 +25,7 @@ mod initial_selection_doc_sync_tests;
 mod initial_selection_tests;
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
+mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
 #[cfg(test)]
@@ -61,6 +62,7 @@ pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+mod openers;
 #[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
@@ -332,6 +334,8 @@ struct SessionLists {
     /// A failed stop, shown until the space is removed or the user acts: the
     /// worker puts it over every screen it publishes (`worker.rs`).
     notice: Option<String>,
+    /// What the status poll listed last: the worker names tabs from it.
+    statuses: status::StatusMailbox,
 }
 
 impl SessionLists {
@@ -523,11 +527,13 @@ impl Session {
     ) -> crate::Result<Self> {
         let host = target.host.clone();
         let name = target.name.clone();
+        let statuses = status::StatusMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
+            statuses: statuses.clone(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -542,7 +548,6 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();

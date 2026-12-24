@@ -374,3 +374,104 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// A tab that has no name of its own is called after the program running in
+/// it now, not after the one it was opened with.
+#[gpui::test]
+fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppContext) {
+    use super::status::{PollPlan, StatusSource};
+    use serde_json::json;
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let host = crate::core_mock::Host::default();
+    let runs =
+        |program: &str| json!({"foreground": {"pid": 9, "name": program, "argv": [program]}});
+    for (id, extra) in [
+        ("t1", json!({"title": "Claude Code"})),
+        (
+            "t2",
+            json!({"title": "Claude Code", "name": "Release notes"}),
+        ),
+    ] {
+        host.doc().describe(id, extra);
+        host.doc().describe(id, runs("claude"));
+    }
+    let (backend, _receipts) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    view.update(cx, |this, _| {
+        this.select_host("core-names");
+        this.terminal.core_mode = true;
+        let generation = this.terminal.link.reset();
+        this.terminal.core = Some(
+            Session::start_with(
+                "core-names".into(),
+                generation,
+                this.terminal.link.inbox.clone(),
+                move || Ok(backend),
+                None,
+                Mailbox::detached(),
+                PollPlan {
+                    source: StatusSource::Core,
+                    period: Duration::from_millis(20),
+                },
+            )
+            .unwrap_or_else(|e| panic!("start: {e}")),
+        );
+    });
+    let labels = |cx: &mut VisualTestContext, want: [&str; 2]| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let shown = view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.core_tabs()
+                    .into_iter()
+                    .map(|tab| tab.label)
+                    .collect::<Vec<_>>()
+            });
+            if shown == want {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{shown:?}, not {want:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let focus = |cx: &mut VisualTestContext, id: &str| {
+        view.update(cx, |this, _| {
+            this.terminal
+                .core
+                .as_ref()
+                .unwrap_or_else(|| panic!("core"))
+                .send(Command::FocusAddress(id.into()))
+                .unwrap_or_else(|e| panic!("send: {e}"));
+        });
+    };
+    // Both terminals get an iPad-only tab.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.connected
+    }) {
+        assert!(Instant::now() < deadline, "not connected");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let spawned = view.read_with(cx, |this, _| this.core_tabs()[0].id.clone());
+    focus(cx, "t1");
+    focus(cx, "t2");
+    view.update(cx, |this, _| {
+        this.terminal
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("core"))
+            .send(Command::CloseTab(spawned))
+            .unwrap_or_else(|e| panic!("send: {e}"));
+    });
+    labels(cx, ["claude", "Release notes"]);
+    // `/exit`: the title of the agent stays, the shell runs.
+    host.doc().describe("t1", runs("-zsh"));
+    host.doc().describe("t2", runs("-zsh"));
+    labels(cx, ["zsh", "Release notes"]);
+    host.doc().describe("t1", runs("codex"));
+    host.doc().describe("t2", runs("codex"));
+    labels(cx, ["codex", "Release notes"]);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}

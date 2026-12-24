@@ -1,6 +1,6 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
-use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
+use crate::core::{Observations, SessionInfo, TabInfo, folder, sort_sessions, store};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
@@ -10,10 +10,14 @@ use std::path::Path;
 pub(super) fn create(
     backend: &CoreBackend,
     workspace: &mut Workspace,
+    doc: &mut DocTabs,
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Active> {
-    workspace.tabs.push(spawn_tab(backend)?);
+    let folder = folder::in_use(backend, workspace, None);
+    let tab = spawn_tab(backend, folder.as_deref())?;
+    doc.opened(&tab.id, workspace);
+    workspace.tabs.push(tab);
     workspace.active = workspace.tabs.len() - 1;
     Active::attach(backend, workspace, size, column)
 }
@@ -37,6 +41,8 @@ pub(super) fn select(
     Ok(Some(Active::attach(backend, workspace, size, column)?))
 }
 
+/// Draws `address` in its tab, or in a new tab of the iPad's own. False,
+/// with the drawn tab as it was, when the terminal does not run any more.
 pub(super) fn focus_address(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -46,6 +52,16 @@ pub(super) fn focus_address(
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<bool> {
+    // Asked before anything moves: what is drawn stays attached otherwise.
+    let available = if locate(workspace, address).is_some() || doc.holds(address) {
+        Vec::new()
+    } else {
+        let listed = backend.core().list(false)?.terminals;
+        if !listed.iter().any(|info| runs(info, address)) {
+            return Ok(false);
+        }
+        listed
+    };
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
         if switched || tab != workspace.active {
@@ -57,14 +73,18 @@ pub(super) fn focus_address(
             active.focus(saved, pane)?;
         }
     } else {
-        let available = backend.core().list(false)?.terminals;
-        if !focus_existing_or_create(workspace, address, &available) {
+        // What was drawn has moved away: attach what is drawn now either way.
+        if !focus_existing_or_create(workspace, address, &available) && !switched {
             return Ok(false);
         }
         *active = Active::attach(backend, workspace, size, column)?;
     }
     doc.note_tab(workspace);
     Ok(true)
+}
+
+fn runs(info: &ListedTerminal, address: &str) -> bool {
+    info.address == address && info.state == TerminalState::Live
 }
 
 pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
@@ -146,10 +166,7 @@ pub(super) fn focus_existing_or_create(
         workspace.tabs[tab].layout.active = pane;
         return true;
     }
-    let Some(info) = available
-        .iter()
-        .find(|info| info.address == address && info.state == TerminalState::Live)
-    else {
+    let Some(info) = available.iter().find(|info| runs(info, address)) else {
         if available.iter().any(|info| info.address == address) {
             tracing::warn!(%address, "Herdr 2 terminal is no longer running");
         }

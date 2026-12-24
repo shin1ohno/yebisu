@@ -608,3 +608,7 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
 }
+
+/// Reports about where a tab's terminal starts and which tab is drawn.
+#[path = "herdr_doc_write_tests/reports.rs"]
+mod reports;

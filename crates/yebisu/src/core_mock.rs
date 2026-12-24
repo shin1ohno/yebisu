@@ -6,6 +6,8 @@ pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
 #[cfg(test)]
+mod records;
+#[cfg(test)]
 pub(crate) mod transport;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -337,6 +339,8 @@ impl Host {
                         {
                             t["status"] = status;
                         }
+                        #[cfg(test)]
+                        doc.dress(id, &mut t);
                         t
                     };
                     if request["method"] == "terminal.put" {
@@ -415,6 +419,8 @@ impl Host {
                                 .unwrap_or_else(|| format!("t{next}"));
                             ids.push(id.clone());
                             doc.record_labels(&id, &request["params"]["labels"]);
+                            #[cfg(test)]
+                            doc.record_run(&id, &request["params"]);
                             terminal(&id)
                         }
                         Some("terminal.kill") => {

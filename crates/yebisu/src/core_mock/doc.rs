@@ -31,7 +31,7 @@ enum Event {
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// Each name's value and version; a name never written is absent.
     docs: BTreeMap<String, (Value, u64)>,
     /// Every `doc.set` received, accepted or not: its value and version.
@@ -69,6 +69,9 @@ struct State {
     /// Every `terminal.get` received: its address.
     #[cfg(test)]
     gets: Vec<String>,
+    /// What tests say about terminals, and every `terminal.run`.
+    #[cfg(test)]
+    pub(super) records: super::records::Records,
 }
 
 /// How the mock core answers `terminal.get` for one address, in place of
@@ -90,7 +93,7 @@ pub(crate) enum Get {
 pub(crate) struct Store(Arc<(Mutex<State>, Condvar)>);
 
 impl Store {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -164,6 +167,10 @@ impl Store {
                     state.list_failures -= 1;
                     Err(refusal("unavailable", "the list failed"))
                 })
+            }
+            #[cfg(test)]
+            "terminal.run" if self.lock().records.folder_missing(params) => {
+                Some(Err(refusal("invalid_params", "no such directory")))
             }
             _ => None,
         }

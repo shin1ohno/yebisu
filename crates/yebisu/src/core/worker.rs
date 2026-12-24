@@ -1,9 +1,10 @@
 use super::{
     Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
-    herdr_doc,
+    folder, herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
-    screen, sort_sessions,
+    running, screen, sort_sessions,
+    status::StatusMailbox,
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
 };
@@ -34,6 +35,9 @@ use tab_commands::session_info;
 
 pub(super) use active::Active;
 use panes::{Done, Panes};
+
+/// Why a terminal is not opened: it ended.
+const TERMINAL_GONE: &str = "Herdr 2 terminal no longer exists";
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -72,6 +76,7 @@ pub(super) fn run(
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
     let (stop, input_epoch, column, writes_ready) = controls;
+    let statuses = statuses_of(session_list);
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
     let storage = store::LOCK
@@ -143,9 +148,7 @@ pub(super) fn run(
         && !qa_active
         && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 terminal no longer exists".into(),
-        ));
+        return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
     }
     let size = Size::new(80, 24)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -163,7 +166,7 @@ pub(super) fn run(
     // Attaching first drops what finished while no client was attached.
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
-        workspace.tabs.push(spawn_tab(&backend)?);
+        workspace.tabs.push(spawn_tab(&backend, None)?);
         active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     }
     let mut size = size;
@@ -223,6 +226,11 @@ pub(super) fn run(
                 rows_changed = true;
                 command_error = doc.notice();
             }
+        }
+        // A tab without a name follows the program running in it.
+        if !qa_active && doc.label(&statuses, &mut workspace) {
+            refresh(&mut sessions, &name, &workspace, &doc);
+            rows_changed = true;
         }
         // #144 D5: the iPad's saved `default` tabs move in once.
         if doc.migration_due(&workspace) {
@@ -449,7 +457,9 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
+                    let column = column.latest();
+                    active =
+                        tab_commands::create(&backend, &mut workspace, &mut doc, size, column)?;
                     persist = true;
                     changed = true;
                     epoch += 1;
@@ -512,6 +522,7 @@ pub(super) fn run(
                     if panes::close_tab(
                         &backend,
                         &mut workspace,
+                        &mut doc,
                         &mut active,
                         place,
                         &mut command_error,
@@ -530,6 +541,7 @@ pub(super) fn run(
                         size,
                         column.latest(),
                     )? {
+                        command_error = Some(TERMINAL_GONE.into());
                         continue;
                     }
                     persist = true;
@@ -574,6 +586,7 @@ pub(super) fn run(
                                     let closed = panes::close_tab(
                                         &backend,
                                         &mut workspace,
+                                        &mut doc,
                                         &mut active,
                                         (&place.0, place.1, place.2),
                                         &mut command_error,
@@ -817,6 +830,14 @@ fn vacate_space(
     })
 }
 
+fn statuses_of(lists: &SessionList) -> StatusMailbox {
+    let lists = lists.lock();
+    lists
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .statuses
+        .clone()
+}
+
 fn notice(lists: &SessionList) -> Option<String> {
     lists
         .lock()
@@ -929,12 +950,13 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .map(|tab| &mut tab.layout)
 }
 
-fn spawn_tab(backend: &CoreBackend) -> crate::Result<Tab> {
-    let terminal = backend.core().run(&Run {
+fn spawn_tab(backend: &CoreBackend, folder: Option<&str>) -> crate::Result<Tab> {
+    let run = Run {
+        cwd: folder,
         keep: true,
         ..Run::default()
-    })?;
-    new_tab(&terminal)
+    };
+    new_tab(&folder::run(backend, &run)?)
 }
 
 fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {
@@ -949,9 +971,16 @@ fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {
     })
 }
 
-fn label(info: &ListedTerminal) -> String {
-    let program = info.argv.first().and_then(|arg| arg.rsplit('/').next());
-    [info.name.as_deref(), info.title.as_deref(), program]
+/// What a tab outside the document is called: the terminal's own name, the
+/// program running in it now, its title, or the program it began with.
+pub(super) fn label(info: &ListedTerminal) -> String {
+    let began = info.argv.first().map(|arg| running::base(arg));
+    let now = info.foreground.as_ref().map(|now| {
+        let name = Some(now.name.as_str()).filter(|name| !name.is_empty());
+        let name = name.or_else(|| now.argv.first().map(String::as_str));
+        running::base(name.unwrap_or_default())
+    });
+    [info.name.as_deref(), now, info.title.as_deref(), began]
         .into_iter()
         .flatten()
         .map(crate::shell::herdr2_frame::session::one_line)
