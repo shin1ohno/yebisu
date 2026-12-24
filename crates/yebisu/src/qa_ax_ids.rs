@@ -179,6 +179,12 @@ pub(crate) const SETTINGS_PAGE_DISPLAY: &str = "qa.settings.page.display";
 pub(crate) const SETTINGS_PAGE_THEME: &str = "qa.settings.page.theme";
 pub(crate) const SETTINGS_PAGE_INPUT: &str = "qa.settings.page.input";
 pub(crate) const SETTINGS_PAGE_SHORTCUTS: &str = "qa.settings.page.shortcuts";
+pub(crate) const SETTINGS_PAGE_KEY_BAR: &str = "qa.settings.page.key-bar";
+/// Settings › Key bar: Add key… and the key editor.
+pub(crate) const SETTINGS_KEY_BAR_ADD: &str = "qa.settings.key-bar.add";
+pub(crate) const SETTINGS_KEY_BAR_LABEL: &str = "qa.settings.key-bar.label";
+pub(crate) const SETTINGS_KEY_BAR_TEXT: &str = "qa.settings.key-bar.text";
+pub(crate) const SETTINGS_KEY_BAR_SAVE: &str = "qa.settings.key-bar.save";
 pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";

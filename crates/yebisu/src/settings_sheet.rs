@@ -1,5 +1,5 @@
 mod view;
-pub(crate) use view::button;
+pub(crate) use view::{button, key_rows::KeyRowsView};
 // Modal adapter shared by production sheet and nested confirmation.
 use crate::app::Smoke;
 use gpui::{Context, Window};
@@ -133,6 +133,7 @@ impl Smoke {
             host.keys.view_open();
         }
         self.retire_host_entry(cx);
+        self.close_key_rows(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
         // Recompute from current live state. No opening-time destination is retained.
