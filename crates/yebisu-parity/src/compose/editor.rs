@@ -2,7 +2,7 @@
 use super::{MAX_TEXT_BYTES, clean, joiner};
 use crate::{Error, Result};
 use std::ops::Range;
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// A key that edits or moves, and is not text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,28 @@ pub enum EditKey {
     Home,
     /// Moves to the end of the line.
     End,
+    /// Moves to the start of the word before the caret.
+    WordLeft,
+    /// Moves to the end of the word after the caret.
+    WordRight,
+    /// Moves to the start of the text.
+    Top,
+    /// Moves to the end of the text.
+    Bottom,
+    /// Removes the selection or the word before the caret.
+    RemoveWord,
+    /// Removes the selection or the line before the caret.
+    RemoveLine,
+}
+
+impl EditKey {
+    /// True for a key that removes text.
+    pub(super) fn removes(self) -> bool {
+        matches!(
+            self,
+            Self::Backspace | Self::Delete | Self::RemoveWord | Self::RemoveLine
+        )
+    }
 }
 
 /// A text buffer with a selection, marked text of an IME and dictated text.
@@ -212,13 +234,24 @@ impl Editor {
         let to = match key {
             EditKey::Backspace if caret => return self.remove(self.before(head)..head),
             EditKey::Delete if caret => return self.remove(head..self.after(head)),
-            EditKey::Backspace | EditKey::Delete => return self.remove(selected),
+            EditKey::RemoveWord if caret => return self.remove(self.word_before(head)..head),
+            // At the start of a line, this joins it to the line before.
+            EditKey::RemoveLine if caret => {
+                let start = self.line_start(head).min(self.before(head));
+                return self.remove(start..head);
+            }
+            key if key.removes() => return self.remove(selected),
             EditKey::Left if !caret && !extend => selected.start,
             EditKey::Right if !caret && !extend => selected.end,
             EditKey::Left => self.before(head),
             EditKey::Right => self.after(head),
-            EditKey::Home => self.text[..head].rfind('\n').map_or(0, |at| at + 1),
-            EditKey::End => self.text[head..]
+            EditKey::Home => self.line_start(head),
+            EditKey::WordLeft => self.word_before(head),
+            EditKey::WordRight => self.word_after(head),
+            EditKey::Top => 0,
+            EditKey::Bottom => self.text.len(),
+            // The keys that remove text returned above.
+            _ => self.text[head..]
                 .find('\n')
                 .map_or(self.text.len(), |at| head + at),
         };
@@ -347,6 +380,44 @@ impl Editor {
             }
         }
         self.text.len()
+    }
+
+    fn line_start(&self, at: usize) -> usize {
+        self.text[..at].rfind('\n').map_or(0, |at| at + 1)
+    }
+
+    /// The start of the last word that begins before a byte offset.
+    fn word_before(&self, at: usize) -> usize {
+        self.text[..at]
+            .unicode_word_indices()
+            .next_back()
+            .map_or(0, |(start, _)| start)
+    }
+
+    /// The end of the first word after a byte offset.
+    fn word_after(&self, at: usize) -> usize {
+        self.text[at..]
+            .unicode_word_indices()
+            .next()
+            .map_or(self.text.len(), |(start, word)| at + start + word.len())
+    }
+
+    /// The word at a UTF-16 offset, for a double tap; between words, the
+    /// characters between them.
+    pub fn word_at(&self, at: usize) -> Range<usize> {
+        let at = self.byte(at, false);
+        let line = self.line_start(at);
+        let end = self.text[at..]
+            .find('\n')
+            .map_or(self.text.len(), |next| at + next);
+        self.text[line..end]
+            .split_word_bound_indices()
+            .map(|(start, word)| line + start..line + start + word.len())
+            .find(|word| at < word.end)
+            .map_or_else(
+                || self.offset(end)..self.offset(end),
+                |word| self.offset(word.start)..self.offset(word.end),
+            )
     }
 
     /// The start of the visible character before a byte offset.

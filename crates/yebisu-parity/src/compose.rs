@@ -13,6 +13,7 @@ mod dictation;
 mod drafts;
 mod editor;
 mod outbox;
+mod reader;
 mod template;
 
 pub use attach::{
@@ -28,6 +29,7 @@ pub use outbox::{
     CANCEL_WAIT_MS, Outbox, PASTE_WAIT_MS, Phase, RETURN_DELAY_MS, Report, SendFailure, SendId,
     Sent, Step, TARGET_WAIT_MS, Target, upload_limit_ms,
 };
+pub use reader::Reader;
 pub use template::{Template, escape_path};
 
 /// The most text in one message, in bytes.
@@ -367,7 +369,7 @@ impl Composer {
             Msg::SelectAll => self.editor.select_all(),
             Msg::Key { key, extend } => {
                 self.editor.key(key, extend);
-                if matches!(key, EditKey::Backspace | EditKey::Delete) {
+                if key.removes() {
                     self.end_dictation(effects);
                 }
             }
