@@ -29,6 +29,12 @@ pub enum Error {
     /// The host has it, but cannot do this with it.
     #[error("{0}")]
     Unsupported(&'static str),
+    /// A terminal server of this host did not do what was asked.
+    #[error(transparent)]
+    Herdr(#[from] crate::herdr::Error),
+    /// Git could not tell what changed.
+    #[error(transparent)]
+    Changes(#[from] crate::changes::Error),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

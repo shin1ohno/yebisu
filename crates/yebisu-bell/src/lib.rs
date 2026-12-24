@@ -12,19 +12,24 @@
 //!
 //! - [`source`]: finds waiting agents and hands answers to them;
 //! - [`origin`]: owns the desk of this host's questions and its record;
+//! - [`herdr`]: the terminal servers of this host; [`terminals`]: an agent's
+//!   screen and keys; [`changes`]: what an agent changed in its folder;
 //! - `hub`: devices, pushes and the phone-facing server;
 //! - `link`: the same origin interface over the network, for other hosts;
 //! - [`record`]: the host record, written by one thread for every task;
 //! - [`config`], [`paths`], [`random`]: the owner's settings, the private state
 //!   directory and this host's identity, and fresh identifiers.
 
+pub mod changes;
 pub mod clock;
 pub mod config;
 mod error;
+pub mod herdr;
 pub mod origin;
 pub mod paths;
 pub mod random;
 pub mod record;
 pub mod source;
+pub mod terminals;
 
 pub use error::{Error, Result};

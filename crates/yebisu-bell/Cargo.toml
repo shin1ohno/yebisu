@@ -19,6 +19,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 toml.workspace = true
+unicode-width.workspace = true
 yebisu-bell-core = { path = "../yebisu-bell-core" }
 
 [dev-dependencies]
