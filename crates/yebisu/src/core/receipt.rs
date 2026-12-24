@@ -20,22 +20,15 @@ use std::sync::{
 };
 
 /// Whether a session asks for receipts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ReceiptPlan {
+    #[cfg_attr(not(test), default)]
     Ask,
     /// Test builds keep their wire traffic as written unless a test asks
     /// (like `status::PollPlan`).
     #[cfg(test)]
+    #[default]
     Off,
-}
-
-impl Default for ReceiptPlan {
-    fn default() -> Self {
-        #[cfg(not(test))]
-        return Self::Ask;
-        #[cfg(test)]
-        Self::Off
-    }
 }
 
 #[derive(Default)]

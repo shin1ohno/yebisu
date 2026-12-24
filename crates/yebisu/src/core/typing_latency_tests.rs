@@ -25,6 +25,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(target_os = "ios"))]
+#[path = "typing_latency_tests/et_link.rs"]
+mod et_link;
+
 const SPACE: &str = "default";
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -37,47 +41,74 @@ struct Seen {
     bytes: Vec<u8>,
 }
 
+/// Starts the session's connection on the worker's thread, as a dial does.
+type Connect = Box<dyn FnOnce() -> crate::Result<super::Backend> + Send>;
+
 /// `hc connect` with a stamping relay between it and the client.
 struct Proxy {
     child: Child,
     up: Receiver<Seen>,
     down: Receiver<Seen>,
-    ends: [UnixStream; 2],
+    ends: Vec<UnixStream>,
+    #[cfg(not(target_os = "ios"))]
+    _etserver: Option<et_link::Served>,
+}
+
+/// Cuts one direction into frames and passes each on with its time.
+struct Tap {
+    decoder: Decoder,
+    hello: bool,
+    seen: Sender<Seen>,
+}
+
+impl Tap {
+    fn new(seen: Sender<Seen>) -> Self {
+        Self {
+            decoder: Decoder::default(),
+            hello: true,
+            seen,
+        }
+    }
+
+    fn pass(&mut self, at: Instant, mut bytes: &[u8]) {
+        if self.hello {
+            let Some(end) = bytes.iter().position(|byte| *byte == b'\n') else {
+                return;
+            };
+            self.hello = false;
+            bytes = &bytes[end + 1..];
+        }
+        self.decoder.push(bytes);
+        while let Ok(Some(frame)) = self.decoder.next_frame() {
+            let _ = self.seen.send(Seen {
+                at,
+                channel: frame.channel,
+                kind: frame.kind,
+                bytes: frame.payload,
+            });
+        }
+    }
+}
+
+/// A thread of the probe's own.
+fn probe(name: &str, run: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name(name.into()).spawn(run);
+    assert!(spawned.is_ok(), "{name}");
 }
 
 fn relay(name: &str, mut from: UnixStream, mut to: UnixStream, seen: Sender<Seen>) {
-    let spawned = std::thread::Builder::new()
-        .name(name.into())
-        .spawn(move || {
-            let mut decoder = Decoder::default();
-            let mut buffer = vec![0; 256 << 10];
-            let mut hello = true;
-            while let Ok(count) = from.read(&mut buffer) {
-                let at = Instant::now();
-                let mut bytes = &buffer[..count];
-                if count == 0 || to.write_all(bytes).is_err() {
-                    break;
-                }
-                if hello {
-                    let Some(end) = bytes.iter().position(|byte| *byte == b'\n') else {
-                        continue;
-                    };
-                    hello = false;
-                    bytes = &bytes[end + 1..];
-                }
-                decoder.push(bytes);
-                while let Ok(Some(frame)) = decoder.next_frame() {
-                    let _ = seen.send(Seen {
-                        at,
-                        channel: frame.channel,
-                        kind: frame.kind,
-                        bytes: frame.payload,
-                    });
-                }
+    probe(name, move || {
+        let mut tap = Tap::new(seen);
+        let mut buffer = vec![0; 256 << 10];
+        while let Ok(count) = from.read(&mut buffer) {
+            let at = Instant::now();
+            if count == 0 || to.write_all(&buffer[..count]).is_err() {
+                break;
             }
-            let _ = to.shutdown(Shutdown::Both);
-        });
-    assert!(spawned.is_ok(), "{name}");
+            tap.pass(at, &buffer[..count]);
+        }
+        let _ = to.shutdown(Shutdown::Both);
+    });
 }
 
 fn pair() -> (UnixStream, UnixStream) {
@@ -88,20 +119,26 @@ fn clone(stream: &UnixStream) -> UnixStream {
     stream.try_clone().unwrap_or_else(|e| panic!("clone: {e}"))
 }
 
+/// `hc connect` in the fleet's space, and its standard input and output.
+fn hc(fleet: &Fleet) -> (Child, UnixStream) {
+    let (far, theirs) = pair();
+    let child = fleet
+        .command(SPACE)
+        .args(["connect", "--session", SPACE])
+        .stdin(Stdio::from(std::os::fd::OwnedFd::from(clone(&theirs))))
+        .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("hc connect: {e}"));
+    (child, far)
+}
+
 impl Proxy {
-    /// The proxy, and the client's end of it.
-    fn start(fleet: &Fleet) -> (Self, UnixStream) {
+    /// Through a socket pair, as `herdr-ssh` hands an SSH channel over.
+    fn ssh(fleet: &Fleet) -> (Self, Connect) {
         let (client, near) = pair();
-        let (far, theirs) = pair();
-        let child = fleet
-            .command(SPACE)
-            .args(["connect", "--session", SPACE])
-            .stdin(Stdio::from(std::os::fd::OwnedFd::from(clone(&theirs))))
-            .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap_or_else(|e| panic!("hc connect: {e}"));
-        let ends = [clone(&near), clone(&far)];
+        let (child, far) = hc(fleet);
+        let ends = vec![clone(&near), clone(&far)];
         let ((sent, up), (received, down)) = (channel(), channel());
         relay("probe-up", clone(&near), clone(&far), sent);
         relay("probe-down", far, near, received);
@@ -110,8 +147,10 @@ impl Proxy {
             up,
             down,
             ends,
+            #[cfg(not(target_os = "ios"))]
+            _etserver: None,
         };
-        (proxy, client)
+        (proxy, Box::new(move || connect(client)))
     }
 }
 
@@ -140,10 +179,10 @@ struct Bench {
 }
 
 impl Bench {
-    fn start() -> Self {
+    fn start(carrier: fn(&Fleet) -> (Proxy, Connect)) -> Self {
         let mut fleet = Fleet::start();
         fleet.add(SPACE);
-        let (proxy, client) = Proxy::start(&fleet);
+        let (proxy, connect) = carrier(&fleet);
         let inbox = Arc::new(Mutex::new(Live::default()));
         let session = Session::start_worker(
             SessionTarget {
@@ -154,7 +193,7 @@ impl Bench {
                 initial_doc_selection: None,
             },
             (1, inbox.clone()),
-            move || connect(client),
+            connect,
             None,
             crate::shell::single_pane::Mailbox::detached(),
             (
@@ -300,14 +339,16 @@ fn shows(live: &Live, line: &str) -> bool {
     })
 }
 
-/// The time of the next stream frame that `matches`.
+/// The time of the next terminal frame that `matches`.
 #[track_caller]
 fn expect(frames: &Receiver<Seen>, matches: impl Fn(&Seen) -> bool) -> Instant {
     loop {
         let seen = frames
             .recv_timeout(BOUND)
             .unwrap_or_else(|e| panic!("frame: {e}"));
-        if seen.channel != 0 && seen.kind == Kind::Data && matches(&seen) {
+        // Not an event line of a subscription, which may hold any letter.
+        let terminal = seen.channel != 0 && !seen.bytes.starts_with(b"{");
+        if terminal && seen.kind == Kind::Data && matches(&seen) {
             return seen.at;
         }
     }
@@ -358,7 +399,7 @@ fn switches() -> BTreeMap<(String, String), u64> {
 #[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
 fn receipts_come_from_the_core_and_never_overtake_a_key() {
     const KEYS: usize = 200;
-    let bench = Bench::start();
+    let bench = Bench::start(Proxy::ssh);
     let asks = |seen: &Seen| {
         let method: &[u8] = b"\"terminal.get\"";
         seen.channel == 0 && seen.bytes.windows(method.len()).any(|part| part == method)
@@ -412,7 +453,19 @@ fn receipts_come_from_the_core_and_never_overtake_a_key() {
 #[test]
 #[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
 fn typing_latency_and_idle_wakeups() {
-    let bench = Bench::start();
+    measure(Bench::start(Proxy::ssh));
+}
+
+/// The same over ET: the app's own client against `yebisu-et`'s fake
+/// etserver on localhost.
+#[cfg(not(target_os = "ios"))]
+#[test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn typing_latency_and_idle_wakeups_over_et() {
+    measure(Bench::start(Proxy::et));
+}
+
+fn measure(bench: Bench) {
     println!("| ms | keys | mean | p50 | p95 | max |\n|---|---|---|---|---|---|");
     for panes in 1..=2 {
         if panes == 2 {

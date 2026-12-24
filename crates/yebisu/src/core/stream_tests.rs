@@ -1,7 +1,7 @@
 //! The two layers over a connection's socket, alone: a read ends for bytes, a
 //! nudge, the end, and a call's frame, never for the clock (the fallback is a
 //! minute here), and frames are announced once the client has them.
-use super::{Announced, CALLING, EventStream, Frames, Line, Listener, Nudge, Polled};
+use super::{Announced, CALLING, EventStream, Frames, Line, Listener, Nudge};
 use crate::core::{
     fake_core::{NEVER, SOON},
     signal::Signal,
@@ -10,14 +10,14 @@ use sheprd_core_client::frame::{Kind, encode};
 use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
-    sync::{Arc, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
 /// Far below the fallback, generous for a loaded host.
 const PROMPT: Duration = Duration::from_secs(2);
 
-fn stream(idle: Duration) -> (EventStream<UnixStream>, Arc<Line>, UnixStream) {
+fn stream(idle: Duration) -> (EventStream<UnixStream>, Line, UnixStream) {
     let (near, far) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
     let (mut stream, line) = EventStream::new(near, idle).unwrap_or_else(|e| panic!("wake: {e}"));
     // The handshake, before every frame.
@@ -68,7 +68,7 @@ fn a_quiet_read_ends_at_the_fallback() {
 #[test]
 fn a_nudge_ends_the_read_that_waits_and_the_next_one() {
     let (mut stream, line, _far) = stream(NEVER);
-    let other = Arc::clone(&line);
+    let other = line.clone();
     later(move || other.nudge());
     let (took, read) = timed(&mut stream);
     assert!(waiting(&read) && took < PROMPT, "{took:?} {read:?}");
@@ -77,7 +77,7 @@ fn a_nudge_ends_the_read_that_waits_and_the_next_one() {
     line.nudge();
     let (took, read) = timed(&mut stream);
     assert!(waiting(&read) && took < PROMPT, "{took:?} {read:?}");
-    let other = Arc::clone(&line);
+    let other = line.clone();
     later(move || other.nudge());
     let (took, _) = timed(&mut stream);
     assert!(took >= Duration::from_millis(20), "a stale wake: {took:?}");
@@ -132,7 +132,7 @@ fn a_call_is_awaited_until_its_frame_is_out_and_no_longer() {
     let (mut stream, line, _far) = stream(Duration::from_millis(300));
     let (queue, queued) = mpsc::channel::<Vec<u8>>();
     let (end, ended) = mpsc::channel::<()>();
-    let caller = Arc::clone(&line);
+    let caller = line.clone();
     let call = std::thread::spawn(move || {
         let _lively = caller.lively();
         std::thread::sleep(Duration::from_millis(50));
@@ -179,12 +179,6 @@ fn a_call_that_never_queued_a_frame_leaves_the_reader_asleep() {
         let (took, _) = timed(&mut stream);
         assert!(took < Duration::from_millis(50), "{took:?}");
     }
-}
-
-#[test]
-fn a_polled_stream_needs_no_nudge() {
-    Polled.nudge();
-    drop(Polled.lively());
 }
 
 #[test]

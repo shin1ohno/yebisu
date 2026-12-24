@@ -5,8 +5,9 @@
 use super::{
     history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES},
     signal::Signal,
-    stream::{Announced, EventStream, IDLE, Listener, Nudge},
+    stream::{Announced, Carried, EventStream, IDLE, Listener, Nudge},
 };
+use crate::et::transport::Carrying;
 use serde_json::Value;
 use sheprd_backend::{Backend as _, Spawn, TerminalInfo};
 use sheprd_core_client::{
@@ -57,11 +58,17 @@ impl Backend {
         S: Read + Write + AsFd + Send + 'static,
     {
         let (stream, line) = EventStream::new(stream, IDLE)?;
-        Self::carried(stream, line)
+        Self::carried(stream, Arc::new(line))
+    }
+
+    /// The protocol over an ET session's stream.
+    pub(crate) fn over_et(stream: Carrying) -> crate::Result<Self> {
+        let nudge = Arc::new(Carried(stream.link()));
+        Self::carried(stream, nudge)
     }
 
     /// The protocol over a stream that comes with its own way to end a read.
-    pub(crate) fn carried(
+    fn carried(
         stream: impl Read + Write + Send + 'static,
         nudge: Arc<dyn Nudge>,
     ) -> crate::Result<Self> {
@@ -91,7 +98,8 @@ impl Backend {
         let (stream, line) = EventStream::new(socket, idle)?;
         let listener = Listener::default();
         let stream = Announced::new(layer(Box::new(stream)), Arc::clone(&listener));
-        Ok(Self::new(Core::over(stream)?, (line, listener), policy))
+        let core = Core::over(stream)?;
+        Ok(Self::new(core, (Arc::new(line), listener), policy))
     }
 
     fn new(

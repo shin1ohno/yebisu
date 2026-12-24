@@ -15,11 +15,12 @@ mod frames;
 mod wake;
 
 use super::signal::Signal;
+use crate::et::seam::{Link, Lively};
 use frames::Frames;
 use std::{
     io::{self, Read, Write},
     os::fd::AsFd,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     time::Duration,
 };
 use wake::Wake;
@@ -32,17 +33,34 @@ pub(super) const IDLE: Duration = Duration::from_secs(2);
 const CALLING: Duration = Duration::from_millis(1);
 
 /// Ends the read a connection's thread waits in, so that it writes what is
-/// queued. The SSH stream's is [`Line`]; another carrier brings its own.
+/// queued: an SSH channel's [`Line`], or the ET session's own ([`Carried`]).
 pub(crate) trait Nudge: Send + Sync {
     /// Frames were queued or the connection was told to stop. Never waits.
     fn nudge(&self);
     /// Holds the thread ready for the frame of a blocking call about to
     /// start; dropped when the call returned.
-    fn lively(&self) -> Box<dyn Lively + '_>;
+    fn lively(&self) -> Lively;
 }
 
-/// The guard of [`Nudge::lively`].
-pub(crate) trait Lively {}
+/// An ET session, whose stream ends its reads itself (docs/et-transport.md,
+/// "When a read returns"). Weak: the stream owns the session, and neither
+/// has a read to end once the client let the stream go.
+pub(super) struct Carried(pub(super) Weak<dyn Link>);
+
+impl Nudge for Carried {
+    fn nudge(&self) {
+        if let Some(link) = self.0.upgrade() {
+            link.nudge();
+        }
+    }
+
+    fn lively(&self) -> Lively {
+        match self.0.upgrade() {
+            Some(link) => link.lively(),
+            None => Lively::new(()),
+        }
+    }
+}
 
 /// Where a stream announces frames; set once the worker runs.
 pub(super) type Listener = Arc<OnceLock<Signal>>;
@@ -114,7 +132,10 @@ impl<S> Drop for Announced<S> {
 }
 
 /// What the threads that queue frames share with the one that writes them.
-pub(super) struct Line {
+#[derive(Clone)]
+pub(super) struct Line(Arc<Shared>);
+
+struct Shared {
     wake: Wake,
     calls: Mutex<Calls>,
 }
@@ -127,7 +148,7 @@ struct Calls {
     written: u64,
 }
 
-impl Line {
+impl Shared {
     fn calls(&self) -> MutexGuard<'_, Calls> {
         self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -141,24 +162,22 @@ impl Line {
 
 impl Nudge for Line {
     fn nudge(&self) {
-        self.wake.wake();
+        self.0.wake.wake();
     }
 
-    fn lively(&self) -> Box<dyn Lively + '_> {
-        let mut calls = self.calls();
+    fn lively(&self) -> Lively {
+        let mut calls = self.0.calls();
         calls.running += 1;
         calls.started += 1;
         drop(calls);
-        self.wake.wake();
-        Box::new(Calling(self))
+        self.0.wake.wake();
+        Lively::new(Calling(Arc::clone(&self.0)))
     }
 }
 
-struct Calling<'a>(&'a Line);
+struct Calling(Arc<Shared>);
 
-impl Lively for Calling<'_> {}
-
-impl Drop for Calling<'_> {
+impl Drop for Calling {
     fn drop(&mut self) {
         let mut calls = self.0.calls();
         calls.running = calls.running.saturating_sub(1);
@@ -170,27 +189,11 @@ impl Drop for Calling<'_> {
     }
 }
 
-/// A carrier whose own reads time out every 10 ms, so that nothing queued
-/// waits longer and nobody needs to nudge it: `yebisu-et` until its worker
-/// can be woken.
-#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-pub(super) struct Polled;
-
-impl Nudge for Polled {
-    fn nudge(&self) {}
-
-    fn lively(&self) -> Box<dyn Lively + '_> {
-        Box::new(Polled)
-    }
-}
-
-impl Lively for Polled {}
-
 /// A socket whose reads end when it has bytes, when its [`Line`] is nudged,
 /// or after `idle`.
 pub(super) struct EventStream<S> {
     inner: S,
-    line: Arc<Line>,
+    line: Arc<Shared>,
     idle: Duration,
     sent: Frames,
     /// Bytes went out since the last read: more frames may wait behind the
@@ -199,8 +202,8 @@ pub(super) struct EventStream<S> {
 }
 
 impl<S> EventStream<S> {
-    pub(super) fn new(inner: S, idle: Duration) -> io::Result<(Self, Arc<Line>)> {
-        let line = Arc::new(Line {
+    pub(super) fn new(inner: S, idle: Duration) -> io::Result<(Self, Line)> {
+        let line = Arc::new(Shared {
             wake: Wake::new()?,
             calls: Mutex::default(),
         });
@@ -211,7 +214,7 @@ impl<S> EventStream<S> {
             sent: Frames::default(),
             wrote: false,
         };
-        Ok((stream, line))
+        Ok((stream, Line(line)))
     }
 }
 

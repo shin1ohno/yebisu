@@ -82,12 +82,10 @@ pub(crate) trait Link: Send + Sync {
     /// Until the first nudge the core's reads return every 10 ms; from then
     /// on whatever is not nudged waits up to 1 s (`Timing::idle`). The
     /// default does nothing: a fake has no read to return.
-    #[allow(dead_code, reason = "core/ calls it once its own waits are gone")]
     fn nudge(&self) {}
     /// Until the guard is dropped, the core's reads return every 10 ms: for
     /// a call that queues its request and waits for the answer inside
     /// `Core` (`Core::call`), so that its caller cannot nudge in between.
-    #[allow(dead_code, reason = "core/ calls it once its own waits are gone")]
     fn lively(&self) -> Lively {
         Lively { _guard: None }
     }

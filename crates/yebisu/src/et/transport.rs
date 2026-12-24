@@ -68,7 +68,6 @@ impl Carrying {
     /// The session's control, for what the core is handed besides this
     /// stream (`Link::nudge`, `Link::lively`). Weak, as in the registry: the
     /// stream owns the session, and its control ends with it.
-    #[allow(dead_code, reason = "core/ calls it once its own waits are gone")]
     pub(crate) fn link(&self) -> Weak<dyn Link> {
         Arc::downgrade(&self.link)
     }

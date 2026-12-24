@@ -4,7 +4,7 @@
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
 //! tests drive `et/transport.rs` with a fake client.
-use super::{Backend, dial, ssh_stream, stream};
+use super::{Backend, dial, ssh_stream};
 use crate::et::{
     destination,
     registry::{self, Revisions},
@@ -12,7 +12,7 @@ use crate::et::{
     settings,
     transport::{self as et_transport, Env, Host},
 };
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 pub(crate) fn connect(host: &str, session: &str) -> crate::Result<Backend> {
     #[cfg(not(target_abi = "sim"))]
@@ -66,13 +66,9 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<Backend> {
     let dialed = et_transport::dial(&facts, &command, env, bootstrap, || {
         dial::dial(host, &command)
     })?;
-    et_transport::core_over(
-        dialed,
-        // An ET stream's own reads time out every 10 ms.
-        |stream| Backend::carried(stream, Arc::new(stream::Polled)),
-        over_ssh,
-        || dial::dial(host, &command),
-    )
+    et_transport::core_over(dialed, Backend::over_et, over_ssh, || {
+        dial::dial(host, &command)
+    })
 }
 
 /// Herdr 2 over an SSH exec channel, as every link was dialed before ET.

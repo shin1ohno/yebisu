@@ -2,7 +2,6 @@
 //! own fallback is a minute: calls, keys, credit, and the end.
 use super::super::fake_core::{FakeCore, NEVER, SOON, request};
 use super::Backend;
-use crate::core::stream::Polled;
 use serde_json::{Value, json};
 use sheprd_backend::{Size, Spawn, TerminalId};
 use sheprd_core_client::{
@@ -10,10 +9,7 @@ use sheprd_core_client::{
     frame::Kind,
     wire::{Attach, Run},
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Far below the fallback and the client's 10 s, generous for a loaded host.
 const PROMPT: Duration = Duration::from_secs(2);
@@ -77,26 +73,6 @@ fn calls_side_by_side_are_all_answered_at_once() {
         }
     });
     assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
-}
-
-/// A carrier that cannot be nudged and whose reads time out by themselves,
-/// as an ET stream's do.
-#[test]
-fn a_polled_carrier_works_as_before() {
-    let (client, core) = FakeCore::pair();
-    assert!(
-        client
-            .set_read_timeout(Some(Duration::from_millis(10)))
-            .is_ok()
-    );
-    let backend = Backend::carried(client, Arc::new(Polled)).unwrap_or_else(|e| panic!("{e}"));
-    for (name, call) in CALLS {
-        let started = Instant::now();
-        assert!(call(&backend).is_ok(), "{name}");
-        assert!(started.elapsed() < PROMPT, "{name}");
-    }
-    drop(backend);
-    core.ended();
 }
 
 /// More frames than the client writes between two reads (64), queued without

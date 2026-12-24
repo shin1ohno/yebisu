@@ -7,11 +7,12 @@
 //! the version it holds and on every `missed`, and at least every
 //! `DOC_POLL` whatever the event stream does; a stream that ended is opened
 //! again at the next poll. The events are read on a thread of their own
-//! (`doc_events.rs`), so that an event, an intent and the end each wake this
-//! one and nothing else does before the next poll. With each read it lists the live terminals (a
-//! document block whose terminal is gone is not drawn). The result goes into
-//! a latest-state mailbox the session owns; a change marks the shared `Live`
-//! dirty, and the worker, the only publisher of the session's rows, takes it.
+//! (`doc_events.rs`), so an event, an intent and the end each wake this one,
+//! and before the next poll nothing else does. With each read it lists the
+//! live terminals (a document block whose terminal is gone is not drawn).
+//! The result goes into a latest-state mailbox the session owns; a change
+//! marks the shared `Live` dirty, and the worker, the only publisher of the
+//! session's rows, takes it.
 //!
 //! The same thread writes (#144 D4): the worker queues intents, and this
 //! thread applies each to the latest document, checks it (D-4) and sends it
