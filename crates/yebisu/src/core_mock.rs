@@ -341,6 +341,9 @@ impl Host {
                         {
                             t["status"] = status;
                         }
+                        if let Some(status) = doc.status(id) {
+                            t["status"] = status;
+                        }
                         t
                     };
                     if request["method"] == "terminal.put" {

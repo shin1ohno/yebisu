@@ -675,6 +675,7 @@ pub(crate) const DECK_CHOICE_6: &str = "qa.deck.choice.6";
 pub(crate) const DECK_SUBMIT: &str = "qa.deck.submit";
 pub(crate) const DECK_FIELD: &str = "qa.deck.field";
 pub(crate) const DECK_SEND_TEXT: &str = "qa.deck.send-text";
+pub(crate) const DECK_LEAVE_FIELD: &str = "qa.deck.leave-field";
 pub(crate) const DECK_TERMINAL: &str = "qa.deck.terminal";
 pub(crate) const DECK_PREVIOUS: &str = "qa.deck.previous";
 pub(crate) const DECK_LATER: &str = "qa.deck.later";

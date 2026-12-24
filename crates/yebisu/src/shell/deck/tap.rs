@@ -130,6 +130,8 @@ impl Smoke {
     }
 
     pub(super) fn deck_down(&mut self, tap: Tap, cx: &mut Context<Self>) {
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        self.note_deck_down("touch", &super::qa::tapped(&tap));
         let deck = &self.shell.deck.deck;
         let key = deck.current().map(|item| item.key.clone());
         let down = match &tap {
@@ -154,6 +156,8 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        self.shell.deck.qa.up(&super::qa::tapped(tap), near);
         let Some(visit) = &mut self.shell.deck.visit else {
             return;
         };

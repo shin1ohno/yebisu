@@ -783,7 +783,8 @@ impl Smoke {
                             words::text("answer-deck-leave-field"),
                             Look::Plain,
                         )
-                        .child(self.deck_tap(Tap::LeaveField, cx)),
+                        .child(self.deck_tap(Tap::LeaveField, cx))
+                        .children(crate::qa_ax::mark(ids::DECK_LEAVE_FIELD, "Choices")),
                     ),
             )
             .child(field)

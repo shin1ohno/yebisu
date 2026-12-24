@@ -8,17 +8,35 @@
 //! contract's (docs/answer-deck.md), with two differences that keep it
 //! readable: a slot's `card` is an object, and a recommendation has no
 //! digest.
-use super::view::Class;
+//!
+//! An event writes a slot again: after so many answers (`after_answers`),
+//! while a finger is down on the slot's question (`on_down`: `true`, or the
+//! button by its `press` name), or once that question was on the screen for a
+//! while (`after_shown_ms`). A slot whose
+//! `helper` is `absent` never has its answer taken. `blocked` gives a mock
+//! terminal a status of its own, which makes a notice.
+use super::{tap::Tap, view::Class};
 use crate::{
     app::Smoke,
-    ask::{self, deck::Standing},
+    ask::{
+        self,
+        deck::{
+            Content, Draft, Item, Standing,
+            press::{numbered, recommended},
+        },
+        model::{Card, QuestionKind},
+    },
     core_mock::Host,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
+
+mod watch;
+
+pub(crate) use watch::{Watch, press};
 
 const NIGHT: &str = include_str!("../../../fixtures/answer-deck/night.json");
 /// How long the helper takes to claim an answer, and then to see it used.
@@ -37,23 +55,69 @@ pub(crate) enum Error {
     // keep-sorted end
 }
 
-/// What happens to a slot after so many answers.
+/// When a slot is written again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum When {
+    Answers(usize),
+    /// A finger is down on the question the slot holds, on this button if
+    /// one is named.
+    Finger(Option<String>),
+    /// That question was on the screen for so long.
+    Shown(Duration),
+}
+
+impl When {
+    fn read(value: &Value) -> Self {
+        let down = &value["on_down"];
+        if *down == true || down.is_string() {
+            return Self::Finger(down.as_str().map(str::to_owned));
+        }
+        if let Some(shown) = value["after_shown_ms"].as_u64() {
+            return Self::Shown(Duration::from_millis(shown));
+        }
+        let answers = value["after_answers"].as_u64().unwrap_or_default();
+        Self::Answers(usize::try_from(answers).unwrap_or(usize::MAX))
+    }
+
+    /// Whether it is time, after `answers`, for the slot of question `id`.
+    fn due(&self, answers: usize, id: &str, watch: &Watch) -> bool {
+        match self {
+            Self::Answers(count) => *count <= answers,
+            Self::Finger(button) => watch.touches(id, button.as_deref()),
+            Self::Shown(time) => watch.shows(id, *time),
+        }
+    }
+
+    fn word(&self) -> &'static str {
+        match self {
+            Self::Answers(_) => "answers",
+            Self::Finger(_) => "finger",
+            Self::Shown(_) => "shown",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Event {
-    answers: usize,
+    when: When,
     slot: u8,
     value: Value,
     recommendation: Value,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Night {
     slots: Vec<Event>,
     events: Vec<Event>,
+    /// The slots whose answers nobody takes.
+    absent: BTreeSet<u8>,
+    /// Terminals of the mock core with the status they report.
+    blocked: Vec<(String, Value)>,
+    watch: Watch,
 }
 
 /// The documents of one entry as the helper writes them.
-fn entry(value: &Value, answers: usize) -> Result<Event, Error> {
+fn entry(value: &Value) -> Result<Event, Error> {
     let name = value["slot"].as_str().unwrap_or_default();
     let slot = ask::slot_number(name).ok_or_else(|| Error::Slot(name.to_owned()))?;
     let mut document = value["value"].clone();
@@ -68,7 +132,7 @@ fn entry(value: &Value, answers: usize) -> Result<Event, Error> {
         document["card"] = card.into();
     }
     Ok(Event {
-        answers,
+        when: When::read(value),
         slot,
         value: document,
         recommendation,
@@ -79,19 +143,29 @@ impl Night {
     pub(crate) fn read(text: &str) -> Result<Self, Error> {
         let night = serde_json::from_str::<Value>(text)?;
         let list = |name: &str| night[name].as_array().cloned().unwrap_or_default();
+        let entries = |name: &str| list(name).iter().map(entry).collect::<Result<Vec<_>, _>>();
+        let absent = list("slots")
+            .iter()
+            .filter(|slot| slot["helper"] == "absent")
+            .filter_map(|slot| ask::slot_number(slot["slot"].as_str()?))
+            .collect();
+        let blocked = list("blocked")
+            .iter()
+            .filter_map(|one| Some((one["terminal"].as_str()?.to_owned(), one["status"].clone())))
+            .collect();
         Ok(Self {
-            slots: list("slots")
-                .iter()
-                .map(|value| entry(value, 0))
-                .collect::<Result<_, _>>()?,
-            events: list("events")
-                .iter()
-                .map(|value| {
-                    let answers = value["after_answers"].as_u64().unwrap_or_default();
-                    entry(value, usize::try_from(answers).unwrap_or(usize::MAX))
-                })
-                .collect::<Result<_, _>>()?,
+            slots: entries("slots")?,
+            events: entries("events")?,
+            absent,
+            blocked,
+            watch: Watch::default(),
         })
+    }
+
+    /// The same night with its steps told to `watch`.
+    pub(crate) fn watched(mut self, watch: Watch) -> Self {
+        self.watch = watch;
+        self
     }
 
     /// The night of the environment, or the one that is built in.
@@ -111,23 +185,31 @@ impl Night {
     /// its own, until every event was played and `until` has passed without
     /// an answer.
     pub(crate) fn play(self, host: &Host, until: Duration) -> std::io::Result<()> {
+        let mut open = BTreeMap::new();
         for event in &self.slots {
-            host.doc()
+            let version = host
+                .doc()
                 .set_named_silent(&ask::slot_name(event.slot), event.value.clone());
             host.doc().set_named_silent(
                 &ask::recommendation_name(event.slot),
                 event.recommendation.clone(),
             );
+            open.insert(event.slot, Asked::of(version, &event.value));
+        }
+        for (terminal, status) in &self.blocked {
+            host.doc().set_status(terminal, status.clone());
         }
         let host = host.clone();
         std::thread::Builder::new()
             .name("yebisu-deck-qa".into())
-            .spawn(move || self.help(&host, until))?;
+            .spawn(move || self.help(&host, open, until))?;
         Ok(())
     }
 
-    fn help(mut self, host: &Host, until: Duration) {
+    fn help(mut self, host: &Host, mut open: BTreeMap<u8, Asked>, until: Duration) {
         let mut taken = BTreeSet::new();
+        // Answers that were seen, taken or not.
+        let mut noted = BTreeSet::new();
         // Claimed answers that are used a moment later.
         let mut used = Vec::<(Instant, u8, Value)>::new();
         let mut last = Instant::now();
@@ -135,9 +217,17 @@ impl Night {
             std::thread::sleep(Duration::from_millis(20));
             for slot in 0..ask::SLOTS {
                 let name = ask::slot_name(slot);
-                let (value, _) = host.doc().named(&name);
+                let (value, version) = host.doc().named(&name);
+                if value["state"] != "answered" {
+                    continue;
+                }
                 let answer_id = value["answer_id"].as_str().unwrap_or_default().to_owned();
-                if value["state"] != "answered" || !taken.insert(answer_id) {
+                if noted.insert(answer_id.clone()) {
+                    let asked = open.get(&slot);
+                    self.watch
+                        .note("answer", receipt(slot, version, &value, asked));
+                }
+                if self.absent.contains(&slot) || !taken.insert(answer_id) {
                     continue;
                 }
                 std::thread::sleep(CLAIM);
@@ -154,19 +244,138 @@ impl Night {
                 host.doc().set_named(&ask::slot_name(slot), value);
             }
             let count = taken.len();
-            for event in self.events.extract_if(.., |event| event.answers <= count) {
+            let watch = &self.watch;
+            let due = |event: &mut Event| {
+                let asked = open.get(&event.slot);
+                let id = asked.map_or("", |asked| &asked.id);
+                event.when.due(count, id, watch)
+            };
+            for event in self.events.extract_if(.., due).collect::<Vec<_>>() {
                 host.doc()
                     .set_named(&ask::recommendation_name(event.slot), event.recommendation);
-                host.doc()
+                let asked = event.value.clone();
+                let version = host
+                    .doc()
                     .set_named(&ask::slot_name(event.slot), event.value);
+                let asked = Asked::of(version, &asked);
+                self.watch.note(
+                    "event",
+                    json!({"slot": event.slot, "when": event.when.word(),
+                        "was": open.get(&event.slot).map(|old| old.id.clone()),
+                        "id": asked.id, "version": version}),
+                );
+                open.insert(event.slot, asked);
             }
         }
     }
 }
 
+/// The question a slot last held open, as the helper wrote it.
+struct Asked {
+    version: u64,
+    id: String,
+    digest: String,
+}
+
+impl Asked {
+    fn of(version: u64, value: &Value) -> Self {
+        let card = value["card"].as_str().unwrap_or_default();
+        Self {
+            version,
+            id: value["id"].as_str().unwrap_or_default().to_owned(),
+            digest: ask::digest::hex(card.as_bytes()),
+        }
+    }
+}
+
+/// The line of an answer that arrived in `slot`: what it says it was drawn
+/// from, beside what the slot held.
+fn receipt(slot: u8, version: u64, value: &Value, asked: Option<&Asked>) -> Value {
+    let answer = &value["answer"];
+    let options = answer["answers"].as_array().map(|answers| {
+        let options = answers.iter().map(|given| given["options"].clone());
+        options.collect::<Vec<_>>()
+    });
+    json!({
+        "slot": slot,
+        "id": value["id"],
+        "version": version,
+        "shown_digest": value["shown_digest"],
+        "choice": answer["choice"],
+        "options": options,
+        "text": answer["text"].as_str().map_or(0, |text| text.chars().count()),
+        "asked_id": asked.map(|asked| asked.id.clone()),
+        "asked_version": asked.map(|asked| asked.version),
+        "asked_digest": asked.map(|asked| asked.digest.clone()),
+    })
+}
+
+/// What kind of card it is, in a word.
+fn kind(item: &Item) -> &'static str {
+    let card = match &item.content {
+        Content::Question { card, .. } => card,
+        Content::Undelivered { .. } => return "undelivered",
+        Content::Unreadable { .. } => return "unreadable",
+        Content::Notice(_) => return "notice",
+    };
+    let asks = &card.question.asks;
+    if card.question.kind == QuestionKind::Plan {
+        "plan"
+    } else if asks.len() > 1 {
+        "questions"
+    } else if asks.iter().any(|ask| ask.multi) {
+        "multi"
+    } else if !asks.is_empty() {
+        "question"
+    } else if !card.question.files.is_empty() {
+        "diff"
+    } else {
+        "command"
+    }
+}
+
+/// The recommended answer as `press` would name it, `null` without one.
+fn suggested(item: &Item, card: &Card) -> Value {
+    let made = item.recommendation();
+    let Some(reply) = made.and_then(|made| recommended(card, made)) else {
+        return Value::Null;
+    };
+    let options = reply.answers.iter().map(|given| given.options.clone());
+    json!({"choice": reply.choice, "options": options.collect::<Vec<_>>(),
+        "text": reply.text.is_some()})
+}
+
+/// The options picked so far, for each ask.
+fn ticks(card: &Card, draft: &Draft) -> Vec<Vec<usize>> {
+    let asks = card.question.asks.iter().enumerate();
+    asks.map(|(place, ask)| {
+        let options = 0..ask.options.len();
+        options.filter(|at| draft.picked(place, *at)).collect()
+    })
+    .collect()
+}
+
+/// What a touch was on, as `press` names it.
+pub(super) fn tapped(tap: &Tap) -> String {
+    match tap {
+        Tap::Press(pressed) => press(pressed),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
 impl Smoke {
+    /// `name` was pressed on the card on the screen.
+    pub(super) fn note_deck_down(&self, by: &str, name: &str) {
+        let card = self.shell.deck.deck.current().and_then(Item::card);
+        let id = card.map(|card| card.id.as_str());
+        self.shell.deck.qa.down(by, name, id);
+    }
+
     /// `qa.state`'s `deck`: what a smoke test waits for.
     pub(super) fn report_answer_deck(&self, class: Class) {
+        let front = self.shell.deck.deck.front();
+        let kind = front.map_or("end", |front| kind(&front.item));
+        self.shell.deck.qa.drew(front, kind);
         crate::qa_ax::report("deck", || self.answer_deck_state(class));
     }
 
@@ -188,6 +397,14 @@ impl Smoke {
             Some(Standing::Live) => "ready",
         };
         let tally = deck.record().tally;
+        let question = front.filter(|front| front.item.drawn().is_some());
+        let buttons = question.and_then(|front| front.item.card()).map(|card| {
+            let buttons = numbered(card, deck.draft().active);
+            let buttons = buttons.iter();
+            buttons
+                .map(|button| json!([button.number, press(&button.press)]))
+                .collect::<Vec<_>>()
+        });
         json!({
             "open": visit.is_some(),
             "class": class.word(),
@@ -196,6 +413,15 @@ impl Smoke {
             "waiting": deck.waiting(),
             "card": card.map(|card| card.id.chars().take(8).collect::<String>()),
             "version": front.and_then(|front| front.item.drawn()).map(|drawn| drawn.version),
+            "type": front.map(|front| kind(&front.item)),
+            "changed_lines": card.map(|card| card.changed_lines()),
+            "back": front.is_some_and(|front| front.item.flag.is_some()),
+            "choices": buttons,
+            "page": visit.map_or(0, |visit| visit.page),
+            "ask": deck.draft().active,
+            "ticks": question.and_then(|front| Some(ticks(front.item.card()?, deck.draft()))),
+            "suggested": question
+                .and_then(|front| Some(suggested(&front.item, front.item.card()?))),
             "phase": phase,
             "armed": armed.map(|armed| armed.caution.word()),
             "flags": card.map_or(0, |card| card.flags.len()),
@@ -216,9 +442,10 @@ pub(crate) use simulator::{connect, enabled, launch};
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator {
-    use super::{Host, Night, Smoke};
+    use super::{Host, Night, Smoke, Watch};
     use sheprd_core_client::CoreBackend;
     use std::{
+        path::PathBuf,
         sync::OnceLock,
         time::{Duration, Instant},
     };
@@ -231,17 +458,35 @@ mod simulator {
         std::env::var_os("YEBISU_DECK_QA").is_some()
     }
 
-    pub(crate) fn connect() -> crate::Result<CoreBackend> {
-        static NIGHT: OnceLock<Host> = OnceLock::new();
-        let host = NIGHT.get_or_init(|| {
-            let host = Host::default();
-            let played = Night::load().map(|night| night.play(&host, NIGHT_LENGTH));
+    /// `YEBISU_DECK_QA_LOG` names a file in the app's Documents, and
+    /// `YEBISU_DECK_QA_WIDTH` the points a narrow window would have.
+    fn watch() -> Watch {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let log = std::env::var_os("YEBISU_DECK_QA_LOG")
+            .and_then(|name| Some(home?.join("Documents").join(name)));
+        let width = std::env::var("YEBISU_DECK_QA_WIDTH");
+        let width = width.ok().and_then(|width| width.parse().ok());
+        Watch::new(log, width).unwrap_or_else(|error| {
+            eprintln!("yebisu deck QA log: {error}");
+            Watch::default()
+        })
+    }
+
+    fn night() -> &'static (Host, Watch) {
+        static NIGHT: OnceLock<(Host, Watch)> = OnceLock::new();
+        NIGHT.get_or_init(|| {
+            let (host, watch) = (Host::default(), watch());
+            let night = Night::load().map(|night| night.watched(watch.clone()));
+            let played = night.map(|night| night.play(&host, NIGHT_LENGTH));
             if !matches!(played, Ok(Ok(()))) {
                 eprintln!("yebisu deck QA: {played:?}");
             }
-            host
-        });
-        host.recorded(false).map(|(backend, _)| backend)
+            (host, watch)
+        })
+    }
+
+    pub(crate) fn connect() -> crate::Result<CoreBackend> {
+        night().0.recorded(false).map(|(backend, _)| backend)
     }
 
     /// Connects the one host and opens the deck once its cards are read.
@@ -253,6 +498,7 @@ mod simulator {
         view.setup.busy = false;
         view.setup.hosts = vec![HOST.into()];
         view.shell.deck.links.enabled = true;
+        view.shell.deck.qa = night().1.clone();
         view.select_host_kind(HOST, crate::shell::HerdrKind::Herdr2);
         view.connect_core(cx);
         cx.spawn_in(window, async |weak, cx| {
@@ -276,3 +522,7 @@ mod simulator {
         .detach();
     }
 }
+
+#[cfg(test)]
+#[path = "qa/tests.rs"]
+mod tests;

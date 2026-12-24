@@ -93,6 +93,8 @@ impl Smoke {
         let focus = visit.focus.clone();
         // Left, top, width and height that no bar or keyboard covers.
         let (left, top, width, height) = self.palette_usable_viewport(window);
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        let width = self.shell.deck.qa.width().unwrap_or(width);
         let class = Class::of(width, f32::from(window.viewport_size().height));
         let frame = Frame {
             class,

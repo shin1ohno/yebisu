@@ -51,6 +51,8 @@ struct State {
     external: u64,
     events: Vec<Event>,
     labels: BTreeMap<String, Value>,
+    /// The status a terminal reports, by address (`set_status`).
+    statuses: BTreeMap<String, Value>,
     /// Finished terminals and why, listed with `terminal.list {all: true}`.
     finished: BTreeMap<String, String>,
     /// `terminal.list`s still to fail.
@@ -362,6 +364,16 @@ impl Store {
     /// A write to `name` whose event never arrives.
     pub(crate) fn set_named_silent(&self, name: &str, value: Value) -> u64 {
         self.write(name, value, false)
+    }
+
+    /// The terminal `address` reports `status` from now on.
+    pub(crate) fn set_status(&self, address: &str, status: Value) {
+        self.lock().statuses.insert(address.to_owned(), status);
+    }
+
+    /// What `set_status` gave the terminal `address`.
+    pub(crate) fn status(&self, address: &str) -> Option<Value> {
+        self.lock().statuses.get(address).cloned()
     }
 
     /// Document `name` now: its value and version.

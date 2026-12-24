@@ -115,6 +115,8 @@ pub(crate) struct AnswerDeckState {
     opening: Option<Opening>,
     blocked_at: Option<Instant>,
     synced_at: Option<Instant>,
+    #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+    pub(crate) qa: qa::Watch,
 }
 
 impl std::fmt::Debug for AnswerDeckState {
@@ -425,6 +427,8 @@ impl Smoke {
 
     /// `press` from a key: down and up are one moment.
     fn deck_key_press(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        self.note_deck_down("key", &qa::press(&press));
         match self.shell.deck.deck.down(press, Instant::now()) {
             Ok(down) => self.release_deck_press(&down, true, window, cx),
             Err(ignored) => self.ignore_deck_press(ignored, cx),
@@ -460,6 +464,10 @@ impl Smoke {
         let now = Instant::now();
         let text = field.read(cx).text().to_owned();
         let pressed = self.shell.deck.deck.up(down, &text, now);
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        let watch = &self.shell.deck.qa;
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        watch.result(&down.press, down.question(), &pressed);
         match pressed {
             Pressed::Ignored(ignored) => self.ignore_deck_press(ignored, cx),
             Pressed::Armed(_) => {}
