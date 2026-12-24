@@ -13,7 +13,7 @@ use gpui::Context;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::File,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
