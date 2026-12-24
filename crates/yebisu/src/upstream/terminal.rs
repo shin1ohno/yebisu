@@ -118,7 +118,25 @@ fn is_default(value: u32) -> bool {
     }
 }
 
+/// The background `cell` shows.
+pub(crate) fn cell_background(cell: &CellData, theme: &Theme) -> u32 {
+    chosen_colors(cell, theme).1
+}
+
+/// The colours `cell` is drawn in: the program's own, except that text too
+/// close to its background to read moves away from it. A hidden cell, and one
+/// whose program chose the same colour twice, stay unreadable on purpose.
 pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
+    let (fg, bg) = chosen_colors(cell, theme);
+    let concealed =
+        cell.modifier & HIDDEN != 0 || (fg == bg && !is_default(cell.fg) && !is_default(cell.bg));
+    if concealed || super::contrast::is_drawing(&cell.symbol) {
+        return (fg, bg);
+    }
+    (super::contrast::readable(fg, bg), bg)
+}
+
+fn chosen_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     let mut fg = match theme.bold {
         Some(bold) if cell.modifier & BOLD != 0 && is_default(cell.fg) => bold,
         _ => color(cell.fg, theme.foreground, theme),

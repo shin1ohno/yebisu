@@ -5,7 +5,9 @@ use core::prelude::v1::test;
 mod backdrop;
 mod cells;
 mod composition;
+mod contrast;
 mod diagnostics;
+mod fitting;
 mod font_weight;
 mod glyph_cache;
 #[path = "../../terminal_view_tests/glyph_columns.rs"]
@@ -20,6 +22,7 @@ mod link_underline;
 pub(super) mod painted;
 mod placed_images;
 mod prompt_geometry;
+mod stub_text;
 
 /// One thing the painter drew, in the order it drew it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

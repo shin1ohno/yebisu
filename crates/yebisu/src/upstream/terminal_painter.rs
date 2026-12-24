@@ -3,6 +3,7 @@ mod area;
 #[path = "../terminal_view/cursor.rs"]
 mod cursor;
 mod decorations;
+mod fit;
 mod glyphs;
 mod graphics;
 mod grid;
@@ -139,6 +140,8 @@ pub(crate) struct TerminalPainter {
     glyphs: GlyphCache,
     cell_width: Option<f32>,
     cursor_active: bool,
+    /// Ascent and descent of the terminal face, for every cell's baseline.
+    line_metrics: Option<(Pixels, Pixels)>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
     /// Each image painted, with its z, in paint order.
@@ -149,6 +152,9 @@ pub(crate) struct TerminalPainter {
     painted_steps: Vec<tests::Step>,
     #[cfg(test)]
     painted_separators: Vec<(Bounds<Pixels>, Rgba)>,
+    /// Each cell's shaped symbol as painted, in paint order.
+    #[cfg(test)]
+    painted_glyphs: Vec<fit::Fitted>,
 }
 
 impl Default for TerminalPainter {
@@ -161,6 +167,7 @@ impl Default for TerminalPainter {
             glyphs: GlyphCache::default(),
             cell_width: None,
             cursor_active: true,
+            line_metrics: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
             #[cfg(test)]
@@ -169,6 +176,8 @@ impl Default for TerminalPainter {
             painted_steps: Vec::new(),
             #[cfg(test)]
             painted_separators: Vec::new(),
+            #[cfg(test)]
+            painted_glyphs: Vec::new(),
         }
     }
 }
@@ -197,43 +206,6 @@ fn link_bounds(frame: &FrameData, rows: &[(u16, std::ops::Range<u16>)]) -> Optio
         width: right - left,
         height: bottom - top + 1,
     })
-}
-
-/// `ShapedLine::paint` without its per-call layer, whose BoundsTree insert
-/// would otherwise run once per cell. Glyph placement matches GPUI's.
-fn paint_glyphs(
-    line: &ShapedLine,
-    origin: Point<Pixels>,
-    line_height: Pixels,
-    color: Rgba,
-    window: &mut Window,
-) -> Result<()> {
-    let baseline = origin
-        + point(
-            px(0.),
-            (line_height - line.ascent - line.descent) / 2. + line.ascent,
-        );
-    for run in &line.runs {
-        for glyph in &run.glyphs {
-            let position = baseline + point(glyph.position.x, px(0.));
-            if glyph.is_emoji {
-                #[cfg(test)]
-                tests::painted::record(position.x, true);
-                window.paint_emoji(position, run.font_id, glyph.id, line.font_size)?;
-            } else {
-                #[cfg(test)]
-                tests::painted::record(position.x, false);
-                window.paint_glyph(
-                    position,
-                    run.font_id,
-                    glyph.id,
-                    line.font_size,
-                    color.into(),
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Runs of one background in `columns`: start, end, color, and whether it is
@@ -266,7 +238,7 @@ fn background_spans<'a>(
             x
         };
         (
-            cell_colors(&row[x], theme).1,
+            cell_background(&row[x], theme),
             on_default_background(&row[x]),
         )
     };
@@ -312,6 +284,7 @@ impl TerminalPainter {
             self.theme = theme;
             self.glyphs.clear();
             self.cell_width = None;
+            self.line_metrics = None;
         }
     }
 
@@ -337,6 +310,7 @@ impl TerminalPainter {
         if self.config.as_ref() != Some(font) {
             self.glyphs.clear();
             self.cell_width = None;
+            self.line_metrics = None;
             self.config = Some(font.clone());
         }
     }
@@ -592,7 +566,7 @@ impl TerminalPainter {
                     } else {
                         for x in columns {
                             if shown(on_default_background(&row[x])) {
-                                paint(x, x + 1, cell_colors(&row[x], &self.theme).1);
+                                paint(x, x + 1, cell_background(&row[x], &self.theme));
                             }
                         }
                     }
@@ -803,6 +777,7 @@ impl TerminalPainter {
         window: &mut Window,
     ) -> u64 {
         let mut paint_errors = 0;
+        let metrics = self.line_metrics(font, window);
         for index in cell_ranges(frame, area).flatten() {
             let cell = &frame.cells[index];
             if !glyphs::valid_symbol(&cell.symbol) {
@@ -873,7 +848,12 @@ impl TerminalPainter {
                     px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
             let color = rgb(cell_colors(cell, &self.theme).0);
-            let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
+            let room = fit::room(frame, area, index, in_bar) * cell_width;
+            let fitted =
+                fit::Fitted::new(shaped, position, px(room), px(self.cell_height), metrics);
+            let result = fitted.paint(shaped, color, window);
+            #[cfg(test)]
+            self.painted_glyphs.push(fitted);
             paint_errors += u64::from(result.is_err());
             #[cfg(test)]
             self.painted_steps.push(tests::Step::Text(index));
@@ -900,6 +880,10 @@ impl TerminalPainter {
         let origin = composition_origin(cursor, line.width, grid);
         let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
         let color = rgb(self.theme.foreground);
+        // On the baseline of the cells beside it.
+        let metrics = self.line_metrics.unwrap_or((line.ascent, line.descent));
+        let height = px(self.cell_height);
+        let fitted = fit::Fitted::new(&line, origin, line.width, height, metrics);
         // A layer of its own, painted after the frame, keeps it above the
         // cells and the cursor it covers. It clips to the input area, so text
         // wider than a popup never paints over the pane beneath it.
@@ -913,7 +897,7 @@ impl TerminalPainter {
                     ),
                     color,
                 ));
-                if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
+                if fitted.paint(&line, color, window).is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");
                 }
             });
