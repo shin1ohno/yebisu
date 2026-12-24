@@ -267,13 +267,14 @@ fn issue_362_no_pane_has_the_focus_border_while_a_field_has_the_keyboard(cx: &mu
     );
     rename::close(&fake, cx, FieldDismiss::Escape, FieldRestored::Text);
     assert_eq!(borders(&view, cx), [accent, slate], "the rename closed");
-    for (open, want) in [(true, [slate, slate]), (false, [accent, slate])] {
+    // The palette acts on the focused pane, which stays marked (#1351).
+    for open in [true, false] {
         cx.update(|window, cx| {
             let toggled = view.update(cx, |this, cx| this.toggle_palette(window, cx));
             assert!(toggled.is_ok(), "{toggled:?}");
         });
         let now = view.read_with(cx, |this, _| this.actions.palette.is_open());
         assert_eq!(now, open);
-        assert_eq!(borders(&view, cx), want, "palette open: {open}");
+        assert_eq!(borders(&view, cx), [accent, slate], "palette open: {open}");
     }
 }
