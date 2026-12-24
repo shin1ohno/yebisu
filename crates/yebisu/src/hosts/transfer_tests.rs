@@ -1,0 +1,140 @@
+//! Carrying the host list to another iPad: what goes along, and that nothing
+//! in it is trusted there.
+use super::{
+    SavedHosts, Store,
+    pin_support::{K1, K2, Root, hosts, options, save_pinned},
+    transfer::{Added, MAX_BYTES, export},
+};
+use crate::{Error, Result};
+
+const DEV: &str = "sh1@pro-dev.home.local";
+const BOX: &str = "alex@box.home.local";
+const VPS: &str = "root@vps.example";
+
+fn added(added: usize, already: usize, left_out: usize) -> Added {
+    Added {
+        added,
+        already,
+        left_out,
+    }
+}
+
+/// Store A: `DEV` named and trusted, `BOX` through it.
+fn sender() -> Result<Root> {
+    let a = Root::new("transfer-a")?;
+    save_pinned(&a, &[(DEV, K1), (BOX, K2)])?;
+    a.store().save_host(DEV, Some("pro-dev"), None, None)?;
+    a.store()
+        .save_host(BOX, None, Some(&options(&[DEV], None)?), None)?;
+    Ok(a)
+}
+
+fn untrusted(store: &Store, target: &str) -> bool {
+    matches!(store.fingerprints(target), Err(Error::UntrustedHost))
+}
+
+#[test]
+fn review_10988304163_the_host_list_moves_to_another_ipad_untrusted() -> Result<()> {
+    let a = sender()?;
+    let text = export(&a.store().load_hosts()?);
+    // No key of any kind, and no fingerprint.
+    for secret in [K1, K2, "SHA256:", "PRIVATE KEY", "ssh-ed25519", "selected"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    let b = Root::new("transfer-b")?;
+    save_pinned(&b, &[(VPS, K1)])?;
+    let (saved, answer) = b.store().import(&text)?;
+    assert_eq!(answer, added(2, 0, 0));
+    assert_eq!(saved, b.store().load_hosts()?);
+    assert_eq!(saved.targets, [VPS, DEV, BOX]);
+    assert_eq!(saved.selected, VPS, "the import moved the selection");
+    assert_eq!(saved.names.get(DEV).map(String::as_str), Some("pro-dev"));
+    assert_eq!(saved.options_of(BOX), options(&[DEV], None)?);
+    assert!(untrusted(&b.store(), DEV) && untrusted(&b.store(), BOX));
+    assert!(!untrusted(&b.store(), VPS));
+    b.oracle().map_err(Error::Ssh)?;
+    // Once more changes nothing, and what is saved here wins.
+    b.store().save_host(DEV, Some("mine"), None, None)?;
+    let before = b.store().load_hosts()?;
+    let (saved, answer) = b.store().import(&text)?;
+    assert_eq!(answer, added(0, 2, 0));
+    assert_eq!(saved, before);
+    Ok(())
+}
+
+#[test]
+fn review_10988304163_no_import_borrows_a_key_trusted_for_another_host() -> Result<()> {
+    let b = Root::new("transfer-alias")?;
+    save_pinned(&b, &[(VPS, K1)])?;
+    let evil = "x@evil.example";
+    let behind = "x@behind.example";
+    let list = hosts(
+        &[evil, behind, "me@vps.example:22", "other@fine.example"],
+        &[
+            (evil, options(&[], Some("vps.example"))?),
+            (behind, options(&[evil], None)?),
+        ],
+    );
+    let (saved, answer) = b.store().import(&export(&list))?;
+    // The third is the same computer, whose key was compared for this very
+    // address; an account more there is what typing it gives too.
+    assert_eq!(
+        saved.targets,
+        [VPS, "me@vps.example:22", "other@fine.example"]
+    );
+    assert_eq!(answer, added(2, 0, 2));
+    assert!(untrusted(&b.store(), "other@fine.example"));
+    // The key another host uses under its alias is not this address's.
+    let c = Root::new("transfer-own-name")?;
+    let aliased = options(&[], Some("evil.example"))?;
+    c.store().save_host(VPS, None, Some(&aliased), None)?;
+    c.pin("evil.example", K1)?;
+    let (saved, _) = c.store().import(&export(&hosts(&[evil], &[])))?;
+    assert_eq!(saved.targets, [VPS]);
+    // Nor when another account of the same computer is saved, with its key
+    // confirmed under another name.
+    let own = "a@evil.example";
+    let elsewhere = options(&[], Some("real.example"))?;
+    c.store().save_host(own, None, Some(&elsewhere), None)?;
+    let (saved, _) = c.store().import(&export(&hosts(&[evil], &[])))?;
+    assert_eq!(saved.targets, [VPS, own]);
+    Ok(())
+}
+
+#[test]
+fn review_10988304163_a_list_that_is_not_one_is_refused_whole() -> Result<()> {
+    let b = Root::new("transfer-bad")?;
+    save_pinned(&b, &[(VPS, K1)])?;
+    let before = b.store().load_hosts()?;
+    let list =
+        |targets: &str| format!(r#"{{"kind":"yebisu-hosts","version":1,"targets":[{targets}]}}"#);
+    let many: Vec<String> = (0..32).map(|n| format!("\"u@h{n}.example\"")).collect();
+    let loops = r#""a@a.example","b@b.example"],"ssh_options":{"a@a.example":{"jumps":["b@b.example"]},"b@b.example":{"jumps":["a@a.example"]}},"x":["#;
+    for text in [
+        String::new(),
+        "ssh me@host".into(),
+        "[1]".into(),
+        before.encode().to_string(),
+        list("7"),
+        list(r#""no user""#),
+        list(r#""u@h.example -oProxyCommand=x""#),
+        list(r#""u@h.example","u@h.example""#),
+        list(&many.join(",")),
+        list(loops),
+        " ".repeat(MAX_BYTES) + &list(""),
+    ] {
+        let refused = b.store().import(&text);
+        assert!(
+            matches!(refused, Err(Error::HostList(_))),
+            "{refused:?} for {text:.80}"
+        );
+        assert_eq!(b.store().load_hosts()?, before);
+    }
+    // An empty list is one.
+    assert_eq!(b.store().import(&list(""))?, (before, added(0, 0, 0)));
+    let empty = Root::new("transfer-empty")?;
+    let (saved, _) = empty.store().import(&list(r#""u@h.example""#))?;
+    assert_eq!(saved.selected, "u@h.example");
+    assert_eq!(SavedHosts::default().targets.len(), 0);
+    Ok(())
+}

@@ -78,6 +78,8 @@ pub(crate) enum Job {
     Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
+    /// Add the hosts of a pasted host list (`hosts/transfer.rs`).
+    Import(String),
 }
 
 #[cfg(test)]
@@ -91,6 +93,7 @@ impl Job {
             Self::Trust(target, ..) => format!("trust {target}"),
             Self::Authenticate(target, ..) => format!("authenticate {target}"),
             Self::Delete(target) => format!("delete {target}"),
+            Self::Import(text) => format!("import {text}"),
         }
     }
 }
@@ -132,6 +135,8 @@ pub(crate) enum Reply {
     SignedIn(SavedHosts, String, Probe),
     /// The saved host (the `String`) is forgotten; what is saved now.
     Deleted(SavedHosts, String),
+    /// A pasted host list was read: what is saved now, and what it added.
+    Imported(SavedHosts, String),
 }
 
 #[cfg(target_os = "ios")]
@@ -491,6 +496,10 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             }
             Ok(Reply::Deleted(hosts, target))
         }
+        Job::Import(text) => {
+            let (hosts, added) = store()?.import(&text)?;
+            Ok(Reply::Imported(hosts, added.text()))
+        }
     }
 }
 
@@ -510,6 +519,16 @@ impl Setup {
     #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
     pub(crate) fn saved_options(&self, target: &str) -> Option<&SshOptions> {
         self.host_options.get(target)
+    }
+
+    /// The saved hosts as last loaded or changed.
+    pub(crate) fn saved(&self) -> SavedHosts {
+        SavedHosts {
+            targets: self.hosts.clone(),
+            selected: self.target.clone(),
+            names: self.host_names.clone(),
+            ssh_options: self.host_options.clone(),
+        }
     }
 
     fn set_hosts(&mut self, hosts: SavedHosts) {
@@ -584,6 +603,10 @@ impl Setup {
                 self.pending = None;
                 self.fingerprints.clear();
                 self.status = format!("Deleted {name}.");
+            }
+            Ok(Reply::Imported(hosts, message)) => {
+                self.set_hosts(hosts);
+                self.status = message;
             }
         }
     }

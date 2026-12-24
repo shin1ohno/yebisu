@@ -69,5 +69,7 @@ fn probe(herdr1: bool, herdr2: bool, outdated: bool) -> Probe {
     }
 }
 
+#[path = "hosts_sheet_tests/transfer.rs"]
+mod transfer;
 #[path = "hosts_sheet_tests/wave_one.rs"]
 mod wave_one;

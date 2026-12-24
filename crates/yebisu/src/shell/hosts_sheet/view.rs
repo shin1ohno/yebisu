@@ -583,6 +583,7 @@ impl Smoke {
                             .text_color(rgb(color::MUTED))
                             .child(self.setup.status.clone()),
                     )
+                    .child(self.host_transfer_buttons(cx))
                     .child(developer)
                     .child(self.shell.indicators.hosts_list.thumb()),
             )
@@ -799,7 +800,9 @@ impl Smoke {
             sign_in = sign_in.child(div().id("sign-in-progress").child("Signing in…"));
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| host_done) {
-            if notice.offers_retry() {
+            if let Some(check) = self.check_key_button(&session, cx) {
+                sign_in = sign_in.child(check);
+            } else if notice.offers_retry() {
                 sign_in = sign_in.child(
                     button("host-auth", "Retry", session.can_sign_in(), true)
                         .on_click(cx.listener(|this, _, _, cx| this.hosts_sign_in(cx))),

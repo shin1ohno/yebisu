@@ -1409,3 +1409,11 @@ with the same connections or was left. Return: Automatic, a terminal open.
 | H1 | Turn a Herdr 2 host off, long-press one of its space rows and tap Hide on this iPad | Only that row leaves the sidebar and the rail |
 | H2 | Turn the host on, reconnect, force quit and open yebisu again | The row stays away; the space still runs on the computer and in the official app |
 | H3 | Long-press the host row and tap Show hidden spaces | The row is back |
+
+## The host list on a second iPad (App Store review 10988304163, two iPads)
+
+| # | Do | Expect |
+|---|---|---|
+| L1 | iPad A: Hosts, Copy list. iPad B with the same Apple Account, Handoff on: Hosts, Paste list | iPadOS may ask to allow the paste; the hosts appear with their names and SSH options, and the status says how many |
+| L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
+| L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |

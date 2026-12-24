@@ -76,6 +76,9 @@ pub enum Error {
     /// A host other saved hosts reach through cannot be deleted.
     #[error("{target} is a jump for {dependants}. Remove it from their SSH options first.")]
     JumpInUse { target: String, dependants: String },
+    /// Pasted text that is no host list this iPad can use.
+    #[error("No host was added: {0}.")]
+    HostList(String),
     /// The saved hosts' routes refuse the change (C1.2).
     #[cfg(any(target_os = "ios", test))]
     #[error(transparent)]

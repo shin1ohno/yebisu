@@ -92,7 +92,7 @@ impl std::fmt::Debug for HostStates {
 }
 
 impl HostStates {
-    pub(super) fn opened(&mut self) {
+    pub(crate) fn opened(&mut self) {
         self.due = true;
     }
 

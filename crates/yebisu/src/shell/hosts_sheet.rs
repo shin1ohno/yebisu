@@ -23,6 +23,7 @@ mod field_paint;
 mod field_selection;
 pub(crate) mod first_run;
 pub(crate) mod host_state;
+mod host_transfer;
 mod host_suggestions;
 mod install_guide;
 mod job_focus;
@@ -262,6 +263,7 @@ impl HostsSheetState {
             Err(error) => {
                 let reason = error.to_string();
                 if session.signing_in {
+                    session.key_refused = matches!(error, crate::Error::UntrustedHost);
                     self.pending_open = session.finish_sign_in(Err(reason));
                 } else if session.flow.scanning && session.flow.step == AddHostStep::Trust {
                     session.finish_trust(Err(reason));
