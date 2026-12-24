@@ -149,6 +149,43 @@ fn issue_1528_a_kept_row_opens_the_space_of_a_host_set_up_again(cx: &mut TestApp
     });
 }
 
+/// Only the tap on a kept row may leave the old core behind: any other dial
+/// that names a core is refused by another one, and stays refused.
+#[gpui::test]
+fn issue_1528_a_dial_that_names_its_core_is_never_repeated_without_it(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let peer = || {
+        crate::core_mock::recorded(false)
+            .unwrap_or_else(|e| panic!("new core: {e}"))
+            .0
+    };
+    view.update(cx, |this, cx| {
+        this.select_host(HOST);
+        this.terminal.reconnect.automatic = false;
+        this.terminal.core_test_backend = Some(peer());
+        let target = crate::core::SessionTarget {
+            host: HOST.into(),
+            name: "default".into(),
+            focus: None,
+            expected_core_id: Some("dead01".into()),
+            initial_doc_selection: None,
+        };
+        this.connect_core_target(target, cx)
+            .unwrap_or_else(|e| panic!("dial: {e}"));
+        this.terminal.core_test_backend = Some(peer());
+    });
+    wait(&view, cx, |this| {
+        this.terminal.live.status.contains("session changed")
+    });
+    for _ in 0..20 {
+        view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            assert!(!this.terminal.live.connected);
+            assert!(this.terminal.core_test_backend.is_some(), "dialed again");
+        });
+    }
+}
+
 #[gpui::test]
 fn tapping_a_listed_space_while_offline_opens_it(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
