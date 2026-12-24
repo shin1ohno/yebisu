@@ -12,6 +12,8 @@ pub(crate) struct Text {
     pub(crate) known: bool,
     /// More text follows off the screen, to the right.
     pub(crate) cut: bool,
+    /// The next line may be a part of this one: a word that did not fit.
+    pub(crate) doubt: bool,
     /// Holds nothing but blanks that the editor put there itself.
     pub(crate) auto: bool,
 }
@@ -22,6 +24,7 @@ impl Text {
             glyphs,
             known: true,
             cut: false,
+            doubt: false,
             auto: false,
         }
     }

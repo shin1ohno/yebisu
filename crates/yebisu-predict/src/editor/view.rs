@@ -16,6 +16,40 @@ use unicode_width::UnicodeWidthChar;
 /// Columns where a setup may break a line that is being typed.
 const WIDTHS: [u16; 6] = [72, 78, 79, 80, 100, 120];
 
+/// Changes that can be taken back.
+const UNDO: usize = 8;
+/// Ex commands that ask nothing and stay in the editor.
+const PLAIN: [&str; 26] = [
+    // keep-sorted start
+    "b",
+    "bn",
+    "bnext",
+    "bp",
+    "close",
+    "e",
+    "edit",
+    "new",
+    "noh",
+    "nohlsearch",
+    "on",
+    "only",
+    "se",
+    "set",
+    "setlocal",
+    "sort",
+    "sp",
+    "split",
+    "tabnew",
+    "up",
+    "update",
+    "vs",
+    "vsplit",
+    "w",
+    "wa",
+    "write",
+    // keep-sorted end
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     /// Letters are commands.
@@ -64,6 +98,9 @@ pub(crate) struct View {
     pub(crate) repeats: bool,
     pub(crate) register: Option<Register>,
     pub(crate) anchor: Option<Place>,
+    /// The text before each of the last changes, the oldest first: what `u`
+    /// brings back.
+    pub(crate) undo: Vec<Arc<Page>>,
     /// The last character search: its command and its character.
     pub(crate) sought: Option<(char, char)>,
 }
@@ -80,7 +117,21 @@ impl View {
             repeats: false,
             register: None,
             anchor: None,
+            undo: Vec::new(),
             sought: None,
+        }
+    }
+
+    /// The text is about to change: `u` will come back to it as it is.
+    pub(crate) fn remember(&mut self) {
+        match &self.page {
+            Some(page) if page.sure() => {
+                if self.undo.len() >= UNDO {
+                    self.undo.remove(0);
+                }
+                self.undo.push(Arc::new(page.clone()));
+            }
+            _ => self.undo.clear(),
         }
     }
 
@@ -153,7 +204,8 @@ impl Stepper<'_> {
         let rows = usize::from(area.height());
         let below = rows.saturating_sub(heights(page));
         let left = page.lines.len().saturating_sub(page.caret.line + 1);
-        let ends = page.after == After::End && left <= usize::from(least);
+        // With the whole rest of the file in the window it stays.
+        let ends = page.after == After::End && left <= below;
         let below = u8::try_from(below).unwrap_or(u8::MAX);
         if !ends && below >= least && below < most && below < 9 {
             self.acts.push(Act::Margin(below));
@@ -188,6 +240,7 @@ impl Stepper<'_> {
         view.partial.clear();
         view.anchor = None;
         view.goal = None;
+        view.undo.clear();
     }
 
     // ---- typing -----------------------------------------------------------
@@ -292,8 +345,13 @@ impl Stepper<'_> {
         view.goal = None;
         if self.habits.wrap.is_none() {
             let full = self.area.is_some_and(|area| {
+                let width = usize::from(area.width());
                 page.line().is_some_and(|line| {
-                    line.column(line.len()) % usize::from(area.width()) == 0
+                    if self.habits.kind == Kind::Nano {
+                        line.column(page.caret.at) + 2 >= width
+                    } else {
+                        line.column(line.len()) % width == 0
+                    }
                 })
             });
             if rows(page) != before || full {
@@ -660,6 +718,9 @@ impl Stepper<'_> {
                 });
                 goal = Some(column);
                 let down = if name == Named::Down { 1 } else { -1 };
+                if doubtful(page, down) {
+                    self.acts.push(Act::Past);
+                }
                 if !vertical(page, down, column) {
                     view.page = None;
                     return;
@@ -673,6 +734,8 @@ impl Stepper<'_> {
         }
         view.goal = goal;
         view.begun = Some(page.caret);
+        // What is typed from here on is a change of its own.
+        view.undo.clear();
     }
 
     /// Esc: the caret goes back one, and blanks nobody typed go.
@@ -681,6 +744,7 @@ impl Stepper<'_> {
         view.partial.clear();
         if std::mem::take(&mut view.repeats) {
             view.page = None;
+            view.undo.clear();
         }
         let Some(page) = view.page.as_mut() else {
             return;
@@ -697,6 +761,10 @@ impl Stepper<'_> {
         page.clamp();
         view.begun = None;
         view.goal = None;
+        if view.undo.last().is_some_and(|old| old.lines == page.lines) {
+            // Nothing was typed: no change to take back.
+            view.undo.pop();
+        }
     }
 
     // ---- the row for commands ---------------------------------------------
@@ -723,13 +791,20 @@ impl Stepper<'_> {
             view.entry = None;
             if !page {
                 view.page = None;
+                view.undo.clear();
             }
         };
         match key {
             Key::Named(Named::Enter, _) => {
                 // A command may ask, print or leave; a search only moves.
+                let plain = || {
+                    view.entry
+                        .as_ref()
+                        .is_some_and(|entry| kind.vi() && plain(entry))
+                };
                 let mode = match prompt {
                     '/' | '?' => back,
+                    _ if plain() => back,
                     _ => Mode::Unknown,
                 };
                 return done(view, mode, false);
@@ -872,6 +947,43 @@ impl Stepper<'_> {
         }
         view.goal = None;
     }
+}
+
+/// Whether an ex command is one that asks nothing: what is typed behind it
+/// are commands again, never an answer.
+fn plain(entry: &Line) -> bool {
+    let text: String = entry
+        .glyphs
+        .iter()
+        .skip(entry.floor)
+        .map(|glyph| glyph.sym.as_str())
+        .collect();
+    let text = text.trim_start_matches(|c: char| c == '%' || c.is_ascii_digit() || c == ',');
+    if text.is_empty() {
+        return true;
+    }
+    if let Some(change) = text.strip_prefix("s/") {
+        // The flag `c` asks at every place.
+        return change
+            .rsplit('/')
+            .next()
+            .is_some_and(|flags| flags.chars().all(|c| matches!(c, 'g' | 'e' | 'i' | 'I' | 'n')));
+    }
+    let word = text
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("");
+    PLAIN.contains(&word) && !text.contains('|')
+}
+
+/// Whether a line passed on the way `down` may have more rows than it is
+/// taken to have.
+pub(crate) fn doubtful(page: &Page, down: isize) -> bool {
+    let to = page.caret.line.saturating_add_signed(down);
+    let (from, to) = (page.caret.line.min(to), page.caret.line.max(to));
+    page.lines
+        .get(from.saturating_sub(1)..(to + 1).min(page.lines.len()))
+        .is_some_and(|lines| lines.iter().any(|line| line.doubt))
 }
 
 /// Moves `down` lines, as near to `column` as the line allows. False when

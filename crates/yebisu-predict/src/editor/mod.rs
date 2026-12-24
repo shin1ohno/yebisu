@@ -20,7 +20,7 @@ mod text;
 mod vi;
 mod view;
 
-use crate::{Hint, Key, Overlay, grid::Grid, rtt::Rtt};
+use crate::{Hint, Key, Named, Overlay, grid::Grid, rtt::Rtt};
 use habits::{Act, Habits, Kind};
 use lay::{Area, Looks};
 use read::{Banner, Sign};
@@ -34,10 +34,22 @@ use view::{Mode, Stepper, View};
 const HALF_DRAWN: Duration = Duration::from_millis(60);
 /// How long a program that has a key may take to show it.
 const REDRAW: Duration = Duration::from_millis(150);
+/// How much longer a vi may keep an escape to itself.
+const ESCAPE: Duration = Duration::from_millis(900);
 /// Keys kept while the server is silent.
 const MAX_PENDING: usize = 512;
 /// Signs remembered.
 const MAX_SIGNS: usize = 64;
+
+/// Temporary: what the engine makes of each screen.
+macro_rules! trace {
+    ($($part:tt)*) => {
+        if std::env::var_os("YP_TRACE").is_some() {
+            eprintln!($($part)*);
+        }
+    };
+}
+pub(crate) use trace;
 
 /// What became of a key, for the counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,11 +342,24 @@ impl Editor {
     }
 
     fn expiry(&self) -> Option<Duration> {
-        self.settled(self.pending.front()?)
+        self.settled(0)
     }
 
-    /// When `sent` can no longer be on its way.
-    fn settled(&self, sent: &Sent) -> Option<Duration> {
+    /// When the pending key `index` can no longer be on its way.
+    fn settled(&self, index: usize) -> Option<Duration> {
+        let sent = self.pending.get(index)?;
+        if matches!(sent.key, Key::Named(Named::Esc, _)) {
+            // It may begin the sequence of another key: a vi waits for the
+            // next one up to a second.
+            return match self.pending.get(index + 1) {
+                Some(_) => self.settled(index + 1),
+                None => self.arrived(sent).map(|at| at + ESCAPE),
+            };
+        }
+        self.arrived(sent)
+    }
+
+    fn arrived(&self, sent: &Sent) -> Option<Duration> {
         let (keys, at) = self.received;
         if sent.number <= keys {
             return Some(at.max(sent.at) + REDRAW);
@@ -345,10 +370,8 @@ impl Editor {
     /// The least and the most pending keys that the screen may contain.
     fn contained(&self, now: Duration) -> (usize, usize) {
         let trip = self.rtt.least() * 3 / 4;
-        let oldest = self
-            .pending
-            .iter()
-            .take_while(|sent| self.settled(sent).is_some_and(|at| at <= now))
+        let oldest = (0..self.pending.len())
+            .take_while(|index| self.settled(*index).is_some_and(|at| at <= now))
             .count();
         let newest = self
             .pending

@@ -146,7 +146,7 @@ impl Habits {
         Self {
             kind,
             modern: !matches!(kind, Kind::Vim),
-            wrap: matches!(kind, Kind::Nano).then_some(Wrap::Slide),
+            wrap: None,
             leaves: false,
             past_start: true,
             joins: true,
@@ -168,7 +168,10 @@ impl Habits {
     }
 
     pub(crate) fn wrap(&self) -> Wrap {
-        self.wrap.unwrap_or(Wrap::Char)
+        self.wrap.unwrap_or(match self.kind {
+            Kind::Nano => Wrap::Slide,
+            _ => Wrap::Char,
+        })
     }
 
     /// Whether this program does it one way unless it was seen otherwise.
@@ -181,8 +184,8 @@ impl Habits {
             Act::Line(Above::Plain) | Act::OpenLine(Above::Plain) => true,
             Act::Line(_) => matches!(self.kind, Kind::Nano),
             Act::Open(_) | Act::Skip(_) | Act::Dedent(_) => matches!(self.kind, Kind::Nano),
-            Act::Cross(_) | Act::Past => matches!(self.kind, Kind::Nano),
-            Act::Indent => modern,
+            Act::Cross(_) => matches!(self.kind, Kind::Nano),
+            Act::Indent => matches!(self.kind, Kind::Nvim),
             Act::Start => true,
             Act::Margin(rows) => matches!(self.kind, Kind::Nano) || rows > 8,
             _ => false,
@@ -193,14 +196,16 @@ impl Habits {
     pub(crate) fn trusted(&self, act: Act) -> bool {
         match self.records.get(&act) {
             None => self.usual(act),
-            Some(record) if record.bad == 0 => true,
-            Some(record) => record.streak >= RETRY.saturating_mul(record.bad),
+            Some(record) => record.bad == 0,
         }
     }
 
     pub(crate) fn right(&mut self, act: Act) {
         let record = self.records.entry(act).or_default();
         record.streak = record.streak.saturating_add(1);
+        if record.streak >= RETRY.saturating_mul(record.bad) {
+            record.bad = 0;
+        }
     }
 
     pub(crate) fn wrong(&mut self, act: Act) {

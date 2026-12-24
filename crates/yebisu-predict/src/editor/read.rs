@@ -279,7 +279,8 @@ fn gutter(grid: &Grid, area: &mut Area) {
     };
     let sure = all.len() >= 3 || all.first().is_some_and(|(y, _)| colored(*y));
     // The caret's row may go on from the line above: it has no number then.
-    let absolute = steps(&all, true) && sure;
+    // One in another column, further left, is a relative window's.
+    let absolute = steps(&all, true) && sure && own.is_none_or(|(_, at, _)| at == end);
     let near = |rows: &[(u16, u32)], last: bool| {
         let next = if last { rows.last() } else { rows.first() };
         next.is_none_or(|(_, value)| *value == 1)
@@ -303,10 +304,12 @@ fn gutter(grid: &Grid, area: &mut Area) {
     area.gutter = end + 1;
 }
 
+/// A row behind the end of the file: a lone mark, or the mark and, some way
+/// from it, a line of the greeting.
 fn filler(grid: &Grid, area: &Area, y: u16) -> bool {
     grid.slot(area.left, y)
         .is_some_and(|slot| slot.sym.as_str() == "~")
-        && (area.left + 1..area.right).all(|x| grid.blank(x, y))
+        && (area.left + 1..area.right.min(area.left + 8)).all(|x| grid.blank(x, y))
 }
 
 pub(crate) fn looks(grid: &Grid, area: &Area, habits: &Habits) -> Looks {
@@ -438,16 +441,31 @@ pub(crate) fn page(
         let mut row = glyphs(grid, y, start, area.right);
         let last = row.last().cloned();
         let mut cut = false;
-        if matches!(known, Some(Wrap::Slide | Wrap::Cut))
+        if (kind == Kind::Nano || known == Some(Wrap::Cut))
             && last.as_ref().is_some_and(|glyph| {
                 glyph.sym.as_str() == ">" && glyph.style.reversed()
             })
         {
             row.pop();
             cut = true;
+            if kind == Kind::Nano {
+                wrap = Some(Wrap::Slide);
+            }
         }
         let filled = last.as_ref().is_some_and(|glyph| !glyph.sym.blank());
-        open = filled;
+        // Without numbers, a row after one that has no room for its first
+        // word may belong to the line above.
+        let tight = !numbered && !filled && kind.vi() && matches!(known, None | Some(Wrap::Word { .. })) && y + 1 < bottom && {
+            let mut row = row.clone();
+            trim(&mut row);
+            let used: u16 = row.iter().map(|glyph| u16::from(glyph.width)).sum();
+            let next = glyphs(grid, y + 1, start, area.right);
+            used * 2 > area.width()
+                && next.first().is_some_and(|glyph| !glyph.sym.blank())
+                && used + 1 + super::lay::chunk(&next, 0) > area.width()
+        };
+        let doubt = tight && known.is_none();
+        open = filled || tight && !doubt;
         if let Some(sign) = habits.trail {
             let mut buffer = [0; 4];
             let sign = sign.encode_utf8(&mut buffer);
@@ -468,21 +486,29 @@ pub(crate) fn page(
             let columns = line.column(line.len()) % width.max(1);
             let gap = line.len() > 0 && columns != 0;
             let inside = class(line.glyphs.last(), false) == 2 && class(row.first(), false) == 2;
-            if gap && numbered {
-                skip = if blanks == line.indent() { blanks } else { 0 };
-                wrap = Some(Wrap::Word { indent: skip > 0 });
+            if gap {
+                // One blank may have been at the edge of either kind of row.
+                let word = width - columns > 1 || known.is_some_and(|wrap| matches!(wrap, Wrap::Word { .. }));
+                if word {
+                    skip = if blanks == line.indent() { blanks } else { 0 };
+                    if width - columns > 1 {
+                        wrap = Some(Wrap::Word { indent: skip > 0 });
+                    }
+                }
                 line.glyphs
                     .push(Glyph::new(" ", Style::default(), false));
                 row.drain(..skip);
-            } else if inside && wrap.is_none() {
+            } else if (inside || kind == Kind::Nano) && wrap.is_none() {
                 wrap = Some(Wrap::Char);
             }
             base = line.len();
             line.glyphs.append(&mut row);
             line.cut = cut;
+            line.doubt = doubt;
         } else {
             let mut text = Text::of(row);
             text.cut = cut;
+            text.doubt = doubt;
             lines.push(text);
         }
         if y == caret.y {

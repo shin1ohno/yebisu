@@ -79,6 +79,8 @@ pub(crate) struct Spot {
     pub(crate) style: Style,
     pub(crate) width: u8,
     pub(crate) guess: bool,
+    /// The program may show something else here (a sign, a greeting).
+    pub(crate) loose: bool,
 }
 
 impl Spot {
@@ -88,6 +90,7 @@ impl Spot {
             style: glyph.style,
             width: glyph.width,
             guess: glyph.guess,
+            loose: false,
         }
     }
 
@@ -97,6 +100,7 @@ impl Spot {
             style,
             width: 1,
             guess: false,
+            loose: false,
         }
     }
 }
@@ -183,7 +187,7 @@ pub(crate) fn spans(text: &Text, width: u16, wrap: Wrap) -> Vec<Span> {
 
 /// Columns of the word at `at` with the blanks and marks after it: a vi
 /// moves all of it down when it does not fit.
-fn chunk(glyphs: &[Glyph], at: usize) -> u16 {
+pub(crate) fn chunk(glyphs: &[Glyph], at: usize) -> u16 {
     let mut columns = 0;
     let mut broken = false;
     for glyph in glyphs.iter().skip(at) {
@@ -437,8 +441,18 @@ impl Canvas<'_> {
 
     /// The gutter of a row that goes on with the line above.
     fn margin(&mut self, y: u16) {
+        self.signs(y);
         for x in self.area.digits.saturating_sub(3)..self.area.gutter {
             self.put(x, y, Spot::blank(self.looks.number));
+        }
+    }
+
+    /// The columns before the numbers, where marks and errors are shown.
+    fn signs(&mut self, y: u16) {
+        for x in 0..self.area.digits.saturating_sub(3) {
+            let mut spot = Spot::blank(self.looks.number);
+            spot.loose = true;
+            self.put(x, y, spot);
         }
     }
 
@@ -464,6 +478,7 @@ impl Canvas<'_> {
                 (number.to_string(), false)
             }
         };
+        self.signs(y);
         let digits = self.area.digits;
         let columns = u16::try_from(text.len()).unwrap_or(0);
         // The narrowest number column has three digits.
@@ -493,8 +508,11 @@ impl Canvas<'_> {
         let Some((sym, style)) = &self.looks.filler else {
             return;
         };
+        // vim greets on these rows when it opens no file.
         for x in 0..self.area.right - self.area.left {
-            self.put(x, y, Spot::blank(self.looks.blank));
+            let mut spot = Spot::blank(self.looks.blank);
+            spot.loose = true;
+            self.put(x, y, spot);
         }
         self.put(
             0,

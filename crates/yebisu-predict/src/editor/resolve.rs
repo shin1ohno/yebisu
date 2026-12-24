@@ -2,10 +2,10 @@
 //! shows none of the guesses.
 
 use super::{
-    Editor, HALF_DRAWN, Sent, agree,
+    Editor, HALF_DRAWN, Sent, agree, trace,
     habits::{Above, Act, Habits, Kind},
     lay::{Laid, Looks, Wrap, lay},
-    read::{self, Sign},
+    read::{self, Banner, Sign},
     text::Page,
     view::{Mode, View},
 };
@@ -39,7 +39,7 @@ fn differing(laid: &Laid, grid: &Grid) -> Vec<u16> {
     (area.top..area.bottom)
         .filter(|&y| {
             laid.row(y).iter().zip(area.left..).any(|(spot, x)| {
-                spot.as_ref().is_some_and(|spot| {
+                spot.as_ref().filter(|spot| !spot.loose).is_some_and(|spot| {
                     grid.slot(x, y).is_none_or(|slot| {
                         !same_symbol(slot.sym.as_str(), spot.sym.as_str())
                             || slot.spacer != (spot.width == 0)
@@ -109,10 +109,12 @@ impl Editor {
         else {
             return Fit::No;
         };
-        if laid.caret != (caret.x, caret.y) {
-            return Fit::No;
-        }
         let off = differing(&laid, grid);
+        if laid.caret != (caret.x, caret.y) {
+            // The caret may show the partner of a bracket for a moment.
+            let glances = off.is_empty() && glances(view, grid, caret);
+            return if glances { Fit::Whole } else { Fit::No };
+        }
         if off.is_empty() {
             return Fit::Whole;
         }
@@ -138,12 +140,12 @@ impl Editor {
     fn fit(
         &self,
         habits: &Habits,
-        pending: &[(&View, bool)],
+        base: &View,
+        pending: &[&View],
         grid: &Grid,
         sign: Option<Mode>,
         least: usize,
     ) -> Option<(usize, bool)> {
-        let base = self.base.as_ref()?;
         let laid = base
             .page
             .as_ref()
@@ -152,7 +154,7 @@ impl Editor {
         for count in least..=pending.len() {
             let view = match count.checked_sub(1) {
                 None => base,
-                Some(last) => pending.get(last)?.0,
+                Some(last) => *pending.get(last)?,
             };
             if !agree(sign, view.mode) {
                 continue;
@@ -166,44 +168,71 @@ impl Editor {
         partly
     }
 
-    fn views(&self, count: usize) -> Vec<(&View, bool)> {
-        self.pending
+    /// How many of up to `newest` pending keys the screen shows, at least
+    /// `least`.
+    fn shown(
+        &self,
+        newest: usize,
+        grid: &Grid,
+        sign: Option<Mode>,
+        least: usize,
+    ) -> Option<(usize, bool)> {
+        let views: Vec<&View> = self
+            .pending
             .iter()
-            .take(count)
-            .map(|sent| (&sent.view, sent.whole))
-            .collect()
+            .take(newest)
+            .map(|sent| &sent.view)
+            .collect();
+        self.fit(self.habits()?, self.base.as_ref()?, &views, grid, sign, least)
     }
 
     pub(super) fn reconcile(&mut self, now: Duration, grid: &Grid, sign: Sign) {
         let (oldest, newest) = self.contained(now);
         let mode = self.mode_of(sign);
-        let found = self.habits().and_then(|habits| {
-            let views = self.views(newest);
-            self.fit(habits, &views, grid, mode, oldest)
-                .or_else(|| self.fit(habits, &views, grid, mode, 0))
-        });
+        // A whole screen that fits is proof enough, however early it comes.
+        let all = self.pending.len();
+        let found = self
+            .shown(all, grid, mode, oldest)
+            .or_else(|| self.shown(all, grid, mode, 0))
+            // A sign that was only learned may lag behind the text.
+            .or_else(|| {
+                (sign.banner == Banner::None)
+                    .then(|| self.shown(all, grid, None, 0))
+                    .flatten()
+            });
+        trace!(
+            "FRAME {now:?} caret {:?} keys {oldest}..={newest} of {} sign {mode:?} fit {found:?} base {:?}",
+            grid.caret.map(|caret| (caret.x, caret.y)),
+            self.pending.len(),
+            self.base.as_ref().map(|base| (base.mode, base.page.is_some()))
+        );
         if let Some((count, whole)) = found {
-            self.confirm(now, count, whole, grid, Some(sign));
+            self.confirm(now, true, count, whole, grid, Some(sign));
             return;
         }
+        self.explain(newest, grid);
         if self.taught(now, newest, grid, mode, Some(sign)) {
+            trace!("  taught");
             return;
         }
         if self.pending.is_empty() {
-            self.force(0, grid, Some(sign));
+            self.force(0, 0, grid, Some(sign));
             return;
         }
-        if self.resolved(now, oldest, newest, grid, mode) {
+        if self.resolved(oldest, newest, grid, mode) {
+            trace!("  resolved, {} left", self.pending.len());
             return;
         }
         self.stuck = false;
         self.missed.get_or_insert(now);
     }
 
-    /// The screen shows the first `count` pending keys.
+    /// The screen shows the first `count` pending keys; `fresh` when it has
+    /// just come.
     fn confirm(
         &mut self,
         now: Duration,
+        fresh: bool,
         count: usize,
         whole: bool,
         grid: &Grid,
@@ -234,7 +263,9 @@ impl Editor {
             if sent.drawn && sent.whole {
                 self.confirmed.push(took);
             }
-            self.rtt.sample(took);
+            if fresh {
+                self.rtt.sample(took);
+            }
             before = Some(sent.view.clone());
         }
         if let Some(sign) = sign
@@ -258,7 +289,7 @@ impl Editor {
             return;
         };
         let habits = &habits;
-        let wrap = habits.wrap;
+        let wrap = habits.wrap();
         let Some(area) = self.area else { return };
         self.looks = {
             let looks = read::looks(grid, &area, habits);
@@ -282,7 +313,7 @@ impl Editor {
             }
             return;
         }
-        let laid = lay(page, &area, wrap.unwrap_or(Wrap::Char), &self.looks);
+        let laid = lay(page, &area, wrap, &self.looks);
         // From the first row that was not known on, the screen says more.
         let unknown = page.lines.iter().position(|line| !line.known);
         let last = laid.starts.len();
@@ -307,7 +338,7 @@ impl Editor {
                 .unwrap_or(area.top);
             // The last line that fits, and what is new below it.
             let next = page.lines.get(last.saturating_sub(1)).map_or(row, |line| {
-                let rows = super::lay::spans(line, area.width(), wrap.unwrap_or(Wrap::Char)).len();
+                let rows = super::lay::spans(line, area.width(), wrap).len();
                 row + u16::try_from(rows).unwrap_or(0)
             });
             if next < area.bottom
@@ -335,6 +366,15 @@ impl Editor {
         let Some(habits) = self.habits() else {
             return false;
         };
+        let Some(base) = self.base.as_ref() else {
+            return false;
+        };
+        // The same screen read with the other way in which lines go on.
+        let words = habits
+            .wrap
+            .is_none()
+            .then(|| self.read_by_words(habits, base))
+            .flatten();
         let mut starts = vec![habits.clone()];
         if let Some(sign) = trailing(grid).filter(|sign| habits.trail != Some(*sign)) {
             let mut start = habits.clone();
@@ -352,20 +392,26 @@ impl Editor {
                     same.into_iter().chain(others(start, *act))
                 });
                 for other in tries {
-                    let views = self.trial(&other, newest);
-                    let pairs: Vec<(&View, bool)> =
-                        views.iter().map(|view| (view, true)).collect();
-                    let fit = self.fit(&other, &pairs, grid, mode, index + 1);
-                    if let Some((_, true)) = fit {
-                        found = Some((other, *act));
-                        break 'acts;
+                    let again = words
+                        .as_ref()
+                        .filter(|_| matches!(other.wrap, Some(Wrap::Word { .. })));
+                    for base in again.into_iter().chain([base]) {
+                        let views = self.trial(&other, base, newest);
+                        let views: Vec<&View> = views.iter().collect();
+                        let fit = self.fit(&other, base, &views, grid, mode, index + 1);
+                        if let Some((_, true)) = fit {
+                            found = Some((other, *act, base.clone()));
+                            break 'acts;
+                        }
                     }
                 }
             }
         }
-        let Some((other, act)) = found else {
+        let Some((other, act, base)) = found else {
             return false;
         };
+        trace!("  learned {act:?}");
+        self.base = Some(base);
         if let Some(habits) = self.habits_mut() {
             *habits = other;
             habits.learned(act);
@@ -375,26 +421,59 @@ impl Editor {
         }
         self.count_repair(newest);
         self.replay();
-        let fit = self.habits().and_then(|habits| {
-            let views = self.views(newest);
-            self.fit(habits, &views, grid, mode, 0)
-        });
-        if let Some((count, whole)) = fit {
-            self.confirm(now, count, whole, grid, sign);
+        if let Some((count, whole)) = self.shown(newest, grid, mode, 0) {
+            self.confirm(now, true, count, whole, grid, sign);
         }
         true
     }
 
-    fn trial(&self, habits: &Habits, count: usize) -> Vec<View> {
+    /// The confirmed view as it is when lines go on by words.
+    fn read_by_words(&self, habits: &Habits, base: &View) -> Option<View> {
+        let page = base.page.as_ref()?;
+        page.lines.iter().any(|line| line.doubt).then_some(())?;
+        let mut habits = habits.clone();
+        habits.wrap = Some(Wrap::Word { indent: false });
+        let area = self.area?;
+        let caret = self.earlier.caret?;
+        area.contains(caret.x, caret.y).then_some(())?;
+        let mut read = read::page(&self.earlier, &area, &habits, area.top)?.page;
+        read.top = page.top;
+        Some(View {
+            page: Some(read),
+            begun: None,
+            ..base.clone()
+        })
+    }
+
+    fn trial(&self, habits: &Habits, base: &View, count: usize) -> Vec<View> {
         let mut views: Vec<View> = Vec::with_capacity(count);
         for sent in self.pending.iter().take(count) {
-            let Some(before) = views.last().or(self.base.as_ref()) else {
-                break;
-            };
+            let before = views.last().unwrap_or(base);
             let (next, _) = self.step(habits, before, &sent.key);
             views.push(next);
         }
         views
+    }
+
+    /// Temporary: where the views differ from the screen.
+    fn explain(&self, newest: usize, grid: &Grid) {
+        if std::env::var_os("YP_TRACE").is_none() {
+            return;
+        }
+        for count in 0..=newest {
+            let Some(view) = self.view(count) else { continue };
+            let key = count.checked_sub(1).and_then(|at| self.pending.get(at)).map(|sent| (sent.key.clone(), sent.acts.clone()));
+            let laid = view.page.as_ref().filter(|_| view.clear()).zip(self.habits()).and_then(|(page, habits)| self.laid(habits, page));
+            let off = laid.as_ref().map(|laid| {
+                let rows = differing(laid, grid);
+                let text = rows.first().map(|y| {
+                    let mine: String = laid.row(*y).iter().map(|spot| spot.as_ref().map_or("?", |spot| spot.sym.as_str()).to_owned()).collect();
+                    (mine.trim_end().to_owned(), grid.row_text(*y))
+                });
+                (laid.caret, rows, text)
+            });
+            trace!("  view {count} after {key:?}: {:?} {off:?}", view.mode);
+        }
     }
 
     /// Finds the caret's line again on a screen that shows no view: behind a
@@ -402,7 +481,6 @@ impl Editor {
     /// text itself tells how many keys the screen contains.
     fn resolved(
         &mut self,
-        _now: Duration,
         oldest: usize,
         newest: usize,
         grid: &Grid,
@@ -425,7 +503,25 @@ impl Editor {
                 }
                 continue;
             }
-            if view.mode != Mode::Insert || run.is_empty() {
+            if view.mode != Mode::Insert {
+                continue;
+            }
+            if run.is_empty() {
+                // The screen names the mode that this key began, and nothing
+                // typed after it is there yet.
+                let began = sign == Some(Mode::Insert)
+                    && self.view(count - 1).is_some_and(|before| {
+                        !before.mode.types() && before.mode != Mode::Unknown
+                    });
+                let next = self.pending.get(count).and_then(|sent| match &sent.key {
+                    Key::Text(text) => text.chars().next(),
+                    _ => None,
+                });
+                let open = next.is_some_and(|c| before_caret(&[c], grid, caret).is_some());
+                if began && !open {
+                    self.adopt(count, view, grid);
+                    return self.base.as_ref().is_some_and(View::clear);
+                }
                 continue;
             }
             if self.stands(&run, grid, caret) {
@@ -473,25 +569,7 @@ impl Editor {
     /// Whether `run` stands right before the caret as an echo: put there
     /// since the screen before, not found there.
     fn stands(&self, run: &[char], grid: &Grid, caret: Caret) -> bool {
-        let mut x = caret.x;
-        for c in run.iter().rev() {
-            let Some(mut at) = x.checked_sub(1) else {
-                // It wrapped: the rest cannot be seen from here.
-                break;
-            };
-            if grid.slot(at, caret.y).is_some_and(|slot| slot.spacer) {
-                at = at.saturating_sub(1);
-            }
-            let mut buffer = [0; 4];
-            let same = grid
-                .slot(at, caret.y)
-                .is_some_and(|slot| same_symbol(slot.sym.as_str(), c.encode_utf8(&mut buffer)));
-            if !same {
-                return false;
-            }
-            x = at;
-        }
-        if x == caret.x {
+        if before_caret(run, grid, caret).is_none_or(|x| x == caret.x) {
             return false;
         }
         if run.len() >= 3 && !run.iter().all(|c| Some(c) == run.first()) {
@@ -535,6 +613,14 @@ impl Editor {
             glyphs.push(glyph);
         }
         let Some(at) = at else { return false };
+        // A vi begins this row with the very character that was typed; any
+        // other text there is a question, and its answer may be a secret.
+        if let (Mode::Entry(prompt), Some(kind)) = (view.mode, self.on)
+            && kind != Kind::Nano
+            && glyphs.first().map(|glyph| glyph.sym.as_str()) != Some(&*prompt.to_string())
+        {
+            return false;
+        }
         while glyphs.len() > at && glyphs.last().is_some_and(|glyph| glyph.sym.blank()) {
             glyphs.pop();
         }
@@ -566,19 +652,9 @@ impl Editor {
 
     /// Takes the screen as it is, with the first `count` keys in it.
     fn adopt(&mut self, count: usize, mut view: View, grid: &Grid) {
+        trace!("  adopt {count} {:?}", view.mode);
         self.count_repair(count);
-        if let Some(sent) = self
-            .pending
-            .iter()
-            .take(count)
-            .find(|sent| sent.drawn)
-            .cloned()
-            && let Some(habits) = self.habits_mut()
-        {
-            for act in &sent.acts {
-                habits.wrong(*act);
-            }
-        }
+        self.blame(count);
         self.pending.drain(..count);
         self.look(grid);
         let read = self.habits().and_then(|habits| {
@@ -614,17 +690,45 @@ impl Editor {
         self.replay();
     }
 
+    /// The first drawn guess of `count` keys did not come true.
+    fn blame(&mut self, count: usize) {
+        let drawn = self.pending.iter().take(count).find(|sent| sent.drawn);
+        if let Some(acts) = drawn.map(|sent| sent.acts.clone())
+            && let Some(habits) = self.habits_mut()
+        {
+            for act in acts {
+                habits.wrong(act);
+            }
+        }
+    }
+
     fn count_repair(&mut self, count: usize) {
         if self.pending.iter().take(count).any(|sent| sent.drawn) {
             self.repaired = self.repaired.saturating_add(1);
         }
     }
 
-    /// The screen contains `count` keys whatever it shows.
-    fn force(&mut self, count: usize, grid: &Grid, sign: Option<Sign>) {
+    /// The screen contains `count` keys whatever it shows, and may contain
+    /// up to `newest`.
+    fn force(&mut self, count: usize, newest: usize, grid: &Grid, sign: Option<Sign>) {
+        trace!("  force {count} (up to {newest}) of {}", self.pending.len());
         let Some(mut view) = self.view(count).cloned() else {
             return;
         };
+        if newest > count && view.mode != Mode::Unknown {
+            // Which of the keys behind them it shows cannot be told: the
+            // text is known again when they too have surely arrived.
+            self.count_repair(count);
+            self.blame(count);
+            self.pending.drain(..count);
+            view.page = None;
+            view.entry = None;
+            self.base = Some(view);
+            self.missed = None;
+            self.stuck = false;
+            self.replay();
+            return;
+        }
         let kind = self.on;
         let shown = sign.and_then(|sign| self.mode_of(sign));
         let inside = grid.caret.is_some_and(|caret| {
@@ -633,6 +737,9 @@ impl Editor {
             })
         });
         let modern = self.habits().is_some_and(|habits| habits.modern);
+        // A mode that the screen spells out is certain; a sign that was only
+        // learned is weaker than the keys.
+        let named = sign.is_some_and(|sign| sign.banner != Banner::None);
         view.mode = match (view.mode, shown) {
             (Mode::Entry(_), _) if !inside && view.entry.is_some() => {
                 let fits = grid.caret.is_some_and(|caret| {
@@ -643,10 +750,12 @@ impl Editor {
                 if fits { view.mode } else { Mode::Unknown }
             }
             (Mode::Entry(prompt), _) if !inside && kind == Some(Kind::Nano) => Mode::Entry(prompt),
-            (_, Some(shown)) if inside => match (shown, view.mode) {
-                (Mode::Visual { .. }, Mode::Visual { lines }) => Mode::Visual { lines },
-                _ => shown,
-            },
+            (_, Some(shown)) if inside && (named || view.mode == Mode::Unknown) => {
+                match (shown, view.mode) {
+                    (Mode::Visual { .. }, Mode::Visual { lines }) => Mode::Visual { lines },
+                    _ => shown,
+                }
+            }
             (_, _) if inside && kind == Some(Kind::Nano) => Mode::Insert,
             // Without a mode on the screen, a vi that shows its modes is in
             // its first one.
@@ -667,26 +776,68 @@ impl Editor {
         let (oldest, newest) = self.contained(now);
         let sign = self.sign_now;
         let mode = sign.and_then(|sign| self.mode_of(sign));
-        if self.expiry().is_some_and(|at| at <= now) && oldest > 0 {
-            let found = self.habits().and_then(|habits| {
-                let views = self.views(newest);
-                self.fit(habits, &views, grid, mode, oldest)
-            });
-            if let Some((count, whole)) = found {
-                self.confirm(now, count, whole, grid, sign);
-            } else if !self.taught(now, newest, grid, mode, sign)
-                && !self.resolved(now, oldest, newest, grid, mode)
-            {
-                self.force(oldest, grid, sign);
+        trace!("DUE {now:?} keys {oldest}..={newest} of {} sign {mode:?} missed {:?}", self.pending.len(), self.missed);
+        if oldest > 0 {
+            let left = self.pending.len();
+            if let Some((count, whole)) = self.shown(newest, grid, mode, oldest) {
+                trace!("  fit {count}");
+                self.confirm(now, false, count, whole, grid, sign);
+            } else {
+                self.explain(newest, grid);
+                if !self.taught(now, newest, grid, mode, sign) {
+                    self.resolved(oldest, newest, grid, mode);
+                }
+            }
+            // Whatever that found, those keys are not waited for any more.
+            let gone = left - self.pending.len();
+            if gone < oldest {
+                self.force(oldest - gone, newest - gone, grid, sign);
             }
             return;
         }
         if self.missed.is_some_and(|since| since + HALF_DRAWN <= now)
-            && !self.resolved(now, oldest, newest, grid, mode)
+            && !self.resolved(oldest, newest, grid, mode)
         {
             self.stuck = true;
         }
     }
+}
+
+/// Whether the caret stands on the partner of the bracket typed last.
+fn glances(view: &View, grid: &Grid, caret: Caret) -> bool {
+    let typed = view.page.as_ref().and_then(|page| {
+        let at = page.caret.at.checked_sub(1)?;
+        page.line()?.first_char(at)
+    });
+    let open = match typed {
+        Some(')') => "(",
+        Some(']') => "[",
+        Some('}') => "{",
+        _ => return false,
+    };
+    view.mode == Mode::Insert
+        && grid
+            .slot(caret.x, caret.y)
+            .is_some_and(|slot| slot.sym.as_str() == open)
+}
+
+/// Where `run` begins when it stands right before the caret.
+fn before_caret(run: &[char], grid: &Grid, caret: Caret) -> Option<u16> {
+    let mut x = caret.x;
+    for c in run.iter().rev() {
+        let Some(mut at) = x.checked_sub(1) else {
+            // It wrapped: the rest cannot be seen from here.
+            break;
+        };
+        if grid.slot(at, caret.y).is_some_and(|slot| slot.spacer) {
+            at = at.saturating_sub(1);
+        }
+        let mut buffer = [0; 4];
+        grid.slot(at, caret.y)
+            .filter(|slot| same_symbol(slot.sym.as_str(), c.encode_utf8(&mut buffer)))?;
+        x = at;
+    }
+    Some(x)
 }
 
 /// Whether two views look different.
@@ -754,7 +905,10 @@ fn others(habits: &Habits, act: Act) -> Vec<Habits> {
         found.push(habits);
     };
     match act {
-        Act::Erase => other(&|habits| habits.leaves = !habits.leaves),
+        // Other editors move the caret and erase in two writes.
+        Act::Erase if habits.kind == Kind::Vim => {
+            other(&|habits| habits.leaves = !habits.leaves);
+        }
         Act::EraseStart => other(&|habits| habits.past_start = !habits.past_start),
         Act::EraseJoin => other(&|habits| habits.joins = !habits.joins),
         Act::EraseIndent => {
@@ -765,7 +919,9 @@ fn others(habits: &Habits, act: Act) -> Vec<Habits> {
                 });
             }
             other(&|habits| habits.erases_tab = false);
-            other(&|habits| habits.leaves = !habits.leaves);
+            if habits.kind == Kind::Vim {
+                other(&|habits| habits.leaves = !habits.leaves);
+            }
         }
         Act::Indent => other(&|habits| habits.indents = !habits.indents),
         Act::Line(above) | Act::OpenLine(above) => {
@@ -818,12 +974,17 @@ fn others(habits: &Habits, act: Act) -> Vec<Habits> {
         }
         Act::Margin(rows) => other(&|habits| habits.margin = (rows + 1, habits.margin.1.max(rows + 1))),
         Act::Past => {
-            for wrap in [
-                Wrap::Word { indent: false },
-                Wrap::Word { indent: true },
-                Wrap::Char,
-                Wrap::Slide,
-            ] {
+            let nano = habits.kind == Kind::Nano;
+            let ways: &[Wrap] = if nano {
+                &[Wrap::Char, Wrap::Slide]
+            } else {
+                &[
+                    Wrap::Word { indent: false },
+                    Wrap::Word { indent: true },
+                    Wrap::Char,
+                ]
+            };
+            for &wrap in ways {
                 other(&|habits| habits.wrap = Some(wrap));
             }
         }
@@ -835,7 +996,7 @@ fn others(habits: &Habits, act: Act) -> Vec<Habits> {
         Act::Arrow => other(&|habits| habits.raw_arrows = !habits.raw_arrows),
         Act::Change => other(&|habits| habits.dollar = !habits.dollar),
         Act::Start => other(&|habits| habits.starts = !habits.starts),
-        Act::ErasePair | Act::Command(_) | Act::Put | Act::Scroll | Act::Type => {}
+        Act::Erase | Act::ErasePair | Act::Command(_) | Act::Put | Act::Scroll | Act::Type => {}
     }
     found
 }

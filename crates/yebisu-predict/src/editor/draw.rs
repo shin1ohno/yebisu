@@ -11,15 +11,19 @@ impl Editor {
             return;
         }
         let Some(habits) = self.habits() else { return };
-        let count = self
+        // Up to the last view that is known: what a command did to the text
+        // may be unknown while the next one is typed on its own row.
+        let trusted = self
             .pending
             .iter()
-            .take_while(|sent| {
-                sent.view.clear() && sent.acts.iter().all(|act| habits.trusted(*act))
-            })
-            .count();
+            .take_while(|sent| sent.acts.iter().all(|act| habits.trusted(*act)));
+        let count = trusted
+            .enumerate()
+            .filter(|(_, sent)| sent.view.clear())
+            .last()
+            .map_or(0, |(index, _)| index + 1);
         for sent in self.pending.iter_mut().take(count) {
-            sent.drawn = true;
+            sent.drawn = sent.view.clear();
         }
         let (Some(last), Some(base)) = (count.checked_sub(1), &self.base) else {
             return;
@@ -75,7 +79,8 @@ fn page_cells(overlay: &mut Overlay, before: &Laid, after: &Laid, grid: &Grid) {
             };
             let kept = was
                 .as_ref()
-                .is_some_and(|was| was.sym == now.sym && was.width == now.width);
+                .is_some_and(|was| was.sym == now.sym && was.width == now.width)
+                && was.as_ref().is_some_and(|was| now.loose || !was.loose);
             if kept && !now.guess {
                 continue;
             }

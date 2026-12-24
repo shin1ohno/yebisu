@@ -5,7 +5,7 @@ use super::{
     habits::Act,
     motion::{Reach, complete, object, reach},
     text::{Page, Place, Text, class},
-    view::{Mode, Register, Stepper, View, vertical},
+    view::{Mode, Register, Stepper, View, doubtful, vertical},
 };
 use crate::{Key, Named, line::Glyph};
 
@@ -159,6 +159,7 @@ impl Stepper<'_> {
                 let Some(&c) = rest.first() else { return false };
                 self.replace(view, c, times);
             }
+            'u' if times == 1 => self.undo(view),
             '~' | '.' | 'u' | 'U' | '&' | '*' | '#' | 'n' | 'N' => self.lose(view, Mode::Normal),
             '>' | '<' | '=' | '!' => {
                 if !complete(rest, *verb) {
@@ -216,11 +217,33 @@ impl Stepper<'_> {
         true
     }
 
+    /// Brings back the text before the last change, if the window has not
+    /// moved since. An old vi would redo the change the second time.
+    fn undo(&mut self, view: &mut View) {
+        let last = view.undo.pop().filter(|_| self.habits.modern);
+        let same = |old: &Page, now: &Page| old.lines.first() == now.lines.first();
+        view.page = last
+            .filter(|old| view.page.as_ref().is_some_and(|now| same(old, now)))
+            .map(|page| {
+                let mut page = Page::clone(&page);
+                page.clamp();
+                page
+            });
+        if view.page.is_none() {
+            view.undo.clear();
+        }
+        view.goal = None;
+    }
+
     /// `i a I A o O`.
     fn begin(&mut self, view: &mut View, verb: char, repeats: bool) {
         view.mode = Mode::Insert;
         view.repeats = repeats;
         view.goal = None;
+        // `u` comes back to where a new line was asked for.
+        if matches!(verb, 'o' | 'O') {
+            view.remember();
+        }
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
             view.begun = None;
@@ -244,6 +267,9 @@ impl Stepper<'_> {
             }
             _ => {}
         }
+        if line.doubt && matches!(verb, 'A' | 'o') || verb == 'O' && doubtful(page, -1) {
+            self.acts.push(Act::Past);
+        }
         if line.cut && verb == 'A' {
             view.page = None;
             view.begun = None;
@@ -251,6 +277,9 @@ impl Stepper<'_> {
         }
         page.follow = true;
         view.begun = Some(page.caret);
+        if !matches!(verb, 'o' | 'O') {
+            view.remember();
+        }
     }
 
     fn go(&mut self, view: &mut View, motion: &[char], count: Option<usize>) {
@@ -261,11 +290,15 @@ impl Stepper<'_> {
             view.page = None;
             return;
         };
+        let column = page.line().map(|line| line.column(page.caret.at));
         if matches!(first, 'j' | 'k') {
             let times = isize::try_from(count.unwrap_or(1)).unwrap_or(isize::MAX);
             let column = goal
                 .unwrap_or_else(|| page.line().map_or(0, |line| line.column(page.caret.at)));
             let down = if first == 'j' { times } else { -times };
+            if doubtful(page, down) {
+                self.acts.push(Act::Past);
+            }
             if !vertical(page, down, column) {
                 view.page = None;
                 return;
@@ -284,10 +317,12 @@ impl Stepper<'_> {
         page.caret = place;
         page.follow = true;
         if first == 'G' || first == 'g' {
-            self.first_or_same(page, goal);
+            self.first_or_same(page, goal.or(column));
         }
-        page.clamp();
-        if visual && first == '$' {
+        if !visual {
+            // A selection may also take the end of the line.
+            page.clamp();
+        } else if first == '$' {
             page.caret.at = page.line().map_or(0, Text::len);
         }
         view.goal = (first == '$').then_some(usize::MAX);
@@ -309,6 +344,9 @@ impl Stepper<'_> {
     }
 
     fn operate(&mut self, view: &mut View, verb: char, motion: &[char], count: usize) {
+        if verb != 'y' {
+            view.remember();
+        }
         let column = view
             .page
             .as_ref()
@@ -344,7 +382,7 @@ impl Stepper<'_> {
         };
         let (mut start, mut end) = (from.min(to), from.max(to));
         if how == Reach::Lines {
-            return self.operate_lines(view, verb, start.line, end.line, column);
+            return self.operate_lines(view, verb, (start.line, end.line), column, false);
         }
         if how == Reach::With {
             end.at += 1;
@@ -401,13 +439,20 @@ impl Stepper<'_> {
         &mut self,
         view: &mut View,
         verb: char,
-        from: usize,
-        to: usize,
+        (from, to): (usize, usize),
         column: Option<usize>,
+        anchored: bool,
     ) {
         let Some(page) = view.page.as_mut() else {
             return;
         };
+        if page
+            .lines
+            .get(from.saturating_sub(1)..=to)
+            .is_some_and(|lines| lines.iter().any(|line| line.doubt))
+        {
+            self.acts.push(Act::Past);
+        }
         let text = |page: &Page| {
             let lines = page.lines.get(from..=to)?;
             lines
@@ -421,6 +466,9 @@ impl Stepper<'_> {
                 if from < page.caret.line {
                     page.caret.line = from;
                     page.follow = true;
+                }
+                if anchored {
+                    page.caret.at = 0;
                 }
                 view.register = copied.map(|text| Register { text, lines: true });
             }
@@ -482,6 +530,7 @@ impl Stepper<'_> {
 
     fn put(&mut self, view: &mut View, after: bool, count: usize) {
         self.acts.push(Act::Put);
+        view.remember();
         let register = view.register.clone();
         let (Some(page), Some(register), 1) = (
             view.page.as_mut().filter(|page| page.sure()),
@@ -519,6 +568,7 @@ impl Stepper<'_> {
     }
 
     fn join(&mut self, view: &mut View, count: usize) {
+        view.remember();
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
             return;
@@ -551,6 +601,7 @@ impl Stepper<'_> {
     }
 
     fn replace(&mut self, view: &mut View, c: char, count: usize) {
+        view.remember();
         let Some(page) = view.page.as_ref().filter(|page| page.sure()) else {
             view.page = None;
             return;
@@ -624,15 +675,23 @@ impl Stepper<'_> {
     fn operate_visual(&mut self, view: &mut View, verb: char, lines: bool) {
         view.mode = Mode::Normal;
         let anchor = view.anchor.take();
+        if verb != 'y' {
+            // Where the caret comes back to depends on how it was selected.
+            view.undo.clear();
+        }
         let (Some(page), Some(anchor)) = (view.page.as_mut(), anchor) else {
             return self.lost(view, verb);
         };
         let (from, mut to) = (anchor.min(page.caret), anchor.max(page.caret));
         if lines {
             let column = page.line().map(|line| line.column(page.caret.at));
-            return self.operate_lines(view, verb, from.line, to.line, column);
+            return self.operate_lines(view, verb, (from.line, to.line), column, true);
         }
         let length = page.lines.get(to.line).map_or(0, |line| line.len());
+        if to.at >= length {
+            // It takes the line's end along.
+            return self.lost(view, verb);
+        }
         to.at = (to.at + 1).min(length);
         let mut copy = page.clone();
         let Some(text) = copy.delete(from, to) else {
