@@ -274,6 +274,12 @@ impl Active {
         std::mem::take(&mut self.resized)
     }
 
+    /// Terminals got their sizes back: a list asked for before says the
+    /// others' (`keep::follow`).
+    pub(super) fn sizes_taken_back(&mut self) {
+        self.resized = true;
+    }
+
     /// Attaches the drawn tab anew after its rule changed. What is on the
     /// screen stays until the new attachments paint.
     pub(in crate::core) fn attach_again(
@@ -428,8 +434,20 @@ impl Active {
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
     ) -> crate::Result<()> {
+        self.size_panes(saved, size, column, |_, _| true).map(drop)
+    }
+
+    /// `resize`, of the panes whose terminal and size `wanted` picks; true
+    /// when one was sized. A watched tab keeps the computer's size.
+    pub(super) fn size_panes(
+        &mut self,
+        saved: &Saved,
+        size: Size,
+        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        mut wanted: impl FnMut(&str, Size) -> bool,
+    ) -> crate::Result<bool> {
         if self.watching {
-            return Ok(());
+            return Ok(false);
         }
         let sizes = if let Some(columns) = self.fixed_columns {
             vec![Some(Size::new(columns, size.rows())?); self.terminals.len()]
@@ -437,13 +455,17 @@ impl Active {
             screen::sizes(size, saved, column)?
         };
         self.sent.resize(self.terminals.len(), None);
-        for (index, sent) in sizes.into_iter().enumerate().take(self.terminals.len()) {
-            if let (false, Some(sent)) = (self.screens[index].ended, sent) {
+        let mut sized = false;
+        for (index, (sent, id)) in sizes.into_iter().zip(&saved.ids).enumerate() {
+            if let (Some(false), Some(sent)) = (self.screens.get(index).map(|s| s.ended), sent)
+                && wanted(id.as_str(), sent)
+            {
                 self.terminals[index].resize(sent)?;
                 self.resized |= self.sent[index].replace(sent) != Some(sent);
+                sized = true;
             }
         }
-        Ok(())
+        Ok(sized)
     }
 
     pub(super) fn focus(&mut self, saved: &mut Saved, next: usize) -> crate::Result<()> {

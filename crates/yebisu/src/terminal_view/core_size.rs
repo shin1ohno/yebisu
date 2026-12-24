@@ -29,6 +29,19 @@ impl TerminalView {
         });
     }
 
+    /// Tells the worker once that the window came to the front: it takes
+    /// back the sizes another device set meanwhile.
+    pub(super) fn tell_core_in_front(&mut self, active: bool, boot: &str) {
+        let now = (self.link.generation, boot.to_owned(), active);
+        if self.surface_focus.as_ref() == Some(&now) {
+            return;
+        }
+        if active && let Some(core) = &self.core {
+            core.note_in_front();
+        }
+        self.surface_focus = Some(now);
+    }
+
     /// The size this view sent last for `space` of `host`.
     pub(crate) fn last_core_size(&self, host: &str, space: &str) -> Option<Size> {
         let kept = self

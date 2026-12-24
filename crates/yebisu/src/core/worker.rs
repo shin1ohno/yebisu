@@ -28,6 +28,7 @@ mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
 mod poll;
+mod reclaim;
 mod removal;
 mod tab_commands;
 mod tab_names;
@@ -223,6 +224,7 @@ pub(super) fn run(
     sort_sessions(&mut sessions);
     drop(storage);
     let mut published_epoch = None;
+    let mut reclaim = reclaim::Reclaim::new(listing.clone());
     let mut pass = 0_usize;
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
@@ -343,7 +345,7 @@ pub(super) fn run(
                         let room = (size, column.latest());
                         let target = (index, &event);
                         changed |=
-                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
+                            reclaim.input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::Wheel {
@@ -375,7 +377,7 @@ pub(super) fn run(
                         let room = (size, column.latest());
                         let target = (index, &event);
                         changed |=
-                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
+                            reclaim.input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::SendEscape { address, reply } => {
@@ -729,6 +731,10 @@ pub(super) fn run(
         if let Some(saved) = active_layout(&workspace) {
             if changed {
                 active.resize(saved, size, column.latest())?;
+                reclaim.sized();
+            } else if !qa_active {
+                let room = (size, column.latest());
+                reclaim.poll(&mut active, (&workspace, saved), room)?;
             }
             #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
             let qa_drained = if let (Some(qa), Some(gate)) = (&qa, &mut gate)

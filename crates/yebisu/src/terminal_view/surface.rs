@@ -37,6 +37,7 @@ impl TerminalView {
         surface: &PaneSurfaceFrame,
     ) {
         if self.core_mode {
+            self.tell_core_in_front(active, &snapshot.boot_id);
             return;
         }
         let boot = &snapshot.boot_id;

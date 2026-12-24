@@ -146,6 +146,11 @@ impl Smoke {
             }
             AppLifecyclePhase::Active => {
                 self.terminal.restore_stop_reason();
+                if self.terminal.core_mode {
+                    // The next frame says so (`tell_core_in_front`).
+                    self.terminal.surface_focus = None;
+                    cx.notify();
+                }
                 for terminal in self
                     .board
                     .hidden

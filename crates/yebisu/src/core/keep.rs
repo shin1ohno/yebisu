@@ -103,6 +103,12 @@ impl Keep {
 }
 
 impl Workspace {
+    /// Whether the drawn tab is one of the computer's that has this iPad's
+    /// size now.
+    pub(super) fn took_size(&self) -> bool {
+        self.keep.taken.is_some()
+    }
+
     /// Whether the drawn tab is attached without taking its size. A tab left
     /// is given up: it is watched again when it comes back.
     pub(super) fn begin_attach(&mut self) -> bool {

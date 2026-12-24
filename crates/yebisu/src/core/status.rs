@@ -132,6 +132,8 @@ pub(crate) struct StatusMailbox {
     /// The last list described a terminal in a new way (`kin::Facts`), which
     /// the next `publish` reports as a change even with the same statuses.
     described: Arc<AtomicBool>,
+    /// The session's window came to the front (`worker/reclaim.rs`).
+    in_front: Arc<AtomicBool>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -286,6 +288,15 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The session's window came to the front (`worker/reclaim.rs`).
+    pub(crate) fn note_in_front(&self) {
+        self.in_front.store(true, Ordering::Release);
+    }
+
+    pub(super) fn take_in_front(&self) -> bool {
+        self.in_front.swap(false, Ordering::AcqRel)
+    }
+
     pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
         self.listing
             .lock()
@@ -413,7 +424,12 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        *listing = Listing {
+            serial: listing.serial,
+            ..Listing::default()
+        };
+        drop(listing);
         self.statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
