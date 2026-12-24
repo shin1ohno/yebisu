@@ -138,6 +138,10 @@ impl Smoke {
         }
         match (id, event) {
             (field::HOST, FieldEvent::Changed) => self.host_field_changed(),
+            (field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME, event) => {
+                self.host_field_event(id, event, window);
+            }
+            (field::PORT, event) => self.port_field_event(event, window, cx),
             (field::SMOKE, FieldEvent::Changed) => self.record_field(id),
             _ => {}
         }

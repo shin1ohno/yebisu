@@ -13,7 +13,7 @@ use std::{
 pub(crate) struct Desk<'a> {
     pub(crate) view: Entity<Smoke>,
     pub(crate) cx: &'a mut VisualTestContext,
-    wire: Receiver<ClientMessage>,
+    pub(crate) wire: Receiver<ClientMessage>,
 }
 
 /// A window with the peer's terminal in it, drawn at its size.
@@ -218,6 +218,52 @@ impl Desk<'_> {
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }
         }
+    }
+}
+
+/// Taps `element`, as a finger does.
+#[track_caller]
+pub(crate) fn tap(cx: &mut VisualTestContext, element: &'static str) {
+    let bounds = cx
+        .debug_bounds(element)
+        .unwrap_or_else(|| panic!("{element} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The software keyboard types `text` where the cursor is.
+pub(crate) fn insert(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_text_in_range(None, text, window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Marked text: a step of a composition.
+pub(crate) fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    let end = text.encode_utf16().count();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Taps the field drawn as `element` and types `text` over what it holds.
+#[track_caller]
+pub(crate) fn retype(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    element: &'static str,
+    text: &str,
+) {
+    tap(cx, element);
+    cx.simulate_keystrokes("cmd-a backspace");
+    if !text.is_empty() {
+        insert(view, cx, text);
     }
 }
 

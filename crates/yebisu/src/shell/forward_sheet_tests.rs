@@ -5,6 +5,7 @@ use crate::forwards::{
     Forwards, InputError, Reason, State, parse_port,
     worker::{self, Connector, Link},
 };
+use crate::input_port::tests::support::{insert, mark, retype};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use herdr_ssh::forward;
 use std::{
@@ -87,8 +88,8 @@ fn layout_metrics() {
     assert_eq!(HEADER_HEIGHT, 60.);
     assert_eq!(FOOTER_HEIGHT, 68.);
     assert_eq!(CLOSE_WIDTH, 88.);
-    assert_eq!((field::WIDTH, field::HEIGHT), (200., 48.));
-    assert_eq!(field::FONT_SIZE, 15.);
+    assert_eq!((FIELD_WIDTH, FIELD_HEIGHT), (200., 48.));
+    assert_eq!(FIELD_FONT_SIZE, 15.);
     assert_eq!((CHIP_HEIGHT, CHIP_HIT_HEIGHT), (32., 44.));
     assert_eq!(ROW_MIN_HEIGHT, 44.);
 }
@@ -98,7 +99,7 @@ fn texts() {
     assert_eq!(TITLE, "Forward port");
     assert_eq!(CLOSE, "Close");
     assert_eq!(PORT_LABEL, "Remote port");
-    assert_eq!(field::PLACEHOLDER, "3000");
+    assert_eq!(FIELD_PLACEHOLDER, "3000");
     assert_eq!(SUBMIT, "Forward");
     assert_eq!(LIST_HEADING, "Forwarded ports");
     assert_eq!(
@@ -121,13 +122,7 @@ fn chip_fills_field_and_forward_starts(cx: &mut TestAppContext) {
         assert_eq!(this.shell.forward_sheet.chips, Some(vec![3000, 45001]));
         this.pick_forward_chip(45001, cx);
         assert_eq!(this.shell.forward_sheet.selected_chip, Some(45001));
-        let text = this
-            .shell
-            .forward_sheet
-            .field
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned());
-        assert_eq!(text.as_deref(), Some("45001"));
+        assert_eq!(this.field_text(field::PORT), Some("45001"));
     });
     let remote = free_port();
     view.update(cx, |this, cx| this.pick_forward_chip(remote, cx));
@@ -212,14 +207,6 @@ fn forward_refuses_with_the_defined_errors(cx: &mut TestAppContext) {
                     "Port {remote} is already forwarded from this host."
                 ))
             );
-            assert!(
-                this.shell
-                    .forward_sheet
-                    .field
-                    .as_ref()
-                    .is_some_and(|field| field.read(cx).invalid),
-                "the field's border shows the error"
-            );
             this.close_forward_sheet(window, cx);
             assert!(!this.forward_sheet_open());
         })
@@ -243,4 +230,43 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
             assert!(this.render_forward_sheet(window, cx).is_some());
         })
     });
+}
+
+/// The field has the cursor when the sheet opens; it takes digits, five at
+/// most, and Return forwards what it holds. Escape closes the sheet.
+#[gpui::test]
+fn the_field_takes_a_port_and_return_forwards_it(cx: &mut TestAppContext) {
+    let (view, cx) = sheet_window(cx, b"");
+    let remote = free_port();
+    insert(&view, cx, "ls");
+    // A Japanese input source commits the digits it composed.
+    mark(&view, cx, "1");
+    insert(&view, cx, "1");
+    let text = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            this.field_text(field::PORT).map(str::to_owned)
+        })
+    };
+    assert_eq!(text(cx).as_deref(), Some("1"), "digits only");
+    insert(&view, cx, "234567");
+    assert_eq!(text(cx).as_deref(), Some("1"), "no port has seven digits");
+    retype(&view, cx, "forward-port-field", "99999");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.shell.forward_sheet.error, Some(InputError::Port));
+    });
+    retype(&view, cx, "forward-port-field", &remote.to_string());
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |this, _| {
+        assert!(!this.forward_sheet_open());
+        assert!(this.forwards.get(HOST, remote).is_some(), "not forwarded");
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.open_forward_sheet(HOST.into(), window, cx)
+        })
+    });
+    assert_eq!(text(cx).as_deref(), Some(""), "a new sheet starts empty");
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |this, _| assert!(!this.forward_sheet_open()));
 }

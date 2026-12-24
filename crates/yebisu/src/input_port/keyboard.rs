@@ -70,6 +70,15 @@ impl Smoke {
         }
     }
 
+    /// Return or Escape in a field that keeps its cursor: the software
+    /// keyboard goes down, until a tap or a key. A hardware keyboard keeps
+    /// the text view, as there is nothing to lower.
+    pub(crate) fn lower_keyboard(&self, window: &Window) {
+        if !self.hardware_keyboard_attached() {
+            window.dismiss_virtual_keyboard();
+        }
+    }
+
     /// Asks UIKit for its text view, as a tap on the terminal does; with a
     /// hardware keyboard no software keyboard appears. Recorded so host
     /// tests and the Simulator checks see the request.

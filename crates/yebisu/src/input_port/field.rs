@@ -6,8 +6,8 @@
 //! A new field needs a `FieldId` in `world::field`, its place in the layer
 //! of its surface (`Smoke::input_layer`), the text it opens with
 //! (`field_opens_with`) and what its keys do (`Smoke::field_event`).
-use super::field_paint::FieldPaint;
 pub(crate) use super::field_paint::Look;
+use super::field_paint::FieldPaint;
 use crate::app::Smoke;
 use gpui::{
     Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, SharedString, Stateful, Window,
@@ -20,16 +20,33 @@ pub(crate) struct InputField {
     /// The element id and debug selector.
     name: &'static str,
     look: Look,
+    /// In place of the look's, for a text that is known only now.
+    placeholder: SharedString,
 }
 
 impl InputField {
     pub(crate) const fn new(id: FieldId, name: &'static str, look: Look) -> Self {
-        Self { id, name, look }
+        Self {
+            id,
+            name,
+            look,
+            placeholder: SharedString::new_static(look.placeholder),
+        }
+    }
+
+    pub(crate) fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = text.into();
+        self
     }
 
     /// The field as an element to style and place; it fills its own box.
     pub(crate) fn render(self, cx: &mut Context<Smoke>) -> Stateful<Div> {
-        let Self { id, name, look } = self;
+        let Self {
+            id,
+            name,
+            look,
+            placeholder,
+        } = self;
         let view = cx.entity();
         div()
             .id(SharedString::from(name))
@@ -51,11 +68,14 @@ impl InputField {
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
                         view.update(cx, |this, cx| {
-                            let cursor = this.field_has_cursor(id);
+                            // A field a job reads keeps the cursor's place
+                            // and shows no caret: it takes no text.
+                            let cursor = this.field_takes_text(id);
                             let document = this.input_port.core.field(id).cloned();
                             let painted = FieldPaint::paint(
                                 &document.unwrap_or_default(),
                                 look,
+                                &placeholder,
                                 cursor,
                                 bounds,
                                 window,
@@ -124,6 +144,14 @@ impl Smoke {
             port.core.select(range);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+impl Smoke {
+    /// The text the last frame drew in a field, its placeholder included.
+    pub(crate) fn drawn_in_field(&self, id: FieldId) -> Option<&str> {
+        self.input_port.painted.get(&id).map(FieldPaint::drawn)
     }
 }
 

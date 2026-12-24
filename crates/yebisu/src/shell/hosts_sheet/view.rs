@@ -1,13 +1,13 @@
 //! Drawing for the first-run frame, the Hosts sheet and the Add host sheet.
 //! Colours and sizes follow canvas AddHost.dc.html; no rule lives here.
 use super::{
-    DEVELOPER_BUTTONS, developer_items, field_paint::border, name_field::NameField,
-    options_summary, options_view::fingerprint_intro,
+    DEVELOPER_BUTTONS, developer_items, fields::NAME_PLACEHOLDER, options_summary,
+    options_view::fingerprint_intro,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    input_port::{InputField, field::Look, world::field},
+    input_port::world::field,
     layout::SIDEBAR_WIDTH,
     settings::key_ops::State,
     setup::Job,
@@ -565,15 +565,9 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// The Host field takes text: it has the cursor, no job runs and the
-    /// host is not yet trusted.
-    fn host_field_active(&self) -> bool {
-        self.field_has_cursor(field::HOST) && self.host_editable() && !self.setup.busy
-    }
-
     fn add_host_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.hosts_sync_field();
-        let summary = self.hosts_sync_options(cx);
+        let summary = self.hosts_sync_options();
         let Some(session) = self.shell.hosts_sheet.add.clone() else {
             return div().into_any_element();
         };
@@ -591,21 +585,10 @@ impl Smoke {
         let scanning = flow.scanning && flow.step == AddHostStep::Address;
         let trusting = flow.scanning && flow.step == AddHostStep::Trust;
         let host_done = flow.step == AddHostStep::SignIn;
-        let look = Look {
-            placeholder: HOST_PLACEHOLDER,
-            ..Look::default()
-        };
-        let field = InputField::new(field::HOST, "target-field", look)
-            .render(cx)
+        let field = self
+            .sheet_field(field::HOST, "target-field", HOST_PLACEHOLDER, cx)
             .flex_1()
             .min_w_0()
-            .h(px(HOST_CONTROL_HEIGHT))
-            .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
-            .border_1()
-            .border_color(rgb(border(self.host_field_active())))
-            .bg(rgb(color::BACKGROUND))
-            .relative()
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::HOSTS_HOST_FIELD,
                 "Host",
@@ -653,15 +636,11 @@ impl Smoke {
         check = check.children(self.et_block(cx));
         if session.mode != SheetMode::Open {
             let name = self
-                .shell
-                .hosts_sheet
-                .name
-                .get_or_insert_with(|| {
-                    let saved = self.setup.saved_name(&flow.typed_host).map(str::to_owned);
-                    cx.new(|cx| NameField::new(saved, cx))
-                })
-                .clone();
-            name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
+                .sheet_field(field::HOST_NAME, "host-name-field", NAME_PLACEHOLDER, cx)
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::HOSTS_NAME_FIELD,
+                    "Name",
+                ));
             check = check
                 .children(self.nearby_list(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))

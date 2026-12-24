@@ -305,6 +305,8 @@ impl Smoke {
     pub(crate) fn prepare_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
+        #[cfg(not(all(target_os = "ios", target_abi = "sim", not(test))))]
+        let _ = (window, cx);
         self.remember_connected_core();
     }
 
