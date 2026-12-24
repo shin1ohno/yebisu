@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 path = Path(__file__).resolve().parents[1] / "input-mutations.py"
@@ -47,9 +48,24 @@ class InputMutationsTests(unittest.TestCase):
             ("running 0 tests\ntest result: ok", 0, "DID NOT RUN"),
             (f"running 1 test\ntest {TEST} ... ok\n", 0, "SURVIVED"),
             (FAILED.replace(TEST, "past_faults::other"), 101, "SURVIVED"),
+            ("running 1 test\n\nHUNG after 1 s\n", -9, "HUNG"),
         ):
             with self.subTest(word=word):
                 self.assertEqual(module.verdict(output, code, TEST)[0], word)
+
+    def test_a_test_that_hangs_ends_with_what_it_started(self):
+        code = ("import subprocess, sys, time; "
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "print(child.pid, flush=True); time.sleep(60)")
+        result = module.bounded([sys.executable, "-c", code], 2)
+        self.assertIn("HUNG after 2 s", result.stdout)
+        child = int(result.stdout.split()[0])
+        for _ in range(50):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                return
+            time.sleep(0.1)
+        self.fail(f"process {child} is still running: {state}")
 
     def test_the_copy_is_the_original_again_after_a_case(self):
         with tempfile.TemporaryDirectory() as tmp:

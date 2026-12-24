@@ -11,7 +11,7 @@ that puts the fault back, in the form it would take in the new core. The
 changes are made in a copy under target/input-mutations, never in the working
 tree.
 
-Prints `INPUT_MUTATION <case>: <test> CAUGHT|SURVIVED|DID NOT COMPILE` for
+Prints `INPUT_MUTATION <case>: <test> CAUGHT|SURVIVED|HUNG|DID NOT COMPILE` for
 each case and why the test failed. Exits non-zero unless every case is caught
 and the unchanged copy passes.
 """
@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -81,6 +82,21 @@ def problems(cases=CASES, root=ROOT):
     return found
 
 
+def bounded(command, timeout, **options):
+    """Runs `command`. After `timeout` seconds it ends with everything it started, and says HUNG."""
+    process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **options)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(command, process.returncode, output)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        return subprocess.CompletedProcess(command, -signal.SIGKILL, f"{output}\nHUNG after {timeout} s\n")
+    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+        raise
+
+
 class Copy:
     """The two crates in a workspace of their own, built apart from the rest."""
 
@@ -116,8 +132,7 @@ class Copy:
 
     def cargo(self, *args, timeout=600):
         environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never"}
-        return subprocess.run(["cargo", *args], cwd=self.tree, env=environment, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return bounded(["cargo", *args], timeout, cwd=self.tree, env=environment)
 
     def test(self, *names):
         return self.cargo("test", "-j", str(self.jobs), "-p", "yebisu-input-lab", "--test", "past_faults",
@@ -126,6 +141,8 @@ class Copy:
 
 def verdict(output, code, test):
     """CAUGHT only when the named test ran and failed itself, and its message."""
+    if re.search(r"^HUNG after", output, re.M):
+        return "HUNG", ""
     if "error: could not compile" in output:
         return "DID NOT COMPILE", ""
     if not re.search(r"^running 1 test$", output, re.M):
@@ -153,7 +170,7 @@ def run(cases, jobs):
         word, why = verdict(result.stdout, result.returncode, test)
         failures += word != "CAUGHT"
         print(f"INPUT_MUTATION {case.name}: {test} {word} {why}".rstrip(), flush=True)
-        if word in ("DID NOT COMPILE", "DID NOT RUN"):
+        if word not in ("CAUGHT", "SURVIVED"):
             print(result.stdout)
     print(f"INPUT_MUTATIONS {len(cases) - failures} of {len(cases)} caught in {time.monotonic() - start:.0f} s")
     return 1 if failures else 0
