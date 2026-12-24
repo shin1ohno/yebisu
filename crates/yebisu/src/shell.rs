@@ -12,11 +12,13 @@ pub(crate) mod advance;
 pub(crate) mod answer_pad;
 pub(crate) mod attention;
 pub(crate) mod design;
+pub(crate) mod digest;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
 pub(crate) mod filter;
+pub(crate) mod finder;
 pub(crate) mod fit;
 pub(crate) mod footer;
 pub(crate) mod forward_sheet;
@@ -159,6 +161,8 @@ pub(crate) struct ShellState {
     pub(crate) pad: answer_pad::PadState,
     /// Whose terminal is shown, was shown before and comes next.
     pub(crate) advance: advance::AdvanceState,
+    /// What each agent did since it was last on the screen.
+    pub(crate) digest: digest::DigestState,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,

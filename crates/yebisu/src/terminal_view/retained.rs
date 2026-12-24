@@ -40,6 +40,16 @@ impl TerminalView {
             });
     }
 
+    /// Keeps a frame the view showed in `selection` before its link was
+    /// dialed again (`shell::digest`).
+    pub(crate) fn retain(&mut self, selection: u64, (snapshot, surface): Frame) {
+        self.retained = Some(RetainedFrame {
+            selection,
+            snapshot,
+            surface,
+        });
+    }
+
     /// The frame to draw in `selection` while the view has no coherent
     /// frame of its own. A frame of the view's own, another selection or a
     /// version mismatch drops it for good. The pair is never split: a new

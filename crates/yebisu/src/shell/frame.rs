@@ -6,7 +6,7 @@
 //! bar). L0 `layout::compute` decides every size; the frame only places the
 //! slots in that order. The legacy toolbar and bands stay inside the
 //! terminal body until L2b retires them (plan v2 5.1 rule 1).
-use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
+use super::{ChromeState, HerdrKind, design, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
     layout::{self, ControlsReach, Insets, Layout, RULE, Rect, Size},
@@ -328,6 +328,7 @@ impl Smoke {
     ) -> AnyElement {
         // Before any element: the rename field follows its anchor (B-5).
         self.rename_frame_tick(window, cx);
+        self.digest_tick(window, cx);
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         self.follow_shown(window, cx);
@@ -393,6 +394,7 @@ impl Smoke {
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
                         .children(self.render_url_card(window, cx))
+                        .children(self.render_stale_notice(cx))
                         .children(self.render_waiting_inbox(cx))
                         .children(self.render_waiting_list(geometry.tab_row.width, cx)),
                 ),
@@ -403,6 +405,7 @@ impl Smoke {
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
                 ColumnSlot::StatusBar => column
                     .children(self.render_next_bar(cx))
+                    .children(self.render_digest_next(cx))
                     .child(rule())
                     .children(self.render_status_bar(window, cx)),
             };
@@ -435,6 +438,7 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
+        let digest = self.render_digest((layout.tab_row.y, 0.), window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -444,12 +448,16 @@ impl Smoke {
             .bg(rgb(color::BACKGROUND))
             .text_color(rgb(color::TEXT))
             .relative()
+            .when(design::current().remembers_agents(), |frame| {
+                frame.capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+            })
             .child(columns)
             .children(dock)
             .when_some(layout.key_band, |frame, band| {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
+            .children(digest)
             .into_any_element()
     }
 

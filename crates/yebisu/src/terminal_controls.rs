@@ -221,6 +221,7 @@ impl Smoke {
         if self.find.is_some() || self.find_handoff.paused || self.drops_typing(&event.event) {
             return;
         }
+        self.owner_acts();
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.handoff.blocks_input() {

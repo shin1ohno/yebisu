@@ -11,7 +11,7 @@ use crate::{
         TERMINAL_MIN_WIDTH, TerminalFit, TooSmall,
     },
     shell::{
-        ChromeState,
+        ChromeState, design,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
@@ -102,6 +102,15 @@ impl Smoke {
             safe.left.into(),
             safe.right.into(),
         ))
+    }
+
+    /// The drawer or the tab list covers the terminal.
+    pub(in crate::shell) fn compact_panel_open(&self) -> bool {
+        self.shell.single_pane.compact.panel.is_some()
+    }
+
+    pub(in crate::shell) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
     }
 
     pub(super) fn sync_compact_panels(&mut self, window: &Window) {
@@ -207,6 +216,7 @@ impl Smoke {
             TerminalFit::TooSmall(small) => small.available.height,
         };
         let pad = self.render_answer_pad(geometry.width, room, cx);
+        let digest = self.render_digest((0., 0.), window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -223,6 +233,9 @@ impl Smoke {
                     .size_full()
                     .flex()
                     .flex_col()
+                    .when(design::current().remembers_agents(), |frame| {
+                        frame.capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+                    })
                     .child(bar)
                     .child(rule())
                     .children(title)
@@ -239,17 +252,20 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_stale_notice(cx))
                             .children(self.render_url_card(window, cx))
                             .children(waiting),
                     )
                     .children(pad)
                     .children(self.render_qa_strip(cx))
+                    .children(self.render_digest_next(cx))
                     .child(rule())
                     .child(status)
                     .child(self.render_compact_keys(cx))
                     .children(panel)
                     .children(self.render_overflow_backdrop(cx))
-                    .children(overflow),
+                    .children(overflow)
+                    .children(digest),
             )
             .into_any_element()
     }
@@ -347,6 +363,8 @@ impl Smoke {
                         }
                     })),
             )
+            .children(self.digest_button(cx))
+            .children(self.finder_button(cx))
             .child(
                 div()
                     .id("shell-compact-more-actions")

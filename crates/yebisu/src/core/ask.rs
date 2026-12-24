@@ -34,7 +34,7 @@ const LOOK: Duration = Duration::from_millis(100);
 /// A question on screen is read again this often; one per look.
 const REFRESH: Duration = Duration::from_secs(3);
 /// The longest wait for a terminal's first screen.
-const PAINT: Duration = Duration::from_secs(3);
+pub(super) const PAINT: Duration = Duration::from_secs(3);
 
 /// One answer the terminal offers: the key to press and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,13 +113,17 @@ impl Asks {
     }
 }
 
-fn mark(inbox: &Mutex<Live>) {
+pub(super) fn mark(inbox: &Mutex<Live>) {
     if let Ok(mut live) = inbox.lock() {
         live.dirty = true;
     }
 }
 
-fn attach(backend: &CoreBackend, address: &str, role: Role) -> crate::Result<CoreTerminal> {
+pub(super) fn attach(
+    backend: &CoreBackend,
+    address: &str,
+    role: Role,
+) -> crate::Result<CoreTerminal> {
     // Its own size, so that the program is never made to draw again.
     let terminal = backend.core().get(address)?;
     let size = Size::new(terminal.cols.max(1), terminal.rows.max(1))?;
@@ -162,7 +166,7 @@ fn type_answer(
 }
 
 /// The rows of a frame as text; the second half of a wide cell is skipped.
-fn rows(frame: &FrameData) -> Vec<String> {
+pub(super) fn rows(frame: &FrameData) -> Vec<String> {
     let width = usize::from(frame.width).max(1);
     frame
         .cells

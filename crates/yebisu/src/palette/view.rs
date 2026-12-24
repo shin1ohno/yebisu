@@ -39,6 +39,9 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.finder_open() {
+            return self.render_finder(window, cx);
+        }
         let session = self.actions.palette.session.as_ref()?;
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         {

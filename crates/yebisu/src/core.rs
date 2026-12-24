@@ -91,6 +91,7 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+pub(crate) mod tail;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).

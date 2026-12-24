@@ -4,6 +4,9 @@ use std::sync::atomic::Ordering;
 impl Render for Field {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
+        if self.finder {
+            return self.finder_line(cx).into_any_element();
+        }
         div()
             .id("palette-field")
             .relative()
@@ -64,6 +67,51 @@ impl Render for Field {
                     },
                 )
                 .size_full(),
+            )
+            .into_any_element()
+    }
+}
+
+impl Field {
+    /// The same field in the finder: its own line, no palette colours.
+    fn finder_line(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use crate::shell::{
+            finder::{line, view::PLACEHOLDER},
+            style::metric,
+        };
+        let entity = cx.entity();
+        div()
+            .id("finder-field")
+            .debug_selector(|| "finder-field".into())
+            .role(Role::TextInput)
+            .aria_label(PLACEHOLDER)
+            .track_focus(&self.focus)
+            .h(px(metric::TOUCH))
+            .w_full()
+            .flex()
+            .items_center()
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.focus.focus(window, cx)),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            if this.retired || !this.live.load(Ordering::Acquire) {
+                                return;
+                            }
+                            this.bounds = Some(bounds);
+                            line::paint(&this.input, PLACEHOLDER, bounds, window, cx);
+                        });
+                        let focus = entity.read(cx).focus.clone();
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                    },
+                )
+                .w_full()
+                .h(px(line::HEIGHT)),
             )
     }
 }
