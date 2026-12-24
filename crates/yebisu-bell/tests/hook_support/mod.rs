@@ -240,6 +240,14 @@ impl Daemon {
         writeln!(self.commands, "{command}").expect("the listener reads");
     }
 
+    /// `STOP` and `CONT` play a machine that has no time for the listener.
+    pub fn signal(&self, name: &str) {
+        let sent = Command::new("kill")
+            .args([&format!("-{name}"), &self.child.id().to_string()])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    }
+
     pub fn kill(mut self) {
         self.child.kill().expect("kill");
         self.child.wait().expect("a child");
