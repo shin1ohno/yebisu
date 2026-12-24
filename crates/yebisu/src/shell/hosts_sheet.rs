@@ -23,6 +23,7 @@ mod field_selection;
 mod job_focus;
 mod jump_lines_view;
 pub(crate) mod jump_rows;
+mod load_failed;
 mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
@@ -31,7 +32,10 @@ mod options_et;
 mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
+mod setup_command;
+mod suggest;
 mod view;
+pub(crate) use view::button as sheet_button;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;
@@ -73,6 +77,8 @@ pub(crate) struct HostsSheetState {
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
     pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
+    /// The machines found in a pasted config or on a saved host.
+    sources: suggest::Sources,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,
     /// The sheet was opened over a connected terminal (footer Hosts); any other
@@ -101,6 +107,7 @@ impl HostsSheetState {
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
+        self.sources = suggest::Sources::default();
         self.add = Some(AddHostSession::new(mode, host));
     }
 
@@ -114,6 +121,7 @@ impl HostsSheetState {
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
+        self.sources = suggest::Sources::default();
         self.over_terminal = false;
     }
 
@@ -151,6 +159,27 @@ impl HostsSheetState {
             self.open_list();
         }
         true
+    }
+
+    /// The saved hosts could not be read: the list opens by itself, once, to
+    /// say so. It is neither a first run nor an empty list, so `auto_open`
+    /// has nothing to do after this.
+    pub(crate) fn auto_open_failed(&mut self) {
+        if std::mem::take(&mut self.saw_terminal) {
+            self.auto_opened = false;
+        }
+        if !std::mem::replace(&mut self.auto_opened, true) {
+            self.open_list();
+        }
+    }
+
+    /// Reading them again worked: `auto_open` decides anew what opens, unless
+    /// the user is in a sheet of their own.
+    pub(crate) fn hosts_known_again(&mut self) {
+        if self.add.is_none() && !self.over_terminal {
+            self.close();
+            self.auto_opened = false;
+        }
     }
 
     /// Move the Add host flow with a finished background job. Replies for a

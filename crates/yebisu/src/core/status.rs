@@ -145,9 +145,30 @@ struct Listing {
     facts: Arc<Facts>,
     /// Counts the lists.
     serial: u64,
+    /// The terminals that a Herdr client pinned (`agent_labels`).
+    pinned: super::agent_labels::Pinned,
+    /// What a tab of each terminal is called (`worker::label`).
+    labels: BTreeMap<String, String>,
 }
 
 impl StatusMailbox {
+    /// Names each of `tabs` after its first terminal as listed last; true
+    /// when a name changed. A terminal not listed keeps its tab's name.
+    pub(super) fn label(&self, tabs: &mut [super::store::Tab]) -> bool {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
+        for tab in tabs {
+            if let Some(id) = tab.layout.ids.first()
+                && let Some(label) = listing.labels.get(id.as_str())
+                && *label != tab.label
+            {
+                tab.label.clone_from(label);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -177,6 +198,14 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .views
+            .clone()
+    }
+
+    pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pinned
             .clone()
     }
 
@@ -212,6 +241,11 @@ impl StatusMailbox {
             views: super::attach::views(terminals),
             facts: Arc::new(facts),
             serial: 0,
+            pinned: super::agent_labels::pinned(terminals),
+            labels: terminals
+                .iter()
+                .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
+                .collect(),
         };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         next.serial = listing.serial + 1;

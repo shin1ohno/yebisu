@@ -613,6 +613,10 @@ pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 /// The Hosts sheet's Add host and the Add host sheet's two text fields
 /// (shell/hosts_sheet/view.rs, name_field.rs).
 pub(crate) const HOSTS_ADD: &str = "qa.hosts.add";
+/// The demo herd (shell/demo.rs): Try the demo in the Add host sheet, and
+/// Leave demo in the Hosts sheet's row of a running demo.
+pub(crate) const DEMO_TRY: &str = "qa.demo.try";
+pub(crate) const DEMO_LEAVE: &str = "qa.demo.leave";
 pub(crate) const HOSTS_HOST_FIELD: &str = "qa.hosts.host-field";
 pub(crate) const HOSTS_NAME_FIELD: &str = "qa.hosts.name-field";
 /// SSH options in the Add host and Edit host sheets (U1, plan 3.9): the
@@ -649,8 +653,18 @@ pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
 /// to dismiss a menu.
 pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
 pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
+/// Its Mark Read or Mark Unread, and Send Esc.
+pub(crate) const SIDEBAR_AGENT_READ: &str = "qa.sidebar.agent-read";
+pub(crate) const SIDEBAR_AGENT_ESC: &str = "qa.sidebar.agent-esc";
 pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
 pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
+/// The Hosts / Inbox switch above the sidebar's list (shell/inbox/view.rs).
+pub(crate) const SIDEBAR_VIEW_HOSTS: &str = "qa.sidebar.view-hosts";
+pub(crate) const SIDEBAR_VIEW_INBOX: &str = "qa.sidebar.view-inbox";
+/// The newest banner of the Inbox (shell/inbox/banner.rs).
+pub(crate) const INBOX_BANNER: &str = "qa.inbox.banner";
+/// The rail's Inbox button (shell/rail/view.rs).
+pub(crate) const RAIL_INBOX: &str = "qa.rail.inbox";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";

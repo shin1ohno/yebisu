@@ -616,7 +616,12 @@ fn host_menu_rows(
     state: &ChromeState,
     focused: bool,
 ) -> HostMenuRows {
-    host_menus::menu_bar(state, scope.space.is_some())
+    let menus = if crate::shell::demo::is(&scope.host) {
+        host_menus::demo_menu_bar
+    } else {
+        host_menus::menu_bar
+    };
+    menus(state, scope.space.is_some())
         .into_iter()
         .map(|(title, entries)| {
             let target = if title == host_menus::HOST_MENU {

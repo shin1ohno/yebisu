@@ -34,6 +34,8 @@ pub(super) struct RailMenu {
     at: Point<Pixels>,
     tab_target: Option<RailTarget>,
     needs: usize,
+    /// The core or daemon that listed the agent when the menu opened.
+    epoch: String,
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +43,7 @@ enum Action {
     Open,
     NewTab,
     Detach,
+    LeaveDemo,
     Pin {
         was_pinned: bool,
     },
@@ -54,6 +57,7 @@ impl Action {
             Self::Open => "rail-menu-open",
             Self::NewTab => "rail-menu-new-tab",
             Self::Detach => "rail-menu-detach",
+            Self::LeaveDemo => "rail-menu-leave-demo",
             Self::Pin { .. } => "rail-menu-pin",
             Self::Rename => "rail-menu-rename",
         }
@@ -64,6 +68,7 @@ impl Action {
             Self::Open => "Open".into(),
             Self::NewTab => "New tab".into(),
             Self::Detach => format!("Detach {}", item.name),
+            Self::LeaveDemo => crate::shell::demo::LEAVE.into(),
             Self::Pin { was_pinned: true } => "Unpin Agent".into(),
             Self::Pin { was_pinned: false } => "Pin Agent".into(),
             Self::Rename => "Rename…".into(),
@@ -142,14 +147,12 @@ impl Smoke {
         }
 
         let extra = match &menu.item.target {
+            RailTarget::Host(host) if crate::shell::demo::is(host) => Some(Action::LeaveDemo),
             RailTarget::Host(_) => Some(Action::Detach),
             RailTarget::Space { .. } => None,
-            RailTarget::Agent { id, boot, .. } if id.kind == HerdrKind::Herdr1 => {
-                Some(Action::Pin {
-                    was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
-                })
-            }
-            RailTarget::Agent { .. } => None,
+            RailTarget::Agent { id, boot, .. } => Some(Action::Pin {
+                was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
+            }),
         };
         let rename = self.rail_rename_target(&menu.item);
         let renaming = rename.as_ref().is_some_and(|target| {
@@ -269,7 +272,7 @@ impl Smoke {
             Action::NewTab if !item.connected => Some("Not connected"),
             Action::NewTab if menu.tab_target.is_none() => Some("No space selected"),
             Action::NewTab => None,
-            Action::Pin { .. } => None,
+            Action::Pin { .. } | Action::LeaveDemo => None,
             Action::Rename => {
                 let target = self.rail_rename_target(item)?;
                 self.rename_unavailable(&target)
@@ -302,7 +305,27 @@ impl Smoke {
             at,
             tab_target: self.rail_tab_target(item),
             needs,
+            epoch: match &item.target {
+                RailTarget::Agent { id, .. } => self.agent_epoch(id),
+                _ => String::new(),
+            },
         }
+    }
+
+    /// Opens the menu of `item` beside the rail, level with the press.
+    pub(super) fn open_rail_menu(
+        &mut self,
+        item: &RailItem,
+        press: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input_modal() {
+            return;
+        }
+        self.dismiss_rail_menu();
+        let at = point(px(RAIL_WIDTH + ITEM_GAP), press.y);
+        self.shell.rail.menu = Some(self.new_rail_menu(item, at));
+        cx.notify();
     }
 
     fn rail_tab_target(&self, item: &RailItem) -> Option<RailTarget> {
@@ -414,6 +437,7 @@ impl Smoke {
                 )?;
             }
             Action::Rename => {}
+            Action::LeaveDemo => self.leave_demo(window, cx),
             Action::Pin { was_pinned } => {
                 let RailTarget::Agent {
                     id,
@@ -424,6 +448,9 @@ impl Smoke {
                 else {
                     return Err(crate::Error::NativeMenu("no agent was shown"));
                 };
+                if self.agent_epoch(id) != menu.epoch {
+                    return Err(crate::Error::NativeMenu("Agent changed; reopen the menu"));
+                }
                 if self.shell.sidebar.is_agent_pinned(id, boot) != was_pinned {
                     return Err(crate::Error::NativeMenu(
                         "Agent pin changed; reopen the menu",
@@ -546,12 +573,7 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
-                    if !this.input_modal() {
-                        this.dismiss_rail_menu();
-                        let at = point(px(RAIL_WIDTH + ITEM_GAP), event.start_position.y);
-                        this.shell.rail.menu = Some(this.new_rail_menu(&item, at));
-                        cx.notify();
-                    }
+                    this.open_rail_menu(&item, event.start_position, cx);
                 });
                 window.prevent_default();
                 cx.stop_propagation();

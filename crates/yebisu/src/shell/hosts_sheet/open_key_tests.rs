@@ -261,3 +261,18 @@ fn saved_host_waits_for_unknown_replacement_to_finish_before_reading(cx: &mut Te
     assert_eq!(fixture.reads.try_iter().count(), 1);
     assert_copy(cx, EXPECTED_COPY);
 }
+
+#[gpui::test]
+fn the_setup_command_is_copied_with_this_ipads_key(cx: &mut TestAppContext) {
+    let (fixture, view, cx) = window(cx, Ok(CURRENT_KEY), "command");
+    view.update(cx, |this, cx| this.hosts_open_add(SheetMode::Add, "", cx));
+    await_state(&view, cx, &fixture, State::Ready);
+    let copy = cx
+        .debug_bounds("key-copy-command")
+        .unwrap_or_else(|| panic!("the command's button"));
+    cx.simulate_click(copy.center(), Modifiers::default());
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = copied.unwrap_or_default();
+    assert_eq!(copied, super::super::setup_command::command(EXPECTED_COPY));
+    assert!(copied.contains(EXPECTED_COPY));
+}

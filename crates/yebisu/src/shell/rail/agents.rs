@@ -64,7 +64,7 @@ impl Smoke {
                     herdr: id.kind,
                     status: Some(line.row.status),
                     connected: true,
-                    current: false,
+                    current: self.agent_in_front(&id),
                     pinned: state.is_agent_pinned(&id, &host.boot),
                     needs: 0,
                     error: 0,

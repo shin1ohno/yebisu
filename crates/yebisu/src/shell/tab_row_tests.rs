@@ -316,3 +316,6 @@ fn the_tab_row_minimum_holds_a_whole_switcher_and_a_tab() {
     assert_eq!(tab_row_min_content(false), 44.0 + 3.0 * 44.0);
     assert_eq!(tab_row_min_content(true), 180.0 + 44.0 + 3.0 * 44.0);
 }
+
+#[path = "tab_row_tests/strip.rs"]
+mod strip;

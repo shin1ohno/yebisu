@@ -120,6 +120,7 @@ fn status_less_terminal_is_not_an_agent() {
             shown: row.name.clone(),
             space: Some("Space".into()),
             space_id: Some("s".into()),
+            tab_name: None,
             row,
         })
         .collect();
@@ -159,4 +160,61 @@ fn row_height_follows_text_scale() {
     // Never shorter than the base touch height.
     assert_eq!(row_height(AGENT_ROW_HEIGHT, 0.8), 44.);
     assert_eq!(row_height(AGENT_ROW_HEIGHT, f32::NAN), 44.);
+}
+
+/// Spaces that share a checkout or a repository stay separate rows in the
+/// daemon's order; worktree data nests and merges nothing.
+#[test]
+fn issue_2124_spaces_of_one_repository_stay_separate_and_in_order() {
+    let mut snapshot = fixture();
+    let first = snapshot.workspaces[0].clone();
+    let tab = snapshot.tabs[0].clone();
+    snapshot.workspaces.clear();
+    snapshot.tabs.clear();
+    snapshot.panes.clear();
+    snapshot.agents.clear();
+    for (number, (id, label, branch, linked, tabs)) in [
+        ("backend", "Backend", "master", false, 2),
+        ("frontend", "Frontend", "master", false, 1),
+        ("new-api", "Backend", "new-api", true, 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut space = serde_json::to_value(&first).unwrap_or_else(|e| panic!("space: {e}"));
+        space["workspace_id"] = id.into();
+        space["number"] = (number + 1).into();
+        space["label"] = label.into();
+        space["branch"] = branch.into();
+        space["new_workspace_cwd"] = "/src/repo".into();
+        space["worktree"] =
+            serde_json::json!({"key": "repo", "label": branch, "is_linked_worktree": linked});
+        space["focused"] = (id == "frontend").into();
+        snapshot
+            .workspaces
+            .push(serde_json::from_value(space).unwrap_or_else(|e| panic!("space {id}: {e}")));
+        for n in 0..tabs {
+            let mut tab = tab.clone();
+            tab.tab_id = format!("{id}:t{n}");
+            tab.workspace_id = id.into();
+            snapshot.tabs.push(tab);
+        }
+    }
+    assert!(
+        snapshot.workspaces.iter().all(|w| w.worktree.is_some()),
+        "the fixture carries worktree data"
+    );
+    snapshot.focused_workspace_id = Some("frontend".into());
+    let (spaces, _) = model::snapshot_content("h", &snapshot, &SidebarState::default());
+    assert_eq!(
+        spaces
+            .iter()
+            .map(|space| (space.id.as_str(), space.tabs, space.current))
+            .collect::<Vec<_>>(),
+        [
+            ("backend", 2, false),
+            ("frontend", 1, true),
+            ("new-api", 3, false)
+        ]
+    );
 }

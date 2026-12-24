@@ -338,6 +338,7 @@ impl Render for Smoke {
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
                 Some(cx.observe_window_activation(window, |this, window, _| {
+                    this.shell.inbox.note_window(window.is_window_active());
                     if !window.is_window_active() {
                         this.drop_closing_press();
                         this.dismiss_edit_menu(window);
@@ -386,6 +387,9 @@ impl Render for Smoke {
             .size_full()
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
+            // Before any handler: a close pressed now notes itself after this.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.note_person()))
+            .capture_key_down(cx.listener(|this, _, _, _| this.note_person()))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

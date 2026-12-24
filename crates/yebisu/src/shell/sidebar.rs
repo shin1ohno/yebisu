@@ -19,10 +19,12 @@ pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
 pub(crate) mod family_rows;
 pub(crate) mod forward_row;
+pub(crate) mod grouping;
 pub(crate) mod icons;
 pub(crate) mod long_press;
 pub(crate) mod model;
-mod pins;
+pub(crate) mod pins;
+mod section;
 pub(crate) mod target;
 pub(crate) mod terminals;
 pub(crate) mod view;
@@ -47,6 +49,12 @@ pub(crate) struct SidebarState {
     /// Settings › Sidebar as stored (Wave 0a): the settings sheet writes it
     /// through `apply_settings`, a load sets it, the sidebar draws by it.
     pub(crate) density: crate::settings::sidebar_density::SidebarDensity,
+    /// The Hosts / Inbox switch as stored (docs/parity.md).
+    pub(crate) view: crate::settings::sidebar_view::SidebarView,
+    /// The headings of AGENTS, and HOSTS folded by its own, as stored.
+    pub(crate) agent_groups: crate::settings::agent_groups::AgentGroups,
+    pub(crate) hosts_folded: bool,
+    revealed: Option<section::Shown>,
     /// Saved Hosts order (L7's Hosts list); hosts not in it follow by name.
     pub(crate) host_order: Vec<String>,
     /// The open long-press menu of a host or space row (L6, Q8).
@@ -134,8 +142,26 @@ impl SidebarState {
         }
     }
 
+    /// Closes the row menus: the rows they were opened for change.
+    pub(crate) fn close_menus(&mut self) {
+        self.long_press = None;
+        self.agent_menu = None;
+    }
+
     pub(crate) fn is_agent_pinned(&self, id: &AgentIdentity, boot: &str) -> bool {
-        self.pins.borrow().index(id, boot).is_some()
+        self.pin_index(id, boot).is_some()
+    }
+
+    /// What the Herdr 2 sessions said last about their terminals.
+    pub(crate) fn take_core_pins(&self, cores: BTreeMap<(String, String), pins::CorePins>) {
+        if let Ok(mut pins) = self.pins.try_borrow_mut() {
+            pins.take_cores(cores);
+        }
+    }
+
+    /// An agent's place among the pins, newest first; `None` when unpinned.
+    pub(crate) fn pin_index(&self, id: &AgentIdentity, boot: &str) -> Option<usize> {
+        self.pins.borrow().index(id, boot)
     }
 
     /// Records one snapshot of a connection (see `ReceiveOrder::observe`).
@@ -331,4 +357,4 @@ pub(crate) fn row_height(base: f32, text_scale: f32) -> f32 {
 
 #[cfg(test)]
 #[path = "sidebar_tests.rs"]
-mod tests;
+pub(crate) mod tests;
