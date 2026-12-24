@@ -35,6 +35,8 @@ pub enum MapSource<'a> {
         zoomed: bool,
     },
     /// A Herdr 1 tab: pane ids and the cell rects the daemon sent for them.
+    /// The frame of a zoomed tab holds one pane only, so for such a tab use
+    /// the rects that `LayoutMemory` kept.
     Rects {
         /// Each pane's id and cells, in pane order.
         panes: &'a [(String, PaneRect)],
@@ -127,8 +129,10 @@ pub struct TabMap {
     pub drawn: Drawn,
     /// One pane, the focused one, covers the others on the screen.
     pub zoomed: bool,
-    /// How far from a pane a tap still hits it.
-    reach: f32,
+    /// The width and height of the map.
+    size: (f32, f32),
+    /// How far beside and how far above or below a pane a tap still hits it.
+    reach: (f32, f32),
 }
 
 /// Draws the map of a tab. `mark` gives the mark of a pane by its id.
@@ -154,8 +158,7 @@ pub fn tab_map(source: &MapSource<'_>, mark: &dyn Fn(&str) -> Mark, spec: MapSpe
             let rects = if panes.len() > MAP_PANES {
                 Some(None)
             } else {
-                let rects: Vec<PaneRect> = panes.iter().map(|(_, rect)| *rect).collect();
-                drawable(&rects).then_some(Some(rects))
+                drawable(panes).then(|| Some(panes.iter().map(|(_, rect)| *rect).collect()))
             };
             (ids, rects, focused, zoomed)
         }
@@ -172,7 +175,8 @@ pub fn tab_map(source: &MapSource<'_>, mark: &dyn Fn(&str) -> Mark, spec: MapSpe
         return TabMap {
             drawn: Drawn::Unknown { count, mark },
             zoomed,
-            reach: 0.0,
+            size: (0.0, 0.0),
+            reach: (0.0, 0.0),
         };
     };
     let Some((boxes, reach)) = rects.and_then(|rects| place(&rects, spec)) else {
@@ -180,7 +184,8 @@ pub fn tab_map(source: &MapSource<'_>, mark: &dyn Fn(&str) -> Mark, spec: MapSpe
         return TabMap {
             drawn: Drawn::TooMany { count, mark },
             zoomed,
-            reach: 0.0,
+            size: (0.0, 0.0),
+            reach: (0.0, 0.0),
         };
     };
     let panes = ids
@@ -201,6 +206,7 @@ pub fn tab_map(source: &MapSource<'_>, mark: &dyn Fn(&str) -> Mark, spec: MapSpe
     TabMap {
         drawn: Drawn::Panes(panes),
         zoomed,
+        size: (spec.width, spec.height),
         reach,
     }
 }
@@ -211,18 +217,18 @@ pub fn pane_at(map: &TabMap, x: f32, y: f32) -> Option<&MapPane> {
     let Drawn::Panes(panes) = &map.drawn else {
         return None;
     };
-    if !x.is_finite() || !y.is_finite() {
+    // Also false for a point that is not a number.
+    if !((0.0..=map.size.0).contains(&x) && (0.0..=map.size.1).contains(&y)) {
         return None;
     }
     let away = |pane: &MapPane| {
         let dx = (pane.x - x).max(x - (pane.x + pane.w)).max(0.0);
         let dy = (pane.y - y).max(y - (pane.y + pane.h)).max(0.0);
-        dx.hypot(dy)
+        (dx <= map.reach.0 && dy <= map.reach.1).then(|| dx.hypot(dy))
     };
     panes
         .iter()
-        .map(|pane| (pane, away(pane)))
-        .filter(|(_, distance)| *distance <= map.reach)
+        .filter_map(|pane| Some((pane, away(pane)?)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(pane, _)| pane)
 }
@@ -274,16 +280,20 @@ pub fn spoken(map: &TabMap) -> String {
     parts.join(", ")
 }
 
-/// True when `rects` can be one tab's layout: some cells each, none shared.
-pub(crate) fn drawable(rects: &[PaneRect]) -> bool {
+/// True when `panes` can be one tab's layout: an id of its own and some cells
+/// for each pane, and no cell in two panes.
+pub(crate) fn drawable(panes: &[(String, PaneRect)]) -> bool {
     let shared = |a: &PaneRect, b: &PaneRect| {
         facing((a.x, a.cols), (b.x, b.cols)) && facing((a.y, a.rows), (b.y, b.rows))
     };
-    !rects.is_empty()
-        && rects.iter().enumerate().all(|(index, rect)| {
-            rect.cols > 0
+    !panes.is_empty()
+        && panes.iter().enumerate().all(|(index, (id, rect))| {
+            !id.is_empty()
+                && rect.cols > 0
                 && rect.rows > 0
-                && !rects[index + 1..].iter().any(|other| shared(rect, other))
+                && !panes[index + 1..]
+                    .iter()
+                    .any(|(other, cells)| other == id || shared(rect, cells))
         })
 }
 
@@ -301,40 +311,50 @@ fn tree_rects(root: &Node, count: usize, real: Option<(f32, f32)>) -> Option<Vec
     if count > MAP_PANES {
         return None;
     }
+    let (root, widest) = shared_by_size(root);
     // Sizes in points far past the tab's own size are not sizes: such a
     // child counts as one equal part, as one in a tab of unknown size does.
     let cell = real
         .filter(|(w, h)| w.is_finite() && h.is_finite() && *w >= 1.0 && *h >= 1.0)
-        .filter(|(w, h)| widest_pixels(root) <= f64::from(w.min(*h)) * 1_000.0)
+        .filter(|(w, h)| widest <= f64::from(w.min(*h)) * 1_000.0)
         .map(|(w, h)| (w / f32::from(GRID), h / f32::from(GRID)));
-    let laid = layout(root, GRID, GRID, cell);
+    let laid = layout(&root, GRID, GRID, cell);
     laid.fits.then_some(laid.rects)
 }
 
-/// The largest size in points any node of the tree has.
-fn widest_pixels(root: &Node) -> f64 {
+/// The tree with weights in each split whose children all have a size in
+/// points: they share a split of any size by theirs. Also gives the largest
+/// size in points that is left.
+fn shared_by_size(root: &Node) -> (Node, f64) {
+    let mut tree = root.clone();
     let mut widest = 0.0_f64;
-    let mut pending = vec![root];
+    let mut pending = vec![&mut tree];
     while let Some(node) = pending.pop() {
-        if let Node::Split { children, .. } = node {
-            for child in children {
-                if let Extent::Pixels(points) = child.extent {
-                    widest = widest.max(points);
-                }
-                pending.push(&child.node);
+        let Node::Split { children, .. } = node else {
+            continue;
+        };
+        let all = children
+            .iter()
+            .all(|child| matches!(child.extent, Extent::Pixels(_)));
+        for child in children {
+            match child.extent {
+                Extent::Pixels(points) if all => child.extent = Extent::Weight(points),
+                Extent::Pixels(points) => widest = widest.max(points),
+                Extent::Weight(_) => {}
             }
+            pending.push(&mut child.node);
         }
     }
-    widest
+    (tree, widest)
 }
 
 /// `(x, y, w, h)` of a pane, in points.
 type Placed = (f32, f32, f32, f32);
 
 /// Scales cell rects to the map and leaves `gap` points between panes. Also
-/// gives how far from a pane a tap still hits it. `None` when a pane would be
-/// too small to see.
-fn place(rects: &[PaneRect], spec: MapSpec) -> Option<(Vec<Placed>, f32)> {
+/// gives `TabMap::reach`: the gap, or a line of cells if that is wider. `None`
+/// when a pane would be too small to see.
+fn place(rects: &[PaneRect], spec: MapSpec) -> Option<(Vec<Placed>, (f32, f32))> {
     if !spec.usable() {
         return None;
     }
@@ -366,7 +386,7 @@ fn place(rects: &[PaneRect], spec: MapSpec) -> Option<(Vec<Placed>, f32)> {
             h,
         ));
     }
-    Some((boxes, spec.gap.max(across).max(down)))
+    Some((boxes, (spec.gap.max(across), spec.gap.max(down))))
 }
 
 /// What a pane gives up at its start and at its end so that `gap` points stay
