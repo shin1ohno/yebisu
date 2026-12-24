@@ -1,1 +1,31 @@
-//! Not written yet.
+//! The key bar that a person can change: which keys are on each surface,
+//! custom chords and snippets, and what a press does.
+//!
+//! Without a file, all three surfaces are today's (`catalog`). A surface
+//! that nobody changed is not stored, so it follows a later default.
+//!
+//! - `catalog`: the built-in keys and the default tables.
+//! - `Chord`: one key with modifiers, as text and as a label.
+//! - `KeyRows`: the state. `KeyRows::apply` is the only way to change it.
+//! - `view`: what a surface draws. `press`: what a press does.
+//! - `decode` and `encode`: the file. The app reads and writes it.
+//!
+//! What this build does not know in a file is hidden and written back. What
+//! it cannot hold is refused, so that no file is silently cut.
+
+pub mod catalog;
+mod chord;
+mod codec;
+mod config;
+mod custom;
+mod edit;
+mod press;
+mod view;
+
+pub use chord::{Chord, Mods};
+pub use codec::{decode, encode};
+pub use config::{Entry, KeyRows, Surface, Zone};
+pub use custom::{CustomAction, CustomKey, Draft, Hidden, Sends, Snippet};
+pub use edit::{Applied, Edit};
+pub use press::{Effect, Press, press};
+pub use view::{Button, EDIT_ID, Item, MORE_ID, SurfaceView, view};
