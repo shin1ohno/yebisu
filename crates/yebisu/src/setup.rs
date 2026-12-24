@@ -398,7 +398,7 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                     &target,
                 ));
             }
-            let facts = probe_facts(&probe);
+            let mut facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps
             // what is stored (F-4 option B).
             let options = match &pending {
@@ -406,6 +406,12 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 Pending::Saved => None,
             };
             let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
+            // The client's probe does not know every place Herdr 2 can be
+            // (`core/remote_core.rs`). Asked now that the route is saved.
+            if !facts.herdr1 && !facts.herdr2 {
+                facts.herdr2 =
+                    crate::core::discover_host(&target, || false).is_ok_and(|host| host.installed);
+            }
             Ok(Reply::SignedIn(
                 hosts,
                 format!("SSH authenticated: {probe:?}"),

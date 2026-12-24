@@ -1202,3 +1202,11 @@ Settings > About in yebisu tells this fault from another one:
 | Scene and Screen both 744 x 1133 or 1133 x 744 on the iPad mini (A20 Pro) | This limit, if iPadOS is a beta; on a release, redo the diagnosis |
 | Scene at the new size, Window at the old size or scaling not 1 x 1 | The window was put back behind the scene: a fault of the app |
 | All sizes new and the picture stretched | A fault of the drawing |
+
+## Hosts and New space (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| HN1 | On a host whose only Herdr 2 is a mise install (`mise which hc` answers, `~/.local/bin/hc` does not exist), add it and sign in | It opens Herdr 2; New space offers Herdr 2 for it | Pending |
+| HN2 | Turn Wi-Fi off, open New space and pick a host that is not connected | "Unable to check Herdr versions" with the reason; with Wi-Fi on, a tap on the host checks again | Pending |
+| HN3 | Remove this iPad's line from `~/.ssh/authorized_keys` of a saved host and open it | The notice says the host refused this iPad's key and names `~/.ssh/authorized_keys` | Pending |

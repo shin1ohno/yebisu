@@ -78,6 +78,7 @@ mod poll;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
+mod remote_core;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
@@ -820,27 +821,21 @@ impl Session {
     }
 }
 
-#[cfg(all(target_os = "ios", not(test)))]
+#[cfg(target_os = "ios")]
 pub(crate) struct HostDiscovery {
     pub(crate) installed: bool,
 }
 
 /// Check whether a Herdr 2 binary is available on a chooser destination.
-#[cfg(all(target_os = "ios", not(test)))]
+#[cfg(target_os = "ios")]
 pub(crate) fn discover_host(
     host: &str,
     cancelled: impl Fn() -> bool,
 ) -> crate::Result<HostDiscovery> {
     use std::time::Duration;
-    const COMMAND: &str = r#"
-for bin in "$(command -v hc 2>/dev/null || true)" "$(command -v herdr-core 2>/dev/null || true)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" "$HOME/.cargo/bin/hc" "$HOME/.cargo/bin/herdr-core" /opt/homebrew/bin/hc /opt/homebrew/bin/herdr-core /usr/local/bin/hc /usr/local/bin/herdr-core; do
-    [ -n "$bin" ] && [ -f "$bin" ] && [ -x "$bin" ] || continue
-    printf 'installed\000'
-    exit 0
-done
-"#;
+    let command = remote_core::installed_command();
     let (exit, output) =
-        sheprd_client::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
+        sheprd_client::run_ssh_command(host, &command, Duration::from_secs(3), 16_384, cancelled)
             .map_err(|error| crate::Error::Ssh(error.to_string()))?;
     if !exit.success() {
         return Err(crate::Error::Ssh("Herdr 2 discovery did not finish".into()));

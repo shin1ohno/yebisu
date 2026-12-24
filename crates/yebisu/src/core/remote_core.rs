@@ -1,0 +1,51 @@
+//! Finding Herdr 2 (`hc`, `herdr-core`) on a host, for the check that it is
+//! installed and for the connection. An SSH command runs without the login
+//! shell's setup, so a mise install is not on `PATH`: its `latest` folder is
+//! searched too (issue 1628), as the pinned client does for Herdr 1. The
+//! client's own list for Herdr 2 (sheprd-client ssh/core.rs) has no mise.
+//!
+//! PATH first, then the usual folders, then mise. A mise shim is never run:
+//! it reads project files and can install tools. Paths stay in variables and
+//! are never evaluated.
+use crate::{Error, Result};
+
+/// Runs `$path` through each candidate; the loop's body follows.
+const CANDIDATES: &str = r#"mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+case "$mise" in /*) ;; *) mise=/nonexistent;; esac
+for path in "$(command -v hc 2>/dev/null || :)" "$(command -v herdr-core 2>/dev/null || :)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" "$HOME/.cargo/bin/hc" "$HOME/.cargo/bin/herdr-core" /opt/homebrew/bin/hc /opt/homebrew/bin/herdr-core /usr/local/bin/hc /usr/local/bin/herdr-core "$mise"/installs/*herdr*/latest/bin/hc "$mise"/installs/*herdr*/latest/bin/herdr-core "$mise"/installs/*herdr*/latest/hc "$mise"/installs/*herdr*/latest/herdr-core; do
+    case "$path" in */mise/shims/*|"$mise"/shims/*) continue;; /*) ;; *) continue;; esac
+    [ -f "$path" ] && [ -x "$path" ] || continue
+"#;
+
+/// Prints `installed` and a NUL when the host has Herdr 2. Starts nothing.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(super) fn installed_command() -> String {
+    in_posix_shell(&format!(
+        "{CANDIDATES}    printf 'installed\\000'\n    exit 0\ndone\nexit 0"
+    ))
+}
+
+/// Runs Herdr 2's `connect` for `session`; 127 when the host has none.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(super) fn connect_command(session: &str) -> Result<String> {
+    // The pinned client's own check of a session name.
+    sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
+    Ok(in_posix_shell(&format!(
+        "{CANDIDATES}    exec \"$path\" connect --session {}\ndone\nexit 127",
+        quoted(session)
+    )))
+}
+
+/// The login shell can be any shell; the script is for `/bin/sh`.
+fn in_posix_shell(script: &str) -> String {
+    format!("/bin/sh -c {}", quoted(script))
+}
+
+/// `text` as one single-quoted shell word.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+#[cfg(all(test, unix))]
+#[path = "remote_core_tests.rs"]
+mod tests;

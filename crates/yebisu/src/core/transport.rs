@@ -26,8 +26,7 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     }
     // Through the saved route for a host with jumps, as the dial goes.
     crate::shell::hosts_sheet::connect_scan::check(host)?;
-    let command = sheprd_client::core_connect_command(session)
-        .map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let command = super::remote_core::connect_command(session)?;
     // Before the setting is read: a change of it, or the host's removal,
     // that comes later ends the session this dial starts, at its
     // registration (`et/registry.rs`, `register`).
