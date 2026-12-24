@@ -16,6 +16,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(crate) mod key_rows;
 mod shortcut_style;
 mod zoom;
 
@@ -67,6 +68,9 @@ impl Smoke {
     }
     /// Escape cancels a pending key confirmation first, then closes the sheet.
     pub(crate) fn settings_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.escape_key_editor(window, cx) {
+            return;
+        }
         if self.key_ticket.take().is_some() {
             if let Some(h) = &mut self.settings {
                 h.keys.cancel();
@@ -95,7 +99,7 @@ impl Smoke {
             .flex_col()
             .gap(px(metric::SEGMENT_INSET))
             .px(px(metric::INLINE_GAP))
-            .py(px(SECTION_SIDE_PADDING))
+            .py(px(metric::INLINE_GAP))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.settings_categories.handle());
@@ -103,11 +107,9 @@ impl Smoke {
             pages = pages.child(
                 group_heading(group)
                     .px(px(SECTION_SIDE_PADDING))
-                    .pt(px(if group == "APPEARANCE" {
-                        metric::INLINE_GAP
-                    } else {
-                        SECTION_SIDE_PADDING
-                    }))
+                    // Ten sections fit a sheet of the full height without a
+                    // scroll (scroll_indicator_tests.rs).
+                    .pt(px(metric::INLINE_GAP))
                     .pb_1(),
             );
             for &member in members {
@@ -120,6 +122,7 @@ impl Smoke {
                 "How keys, Japanese input and selection reach the terminal. Changes apply at once. “Saved” appears after the write succeeds; if it fails, the reason and Retry appear at the top.",
             ),
             Page::Connection => Some("How the app reconnects when it returns to the foreground."),
+            Page::KeyRows => Some("Which keys are on the bar over the on-screen keyboard."),
             _ => None,
         };
         let content = match self.settings_page {
@@ -127,6 +130,7 @@ impl Smoke {
             Page::Appearance => self.render_p15_settings(cx),
             Page::Sidebar => self.settings_sidebar(&values, can_edit, cx),
             Page::Keyboard => self.settings_keyboard(cx),
+            Page::KeyRows => self.settings_key_rows(cx),
             Page::Input => div()
                 .flex()
                 .flex_col()
@@ -229,7 +233,9 @@ impl Smoke {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
                 crate::p11_observer::callback(&this.observation, "sheet-modal", "down");
-                if this.host_entry_accepts_key(event, window) {
+                if this.host_entry_accepts_key(event, window)
+                    || this.key_editor_accepts_key(event, window, cx)
+                {
                     return;
                 }
                 this.actions.consumed.insert(event.keystroke.key.clone());
@@ -536,6 +542,7 @@ impl Smoke {
                 host.keys.view_open();
             }
             this.settings_page = page;
+            this.close_key_rows(cx);
             this.read_key_on_page_open(cx);
             if page == Page::Appearance {
                 this.open_host_entry(cx);
@@ -787,6 +794,7 @@ fn section_mark(section: Section) -> Option<AnyElement> {
         Section::Sidebar => None,
         Section::Input => crate::qa_ax::mark(ids::SETTINGS_PAGE_INPUT, title),
         Section::Shortcuts => crate::qa_ax::mark(ids::SETTINGS_PAGE_SHORTCUTS, title),
+        Section::KeyBar => crate::qa_ax::mark(ids::SETTINGS_PAGE_KEY_BAR, title),
         Section::Connection => crate::qa_ax::mark(ids::SETTINGS_PAGE_CONNECTION, title),
         Section::Notifications => crate::qa_ax::mark(ids::SETTINGS_PAGE_NOTIFICATIONS, title),
         Section::HostsAndKeys => crate::qa_ax::mark(ids::SETTINGS_PAGE_HOSTS_AND_KEYS, title),

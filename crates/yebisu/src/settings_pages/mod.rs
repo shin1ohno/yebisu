@@ -7,6 +7,7 @@ pub(crate) mod choices;
 pub(crate) mod device_key;
 pub(crate) mod fonts;
 pub(crate) mod general;
+pub(crate) mod key_rows;
 pub(crate) mod keyboard;
 // SH1-157 L1 (docs/layout-contracts.md, plan v2 7.4).
 pub(crate) mod sections;
@@ -29,12 +30,13 @@ pub(crate) enum Page {
     // SH1-157 L1: the pages of the Input and Connection sections (q7).
     Input,
     Connection,
+    KeyRows,
 }
 
 impl Page {
     // The sheet walks sections::GROUPS since L1; only tests list every page.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Fonts,
         Self::Appearance,
         Self::Sidebar,
@@ -44,6 +46,7 @@ impl Page {
         Self::Notifications,
         Self::Input,
         Self::Connection,
+        Self::KeyRows,
     ];
 
     pub(crate) const fn id(self) -> &'static str {
@@ -57,6 +60,7 @@ impl Page {
             Self::Notifications => "notifications",
             Self::Input => "input",
             Self::Connection => "connection",
+            Self::KeyRows => "key-rows",
         }
     }
 }

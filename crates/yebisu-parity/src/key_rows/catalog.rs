@@ -10,7 +10,7 @@
 
 use super::Mods;
 
-/// What a key does; Control, Alt and Command latch for the next key.
+/// What a key does; Control, Alt, Shift and Command latch for the next key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// The press of a named key, with the latch.
@@ -23,6 +23,8 @@ pub enum Action {
     Control,
     /// Latches Alt.
     Alt,
+    /// Latches Shift.
+    Shift,
     /// Latches Command.
     Command,
     /// Pastes the system clipboard.
@@ -165,7 +167,7 @@ const SHIFT: Mods = Mods {
 };
 
 /// The keys that a person can add; new ones go last, so ids never move.
-pub const EXTRA: [Key; 20] = [
+pub const EXTRA: [Key; 21] = [
     key("page-up", "pgup", None, "Page Up", Action::Key("pageup")),
     key(
         "page-down",
@@ -216,6 +218,8 @@ pub const EXTRA: [Key; 20] = [
         "Compose",
         Action::Compose,
     ),
+    // The word, as ctrl: ⇧ alone would read as an arrow beside the arrows.
+    key("shift", "shift", Some("shift"), "Shift", Action::Shift),
 ];
 
 /// One place on the accessory row or the shortcuts bar.

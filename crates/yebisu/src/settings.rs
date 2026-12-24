@@ -2,6 +2,7 @@
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
+pub(crate) mod key_rows;
 pub(crate) mod sidebar_density;
 mod store;
 mod text_scale;
@@ -95,6 +96,8 @@ pub(crate) enum SaveStatus {
 
 pub(crate) struct SettingsHost {
     pub keys: key_ops::Owner,
+    /// The key bar, in a file of its own.
+    pub(crate) key_rows: key_rows::Owner,
     pub draft: Values,
     pub error: Option<String>,
     revision: u64,
@@ -121,6 +124,7 @@ impl SettingsHost {
         let (sender, receiver) = worker::start(root)?;
         Ok(Self {
             keys: key_ops::Owner::default(),
+            key_rows: key_rows::Owner::default(),
             draft: Values::default(),
             error: None,
             revision: 0,
@@ -289,11 +293,18 @@ impl SettingsHost {
                     }
                 }
                 Completion::Saved(revision, result) => self.complete(revision, result),
+                Completion::KeyRowsLoaded(result) => self.key_rows.loaded(result),
+                Completion::KeyRowsSaved(revision, result) => {
+                    self.key_rows.completed(revision, result)
+                }
             }
         }
         self.flush();
         #[cfg(any(target_os = "ios", test))]
-        if self.in_flight.is_none() && (self.ready() || self.blocked || self.write_failed) {
+        if self.in_flight.is_none()
+            && (self.ready() || self.blocked || self.write_failed)
+            && self.key_rows.idle()
+        {
             self.background.take();
         }
         applied
@@ -317,6 +328,7 @@ impl SettingsHost {
     }
 
     pub fn flush(&mut self) {
+        self.key_rows.flush(&self.sender);
         if !self.loaded
             || self.blocked
             || self.write_failed
@@ -349,19 +361,20 @@ impl SettingsHost {
                 | gpui::AppLifecyclePhase::Disconnected
         ) {
             #[cfg(any(target_os = "ios", test))]
-            if !self.ready() && !self.blocked && self.background.is_none() {
+            if (!self.ready() && !self.blocked || !self.key_rows.idle())
+                && self.background.is_none()
+            {
                 self.background = BackgroundTask::begin("Saving yebisu settings");
             }
             self.flush();
         }
         if phase == gpui::AppLifecyclePhase::Active {
-            self.write_failed = false;
-            self.retry_requested = true;
-            self.flush();
+            self.retry();
         }
     }
 
     pub fn retry(&mut self) {
+        self.key_rows.retry();
         self.write_failed = false;
         self.retry_requested = true;
         self.flush();
@@ -385,8 +398,11 @@ impl SettingsHost {
                 reason: reason.clone(),
                 retry: !self.blocked,
             },
-            None if self.ready() => SaveStatus::Saved,
-            None => SaveStatus::Saving,
+            None => match self.key_rows.save_status() {
+                Some(status) => status,
+                None if self.ready() => SaveStatus::Saved,
+                None => SaveStatus::Saving,
+            },
         }
     }
 

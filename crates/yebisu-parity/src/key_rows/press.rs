@@ -87,6 +87,10 @@ fn built_in(rows: &KeyRows, action: Action, latch: Mods, composing: bool) -> Pre
             alt: !latch.alt,
             ..latch
         }),
+        Action::Shift => Press::latched(Mods {
+            shift: !latch.shift,
+            ..latch
+        }),
         Action::Command => Press::latched(Mods {
             cmd: !latch.cmd,
             ..latch
@@ -133,9 +137,14 @@ fn text(body: &Snippet, enter: bool, latch: Mods, composing: bool) -> Press {
     // One character alone is a key, so a latch applies. A longer snippet is
     // none, so it only spends the latch, as Paste does.
     if let (Some(ch), false) = (body.single(), enter)
-        && (latch.ctrl || latch.alt || latch.cmd)
+        && latch != Mods::NONE
     {
-        return chord(&Chord::for_typed(ch, Mods::NONE), latch, composing);
+        let key = Chord::for_typed(ch, latch);
+        // Shift alone types: a capital, or a US keyboard's other symbol.
+        return match key.typed().map(|typed| Snippet::new(&typed)) {
+            Some(Ok(typed)) => Press::did([Effect::Commit(typed)]),
+            Some(Err(_)) | None => chord(&key, latch, composing),
+        };
     }
     let body = if body.has_lines() {
         Effect::Paste(body.clone())

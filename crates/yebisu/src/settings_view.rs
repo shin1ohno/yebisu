@@ -178,8 +178,19 @@ impl Smoke {
             self.adopt_input_settings(&values);
             cx.notify();
         }
+        self.adopt_key_rows(cx);
         let error = self.settings.as_ref().and_then(|host| host.error.clone());
         self.update_settings_error(error, cx);
+    }
+    /// Gives the frame the stored key bar after a load or an edit; every
+    /// surface draws it on the next frame.
+    pub(crate) fn adopt_key_rows(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(host) = &self.settings
+            && !std::sync::Arc::ptr_eq(host.key_rows.rows(), &self.shell.frame.key_rows)
+        {
+            self.shell.frame.key_rows = host.key_rows.rows().clone();
+            cx.notify();
+        }
     }
     fn update_settings_error(&mut self, error: Option<String>, cx: &mut gpui::Context<Self>) {
         if self.settings_error != error {

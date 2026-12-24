@@ -23,7 +23,8 @@ fn pages_are_the_supported_allowlist() {
             "general",
             "notifications",
             "input",
-            "connection"
+            "connection",
+            "key-rows"
         ]
     );
 }
