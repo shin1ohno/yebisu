@@ -243,7 +243,7 @@ impl Mind<'_> {
                 .collect();
             self.read(&words, "read")?;
             let right = words.is_empty() || words.iter().any(|w| w.text.contains(marker));
-            if right && self.choose_item("Open")? {
+            if right && self.choose_item("Open in Browser")? {
                 self.wait(0.5)?;
                 self.out.belief.done = true;
                 return Ok(());
