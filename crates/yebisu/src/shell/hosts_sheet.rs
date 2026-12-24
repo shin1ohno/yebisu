@@ -31,6 +31,7 @@ mod options_et;
 mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
+mod suggest;
 mod view;
 pub(crate) use view::button as sheet_button;
 
@@ -73,6 +74,8 @@ pub(crate) struct HostsSheetState {
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
     pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
+    /// The machines found in a pasted config or on a saved host.
+    sources: suggest::Sources,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,
     /// The sheet was opened over a connected terminal (footer Hosts); any other
@@ -101,6 +104,7 @@ impl HostsSheetState {
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
+        self.sources = suggest::Sources::default();
         self.add = Some(AddHostSession::new(mode, host));
     }
 
@@ -114,6 +118,7 @@ impl HostsSheetState {
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
+        self.sources = suggest::Sources::default();
         self.over_terminal = false;
     }
 

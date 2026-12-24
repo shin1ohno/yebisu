@@ -10,6 +10,7 @@ use crate::{
 use gpui::{Context, Rgba, Role, Task, div, prelude::*, px, rgb};
 use herdr_ssh::Target;
 use std::time::Duration;
+use yebisu_parity::machines::Suggestion;
 
 // Canvas v18 canvas.json notes.nearby, and the 56 pt row in fork 6c4b06eaa.
 const ROW_HEIGHT: f32 = 56.;
@@ -21,7 +22,9 @@ pub(super) struct NearbySheet {
     search: Option<Search>,
     poll: Option<Task<()>>,
     snapshot: Snapshot,
-    chosen: Option<Device>,
+    chosen: Option<Suggestion>,
+    /// The SSH options a suggestion wrote; other text is the person's own.
+    pub(super) wrote: Option<String>,
 }
 
 impl std::fmt::Debug for NearbySheet {
@@ -51,30 +54,33 @@ impl NearbySheet {
             .filter(|device| !Self::already_saved(device, saved))
     }
 
-    fn chosen_is_current(&self, typed: &str) -> bool {
-        self.chosen
-            .as_ref()
-            .is_some_and(|device| match Target::parse(typed) {
-                Ok(current) => destination(&device.address).is_some_and(|chosen| {
+    /// The chosen machine while the Host field still names it.
+    pub(super) fn current_choice(&self, typed: &str) -> Option<&Suggestion> {
+        self.chosen.as_ref().filter(|chosen| {
+            let address = place(chosen);
+            match Target::parse(typed) {
+                Ok(current) => destination(&address).is_some_and(|chosen| {
                     current.host == chosen.host && current.port == chosen.port
                 }),
-                Err(_) => typed == device.address,
-            })
+                Err(_) => typed == address,
+            }
+        })
     }
+
+    fn chosen_is_current(&self, typed: &str) -> bool {
+        self.current_choice(typed).is_some()
+    }
+}
+
+/// The machine's `host[:port]`, without the account.
+fn place(suggestion: &Suggestion) -> String {
+    let text = suggestion.address.text();
+    let bare = text.split_once('@').map(|(_, place)| place.to_owned());
+    bare.unwrap_or(text)
 }
 
 fn destination(address: &str) -> Option<Target> {
     Target::parse(&format!("user@{address}")).ok()
-}
-
-fn fill(typed: &str, address: &str) -> String {
-    if let Some((user, _)) = typed.trim().split_once('@') {
-        let joined = format!("{user}@{address}");
-        if Target::parse(&joined).is_ok() {
-            return joined;
-        }
-    }
-    address.to_owned()
 }
 
 impl Smoke {
@@ -83,7 +89,7 @@ impl Smoke {
         self.shell.hosts_sheet.nearby.chosen_is_current(typed) && Target::parse(typed).is_err()
     }
 
-    fn nearby_editable(&self) -> bool {
+    pub(super) fn nearby_editable(&self) -> bool {
         !self.setup.busy
             && self.shell.hosts_sheet.add.as_ref().is_some_and(|session| {
                 session.mode == SheetMode::Add && session.flow.step != AddHostStep::SignIn
@@ -138,23 +144,21 @@ impl Smoke {
         }
     }
 
-    fn choose_nearby(&mut self, address: &str, cx: &mut Context<Self>) {
+    /// Fills the form with a suggested machine. One that names its account
+    /// and route needs nothing else, so its host key is read at once; the
+    /// person still compares and trusts it.
+    fn choose_nearby(&mut self, chosen: &Suggestion, cx: &mut Context<Self>) {
         if !self.nearby_editable() {
             return;
         }
-        let nearby = &self.shell.hosts_sheet.nearby;
-        let Some(chosen) = nearby
-            .visible_devices(&self.setup.hosts)
-            .find(|device| device.address == address)
-            .cloned()
-        else {
+        let rows = self.suggested_machines();
+        if !rows.rows.contains(chosen) {
             // The row can vanish between paint and pointer up.
             return;
-        };
-        let typed = fill(&self.setup_input.text, &chosen.address);
-        let changed = typed != self.setup_input.text;
-        if changed {
-            self.setup_input.set_text(typed);
+        }
+        let filled = self.filled(chosen);
+        if filled.host != self.setup_input.text {
+            self.setup_input.set_text(filled.host.clone());
             if Target::parse(&self.setup_input.text).is_err() {
                 self.setup_input.selected = 0..0;
             }
@@ -162,13 +166,24 @@ impl Smoke {
             self.setup.pending = None;
             self.setup.fingerprints.clear();
         }
-        let name = chosen.name.clone();
+        let routed = self.write_options(&filled.options, cx);
         let sheet = &mut self.shell.hosts_sheet;
-        sheet.nearby.chosen = Some(chosen);
+        sheet.nearby.chosen = Some(chosen.clone());
         if let Some(field) = &sheet.name {
-            field.update(cx, |field, cx| field.suggest(address, name, cx));
+            let address = place(chosen);
+            let name = filled.name.clone();
+            field.update(cx, |field, cx| field.suggest(&address, name, cx));
+        }
+        if chosen.address.user().is_some() && routed && filled.ready() {
+            self.hosts_scan(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn suggested_machines(&self) -> yebisu_parity::machines::Suggestions {
+        let sheet = &self.shell.hosts_sheet;
+        let devices = &sheet.nearby.snapshot.devices;
+        sheet.sources.suggestions(devices, &self.setup.hosts)
     }
 
     pub(super) fn nearby_list(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -177,18 +192,21 @@ impl Smoke {
         }
         self.browse_nearby(false, cx);
         let nearby = &self.shell.hosts_sheet.nearby;
+        let named = self.shell.hosts_sheet.sources.named();
         // Host tests never trigger native browsing unless they inject a browser.
-        nearby.search.as_ref()?;
-        let rows: Vec<_> = nearby.visible_devices(&self.setup.hosts).cloned().collect();
+        if nearby.search.is_none() && !named {
+            return None;
+        }
+        let machines = self.suggested_machines();
+        let found = nearby.visible_devices(&self.setup.hosts).count();
         let status = match nearby.snapshot.status {
             Status::Searching => "Searching Bonjour…".into(),
             Status::WaitingForPermission => {
                 "Waiting for iPadOS to allow yebisu on your local network…".into()
             }
             Status::Finished => {
-                let count = rows.len();
-                let noun = if count == 1 { "device" } else { "devices" };
-                format!("Search finished. Found {count} {noun}.")
+                let noun = if found == 1 { "device" } else { "devices" };
+                format!("Search finished. Found {found} {noun}.")
             }
             Status::Unavailable => {
                 "Bonjour is unavailable. Check Local Network in Settings.".into()
@@ -206,7 +224,11 @@ impl Smoke {
                     .text_points(text::SMALL)
                     .font_weight(weight::SEMIBOLD)
                     .text_color(rgb(color::MUTED))
-                    .child("NEARBY DEVICES"),
+                    .child(if named {
+                        "SUGGESTED MACHINES"
+                    } else {
+                        "NEARBY DEVICES"
+                    }),
             )
             .child(
                 div()
@@ -240,56 +262,65 @@ impl Smoke {
             .max_h(px(ROW_HEIGHT * 4.5))
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.nearby.handle())
-            .children(rows.into_iter().enumerate().map(|(index, device)| {
-                let selected = nearby.chosen.as_ref().is_some_and(|chosen| {
-                    chosen.address == device.address
-                        && nearby.chosen_is_current(&self.setup_input.text)
-                });
-                let address = device.address;
-                let target = fill(&self.setup_input.text, &address);
-                div()
-                    .id(gpui::SharedString::from(format!("nearby-device-{address}")))
-                    .debug_selector(move || format!("nearby-device-{index}"))
-                    .role(Role::Button)
-                    .aria_label(format!("{}, {target}, Bonjour", device.name))
-                    .h(px(ROW_HEIGHT))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(metric::INLINE_GAP))
-                    .px(px(metric::INLINE_GAP))
-                    .rounded(px(radius::CONTROL))
-                    .when(selected, |row| row.bg::<Rgba>(tint::SELECTED.into()))
-                    .when(editable, |row| {
-                        row.cursor_pointer().hover(|row| row.bg(rgb(color::RAISED)))
-                    })
-                    .child(div().max_w(px(164.)).truncate().child(device.name))
-                    .child(
+            .children(
+                machines
+                    .rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, machine)| {
+                        let current = nearby.current_choice(self.setup_input.text.trim());
+                        let selected =
+                            current.is_some_and(|chosen| place(chosen) == place(&machine));
+                        let address = place(&machine);
+                        let target = self.filled(&machine).host;
+                        let sources = machine.sources_text();
+                        let name = machine.name.clone();
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(color::MUTED))
-                            .child(target),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(rgb(color::MUTED))
-                            .child("Bonjour"),
-                    )
-                    .when(selected, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .size(px(SELECTION_MARK))
-                                .icon_points(SELECTION_MARK)
-                                .text_color(rgb(color::ACCENT))
-                                .child("✓"),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_nearby(&address, cx)))
-            }))
+                            .id(gpui::SharedString::from(format!("nearby-device-{address}")))
+                            .debug_selector(move || format!("nearby-device-{index}"))
+                            .role(Role::Button)
+                            .aria_label(format!("{name}, {target}, {sources}"))
+                            .h(px(ROW_HEIGHT))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(metric::INLINE_GAP))
+                            .px(px(metric::INLINE_GAP))
+                            .rounded(px(radius::CONTROL))
+                            .when(selected, |row| row.bg::<Rgba>(tint::SELECTED.into()))
+                            .when(editable, |row| {
+                                row.cursor_pointer().hover(|row| row.bg(rgb(color::RAISED)))
+                            })
+                            .child(div().max_w(px(164.)).truncate().child(name))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(color::MUTED))
+                                    .child(target),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(rgb(color::MUTED))
+                                    .child(sources),
+                            )
+                            .when(selected, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(SELECTION_MARK))
+                                        .icon_points(SELECTION_MARK)
+                                        .text_color(rgb(color::ACCENT))
+                                        .child("✓"),
+                                )
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.choose_nearby(&machine, cx)),
+                            )
+                    }),
+            )
             .child(self.shell.indicators.nearby.thumb());
         Some(
             div()
@@ -297,7 +328,12 @@ impl Smoke {
                 .flex_col()
                 .flex_shrink_0()
                 .child(header)
-                .child(list),
+                .child(list)
+                .children((machines.left_out > 0).then(|| {
+                    div()
+                        .text_color(rgb(color::MUTED))
+                        .child(format!("{} more are not shown.", machines.left_out))
+                })),
         )
     }
 }

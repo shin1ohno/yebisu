@@ -703,6 +703,7 @@ impl Smoke {
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
                 .children(self.nearby_list(cx))
+                .children(self.source_controls(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }
@@ -763,6 +764,7 @@ impl Smoke {
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| !host_done) {
             check = check.child(self.notice_block(notice.lines(), "notice-host-key"));
+            check = check.children(self.reach_through(cx));
         }
         let mut sign_in = div()
             .ml(px(STEP_INDENT))
