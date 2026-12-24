@@ -209,6 +209,11 @@ impl Engine {
         self.overlay.as_ref()
     }
 
+    /// Keys sent whose result no screen has shown yet.
+    pub fn waiting(&self) -> usize {
+        self.pending.iter().filter(|pending| pending.whole).count()
+    }
+
     /// Since when the oldest key that is still unanswered waits.
     pub fn waiting_since(&self) -> Option<Duration> {
         self.pending.front().map(|pending| pending.at)
