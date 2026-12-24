@@ -611,3 +611,90 @@ fn issue_1560_rename_and_close_reach_every_copy_of_a_space() {
     assert_eq!(pruned["spaces"][0], before["spaces"][0]);
     assert_eq!(pruned["spaces"][2]["tabs"][0]["id"], "tbc");
 }
+
+/// A document of live spaces, each one tab with one terminal.
+fn spaces(list: &[(&str, &str)]) -> DocSnapshot {
+    let spaces = list
+        .iter()
+        .map(|(space, terminal)| {
+            let tab = format!("tb-{space}");
+            serde_json::json!({"id": space, "name": space, "tabs": [{"id": tab, "root":
+                {"id": tab, "type": "row", "children": [{"id": format!("p-{space}"),
+                "type": "block", "content": {"terminal": terminal}}]}}]})
+        })
+        .collect::<Vec<_>>();
+    let live = list
+        .iter()
+        .map(|(_, terminal)| *terminal)
+        .collect::<Vec<_>>();
+    snapshot(&serde_json::json!({ "spaces": spaces }), &live)
+}
+
+fn shown(workspace: &Workspace) -> Option<&str> {
+    workspace.doc_view.space.as_deref()
+}
+
+const LOCAL: (&str, &str) = ("A", "t1");
+const BOX_1: (&str, &str) = ("B1", "box/t1");
+const BOX_2: (&str, &str) = ("B2", "box/t2");
+const BOX_3: (&str, &str) = ("B3", "box/t3");
+
+#[test]
+fn issue_467_closing_a_space_stays_on_its_machine() {
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(spaces(&[LOCAL, BOX_1, BOX_2]), &mut workspace);
+    doc.select(Some("B1".into()), &mut workspace);
+    doc.take(spaces(&[LOCAL, BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    assert_eq!(drawn(&workspace), [pair("1", &["box/t2"])]);
+    // The machine has no other space: back to this core's.
+    doc.take(spaces(&[LOCAL]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("A"));
+}
+
+#[test]
+fn issue_467_closing_a_space_goes_back_to_the_one_used_before() {
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    let all = [LOCAL, ("C", "t9"), BOX_1, BOX_2, BOX_3];
+    doc.take(spaces(&all), &mut workspace);
+    for space in ["C", "B3", "B1"] {
+        doc.select(Some(space.into()), &mut workspace);
+    }
+    // B2 is the neighbour, B3 was in use before.
+    doc.take(spaces(&[LOCAL, ("C", "t9"), BOX_2, BOX_3]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B3"));
+    // The last one of a row takes the one before it.
+    doc.take(spaces(&[LOCAL, ("C", "t9"), BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    // Off the machine, the space used last there, not the first one.
+    doc.take(spaces(&[LOCAL, ("C", "t9")]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("C"));
+}
+
+#[test]
+fn issue_467_the_ipad_only_tabs_are_on_this_core() {
+    let mut workspace = Workspace {
+        tabs: vec![local("mine", &["t8"])],
+        ..Workspace::default()
+    };
+    let read = |list: &[(&str, &str)]| {
+        let mut read = spaces(list);
+        read.live.push("t8".into());
+        read
+    };
+    let mut doc = DocTabs::default();
+    doc.take(read(&[LOCAL, BOX_1, BOX_2]), &mut workspace);
+    doc.select(Some("B1".into()), &mut workspace);
+    // Another machine's space does not fall back to them while it has one...
+    doc.take(read(&[LOCAL, BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    // ... and this core's space goes back to them, though B2 was used later.
+    doc.select(None, &mut workspace);
+    doc.select(Some("B2".into()), &mut workspace);
+    doc.select(Some("A".into()), &mut workspace);
+    doc.take(read(&[BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), None);
+    assert_eq!(drawn(&workspace), [pair("mine", &["t8"])]);
+}

@@ -10,6 +10,7 @@ use discovery::DISCOVER;
 use discovery::start_discovery;
 #[cfg(test)]
 mod discovery_tests;
+mod doc_recent;
 mod doc_tabs;
 #[cfg(test)]
 mod doc_tabs_tests;

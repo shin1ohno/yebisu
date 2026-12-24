@@ -612,6 +612,56 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
 }
 
+/// The focused terminal t1 works in a folder that was deleted: a program
+/// cannot start there, so nothing new may take that folder.
+fn in_a_deleted_folder(host: Host) -> Worker {
+    host.doc().describe("t1", json!({"cwd": "/gone"}));
+    host.doc().lose_folder("/gone");
+    worker(host)
+}
+
+#[test]
+fn issue_510_a_deleted_folder_stops_no_new_tab_pane_or_space() {
+    let healthy = |worker: &Worker, what: &str| {
+        let status = worker.live().status;
+        assert!(status.starts_with("Herdr 2 ·"), "{what}: {status}");
+    };
+    let one = in_a_deleted_folder(seeded("two-spaces"));
+    one.send(Command::NewTab);
+    wait_until("a new tab", || one.space_tabs(0).len() == 3);
+    healthy(&one, "New tab");
+
+    let two = in_a_deleted_folder(seeded("two-spaces"));
+    two.send(Command::SplitInDirection(false));
+    wait_until("a new pane", || {
+        two.space_tabs(0)[0]["root"]["children"]
+            .as_array()
+            .is_some_and(|children| children.len() == 2)
+    });
+    healthy(&two, "Split right");
+
+    let three = in_a_deleted_folder(seeded("two-spaces"));
+    let count = |worker: &Worker| {
+        let (value, _) = worker.host.doc().doc();
+        value["spaces"].as_array().map_or(0, Vec::len)
+    };
+    let before = count(&three);
+    three.send(Command::NewDocSpace);
+    wait_until("a new space", || count(&three) == before + 1);
+    healthy(&three, "New space");
+
+    // The iPad-only tabs, whose terminals are in no document.
+    let mine = in_a_deleted_folder(Host::default());
+    let tabs = |worker: &Worker| {
+        let catalog = worker.session.sessions(worker.live().input_epoch);
+        catalog.first().map_or(0, |session| session.tabs.len())
+    };
+    let before = tabs(&mine);
+    mine.send(Command::NewTab);
+    wait_until("a new iPad-only tab", || tabs(&mine) == before + 1);
+    healthy(&mine, "New iPad-only tab");
+}
+
 /// Reports about where a tab's terminal starts and which tab is drawn.
 #[path = "herdr_doc_write_tests/reports.rs"]
 mod reports;
