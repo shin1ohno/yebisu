@@ -3,14 +3,19 @@
 
 use crate::{
     Counters, Hint, Key, Overlay, Result, Screen, Style,
-    apply::{State, apply},
+    apply::State,
     draw,
-    field::{Field, find},
+    field::{Field, Wrap, find},
     grid::{Caret, Grid},
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
+    line::Line,
     rtt::Rtt,
 };
 use std::{collections::VecDeque, time::Duration};
+
+#[path = "engine_box.rs"]
+mod boxes;
+pub(crate) use boxes::sent_copies;
 
 /// How long a screen that fits no guess may be a half-drawn one.
 const HALF_DRAWN: Duration = Duration::from_millis(80);
@@ -30,6 +35,14 @@ pub(crate) struct Pending {
     pub(crate) edit: Option<Edit>,
     /// The caret on the confirmed screen when the key was sent.
     caret: Option<Caret>,
+    /// For a submit: how often the submitted line already stood above the
+    /// caret when it was sent.
+    copies: usize,
+    /// The last piece of its key: a text of several characters is kept as
+    /// one piece each, because Codex shows a commit one by one.
+    whole: bool,
+    /// The box that was on the user's screen when the key was sent.
+    home: Option<u64>,
     drawn: bool,
 }
 
@@ -58,6 +71,8 @@ pub struct Engine {
     overlay: Option<Overlay>,
     pending: VecDeque<Pending>,
     program: Option<String>,
+    /// Bracketed paste and alternate screen, as the hint told them.
+    modes: (Option<bool>, Option<bool>),
     /// Keys the server is known to have had, and since when.
     received: (u64, Duration),
     rtt: Rtt,
@@ -75,27 +90,47 @@ impl Engine {
     pub fn key(&mut self, now: Duration, key: &Key) {
         self.numbered += 1;
         self.counters.keys = self.counters.keys.saturating_add(1);
-        if self.pending.len() >= MAX_PENDING {
+        let pieces = self.meant(key).map_or_else(|| pieces(key), |key| vec![key]);
+        if self.pending.len() + pieces.len() > MAX_PENDING {
             self.unlock();
             self.pending.clear();
         }
-        let (edit, state) = self.after(self.pending.len(), key);
+        let first = self.pending.len();
+        let last = pieces.len().saturating_sub(1);
+        for (index, piece) in pieces.into_iter().enumerate() {
+            self.push(now, piece, index == last);
+        }
+        self.draw();
+        let sent = || self.pending.iter().skip(first);
+        let count = if first < self.pending.len() && sent().all(|pending| pending.drawn) {
+            &mut self.counters.drawn
+        } else if sent().all(|pending| pending.state.is_some()) {
+            &mut self.counters.withheld
+        } else {
+            &mut self.counters.silent
+        };
+        *count = count.saturating_add(1);
+    }
+
+    fn push(&mut self, now: Duration, key: Key, whole: bool) {
+        let (edit, state) = self.after(self.pending.len(), &key);
+        let copies = if leaves_line(&key) {
+            self.copies(self.pending.len())
+        } else {
+            0
+        };
         self.pending.push_back(Pending {
-            key: key.clone(),
+            key,
             at: now,
             number: self.numbered,
             state,
             edit,
             caret: self.grid.caret,
+            copies,
+            whole,
+            home: self.box_in_sight(),
             drawn: false,
         });
-        self.draw();
-        let count = match self.pending.back() {
-            Some(Pending { drawn: true, .. }) => &mut self.counters.drawn,
-            Some(Pending { state: Some(_), .. }) => &mut self.counters.withheld,
-            _ => &mut self.counters.silent,
-        };
-        *count = count.saturating_add(1);
     }
 
     /// The server had received the first `keys` keys (as `Counters::keys`
@@ -113,7 +148,8 @@ impl Engine {
         if cols == 0 || rows == 0 {
             return Err(crate::Error::EmptyScreen { cols, rows });
         }
-        if (cols, rows) != (self.grid.cols, self.grid.rows) {
+        let resized = (cols, rows) != (self.grid.cols, self.grid.rows);
+        if resized {
             self.unlock();
         }
         self.heard = now;
@@ -121,16 +157,18 @@ impl Engine {
         if self.program.as_deref() != hint.program {
             self.program = hint.program.map(str::to_owned);
         }
+        self.modes = (hint.bracketed_paste, hint.alternate_screen);
+        self.grid.outside.hear(&hint, resized);
         match self.fit() {
-            Some(count) => self.confirm(now, count),
-            None => self.miss(now),
+            Some(count) if !self.submitted() => self.confirm(now, count, true),
+            _ => self.miss(now),
         }
         self.draw();
         Ok(())
     }
 
     /// Time passed without a key or a frame. Returns true when the overlay
-    /// changed.
+    /// changed. Afterwards `deadline` is later than `now`, or none.
     pub fn tick(&mut self, now: Duration) -> bool {
         if self.deadline().is_none_or(|deadline| now < deadline) {
             return false;
@@ -138,21 +176,32 @@ impl Engine {
         let before = self.overlay.clone();
         if self.expired(now) {
             self.swallowed(now);
-        } else {
+        }
+        if self.missed_since().is_some_and(|since| since <= now) {
             self.relock(now, false);
+            if self.missed_since().is_some_and(|since| since <= now) {
+                // No line was found on this screen: wait for another one.
+                self.unlock();
+            }
         }
         self.draw();
         before != self.overlay
     }
 
-    /// When `tick` next has something to do, if it does.
-    pub fn deadline(&self) -> Option<Duration> {
-        let missed = self
-            .lock
+    /// When a screen that fits no guess stops counting as half drawn.
+    fn missed_since(&self) -> Option<Duration> {
+        self.lock
             .as_ref()
             .and_then(|lock| lock.missed)
-            .map(|since| since + HALF_DRAWN);
-        [missed, self.expiry()].into_iter().flatten().min()
+            .map(|since| since + HALF_DRAWN)
+    }
+
+    /// When `tick` next has something to do, if it does.
+    pub fn deadline(&self) -> Option<Duration> {
+        [self.missed_since(), self.expiry()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// What to draw over the confirmed screen; `None` draws it as it is.
@@ -200,7 +249,7 @@ impl Engine {
         let Some(state) = state else {
             return (None, None);
         };
-        let (edit, next) = apply(state, key, typed_style(state));
+        let (edit, next) = self.pressed(&lock.field, state, key);
         // A line that leaves its known rows cannot be placed.
         match next {
             Some(next) if lock.field.lay(&next.line, self.grid.rows).is_none() => {
@@ -224,6 +273,30 @@ impl Engine {
         }
     }
 
+    /// How often the line behind the first `count` pending keys stands above
+    /// the caret, as shells leave a submitted line.
+    fn copies(&self, count: usize) -> usize {
+        let (Some(lock), Some(caret)) = (&self.lock, self.grid.caret) else {
+            return 0;
+        };
+        let state = match count.checked_sub(1) {
+            None => Some(&lock.base),
+            Some(last) => self.pending.get(last).and_then(|p| p.state.as_ref()),
+        };
+        state.map_or(0, |state| {
+            draw::copies(&self.grid, caret, lock.field, &state.line)
+        })
+    }
+
+    /// The oldest submit was taken: its line stands above the caret now.
+    fn submitted(&self) -> bool {
+        self.pending
+            .iter()
+            .enumerate()
+            .find(|(_, pending)| leaves_line(&pending.key))
+            .is_some_and(|(at, submit)| self.copies(at) > submit.copies)
+    }
+
     /// How many pending keys the screen contains, if it fits a guess. Of
     /// several that fit, the fewest: the keys after it are drawn anyway.
     fn fit(&self) -> Option<usize> {
@@ -233,11 +306,16 @@ impl Engine {
             .chain(self.pending.iter().map(|pending| pending.state.as_ref()))
             .map_while(|state| state);
         let states: Vec<&State> = states.collect();
-        draw::fit(&self.grid, caret, lock, &states)
+        // A line editor's prompt on another row, with a submit on its way, is
+        // the next prompt rather than this line moved.
+        let fixed = lock.field.wrap == Wrap::Char
+            && self.pending.iter().any(|pending| leaves_line(&pending.key));
+        draw::fit(&self.grid, caret, lock, &states, fixed)
     }
 
-    /// The screen shows the first `count` pending keys.
-    fn confirm(&mut self, now: Duration, count: usize) {
+    /// The screen shows the first `count` pending keys. `timely`: this very
+    /// screen brought them.
+    fn confirm(&mut self, now: Duration, count: usize, timely: bool) {
         let Some(caret) = self.grid.caret else {
             return;
         };
@@ -245,16 +323,22 @@ impl Engine {
             None => self.lock.as_ref().map(|lock| lock.base.clone()),
             Some(last) => self.pending.get(last).and_then(|p| p.state.clone()),
         };
+        let settled = state.as_ref().and_then(|state| self.settle(caret, state));
+        let before = self.lock.as_ref().map(|lock| lock.field);
         let (Some(state), Some(lock)) = (state, self.lock.as_mut()) else {
             return;
         };
-        let rows = caret.y;
-        let Some(laid) = lock.field.lay(&state.line, self.grid.rows) else {
-            return;
-        };
-        let top =
-            (u32::from(lock.field.top) + u32::from(rows)).saturating_sub(u32::from(laid.caret.1));
-        lock.field.top = u16::try_from(top).unwrap_or(lock.field.top);
+        if let Some(field) = settled {
+            lock.field = field;
+        } else {
+            let rows = caret.y;
+            let Some(laid) = lock.field.lay(&state.line, self.grid.rows) else {
+                return;
+            };
+            let top = (u32::from(lock.field.top) + u32::from(rows))
+                .saturating_sub(u32::from(laid.caret.1));
+            lock.field.top = u16::try_from(top).unwrap_or(lock.field.top);
+        }
         lock.caret = caret;
         lock.missed = None;
         lock.base = draw::confirmed(&self.grid, lock.field, state);
@@ -268,11 +352,15 @@ impl Engine {
                     self.learned.echoed(id);
                 }
             }
-            if pending.drawn {
+            if !timely {
+                continue;
+            }
+            if pending.drawn && pending.whole {
                 self.counters.confirm(took);
             }
             self.rtt.sample(took);
         }
+        self.remember_box(before);
         self.replay();
     }
 
@@ -298,7 +386,10 @@ impl Engine {
         let oldest = self.surely_contained(now);
         let echo = draw::echoed(&self.pending_keys(), caret, &found.line, oldest..=newest);
         let (count, echoed) = match echo {
+            _ if let Some(count) = self.emptied(&found, newest) => (count, 0),
             Some(echo) => (echo.count, echo.glyphs),
+            None if let Some(count) = self.answered(caret, &found.line, newest) => (count, 0),
+            None if self.recalled(&found, now) => (1, 0),
             None if oldest == self.pending.len() && (!strict || self.pending.is_empty()) => {
                 (oldest, 0)
             }
@@ -313,21 +404,28 @@ impl Engine {
         let known = self.lock.as_ref().and_then(|lock| {
             let floor = lock.base.line.floor;
             let same = !fresh
+                && boxes::prompt(&lock.field) == boxes::prompt(&found.field)
                 && floor <= found.line.caret
                 && lock.base.line.glyphs.get(..floor).map(texts)
                     == found.line.glyphs.get(..floor).map(texts);
             same.then_some((floor, lock.proven))
         });
         found.line.floor = known.map_or(found.line.caret - echoed.min(found.line.caret), |k| k.0);
-        let prompt = prompt(
-            &self.grid,
-            &found.line,
-            self.program.as_deref(),
-            caret.shape,
-        );
-        self.blame(count);
+        let by_nature = self.shows(&found.field);
+        let prompt = match boxes::prompt(&found.field) {
+            Some(prompt) => {
+                found.line.floor = 0;
+                prompt
+            }
+            None => self.prompt(caret, &found.line),
+        };
+        if self.submitted() {
+            self.credit(now, count);
+        } else if !fresh {
+            self.blame(count);
+        }
         self.pending.drain(..count);
-        let proven = echoed > 0 || known.is_some_and(|known| known.1);
+        let proven = echoed > 0 || by_nature || known.is_some_and(|known| known.1);
         if echoed > 0 {
             self.learned.echoed(prompt.id);
         }
@@ -342,7 +440,31 @@ impl Engine {
             proven,
             missed: None,
         });
+        self.remember_box(None);
         self.replay();
+    }
+
+    fn prompt(&self, caret: Caret, line: &Line) -> Prompt {
+        let program = self.program.as_deref();
+        prompt(&self.grid, line, program, self.modes, caret.shape)
+    }
+
+    /// The one submit that is waiting has brought a prompt known to echo:
+    /// the keys up to it, or `None`. With a second submit on its way the
+    /// prompt could answer the first, and what follows could be a secret.
+    fn answered(&self, caret: Caret, line: &Line, newest: usize) -> Option<usize> {
+        let mut submits = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| leaves_line(&pending.key));
+        let (at, submit) = submits.next()?;
+        if submits.next().is_some() || at >= newest {
+            return None;
+        }
+        let elsewhere = self.submitted() || submit.caret.is_some_and(|sent| sent.y != caret.y);
+        let prompt = self.prompt(caret, line);
+        (elsewhere && prompt.trusted && self.learned.echoes(prompt.id)).then_some(at + 1)
     }
 
     fn pending_keys(&self) -> Vec<(&Key, Option<Caret>)> {
@@ -350,6 +472,21 @@ impl Engine {
             .iter()
             .map(|pending| (&pending.key, pending.caret))
             .collect()
+    }
+
+    /// The submitted line stands on the screen as it was guessed.
+    fn credit(&mut self, now: Duration, count: usize) {
+        let Some(id) = self.lock.as_ref().map(|lock| lock.prompt.id) else {
+            return;
+        };
+        for pending in self.pending.iter().take(count) {
+            if let (Some(edit), true) = (pending.edit, pending.state.is_some()) {
+                self.learned.right(id, edit);
+            }
+            if pending.drawn && pending.whole {
+                self.counters.confirm(now.saturating_sub(pending.at));
+            }
+        }
     }
 
     /// Counts a drawn guess that did not come true, once per withdrawal.
@@ -391,7 +528,11 @@ impl Engine {
     fn settled(&self, pending: &Pending) -> Option<Duration> {
         let (keys, at) = self.received;
         if pending.number <= keys {
-            return Some(at + REDRAW);
+            return Some(at + self.redraw(pending));
+        }
+        // Where receipts come, a key without one is still on its way.
+        if keys > 0 {
+            return None;
         }
         // Without a receipt, only a server that was heard since can have
         // ignored the key; otherwise the network is slow.
@@ -408,12 +549,18 @@ impl Engine {
 
     /// The oldest key was received and changed nothing.
     fn swallowed(&mut self, now: Duration) {
+        if let Some(shown) = self.shown_already(self.surely_contained(now)) {
+            self.confirm(now, shown, false);
+        }
         let count = self.surely_contained(now);
+        if count == 0 {
+            return;
+        }
         if let Some(lock) = &mut self.lock
             && self
                 .pending
                 .front()
-                .is_some_and(|pending| matches!(pending.key, Key::Text(_)))
+                .is_some_and(|pending| boxes::typed(&lock.field, pending))
         {
             // Typing does not show here (a password, a command mode).
             lock.proven = false;
@@ -421,7 +568,9 @@ impl Engine {
         }
         if count == self.pending.len() {
             self.relock(now, false);
-            return;
+            if self.pending.len() < count {
+                return;
+            }
         }
         self.blame(count);
         self.pending.drain(..count);
@@ -446,13 +595,17 @@ impl Engine {
             return;
         }
         let id = lock.prompt.id;
+        let boxed = matches!(lock.field.wrap, Wrap::Box(_));
         let learned = &self.learned;
         let mut shown = None;
         for pending in &mut self.pending {
             let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
                 break;
             };
-            if !learned.reliable(id, edit) {
+            // A box shows what is typed into it: what was typed before it
+            // came up may have been meant for something that does not.
+            let meant = !boxed || pending.home == Some(id);
+            if !meant || !learned.reliable(id, edit, boxed) {
                 break;
             }
             pending.drawn = true;
@@ -461,6 +614,15 @@ impl Engine {
         if let Some(state) = shown {
             self.overlay = draw::overlay(&self.grid, lock, state);
         }
+    }
+}
+
+/// A key as the pieces a program may show it in.
+fn pieces(key: &Key) -> Vec<Key> {
+    let one = |c: char| Key::Text(c.to_string());
+    match key {
+        Key::Text(text) if text.chars().nth(1).is_some() => text.chars().map(one).collect(),
+        _ => vec![key.clone()],
     }
 }
 

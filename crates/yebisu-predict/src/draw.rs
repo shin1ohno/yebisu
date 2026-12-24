@@ -3,8 +3,9 @@
 use crate::{
     Key, Overlay, OverlayCell, Style,
     apply::State,
-    engine::Lock,
-    field::{Field, faint},
+    boxed,
+    engine::{Lock, sent_copies},
+    field::{Field, Wrap, faint},
     grid::{Caret, CaretKind, Grid},
     line::Line,
 };
@@ -13,7 +14,16 @@ use std::ops::RangeInclusive;
 /// The state of `states` that the screen shows, or `None`. States are
 /// compared where they differ from each other: their text, the caret, and
 /// the cells any of them would leave blank.
-pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> Option<usize> {
+pub(crate) fn fit(
+    grid: &Grid,
+    caret: Caret,
+    lock: &Lock,
+    states: &[&State],
+    fixed: bool,
+) -> Option<usize> {
+    if let Wrap::Box(shape) = lock.field.wrap {
+        return boxed::fit(shape, grid, caret, states);
+    }
     let laid: Vec<_> = states
         .iter()
         .map(|state| lock.field.lay(&state.line, grid.rows))
@@ -31,6 +41,9 @@ pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> 
             return false;
         }
         let shift = i32::from(caret.y) - i32::from(laid.caret.1);
+        if fixed && shift != 0 {
+            return false;
+        }
         let row = |y: u16| u16::try_from(i32::from(y) + shift).ok();
         let same = state
             .line
@@ -62,19 +75,47 @@ pub(crate) fn fit(grid: &Grid, caret: Caret, lock: &Lock, states: &[&State]) -> 
     })
 }
 
+/// How often `line`, if something is typed on it, stands above the caret.
+pub(crate) fn copies(grid: &Grid, caret: Caret, field: Field, line: &Line) -> usize {
+    if let Wrap::Box(shape) = field.wrap {
+        return sent_copies(grid, shape, line);
+    }
+    let Some(laid) = field.lay(line, grid.rows) else {
+        return 0;
+    };
+    if line.glyphs.len() <= line.floor {
+        return 0;
+    }
+    let tall = laid.end.1 - field.top;
+    (0..caret.y.saturating_sub(tall))
+        .filter(|top| {
+            line.glyphs
+                .iter()
+                .zip(&laid.places)
+                .all(|(glyph, &(x, y))| {
+                    grid.slot(x, y - field.top + top)
+                        .is_some_and(|slot| same_symbol(slot.sym.as_str(), glyph.sym.as_str()))
+                })
+        })
+        .count()
+}
+
 fn same_symbol(shown: &str, guessed: &str) -> bool {
     shown == guessed || (shown.trim().is_empty() && guessed.trim().is_empty())
 }
 
 /// `state` as the screen has it: the server's own styles, nothing guessed.
 pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
+    if let Wrap::Box(shape) = field.wrap {
+        return shape.confirmed(grid, state);
+    }
     if let Some(laid) = field.lay(&state.line, grid.rows) {
         for (glyph, &(x, y)) in state.line.glyphs.iter_mut().zip(&laid.places) {
             glyph.guess = false;
             if let Some(slot) = grid.slot(x, y) {
                 glyph.style = slot.style;
                 if (x, y) == laid.caret {
-                    glyph.style.modifier &= !Style::REVERSED;
+                    glyph.style = under_caret(grid, slot.style);
                 }
             }
         }
@@ -85,6 +126,29 @@ pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
         state.ghost = found.ghost;
     }
     state
+}
+
+/// The look the text under the caret has without the caret.
+pub(crate) fn under_caret(grid: &Grid, style: Style) -> Style {
+    let Some(Caret {
+        x,
+        y,
+        kind: CaretKind::Drawn(look),
+        ..
+    }) = grid.caret
+    else {
+        return style;
+    };
+    if look.reversed() {
+        return Style {
+            modifier: style.modifier & !Style::REVERSED,
+            ..style
+        };
+    }
+    // Colours already swapped by the server: as the text before it.
+    x.checked_sub(1)
+        .and_then(|x| grid.slot(x, y))
+        .map_or_else(Style::default, |slot| slot.style)
 }
 
 pub(crate) struct Echo {
@@ -141,10 +205,16 @@ pub(crate) fn echoed(
 
 /// The cells in which `state` differs from the confirmed screen.
 pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay> {
+    if let Wrap::Box(shape) = lock.field.wrap {
+        return shape.overlay(grid, lock.caret, state);
+    }
     let base = lock.field.lay(&lock.base.line, grid.rows)?;
     let laid = lock.field.lay(&state.line, grid.rows)?;
     let mut cells = Vec::new();
-    let drawn_caret = lock.caret.kind == CaretKind::Drawn;
+    let look = match lock.caret.kind {
+        CaretKind::Drawn(look) => Some(look),
+        CaretKind::Hardware => None,
+    };
     let mut put = |x: u16, y: u16, symbol: &str, style: Style, width: u8, unconfirmed: bool| {
         let same = grid.slot(x, y).is_some_and(|slot| {
             same_symbol(slot.sym.as_str(), symbol) && slot.style == style && !slot.spacer
@@ -161,8 +231,14 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         }
     };
     let caret_style = |mut style: Style, at: (u16, u16)| {
-        if drawn_caret && at == laid.caret {
-            style.modifier |= Style::REVERSED;
+        if at == laid.caret
+            && let Some(look) = look
+        {
+            if look.reversed() {
+                style.modifier |= Style::REVERSED;
+            } else {
+                style = look;
+            }
         }
         style
     };
@@ -187,7 +263,7 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         );
         x += u16::from(glyph.width);
     }
-    if drawn_caret && laid.caret == laid.end && state.ghost.is_empty() {
+    if look.is_some() && laid.caret == laid.end && state.ghost.is_empty() {
         put(x, y, " ", caret_style(Style::default(), (x, y)), 1, false);
         x += 1;
     }
@@ -215,8 +291,12 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
             break;
         }
         for x in from..to {
-            if !grid.blank(x, row) || grid.slot(x, row).is_some_and(|slot| slot.style.reversed()) {
+            let caret = look.is_some() && (x, row) == (lock.caret.x, lock.caret.y);
+            if caret || !grid.blank(x, row) {
                 let mut style = grid.slot(x, row).map(|slot| slot.style).unwrap_or_default();
+                if caret {
+                    style = under_caret(grid, style);
+                }
                 style.modifier = 0;
                 put(x, row, " ", style, 1, false);
             }

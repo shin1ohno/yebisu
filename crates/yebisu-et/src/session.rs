@@ -59,9 +59,13 @@ pub struct Timing {
     /// How long a write waits for room in the resend buffer
     /// (F:sheprd-core-client/src/connection.rs:32).
     pub write_wait: Duration,
-    /// How often a read without data returns `TimedOut`
+    /// How long a read without data waits before it returns `TimedOut` while
+    /// the stream's caller has never nudged it, or holds it lively
     /// (F:sheprd-core-client/src/connection.rs:30).
     pub poll: Duration,
+    /// The same for a caller that nudges ([`crate::stream::EtHandle::nudge`]):
+    /// only how late a nudge it forgot is made good.
+    pub idle: Duration,
 }
 
 impl Default for Timing {
@@ -73,6 +77,7 @@ impl Default for Timing {
             retry: Duration::from_secs(1),
             write_wait: Duration::from_secs(5),
             poll: Duration::from_millis(10),
+            idle: Duration::from_secs(1),
         }
     }
 }
@@ -146,6 +151,8 @@ pub struct Session {
     reply: Vec<u8>,
     catchup: Option<Catchup>,
     output: VecDeque<u8>,
+    /// The reader made room in a full output since the clocks last ran.
+    drained: bool,
     stderr: VecDeque<u8>,
     exit_status: Option<i32>,
     end: Option<Error>,
@@ -193,6 +200,7 @@ impl Session {
             reply: Vec::new(),
             catchup: None,
             output: VecDeque::new(),
+            drained: false,
             stderr: VecDeque::new(),
             exit_status: None,
             end: None,
@@ -252,12 +260,24 @@ impl Session {
         self.lose(error);
     }
 
-    /// Runs the clocks and seals what is waiting. Call it whenever time has
-    /// passed, at least every `Timing::poll`.
+    /// Runs the clocks and seals what is waiting. Call it at
+    /// [`Session::next_deadline`] at the latest, and after anything that
+    /// gives the session work: bytes received, input written, a probe, a
+    /// kill, or a read that [`Session::drained`] a full output. It needs no
+    /// other calls: between those, nothing changes.
     pub fn poll(&mut self, now: Instant) {
         if let Err(error) = self.tick(now) {
             self.lose(error);
         }
+    }
+
+    /// When the clocks next need [`Session::poll`]; `None` without a
+    /// connection. A connected session always has one.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.deadline
+            .into_iter()
+            .chain(self.keepalive.deadline())
+            .min()
     }
 
     /// Bytes to write to the current socket.
@@ -290,11 +310,19 @@ impl Session {
 
     /// Moves standard output into `buf`; returns how many bytes it moved.
     pub fn read_output(&mut self, buf: &mut [u8]) -> usize {
+        let full = self.output.len() >= OUTPUT_LIMIT;
         let count = buf.len().min(self.output.len());
         for (slot, byte) in buf.iter_mut().zip(self.output.drain(..count)) {
             *slot = byte;
         }
+        self.drained |= full && self.output.len() < OUTPUT_LIMIT && self.attached();
         count
+    }
+
+    /// Whether the reader made room in a full output since the last
+    /// [`Session::poll`], which reads the socket again.
+    pub fn drained(&self) -> bool {
+        self.drained
     }
 
     /// Sends one KEEP_ALIVE as soon as the connection is confirmed, for
@@ -542,14 +570,17 @@ impl Session {
         if !self.attached() {
             return Ok(());
         }
+        let drained = std::mem::take(&mut self.drained);
         if self.output.len() >= OUTPUT_LIMIT {
             // The session waits on its reader, not on etserver, and does not
             // read the socket meanwhile, so neither clock may run out.
-            self.keepalive.received(now);
-            if self.deadline.is_some() {
-                self.deadline = Some(now + self.timing.handshake);
-            }
+            self.restart_clocks(now);
             return Ok(());
+        }
+        if drained {
+            // The reader held the output until just now: the clocks' deadlines
+            // are from the last look, when it was still full.
+            self.restart_clocks(now);
         }
         if let Some(deadline) = self.deadline
             && now >= deadline
@@ -577,6 +608,14 @@ impl Session {
             self.seal(ClientPacket::KillSession)?;
         }
         Ok(())
+    }
+
+    /// Gives etserver its whole time again.
+    fn restart_clocks(&mut self, now: Instant) {
+        self.keepalive.received(now);
+        if self.deadline.is_some() {
+            self.deadline = Some(now + self.timing.handshake);
+        }
     }
 
     fn seal(&mut self, packet: ClientPacket<'_>) -> Result<()> {
@@ -612,6 +651,7 @@ impl Session {
         self.phase = Phase::Detached;
         self.deadline = None;
         self.live = false;
+        self.drained = false;
         self.keepalive.stop();
         self.transmit.clear();
         self.received.clear();
