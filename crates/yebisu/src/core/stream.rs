@@ -20,16 +20,19 @@ use frames::Frames;
 use std::{
     io::{self, Read, Write},
     os::fd::AsFd,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use wake::Wake;
 
 /// The longest a read waits when nothing comes and nobody nudges it.
-pub(super) const IDLE: Duration = Duration::from_secs(2);
-/// How long a read waits while a call's frame is on its way to the queue: the
-/// client queues it and waits for the answer in one function, so nobody can
-/// nudge in between. Two or three such reads a call.
+pub(crate) const IDLE: Duration = Duration::from_secs(2);
+/// How long a read of a socket waits while a call's frame is on its way to
+/// the queue: the client queues it and waits for the answer in one function,
+/// so nobody can nudge in between. Two or three such reads a call.
 const CALLING: Duration = Duration::from_millis(1);
 
 /// Ends the read a connection's thread waits in, so that it writes what is
@@ -37,8 +40,8 @@ const CALLING: Duration = Duration::from_millis(1);
 pub(crate) trait Nudge: Send + Sync {
     /// Frames were queued or the connection was told to stop. Never waits.
     fn nudge(&self);
-    /// Holds the thread ready for the frame of a blocking call about to
-    /// start; dropped when the call returned.
+    /// Keeps the reads short, the one that waits too, until the guard is
+    /// dropped: for the frame of a blocking call about to start ([`Calls`]).
     fn lively(&self) -> Lively;
 }
 
@@ -69,6 +72,8 @@ pub(super) type Listener = Arc<OnceLock<Signal>>;
 pub(super) struct Announced<S> {
     inner: S,
     listener: Listener,
+    calls: Arc<Calls>,
+    sent: Frames,
     received: Frames,
     /// Stream frames arrived in the last read. The client hands them over
     /// after that read returned and before it calls the stream again.
@@ -76,10 +81,12 @@ pub(super) struct Announced<S> {
 }
 
 impl<S> Announced<S> {
-    pub(super) fn new(inner: S, listener: Listener) -> Self {
+    pub(super) fn new(inner: S, listener: Listener, calls: Arc<Calls>) -> Self {
         Self {
             inner,
             listener,
+            calls,
+            sent: Frames::default(),
             received: Frames::default(),
             fresh: false,
         }
@@ -115,7 +122,12 @@ impl<S: Write> Write for Announced<S> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         // The write that follows a read may take long; the frames are there.
         self.announce();
-        self.inner.write(bytes)
+        let count = self.inner.write(bytes)?;
+        let calls = self.sent.pass(bytes.get(..count).unwrap_or_default()).calls;
+        if calls > 0 {
+            self.calls.sent(calls);
+        }
+        Ok(count)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -131,33 +143,73 @@ impl<S> Drop for Announced<S> {
     }
 }
 
+/// The blocking calls of a connection. Each holds its thread ready until the
+/// call's frame is out, not until the answer: on a slow network the thread
+/// sleeps in between.
+#[derive(Default)]
+pub(super) struct Calls(Mutex<Book>);
+
+#[derive(Default)]
+struct Book {
+    running: u64,
+    started: u64,
+    /// Of those started, the ones whose frame is out.
+    written: u64,
+    held: Option<Lively>,
+}
+
+impl Calls {
+    fn book(&self) -> MutexGuard<'_, Book> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Call it before the call, and drop what it returns after.
+    pub(super) fn begin(self: &Arc<Self>, nudge: &dyn Nudge) -> Calling {
+        let mut book = self.book();
+        book.running += 1;
+        book.started += 1;
+        // Each call anew: a guard taken before may have ended a read already.
+        let earlier = book.held.replace(nudge.lively());
+        drop(book);
+        drop(earlier);
+        Calling(Arc::clone(self))
+    }
+
+    /// The frames of `calls` calls went out.
+    fn sent(&self, calls: u64) {
+        let mut book = self.book();
+        // A frame of a call that timed out in the queue counts for none.
+        book.written = book.started.min(book.written + calls);
+        if book.written == book.started {
+            book.held = None;
+        }
+    }
+}
+
+/// A call that runs ([`Calls::begin`]).
+pub(super) struct Calling(Arc<Calls>);
+
+impl Drop for Calling {
+    fn drop(&mut self) {
+        let mut book = self.0.book();
+        book.running = book.running.saturating_sub(1);
+        if book.running == 0 {
+            // A call that failed before it queued a frame has none to wait
+            // for.
+            book.written = book.started;
+            book.held = None;
+        }
+    }
+}
+
 /// What the threads that queue frames share with the one that writes them.
 #[derive(Clone)]
 pub(super) struct Line(Arc<Shared>);
 
 struct Shared {
     wake: Wake,
-    calls: Mutex<Calls>,
-}
-
-/// Blocking calls, and those of them whose frame is out.
-#[derive(Default)]
-struct Calls {
-    running: u64,
-    started: u64,
-    written: u64,
-}
-
-impl Shared {
-    fn calls(&self) -> MutexGuard<'_, Calls> {
-        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether a call's frame is still to be written.
-    fn calling(&self) -> bool {
-        let calls = self.calls();
-        calls.written < calls.started
-    }
+    /// Guards of [`Nudge::lively`] that live.
+    lively: AtomicUsize,
 }
 
 impl Nudge for Line {
@@ -166,26 +218,17 @@ impl Nudge for Line {
     }
 
     fn lively(&self) -> Lively {
-        let mut calls = self.0.calls();
-        calls.running += 1;
-        calls.started += 1;
-        drop(calls);
+        self.0.lively.fetch_add(1, Ordering::AcqRel);
         self.0.wake.wake();
-        Lively::new(Calling(Arc::clone(&self.0)))
+        Lively::new(Held(Arc::clone(&self.0)))
     }
 }
 
-struct Calling(Arc<Shared>);
+struct Held(Arc<Shared>);
 
-impl Drop for Calling {
+impl Drop for Held {
     fn drop(&mut self) {
-        let mut calls = self.0.calls();
-        calls.running = calls.running.saturating_sub(1);
-        if calls.running == 0 {
-            // A call that failed before it queued a frame has none to wait
-            // for.
-            calls.written = calls.started;
-        }
+        self.0.lively.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -195,7 +238,6 @@ pub(super) struct EventStream<S> {
     inner: S,
     line: Arc<Shared>,
     idle: Duration,
-    sent: Frames,
     /// Bytes went out since the last read: more frames may wait behind the
     /// client's batch, so the next read does not sleep.
     wrote: bool,
@@ -205,13 +247,12 @@ impl<S> EventStream<S> {
     pub(super) fn new(inner: S, idle: Duration) -> io::Result<(Self, Line)> {
         let line = Arc::new(Shared {
             wake: Wake::new()?,
-            calls: Mutex::default(),
+            lively: AtomicUsize::new(0),
         });
         let stream = Self {
             inner,
             line: Arc::clone(&line),
             idle,
-            sent: Frames::default(),
             wrote: false,
         };
         Ok((stream, Line(line)))
@@ -223,7 +264,7 @@ impl<S: Read + AsFd> Read for EventStream<S> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         let timeout = if std::mem::take(&mut self.wrote) {
             Duration::ZERO
-        } else if self.line.calling() {
+        } else if self.line.lively.load(Ordering::Acquire) > 0 {
             CALLING
         } else {
             self.idle
@@ -240,12 +281,6 @@ impl<S: Write> Write for EventStream<S> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let count = self.inner.write(bytes)?;
         self.wrote = true;
-        let calls = self.sent.pass(bytes.get(..count).unwrap_or_default()).calls;
-        if calls > 0 {
-            let mut line = self.line.calls();
-            // A frame of a call that timed out in the queue counts for none.
-            line.written = line.started.min(line.written + calls);
-        }
         Ok(count)
     }
 

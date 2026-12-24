@@ -5,7 +5,7 @@
 use super::{
     history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES},
     signal::Signal,
-    stream::{Announced, Carried, EventStream, IDLE, Listener, Nudge},
+    stream::{Announced, Calls, Carried, EventStream, IDLE, Listener, Nudge},
 };
 use crate::et::transport::Carrying;
 use serde_json::Value;
@@ -36,6 +36,7 @@ struct Inner {
     history: u32,
     nudge: Arc<dyn Nudge>,
     listener: Listener,
+    calls: Arc<Calls>,
     // After `client`, whose drop only sets the flag its thread reads next.
     _closed: NudgeOnDrop,
 }
@@ -72,11 +73,11 @@ impl Backend {
         stream: impl Read + Write + Send + 'static,
         nudge: Arc<dyn Nudge>,
     ) -> crate::Result<Self> {
-        let listener = Listener::default();
-        let core = Core::over(Announced::new(stream, Arc::clone(&listener)))?;
+        let (listener, calls) = (Listener::default(), Arc::<Calls>::default());
+        let stream = Announced::new(stream, Arc::clone(&listener), Arc::clone(&calls));
         Ok(Self::new(
-            core,
-            (nudge, listener),
+            Core::over(stream)?,
+            (nudge, listener, calls),
             (CORE_SCROLLBACK_LINES, CORE_ATTACH_HISTORY_LINES),
         ))
     }
@@ -96,15 +97,16 @@ impl Backend {
         T: Read + Write + Send + 'static,
     {
         let (stream, line) = EventStream::new(socket, idle)?;
-        let listener = Listener::default();
-        let stream = Announced::new(layer(Box::new(stream)), Arc::clone(&listener));
+        let (listener, calls) = (Listener::default(), Arc::<Calls>::default());
+        let stream = layer(Box::new(stream));
+        let stream = Announced::new(stream, Arc::clone(&listener), Arc::clone(&calls));
         let core = Core::over(stream)?;
-        Ok(Self::new(core, (Arc::new(line), listener), policy))
+        Ok(Self::new(core, (Arc::new(line), listener, calls), policy))
     }
 
     fn new(
         core: Core,
-        (nudge, listener): (Arc<dyn Nudge>, Listener),
+        (nudge, listener, calls): (Arc<dyn Nudge>, Listener, Arc<Calls>),
         (scrollback, history): (usize, u32),
     ) -> Self {
         Self(Arc::new(Inner {
@@ -114,6 +116,7 @@ impl Backend {
             _closed: NudgeOnDrop(Arc::clone(&nudge)),
             nudge,
             listener,
+            calls,
         }))
     }
 
@@ -158,7 +161,7 @@ impl Backend {
     // worker threads only.
 
     fn call<T>(&self, call: impl FnOnce(&CoreBackend) -> Result<T>) -> Result<T> {
-        let _lively = self.0.nudge.lively();
+        let _calling = self.0.calls.begin(self.0.nudge.as_ref());
         call(&self.0.client)
     }
 

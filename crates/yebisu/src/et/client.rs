@@ -35,6 +35,9 @@ use yebisu_et::{
 const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(10);
 /// How long one TCP dial of etserver may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest a read waits that nobody ends. Nothing relies on it: whoever
+/// queues a frame nudges (`core/backend.rs`). As long as over SSH.
+const IDLE: Duration = crate::core::STREAM_IDLE;
 /// The bootstrap channel's output is read this much at a time.
 const READ_CHUNK: usize = 4096;
 
@@ -55,7 +58,10 @@ impl Start for Client {
         let channel = open(bootstrap::COMMAND)?;
         let (client_id, passkey) = read_id_passkey(channel, Instant::now() + BOOTSTRAP_DEADLINE)?;
         let seconds = i32::try_from(disconnect_timeout.as_secs()).unwrap_or(i32::MAX);
-        let timing = Timing::default();
+        let timing = Timing {
+            idle: IDLE,
+            ..Timing::default()
+        };
         let session = Session::new(
             client_id,
             passkey,
