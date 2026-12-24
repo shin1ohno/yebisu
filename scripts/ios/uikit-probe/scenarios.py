@@ -131,6 +131,10 @@ REPEAT = [
     ("E9.repeat.ja-letter", JA, "@hold:a:1.2 return"),
     ("E9.repeat.ko-letter", KO, "@hold:k:1.2 return"),
     ("E9.two-keys", EN, "@down:a @wait:60 @down:b @wait:60 @up:a @wait:60 @up:b c"),
+    # A6 of docs/input-core.md: which key repeats while two are down, and after either is released.
+    ("E9.hold-second", EN, "@down:a @wait:900 @down:b @wait:900 @up:b @wait:900 @up:a c"),
+    ("E9.hold-release-first", EN, "@down:a @wait:900 @down:b @wait:300 @up:a @wait:900 @up:b c"),
+    ("E9.hold-shift", EN, "@down:a @wait:900 @down:shift @wait:600 @up:shift @wait:600 @up:a c"),
     ("E9.rollover.ja", JA, "@down:n @wait:30 @down:i @wait:30 @up:n @wait:30 @up:i @wait:300 return"),
 ]
 KANA_KEYS = [("E2.kana.return", KANA, "t s u space return return"), ("E2.kana.escape", KANA, "t s u escape escape")]
@@ -143,8 +147,8 @@ COMMANDS = [
 LANGUAGES = (JA, KO, PINYIN, ZHUYIN)
 # In the order of what the input core needs first.
 HARDWARE = [
-    *E1, *commits(JA), *commits(KO), *changes(JA), *places(JA), *places(EN), *CONSUME, *DEAD, *LAYOUT,
-    *commits(PINYIN), *commits(ZHUYIN), *swaps(JA), *swaps(EN), *REPEAT, *LANGUAGE, *COMMANDS, *KANA_KEYS,
+    *E1, *CONSUME, *REPEAT, *commits(JA), *commits(KO), *changes(JA), *places(JA), *places(EN), *DEAD, *LAYOUT,
+    *commits(PINYIN), *commits(ZHUYIN), *swaps(JA), *swaps(EN), *LANGUAGE, *COMMANDS, *KANA_KEYS,
     *changes(KO), *places(KO), *changes(PINYIN), *places(PINYIN), *swaps(KO), *swaps(PINYIN),
 ]
 # typeKey is slower and cannot hold a key: one of each kind, to compare the two routes.
