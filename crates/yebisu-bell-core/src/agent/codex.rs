@@ -38,7 +38,7 @@ pub struct Request {
 
 #[derive(Clone)]
 enum Kinds {
-    Command(Command),
+    Command(Box<Command>),
     FileChange(FileChange),
     UserInput(UserInput),
 }
