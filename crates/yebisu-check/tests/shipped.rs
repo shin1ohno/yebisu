@@ -34,7 +34,9 @@ fn good(id: &str) -> Tape {
             .presses("backspace")
             .presses("enter")
             .answer("lines", "one_each"),
-        "keys.text" => start().types("fresh-156; Kilo (maru), ok?"),
+        "keys.text" => start()
+            .types("fresh-156; Kilo (maru), ok?")
+            .answer("typed", "each_once"),
         "keys.emoji" => start().commit("🍊", false, true).got_text("🍊"),
         "keys.cat" => ["left", "right", "up", "down", "ctrl-c"]
             .into_iter()
@@ -282,6 +284,52 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
     assert!(tried > 500, "only {tried} breaks");
 }
 
+/// Any other input that joins a good gesture, wherever it comes: a letter, a
+/// piece of an emoji, a key, a release that nobody asked for, a paste.
+#[test]
+fn no_input_too_much_lets_a_gesture_pass() {
+    let key = |chord: &str, phase| Received::Key {
+        chord: chord.into(),
+        phase,
+    };
+    let mut extra: Vec<Received> = ["a", " ", "💻", "\u{fffd}", "文", "\n"]
+        .into_iter()
+        .map(|text| Received::Text(text.into()))
+        .collect();
+    for chord in ["a", "g", "up", "enter", "escape", "ctrl-c"] {
+        extra.push(key(chord, KeyPhase::Down));
+        extra.push(key(chord, KeyPhase::Up));
+    }
+    extra.push(key("enter", KeyPhase::Repeat));
+    extra.push(Received::Paste("x".into()));
+    extra.push(Received::Raw("1B".into()));
+    for gesture in &shipped().gestures {
+        let good = good(&gesture.id);
+        let mut pane = support::at("h1/p1");
+        for (index, event) in good.events.iter().enumerate() {
+            if let Event::Received { at, .. } = &event.event {
+                pane = at.clone();
+            }
+            for what in &extra {
+                let mut tape = good.clone();
+                let mut added = event.clone();
+                added.event = Event::Received {
+                    at: pane.clone(),
+                    what: what.clone(),
+                };
+                tape.events.insert(index + 1, added);
+                assert!(
+                    verdicts(gesture, &tape)
+                        .iter()
+                        .any(|verdict| *verdict != Verdict::Pass),
+                    "{}: {what:?} after event {index} passes",
+                    gesture.id
+                );
+            }
+        }
+    }
+}
+
 /// The owner reports another sight, or did not look.
 #[test]
 fn no_other_answer_lets_a_gesture_pass() {
@@ -407,6 +455,45 @@ fn known_kinds_of_defects_are_found() {
                 .up("up")
                 .got_key("up", KeyPhase::Up),
             &["dc-p4/3.8", "dc-p4/4.4"],
+        ),
+        (
+            "the repeats stop while the arrow is still held",
+            "keys.arrow_held",
+            {
+                let mut tape = start().holds("up", 30);
+                let released = tape.events.len() - 2;
+                for event in &mut tape.events[released..] {
+                    event.ms += 800;
+                }
+                tape
+            },
+            &["dc-p4/3.8", "dc-p4/3.9"],
+        ),
+        (
+            "UIKit never delivered a press, and the owner typed it again",
+            "keys.text",
+            start()
+                .types("fresh-15; ")
+                .presses("backspace")
+                .presses("backspace")
+                .types("6; Kilo (maru), ok?")
+                .answer("typed", "missing"),
+            &["dc-p4/2.6", "s156/mx-1.1"],
+        ),
+        (
+            "typed without the tap that P4 asks for",
+            "keys.printf",
+            good("keys.printf").without(|event| matches!(event, Event::Touch { .. })),
+            &["dc-p4/2.3", "dc-p4/2.4"],
+        ),
+        (
+            "a part of the emoji arrives a second time",
+            "keys.emoji",
+            start()
+                .commit("👩‍🌾", false, true)
+                .got_text("👩‍🌾")
+                .got_text("🌾"),
+            &["dc-p4/2.7"],
         ),
         (
             "releases are reported to a program that did not ask",
@@ -580,6 +667,28 @@ fn the_catalog_keeps_its_promises() {
             }
         }
     }
+}
+
+/// On a Japanese keyboard Option and the `¥` key type the backslash.
+#[test]
+fn a_japanese_keyboard_settles_the_first_line_too() {
+    let mut tape = good("keys.printf");
+    for event in &mut tape.events {
+        if let Event::Key { chord, .. } = &mut event.event
+            && chord == "\\"
+        {
+            *chord = "alt-¥".into();
+        }
+    }
+    let catalog = shipped();
+    let Some(gesture) = catalog.gestures.iter().find(|g| g.id == "keys.printf") else {
+        panic!("no such gesture")
+    };
+    let verdicts = verdicts(gesture, &tape);
+    assert!(
+        verdicts.iter().all(|verdict| *verdict == Verdict::Pass),
+        "{verdicts:#?}"
+    );
 }
 
 /// The Return that should have confirmed the old text comes when yebisu has
