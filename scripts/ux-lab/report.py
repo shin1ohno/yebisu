@@ -61,7 +61,7 @@ def side(records):
             'missed': clean(mean(one.get('missed', 0) for one in records), 3),
             'dead_taps': clean(mean(one.get('errors', {}).get('dead_taps', 0) for one in records), 3),
             'wrong_taps': clean(mean(one.get('errors', {}).get('wrong_taps', 0) for one in records), 3),
-            'unfinished': sum(not stats.finished(one) for one in records)}
+            'finished': clean(mean(stats.finished(one) for one in records), 3)}
 
 
 class Round:
@@ -69,6 +69,10 @@ class Round:
 
     def __init__(self, night, entry, records):
         self.night, self.records = night, records
+        self.weights = stats.doable(night['weights'], records.values())
+        #: Tasks the simulated user finishes with no design at all.
+        self.undone = [task for task, weight in night['weights'].items() if weight and not self.weights[task]
+                       and any(record['task'] == task for record in records.values())]
         self.used = [tuple(setting) for setting in entry['used']]
         deep = entry.get('deep', {})
         self.deep, self.further = set(deep.get('designs', [])), [tuple(one) for one in deep.get('used', [])]
@@ -91,7 +95,7 @@ class Round:
     def judge(self, key, against=None, keep=lambda setting: True, draws=2000):
         rows = self.rows(key, against, keep)
         rng = stats.seeded('report', self.night['night'], key, against)
-        return stats.judge(stats.Sample(rows, self.night['weights']), rng, draws)
+        return stats.judge(stats.Sample(rows, self.weights), rng, draws)
 
     def tasks(self, key):
         """Before and after, task by task."""
@@ -103,7 +107,7 @@ class Round:
                           'before': side([self.records[('baseline', nights.BASELINE, *one)] for one in settings]),
                           'after': side([self.records[('lab', key, *one)] for one in settings]),
                           **{name: ratio(judged[name]) for name in stats.RATIOS},
-                          'worse': judged['worse']})
+                          'measured': task not in self.undone, 'worse': judged['worse']})
         return found
 
     def parts(self, key, by):
@@ -206,7 +210,7 @@ def build(folder):
         'modelled': MODELLED, 'night': night['night'], 'made': datetime.date.today().isoformat(),
         'commit': night['commit'], 'baseline': night['baseline'], 'weights': night['weights'],
         'goal': {'time': 1 / 3, 'taps': 1 / 2, 'errors_margin': stats.MARGIN, 'level': stats.LEVEL},
-        'rounds': counts, 'failed': failures(night, folder),
+        'rounds': counts, 'failed': failures(night, folder), 'undone_tasks': last.undone if last else [],
         'notes': [*night['notes'], *(note for one in night['rounds'] for note in one.get('notes', [])),
                   *(['the lab gives no idle_seconds: the seconds of a task include the time before anybody waited']
                     if last and not any('idle_seconds' in one for one in last.records.values()) else [])],
@@ -296,14 +300,19 @@ def design_text(design):
 
 
 def task_table(value, before, after):
-    lines = [f'| Task | weight | taps + keys {before} | {after} | ratio | seconds {before} | {after} | ratio '
-             f'| errors {before} | {after} | missed {before} | {after} |',
-             '|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|']
+    lines = [f'Each pair is {before} → {after}, the mean of a run.', '',
+             '| Task | weight | taps + keys | ratio | seconds | ratio | errors | missed | goal reached |',
+             '|---|--:|--:|--:|--:|--:|--:|--:|--:|']
     for one in value['tasks']:
         old, new = one['before'], one['after']
-        lines.append(f'| {one["task"]} | {one["weight"]:g} | {old["taps"]:.1f} | {new["taps"]:.1f} | {shown(one["taps"])} '
-                     f'| {old["seconds"]:.1f} | {new["seconds"]:.1f} | {shown(one["time"])} '
-                     f'| {old["errors"]:.2f} | {new["errors"]:.2f} | {old["missed"]:.2f} | {new["missed"]:.2f} |')
+        ratios = [shown(one['taps']), shown(one['time'])] if one['measured'] else ['not measured'] * 2
+        lines.append(f'| {one["task"]} | {one["weight"]:g} | {old["taps"]:.1f} → {new["taps"]:.1f} | {ratios[0]} '
+                     f'| {old["seconds"]:.1f} → {new["seconds"]:.1f} | {ratios[1]} '
+                     f'| {old["errors"]:.2f} → {new["errors"]:.2f} | {old["missed"]:.2f} → {new["missed"]:.2f} '
+                     f'| {old["finished"]:.0%} → {new["finished"]:.0%} |')
+    if value['undone_tasks']:
+        lines += ['', 'Not measured, and in no total, because the simulated user finishes them with no design: '
+                  + ', '.join(value['undone_tasks']) + '.']
     return lines
 
 

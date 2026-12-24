@@ -46,6 +46,14 @@ def errors(record):
     return sum(counts.get(name, 0) for name in ERRORS) + (not finished(record))
 
 
+def doable(weights, records):
+    """The weights without the tasks that nobody finished with any design: the
+    simulated user cannot do them, so they say nothing of a design. Kept in,
+    each would pull every ratio towards 1."""
+    done = {record['task'] for record in records if finished(record)}
+    return {task: weight if task in done else 0.0 for task, weight in weights.items()}
+
+
 def compare(record, base):
     """One run against the baseline's run of the same setting, by METRICS."""
     ends, base_ends = finished(record), finished(base)

@@ -178,6 +178,23 @@ class Void(Folder):
         self.assertTrue(any('did not reach the goal' in why for why in value['void']))
 
 
+class Undone(Folder):
+    def test_a_task_nobody_can_do_dilutes_nothing_and_is_named(self):
+        class Clumsy(fake_lab.Truth):
+            def record(self, job):
+                lost = {'done': False, 'seconds': 0.0, 'taps': 0, 'keys': 0} if job['task'] in ('find', 'compare') else {}
+                return {**super().record(job), **lost}
+        named = {**fake_lab.CONTROLS, 'planted': {'design': PLANTED, 'role': 'idea'}}
+        self.plan(30, named=named, sizes=[12, 8, 4], seeds=(1, 2, 12, 24))
+        self.rounds(fake_lab.Runner(Clumsy([*fake_lab.BAD, *GOOD], errors=0.05)))
+        value = report.make(self.folder)
+        self.assertEqual(value['undone_tasks'], ['find', 'compare'])
+        self.assertAlmostEqual(value['ranking'][0]['time']['ratio'], 0.3, delta=0.04)
+        text = (self.folder / 'report.md').read_text()
+        self.assertIn('finishes them with no design: find, compare.', text)
+        self.assertEqual(text.count('| not measured | '), 4)
+
+
 class Losses(Folder):
     def test_shards_give_the_same_night_as_one_machine(self):
         self.plan(40, sizes=[12, 8, 4])
@@ -317,7 +334,7 @@ class CommandLine(Folder):
         self.assertAlmostEqual(value['compared']['time']['ratio'], 0.3, delta=0.08)
         self.assertEqual([one['task'] for one in value['tasks']], list(fake_lab.SPACE['tasks']))
         text = (self.folder / 'two' / 'report.md').read_text()
-        for part in (report.STAMP, 'taps + keys 2c5fd08 | abc12345', 'Modelled, not real'):
+        for part in (report.STAMP, 'Each pair is 2c5fd08 → abc12345', 'Modelled, not real'):
             self.assertIn(part, text)
 
 

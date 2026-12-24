@@ -264,9 +264,10 @@ def rank(folder, night, entry, whole):
     # This round's records are on disk already, its settings in `entry`. A
     # design that always goes on may have missed a part of an earlier round.
     whole = [key for key in whole if all(('lab', key, *setting) in records for setting in used)]
+    weights = stats.doable(night['weights'], records.values())
     ranking = []
     for key in whole:
-        sample = stats.Sample(rows_of(key, used, records), night['weights'])
+        sample = stats.Sample(rows_of(key, used, records), weights)
         ranking.append({'id': key, 'score': round(stats.score(sample.mean), 5),
                         **{name: round(value, 5) for name, value in zip(stats.METRICS, sample.mean)}})
     ranking.sort(key=lambda one: (-one['score'], one['id']))
@@ -284,7 +285,7 @@ def rank(folder, night, entry, whole):
         if key in always:
             continue
         # A design shown to cause more errors or misses is out, however fast.
-        sample = stats.Sample(rows_of(key, used, records), night['weights'])
+        sample = stats.Sample(rows_of(key, used, records), weights)
         means = dict(zip(stats.METRICS, sample.mean))
         veto = stats.judge(sample, rng, 400)['early_veto'] if max(means['errors'], means['missed']) > 0 else []
         if veto:
