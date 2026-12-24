@@ -2,6 +2,8 @@
 //! Owner: L2c.
 #[path = "screen_tests/chain.rs"]
 mod chain;
+#[path = "screen_tests/full_screen.rs"]
+mod full_screen;
 #[path = "screen_tests/hidden.rs"]
 mod hidden;
 #[path = "screen_tests/keyboard_zoom.rs"]
