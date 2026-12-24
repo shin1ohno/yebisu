@@ -184,18 +184,14 @@ fn a_new_line_moves_the_rows_below() {
         .show(&["aone", "two", "three", "~", "~", "~", "~", INSERT], 1, 0);
     assert_eq!(desk.caret(), Some((1, 1)));
     desk.show(&["abone", "two", "three", "~", "~", "~", "~", INSERT], 2, 0);
-    desk.show(
-        &["ab", "one", "two", "three", "~", "~", "~", INSERT],
-        0,
-        1,
-    );
+    desk.show(&["ab", "one", "two", "three", "~", "~", "~", INSERT], 0, 1);
     assert_eq!(desk.row(1), "cone");
-    desk.show(
-        &["ab", "cone", "two", "three", "~", "~", "~", INSERT],
-        1,
-        1,
+    desk.show(&["ab", "cone", "two", "three", "~", "~", "~", INSERT], 1, 1);
+    assert!(
+        desk.engine
+            .overlay()
+            .is_none_or(|guess| guess.cells.is_empty())
     );
-    assert!(desk.engine.overlay().is_none_or(|guess| guess.cells.is_empty()));
     assert_eq!(desk.engine.counters().repaired, 0);
 }
 
@@ -221,7 +217,16 @@ fn what_a_command_asks_for_stays_hidden() {
     let mut desk = typing();
     desk.press(Named::Esc).wait(50).show(&FILE, 0, 0);
     desk.wait(300).text(":X").press(Named::Enter);
-    let asking = ["one", "two", "three", "~", "~", "~", "~", "Enter encryption key: "];
+    let asking = [
+        "one",
+        "two",
+        "three",
+        "~",
+        "~",
+        "~",
+        "~",
+        "Enter encryption key: ",
+    ];
     desk.text("ise").wait(50).show(&asking, 22, 7);
     desk.wait(300).text("cret").wait(400).text("ia");
     assert!(desk.silent());
@@ -234,11 +239,8 @@ fn an_indent_is_learned_once() {
     desk.wait(300).text("A").wait(50).show(&code, 5, 0);
     desk.wait(300).press(Named::Enter);
     assert_eq!(desk.caret(), None, "not known yet");
-    desk.wait(50).show(
-        &["    a", "", "~", "~", "~", "~", "~", INSERT],
-        4,
-        1,
-    );
+    desk.wait(50)
+        .show(&["    a", "", "~", "~", "~", "~", "~", INSERT], 4, 1);
     desk.wait(300).text("b").press(Named::Enter);
     assert_eq!(desk.row(1), "    b");
     assert_eq!(desk.caret(), Some((4, 2)));
@@ -262,7 +264,16 @@ fn erased_text_that_stays_is_learned() {
 
 #[test]
 fn nano_types_at_once() {
-    let rows = ["  GNU nano 7.2   a", "one", "", "", "", "", "^G Help", "^X Exit"];
+    let rows = [
+        "  GNU nano 7.2   a",
+        "one",
+        "",
+        "",
+        "",
+        "",
+        "^G Help",
+        "^X Exit",
+    ];
     let mut desk = Desk::new("nano", &rows, 0, 1);
     desk.wait(300).text("ab").press(Named::Enter);
     assert_eq!(desk.row(1), "ab");

@@ -21,6 +21,10 @@ pub(crate) enum Above {
     Between,
     /// The line begins like a comment or a list, with this character.
     Leader(char),
+    /// What moves down begins with a closing bracket.
+    Closes,
+    /// In code with braces, a line that does not end a statement.
+    Open,
 }
 
 /// Something editors do differently. A guess that rests on one is drawn only
@@ -37,7 +41,7 @@ pub(crate) enum Act {
     /// Typing past this column, where some setups break the line.
     Cross(u16),
     /// A typed bracket that may move its line's indent.
-    Dedent(char),
+    Dedent,
     /// Backspace within what was typed.
     Erase,
     /// Backspace over blanks that begin the line.
@@ -50,6 +54,8 @@ pub(crate) enum Act {
     EraseStart,
     /// A new line that takes over its indent.
     Indent,
+    /// A line fills its last row.
+    Full,
     /// Enter, by what stands before the caret.
     Line(Above),
     /// The window moves, this many rows from its edge.
@@ -69,6 +75,8 @@ pub(crate) enum Act {
     Rows,
     /// Lines come into view at the top.
     Scroll,
+    /// The window slides sideways.
+    Side,
     /// A bracket typed where the same one stands already.
     Skip(char),
     /// Where the caret goes after a command on whole lines.
@@ -105,6 +113,8 @@ pub(crate) struct Habits {
     pub(crate) kind: Kind,
     /// Seen to say its mode: not set up like the old vi.
     pub(crate) modern: bool,
+    /// Shows line numbers, a ruler or a status row: somebody set it up.
+    pub(crate) dressed: bool,
     /// A long line's way on, once one was seen.
     pub(crate) wrap: Option<Wrap>,
     /// Erased characters stay on the screen until something replaces them.
@@ -124,8 +134,10 @@ pub(crate) struct Habits {
     /// A closing bracket that is the first on its line goes under the line
     /// that opened its block.
     pub(crate) closes: bool,
-    /// The bracket or quote that comes with a typed one.
-    pub(crate) partner: HashMap<char, Option<char>>,
+    /// Whether a typed bracket or quote brings its partner, once one was
+    /// seen; and the ones that do it differently.
+    pub(crate) pairs: Option<bool>,
+    pub(crate) unlike: HashMap<char, bool>,
     /// The column behind which a line is broken at a blank.
     pub(crate) width: Option<u16>,
     /// Columns between tab stops, and whether backspace takes that many.
@@ -134,6 +146,8 @@ pub(crate) struct Habits {
     /// A command on lines puts the caret on the first character that is not
     /// blank; otherwise it keeps its column.
     pub(crate) starts: bool,
+    /// A row that slides does so by half a window, not by one column.
+    pub(crate) leaps: bool,
     /// Rows kept between the caret and the window's edge: at least the
     /// first, less than the second.
     pub(crate) margin: (u8, u8),
@@ -149,6 +163,7 @@ impl Habits {
         Self {
             kind,
             modern: !matches!(kind, Kind::Vim),
+            dressed: !matches!(kind, Kind::Vim),
             wrap: None,
             leaves: false,
             past_start: true,
@@ -158,10 +173,12 @@ impl Habits {
             after: HashMap::new(),
             leaders: HashMap::new(),
             closes: true,
-            partner: HashMap::new(),
+            pairs: None,
+            unlike: HashMap::new(),
             width: None,
             tab: 8,
             erases_tab: false,
+            leaps: false,
             starts: !matches!(kind, Kind::Nvim),
             margin: (0, u8::try_from(MARGINS).unwrap_or(u8::MAX)),
             trail: None,
@@ -177,16 +194,30 @@ impl Habits {
         })
     }
 
+    /// The bracket or quote that comes with a typed `open`.
+    pub(crate) fn partner(&self, open: char) -> Option<char> {
+        let close = match open {
+            '(' => ')',
+            '[' => ']',
+            '{' => '}',
+            '"' | '\'' | '`' => open,
+            _ => return None,
+        };
+        let pairs = self.unlike.get(&open).copied().or(self.pairs);
+        pairs.unwrap_or(false).then_some(close)
+    }
+
     /// Whether this program does it one way unless it was seen otherwise.
     fn usual(&self, act: Act) -> bool {
-        let modern = matches!(self.kind, Kind::Nvim | Kind::Nano);
         match act {
             Act::Arrow | Act::Change | Act::Erase => self.modern,
-            Act::EraseStart | Act::EraseJoin => modern,
+            Act::EraseStart | Act::EraseJoin => self.dressed,
             Act::Command(_) | Act::Pair(_) | Act::Type => true,
             Act::Line(Above::Plain) | Act::OpenLine(Above::Plain) => true,
             Act::Line(_) => matches!(self.kind, Kind::Nano),
-            Act::Open(_) | Act::Skip(_) | Act::Dedent(_) => matches!(self.kind, Kind::Nano),
+            Act::Open(_) | Act::Skip(_) => matches!(self.kind, Kind::Nano) || self.pairs.is_some(),
+            Act::Dedent => matches!(self.kind, Kind::Nano),
+            Act::Full | Act::Past => self.wrap.is_some(),
             Act::Cross(width) => !matches!(width, 72 | 78),
             Act::Indent => matches!(self.kind, Kind::Nvim),
             Act::Start => true,
@@ -204,6 +235,10 @@ impl Habits {
     }
 
     pub(crate) fn right(&mut self, act: Act) {
+        if matches!(act, Act::Rows | Act::Full) {
+            // One such row says nothing about the next.
+            return;
+        }
         let record = self.records.entry(act).or_default();
         record.streak = record.streak.saturating_add(1);
         if record.streak >= RETRY.saturating_mul(record.bad) {
@@ -217,13 +252,24 @@ impl Habits {
         record.streak = 0;
     }
 
-    /// Seen once to be done another way than guessed: known from now on.
+    /// Seen once to be done another way than guessed: known from now on,
+    /// unless it was done as guessed before. Then it depends on something
+    /// that is not modelled.
     pub(crate) fn learned(&mut self, act: Act) {
-        self.records.insert(act, Record { bad: 0, streak: 1 });
+        let known = self.seen(act);
+        self.records.insert(
+            act,
+            Record {
+                bad: u32::from(known),
+                streak: u32::from(!known),
+            },
+        );
     }
 
     pub(crate) fn seen(&self, act: Act) -> bool {
-        self.records.get(&act).is_some_and(|record| record.streak > 0)
+        self.records
+            .get(&act)
+            .is_some_and(|record| record.streak > 0)
     }
 
     /// The window did (or did not) move with the caret `rows` rows from its

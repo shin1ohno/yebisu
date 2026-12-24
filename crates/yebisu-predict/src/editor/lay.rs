@@ -16,8 +16,8 @@ pub(crate) enum Wrap {
     Word { indent: bool },
     /// Not at all: the caret's own row slides sideways a page at a time.
     Slide,
-    /// Not at all, and what the window does then is not known.
-    Cut,
+    /// Not at all: the whole window slides after the caret.
+    Side,
 }
 
 /// What the gutter left of the text shows.
@@ -148,7 +148,7 @@ pub(crate) fn spans(text: &Text, width: u16, wrap: Wrap) -> Vec<Span> {
         }
         _ => 0,
     };
-    if matches!(wrap, Wrap::Slide | Wrap::Cut) {
+    if matches!(wrap, Wrap::Slide | Wrap::Side) {
         return vec![Span {
             from: 0,
             to: glyphs.len(),
@@ -218,6 +218,26 @@ fn height(page: &Page, index: usize, area: &Area, wrap: Wrap) -> usize {
         .map_or(1, |line| spans(line, area.width(), wrap).len())
 }
 
+/// The first column shown so that the caret is in the window.
+fn sideways(page: &Page, width: usize, leaps: bool) -> usize {
+    let column = page.line().map_or(0, |line| line.column(page.caret.at));
+    if column < page.shift {
+        return if leaps {
+            column.saturating_sub(width / 2)
+        } else {
+            column
+        };
+    }
+    if column < page.shift + width {
+        return page.shift;
+    }
+    if leaps {
+        column - width / 2
+    } else {
+        column + 1 - width
+    }
+}
+
 /// The caret stands behind a full row, on the start of the next one.
 fn spills(page: &Page, area: &Area, wrap: Wrap) -> bool {
     page.line().is_some_and(|line| {
@@ -231,9 +251,19 @@ fn spills(page: &Page, area: &Area, wrap: Wrap) -> bool {
 /// Moves the window so that the caret's line and `margin` rows after it are
 /// inside; with `spill` also the row the caret stands on behind a full one.
 /// Returns how many lines went by, upwards positive.
-pub(crate) fn follow(page: &mut Page, area: &Area, wrap: Wrap, margin: usize, spill: bool) -> isize {
+pub(crate) fn follow(
+    page: &mut Page,
+    area: &Area,
+    wrap: Wrap,
+    margin: usize,
+    spill: bool,
+    leaps: bool,
+) -> isize {
     if !std::mem::take(&mut page.follow) {
         return 0;
+    }
+    if wrap == Wrap::Side {
+        page.shift = sideways(page, usize::from(area.width()), leaps);
     }
     let rows = usize::from(area.height());
     let mut gone = 0;
@@ -313,6 +343,7 @@ pub(crate) fn lay(page: &Page, area: &Area, wrap: Wrap, looks: &Looks) -> Laid {
         canvas.number(page, index, y);
         let skip = match wrap {
             Wrap::Slide if here => slide(line.column(page.caret.at), width),
+            Wrap::Side => page.shift,
             _ => 0,
         };
         for (row, span) in spans.iter().enumerate() {
@@ -323,7 +354,7 @@ pub(crate) fn lay(page: &Page, area: &Area, wrap: Wrap, looks: &Looks) -> Laid {
             if row > 0 {
                 canvas.margin(y);
             }
-            canvas.text(line, *span, y, skip);
+            canvas.text(line, *span, y, skip, wrap == Wrap::Slide);
         }
         if here {
             caret = place(line, &spans, page.caret.at, width, skip);
@@ -381,7 +412,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn text(&mut self, line: &Text, span: Span, y: u16, skip: usize) {
+    fn text(&mut self, line: &Text, span: Span, y: u16, skip: usize, marks: bool) {
         let (gutter, width) = (self.area.gutter, self.area.width());
         let unseen = u16::try_from(line.lead.saturating_sub(skip)).unwrap_or(u16::MAX);
         for x in unseen.min(width)..width {
@@ -420,6 +451,9 @@ impl Canvas<'_> {
                 }
             }
             column += wide;
+        }
+        if !marks {
+            return;
         }
         // The other half of a wide character under a mark becomes a bracket.
         if skip > 0 {

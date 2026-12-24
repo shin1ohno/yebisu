@@ -108,6 +108,8 @@ pub(crate) struct Page {
     /// Glyphs after the caret that were deleted but still stand on the
     /// screen; what is typed next replaces them.
     pub(crate) stale: usize,
+    /// Columns by which the whole window has slid to the left.
+    pub(crate) shift: usize,
     /// The window's first line may have moved: the layout has to follow the
     /// caret.
     pub(crate) follow: bool,
@@ -230,7 +232,11 @@ impl Page {
         let Some(above) = self.caret.line.checked_sub(1) else {
             return false;
         };
-        if !self.lines.get(above).is_some_and(|line| line.known && !line.cut) {
+        if !self
+            .lines
+            .get(above)
+            .is_some_and(|line| line.known && !line.cut)
+        {
             return false;
         }
         let line = self.lines.remove(self.caret.line);

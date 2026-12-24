@@ -4,6 +4,7 @@
 use super::{
     habits::{Above, Act, Habits, Kind},
     lay::{Area, follow, spans},
+    look::{above, block_indent, doubtful, ends_statement, vertical},
     text::{After, Page, Place, Text, blanks, class},
 };
 use crate::{
@@ -19,37 +20,6 @@ const WIDTHS: [u16; 2] = [72, 78];
 
 /// Changes that can be taken back.
 const UNDO: usize = 8;
-/// Ex commands that ask nothing and stay in the editor.
-const PLAIN: [&str; 26] = [
-    // keep-sorted start
-    "b",
-    "bn",
-    "bnext",
-    "bp",
-    "close",
-    "e",
-    "edit",
-    "new",
-    "noh",
-    "nohlsearch",
-    "on",
-    "only",
-    "se",
-    "set",
-    "setlocal",
-    "sort",
-    "sp",
-    "split",
-    "tabnew",
-    "up",
-    "update",
-    "vs",
-    "vsplit",
-    "w",
-    "wa",
-    "write",
-    // keep-sorted end
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -152,6 +122,8 @@ pub(crate) struct Stepper<'a> {
     pub(crate) area: Option<Area>,
     /// The look of plain text here.
     pub(crate) style: Style,
+    /// The window shows code in which braces hold blocks.
+    pub(crate) braces: bool,
     /// What the result rests on.
     pub(crate) acts: Vec<Act>,
 }
@@ -216,7 +188,12 @@ impl Stepper<'_> {
             self.acts.push(Act::Scroll);
         }
         let spill = self.habits.kind != Kind::Vim;
-        let gone = follow(page, &area, wrap, usize::from(least), spill);
+        let leaps = self.habits.leaps;
+        let shift = page.shift;
+        let gone = follow(page, &area, wrap, usize::from(least), spill, leaps);
+        if page.shift != shift {
+            self.acts.push(Act::Side);
+        }
         if gone > 1 {
             self.acts.push(Act::Scroll);
         }
@@ -246,7 +223,7 @@ impl Stepper<'_> {
 
     // ---- typing -----------------------------------------------------------
 
-    fn insert(&mut self, view: &mut View, key: &Key) {
+    pub(super) fn insert(&mut self, view: &mut View, key: &Key) {
         match key {
             Key::Text(text) => {
                 for c in text.chars() {
@@ -259,7 +236,14 @@ impl Stepper<'_> {
                     self.plain(view, c);
                 }
             }
-            Key::Named(name, mods) if mods.is_none() || *mods == Mods { shift: true, ..Mods::NONE } => {
+            Key::Named(name, mods)
+                if mods.is_none()
+                    || *mods
+                        == Mods {
+                            shift: true,
+                            ..Mods::NONE
+                        } =>
+            {
                 self.insert_named(view, *name);
             }
             Key::Chord(c, mods) if mods.ctrl && !mods.alt && !mods.other => match c {
@@ -282,12 +266,9 @@ impl Stepper<'_> {
             Named::Delete => self.delete(view),
             Named::Tab => self.tab(view),
             Named::Esc => self.leave_insert(view),
-            Named::Left
-            | Named::Right
-            | Named::Up
-            | Named::Down
-            | Named::Home
-            | Named::End => self.arrow(view, name),
+            Named::Left | Named::Right | Named::Up | Named::Down | Named::Home | Named::End => {
+                self.arrow(view, name)
+            }
             Named::Insert => {
                 view.mode = if view.mode == Mode::Insert {
                     Mode::Replace
@@ -344,17 +325,21 @@ impl Stepper<'_> {
         }
         page.insert(glyph);
         view.goal = None;
-        // Behind a row that is just full every setup puts the caret on the
-        // next one; what it does with one letter more has to be seen.
-        let slides = self.habits.kind == Kind::Nano
-            && self.area.is_some_and(|area| {
-                let width = usize::from(area.width());
-                page.line().is_some_and(|line| {
-                    line.column(line.len()) >= width || line.column(page.caret.at) + 2 >= width
-                })
-            });
-        if self.habits.wrap.is_none() && (rows(page) != before || slides) {
+        let area = self.area;
+        let width = area.map_or(usize::MAX, |area| usize::from(area.width()));
+        let nano = self.habits.kind == Kind::Nano;
+        let slides = page.line().is_some_and(|line| {
+            let end = line.column(line.len());
+            nano && (end >= width || line.column(page.caret.at) + 2 >= width)
+        });
+        if rows(page) != before || slides {
             self.acts.push(Act::Past);
+        } else if page.line().is_some_and(|line| {
+            let end = line.column(line.len());
+            end > 0 && end % width == 0
+        }) {
+            // Where lines go on, the caret now stands on the next row.
+            self.acts.push(Act::Full);
         }
     }
 
@@ -368,15 +353,17 @@ impl Stepper<'_> {
         };
         let at = page.caret.at;
         let next = page.line().and_then(|line| line.first_char(at));
+        let before = at.checked_sub(1).and_then(|at| page.line()?.first_char(at));
         let closer = matches!(c, ')' | ']' | '}' | '"' | '\'' | '`');
         if closer && next == Some(c) && page.stale == 0 {
             self.acts.push(Act::Skip(c));
-            let paired = self
-                .habits
-                .partner
-                .values()
-                .any(|partner| *partner == Some(c));
-            if paired {
+            let open = match c {
+                ')' => '(',
+                ']' => '[',
+                '}' => '{',
+                quote => quote,
+            };
+            if self.habits.partner(open).is_some() {
                 page.caret.at += 1;
                 view.goal = None;
                 return;
@@ -388,8 +375,10 @@ impl Stepper<'_> {
         if matches!(c, ')' | ']' | '}') {
             self.close_block(view, c);
         }
+        // Behind a letter a quote is an apostrophe or ends something.
+        let ends = matches!(c, '"' | '\'' | '`') && before.is_some_and(char::is_alphanumeric);
         self.plain(view, c);
-        if let Some(partner) = self.habits.partner.get(&c).copied().flatten()
+        if let Some(partner) = self.habits.partner(c).filter(|_| !ends)
             && let Some(page) = view.page.as_mut()
             && let Some(glyph) = self.glyph(page, partner)
         {
@@ -417,7 +406,7 @@ impl Stepper<'_> {
         let Some(block) = block_indent(page, c).filter(|block| *block != at) else {
             return;
         };
-        self.acts.push(Act::Dedent(c));
+        self.acts.push(Act::Dedent);
         if !self.habits.closes {
             return;
         }
@@ -439,9 +428,9 @@ impl Stepper<'_> {
         let column = line.column(at) + c.width().unwrap_or(1);
         let Some(width) = self.habits.width else {
             let blank = line.glyphs.iter().take(at).any(|glyph| glyph.sym.blank());
-            let crossed = WIDTHS
-                .iter()
-                .find(|&&width| line.column(at) <= usize::from(width) && column > usize::from(width));
+            let crossed = WIDTHS.iter().find(|&&width| {
+                line.column(at) <= usize::from(width) && column > usize::from(width)
+            });
             let last = u16::try_from(column.saturating_sub(1)).unwrap_or(u16::MAX);
             if blank && last >= 72 && self.habits.kind.vi() {
                 self.acts.push(Act::Cross(crossed.copied().unwrap_or(last)));
@@ -453,7 +442,9 @@ impl Stepper<'_> {
         }
         let indent = line.indent();
         let found = (indent..at).rev().find(|&index| {
-            line.glyphs.get(index).is_some_and(|glyph| glyph.sym.blank())
+            line.glyphs
+                .get(index)
+                .is_some_and(|glyph| glyph.sym.blank())
                 && line.column(index) <= usize::from(width)
         });
         let Some(blank) = found else { return };
@@ -465,7 +456,7 @@ impl Stepper<'_> {
         page.caret.at = prefix + typed;
     }
 
-    fn enter(&mut self, view: &mut View) {
+    pub(super) fn enter(&mut self, view: &mut View) {
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
             return;
@@ -493,10 +484,15 @@ impl Stepper<'_> {
     ) -> Vec<Glyph> {
         let indent = line.indent().min(at);
         let columns = line.column(indent);
-        if columns > 0 {
+        // Taking over an indent also drops the blanks that would move down.
+        let trims = line.glyphs.get(at).is_some_and(|glyph| glyph.sym.blank());
+        if columns > 0 || trims && self.habits.kind.vi() {
             self.acts.push(Act::Indent);
         }
-        let above = above(line, at);
+        let above = match above(line, at) {
+            Above::Plain if self.braces && !ends_statement(line, at) => Above::Open,
+            above => above,
+        };
         let settled = self.habits.seen(Act::Indent) && !self.habits.indents;
         if above != Above::Plain && !settled {
             self.acts.push(act(above));
@@ -522,7 +518,7 @@ impl Stepper<'_> {
         prefix
     }
 
-    fn backspace(&mut self, view: &mut View) {
+    pub(super) fn backspace(&mut self, view: &mut View) {
         let begun = view.begun;
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
@@ -530,6 +526,9 @@ impl Stepper<'_> {
         };
         view.goal = None;
         let Place { line: row, at } = page.caret;
+        if begun.is_none() && self.habits.kind.vi() {
+            self.acts.push(Act::EraseStart);
+        }
         if at == 0 {
             if page.line().is_some_and(|line| line.lead > 0) {
                 view.page = None;
@@ -559,7 +558,7 @@ impl Stepper<'_> {
         let stale = page.stale;
         let Some(line) = page.line_mut() else { return };
         let (before, next) = (line.first_char(at - 1), line.first_char(at));
-        let pair = before.and_then(|c| habits.partner.get(&c).copied().flatten());
+        let pair = before.and_then(|c| habits.partner(c));
         let mut count = 1;
         if pair.is_some() && pair == next {
             self.acts.push(Act::ErasePair);
@@ -571,7 +570,11 @@ impl Stepper<'_> {
             if habits.erases_tab && habits.tab > 0 {
                 count = at - (at - 1) / usize::from(habits.tab) * usize::from(habits.tab);
             }
-        } else if !line.glyphs.get(at - 1).is_some_and(|glyph| glyph.sym.blank()) || next.is_some()
+        } else if !line
+            .glyphs
+            .get(at - 1)
+            .is_some_and(|glyph| glyph.sym.blank())
+            || next.is_some()
         {
             self.acts.push(Act::Erase);
         }
@@ -621,7 +624,7 @@ impl Stepper<'_> {
         page.follow = true;
     }
 
-    fn delete(&mut self, view: &mut View) {
+    pub(super) fn delete(&mut self, view: &mut View) {
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
             return;
@@ -655,7 +658,7 @@ impl Stepper<'_> {
         }
     }
 
-    fn tab(&mut self, view: &mut View) {
+    pub(super) fn tab(&mut self, view: &mut View) {
         let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
             view.page = None;
             return;
@@ -669,7 +672,7 @@ impl Stepper<'_> {
         view.goal = None;
     }
 
-    fn arrow(&mut self, view: &mut View, name: Named) {
+    pub(super) fn arrow(&mut self, view: &mut View, name: Named) {
         self.acts.push(Act::Arrow);
         if self.habits.raw_arrows {
             self.acts.push(Act::Indent);
@@ -726,9 +729,9 @@ impl Stepper<'_> {
                 goal = Some(usize::MAX);
             }
             Named::Up | Named::Down => {
-                let column = view.goal.unwrap_or_else(|| {
-                    page.line().map_or(0, |line| line.column(page.caret.at))
-                });
+                let column = view
+                    .goal
+                    .unwrap_or_else(|| page.line().map_or(0, |line| line.column(page.caret.at)));
                 goal = Some(column);
                 let down = if name == Named::Down { 1 } else { -1 };
                 if doubtful(page, down) {
@@ -781,296 +784,5 @@ impl Stepper<'_> {
             // Nothing was typed: no change to take back.
             view.undo.pop();
         }
-    }
-
-    // ---- the row for commands ---------------------------------------------
-
-    /// Starts typing a command or a pattern after `prompt`.
-    pub(crate) fn ask(&mut self, view: &mut View, prompt: char) {
-        let mut line = Line::default();
-        let mut buffer = [0; 4];
-        line.insert(Glyph::new(prompt.encode_utf8(&mut buffer), self.style, false));
-        line.floor = 1;
-        view.entry = Some(line);
-        view.mode = Mode::Entry(prompt);
-        view.partial.clear();
-    }
-
-    fn entry(&mut self, view: &mut View, key: &Key, prompt: char) {
-        let kind = self.habits.kind;
-        let back = match kind {
-            Kind::Nano => Mode::Insert,
-            _ => Mode::Normal,
-        };
-        let done = |view: &mut View, mode: Mode, page: bool| {
-            view.mode = mode;
-            view.entry = None;
-            if !page {
-                view.page = None;
-                view.undo.clear();
-            }
-        };
-        match key {
-            Key::Named(Named::Enter, _) => {
-                // A command may ask, print or leave; a search only moves.
-                let plain = || {
-                    view.entry
-                        .as_ref()
-                        .is_some_and(|entry| kind.vi() && plain(entry))
-                };
-                let mode = match prompt {
-                    '/' | '?' => back,
-                    _ if plain() => back,
-                    _ => Mode::Unknown,
-                };
-                return done(view, mode, false);
-            }
-            Key::Named(Named::Esc, _) => return done(view, back, kind != Kind::Nano),
-            Key::Chord('c' | '[', mods) if mods.ctrl => {
-                return done(view, back, kind != Kind::Nano);
-            }
-            _ => {}
-        }
-        let width = self.area.map_or(u16::MAX, |area| area.right);
-        let Some(entry) = view.entry.as_mut() else {
-            return;
-        };
-        let known = match key {
-            Key::Text(text) => text.chars().all(|c| {
-                let Some(width) = c.width().filter(|width| (1..=2).contains(width)) else {
-                    return false;
-                };
-                let mut buffer = [0; 4];
-                let mut glyph = Glyph::new(c.encode_utf8(&mut buffer), self.style, true);
-                glyph.width = u8::try_from(width).unwrap_or(1);
-                entry.insert(glyph);
-                true
-            }),
-            Key::Named(Named::Backspace, _) | Key::Chord('h', _) => {
-                if entry.backspace() {
-                    true
-                } else if entry.glyphs.len() <= entry.floor && kind != Kind::Nano {
-                    return done(view, back, true);
-                } else {
-                    // It beeps, or erases the prompt too.
-                    false
-                }
-            }
-            Key::Named(Named::Delete, _) => entry.delete(),
-            Key::Named(Named::Left, mods) if mods.is_none() => entry.left(),
-            Key::Named(Named::Right, mods) if mods.is_none() => entry.right(),
-            Key::Named(Named::Home, _) | Key::Chord('b', _) => {
-                entry.home();
-                kind != Kind::Nano
-            }
-            Key::Named(Named::End, _) | Key::Chord('e', _) => {
-                entry.end();
-                true
-            }
-            Key::Chord('u', mods) if mods.ctrl && kind.vi() => {
-                entry.kill_to_start();
-                true
-            }
-            Key::Chord('w', mods) if mods.ctrl && kind.vi() => {
-                entry.delete_word_left(crate::line::Words::Blank);
-                false
-            }
-            _ => false,
-        };
-        let columns: usize = entry
-            .glyphs
-            .iter()
-            .map(|glyph| usize::from(glyph.width))
-            .sum();
-        if !known || columns + 1 >= usize::from(width) {
-            view.entry = None;
-        }
-    }
-
-    fn less(&mut self, view: &mut View, key: &Key) {
-        view.page = None;
-        match key {
-            Key::Text(text) => match text.chars().next() {
-                Some(prompt @ ('/' | '?')) => self.ask(view, prompt),
-                Some('q' | ':' | '-' | '_' | '!' | '|' | 's' | 'v' | '&' | '+' | 'm' | '\'') => {
-                    view.mode = Mode::Unknown;
-                }
-                _ => {}
-            },
-            Key::Named(..) => {}
-            _ => view.mode = Mode::Unknown,
-        }
-    }
-
-    // ---- nano -------------------------------------------------------------
-
-    fn nano(&mut self, view: &mut View, key: &Key) {
-        let ctrl = |mods: &Mods| mods.ctrl && !mods.alt && !mods.other;
-        match key {
-            Key::Chord(c, mods) if ctrl(mods) => match c {
-                'a' => self.arrow(view, Named::Home),
-                'b' => self.arrow(view, Named::Left),
-                'd' => self.delete(view),
-                'e' => self.arrow(view, Named::End),
-                'f' => self.arrow(view, Named::Right),
-                'h' => self.backspace(view),
-                'i' => self.tab(view),
-                'k' => self.cut_line(view),
-                'm' => self.enter(view),
-                'n' => self.arrow(view, Named::Down),
-                'p' => self.arrow(view, Named::Up),
-                'w' => {
-                    // The prompt also shows the last pattern.
-                    view.entry = None;
-                    view.mode = Mode::Entry('/');
-                }
-                'o' | 'r' | '\\' | '/' | '_' | 't' | 'x' => {
-                    view.entry = None;
-                    view.mode = Mode::Entry(':');
-                }
-                _ => self.lose(view, Mode::Insert),
-            },
-            Key::Named(Named::Esc, _) => self.lose(view, Mode::Unknown),
-            Key::Named(_, mods) if mods.is_none() => self.insert(view, key),
-            Key::Named(..) | Key::Chord(..) => self.lose(view, Mode::Insert),
-            _ => self.insert(view, key),
-        }
-        // The file always ends in an empty line.
-        if let Some(page) = view.page.as_mut()
-            && page.after == After::End
-            && page.lines.last().is_some_and(|line| line.len() > 0)
-        {
-            page.lines.push(Arc::new(Text::of(Vec::new())));
-        }
-    }
-
-    fn cut_line(&mut self, view: &mut View) {
-        self.acts.push(Act::Command('K'));
-        let Some(page) = view.page.as_mut().filter(|page| page.sure()) else {
-            view.page = None;
-            return;
-        };
-        let row = page.caret.line;
-        if row + 1 == page.lines.len() && page.line().is_some_and(|line| line.glyphs.is_empty()) {
-            return;
-        }
-        if let Some(line) = page.line_mut() {
-            line.cut = false;
-        }
-        if page.delete_lines(row, row).is_none() {
-            view.page = None;
-            return;
-        }
-        view.goal = None;
-    }
-}
-
-/// Whether an ex command is one that asks nothing: what is typed behind it
-/// are commands again, never an answer.
-fn plain(entry: &Line) -> bool {
-    let text: String = entry
-        .glyphs
-        .iter()
-        .skip(entry.floor)
-        .map(|glyph| glyph.sym.as_str())
-        .collect();
-    let text = text.trim_start_matches(|c: char| c == '%' || c.is_ascii_digit() || c == ',');
-    if text.is_empty() {
-        return true;
-    }
-    if let Some(change) = text.strip_prefix("s/") {
-        // The flag `c` asks at every place.
-        return change
-            .rsplit('/')
-            .next()
-            .is_some_and(|flags| flags.chars().all(|c| matches!(c, 'g' | 'e' | 'i' | 'I' | 'n')));
-    }
-    let word = text
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or("");
-    PLAIN.contains(&word) && !text.contains('|')
-}
-
-/// Whether a line passed on the way `down` may have more rows than it is
-/// taken to have.
-pub(crate) fn doubtful(page: &Page, down: isize) -> bool {
-    let to = page.caret.line.saturating_add_signed(down);
-    let passed = if down < 0 {
-        to.saturating_sub(1)..page.caret.line
-    } else {
-        page.caret.line..to.min(page.lines.len())
-    };
-    page.lines
-        .get(passed)
-        .is_some_and(|lines| lines.iter().any(|line| line.doubt))
-}
-
-/// Moves `down` lines, as near to `column` as the line allows. False when
-/// that line is not known.
-pub(crate) fn vertical(page: &mut Page, down: isize, column: usize) -> bool {
-    let Some(line) = page.caret.line.checked_add_signed(down) else {
-        return page.top;
-    };
-    if line >= page.lines.len() {
-        return page.after == After::End;
-    }
-    page.caret.line = line;
-    page.follow = true;
-    let Some(text) = page.line().filter(|line| line.known) else {
-        return false;
-    };
-    page.caret.at = if column == usize::MAX {
-        text.len()
-    } else {
-        text.at_column(column)
-    };
-    true
-}
-
-/// The indent of the line where the block that `close` ends was opened.
-fn block_indent(page: &Page, close: char) -> Option<usize> {
-    let open = match close {
-        ')' => '(',
-        ']' => '[',
-        _ => '{',
-    };
-    let mut depth = 0;
-    for line in page.lines.get(..page.caret.line)?.iter().rev() {
-        if !line.known || line.cut {
-            return None;
-        }
-        for at in (0..line.len()).rev() {
-            match line.first_char(at) {
-                Some(c) if c == close => depth += 1,
-                Some(c) if c == open && depth == 0 => return Some(line.indent()),
-                Some(c) if c == open => depth -= 1,
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-/// What stands above a new line made behind the first `at` glyphs.
-fn above(line: &Text, at: usize) -> Above {
-    let shown = line.as_string(at);
-    let text = shown.trim();
-    let next = line.first_char(at);
-    let last = text.chars().next_back();
-    let pairs = [('(', ')'), ('[', ']'), ('{', '}')];
-    if pairs.iter().any(|&(a, b)| last == Some(a) && next == Some(b)) {
-        return Above::Between;
-    }
-    if let Some(c @ (':' | '{' | '(' | '[' | '\\' | '>')) = last {
-        return Above::Ends(c);
-    }
-    let first = text.split_whitespace().next().unwrap_or("");
-    if matches!(first, "return" | "break" | "continue" | "pass" | "raise") {
-        return Above::Leaves;
-    }
-    match first.chars().next() {
-        Some(c @ ('#' | '/' | '*' | '"' | '-' | '>' | '%' | ';')) => Above::Leader(c),
-        _ => Above::Plain,
     }
 }

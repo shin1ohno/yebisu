@@ -13,9 +13,13 @@
 mod draw;
 mod habits;
 mod lay;
+mod look;
 mod motion;
+mod others;
 mod read;
 mod resolve;
+mod rows;
+mod teach;
 mod text;
 mod vi;
 mod view;
@@ -90,10 +94,16 @@ pub(crate) struct Editor {
     sign_now: Option<Sign>,
     /// This editor names the mode in which letters are typed.
     banners: bool,
+    /// Keys sent when a program took the whole screen: those after them are
+    /// not the shell's.
+    whole_since: Option<u64>,
     /// Any screen was seen.
     started: bool,
     /// Since when the screen fits no view.
     missed: Option<Duration>,
+    /// Guesses up to this key are not shown: a later one has changed the
+    /// screen in a way only the program knows.
+    outdated: u64,
     /// Nothing more to try until another screen comes.
     stuck: bool,
     numbered: u64,
@@ -203,6 +213,7 @@ impl Editor {
             habits,
             area: self.area,
             style: self.looks.blank,
+            braces: view.page.as_ref().is_some_and(look::has_braces),
             acts: Vec::new(),
         };
         let next = stepper.step(view, key);
@@ -241,6 +252,11 @@ impl Editor {
     pub(crate) fn frame(&mut self, now: Duration, grid: &Grid, hint: Hint<'_>) -> bool {
         self.heard = now;
         let first = !std::mem::replace(&mut self.started, true);
+        if hint.alternate_screen == Some(true) {
+            self.whole_since.get_or_insert(self.numbered);
+        } else {
+            self.whole_since = None;
+        }
         let kind = read::kind(grid, hint, self.on);
         let Some(kind) = kind else {
             if self.on.is_some() {
@@ -261,6 +277,14 @@ impl Editor {
         {
             habits.modern = true;
             self.banners = true;
+        }
+        let numbered = self
+            .area
+            .is_some_and(|area| area.numbers != lay::Numbers::None || area.bottom + 1 < grid.rows);
+        if (numbered || read::ruler(grid))
+            && let Some(habits) = self.habits_mut()
+        {
+            habits.dressed = true;
         }
         if sign.banner == Banner::Other {
             self.base = Some(View::new(Mode::Unknown, None));
@@ -301,10 +325,10 @@ impl Editor {
         self.area = None;
         self.base = Some(View::new(mode, None));
         // What was typed before the command that started it is the shell's.
-        let shell = self
-            .pending
-            .iter()
-            .rposition(|sent| crate::learn::leaves_line(&sent.key));
+        let shell = self.pending.iter().rposition(|sent| {
+            crate::learn::leaves_line(&sent.key)
+                && self.whole_since.is_none_or(|since| sent.number <= since)
+        });
         if let Some(last) = shell {
             self.pending.drain(..=last);
         }
@@ -362,7 +386,15 @@ impl Editor {
     fn arrived(&self, sent: &Sent) -> Option<Duration> {
         let (keys, at) = self.received;
         if sent.number <= keys {
-            return Some(at.max(sent.at) + REDRAW);
+            let at = at.max(sent.at);
+            // With no screen since, the answer may be held up behind a lost
+            // packet as well as not exist.
+            let patience = if self.heard > at {
+                REDRAW
+            } else {
+                REDRAW.max(self.rtt.overdue())
+            };
+            return Some(at + patience);
         }
         (self.heard > sent.at + self.rtt.least()).then(|| sent.at + self.rtt.overdue())
     }

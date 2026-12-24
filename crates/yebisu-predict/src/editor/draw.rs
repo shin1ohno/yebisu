@@ -10,20 +10,32 @@ impl Editor {
         if self.on.is_none() || self.missed.is_some() {
             return;
         }
+        let away = |base: &super::View| {
+            base.mode.types()
+                && grid.caret.zip(self.area).is_some_and(|(caret, area)| {
+                    !area.contains(caret.x, caret.y) && caret.y != area.bottom
+                })
+        };
+        if self.base.as_ref().is_some_and(away) {
+            return;
+        }
         let Some(habits) = self.habits() else { return };
         // Up to the last view that is known: what a command did to the text
-        // may be unknown while the next one is typed on its own row.
+        // may be unknown while the next one is typed on its own row. A key's
+        // text appears as a whole.
         let trusted = self
             .pending
             .iter()
             .take_while(|sent| sent.acts.iter().all(|act| habits.trusted(*act)));
         let count = trusted
             .enumerate()
-            .filter(|(_, sent)| sent.view.clear())
+            .filter(|(_, sent)| sent.whole && sent.view.clear() && sent.number > self.outdated)
             .last()
             .map_or(0, |(index, _)| index + 1);
         // An `O` right behind an escape shows as a letter for a moment.
-        let last = count.checked_sub(1).filter(|last| last + 1 == self.pending.len());
+        let last = count
+            .checked_sub(1)
+            .filter(|last| last + 1 == self.pending.len());
         let count = match last {
             Some(last) if self.begins_sequence(last) => last,
             _ => count,

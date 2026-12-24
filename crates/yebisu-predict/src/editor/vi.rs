@@ -3,9 +3,10 @@
 
 use super::{
     habits::Act,
+    look::{doubtful, vertical},
     motion::{Reach, complete, object, reach},
     text::{Page, Place, Text, class},
-    view::{Mode, Register, Stepper, View, doubtful, vertical},
+    view::{Mode, Register, Stepper, View},
 };
 use crate::{Key, Named, line::Glyph};
 
@@ -252,6 +253,11 @@ impl Stepper<'_> {
         let Some(line) = page.line().cloned() else {
             return;
         };
+        let doubt = match verb {
+            'A' | 'o' => line.doubt,
+            'O' => page.near(-1).is_some_and(|line| line.doubt),
+            _ => false,
+        };
         match verb {
             'a' => page.caret.at = (page.caret.at + 1).min(line.len()),
             'A' => page.caret.at = line.len(),
@@ -267,8 +273,7 @@ impl Stepper<'_> {
             }
             _ => {}
         }
-        let above = page.near(if verb == 'O' { -1 } else { 0 });
-        if matches!(verb, 'A' | 'o' | 'O') && above.is_some_and(|line| line.doubt) {
+        if doubt {
             self.acts.push(Act::Rows);
         }
         if line.cut && verb == 'A' {
@@ -294,8 +299,8 @@ impl Stepper<'_> {
         let column = page.line().map(|line| line.column(page.caret.at));
         if matches!(first, 'j' | 'k') {
             let times = isize::try_from(count.unwrap_or(1)).unwrap_or(isize::MAX);
-            let column = goal
-                .unwrap_or_else(|| page.line().map_or(0, |line| line.column(page.caret.at)));
+            let column =
+                goal.unwrap_or_else(|| page.line().map_or(0, |line| line.column(page.caret.at)));
             let down = if first == 'j' { times } else { -times };
             if doubtful(page, down) {
                 self.acts.push(Act::Rows);
@@ -369,13 +374,15 @@ impl Stepper<'_> {
                 ['W'] if verb == 'c' && on_word => &['E'],
                 other => other,
             };
-            object(page, end).unwrap_or_else(|| {
-                let sought = view.sought;
-                reach(page, end, Some(count), sought, true).map(|(to, how)| (from, to, how))
-            }).map(|(start, to, how)| {
-                page.caret = start;
-                (to, how)
-            })
+            object(page, end)
+                .unwrap_or_else(|| {
+                    let sought = view.sought;
+                    reach(page, end, Some(count), sought, true).map(|(to, how)| (from, to, how))
+                })
+                .map(|(start, to, how)| {
+                    page.caret = start;
+                    (to, how)
+                })
         };
         let from = page.caret;
         let Some((to, how)) = target else {
@@ -393,7 +400,9 @@ impl Stepper<'_> {
             end.line -= 1;
             end.at = page.lines.get(end.line).map_or(0, |line| line.len());
         }
-        start.at = start.at.min(page.lines.get(start.line).map_or(0, |line| line.len()));
+        start.at = start
+            .at
+            .min(page.lines.get(start.line).map_or(0, |line| line.len()));
         if verb == 'y' {
             page.caret = start;
             let mut copy = page.clone();
@@ -414,7 +423,8 @@ impl Stepper<'_> {
                     let wide = last.width == 2;
                     *last = Glyph::new("$", style, false);
                     if wide {
-                        line.glyphs.insert(end.at - 1, Glyph::new(" ", style, false));
+                        line.glyphs
+                            .insert(end.at - 1, Glyph::new(" ", style, false));
                         page.stale += 1;
                     }
                 }
@@ -482,7 +492,11 @@ impl Stepper<'_> {
                 if copied.is_none() || self.habits.dollar {
                     return self.lost(view, verb);
                 }
-                let indent = if self.habits.indents { line.indent() } else { 0 };
+                let indent = if self.habits.indents {
+                    line.indent()
+                } else {
+                    0
+                };
                 if line.indent() > 0 {
                     self.acts.push(Act::Indent);
                 }

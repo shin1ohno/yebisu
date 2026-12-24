@@ -1,0 +1,120 @@
+//! What the text around the caret says about a key.
+
+use super::{
+    habits::Above,
+    text::{After, Page, Text},
+};
+
+/// Whether a line passed on the way `down` may have more rows than it is
+/// taken to have.
+pub(crate) fn doubtful(page: &Page, down: isize) -> bool {
+    let to = page.caret.line.saturating_add_signed(down);
+    let passed = if down < 0 {
+        to.saturating_sub(1)..page.caret.line
+    } else {
+        page.caret.line..to.min(page.lines.len())
+    };
+    page.lines
+        .get(passed)
+        .is_some_and(|lines| lines.iter().any(|line| line.doubt))
+}
+
+/// Moves `down` lines, as near to `column` as the line allows. False when
+/// that line is not known.
+pub(crate) fn vertical(page: &mut Page, down: isize, column: usize) -> bool {
+    let Some(line) = page.caret.line.checked_add_signed(down) else {
+        return page.top;
+    };
+    if line >= page.lines.len() {
+        return page.after == After::End;
+    }
+    page.caret.line = line;
+    page.follow = true;
+    let Some(text) = page.line().filter(|line| line.known) else {
+        return false;
+    };
+    page.caret.at = if column == usize::MAX {
+        text.len()
+    } else {
+        text.at_column(column)
+    };
+    true
+}
+
+/// The indent of the line where the block that `close` ends was opened.
+pub(crate) fn block_indent(page: &Page, close: char) -> Option<usize> {
+    let open = match close {
+        ')' => '(',
+        ']' => '[',
+        _ => '{',
+    };
+    let mut depth = 0;
+    for line in page.lines.get(..page.caret.line)?.iter().rev() {
+        if !line.known || line.cut {
+            return None;
+        }
+        for at in (0..line.len()).rev() {
+            match line.first_char(at) {
+                Some(c) if c == close => depth += 1,
+                Some(c) if c == open && depth == 0 => return Some(line.indent()),
+                Some(c) if c == open => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The last of the first `at` glyphs that is not blank.
+fn last_char(line: &Text, at: usize) -> Option<char> {
+    let shown = line.glyphs.get(..at.min(line.len()))?;
+    let last = shown.iter().rev().find(|glyph| !glyph.sym.blank())?;
+    last.sym.as_str().chars().next()
+}
+
+/// Whether the first `at` glyphs end a statement, or there are none.
+pub(crate) fn ends_statement(line: &Text, at: usize) -> bool {
+    last_char(line, at).is_none_or(|c| matches!(c, ';' | '}' | ',' | '/'))
+}
+
+/// Whether lines of `page` end like those of a language with braces.
+pub(crate) fn has_braces(page: &Page) -> bool {
+    page.lines
+        .iter()
+        .any(|line| matches!(last_char(line, line.len()), Some('{' | ';')))
+}
+
+/// What stands above a new line made behind the first `at` glyphs.
+pub(crate) fn above(line: &Text, at: usize) -> Above {
+    let shown = line.as_string(at);
+    let text = shown.trim();
+    let next = line.first_char(at);
+    let last = text.chars().next_back();
+    let pairs = [('(', ')'), ('[', ']'), ('{', '}')];
+    if pairs
+        .iter()
+        .any(|&(a, b)| last == Some(a) && next == Some(b))
+    {
+        return Above::Between;
+    }
+    if line
+        .glyphs
+        .iter()
+        .skip(at)
+        .find(|glyph| !glyph.sym.blank())
+        .is_some_and(|glyph| matches!(glyph.sym.as_str(), ")" | "]" | "}"))
+    {
+        return Above::Closes;
+    }
+    if let Some(c @ (':' | '{' | '(' | '[' | '\\' | '>')) = last {
+        return Above::Ends(c);
+    }
+    let first = text.split_whitespace().next().unwrap_or("");
+    if matches!(first, "return" | "break" | "continue" | "pass" | "raise") {
+        return Above::Leaves;
+    }
+    match first.chars().next() {
+        Some(c @ ('#' | '/' | '*' | '"' | '-' | '>' | '%' | ';')) => Above::Leader(c),
+        _ => Above::Plain,
+    }
+}

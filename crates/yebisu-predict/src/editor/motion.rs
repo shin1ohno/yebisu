@@ -20,8 +20,10 @@ pub(super) fn complete(motion: &[char], verb: char) -> bool {
     match motion {
         [] => false,
         [first] if *first == verb => true,
-        [first] => !matches!(first, 'f' | 'F' | 't' | 'T' | 'g' | '\'' | '`' | '[' | ']')
-            && !(matches!(first, 'i' | 'a') && verb != 'g'),
+        [first] => {
+            !matches!(first, 'f' | 'F' | 't' | 'T' | 'g' | '\'' | '`' | '[' | ']')
+                && !(matches!(first, 'i' | 'a') && verb != 'g')
+        }
         _ => true,
     }
 }

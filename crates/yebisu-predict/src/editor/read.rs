@@ -41,7 +41,9 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
     if hint.alternate_screen == Some(false) {
         return None;
     }
-    let name = hint.program.map(|name| name.rsplit('/').next().unwrap_or(name));
+    let name = hint
+        .program
+        .map(|name| name.rsplit('/').next().unwrap_or(name));
     let named = name.and_then(|name| match name {
         "nvim" => Some(Kind::Nvim),
         "vi" | "view" | "vimdiff" | "rvim" => Some(Kind::Vim),
@@ -59,11 +61,18 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
         return Some(Kind::Nano);
     }
     let last = grid.rows.saturating_sub(1);
-    let fills = |y: u16| grid.row_text(y) == "~";
-    let filled = (0..last).rev().take(3).filter(|&y| fills(y)).count() >= 2;
+    // In a split only the first window's marks stand at the edge.
+    let fills = |y: u16| {
+        grid.slot(0, y).is_some_and(|slot| slot.sym.as_str() == "~")
+            && (1..grid.cols.min(6)).all(|x| grid.blank(x, y))
+    };
+    let filled = (0..last).rev().take(4).filter(|&y| fills(y)).count() >= 2;
     if filled || banner(grid) == Banner::Insert {
+        // Neovim asks for a cursor shape as it starts, vim does not.
+        let shaped = grid.caret.is_some_and(|caret| caret.shape != 0);
         return Some(match before {
-            Some(Kind::Nvim) => Kind::Nvim,
+            Some(before) if before.vi() => before,
+            _ if shaped => Kind::Nvim,
             _ => Kind::Vim,
         });
     }
@@ -91,6 +100,22 @@ fn banner(grid: &Grid) -> Banner {
         }
     }
     Banner::None
+}
+
+/// The last row says where the caret is in the file: `12,5-9   40%`.
+pub(crate) fn ruler(grid: &Grid) -> bool {
+    let text = grid.row_text(grid.rows.saturating_sub(1));
+    let mut words = text.split_whitespace().rev();
+    let place = |word: &str| {
+        word.split_once(',').is_some_and(|(line, column)| {
+            !line.is_empty()
+                && line.chars().all(|c| c.is_ascii_digit())
+                && column.starts_with(|c: char| c.is_ascii_digit())
+        })
+    };
+    let part = words.next().unwrap_or("");
+    matches!(part, "All" | "Top" | "Bot") && words.next().is_some_and(place)
+        || part.ends_with('%') && words.next().is_some_and(place)
 }
 
 pub(crate) fn sign(grid: &Grid, area: Option<Area>, hint: Hint<'_>) -> Sign {
@@ -191,7 +216,10 @@ pub(crate) fn area(grid: &Grid, kind: Kind) -> Option<Area> {
                 let end = caret.y + u16::try_from(down).unwrap_or(0) + 1;
                 up + down >= 3 && (end >= last || marked(x, end))
             };
-            area.left = (0..caret.x).rev().find(|&x| divides(x)).map_or(0, |x| x + 1);
+            area.left = (0..caret.x)
+                .rev()
+                .find(|&x| divides(x))
+                .map_or(0, |x| x + 1);
             area.right = (caret.x + 1..grid.cols)
                 .find(|&x| divides(x))
                 .unwrap_or(grid.cols);
@@ -379,12 +407,7 @@ pub(crate) struct Read {
 
 /// Reads the rows of `area` from row `from` on as lines. Which rows belong
 /// together the line numbers say, or a row that is full to its edge.
-pub(crate) fn page(
-    grid: &Grid,
-    area: &Area,
-    habits: &Habits,
-    from: u16,
-) -> Option<Read> {
+pub(crate) fn page(grid: &Grid, area: &Area, habits: &Habits, from: u16) -> Option<Read> {
     let (kind, known) = (habits.kind, habits.wrap);
     let caret = grid.caret?;
     let start = area.left + area.gutter;
@@ -393,8 +416,7 @@ pub(crate) fn page(
     let mut after = After::More;
     let empty = |y: u16| (area.left..area.right).all(|x| grid.blank(x, y));
     let ends = |y: u16| {
-        y != caret.y
-            && (filler(grid, area, y) || (numbered || kind == Kind::Nano) && empty(y))
+        y != caret.y && (filler(grid, area, y) || (numbered || kind == Kind::Nano) && empty(y))
     };
     while bottom > from && ends(bottom - 1) {
         bottom -= 1;
@@ -412,10 +434,7 @@ pub(crate) fn page(
     let width = usize::from(area.width());
     for y in from..bottom {
         let first = grid.slot(area.left, y).map(|slot| slot.sym.as_str());
-        let dangling = |x: u16| {
-            grid.slot(x, y)
-                .is_some_and(|slot| slot.sym.as_str() == "@")
-        };
+        let dangling = |x: u16| grid.slot(x, y).is_some_and(|slot| slot.sym.as_str() == "@");
         if y != caret.y
             && first == Some("@")
             && (area.left + 3..area.right).all(|x| grid.blank(x, y))
@@ -428,7 +447,7 @@ pub(crate) fn page(
         let goes_on = if numbered {
             row_number.is_none() && !lines.is_empty()
         } else {
-            open && known != Some(Wrap::Cut) && kind != Kind::Nano
+            open && known != Some(Wrap::Side) && kind != Kind::Nano
         };
         if let (Some((_, _, value)), None, Numbers::Absolute) = (row_number, number, area.numbers) {
             number = value.checked_sub(u32::try_from(lines.len()).unwrap_or(0));
@@ -441,10 +460,10 @@ pub(crate) fn page(
         let mut row = glyphs(grid, y, start, area.right);
         let last = row.last().cloned();
         let mut cut = false;
-        if (kind == Kind::Nano || known == Some(Wrap::Cut))
-            && last.as_ref().is_some_and(|glyph| {
-                glyph.sym.as_str() == ">" && glyph.style.reversed()
-            })
+        if kind == Kind::Nano
+            && last
+                .as_ref()
+                .is_some_and(|glyph| glyph.sym.as_str() == ">" && glyph.style.reversed())
         {
             row.pop();
             cut = true;
@@ -462,24 +481,41 @@ pub(crate) fn page(
         {
             row.remove(0);
             lead = width.saturating_sub(8) + 1;
-            if row.first().is_some_and(|glyph| glyph.sym.as_str() == "]" && glyph.style.reversed()) {
+            if row
+                .first()
+                .is_some_and(|glyph| glyph.sym.as_str() == "]" && glyph.style.reversed())
+            {
                 row.remove(0);
                 lead += 1;
             }
             wrap = Some(Wrap::Slide);
         }
         let filled = last.as_ref().is_some_and(|glyph| !glyph.sym.blank());
+        if open && row_number.is_some() && kind.vi() {
+            // A row full to its edge, and then another line.
+            wrap = wrap.or(Some(Wrap::Side));
+        }
+        cut |= filled && known == Some(Wrap::Side);
         // Without numbers, a row after one that has no room for its first
         // word may belong to the line above.
-        let tight = !numbered && !filled && kind.vi() && matches!(known, None | Some(Wrap::Word { .. })) && y + 1 < bottom && {
-            let mut row = row.clone();
-            trim(&mut row);
-            let used: u16 = row.iter().map(|glyph| u16::from(glyph.width)).sum();
-            let next = glyphs(grid, y + 1, start, area.right);
-            used * 2 > area.width()
-                && next.first().is_some_and(|glyph| !glyph.sym.blank())
-                && used + 1 + super::lay::chunk(&next, 0) > area.width()
+        let mut shown = row.clone();
+        trim(&mut shown);
+        let used: u16 = shown.iter().map(|glyph| u16::from(glyph.width)).sum();
+        let next = if numbered || filled || !kind.vi() || y + 1 >= bottom {
+            Vec::new()
+        } else {
+            glyphs(grid, y + 1, start, area.right)
         };
+        let goes = next.first().is_some_and(|glyph| !glyph.sym.blank());
+        let tight = goes
+            && match known {
+                None | Some(Wrap::Word { .. }) => {
+                    used * 2 > area.width() && used + 1 + super::lay::chunk(&next, 0) > area.width()
+                }
+                // A blank was the last letter that fitted.
+                Some(Wrap::Char) => used + 1 == area.width(),
+                _ => false,
+            };
         let doubt = tight && known.is_none();
         open = filled || tight && !doubt;
         if let Some(sign) = habits.trail {
@@ -504,15 +540,15 @@ pub(crate) fn page(
             let inside = class(line.glyphs.last(), false) == 2 && class(row.first(), false) == 2;
             if gap {
                 // One blank may have been at the edge of either kind of row.
-                let word = width - columns > 1 || known.is_some_and(|wrap| matches!(wrap, Wrap::Word { .. }));
+                let word = width - columns > 1
+                    || known.is_some_and(|wrap| matches!(wrap, Wrap::Word { .. }));
                 if word {
                     skip = if blanks == line.indent() { blanks } else { 0 };
                     if width - columns > 1 {
                         wrap = Some(Wrap::Word { indent: skip > 0 });
                     }
                 }
-                line.glyphs
-                    .push(Glyph::new(" ", Style::default(), false));
+                line.glyphs.push(Glyph::new(" ", Style::default(), false));
                 row.drain(..skip);
             } else if (inside || kind == Kind::Nano) && wrap.is_none() {
                 wrap = Some(Wrap::Char);
@@ -532,14 +568,21 @@ pub(crate) fn page(
             let index = lines.len() - 1;
             let line = lines.last_mut()?;
             let column = usize::from(caret.x.checked_sub(start)?);
-            let mut x = skip + if lead > 0 { lead - width.saturating_sub(8) } else { 0 };
+            let mut x = skip
+                + if lead > 0 {
+                    lead - width.saturating_sub(8)
+                } else {
+                    0
+                };
             let mut at = base;
             while x < column {
                 if at >= line.len() {
-                    line.glyphs
-                        .push(Glyph::new(" ", Style::default(), false));
+                    line.glyphs.push(Glyph::new(" ", Style::default(), false));
                 }
-                x += line.glyphs.get(at).map_or(1, |glyph| usize::from(glyph.width));
+                x += line
+                    .glyphs
+                    .get(at)
+                    .map_or(1, |glyph| usize::from(glyph.width));
                 at += 1;
             }
             place = Some(Place { line: index, at });
@@ -556,6 +599,7 @@ pub(crate) fn page(
             after,
             caret: place.unwrap_or_default(),
             stale: 0,
+            shift: 0,
             follow: false,
         },
         wrap,
