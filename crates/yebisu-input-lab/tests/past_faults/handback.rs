@@ -19,7 +19,7 @@ fn f18_closing_find_gives_the_terminal_its_cursor() {
 
 #[test]
 fn f24_a_wait_on_uikit_is_asked_for_again() {
-    arrives("F24", 0, &["A:k"]);
+    arrives("F24", 0, &["A:a"]);
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn f32_closing_settings_needs_no_key_and_no_tap() {
 
 #[test]
 fn f49_the_answer_to_a_switch_sends_what_waited() {
-    arrives("F49", 0, &["B:k", "B:a"]);
+    arrives("F49", 0, &["B:k"]);
 }
 
 #[test]

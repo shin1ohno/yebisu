@@ -59,6 +59,12 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// A press UIKit offers to the app first.
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>);
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
+    /// The Control key went down.
+    fn control_down(&mut self) {}
+    /// `Timing::Announced`: UIKit got a press the app was not asked about.
+    fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
+        Vec::new()
+    }
     /// Whether a printable press goes to the input source first.
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>);
     /// `whole`: UIKit names the marked range, as when it unmarks.

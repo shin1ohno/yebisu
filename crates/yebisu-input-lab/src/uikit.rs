@@ -16,8 +16,18 @@ pub enum Timing {
     #[default]
     AtOnce,
     /// The text comes from a block on the main queue, as in an iPad app on
-    /// a Mac.
+    /// a Mac. Each key event finds the main queue empty.
     Queued,
+    /// As `Queued`, after a stall: several key events come before the main
+    /// queue runs. herdr-uikit announces every press it hands to UIKit, which
+    /// it does not do today.
+    Announced,
+}
+
+impl Timing {
+    pub fn is_late(self) -> bool {
+        self != Self::AtOnce
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +60,8 @@ pub struct Down {
     pub route: Route,
     /// Where it went down, while that place still shows the cursor.
     pub spot: Option<Spot>,
+    /// It used up a latched Control.
+    pub control: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -110,7 +122,7 @@ impl UiKit {
         let mut text = self.marked.clone();
         text.extend(self.accent);
         for job in &self.queue {
-            if let Job::Letter(char) = job {
+            if let Job::Letter(char) | Job::Accent(char) = job {
                 text.push(*char);
             }
         }

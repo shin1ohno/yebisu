@@ -7,7 +7,7 @@ use yebisu_input_lab::{
     machine::Machine,
     sim::{Event, Sim},
     step::{Reset, Step},
-    uikit::Timing,
+    uikit::{Timing, UiKit},
     web,
 };
 
@@ -121,10 +121,14 @@ pub fn play(name: &str, record: &Value) -> Run {
             panic!("{name}: no step {word}");
         };
         run.sim.next = char;
-        assert!(
-            run.sim.steps().contains(&step),
-            "{name}: {word} is not possible"
-        );
+        if !run.sim.steps().contains(&step) {
+            // Mostly the keyboard is gone, or something typed never arrived.
+            let UiKit { responder, .. } = run.sim.uikit;
+            panic!(
+                "{name}: {word} is not possible; first responder: {responder}, typing: {:?}",
+                run.sim.probe()
+            );
+        }
         run.apply(name, &word, step);
         run.sim.next = None;
         while let Some(step) = (!flag("exact")).then(|| own(&run.sim)).flatten() {

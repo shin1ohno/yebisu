@@ -60,7 +60,7 @@ impl Group {
     /// The group a step belongs to; `None` is in every search.
     pub fn of(step: Step) -> Option<Self> {
         Some(match step {
-            Step::Repeat => Self::Held,
+            Step::Repeat | Step::Press(Key::Second) => Self::Held,
             Step::Press(
                 Key::Return
                 | Key::Escape
@@ -70,7 +70,11 @@ impl Group {
                 | Key::Control,
             ) => Self::Keys,
             Step::Press(Key::Accent) => Self::Accent,
-            Step::SwitchSource | Step::Accept | Step::AcceptTwice | Step::Abandon => Self::Compose,
+            Step::SwitchSource
+            | Step::Accept
+            | Step::AcceptTwice
+            | Step::AcceptPart
+            | Step::Abandon => Self::Compose,
             Step::SoftLetter
             | Step::SoftReturn
             | Step::SoftDelete

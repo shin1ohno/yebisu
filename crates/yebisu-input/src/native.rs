@@ -34,16 +34,27 @@ impl<T: Clone + PartialEq> Core<T> {
             self.awaited.pop_front();
             // Without a range the text is the input source's own; with one it
             // was read back from here.
-            let text = if range.is_none() {
+            let own = if range.is_none() {
                 self.without_prefix(text)
             } else {
                 text.into()
             };
-            let over = range.is_none() || text.is_empty();
-            self.end_composition(range, &text, over, &mut out);
-        } else if self.is_muted(text) {
-            // The repeat of a key whose place was left.
-        } else if !self.is_old(text, &mut out) {
+            // Only the part that was typed for a place left before: what is
+            // marked here comes again.
+            let rest = (own.is_empty() && !text.is_empty())
+                .then(|| {
+                    self.document()
+                        .map(|document| document.marked_text().to_owned())
+                })
+                .flatten();
+            let over = range.is_none() || own.is_empty();
+            self.end_composition(range, &own, over, &mut out);
+            if let Some(rest) = rest {
+                self.rest = rest;
+            }
+        } else if self.takes_muted() || self.is_old(text, &mut out) || self.is_muted(text) {
+            // It is over, or repeats a key whose place was left.
+        } else {
             self.note_typing(text);
             let place = self.typed_at(text);
             let text = self.without_old(text);
@@ -76,6 +87,11 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = false;
         let text = if self.composing() {
             self.without_prefix(text)
+        } else if self.takes_muted() {
+            self.prefix.clear();
+            self.remember(text);
+            self.ask(&mut out);
+            return out;
         } else {
             if !self.awaited.is_empty() {
                 // A new press: the composition that left is over.
@@ -102,8 +118,8 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.set_marked(range, &text, selected);
             }
         } else if !text.is_empty() {
+            let goes_on = std::mem::take(&mut self.rest) == text;
             self.note_typing(&text);
-            let by_hardware = !self.awaited.is_empty();
             let place = self.typed_at(&text);
             if place != self.place {
                 // The first letter of a composition for a place that is gone
@@ -115,7 +131,9 @@ impl<T: Clone + PartialEq> Core<T> {
                     age: Age::Fresh,
                 });
             } else {
-                self.start_composition(range, &text, selected, by_hardware, keys, &mut out);
+                if goes_on || !self.takes_as_key(&text, keys, &mut out) {
+                    self.start_composition(range, &text, selected, &mut out);
+                }
             }
         }
         self.run_late(keys, &mut out);
@@ -154,14 +172,32 @@ impl<T: Clone + PartialEq> Core<T> {
         out
     }
 
-    fn start_composition<M: Keymap>(
+    /// A latch or a prefix waits for a key, and this letter is it: an input
+    /// source must not take it for a word.
+    fn takes_as_key<M: Keymap>(
+        &mut self,
+        text: &str,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> bool {
+        if !matches!(self.place, Place::Terminal(_)) || !(keys.armed() || !self.latch.is_empty()) {
+            return false;
+        }
+        let Some(stroke) = Stroke::from_text(text) else {
+            return false;
+        };
+        self.muted = self.typing.take().or(self.muted.take());
+        self.remember(text);
+        self.tap_text(stroke, keys, out);
+        true
+    }
+
+    fn start_composition<C>(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        by_hardware: bool,
-        keys: &mut M,
-        out: &mut Out<T, M::Command>,
+        out: &mut Out<T, C>,
     ) {
         match self.place {
             Place::Nowhere => {
@@ -169,19 +205,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.remember(text);
                 return;
             }
-            Place::Terminal(_) => {
-                // A latch or a prefix waits for a key, and this letter is it:
-                // an input source must not take it for a word.
-                if (keys.armed() || !self.latch.is_empty())
-                    && let Some(stroke) = Stroke::from_text(text)
-                {
-                    self.muted = self.typing.take().or(self.muted.take());
-                    self.remember(text);
-                    self.tap_text(stroke, keys, out);
-                    return;
-                }
-                out.push(Effect::EndSelection);
-            }
+            Place::Terminal(_) => out.push(Effect::EndSelection),
             Place::Field(id) => {
                 if !self.takes(id, text) {
                     refuse(Why::FieldRefused, out);
@@ -190,7 +214,6 @@ impl<T: Clone + PartialEq> Core<T> {
                 }
             }
         }
-        self.by_hardware = by_hardware;
         self.set_marked(range, text, selected);
     }
 
@@ -233,6 +256,9 @@ impl<T: Clone + PartialEq> Core<T> {
             },
             Place::Nowhere => return,
         };
+        let rest = document.marked_text().strip_prefix(text);
+        let rest = rest.filter(|_| !text.is_empty()).unwrap_or_default();
+        let rest = rest.to_owned();
         if let Some(range) = &range
             && document.edit_marked(range, text)
         {
@@ -252,10 +278,10 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Nowhere => {}
         }
-        self.by_hardware = false;
         if over {
             self.prefix.clear();
         }
+        self.rest = rest;
         // An unmark is followed by an insertion of the same text at times.
         self.remember(if whole { text } else { "" });
         if let Some(settled) = &mut self.settled {
@@ -404,14 +430,16 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Remembers what a held hardware key types, to know its repeats.
     fn note_typing(&mut self, text: &str) {
-        if text.is_empty()
-            || !self.native.keys_down
-            || (self.awaited.is_empty() && !self.composing())
-        {
+        if text.is_empty() || !self.native.keys_down {
             return;
         }
         self.typing = text.chars().next_back().map(String::from);
         self.muted = None;
+    }
+
+    /// The text that comes is known to repeat a key whose place was left.
+    fn takes_muted(&mut self) -> bool {
+        self.awaited.pop_front_if(|awaited| awaited.muted).is_some()
     }
 
     /// Whether the text only repeats a key whose place was left.
@@ -442,20 +470,30 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(leaving) = &self.leaving
             && (leaving.text == text || !pressed)
         {
-            self.settle(Some(text), out);
+            let text = self.without_prefix(text);
+            self.settle(Some(&text), out);
             // It has said its last word.
             self.settled = None;
             return true;
         }
         self.settle(None, out);
-        if self
-            .settled
-            .as_ref()
-            .is_some_and(|settled| settled.is(text))
-            && !pressed
-        {
-            self.settled = None;
-            return true;
+        if pressed {
+            return false;
+        }
+        if let Some(settled) = &mut self.settled {
+            if settled.is(text) {
+                self.settled = None;
+                return true;
+            }
+            // The first part of it: the rest is still to come.
+            if !settled.echo
+                && !text.is_empty()
+                && let Some(rest) = settled.whole().strip_prefix(text)
+            {
+                settled.prefix.clear();
+                settled.text = rest.into();
+                return true;
+            }
         }
         false
     }
