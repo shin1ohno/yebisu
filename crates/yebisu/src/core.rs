@@ -97,6 +97,8 @@ mod tests;
 mod transport;
 #[cfg(target_os = "ios")]
 pub(crate) use transport::connect;
+#[cfg(all(test, unix))]
+mod typing_latency_tests;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;

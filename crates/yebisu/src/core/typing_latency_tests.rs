@@ -1,0 +1,389 @@
+//! What a key and its echo wait for inside yebisu, measured on the real
+//! worker (`Session` as the app starts it, with the status and document
+//! reads) against a real herdr-core, through a proxy that stamps every
+//! frame. Opt in like `live_core_tests.rs`:
+//! `YEBISU_HERDR_CORE_TEST_BINARY=... cargo test -p yebisu typing_latency --
+//! --ignored --nocapture --test-threads=1`. `docs/typing-latency.md` holds
+//! the numbers.
+use super::{
+    Command, Discovery, Session, SessionTarget, herdr_doc_sync, space_fleet::Fleet, status,
+};
+use crate::live::Live;
+use sheprd_backend::{ClientPaneInputEvent, Size};
+use sheprd_core_client::frame::{Decoder, Kind};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    process::{Child, Stdio},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{Receiver, Sender, channel},
+    },
+    time::{Duration, Instant},
+};
+
+const SPACE: &str = "default";
+const BOUND: Duration = Duration::from_secs(10);
+
+/// One frame as the proxy saw it: read from the client (up), or about to be
+/// written to it (down).
+struct Seen {
+    at: Instant,
+    channel: u32,
+    kind: Kind,
+    bytes: Vec<u8>,
+}
+
+/// `hc connect` with a stamping relay between it and the client.
+struct Proxy {
+    child: Child,
+    up: Receiver<Seen>,
+    down: Receiver<Seen>,
+    ends: [UnixStream; 2],
+}
+
+fn relay(name: &str, mut from: UnixStream, mut to: UnixStream, seen: Sender<Seen>) {
+    let spawned = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let mut decoder = Decoder::default();
+            let mut buffer = vec![0; 256 << 10];
+            let mut hello = true;
+            while let Ok(count) = from.read(&mut buffer) {
+                let at = Instant::now();
+                let mut bytes = &buffer[..count];
+                if count == 0 || to.write_all(bytes).is_err() {
+                    break;
+                }
+                if hello {
+                    let Some(end) = bytes.iter().position(|byte| *byte == b'\n') else {
+                        continue;
+                    };
+                    hello = false;
+                    bytes = &bytes[end + 1..];
+                }
+                decoder.push(bytes);
+                while let Ok(Some(frame)) = decoder.next_frame() {
+                    let _ = seen.send(Seen {
+                        at,
+                        channel: frame.channel,
+                        kind: frame.kind,
+                        bytes: frame.payload,
+                    });
+                }
+            }
+            let _ = to.shutdown(Shutdown::Both);
+        });
+    assert!(spawned.is_ok(), "{name}");
+}
+
+fn pair() -> (UnixStream, UnixStream) {
+    UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"))
+}
+
+fn clone(stream: &UnixStream) -> UnixStream {
+    stream.try_clone().unwrap_or_else(|e| panic!("clone: {e}"))
+}
+
+impl Proxy {
+    /// The proxy, and the client's end of it.
+    fn start(fleet: &Fleet) -> (Self, UnixStream) {
+        let (client, near) = pair();
+        let (far, theirs) = pair();
+        let child = fleet
+            .command(SPACE)
+            .args(["connect", "--session", SPACE])
+            .stdin(Stdio::from(std::os::fd::OwnedFd::from(clone(&theirs))))
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("hc connect: {e}"));
+        let ends = [clone(&near), clone(&far)];
+        let ((sent, up), (received, down)) = (channel(), channel());
+        relay("probe-up", clone(&near), clone(&far), sent);
+        relay("probe-down", far, near, received);
+        let proxy = Self {
+            child,
+            up,
+            down,
+            ends,
+        };
+        (proxy, client)
+    }
+}
+
+impl Drop for Proxy {
+    fn drop(&mut self) {
+        for end in &self.ends {
+            let _ = end.shutdown(Shutdown::Both);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The client's stream as the app reads an SSH channel's.
+fn connect(client: UnixStream) -> crate::Result<sheprd_core_client::CoreBackend> {
+    client.set_read_timeout(Some(Duration::from_millis(10)))?;
+    client.set_write_timeout(Some(Duration::from_secs(5)))?;
+    Ok(super::history::backend(sheprd_core_client::Core::over(
+        client,
+    )?))
+}
+
+struct Bench {
+    session: Session,
+    inbox: Arc<Mutex<Live>>,
+    // Before the fleet: the core ends after its client.
+    proxy: Proxy,
+    _fleet: Fleet,
+}
+
+impl Bench {
+    fn start() -> Self {
+        let mut fleet = Fleet::start();
+        fleet.add(SPACE);
+        let (proxy, client) = Proxy::start(&fleet);
+        let inbox = Arc::new(Mutex::new(Live::default()));
+        let session = Session::start_worker(
+            SessionTarget {
+                host: "typing-latency".into(),
+                name: SPACE.into(),
+                focus: None,
+                expected_core_id: None,
+                initial_doc_selection: None,
+            },
+            (1, inbox.clone()),
+            move || connect(client),
+            None,
+            crate::shell::single_pane::Mailbox::detached(),
+            (
+                status::PollPlan {
+                    source: status::StatusSource::Core,
+                    period: status::STATUS_POLL,
+                },
+                herdr_doc_sync::DocPlan {
+                    source: herdr_doc_sync::DocSource::Core,
+                    period: herdr_doc_sync::DOC_POLL,
+                },
+            ),
+            Discovery::default(),
+        )
+        .unwrap_or_else(|e| panic!("start: {e}"));
+        let bench = Self {
+            session,
+            inbox,
+            proxy,
+            _fleet: fleet,
+        };
+        bench.send(Command::Resize(
+            Size::new(100, 30).unwrap_or_else(|e| panic!("size: {e}")),
+        ));
+        bench.wait("the first pane", |live| {
+            live.connected && live.surface.is_some()
+        });
+        bench
+    }
+
+    fn live(&self) -> Live {
+        self.inbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn send(&self, command: Command) {
+        self.session
+            .send(command)
+            .unwrap_or_else(|e| panic!("send: {e}"));
+    }
+
+    fn text(&self, text: &str) {
+        let destination = crate::terminal_input::destination(&self.live(), 1)
+            .unwrap_or_else(|| panic!("no destination"));
+        self.send(Command::Input(
+            destination,
+            ClientPaneInputEvent::TextCommit(text.into()),
+        ));
+    }
+
+    #[track_caller]
+    fn wait(&self, what: &str, done: impl Fn(&Live) -> bool) {
+        let deadline = Instant::now() + BOUND;
+        while !done(&self.live()) {
+            assert!(Instant::now() < deadline, "{what}: {}", self.live().status);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The focused pane runs `cat`, so the tty alone echoes.
+    fn cat(&self) {
+        self.text("exec cat\r");
+        std::thread::sleep(Duration::from_millis(400));
+        self.text("\r");
+        std::thread::sleep(Duration::from_millis(200));
+        while self.proxy.up.try_recv().is_ok() {}
+        while self.proxy.down.try_recv().is_ok() {}
+    }
+
+    /// Types `count` keys at random phases and returns, for each, the time to
+    /// the wire, from the wire to the inbox, and the whole.
+    fn keys(&self, count: usize) -> [Vec<f64>; 3] {
+        let mut out = [const { Vec::new() }; 3];
+        let mut random = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut line = String::new();
+        for index in 0..count {
+            // xorshift: any phase of an 8, 10, 16 or 33 ms timer.
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            std::thread::sleep(Duration::from_micros(17_000 + random % 24_000));
+            if line.len() == 40 {
+                self.text("\r");
+                std::thread::sleep(Duration::from_millis(60));
+                while self.proxy.up.try_recv().is_ok() {}
+                while self.proxy.down.try_recv().is_ok() {}
+                line.clear();
+            }
+            let key = char::from(b'a' + u8::try_from(index % 26).unwrap_or(0));
+            line.push(key);
+            let destination = crate::terminal_input::destination(&self.live(), 1)
+                .unwrap_or_else(|| panic!("no destination"));
+            let sent = Instant::now();
+            self.send(Command::Input(
+                destination,
+                ClientPaneInputEvent::TextCommit(key.into()),
+            ));
+            let wire = expect(&self.proxy.up, |seen| {
+                seen.bytes == key.to_string().as_bytes()
+            });
+            let echo = expect(&self.proxy.down, |seen| {
+                seen.bytes.contains(&u8::try_from(key).unwrap_or(0))
+            });
+            let shown = loop {
+                let live = self.live();
+                if shows(&live, &line) {
+                    break Instant::now();
+                }
+                assert!(sent.elapsed() < BOUND, "{line:?} never shown");
+                std::thread::sleep(Duration::from_micros(20));
+            };
+            for (list, (from, to)) in
+                out.iter_mut()
+                    .zip([(sent, wire), (echo, shown), (sent, shown)])
+            {
+                list.push(to.saturating_duration_since(from).as_secs_f64() * 1e3);
+            }
+        }
+        out
+    }
+}
+
+/// Whether a row of the screen shows `line` with the cursor after it.
+fn shows(live: &Live, line: &str) -> bool {
+    let Some(surface) = &live.surface else {
+        return false;
+    };
+    let frame = &surface.frame;
+    let Some(cursor) = &frame.cursor else {
+        return false;
+    };
+    let start = usize::from(cursor.y) * usize::from(frame.width);
+    let end = start + usize::from(cursor.x);
+    frame.cells.get(start..end).is_some_and(|cells| {
+        let text = cells.iter().map(|c| c.symbol.as_str()).collect::<String>();
+        text.ends_with(line)
+    })
+}
+
+/// The time of the next stream frame that `matches`.
+#[track_caller]
+fn expect(frames: &Receiver<Seen>, matches: impl Fn(&Seen) -> bool) -> Instant {
+    loop {
+        let seen = frames
+            .recv_timeout(BOUND)
+            .unwrap_or_else(|e| panic!("frame: {e}"));
+        if seen.channel != 0 && seen.kind == Kind::Data && matches(&seen) {
+            return seen.at;
+        }
+    }
+}
+
+fn row(what: &str, mut times: Vec<f64>) {
+    times.sort_by(f64::total_cmp);
+    let at = |part: f64| {
+        let last = times.len().saturating_sub(1);
+        times.get((last as f64 * part).round() as usize).copied()
+    };
+    let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
+    println!(
+        "| {what} | {} | {mean:.2} | {:.2} | {:.2} | {:.2} |",
+        times.len(),
+        at(0.5).unwrap_or_default(),
+        at(0.95).unwrap_or_default(),
+        at(1.0).unwrap_or_default(),
+    );
+}
+
+/// Voluntary context switches so far, by thread.
+fn switches() -> BTreeMap<(String, String), u64> {
+    let mut found = BTreeMap::new();
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let status = std::fs::read_to_string(task.path().join("status")).unwrap_or_default();
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(|value| value.trim().to_owned())
+        };
+        if let (Some(name), Some(count)) = (field("Name:"), field("voluntary_ctxt_switches:")) {
+            let id = task.file_name().to_string_lossy().into_owned();
+            found.insert((name, id), count.parse().unwrap_or(0));
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn typing_latency_and_idle_wakeups() {
+    let bench = Bench::start();
+    println!("| ms | keys | mean | p50 | p95 | max |\n|---|---|---|---|---|---|");
+    for panes in 1..=2 {
+        if panes == 2 {
+            bench.send(Command::Split);
+            bench.wait("two panes", |live| {
+                live.surface.as_ref().is_some_and(|s| s.panes.len() == 2)
+                    && live.status.contains("active 2")
+            });
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        bench.cat();
+        let [wire, inbox, whole] = bench.keys(300);
+        row(&format!("send to wire, {panes} pane(s)"), wire);
+        row(&format!("wire to inbox, {panes} pane(s)"), inbox);
+        row(&format!("send to inbox, {panes} pane(s)"), whole);
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let (before, started) = (switches(), Instant::now());
+    std::thread::sleep(Duration::from_secs(10));
+    let (after, took) = (switches(), started.elapsed().as_secs_f64());
+    println!("| thread, idle | wakeups/s |\n|---|---|");
+    let mut total = 0.0;
+    for ((name, id), count) in &after {
+        let had = before.get(&(name.clone(), id.clone())).unwrap_or(&0);
+        let rate = count.saturating_sub(*had) as f64 / took;
+        println!("| {name} | {rate:.2} |");
+        // `herdr-core` is the SDK's reader; the rest here is the probe's own.
+        if name.starts_with("yebisu-") || name == "herdr-core" {
+            total += rate;
+        }
+    }
+    println!("| yebisu's threads | {total:.2} |");
+}
