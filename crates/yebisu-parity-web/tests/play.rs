@@ -223,3 +223,25 @@ fn unknown_and_broken_events_change_nothing() {
     }
     assert_eq!(screen.play.view(), before);
 }
+
+#[test]
+fn codex_gets_a_key_between_the_paste_and_return() {
+    let mut screen = Screen::new();
+    screen.tap("row:t3");
+    screen.tap("compose:open");
+    screen.send(json!({"e": "compose_text", "text": "go on"}));
+    screen.tap("compose:send");
+    let sent = wire(&screen.wait(600));
+    assert_eq!(sent, ["t3 ESC [200~go onESC [201~", "t3 ESC [C", "t3  CR"]);
+}
+
+#[test]
+fn one_letter_answers_a_question_as_a_key() {
+    let mut screen = Screen::new();
+    screen.tap("compose:open");
+    screen.send(json!({"e": "compose_text", "text": "2"}));
+    screen.tap("compose:send");
+    let sent = wire(&screen.wait(600));
+    assert_eq!(sent.first().map(String::as_str), Some("t1 2"), "{sent:?}");
+    assert!(!sent.iter().any(|line| line.contains("[200~")), "{sent:?}");
+}

@@ -3,8 +3,9 @@ use crate::{Play, play::LINK};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use yebisu_parity::compose::{
-    AttachmentId, Composer, Desk, DictationId, DraftKey, Effect, Msg, Report, Step, Target,
+    AttachmentId, Composer, Desk, DictationId, DraftKey, Effect, Msg, Reader, Report, Step, Target,
 };
+use yebisu_parity::demo::AgentState;
 
 /// The open sheet, the drafts, and the message on its way.
 #[derive(Default)]
@@ -55,7 +56,11 @@ impl Play {
                 }
                 Effect::Send => {
                     let target = self.target();
-                    match self.compose.desk.send(&mut sheet, target, self.now) {
+                    let agent = self.agent(&self.pane).and_then(|r| r.status.as_ref());
+                    let asks = agent.is_some_and(|s| s.state == AgentState::Blocked);
+                    let reader = Reader::new(agent.map(|s| s.app.as_str()), asks);
+                    let now = self.now;
+                    match self.compose.desk.send_to(&mut sheet, target, reader, now) {
                         Ok(sending) => {
                             let pane = self.pane.clone();
                             self.compose.on_the_way = Some((pane, sending.photos, sending.id));
@@ -192,6 +197,13 @@ impl Play {
                 Step::Paste(text) => {
                     self.send(&pane, format!("\x1b[200~{text}\x1b[201~").as_bytes());
                     self.compose.desk.report(id, self.now, Report::Pasted);
+                }
+                Step::Type(key) => {
+                    self.send(&pane, key.as_bytes());
+                    self.compose.desk.report(id, self.now, Report::Pasted);
+                }
+                Step::Right => {
+                    self.send(&pane, b"\x1b[C");
                 }
                 Step::Return => {
                     self.send(&pane, b"\r");
