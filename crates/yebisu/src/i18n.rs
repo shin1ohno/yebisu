@@ -1,4 +1,5 @@
-//! English-only strings. The sheet can reuse the pinned Fluent engine in P11.
+//! The app's strings. All are English except predicted echo's (`typing`),
+//! which also have Japanese. The sheet can reuse the pinned Fluent engine in P11.
 use sheprd_i18n::{Catalog, File, FluentArgs};
 use std::sync::LazyLock;
 const FILES: &[File] = &[
@@ -44,6 +45,80 @@ pub(crate) fn command(info: &sheprd_commands::CommandInfo) -> String {
     } else {
         catalog.text(info.message)
     }
+}
+
+/// Predicted echo's words, in the first of the system's languages that has
+/// them, else in English.
+pub(crate) mod typing {
+    use sheprd_i18n::{Catalog, File, FluentArgs, FluentValue};
+    use std::sync::LazyLock;
+
+    pub(super) const FILES: &[File] = &[
+        File {
+            language: "en-US",
+            feature: "typing",
+            source: include_str!("locales/typing.ftl"),
+        },
+        File {
+            language: "ja",
+            feature: "typing",
+            source: include_str!("locales/typing.ja.ftl"),
+        },
+    ];
+
+    static CATALOG: LazyLock<Option<Catalog>> = LazyLock::new(|| {
+        // Tests read the English words, whatever the host's language is.
+        let system = if cfg!(test) {
+            Vec::new()
+        } else {
+            sheprd_i18n::system_languages()
+        };
+        let locale = sheprd_i18n::negotiate(&system, &Catalog::available(FILES));
+        Catalog::new(FILES, locale)
+            .inspect_err(|error| tracing::error!(%error, "typing catalog failed"))
+            .ok()
+    });
+
+    pub(crate) fn text(id: &str) -> String {
+        with(id, &[])
+    }
+
+    pub(crate) fn with(id: &str, values: &[(&'static str, FluentValue<'static>)]) -> String {
+        CATALOG
+            .as_ref()
+            .map_or_else(|| id.to_owned(), |catalog| format(catalog, id, values))
+    }
+
+    /// Without the marks Fluent puts around a value: the report is copied as
+    /// plain text.
+    pub(super) fn format(
+        catalog: &Catalog,
+        id: &str,
+        values: &[(&'static str, FluentValue<'static>)],
+    ) -> String {
+        let mut args = FluentArgs::new();
+        for (name, value) in values {
+            args.set(*name, value.clone());
+        }
+        catalog
+            .text_with(id, &args)
+            .replace(['\u{2068}', '\u{2069}'], "")
+    }
+
+    /// The setting's words, which its row borrows for as long as the app runs.
+    pub(crate) struct Setting {
+        pub(crate) title: String,
+        pub(crate) detail: String,
+        pub(crate) off: String,
+        pub(crate) on: String,
+    }
+
+    pub(crate) static SETTING: LazyLock<Setting> = LazyLock::new(|| Setting {
+        title: text("typing-setting"),
+        detail: text("typing-setting-detail"),
+        off: text("typing-setting-off"),
+        on: text("typing-setting-on"),
+    });
 }
 
 #[cfg(test)]

@@ -64,9 +64,10 @@ fn rect(bounds: gpui::Bounds<gpui::Pixels>) -> [f32; 4] {
     ]
 }
 
-pub(super) fn report(terminal: &TerminalView, face: &gpui::Font, window: &gpui::Window) {
+pub(super) fn report(terminal: &mut TerminalView, face: &gpui::Font, window: &gpui::Window) {
     crate::qa_ax::report("input_mode", || {
-        let surface = terminal.live.surface.as_deref();
+        let drawn = terminal.drawn_surface();
+        let surface = drawn.as_deref();
         let cursor = terminal.geometry.cursor(surface);
         let composition = &terminal.input.composition;
         // The range `bounds_for_range` places for the IME (`input.rs`).

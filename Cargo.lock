@@ -7391,6 +7391,7 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-predict",
 ]
 
 [[package]]
@@ -7438,11 +7439,17 @@ name = "yebisu-typing-lab"
 version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
+ "regex",
+ "rustc-hash",
+ "rustix",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sheprd-backend",
  "sheprd-core-client",
  "sheprd-terminal",
  "thiserror 2.0.21",
+ "unicode-width",
  "yebisu-predict",
 ]
 

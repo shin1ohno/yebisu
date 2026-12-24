@@ -61,6 +61,31 @@ fn return_policy_survives_restart() {
     assert!(open(&root).draft.reconnect_automatic);
 }
 
+/// Predicted echo is on until the user turns it off, also for a file that
+/// does not name it or names it in a way this build does not know.
+#[test]
+fn typing_at_once_is_on_unless_switched_off() {
+    let choice = Choice::TypingAtOnce;
+    let root = directory("typing");
+    let mut host = open(&root);
+    assert!(choice.get(&host.draft), "on by default");
+    let mut values = host.draft.clone();
+    choice.set(&mut values, false);
+    host.edit(values);
+    wait(&mut host, SettingsHost::ready);
+    drop(host);
+    assert!(!choice.get(&open(&root).draft), "off survives restart");
+    let root = directory("typing-unknown");
+    write_file(
+        &root,
+        &serde_json::json!({"version":1,"language":"en-US","compact":false,
+            "terminal_priority":false,"board_hidden":false,"typing_at_once":"later"}),
+    );
+    let host = open(&root);
+    assert_eq!(host.error, None);
+    assert!(choice.get(&host.draft));
+}
+
 #[test]
 fn old_store_without_input_options_loads_defaults() {
     // The five stored fields of the file written before L1.

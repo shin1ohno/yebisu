@@ -93,6 +93,17 @@ const SERVER_KEYBINDINGS: Field = Field {
     set: |v, on| v.use_server_keybindings = on,
 };
 
+/// Predicted echo (`predict`): on draws what is typed before the server
+/// answers.
+pub(crate) const TYPING_AT_ONCE: Field = Field {
+    key: "typing_at_once",
+    off: "off",
+    on: "on",
+    default: true,
+    get: |v| v.typing_at_once,
+    set: |v, on| v.typing_at_once = on,
+};
+
 /// Every two-way choice the settings file stores, in edit-tracking order
 /// (`Edited::choices` has one flag per entry).
 pub(crate) const FIELDS: &[&Field] = &[
@@ -103,6 +114,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &TYPING_AT_ONCE,
 ];
 
 /// Reads every field of `document` into `values`.
