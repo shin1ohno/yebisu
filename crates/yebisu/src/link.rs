@@ -22,7 +22,8 @@ pub(crate) struct Link {
     pub generation: u64,
     pub stop_reason: Arc<OnceLock<sheprd_client::VersionMismatch>>,
     pub reader: Option<JoinHandle<()>>,
-    retired_readers: Vec<JoinHandle<()>>,
+    /// Readers of links that were given up, each with its `drained`.
+    retired_readers: Vec<(JoinHandle<()>, Arc<AtomicBool>)>,
     #[cfg(test)]
     pub before_dial: Option<Box<dyn FnOnce()>>,
     pub inbox: Arc<Mutex<Live>>,
@@ -64,14 +65,11 @@ impl Link {
         self.stop_reason = Arc::new(OnceLock::new());
         self.pause()
     }
-    /// `drained` is set just before the reader returns, so a test that waits on
-    /// it alone can still race `prepare_connection`, which refuses to dial while
-    /// a retired reader is unfinished.
+    /// Whether every given up reader took its last event, which
+    /// `prepare_connection` waits for.
     #[cfg(test)]
     pub fn retired_readers_finished(&self) -> bool {
-        self.retired_readers
-            .iter()
-            .all(|reader| reader.is_finished())
+        self.retired_readers.iter().all(over)
     }
     /// Invalidate callbacks and payloads without losing the reader's stop reason.
     pub fn pause(&mut self) -> u64 {
@@ -81,7 +79,7 @@ impl Link {
             handle.disconnect();
         }
         if let Some(reader) = self.reader.take() {
-            self.retired_readers.push(reader);
+            self.retired_readers.push((reader, self.drained.clone()));
         } // Never join on the UI thread.
         self.generation = next_generation();
         let mut live = Live::default();
@@ -91,6 +89,7 @@ impl Link {
         live.dirty = true;
         self.inbox = Arc::new(Mutex::new(live));
         self.drained = Arc::new(AtomicBool::new(false));
+        crate::wake::raise();
         self.generation
     }
     /// Dial permission and stop retention are one contract. Once a reader has
@@ -103,7 +102,7 @@ impl Link {
         if let Some(inject) = self.before_dial.take() {
             inject();
         }
-        self.retired_readers.retain(|reader| !reader.is_finished());
+        self.retired_readers.retain(|reader| !over(reader));
         if !self.retired_readers.is_empty() || self.stop_reason.get().is_some() {
             return None;
         }
@@ -126,7 +125,7 @@ impl Link {
                 let notification_active = self.notification_active.clone();
                 match std::thread::Builder::new()
                     .name("yebisu-events".into())
-                    .spawn(move || {
+                    .spawn(crate::wake::inherit(move || {
                         while let Ok(event) = client.events.recv() {
                             if matches!(
                                 &event,
@@ -137,10 +136,11 @@ impl Link {
                             if let Ok(mut live) = inbox.lock() {
                                 live.apply(event);
                             }
+                            crate::wake::raise();
                         }
-                        drained.store(true, Ordering::Release);
                         notification_active.store(false, Ordering::Release);
-                    }) {
+                        drained.store(true, Ordering::Release);
+                    })) {
                     Ok(reader) => self.reader = Some(reader),
                     Err(e) => {
                         if let Some(handle) = self.handle.take() {
@@ -159,9 +159,17 @@ impl Link {
             live.apply(ClientEvent::Disconnected { reason, ssh: None });
         }
         self.drained.store(true, Ordering::Release);
+        crate::wake::raise();
     }
     pub fn take_update(&self) -> Option<Live> {
-        let mut live = self.inbox.try_lock().ok()?;
+        let mut live = match self.inbox.try_lock() {
+            Ok(live) => live,
+            Err(TryLockError::WouldBlock) => {
+                crate::wake::retry();
+                return None;
+            }
+            Err(TryLockError::Poisoned(_)) => return None,
+        };
         if let Some(reason) = self.stop_reason.get() {
             let status = format!("Version mismatch: {reason:?}");
             if live.status != status {
@@ -198,6 +206,12 @@ impl Link {
             }
         }
     }
+}
+/// Whether a retired reader writes nothing more. `drained` says so before its
+/// thread has returned, and the wake raised at its end may come before
+/// `is_finished` does.
+fn over((reader, drained): &(JoinHandle<()>, Arc<AtomicBool>)) -> bool {
+    drained.load(Ordering::Acquire) || reader.is_finished()
 }
 impl Drop for Link {
     fn drop(&mut self) {

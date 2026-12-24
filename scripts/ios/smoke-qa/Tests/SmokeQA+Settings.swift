@@ -97,7 +97,7 @@ extension SmokeQA {
         let close = try qa.find(QAIds.settingsClose)
         let header = try qa.coordinate(close, id: QAIds.settingsClose, at: CGVector(dx: 0, dy: 0.5))
         let insideContent = header.withOffset(CGVector(dx: -100, dy: 540))
-        insideContent.press(forDuration: 0.08, thenDragTo: insideContent.withOffset(CGVector(dx: 0, dy: -230)))
+        insideContent.press(forDuration: 0.08, thenDragTo: insideContent.withOffset(CGVector(dx: 0, dy: -340)))
         // Issue #161: the drag ends in a fling that reaches the content's end. GPUI used to keep the fling
         // alive for its whole curve (1.5–3.3 s) and turn the next touch into a catch, so this first tap
         // reached the app but was not pressed. The gpui-pre fork ends a fling whose content stopped at

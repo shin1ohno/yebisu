@@ -13,6 +13,7 @@ use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use sheprd_core_client::{Method, frame::Kind};
 use std::{
+    cell::Cell,
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -37,6 +38,8 @@ fn plans(receipts: ReceiptPlan, idle: Duration) -> (PollPlan, DocPlan, WorkerPla
 struct Bench {
     session: Option<Session>,
     inbox: Arc<Mutex<Live>>,
+    /// The `Command::Input`s sent.
+    inputs: Cell<u64>,
 }
 
 impl Bench {
@@ -64,6 +67,7 @@ impl Bench {
         Self {
             session: Some(session.unwrap_or_else(|e| panic!("start: {e}"))),
             inbox,
+            inputs: Cell::new(0),
         }
     }
 
@@ -94,6 +98,8 @@ impl Bench {
     }
 
     fn send(&self, command: Command) {
+        let input = matches!(command, Command::Input(..));
+        self.inputs.set(self.inputs.get() + u64::from(input));
         let sent = self.session().send(command);
         sent.unwrap_or_else(|e| panic!("send: {e}"));
     }
@@ -177,7 +183,7 @@ fn no_key_is_lost_doubled_or_moved() {
     }
     assert_eq!(String::from_utf8_lossy(&typed), expected);
     bench.wait("the last receipt", |live| live.received == u64::from(KEYS));
-    assert_eq!(bench.session().inputs(), u64::from(KEYS));
+    assert_eq!(bench.inputs.get(), u64::from(KEYS));
     assert!(started.elapsed() < NEVER, "a fallback was waited for");
     std::thread::sleep(Duration::from_millis(50));
     let more = core.seen.try_iter().flatten();
@@ -392,7 +398,7 @@ fn a_real_core_gets_every_key_and_sends_every_byte() {
         expected.push_str(&text.replace('\r', "\n"));
         std::thread::sleep(pauses.next(1500));
     }
-    let inputs = bench.session().inputs();
+    let inputs = bench.inputs.get();
     bench.wait("the last receipt", |live| live.received == inputs);
     bench.text("\u{4}");
     bench.wait("the program's end", |live| screen(live).contains("DONE"));

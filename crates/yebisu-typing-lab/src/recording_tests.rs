@@ -15,6 +15,11 @@ fn a_recording_survives_writing_and_reading() {
         t: 5000,
         name: "bash".to_owned(),
     });
+    tape.entries.push(Entry::Size {
+        t: 5500,
+        cols: 30,
+        rows: 4,
+    });
     tape.entries.push(Entry::Screen {
         t: 6000,
         sha256: "00".to_owned(),
@@ -67,4 +72,21 @@ fn a_damaged_recording_names_the_line() {
             "{error:?}"
         );
     }
+}
+
+#[test]
+fn keys_written_late_mark_a_busy_host() {
+    let mut tape = Tape::new();
+    for at in 0..20 {
+        tape = tape.key(1000 + at * 100, "x");
+    }
+    assert_eq!(tape.0.lateness(), None);
+    for entry in &mut tape.0.entries {
+        if let Entry::Input { note, .. } = entry {
+            note.press -= 9_000;
+        }
+    }
+    assert_eq!(tape.0.lateness(), Some(9));
+    tape.0.header.uplink = Some("rtt50-stall".to_owned());
+    assert_eq!(tape.0.lateness(), None);
 }

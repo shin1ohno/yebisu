@@ -9,8 +9,8 @@ consumer is merged only after independent review and owner approval.
 The source integrated the controller-frozen P11 contract at
 f54b1ecc02abd458b428bb2366fe004b5917d2a1 into this owned branch; main's final P11
 (PR #49) has since been merged over it and this document's P14 parts sit on top. Controls mount in the production Notifications page and use
-the sheet's existing button style/focus/save owner. The existing 33ms timer
-polls notifications. Other writers' repositories and branches are untouched.
+the sheet's existing button style/focus/save owner. The app's event
+loop (`event_loop.rs`) polls notifications. Other writers' repositories and branches are untouched.
 Combined native verification is pending; P11's prior gates do not prove this head.
 
 ## Routes and authorization
@@ -134,7 +134,7 @@ Independent review of 03391ad found one blocking and six should-fix items.
 
 - B1 (reader lock contention cancelled valid notifications): fixed. A failed
   `try_lock` of the reader inbox, and a snapshot that is waiting for its surface, are
-  `Verdict::Undecided`, never `Invalid`. The 33 ms scan only cancels on a decided
+  `Verdict::Undecided`, never `Invalid`. The scan only cancels on a decided
   mismatch; a waiting event stays queued until it is decided or ages out (5 s,
   then `Stale`). The sound worker and the SDK display predicate share one
   `Validity` latch: it starts valid, contention keeps the last decided answer, and
@@ -184,7 +184,7 @@ diagnostics and documented limits, not behaviour defects.
   the keyboard's top edge (`p14-toast` screenshot, taken with the keyboard raised by a terminal tap).
 - r2 (nit): the closed-terminal test also pins that clipboard effects are dropped.
   r1 (nit, a Busy tap returns the tag but the toast is gone) is a limitation: the tag is
-  only kept for the 33 ms scan and the OS notification, not for a new toast.
+  only kept for the scan and the OS notification, not for a new toast.
 
 ## Status line lifetime (attempt 7)
 

@@ -23,10 +23,11 @@ pub(super) fn start(
     let (done, replies) = mpsc::sync_channel(2);
     thread::Builder::new()
         .name("settings-store".into())
-        .spawn(move || {
+        .spawn(crate::wake::inherit(move || {
             if done.send(Completion::Loaded(store::load(&root))).is_err() {
                 return;
             }
+            crate::wake::raise();
             while let Ok(request) = receive.recv() {
                 let (revision, values) = match request {
                     Request::Save { revision, values } => (revision, values),
@@ -46,7 +47,8 @@ pub(super) fn start(
                 if done.send(Completion::Saved(revision, result)).is_err() {
                     break;
                 }
+                crate::wake::raise();
             }
-        })?;
+        }))?;
     Ok((send, replies))
 }

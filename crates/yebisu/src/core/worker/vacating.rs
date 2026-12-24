@@ -124,4 +124,5 @@ pub(super) fn forget_space(
         publish_sessions(session_list, epoch, sessions);
         *inbox = live;
     }
+    crate::wake::raise();
 }

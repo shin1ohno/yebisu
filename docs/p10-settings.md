@@ -13,7 +13,7 @@ This mapping is fixed before implementation; P10 introduces no settings sheet.
 | ipad_key | P2 `crates/yebisu/src/keys.rs`, `setup.rs:48`; SettingsHost owns confirmation, actual key operations remain P2 workers | P11 |
 | general | bundled LICENSE and NOTICE; no chat dependencies | P11 |
 | tabs/sidebar/status_bar/indicators/window | only existing P6/P7 board visibility and density; `actions.rs:15`, `terminal_view.rs:22`; unsupported controls absent | P11 |
-| language (`S/menu/settings.rs:210`) | en-US catalog in i18n.rs; no locale selection | hidden |
+| language (`S/menu/settings.rs:210`) | en-US catalog in i18n.rs; no locale selection. Predicted echo's strings (`i18n::typing`) also have ja and follow the system's languages | hidden |
 | notification delivery, sound reload/volume, enabled_since, toast ticking (`S/menu/settings.rs:22-36,219-226,250,253-257`) | no imports into foundation; future P14 notification owner; no backlog replay | P14 |
 | shared notification override (`S/menu/settings.rs:26-27,195-197`) | future per-host read-only snapshot, never iPad local daemon config | P14/P15 |
 | config watcher / pending saves / Themes guard (`S/menu/settings.rs:88-89`) | SettingsHost serial writer + revision-fenced completion; no file watcher or theme editor yet | P10 persistence; P15 theme |
@@ -47,6 +47,10 @@ including an already-running write. Foreground retries unsaved state. A process
 terminated before atomic rename keeps the previous complete file. A corrupt or
 unknown-version file remains untouched and is reported, never silently reset.
 The settings sheet and its visual prerequisites remain P11, not fake P10 controls.
+
+Two-way choices are stored by name (`settings/input_options.rs`); a default is
+not written. `typing_at_once` is `off` when Settings › Input › "Show typing at
+once" is switched off. The counts in Settings › About are never stored.
 
 ## Measured sheet prerequisite closure (A4, corrected after D1)
 

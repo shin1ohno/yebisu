@@ -99,9 +99,9 @@ impl SessionInfo {
 
 /// Publications a view may still be drawing. The worker publishes the catalog
 /// with the Live of the same epoch, but the view keeps drawing the Live it
-/// took last until its next poll (every 33 ms, app.rs), so it can be several
-/// publications behind. Each publication is one epoch change (a command or an
-/// ended pane), so 64 covers far more than any view lags between two polls.
+/// took last until its next pass (event_loop.rs), a few milliseconds behind
+/// a flood and longer behind a slow frame. Each publication is one epoch
+/// change (a command or an ended pane), so 64 covers far more than that.
 const PUBLICATION_BOUND: usize = 64;
 
 #[derive(Default)]

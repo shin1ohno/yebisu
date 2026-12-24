@@ -99,9 +99,10 @@ together afterwards.
 
 ## Not measured
 
-- The view. Until the UI wakes on a publication it polls every 33 ms: 0 to
-  33 ms more, 16.5 on average (computed, not measured). Layout, paint and the
-  display's refresh come after that.
+- The view. At 2c5fd08 it looked at the inbox every 33 ms: 0 to 33 ms more,
+  16.5 on average (computed, not measured). It now wakes on each publication
+  (`event_loop.rs`). That wake, layout, paint and the display's refresh come
+  after these numbers.
 - iOS. The code compiles for it and passes clippy; nothing ran on a device or
   a Simulator. poll(2) there has whole milliseconds, which only the 1 ms wait
   of the call guard sees.

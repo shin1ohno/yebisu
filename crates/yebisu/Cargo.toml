@@ -43,6 +43,8 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Predicted echo (predict.rs): GPUI-free guesses over the confirmed frame.
+yebisu-predict = { path = "../yebisu-predict", features = ["herdr"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true

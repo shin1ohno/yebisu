@@ -207,13 +207,27 @@ impl Smoke {
             }),
             answer: None,
         };
+        // Its deadline counts from now, whether or not the caller draws.
+        crate::wake::raise();
         true
+    }
+
+    /// When the resolution in flight is given up. A busy mailbox answers
+    /// with the next pass.
+    pub(crate) fn link_resolve_deadline(&self) -> Option<Instant> {
+        let Ok(live) = self.terminal.link.inbox.try_lock() else {
+            crate::wake::retry();
+            return None;
+        };
+        let ticket = live.link_resolve.ticket.as_ref()?;
+        Some(ticket.sent + TIMEOUT)
     }
 
     /// Opens what Herdr's answer names, once it arrived; called every poll.
     pub(crate) fn poll_link_resolve(&mut self, cx: &mut Context<Self>) {
         let (ticket, answer) = {
             let Ok(mut live) = self.terminal.link.inbox.try_lock() else {
+                crate::wake::retry();
                 return;
             };
             let mailbox = &mut live.link_resolve;
@@ -263,3 +277,7 @@ impl Smoke {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_deadline_tests.rs"]
+mod deadline_tests;

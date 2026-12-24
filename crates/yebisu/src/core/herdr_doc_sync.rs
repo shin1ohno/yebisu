@@ -337,7 +337,7 @@ impl DocSync {
         let stopped = move || own.load(Ordering::Acquire) || session_stop.load(Ordering::Acquire);
         let thread = std::thread::Builder::new()
             .name("yebisu-core-doc".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 // Dropped when this thread ends: the guard's bounded wait.
                 let _ended = ended_tx;
                 let mut events: Option<DocEvents> = None;
@@ -386,7 +386,7 @@ impl DocSync {
                     #[cfg(test)]
                     crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-after-write");
                 }
-            })?;
+            }))?;
         Ok(Some((
             Self {
                 stop,
@@ -531,6 +531,8 @@ impl Reader {
             && let Ok(mut live) = self.inbox.lock()
         {
             live.dirty = true;
+            drop(live);
+            crate::wake::raise();
         }
     }
 

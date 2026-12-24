@@ -7,6 +7,7 @@
 
 use crate::{
     caret::same_line,
+    derived::derive,
     screens::{State, Timeline},
     session::{Session, Typed},
 };
@@ -52,6 +53,9 @@ impl Truth {
 pub struct Truths {
     /// One for each key.
     pub keys: Vec<Truth>,
+    /// The screen after a key that shares its truth with later ones, where
+    /// it can be known.
+    pub derived: Vec<Option<State>>,
     /// The time this program was taken to need to redraw.
     pub redraw: u64,
 }
@@ -87,8 +91,18 @@ impl Truths {
             truths.extend((first..=last).map(|_| truth));
             first = last + 1;
         }
+        let derived = truths
+            .iter()
+            .enumerate()
+            .filter(|(index, truth)| *index == truth.first)
+            .flat_map(|(_, truth)| {
+                let after = timeline.state(truth.state);
+                derive(timeline, after, &keys[truth.first..=truth.last])
+            })
+            .collect();
         Self {
             keys: truths,
+            derived,
             redraw,
         }
     }

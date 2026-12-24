@@ -776,11 +776,14 @@ pub(super) fn run(
                 live.received = receipts.received();
                 *inbox = live;
             }
+            crate::wake::raise();
         } else if let Some(error) = command_error
             && let Ok(mut inbox) = inbox.lock()
         {
             inbox.status = error;
             inbox.dirty = true;
+            drop(inbox);
+            crate::wake::raise();
         }
         // New rows for the epoch already published (see `rows_changed`).
         if rows_changed
@@ -789,6 +792,8 @@ pub(super) fn run(
         {
             publish_sessions(session_list, epoch, &sessions);
             inbox.dirty = true;
+            drop(inbox);
+            crate::wake::raise();
         }
         // Everything the next pass reads raises the signal; what a terminal
         // or the vacancy does by the clock alone names its time.

@@ -13,6 +13,7 @@ use crate::live::Live;
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use sheprd_core_client::frame::{Decoder, Kind};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     io::{Read, Write},
     net::Shutdown,
@@ -173,6 +174,8 @@ fn connect(client: UnixStream) -> crate::Result<super::Backend> {
 struct Bench {
     session: Session,
     inbox: Arc<Mutex<Live>>,
+    /// The `Command::Input`s sent.
+    inputs: Cell<u64>,
     // Before the fleet: the core ends after its client.
     proxy: Proxy,
     _fleet: Fleet,
@@ -216,6 +219,7 @@ impl Bench {
         let bench = Self {
             session,
             inbox,
+            inputs: Cell::new(0),
             proxy,
             _fleet: fleet,
         };
@@ -236,6 +240,8 @@ impl Bench {
     }
 
     fn send(&self, command: Command) {
+        let input = matches!(command, Command::Input(..));
+        self.inputs.set(self.inputs.get() + u64::from(input));
         self.session
             .send(command)
             .unwrap_or_else(|e| panic!("send: {e}"));
@@ -405,7 +411,7 @@ fn receipts_come_from_the_core_and_never_overtake_a_key() {
         seen.channel == 0 && seen.bytes.windows(method.len()).any(|part| part == method)
     };
     let received = |what: &str| {
-        let (inputs, started) = (bench.session.inputs(), Instant::now());
+        let (inputs, started) = (bench.inputs.get(), Instant::now());
         while bench.live().received < inputs {
             assert!(started.elapsed() < BOUND, "{what}");
             std::thread::sleep(Duration::from_micros(20));

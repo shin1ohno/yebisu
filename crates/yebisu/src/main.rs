@@ -19,7 +19,11 @@ mod app;
 #[cfg(any(target_os = "ios", test))]
 mod app_setup;
 #[cfg(any(target_os = "ios", test))]
+mod event_loop;
+#[cfg(any(target_os = "ios", test))]
 mod input;
+#[cfg(any(target_os = "ios", test))]
+mod wake;
 
 fn main() {
     #[cfg(target_os = "ios")]
@@ -69,6 +73,8 @@ mod text_scale;
 mod input_geometry;
 #[cfg(any(target_os = "ios", test))]
 mod input_indicator;
+#[cfg(any(target_os = "ios", test))]
+mod predict;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_controls;
 #[cfg(any(target_os = "ios", test))]

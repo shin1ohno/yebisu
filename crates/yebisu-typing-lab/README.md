@@ -26,10 +26,11 @@ ends only what it started, including processes that outlive their terminal. A
 jitter, loss and stalls, so that the program sees the bursts.
 
 Do not record on a busy host: the program then answers late, and the host is
-what gets measured. `BUSY HOST` in the result says that it happened; record
-again.
+what gets measured. `BUSY HOST` in the result and `busy_ms` in the header say
+that it happened.
 
-A script is one JSON object:
+`tools/typing-lab/scripts/*.py <outdir>` write the scripts of the development set
+and of the public page. A script is one JSON object:
 
 | Field | Meaning |
 | --- | --- |
@@ -41,7 +42,7 @@ A script is one JSON object:
 | `cols`, `rows`, `lang` | 100, 30 and nothing by default |
 | `ready` | Required. A regular expression the screen must match first |
 | `timeout_ms` | For `ready` and every wait; 15000 by default |
-| `typist` | Whose rhythm to use where a step names nobody: an ID or a path |
+| `typist` | Whose rhythm to use where a step names nobody: an ID, a path, or `lognormal:<median ms>:<sigma>` for a rhythm that belongs to nobody |
 | `steps` | In order; each has exactly one of the fields below |
 
 | Step | Meaning |
@@ -51,13 +52,17 @@ A script is one JSON object:
 | `{"keys": ["ctrl+a", "shift+enter", "up"]}` | Named keys: `ctrl+`, `alt+`, `shift+` before `enter esc tab backspace delete insert left right up down home end pageup pagedown space f1`..`f20` or a character |
 | `{"commit": ["日本語の", "文章を"]}` | Input method commits; each comes after the time the person needs for two keys for each character and two more |
 | `{"paste": "a\nb"}` | One paste |
+| `{"resize": [80, 24]}` | The viewer's new size |
 | `{"host_send": "text"}` | `hc send` from the host, not waited for |
-| `{"wait_screen": "^\\$ $"}` | Until the screen matches; `^` and `$` match at every line, rows have no trailing spaces |
+| `{"wait_screen": "^\\$$"}` | Until the screen matches; `^` and `$` match at every line, rows have no trailing spaces |
 | `{"wait_quiet_ms": 300}` | Until nothing came for this long |
 | `{"pause_ms": 1500}` | The person waits |
 
 Steps that type also take `every_ms` (a fixed interval), `secret` (nothing may
-be predicted) and `input` (whether an input line has the caret; Enter and Esc
+be predicted; the recorder stops if the terminal shows what such a step typed,
+and a replay does not score that step; leave the mark away for what is typed
+before a password prompt shows, because the kernel echoes some of it and the
+terminal's own flags say which keys are secret) and `input` (whether an input line has the caret; Enter and Esc
 alone are `false`, everything else `true`; set it for Vim commands and for an
 Enter that adds a line). Waits take `timeout_ms`.
 
@@ -67,19 +72,25 @@ Enter that adds a line). Waits take `timeout_ms`.
 loses 1 % of the packets, each costing the round trip and 200 ms. `-stall` adds
 stalls of 1 to 3 s every 8 to 20 s. `@<seed>` gives other random numbers.
 
-`--engine` is `predict` (default), `none` or `oracle`. The oracle draws the
-truth: if it is not at 100 % visible and 0 wrong, the scorer is wrong.
+`--engine` is `predict` (default), `none`, `oracle` or `liar`. The oracle draws
+the truth: if it is not at 100 % visible and 0 wrong, the scorer is too strict.
+The liar is the oracle with one wrong letter about every 50 keys: `LIES found`
+must be all that were told, or the scorer is too lenient.
 `--app new` adds one 120 Hz frame (8.3 ms) before a change is on the display.
 `--app old` also adds what the polling app adds: U(0,8) + U(0,10) ms to a key
 and U(0,33) ms to a frame. `--app 1,2` or `1,2,0` gives key, frame and display
 delays in ms. `--no-receipts` stops the answers for `Engine::received`.
 `--files` lists every recording, `--json` prints everything.
 
+`numbers --net all <files>` prints one JSON for the public table: the old app
+(`--app old`, no engine) beside the new one, by group of programs and network.
+
 | Column | Meaning |
 | --- | --- |
 | `input` | Input keys (docs/typing-lab.md) |
 | `vis<10ms` | Judged keys that were right 10 ms after the press |
 | `wrong/k`, `caret/k` | Keys with a wrong guessed cell, and with only a wrong caret, for 1,000 input keys |
+| `unjudged` | Keys that the server answered together with later ones, and nothing says what the screen was after them (below) |
 | `leak` | Keys at a password prompt that showed something |
 | `first` | Press to first correct pixel |
 | `repair` | Most frames, and time, that a wrong cell outlived the server's answer |
@@ -87,11 +98,18 @@ delays in ms. `--no-receipts` stops the answers for `Engine::received`.
 | `silent`, `withheld` | The engine's own counts for input keys |
 | `final` | Cells of the last screen that a guess still changes |
 
-Behind the line: `unjudged` keys showed something inside a group that no screen
-can confirm; `stale-suggestion` keys were right, but the grey text after the
+Behind the line: `stale-suggestion` keys were right, but the grey text after the
 caret was still the old one; `stray` guesses came before any key; `never` keys
 never stood on the screen; `emulator-not-server` cells differ between this
 emulator and `hc read`, without any guess.
+
+A program that is given several keys at once redraws once, so the server never
+showed what the keys before the last one did. If only plain text follows a key,
+and that text stands right before the caret in the last screen with nothing
+after it, then the screen after the key is the last one without that text, and
+a guess must equal it. Otherwise (an Enter at the end of a burst, a wrap, text
+after the caret) the key is `unjudged`: only a letter that stands nowhere near
+the line and was not typed is still called wrong.
 
 ## Limits
 
@@ -102,4 +120,6 @@ emulator and `hc read`, without any guess.
   (`redraw_ms` in the JSON) share a truth.
 - Only the caret's row and guessed cells are compared. A menu below the line
   is not.
+- A resize is replayed as a frame of the new size that arrives with the
+  server's output. The app changes its own copy at once.
 - The delay from the display's frame to light is not modelled.

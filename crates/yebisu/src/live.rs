@@ -10,8 +10,6 @@ use std::{
 
 /// What the focused pane says about typing beside its cells, as of the
 /// `surface` it is published with. `None` is unknown: always over Herdr 1.
-// Read by the predicted echo, which the views do not draw yet.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypingHint {
     /// The foreground program. It comes up to 500 ms after the program and
@@ -41,15 +39,11 @@ pub(crate) struct Live {
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
     pub keyboard_report_all: bool,
-    /// Herdr 2: with `surface`, what it does not draw.
-    // Read by the predicted echo, as `received` is.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Herdr 2: what `surface` does not draw.
     pub typing: TypingHint,
-    /// Herdr 2: how many of this connection's input commands the server had
-    /// read when it last said so (`core/receipt.rs`), counted as
-    /// `core::Session::inputs` counts them. It only grows; 0 also over a
-    /// server that sends no receipts.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Herdr 2: how many of the `Command::Input`s this connection accepted
+    /// the server had read when it last said so (`core/receipt.rs`). It only
+    /// grows; 0 also over a server that sends no receipts.
     pub received: u64,
     pub status: String,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.

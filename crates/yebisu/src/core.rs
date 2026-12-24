@@ -114,6 +114,8 @@ mod typing_latency_tests;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
+#[cfg(test)]
+mod wake_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
@@ -245,8 +247,6 @@ pub(crate) struct Session {
     queue: SyncSender<Queued>,
     /// Wakes the worker, after a command is queued and after `stop` is set.
     worker: Signal,
-    /// The input commands queued so far (`inputs`).
-    inputs: AtomicU64,
     input_epoch: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
@@ -417,7 +417,7 @@ impl Session {
         let retire_host = host.clone();
         std::thread::Builder::new()
             .name("yebisu-core".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 // Retires the key copy this thread's dial bound, on a panic too.
                 let authority =
                     crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);
@@ -551,11 +551,10 @@ impl Session {
                     }
                 }
                 completed.store(true, Ordering::Release);
-            })?;
+            }))?;
         Ok(Self {
             queue,
             worker: signal,
-            inputs: AtomicU64::new(0),
             input_epoch,
             stop,
             statuses,
@@ -692,28 +691,17 @@ impl Session {
         Ok(())
     }
 
-    /// Queues `command` and wakes the worker. Never waits.
+    /// Queues `command` and wakes the worker. Never waits. `Live::received`
+    /// counts each `Command::Input` accepted here.
     pub fn send(&self, command: Command) -> crate::Result<()> {
-        let input = matches!(command, Command::Input(..));
         self.queue
             .try_send(Queued {
                 command,
                 input_epoch: self.input_epoch.load(Ordering::Acquire),
             })
             .map_err(|_| crate::Error::CoreQueue)?;
-        if input {
-            self.inputs.fetch_add(1, Ordering::Relaxed);
-        }
         self.worker.raise();
         Ok(())
-    }
-
-    /// The `Command::Input`s queued on this connection so far. The one just
-    /// queued had reached the server once `Live::received` is at least this.
-    // Read by the predicted echo, which the views do not draw yet.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn inputs(&self) -> u64 {
-        self.inputs.load(Ordering::Relaxed)
     }
 }
 

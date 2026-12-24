@@ -45,14 +45,15 @@ impl Worker {
         let (replies, output) = mpsc::sync_channel::<Reply>(1);
         thread::Builder::new()
             .name("host-settings-entry".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 while let Ok(request) = requests.recv() {
                     let reply = execute(request);
                     if replies.send(reply).is_err() {
                         break;
                     }
+                    crate::wake::raise();
                 }
-            })
+            }))
             .map_err(|_| Error::SettingsFileWorker)?;
         Ok(Self { input, output })
     }

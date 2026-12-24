@@ -19,6 +19,10 @@ use std::{
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
 
+/// How long an event waits before its target is judged: the surface it
+/// belongs to may still be on its way.
+const DECIDE_AFTER: Duration = Duration::from_secs(1);
+
 struct Posted {
     tag: String,
     target: TargetContext,
@@ -138,27 +142,29 @@ impl State {
         }
         self.permission_busy = true;
         let sender = self.permission_sender.clone();
+        // UIKit answers on a thread of its own.
+        let wake = crate::wake::current();
+        let answer = move |result| {
+            let _ = sender.try_send(result);
+            wake.raise();
+        };
         #[cfg(target_os = "ios")]
         if request {
             herdr_uikit::request_notification_authorization(move |result| {
                 if let Err(herdr_uikit::NotificationError::Native) = result {
-                    let _ = sender.try_send(Err(Failure::Native));
+                    answer(Err(Failure::Native));
                     return;
                 }
-                let sender = sender.clone();
-                herdr_uikit::notification_authorization(move |state| {
-                    let _ = sender.try_send(Ok(state.into()));
-                });
+                let answer = answer.clone();
+                herdr_uikit::notification_authorization(move |state| answer(Ok(state.into())));
             });
         } else {
-            herdr_uikit::notification_authorization(move |state| {
-                let _ = sender.try_send(Ok(state.into()));
-            });
+            herdr_uikit::notification_authorization(move |state| answer(Ok(state.into())));
         }
         #[cfg(not(target_os = "ios"))]
         {
             let _ = request;
-            let _ = sender.try_send(Err(Failure::Native));
+            answer(Err(Failure::Native));
         }
     }
 
@@ -192,6 +198,8 @@ impl State {
     pub(crate) fn set_status(&mut self, text: impl Into<String>) {
         self.status = text.into();
         self.status_until = Some(Instant::now() + STATUS_TTL);
+        // Its time runs out whether or not the caller draws.
+        crate::wake::raise();
     }
     pub fn visible_status_at(&self, now: Instant) -> &str {
         if self.status_until.is_some_and(|until| now < until) {
@@ -293,6 +301,7 @@ impl State {
                 actions: vec![],
             };
             let sender = self.sender.clone();
+            let wake = crate::wake::current();
             let epoch = self.epoch;
             #[cfg(target_os = "ios")]
             herdr_uikit::post_notification_when(
@@ -308,6 +317,7 @@ impl State {
                         _ => Failure::Native,
                     });
                     let _ = sender.try_send((epoch, result));
+                    wake.raise();
                 },
             );
             #[cfg(not(target_os = "ios"))]
@@ -315,9 +325,38 @@ impl State {
                 let _ = notification;
                 let _ = current;
                 let _ = sender.try_send((epoch, Err(Failure::Native)));
+                wake.raise();
             }
             self.set_status("Notifications: OS submission pending");
         }
+    }
+    /// When something shown or queued runs out: the toast, the status line,
+    /// an event's first second, its last chance to be decided, or the quiet
+    /// hours that withdraw what was posted. `local` is the wall clock at `now`.
+    fn deadline(&self, now: Instant, local: impl Timelike) -> Option<Instant> {
+        let waiting = self.waiting.iter().map(|(event, _)| {
+            let decided = event.received + DECIDE_AFTER;
+            if now < decided {
+                decided
+            } else {
+                event.received + notifications::MAX_AGE
+            }
+        });
+        let held =
+            self.sound_context.is_some() || !self.posted.is_empty() || !self.waiting.is_empty();
+        let quiet = self.policy.quiet.filter(|_| held).map(|(start, _)| {
+            const DAY: u32 = 24 * 60 * 60;
+            let passed = local.num_seconds_from_midnight() % DAY;
+            let wait = (u32::from(start) * 60 + DAY - passed) % DAY;
+            now + Duration::from_secs(wait.into())
+        });
+        self.toast
+            .iter()
+            .map(|toast| toast.expires)
+            .chain(self.status_until)
+            .chain(waiting)
+            .chain(quiet)
+            .min()
     }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
@@ -381,6 +420,15 @@ impl Smoke {
         })
     }
 
+    /// When `collect_notifications` has something to do that nothing raises.
+    pub(crate) fn notifications_deadline(
+        &self,
+        now: Instant,
+        local: impl Timelike,
+    ) -> Option<Instant> {
+        self.notifications.deadline(now, local)
+    }
+
     pub(crate) fn collect_notifications(&mut self, cx: &mut Context<Self>) {
         let local = chrono::Local::now();
         if let Some(error) = self
@@ -403,7 +451,7 @@ impl Smoke {
             .any(|target| {
                 let terminal = self.notification_terminal(target);
                 // Lock contention or a transient projection is undecided, never
-                // grounds to cancel a valid notification; it is re-checked next tick.
+                // grounds to cancel a valid notification; the next pass asks again.
                 terminal.is_none_or(|terminal| {
                     terminal.reconnect.suspended
                         || matches!(
@@ -447,7 +495,7 @@ impl Smoke {
         // other hosts, and ages out as Stale.
         let mut kept = VecDeque::new();
         for (event, target) in std::mem::take(&mut self.notifications.waiting) {
-            if event.received.elapsed() < Duration::from_secs(1) {
+            if event.received.elapsed() < DECIDE_AFTER {
                 kept.push_back((event, target));
                 continue;
             }
@@ -634,6 +682,8 @@ impl Smoke {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod deadline_tests;
 #[cfg(test)]
 mod toast_width_tests;
 

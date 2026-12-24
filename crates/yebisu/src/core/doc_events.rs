@@ -49,7 +49,9 @@ impl DocEvents {
         let reader = reader.clone();
         std::thread::Builder::new()
             .name("yebisu-doc-news".into())
-            .spawn(move || follow(subscription, &news, &closed, &reader))
+            .spawn(crate::wake::inherit(move || {
+                follow(subscription, &news, &closed, &reader)
+            }))
             .inspect_err(|error| tracing::warn!(%error, "Herdr 2 document events"))
             .ok()?;
         Some(events)

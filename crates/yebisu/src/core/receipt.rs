@@ -84,7 +84,7 @@ impl Receipts {
         let (thread, backend, inbox) = (Arc::clone(&shared), backend.clone(), Arc::clone(inbox));
         let spawned = std::thread::Builder::new()
             .name("yebisu-receipt".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 while let Some((inputs, address)) = thread.next() {
                     match backend.get(&address) {
                         Ok(_) => {}
@@ -98,8 +98,9 @@ impl Receipts {
                         live.received = inputs;
                         live.dirty = true;
                     }
+                    crate::wake::raise();
                 }
-            });
+            }));
         if let Err(error) = spawned {
             tracing::warn!(%error, "Herdr 2 input receipts");
             return Self(None);

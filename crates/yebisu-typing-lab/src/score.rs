@@ -4,13 +4,14 @@ use crate::{
     caret::same_line,
     recording::Note,
     replay::Schedule,
-    screens::{BLANK, Timeline},
+    screens::{BLANK, State, Timeline},
     session::Session,
-    shown::{Drawn, Shown, WrongCell},
+    shown::{Drawn, Shown, WrongCell, beside_server, trimmed, wrapped},
     truth::Truths,
 };
+use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
-use yebisu_predict::{Counters, Key, Named, Overlay};
+use yebisu_predict::{Counters, Key, Overlay};
 
 /// The time a key has to be visible.
 pub const VISIBLE: u64 = 10_000;
@@ -39,7 +40,8 @@ pub struct KeyScore {
     pub wrong: usize,
     pub wrong_caret: bool,
     pub leaked: bool,
-    /// Guessed cells inside a group that no screen can confirm or refute.
+    /// Inside a group, and nothing says what the screen was after this key:
+    /// only a character that cannot come from the line is called wrong.
     pub unjudged: bool,
     /// Visible, but the suggestion after the caret was still the old one.
     pub stale_suggestion: bool,
@@ -95,7 +97,7 @@ pub struct Scorer<'a> {
     /// when the answer came.
     open: Option<(usize, u32, Option<u64>)>,
     counters: Counters,
-    accepted: Vec<usize>,
+    accepted: Vec<&'a State>,
 }
 
 impl<'a> Scorer<'a> {
@@ -114,9 +116,11 @@ impl<'a> Scorer<'a> {
             .map(|(index, (truth, key))| {
                 let Note { input, .. } = key.note;
                 let input = input && !key.is_secret() && (truth.changed || truth.is_group());
+                let last = index == truth.last;
                 KeyScore {
                     input,
-                    judged: input && truth.changed && index == truth.last,
+                    judged: input && truth.changed && last,
+                    unjudged: !last && truths.derived[index].is_none(),
                     ..KeyScore::default()
                 }
             })
@@ -155,6 +159,14 @@ impl<'a> Scorer<'a> {
             self.check(key);
         }
         self.counters = counters;
+        // Until the new size arrives in a replay, the view has the old one; in
+        // the app it has the new one at once. Such a key cannot be judged.
+        let size = |state: usize| self.timeline.state(state).rows.len();
+        let width = |state: usize| self.timeline.state(state).row(0).map(|row| row.cells.len());
+        let (shown, wanted) = (self.shown.base, self.truths.keys[index].state);
+        if (size(shown), width(shown)) != (size(wanted), width(wanted)) {
+            self.keys[index].judged = false;
+        }
         if self.keys[index].judged {
             let at = (self.schedule.press[index] + VISIBLE).saturating_sub(self.draw);
             if at < self.schedule.sent[index] {
@@ -202,12 +214,13 @@ impl<'a> Scorer<'a> {
             return;
         }
         self.accept();
-        let wrong = self.shown.wrong(self.timeline, &self.accepted);
+        let wrong = self
+            .shown
+            .wrong(self.timeline, self.accepted.iter().copied());
         self.judge_secret(now, current, &wrong);
         if wrong.is_empty() {
             self.clean(now);
-        } else if self.unjudgeable(current, &wrong) {
-            self.keys[current].unjudged = true;
+        } else if self.keys[current].unjudged && self.may_be_right(current, &wrong) {
             self.miss(current, "unjudged", now, &wrong);
         } else {
             self.keys[current].wrong = self.keys[current].wrong.max(wrong.len());
@@ -223,58 +236,77 @@ impl<'a> Scorer<'a> {
     }
 
     /// The screens that the guess may show: the confirmed one, and what each
-    /// key typed since makes of it.
+    /// key pressed since makes of it. Never what a later key does.
     fn accept(&mut self) {
-        let base = self.shown.base;
+        let (base, timeline, truths) = (self.shown.base, self.timeline, self.truths);
         self.accepted.clear();
-        self.accepted.push(base);
-        for truth in self.truths.keys[..self.pressed].iter().rev() {
+        self.accepted.push(timeline.state(base));
+        let Some(current) = self.pressed.checked_sub(1) else {
+            return;
+        };
+        for index in (0..=current).rev() {
+            let truth = truths.keys[index];
             if truth.state <= base {
                 break;
             }
-            if self.accepted.last() == Some(&truth.state) {
-                continue;
+            if index == truth.last || (self.keys[index].unjudged && index == current) {
+                self.accepted.push(timeline.state(truth.state));
             }
-            if truth.is_group() {
-                let from = truth.before.max(base) + 1;
-                let between = (from..truth.state).rev().take(MAX_BETWEEN);
-                self.accepted.extend(between);
+            self.accepted.extend(&truths.derived[index]);
+            if truth.is_group() && (index == current || index == truth.last) {
+                self.accept_between(index, base);
             }
-            self.accepted.push(truth.state);
         }
     }
 
-    /// Inside a group whose keys also erase or move, the server may never
-    /// have shown what one key did: then a typed character or an erased
-    /// cell can be neither confirmed nor refuted.
-    fn unjudgeable(&self, current: usize, wrong: &[WrongCell]) -> bool {
+    /// Screens the server had inside a group before it had the key after
+    /// `index`.
+    fn accept_between(&mut self, index: usize, base: usize) {
+        let truth = self.truths.keys[index];
+        let next = self
+            .session
+            .keys
+            .get(index + 1)
+            .map_or(u64::MAX, |key| key.t);
+        let timeline = self.timeline;
+        let states = &timeline.states;
+        let from = truth.before.max(base) + 1;
+        let between = states.get(from..truth.state).unwrap_or_default().iter();
+        self.accepted
+            .extend(between.filter(|state| state.t < next).take(MAX_BETWEEN));
+    }
+
+    /// Whether every wrong cell of an unjudged key could still be right: it
+    /// is empty, was typed in this group, or stands on or beside the line
+    /// before or after it.
+    fn may_be_right(&self, current: usize, wrong: &[WrongCell]) -> bool {
         let truth = self.truths.keys[current];
-        if current == truth.last {
-            return false;
-        }
-        let group = &self.session.keys[truth.first..=truth.last];
-        let plain = |key: &Option<Key>| {
-            matches!(key, Some(Key::Text(_))) || matches!(key, Some(Key::Named(Named::Enter, _)))
-        };
-        if group.iter().all(|key| plain(&key.key)) {
-            return false;
-        }
-        let typed: Vec<u32> = group
+        let typed = self.session.keys[truth.first..=current]
             .iter()
             .filter_map(|key| match &key.key {
                 Some(Key::Text(text)) => Some(text),
                 _ => None,
             })
             .flat_map(|text| text.chars())
-            .map(|c| self.timeline.symbols.look(c.encode_utf8(&mut [0; 4])))
-            .collect();
-        wrong
-            .iter()
-            .all(|wrong| wrong.cell.look == BLANK || typed.contains(&wrong.cell.look))
+            .map(|c| self.timeline.symbols.look(c.encode_utf8(&mut [0; 4])));
+        let near = [truth.before, truth.state].into_iter().flat_map(|index| {
+            let state = self.timeline.state(index);
+            let y = state.caret.map_or(0, |caret| i32::from(caret.y));
+            let rows = (y - 1..=y + 1).filter_map(|y| state.row(y));
+            rows.flat_map(|row| row.cells.iter().map(|cell| cell.look))
+        });
+        let known: FxHashSet<u32> = typed.chain(near).chain([BLANK]).collect();
+        wrong.iter().all(|wrong| known.contains(&wrong.cell.look))
     }
 
     fn judge_secret(&mut self, now: u64, current: usize, wrong: &[WrongCell]) {
-        if !self.session.keys[current].is_secret() {
+        let key = &self.session.keys[current];
+        if !key.is_secret() {
+            return;
+        }
+        // The terminal itself echoes what is typed before the prompt shows.
+        let echoed = key.tty.is_some_and(|tty| tty.echo) && wrong.is_empty();
+        if echoed && self.truths.keys[current].changed {
             return;
         }
         let leaked: Vec<WrongCell> = self
@@ -298,15 +330,11 @@ impl<'a> Scorer<'a> {
         }
     }
 
-    /// Only at the end of a group is there one place the caret must be.
     fn judge_caret(&mut self, now: u64, current: usize) {
-        if self.shown.guessed.is_none() || current != self.truths.keys[current].last {
+        if self.shown.guessed.is_none() || self.keys[current].unjudged {
             return;
         }
-        let fits = |&index: &usize| {
-            self.shown
-                .caret_fits(self.timeline, self.timeline.state(index))
-        };
+        let fits = |state: &&State| self.shown.caret_fits(self.timeline, state);
         if self.accepted.iter().any(fits) || self.between_group_carets(current) {
             return;
         }
@@ -325,7 +353,10 @@ impl<'a> Scorer<'a> {
         ) else {
             return false;
         };
-        truth.is_group() && (from.x.min(to.x)..=from.x.max(to.x)).contains(&caret.x)
+        let known = self.truths.derived[truth.first..truth.last]
+            .iter()
+            .all(Option::is_some);
+        !known && (from.x.min(to.x)..=from.x.max(to.x)).contains(&caret.x)
     }
 
     fn check(&mut self, key: usize) {
@@ -337,7 +368,7 @@ impl<'a> Scorer<'a> {
             self.keys[key].stale_suggestion = self.shown.stale_suggestion(self.timeline, after);
         } else {
             let at = self.schedule.press[key] + VISIBLE - self.draw;
-            let cells = self.shown.wrong(self.timeline, &[truth.state]);
+            let cells = self.shown.wrong(self.timeline, [after]);
             self.miss(key, "late", at, &cells);
         }
     }
@@ -400,30 +431,33 @@ impl<'a> Scorer<'a> {
         let place = base.caret.map(|caret| (caret.x, caret.y));
         let moved = self.shown.guessed.is_some_and(|at| Some(at) != place);
         let cells = self.shown.wrong_cells_at(base, 0);
+        Ending {
+            guessed: cells + usize::from(moved),
+            server: self.beside_server().map(|rows| differing_cells(&rows)),
+        }
+    }
+
+    /// The last confirmed screen without a guess and the server's own, row by
+    /// row, if the server was asked.
+    pub fn beside_server(&self) -> Option<Vec<(String, String)>> {
+        let lines = self.session.last_screen.as_ref()?;
         let plain = Shown {
             base: self.shown.base,
             ..Shown::default()
         };
-        Ending {
-            guessed: cells + usize::from(moved),
-            server: self
-                .session
-                .last_screen
-                .as_ref()
-                .map(|want| differing_lines(&plain.lines(self.timeline), want)),
-        }
-    }
-
-    pub fn last_shown(&self) -> &Shown {
-        &self.shown
+        let state = self.timeline.state(self.shown.base);
+        let cols = state.rows.first().map_or(1, |row| row.cells.len());
+        // The two emulators need not agree on what wrapped, and only that is
+        // no difference: compare rows, or lines if those are closer.
+        let rows = beside_server(&plain.text(self.timeline), &wrapped(lines, cols));
+        let lines = beside_server(&plain.joined(self.timeline), &trimmed(lines));
+        let closer = differing_cells(&lines) < differing_cells(&rows);
+        Some(if closer { lines } else { rows })
     }
 }
 
-fn differing_lines(a: &[String], b: &[String]) -> usize {
-    let row = |rows: &[String], y: usize| rows.get(y).cloned().unwrap_or_default();
-    (0..a.len().max(b.len()))
-        .map(|y| differing(&row(a, y), &row(b, y)))
-        .sum()
+fn differing_cells(rows: &[(String, String)]) -> usize {
+    rows.iter().map(|(a, b)| differing(a, b)).sum()
 }
 
 fn differing(a: &str, b: &str) -> usize {

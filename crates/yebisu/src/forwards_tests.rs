@@ -16,6 +16,8 @@ use std::{
 };
 use worker::{Connector, Link};
 
+#[path = "forwards_tests/deadline.rs"]
+mod deadline;
 #[path = "forwards_tests/lifecycle.rs"]
 mod lifecycle;
 #[path = "forwards_tests/model.rs"]
