@@ -1,0 +1,22 @@
+#!/bin/busybox sh
+# The first process of the small Linux: mounts, a prompt, then the agent.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox mount -t devtmpfs dev /dev
+mkdir -p /proc /sys /dev/pts /tmp /mnt
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devpts pts /dev/pts
+mount -t tmpfs tmp /tmp
+hostname lab
+echo 0 > /proc/sys/kernel/printk
+ln -sf /proc/self/fd /dev/fd
+export HOME=/home/you USER=you TERM=xterm-256color LANG=C.UTF-8 PAGER=less EDITOR=vim SHELL=/bin/bash
+# Overwrite the memory nobody uses with zeros, so that the saved machine packs
+# small: the loader and the unpacked archive leave their bytes behind.
+echo 256 > /proc/sys/vm/min_free_kbytes
+echo 3 > /proc/sys/vm/drop_caches
+free_kib="$(awk '/^MemFree/ { print $2 }' /proc/meminfo)"
+mount -t tmpfs -o "size=$((free_kib - 1536))k" fill /mnt
+dd if=/dev/zero of=/mnt/zero bs=64k 2>/dev/null
+umount /mnt
+exec setsid /sbin/agent
