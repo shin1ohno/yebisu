@@ -135,7 +135,7 @@ fn an_edit_shapes_only_the_line_it_changes(cx: &mut TestAppContext) {
     assert_eq!(page.shaped, 1);
     page.show(&text, &[]);
     assert_eq!(page.shaped, 1);
-    page.show(&text, &[at..at + 4]);
+    page.show(&text, std::slice::from_ref(&(at..at + 4)));
     assert_eq!(page.shaped, 1, "the underline of an IME");
     page.show(&text.replacen("line 1000\n", "", 1), &[]);
     assert_eq!(page.shaped, 0, "a line that goes");
