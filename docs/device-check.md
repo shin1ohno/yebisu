@@ -1219,6 +1219,15 @@ shows. Use a hardware keyboard unless the row says otherwise.
       tap another agent. The menu closes, the keyboard stays, and typing reaches
       the new agent.
 
+## Pointer selection from the issue list (owner, physical iPad)
+
+The host tests send GPUI's own mouse events; only an iPad shows what UIKit
+reports for a trackpad with a hardware keyboard.
+
+- [ ] #1407: drag over some words with the trackpad, then hold Shift and click a
+      few lines below. The selection grows to the click, its start stays, and
+      Command-C copies all of it.
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another

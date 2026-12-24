@@ -69,7 +69,7 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
-        if let Some(text) = self.handoff.selection.as_ref().and_then(|selection| {
+        if let Some(text) = self.copyable_selection().and_then(|selection| {
             selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
         }) {
             #[cfg(test)]
@@ -354,8 +354,8 @@ impl Smoke {
         let single = selection.anchor == selection.end;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
-            // Its one cell stays as a passive, copyable highlight (the "Keep
-            // highlight" state); input resumes as after a tap with Start:
+            // Its one cell stays as a passive highlight that Copy leaves alone
+            // (terminal_view/pointer_selection.rs); input resumes as after a tap with Start:
             // Select, and UIKit is asked for the text responder again.
             self.handoff.passive_highlight = true;
             if !self.find_handoff.paused {

@@ -54,9 +54,7 @@ impl Smoke {
                 && self.handoff.stamp.is_some();
             let copy = focused
                 && self
-                    .handoff
-                    .selection
-                    .as_ref()
+                    .copyable_selection()
                     .and_then(crate::handoff::Selection::text)
                     .is_some();
             crate::edit_menu::Availability {

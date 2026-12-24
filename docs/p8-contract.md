@@ -103,8 +103,12 @@ clipboard chords. Native edit actions retain their independent SDK-origin route.
 
 A tap or pointer click on the terminal is a typing gesture under the contract
 above, also with **Start: Drag**: a press released on its own cell without Select
-leaves a passive, copyable one-cell highlight, resumes input and asks UIKit for the text
-responder again (`request_virtual_keyboard`). Turning Select off does the same.
+leaves a passive one-cell highlight, resumes input and asks UIKit for the text
+responder again (`request_virtual_keyboard`). That highlight only shows where the
+tap was: Copy, Command-C and Copy: On selection leave the clipboard alone (issues
+217 and 276). A cell chosen by a drag, a double tap or in Select mode does copy.
+Shift + click extends the selection shown from its anchor, in the anchor's pane;
+with nothing to extend it is an ordinary press (issue 1407). Turning Select off does the same.
 Before this, a tap with Start: Drag (the default) left a selection that dropped
 every key and commit, and its Select control read "Select" while input was
 blocked, so pressing it turned Select on (P13 owner device check, steps 7-13 and
