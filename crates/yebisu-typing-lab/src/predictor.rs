@@ -81,6 +81,8 @@ pub trait Predictor {
         timeline: &Timeline,
         hint: Hint<'_>,
     ) -> Result<()>;
+    /// What is known beside the screen changed.
+    fn hint(&mut self, _now: Duration, _hint: Hint<'_>) {}
     fn received(&mut self, _now: Duration, _keys: u64) {}
     fn deadline(&self) -> Option<Duration> {
         None
@@ -93,6 +95,10 @@ pub trait Predictor {
     }
     fn counters(&self) -> Counters {
         Counters::default()
+    }
+    /// The engine's own view, without text.
+    fn trace(&self) -> String {
+        String::new()
     }
     fn lies(&self) -> &[Lie] {
         &[]
@@ -137,6 +143,10 @@ impl Predictor for Engine {
         Ok(Engine::frame(self, now, &timeline.view(state), hint)?)
     }
 
+    fn hint(&mut self, now: Duration, hint: Hint<'_>) {
+        Engine::hint(self, now, hint);
+    }
+
     fn received(&mut self, now: Duration, keys: u64) {
         Engine::received(self, now, keys);
     }
@@ -155,6 +165,10 @@ impl Predictor for Engine {
 
     fn counters(&self) -> Counters {
         Engine::counters(self)
+    }
+
+    fn trace(&self) -> String {
+        Engine::trace(self)
     }
 }
 

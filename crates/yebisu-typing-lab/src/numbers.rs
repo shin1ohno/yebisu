@@ -52,11 +52,13 @@ pub fn numbers(
         app: App::parse("old")?,
         engine: Kind::None,
         receipts: false,
+        hints: false,
     };
     let new = Setup {
         app: App::parse("new")?,
         engine: Kind::Predict,
         receipts: true,
+        hints: true,
     };
     let mut nets = Vec::new();
     for profile in profiles {
