@@ -99,6 +99,77 @@ fn a_header_swipe_waits_for_close_panes_question(cx: &mut TestAppContext) {
     wait_focus(&view, cx, 1, "the question is gone");
 }
 
+/// A name that is being typed is over a tab or a row; a turn would close it.
+#[gpui::test]
+fn a_header_swipe_waits_for_an_open_name_field(cx: &mut TestAppContext) {
+    use crate::shell::rename::{RenameAnchor, tests as rename};
+    let (client, receipts) =
+        mock_peer::connect_quiet().unwrap_or_else(|error| panic!("peer: {error}"));
+    let (view, cx) = herdr1(cx, client);
+    view.update(cx, |this, _| {
+        this.terminal.open = true;
+        let method = Method::WorkspaceRename.as_str().to_owned();
+        if !this.terminal.live.methods.contains(&method) {
+            this.terminal.live.methods.push(method);
+        }
+    });
+    let fake = rename::install_fake(&view, cx);
+    rename::opened(
+        &view,
+        &fake,
+        cx,
+        rename::space("w1"),
+        RenameAnchor::SpaceRow,
+    );
+    focuses(&receipts);
+    let at = header(cx, TAB_ROW);
+    drag(cx, at, -80., 4., TouchPhase::Ended);
+    assert_eq!(focuses(&receipts), Vec::<String>::new());
+    assert!(view.read_with(cx, |this, _| this.rename_open()));
+}
+
+/// Of three panes the second swipe would go to another one than the first. It
+/// waits in silence: no request, and no error in the status bar.
+#[gpui::test]
+fn a_swipe_while_a_pane_change_is_pending_does_nothing(cx: &mut TestAppContext) {
+    let (client, receipts, _held) =
+        mock_peer::connect_controlled().unwrap_or_else(|error| panic!("peer: {error}"));
+    let (view, cx) = herdr1(cx, client);
+    view.update(cx, |this, _| {
+        let live = &mut this.terminal.live;
+        let Some(snapshot) = live.snapshot.as_mut() else {
+            panic!("no snapshot");
+        };
+        let snapshot = Arc::make_mut(snapshot);
+        let tab = snapshot.focused_tab_id.clone();
+        let Some(mut third) = snapshot
+            .panes
+            .iter()
+            .rfind(|pane| Some(&pane.tab_id) == tab.as_ref())
+            .cloned()
+        else {
+            panic!("no pane");
+        };
+        third.pane_id = "w1:p99".into();
+        third.focused = false;
+        snapshot.panes.push(third);
+        match this.terminal.link.inbox.lock() {
+            Ok(mut inbox) => inbox.snapshot.clone_from(&live.snapshot),
+            Err(_) => panic!("inbox"),
+        }
+    });
+    focuses(&receipts);
+    let at = header(cx, TAB_ROW);
+    drag(cx, at, -80., 4., TouchPhase::Ended);
+    let shown = status(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.terminal.navigating.is_some()));
+    drag(cx, at, 80., 4., TouchPhase::Ended);
+    assert_eq!(focuses(&receipts).len(), 1);
+    assert_eq!(status(&view, cx), shown);
+    let there = view.read_with(cx, |this, _| this.pager().map_or(0, |pager| pager.count()));
+    assert_eq!(there, 3, "the test had two panes");
+}
+
 /// The keys follow the swipe: no other pane gets what is typed next.
 #[gpui::test]
 fn what_is_typed_after_a_header_swipe_goes_to_the_pane_it_turned_to(cx: &mut TestAppContext) {
@@ -153,6 +224,8 @@ fn a_header_swipe_that_meets_a_busy_mailbox_still_turns_once(cx: &mut TestAppCon
     assert_eq!(status(&view, cx), before);
 }
 
+type Change = fn(&mut Smoke);
+
 /// Kept for a busy mailbox, but not past a change: text that is composed, or
 /// another pane that got the focus, in the meantime wins.
 #[gpui::test]
@@ -162,7 +235,7 @@ fn a_swipe_kept_for_a_busy_mailbox_drops_no_text_and_no_later_choice(cx: &mut Te
     let (view, cx) = herdr1(cx, client);
     let at = header(cx, TAB_ROW);
     let end = at - point(px(80.), px(0.));
-    let changes: [(&str, fn(&mut Smoke)); 2] = [
+    let changes: [(&str, Change); 2] = [
         ("a composition", |this| {
             this.terminal.input.fresh_gesture();
             this.refresh_terminal_input();

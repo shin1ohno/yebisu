@@ -39,10 +39,10 @@ enum Panel {
 
 #[derive(Debug, Default)]
 pub(super) struct CompactState {
+    waiting: Option<pager::Waiting>,
     panel: Option<Panel>,
     active: bool,
     pager: Option<Pager>,
-    waiting: Option<pager::Waiting>,
 }
 
 #[derive(Clone, Copy, Debug)]

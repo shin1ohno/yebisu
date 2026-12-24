@@ -117,7 +117,7 @@ fn a_tap_focuses_the_pane_wherever_it_lands_and_however_selections_start(cx: &mu
     let (view, cx, _wire) = three_panes(cx, "pane-tap-places");
     arrives(&view, cx, 2, "the new pane has the focus");
     let corner = places(&view, cx, 0).1;
-    tap(cx, corner + point(px(40.), px(3.)));
+    tap(cx, corner + point(px(3.), px(300.)));
     arrives(&view, cx, 0, "its border");
     let name = places(&view, cx, 1).1;
     tap(cx, name + point(px(40.), px(-6.)));
@@ -138,7 +138,7 @@ fn a_tap_focuses_the_pane_wherever_it_lands_and_however_selections_start(cx: &mu
 fn selecting_and_scrolling_in_another_pane_keep_the_focus(cx: &mut TestAppContext) {
     let (view, cx, _wire) = three_panes(cx, "pane-tap-select");
     arrives(&view, cx, 2, "the new pane has the focus");
-    let (at, _) = places(&view, cx, 0);
+    let (at, corner) = places(&view, cx, 0);
     let end = at + point(px(120.), px(0.));
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
@@ -179,6 +179,9 @@ fn selecting_and_scrolling_in_another_pane_keep_the_focus(cx: &mut TestAppContex
     cx.run_until_parked();
     tap(cx, at);
     stays(&view, cx, 2, "Select mode");
+    // A pointer's press reaches the border; Select mode claims a finger's.
+    click(cx, corner + point(px(3.), px(300.)), 1);
+    stays(&view, cx, 2, "Select mode, on a pane's border");
     view.update(cx, |this, _| this.toggle_selection());
     cx.run_until_parked();
     drag(cx, at, 0., 90., TouchPhase::Ended);

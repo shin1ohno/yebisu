@@ -29,6 +29,11 @@ fn a_tap_on_a_pane_that_meets_a_busy_mailbox_still_focuses_it(cx: &mut TestAppCo
     let (view, cx, receipts, other) = herdr1(cx);
     let (there, _) = places(&view, cx, 1);
     focuses(&receipts);
+    // Copy on selection must not take the one cell of a tap that is kept.
+    let copies = view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        this.handoff.clipboard_writes
+    });
     while_busy(
         &view,
         cx,
@@ -37,4 +42,8 @@ fn a_tap_on_a_pane_that_meets_a_busy_mailbox_still_focuses_it(cx: &mut TestAppCo
         |_| {},
     );
     assert_eq!(focuses(&receipts), [other]);
+    assert_eq!(
+        view.read_with(cx, |this, _| this.handoff.clipboard_writes),
+        copies
+    );
 }
