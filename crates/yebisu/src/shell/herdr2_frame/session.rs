@@ -1,7 +1,7 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
 use super::{CoreStatus, HERDR2_SESSION, core_status_to_sidebar};
 use crate::{
-    core::{DocRows, SessionInfo, TabInfo, other_machine},
+    core::{DocRows, DocSpace, SessionInfo, other_machine},
     shell::{
         HerdrKind,
         sidebar::{
@@ -11,6 +11,7 @@ use crate::{
         },
     },
 };
+use std::collections::HashMap;
 
 /// The legacy shared tab strip continues to use this until C2 connects
 /// `Smoke::core_tabs` and the shared command entry points.
@@ -82,44 +83,86 @@ struct Place {
     tab: usize,
 }
 
-/// The tab of `address` in `session`: in a document space, else among the
-/// session's own tabs (the iPad-only ones of a session with the document).
-/// `None` for a terminal in no tab. The core lists those too: one another
-/// client runs, and every terminal of the machines it added (`box/t7`).
-fn place(session: &SessionInfo, address: &str) -> Option<Place> {
-    let holds = |panes: &[String]| panes.iter().any(|pane| pane == address);
-    let in_tabs = |tabs: &[TabInfo]| tabs.iter().position(|tab| holds(&tab.panes));
-    let own = match &session.doc {
-        None => in_tabs(&session.tabs),
-        Some(doc) => {
-            if let DocRows::Readable(spaces) = &doc.state
-                && let Some((space, tab)) = spaces
-                    .iter()
-                    .find_map(|space| Some((space, in_tabs(&space.tabs)?)))
-            {
-                return Some(Place {
-                    space_id: space_identity(&space.id),
-                    space: space.name.clone(),
-                    tab,
-                });
-            }
-            doc.local.iter().position(|panes| holds(panes))
-        }
-    };
-    own.map(|tab| Place {
-        space_id: session.name.clone(),
-        space: one_line(&session.name),
-        tab,
-    })
+/// Where each terminal of one session is, read from its tabs once: looking
+/// every agent up in every space of a large host takes agents x panes steps
+/// on each rebuild of the sidebar (issue 486).
+struct Places<'a> {
+    session: &'a SessionInfo,
+    /// The document space, if any, and the position of the tab there.
+    tabs: HashMap<&'a str, (Option<&'a DocSpace>, usize)>,
 }
 
-/// The agents whose tab is in the space row `id`.
-fn agents_in(lines: &[AgentLine], id: &str) -> Vec<AgentRow> {
-    lines
-        .iter()
-        .filter(|line| line.space_id.as_deref() == Some(id))
-        .map(|line| line.row.clone())
-        .collect()
+impl<'a> Places<'a> {
+    /// A document space's tab goes before an iPad-only one, and the first of
+    /// two tabs that name a terminal has it.
+    fn new(session: &'a SessionInfo) -> Self {
+        let mut tabs = HashMap::new();
+        let mut hold = |space: Option<&'a DocSpace>, tab: usize, panes: &'a [String]| {
+            for pane in panes {
+                #[cfg(test)]
+                PANES_READ.with(|read| read.set(read.get() + 1));
+                tabs.entry(pane.as_str()).or_insert((space, tab));
+            }
+        };
+        match &session.doc {
+            None => {
+                for (index, tab) in session.tabs.iter().enumerate() {
+                    hold(None, index, &tab.panes);
+                }
+            }
+            Some(doc) => {
+                if let DocRows::Readable(spaces) = &doc.state {
+                    for space in spaces {
+                        for (index, tab) in space.tabs.iter().enumerate() {
+                            hold(Some(space), index, &tab.panes);
+                        }
+                    }
+                }
+                for (index, panes) in doc.local.iter().enumerate() {
+                    hold(None, index, panes);
+                }
+            }
+        }
+        Self { session, tabs }
+    }
+
+    /// The tab of `address`: in a document space, else among the session's
+    /// own tabs (the iPad-only ones of a session with the document). `None`
+    /// for a terminal in no tab. The core lists those too: one another
+    /// client runs, and every terminal of the machines it added (`box/t7`).
+    fn of(&self, address: &str) -> Option<Place> {
+        #[cfg(test)]
+        PANES_READ.with(|read| read.set(read.get() + 1));
+        let (space, tab) = *self.tabs.get(address)?;
+        let (space_id, space) = match space {
+            Some(space) => (space_identity(&space.id), space.name.clone()),
+            None => (self.session.name.clone(), one_line(&self.session.name)),
+        };
+        Some(Place {
+            space_id,
+            space,
+            tab,
+        })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many panes `Places` read or looked up on this thread.
+    pub(super) static PANES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The agents of each space row, by its id.
+type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
+
+fn agents_by_space(lines: &[AgentLine]) -> SpaceAgents<'_> {
+    let mut spaces = SpaceAgents::new();
+    for line in lines {
+        if let Some(id) = &line.space_id {
+            spaces.entry(id).or_default().push(line.row.clone());
+        }
+    }
+    spaces
 }
 
 fn batch_key(generation: u64) -> String {
@@ -144,15 +187,21 @@ pub(crate) fn catalog_content(
             } else {
                 &session.statuses
             };
-            statuses
+            let agents = statuses
                 .iter()
-                .map(move |entry| ((session, entry), core_status_to_sidebar(Some(entry))))
+                .map(|entry| (entry, core_status_to_sidebar(Some(entry))))
+                .filter(|(_, status)| status.is_agent())
+                .collect::<Vec<_>>();
+            let places = (!agents.is_empty()).then(|| Places::new(session));
+            agents.into_iter().map(move |(entry, status)| {
+                let place = places.as_ref().and_then(|places| places.of(&entry.address));
+                ((session, entry, place), status)
+            })
         })
-        .filter(|(_, status)| status.is_agent())
         .collect::<Vec<_>>();
     let observed = reported
         .iter()
-        .map(|((session, entry), status)| Observed {
+        .map(|((session, entry, _), status)| Observed {
             pane: pane_identity(&session.name, &entry.address),
             status: *status,
             seq: 0,
@@ -160,29 +209,25 @@ pub(crate) fn catalog_content(
         .collect::<Vec<_>>();
     state.observe(host, HerdrKind::Herdr2, &batch_key(generation), &observed);
 
-    let places = reported
-        .iter()
-        .map(|((session, entry), _)| place(session, &entry.address))
-        .collect::<Vec<_>>();
-    let rows = reported
+    let (rows, places): (Vec<_>, Vec<_>) = reported
         .into_iter()
-        .zip(&places)
-        .map(|(((session, entry), status), place)| {
+        .map(|((session, entry, place), status)| {
             let identity = AgentIdentity {
                 host: host.to_owned(),
                 kind: HerdrKind::Herdr2,
                 pane: pane_identity(&session.name, &entry.address),
             };
-            AgentRow {
+            let row = AgentRow {
                 received: state.received(&identity),
                 identity,
                 name: agent_name(entry),
                 tab: place.as_ref().map_or(0, |place| place.tab as u64 + 1),
                 status,
                 icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
-            }
+            };
+            (row, place)
         })
-        .collect::<Vec<_>>();
+        .unzip();
     let lines = rows
         .iter()
         .zip(places)
@@ -212,11 +257,13 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
     let documented = catalog
         .iter()
         .find(|entry| entry.name == HERDR2_SESSION && entry.doc.is_some());
+    let agents = agents_by_space(lines);
+    let agents_in = |id: &str| agents.get(id).map_or(&[][..], Vec::as_slice);
     catalog
         .iter()
         .flat_map(|entry| {
             if let Some(doc) = &entry.doc {
-                return doc_rows(entry, doc, lines, entry.name == current);
+                return doc_rows(entry, doc, &agents_in, entry.name == current);
             }
             let mut space = space_entry(
                 HerdrKind::Herdr2,
@@ -227,7 +274,7 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
                     branch: None,
                     current: entry.name == current,
                 },
-                &agents_in(lines, &entry.name),
+                agents_in(&entry.name),
             );
             if !entry.confirmed {
                 space.detail = "Session unconfirmed".into();
@@ -242,10 +289,10 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
 /// The `default` session's rows when it read the document (Design F): one
 /// per document space in its order, then the iPad-only tabs as `default`
 /// while there are any. An unreadable document is one `default` row.
-fn doc_rows(
+fn doc_rows<'a>(
     entry: &SessionInfo,
     doc: &crate::core::DocCatalog,
-    lines: &[AgentLine],
+    agents_in: &impl Fn(&str) -> &'a [AgentRow],
     current: bool,
 ) -> Vec<SpaceEntry> {
     let local = |tabs: usize, detail: &str| {
@@ -258,7 +305,7 @@ fn doc_rows(
                 branch: None,
                 current: current && doc.selected.is_none(),
             },
-            &agents_in(lines, &entry.name),
+            agents_in(&entry.name),
         );
         space.detail = detail.into();
         space
@@ -270,7 +317,7 @@ fn doc_rows(
         .iter()
         .map(|space| {
             let id = space_identity(&space.id);
-            let agents = agents_in(lines, &id);
+            let agents = agents_in(&id);
             space_entry(
                 HerdrKind::Herdr2,
                 SpaceInput {
@@ -280,7 +327,7 @@ fn doc_rows(
                     branch: None,
                     current: current && doc.selected.as_deref() == Some(space.id.as_str()),
                 },
-                &agents,
+                agents,
             )
         })
         .collect::<Vec<_>>();
@@ -300,7 +347,7 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
         created: 0,
         statuses: Vec::new(),
         doc: None,
-        tabs: vec![TabInfo {
+        tabs: vec![crate::core::TabInfo {
             id: name.to_owned(),
             label: name.to_owned(),
             active: true,

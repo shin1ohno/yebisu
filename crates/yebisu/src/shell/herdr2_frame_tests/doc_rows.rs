@@ -529,3 +529,63 @@ fn other_session_row_still_opens(cx: &mut TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The reported repository: 83 spaces of 16 terminals. Each rebuild of the
+/// sidebar reads every pane once, not once per agent.
+#[test]
+fn issue_486_a_large_host_reads_each_pane_once_per_rebuild() {
+    const SPACES: usize = 83;
+    const PANES: usize = 16;
+    const AGENTS: usize = 200;
+    let address = |space: usize, pane: usize| format!("t{space}-{pane}");
+    let spaces = (0..SPACES)
+        .map(|index| {
+            let panes = (0..PANES).map(|p| address(index, p)).collect::<Vec<_>>();
+            // Two tabs each, so that the tab's position counts too.
+            let tabs = panes
+                .chunks(PANES / 2)
+                .enumerate()
+                .map(|(n, panes)| {
+                    let panes = panes.iter().map(String::as_str).collect::<Vec<_>>();
+                    tab(&format!("tb{index}-{n}"), &panes)
+                })
+                .collect();
+            space(&format!("sp{index}"), &format!("Space {index}"), tabs)
+        })
+        .collect::<Vec<_>>();
+    // Spread over all spaces and both tabs.
+    let places = (0..AGENTS)
+        .map(|n| (n % SPACES, (n * 5) % PANES))
+        .collect::<Vec<_>>();
+    let statuses = places
+        .iter()
+        .map(|(space, pane)| raw(&address(*space, *pane), Some("working")))
+        .collect::<Vec<_>>();
+    let catalog = [session(
+        "default",
+        Vec::new(),
+        Some(readable(spaces, None, &[])),
+    )];
+    let state = SidebarState::default();
+    rows::PANES_READ.with(|read| read.set(0));
+    let (spaces, agents) =
+        rows::catalog_content("pro-dev", 1, "default", &catalog, &statuses, &state);
+    let read = rows::PANES_READ.with(std::cell::Cell::get);
+    assert_eq!(spaces.len(), SPACES);
+    assert!(
+        spaces
+            .iter()
+            .all(|space| space.dot == SidebarStatus::Working)
+    );
+    assert_eq!(agents.len(), AGENTS);
+    for (line, (space, pane)) in agents.iter().zip(&places) {
+        assert_eq!(line.space_id, Some(format!("default\0sp{space}")));
+        assert_eq!(line.space, Some(format!("Space {space}")));
+        assert_eq!(line.row.tab as usize, pane / (PANES / 2) + 1);
+    }
+    assert!(
+        read <= SPACES * PANES + AGENTS,
+        "{read} pane reads for {} panes and {AGENTS} agents",
+        SPACES * PANES
+    );
+}
