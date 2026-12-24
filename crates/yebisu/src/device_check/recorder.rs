@@ -47,7 +47,7 @@ mod watch;
 
 pub(crate) use keys::{
     band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
-    native_edit, prefix_key, queued, released, sending, typed_key,
+    menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
 };
 pub(crate) use place::{Drawn, asked, asked_line, painted};
 #[cfg_attr(
@@ -90,6 +90,7 @@ struct State {
     /// A text yebisu is putting on the pasteboard.
     copying: Option<String>,
     ask: Option<place::Ask>,
+    last_place: Option<&'static str>,
     contact: watch::Contact,
     last: state::Last,
 }
@@ -110,6 +111,7 @@ impl State {
             why: None,
             copying: None,
             ask: None,
+            last_place: None,
             contact: watch::Contact::default(),
             last: state::Last::default(),
         }
@@ -178,8 +180,14 @@ pub(crate) const fn works(_file: &str, _line: u32) -> bool {
 pub(crate) use tours::works;
 
 #[cfg(test)]
+#[path = "recorder_facts_tests.rs"]
+mod facts_tests;
+#[cfg(test)]
+#[path = "recorder_rig_tests.rs"]
+pub(crate) mod rig;
+#[cfg(test)]
 #[path = "recorder_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 #[cfg(test)]
 #[path = "recorder_tours_tests.rs"]
 pub(crate) mod tours;

@@ -17,8 +17,8 @@ use std::{
 };
 use yebisu_check::event::{Event, Field, Rect};
 
-/// UIKit asks before the text it just set is painted, and again after a moved
-/// caret. A place that still disagrees after this long is what the owner sees.
+/// UIKit asks before the text it just set is painted, and may ask again at once.
+/// Places that still disagree after this long are what the owner sees.
 pub(super) const SETTLE: Duration = Duration::from_millis(300);
 /// Offered and painted agree within this many points; the check's own slack.
 const SLACK: f32 = 2.0;
@@ -101,6 +101,8 @@ pub(super) struct Ask {
     /// The option "Candidate: Caret" offers the clause's start only.
     caret: bool,
     painted: Option<Bounds<Pixels>>,
+    /// The answer was right once: what moves later is the paint.
+    agreed: bool,
     recorded: Option<Event>,
     /// Since when the places disagree.
     since: Option<Instant>,
@@ -190,6 +192,7 @@ pub(crate) fn asked(
             area,
             caret,
             painted: None,
+            agreed: false,
             recorded,
             since,
         };
@@ -229,7 +232,24 @@ pub(crate) fn painted(field: Field, drawn: Option<&Drawn>) {
     });
 }
 
+/// The fact that says whether the last answer about the clause still holds:
+/// `current`, `old` once the clause was painted elsewhere and UIKit did not ask
+/// again, null without a question. The SDK tells UIKit of no change while text
+/// is marked (`window/text_state.rs`), so after a rotation this is iPadOS's own
+/// doing, and no wrong answer of yebisu's.
+const PLACE: &str = "candidate_place";
+
 impl State {
+    fn place_is(&mut self, place: Option<&'static str>) {
+        if self.last_place != place {
+            self.last_place = place;
+            self.emit(Event::Screen {
+                key: PLACE.into(),
+                value: place.into(),
+            });
+        }
+    }
+
     /// Records `ask` once its places agree, or once they had time to.
     fn weigh(&mut self, mut ask: Ask, now: Instant) {
         let event = ask.event(self.scale);
@@ -238,7 +258,9 @@ impl State {
         let ripe = ask
             .since
             .is_some_and(|since| now.duration_since(since) >= SETTLE);
-        if agrees || ripe {
+        if ripe && ask.agreed && !agrees {
+            self.place_is(Some("old"));
+        } else if agrees || ripe {
             if ask.recorded.as_ref() != Some(&event) {
                 self.emit(event.clone());
                 ask.recorded = Some(event);
@@ -248,6 +270,8 @@ impl State {
         }
         if agrees {
             ask.since = None;
+            ask.agreed = true;
+            self.place_is(Some("current"));
         }
         self.ask = Some(ask);
     }
@@ -263,6 +287,7 @@ impl State {
     pub(super) fn forget_place(&mut self, field: Field) {
         if self.ask.as_ref().is_some_and(|ask| ask.field == field) {
             self.ask = None;
+            self.place_is(None);
         }
     }
 }

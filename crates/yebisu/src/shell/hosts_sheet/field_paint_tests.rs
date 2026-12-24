@@ -219,7 +219,7 @@ fn changed_text_has_no_ime_bounds_until_it_is_drawn(cx: &mut TestAppContext) {
 fn a_session_misses_a_silent_tap_in_the_sheet(cx: &mut TestAppContext) {
     use crate::device_check::recorder::{
         self,
-        tests::{Rig, h1},
+        rig::{Rig, h1},
         tours::{prove, turn},
     };
     let _turn = turn();

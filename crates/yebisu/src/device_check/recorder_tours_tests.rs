@@ -4,7 +4,7 @@
 //! [`every_file_with_taps_has_a_tour`].
 use super::{
     super::tap::Tape,
-    tests::{Rig, h1},
+    rig::{Rig, h1},
 };
 use crate::{
     edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
@@ -143,12 +143,6 @@ pub(crate) fn leave(cx: &mut VisualTestContext, tape: &Tape) -> Vec<Event> {
 }
 
 impl Rig<'_> {
-    /// Waits for the peer's frame of the size the window asked for.
-    fn settle(&mut self) {
-        self.until("the resized frame", |this| this.terminal.input.ready);
-        self.frame();
-    }
-
     pub(crate) fn leave(self) -> Vec<Event> {
         leave(self.cx, &self.tape)
     }
@@ -436,6 +430,12 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.ui(|this, _, _| this.actions.herdr_prefix = true);
         rig.down("ctrl-b", false);
         rig.down("escape", false);
+        // A window behind another one refuses a command.
+        rig.cx.deactivate_window();
+        rig.down("ctrl-b", false);
+        rig.down("c", false);
+        rig.cx.update(|window, _| window.activate_window());
+        rig.frame();
         rig.commit("\u{2}");
         rig.commit("\u{1b}");
         band(&mut rig, Action::Control);
@@ -445,10 +445,12 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.down("cmd-,", false);
         resume(&mut rig);
         rig.ui(|this, _, _| this.actions.herdr_prefix = false);
-        // A pick in the menu bar.
-        rig.ui(|this, window, cx| {
-            this.native_command_action(&NativeCommand::named("split_right"), window, cx);
-        });
+        // Picks in the menu bar, one of them refused.
+        for name in ["split_right", "no_such_command"] {
+            rig.ui(|this, window, cx| {
+                this.native_command_action(&NativeCommand::named(name), window, cx);
+            });
+        }
         rig.leave()
     });
 }

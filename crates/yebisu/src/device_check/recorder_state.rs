@@ -243,9 +243,6 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
         // The slots keep what the last Herdr 2 host had.
         facts.retain(|(name, _)| !["core", "herdr_doc"].contains(name));
     }
-    // Why the last command a key ran was refused.
-    let refusal = app.actions.key_status.as_ref().map(|status| &status.text);
-    facts.push(("key_status", json!(refusal)));
     let agent = facts
         .iter()
         .find(|(name, _)| *name == "agent_menu")
@@ -582,7 +579,7 @@ fn pasteboard_count() -> Option<i64> {
 #[cfg(not(target_os = "ios"))]
 fn pasteboard_count() -> Option<i64> {
     #[cfg(test)]
-    return super::tests::pasteboard_count();
+    return super::rig::pasteboard_count();
     #[cfg(not(test))]
     None
 }

@@ -569,6 +569,7 @@ impl Smoke {
             "accepted": result.is_ok(), "error": result.as_ref().err().map(ToString::to_string),
         }));
         if let Err(error) = result {
+            check_tap!(@menu_refused(&action.name));
             self.terminal.live.status = error.to_string();
         }
         cx.stop_propagation();

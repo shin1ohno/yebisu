@@ -7,11 +7,12 @@
 use super::{State, may_record, with};
 use gpui::{App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, OperatingSystem, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 use yebisu_check::event::{Event, Field, KeyPhase, Origin, Outcome};
 
 /// A Command key held longer than this may be one whose release was lost.
-const FRESH: Duration = Duration::from_secs(2);
+#[cfg(target_os = "ios")]
+const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the SDK knows about presses while it delivers a `KeyDown`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,7 +25,7 @@ pub(super) struct Press {
     pub(super) native_edit: bool,
     /// The key carries Command, which only a chord does.
     pub(super) chord: bool,
-    /// The oldest press began within [`FRESH`].
+    /// The oldest press began less than two seconds ago (`FRESH`).
     pub(super) fresh: bool,
     /// The key state knows a key that no view saw pressed.
     pub(super) key_state_only: bool,
@@ -76,6 +77,13 @@ pub(super) struct Pressed {
     /// What it means when nobody says.
     unclaimed: Outcome,
     serial: u64,
+    /// GPUI dispatches it, so its release comes too.
+    dispatched: bool,
+    /// Who pressed the same key, which was not released since.
+    began: Option<Origin>,
+    /// [`down`] heard whether it repeats. An interceptor that takes the key
+    /// keeps it from there; then a key that is still down repeats.
+    heard: bool,
 }
 
 enum Wire {
@@ -112,9 +120,10 @@ impl State {
         self.settle_key(None);
         self.keys.serial = self.keys.serial.wrapping_add(1);
         let text = typed_text(keystroke);
-        let recorded = text.is_none_or(|text| {
-            may_record(self.field, &self.target, text, &self.shown, &self.saved)
-        });
+        // One letter of an address cannot be told from one the session asked
+        // for, so a form's keys are recorded only when they name no host.
+        let recorded =
+            text.is_none_or(|text| may_record(self.field, &self.target, text, &[], &self.saved));
         let own_field = !matches!(self.field, Field::Terminal | Field::Nowhere);
         self.key = Some(Pressed {
             phase,
@@ -129,6 +138,9 @@ impl State {
                 Outcome::Swallowed
             },
             serial: self.keys.serial,
+            dispatched: false,
+            began: None,
+            heard: false,
         });
         self.keys.serial
     }
@@ -136,11 +148,15 @@ impl State {
     /// Records the running key with its fate, then what waited for it.
     /// `None` is a key nobody claimed.
     pub(super) fn settle_key(&mut self, outcome: Option<Outcome>) {
-        let Some(key) = self.key.take() else {
+        let Some(mut key) = self.key.take() else {
             return;
         };
         let outcome = outcome.unwrap_or(key.unclaimed);
-        if key.phase != KeyPhase::Up {
+        if let Some(began) = key.began.filter(|_| !key.heard) {
+            key.phase = KeyPhase::Repeat;
+            key.origin = began;
+        }
+        if key.dispatched {
             self.keys.down.insert(
                 key.name,
                 Down {
@@ -196,7 +212,12 @@ pub(super) fn intercepted(event: &KeystrokeEvent, window: &Window, cx: &mut App)
             (None, None) => Origin::Synthetic,
         };
         let early = state.keys.early.take();
+        let began = state.keys.down.get(&keystroke.key).map(|down| down.origin);
         let serial = state.press(KeyPhase::Down, keystroke, origin);
+        if let Some(key) = &mut state.key {
+            key.dispatched = true;
+            key.began = began;
+        }
         if early.is_some() {
             state.settle_key(early);
         }
@@ -222,18 +243,13 @@ fn finish_later(serial: Option<u64>, window: gpui::AnyWindowHandle, cx: &mut App
 /// The same `KeyDown` on its way to the focused element: whether it repeats.
 /// A repeat belongs to the press that began it, which added to the ledger.
 pub(super) fn down(event: &KeyDownEvent) {
-    if !event.is_held {
-        return;
-    }
     with(|state| {
-        let began = state
-            .keys
-            .down
-            .get(&event.keystroke.key)
-            .map(|down| down.origin);
         if let Some(key) = &mut state.key {
-            key.phase = KeyPhase::Repeat;
-            key.origin = began.unwrap_or(key.origin);
+            key.heard = true;
+            if event.is_held {
+                key.phase = KeyPhase::Repeat;
+                key.origin = key.began.unwrap_or(key.origin);
+            }
         }
     });
 }
@@ -301,7 +317,7 @@ fn outcome(outcome: Outcome) {
 
 /// The running key runs the yebisu command `name`. Recorded before the command
 /// runs, so what it causes on a host comes after it. A command that then
-/// refuses says so in the fact `key_status`.
+/// refuses is recorded as such ([`refused`]).
 pub(crate) fn command(name: &str) {
     outcome(Outcome::Command(name.into()));
 }
@@ -321,13 +337,35 @@ pub(crate) fn declined(input: &crate::terminal_input::TerminalInput) {
     with(|state| state.settle_key(Some(why)));
 }
 
-/// The running key runs `command`; a repeat of it does nothing more.
-pub(crate) fn key_command(command: sheprd_commands::Command, held: bool) {
-    let name = sheprd_commands::COMMANDS
+/// The name of a command in Herdr's catalog.
+fn command_name(command: sheprd_commands::Command) -> Option<&'static str> {
+    sheprd_commands::COMMANDS
         .iter()
         .find(|info| info.command == command)
-        .map(|info| info.name);
-    outcome(match name {
+        .map(|info| info.name)
+}
+
+/// Whether `command`, which a key just ran, did nothing but say why.
+pub(crate) fn refused(command: sheprd_commands::Command, refused: bool) {
+    if let Some(name) = command_name(command).filter(|_| refused) {
+        menu_refused(name);
+    }
+}
+
+/// The same for a command picked in the menu bar. A fact named
+/// `refused_command`, recorded every time.
+pub(crate) fn menu_refused(name: &str) {
+    with(|state| {
+        state.emit(Event::Screen {
+            key: "refused_command".into(),
+            value: name.into(),
+        });
+    });
+}
+
+/// The running key runs `command`; a repeat of it does nothing more.
+pub(crate) fn key_command(command: sheprd_commands::Command, held: bool) {
+    outcome(match command_name(command) {
         Some(name) if !held => Outcome::Command(name.into()),
         _ => Outcome::Swallowed,
     });

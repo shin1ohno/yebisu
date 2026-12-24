@@ -1,309 +1,14 @@
-//! The recorder over the real view and the mock Herdr 1 peer. The input
-//! callbacks are the ones GPUI calls for UIKit; no test here shows how UIKit
-//! itself behaves.
-use super::{keys::Press, *};
-use crate::{
-    app::Smoke,
-    device_check::{practice, tap::Tape},
-    mock_peer,
+//! Text, places and keys: what a session's record says of them.
+use super::{
+    rig::{FIELD, Rig, commit, dropped_key, h1, judge, key, mark},
+    *,
 };
-use gpui::{
-    Bounds, Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput,
-    TestAppContext, VisualTestContext, px, size,
-};
-use sheprd_client::protocol::ClientMessage;
-use std::{
-    cell::Cell,
-    ops::Range,
-    sync::{MutexGuard, mpsc::Receiver},
-    time::{Duration, Instant},
-};
+use gpui::{Bounds, EntityInputHandler, TestAppContext, px};
+use sheprd_client::protocol::ClientPaneInputEvent;
 use yebisu_check::{
-    checks::{Check, Pattern, Seen, Verdict},
-    event::{KeyPhase, LinkState, Origin, Outcome, Stamped},
+    checks::{Check, Pattern, Verdict},
+    event::{KeyPhase, LinkState, Outcome},
 };
-
-thread_local! {
-    static PASTEBOARD: Cell<i64> = const { Cell::new(0) };
-}
-
-/// The test platform does not count what is put on its pasteboard.
-pub(crate) fn wrote_pasteboard() {
-    PASTEBOARD.set(PASTEBOARD.get() + 1);
-}
-
-/// The recorder's stand-in for `UIPasteboard.changeCount`.
-pub(crate) fn pasteboard_count() -> Option<i64> {
-    Some(PASTEBOARD.get())
-}
-
-/// A connected terminal with a running tape.
-pub(crate) struct Rig<'a> {
-    pub(crate) view: Entity<Smoke>,
-    pub(crate) cx: &'a mut VisualTestContext,
-    pub(crate) wire: Receiver<ClientMessage>,
-    pub(crate) tape: Tape,
-    _turn: Option<MutexGuard<'static, ()>>,
-}
-
-pub(crate) const FIELD: Field = Field::Terminal;
-
-pub(crate) fn h1() -> String {
-    practice::address("h1")
-}
-
-impl<'a> Rig<'a> {
-    pub(crate) fn new(cx: &'a mut TestAppContext, address: &str) -> Self {
-        let turn = tap::tests::turn();
-        Self {
-            _turn: Some(turn),
-            ..Self::in_turn(cx, address)
-        }
-    }
-
-    /// As [`Self::new`] for a caller that holds the turn.
-    pub(crate) fn in_turn(cx: &'a mut TestAppContext, address: &str) -> Self {
-        let peer = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-        Self::with(cx, address, peer)
-    }
-
-    pub(crate) fn with(
-        cx: &'a mut TestAppContext,
-        address: &str,
-        (client, wire): (sheprd_client::Client, Receiver<ClientMessage>),
-    ) -> Self {
-        PASTEBOARD.set(0);
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        cx.simulate_resize(size(px(1200.), px(1000.)));
-        view.update(cx, |this, _| {
-            this.select_host(address);
-            let generation = this.terminal.link.reset();
-            this.terminal.link.install(generation, Ok(client));
-            this.terminal.open = true;
-            this.terminal.needs_focus = true;
-        });
-        cx.update(|window, _| window.activate_window());
-        let mut rig = Self {
-            view,
-            cx,
-            wire,
-            tape: Tape::start(),
-            _turn: None,
-        };
-        rig.until("ready", |this| {
-            this.terminal.input.ready && this.handoff.stamp.is_some()
-        });
-        rig.cx.update(|window, _| window.refresh());
-        rig.cx.run_until_parked();
-        rig
-    }
-
-    #[track_caller]
-    pub(crate) fn until(&mut self, what: &str, mut ready: impl FnMut(&mut Smoke) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            self.cx.run_until_parked();
-            if self.view.update(self.cx, |this, cx| {
-                this.poll_terminal(cx);
-                ready(this)
-            }) {
-                self.cx.run_until_parked();
-                return;
-            }
-            assert!(Instant::now() < deadline, "timeout: {what}");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    /// Runs `f` as one callback of UIKit would run, then draws.
-    pub(crate) fn ui<R>(
-        &mut self,
-        f: impl FnOnce(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>) -> R,
-    ) -> R {
-        let view = self.view.clone();
-        let result = self
-            .cx
-            .update(|window, cx| view.update(cx, |this, cx| f(this, window, cx)));
-        self.cx.run_until_parked();
-        result
-    }
-
-    pub(crate) fn frame(&mut self) {
-        self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
-    }
-
-    pub(crate) fn mark(&mut self, text: &str, clause: Range<usize>) {
-        self.ui(|this, window, cx| {
-            this.replace_and_mark_text_in_range(None, text, Some(clause), window, cx);
-        });
-    }
-
-    pub(crate) fn commit(&mut self, text: &str) {
-        self.ui(|this, window, cx| this.replace_text_in_range(None, text, window, cx));
-    }
-
-    /// `firstRectForRange:` of UIKit.
-    pub(crate) fn ask(&mut self, range: Range<usize>) -> Option<Bounds<gpui::Pixels>> {
-        self.ui(|this, window, cx| this.bounds_for_range(range, Bounds::default(), window, cx))
-    }
-
-    pub(crate) fn down(&mut self, key: &'static str, held: bool) {
-        let keystroke = Keystroke::parse(key)
-            .unwrap_or_else(|e| panic!("key: {e}"))
-            .with_simulated_ime();
-        self.cx.update(|window, cx| {
-            window.dispatch_event(
-                PlatformInput::KeyDown(KeyDownEvent {
-                    keystroke,
-                    is_held: held,
-                    prefer_character_input: false,
-                }),
-                cx,
-            );
-        });
-        self.cx.run_until_parked();
-    }
-
-    pub(crate) fn up(&mut self, key: &'static str) {
-        let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("key: {e}"));
-        self.cx.update(|window, cx| {
-            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
-        });
-        self.cx.run_until_parked();
-    }
-
-    /// What was recorded since the last call, without what the test machine's
-    /// speed decides.
-    pub(crate) fn events(&mut self) -> Vec<Event> {
-        self.tape
-            .take()
-            .into_iter()
-            .map(|(_, event)| event)
-            .filter(|event| !matches!(event, Event::Stall { .. }))
-            .collect()
-    }
-
-    /// The same without facts that last.
-    pub(crate) fn acts(&mut self) -> Vec<Event> {
-        self.events()
-            .into_iter()
-            .filter(|event| {
-                !matches!(
-                    event,
-                    Event::Screen { .. }
-                        | Event::Geometry { .. }
-                        | Event::Keyboard { .. }
-                        | Event::Link { .. }
-                        | Event::Focus { .. }
-                )
-            })
-            .collect()
-    }
-
-    /// Another controller moves the host's focus.
-    pub(crate) fn switch_pane(&mut self, pane: &str) {
-        let pane = pane.to_owned();
-        self.view.update(self.cx, |this, _| {
-            let mut live = this
-                .terminal
-                .link
-                .inbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let mut snapshot = live
-                .snapshot
-                .as_deref()
-                .cloned()
-                .unwrap_or_else(|| panic!("snapshot"));
-            snapshot.focused_pane_id = Some(pane);
-            live.snapshot = Some(std::sync::Arc::new(snapshot));
-            live.dirty = true;
-        });
-        self.until("the other pane", |this| this.handoff.stamp.is_some());
-    }
-
-    pub(crate) fn disconnect(&mut self) {
-        self.view.update(self.cx, |this, _| {
-            let mut live = this
-                .terminal
-                .link
-                .inbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            live.apply(sheprd_client::ClientEvent::Disconnected {
-                reason: "test".into(),
-                ssh: None,
-            });
-        });
-        self.until("disconnected", |this| !this.terminal.live.connected);
-        self.frame();
-    }
-}
-
-impl Rig<'_> {
-    /// A finished selection over the first five cells of the screen.
-    pub(crate) fn select_first_word(&mut self) {
-        self.ui(|this, _, cx| {
-            this.sync_handoff();
-            let surface = this.terminal.live.surface.as_ref();
-            let frame = surface.unwrap_or_else(|| panic!("surface")).frame.clone();
-            this.handoff.selection = Some(crate::handoff::Selection {
-                frame: std::sync::Arc::new(frame),
-                anchor: (0, 0),
-                end: (4, 0),
-                dragging: false,
-            });
-            cx.notify();
-        });
-        self.frame();
-    }
-}
-
-/// `events` as a gesture's record.
-pub(crate) fn judge(check: &Check, events: &[Event]) -> Verdict {
-    let record: Vec<Stamped> = events
-        .iter()
-        .zip(1..)
-        .map(|(event, seq)| Stamped {
-            ms: seq,
-            seq,
-            event: event.clone(),
-        })
-        .collect();
-    check.judge(&Seen::new(&record, 0))
-}
-
-fn key(phase: KeyPhase, chord: &str, outcome: Outcome) -> Event {
-    Event::Key {
-        phase,
-        chord: chord.into(),
-        origin: Origin::Synthetic,
-        outcome,
-    }
-}
-
-fn mark(text: &str, clause: (usize, usize), accepted: bool) -> Event {
-    Event::Mark {
-        field: FIELD,
-        text: text.into(),
-        selected: Some(clause),
-        accepted,
-    }
-}
-
-fn commit(text: &str, composing: bool, accepted: bool) -> Event {
-    Event::Commit {
-        field: FIELD,
-        text: text.into(),
-        composing,
-        accepted,
-    }
-}
-
-fn dropped_key(why: &str) -> Outcome {
-    Outcome::Dropped(why.into())
-}
 
 const SENTENCE: &str = "今日は日本語を";
 
@@ -316,6 +21,10 @@ fn a_sentence_with_a_moved_clause_is_recorded_from_kana_to_commit(cx: &mut TestA
     rig.mark(SENTENCE, 3..6);
     rig.commit(SENTENCE);
     let events = rig.acts();
+    assert_eq!(
+        rig.received(),
+        [ClientPaneInputEvent::TextCommit(SENTENCE.into())]
+    );
     assert_eq!(
         events,
         [
@@ -465,6 +174,11 @@ fn a_composition_is_discarded_when_the_host_moves_to_another_pane(cx: &mut TestA
             },
             commit("日本", false, false),
         ]
+    );
+    assert_eq!(
+        rig.received(),
+        [],
+        "accepted: false means that nothing went out"
     );
     let discarded = Check::CompositionDiscarded { field: FIELD };
     assert_eq!(judge(&discarded, &events), Verdict::Pass);
@@ -652,205 +366,58 @@ fn a_real_host_yields_no_text(cx: &mut TestAppContext) {
     }));
 }
 
-#[test]
-fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
-    use super::privacy::may_record;
-    let saved = ["me@studio.example".to_owned(), "studio".to_owned()];
-    let shown = ["test@practice.invalid".to_owned()];
-    let may = |field, target: &str, text: &str| may_record(field, target, text, &shown, &saved);
-    let (practice, real) = (h1(), "me@studio.example");
-    for field in [Field::Terminal, Field::Find, Field::Rename, Field::Nowhere] {
-        assert!(may(field, &practice, "text"), "{field:?}");
-        assert!(!may(field, real, "text"), "{field:?}");
-        assert!(!may(field, "", "text"), "{field:?} without a host");
-    }
-    assert!(!may(Field::Terminal, "h1@practice.invalid.example", "x"));
-    for field in [Field::Palette, Field::Search, Field::Settings] {
-        assert!(may(field, real, "split"), "{field:?}");
-        assert!(!may(field, real, "open studio"), "{field:?} names a host");
-    }
-    for field in [Field::HostForm, Field::SettingsFile] {
-        assert!(may(field, &practice, "にほん"), "{field:?}");
-        assert!(may(field, &practice, "test@pra"), "{field:?} as asked");
-        assert!(
-            !may(field, &practice, "practice"),
-            "{field:?} not its start"
-        );
-        assert!(!may(field, &practice, "me@other"), "{field:?}");
-    }
-}
-
-#[test]
-fn a_saved_host_is_known_by_every_name_it_has() {
-    use super::privacy::{names_saved, saved_names};
-    let hosts = [
-        ("me@studio.home.example", "Atelier"),
-        ("h1@practice.invalid", "h1"),
-    ];
-    let names = saved_names(hosts.map(|(at, name)| (at, name.to_owned())).into_iter());
-    assert_eq!(
-        names,
-        [
-            "me@studio.home.example",
-            "studio.home.example",
-            "studio",
-            "Atelier"
-        ]
-    );
-    assert!(names_saved("{\"title\":\"Close Atelier\"}", &names));
-    assert!(!names_saved("h1@practice.invalid", &names));
-}
-
-/// The table in the module's header.
-#[test]
-fn only_a_new_press_in_the_ledger_is_a_hardware_key() {
-    use super::keys::origin;
-    let press = Press {
-        fresh: true,
-        ..Press::default()
-    };
-    let keyed = |keyed, before| Press {
-        keyed,
-        before,
-        ..press
-    };
-    assert_eq!(origin(keyed(1, 0)), Origin::Hardware);
-    assert_eq!(origin(keyed(2, 1)), Origin::Hardware, "a second key");
-    // The software keyboard's Return: no press, or only one lost long ago.
-    assert_eq!(origin(keyed(0, 0)), Origin::Software);
-    assert_eq!(origin(keyed(1, 1)), Origin::Software);
-    let edit = |press| Press {
-        native_edit: true,
-        chord: true,
-        ..press
-    };
-    assert_eq!(
-        origin(edit(keyed(0, 0))),
-        Origin::Menu,
-        "picked by a finger"
-    );
-    assert_eq!(origin(edit(keyed(1, 1))), Origin::Hardware, "Command held");
-    let lost = Press {
-        fresh: false,
-        ..edit(keyed(1, 1))
-    };
-    assert_eq!(
-        origin(lost),
-        Origin::Menu,
-        "a Command whose release was lost"
-    );
-    let unseen = Press {
-        key_state_only: true,
-        ..press
-    };
-    assert_eq!(origin(unseen), Origin::Menu);
-}
-
+/// The clause moves on the screen after UIKit was told its place: no answer
+/// was wrong, and the record says that the last one is old.
 #[gpui::test]
-fn the_ledger_is_compared_with_what_it_held_before_the_key(cx: &mut TestAppContext) {
-    use super::keys::pretend;
-    let ledger = |keyed| {
-        pretend::set(Some(Press {
-            keyed,
-            fresh: true,
-            ..Press::default()
-        }))
+fn a_place_that_moved_since_is_old_and_not_wrong(cx: &mut TestAppContext) {
+    let place = |place: Option<&str>| Event::Screen {
+        key: "candidate_place".into(),
+        value: place.into(),
     };
     let mut rig = Rig::new(cx, &h1());
-    let origins = |rig: &mut Rig| -> Vec<(KeyPhase, Origin)> {
-        rig.acts()
-            .into_iter()
-            .filter_map(|event| match event {
-                Event::Key { phase, origin, .. } => Some((phase, origin)),
-                _ => None,
-            })
-            .collect()
-    };
-    ledger(0);
-    rig.down("enter", false);
-    rig.up("enter");
+    rig.mark(ROMAJI, 4..6);
     rig.events();
-    // A press in the ledger, repeated and released.
-    ledger(1);
-    rig.down("up", false);
-    rig.down("up", true);
-    ledger(0);
-    rig.up("up");
-    // Return of the software keyboard, with a press lost before it.
-    ledger(1);
-    rig.up("f13");
-    rig.down("enter", false);
-    rig.up("enter");
-    assert_eq!(
-        origins(&mut rig),
-        [
-            (KeyPhase::Down, Origin::Hardware),
-            (KeyPhase::Repeat, Origin::Hardware),
-            (KeyPhase::Up, Origin::Hardware),
-            // A release alone: UIKit kept the press for its input method.
-            (KeyPhase::Up, Origin::Hardware),
-            (KeyPhase::Down, Origin::Software),
-            (KeyPhase::Up, Origin::Software),
-        ]
-    );
-    pretend::set(None);
+    rig.ask(4..6);
+    let asked = rig.events();
+    assert!(asked.contains(&place(Some("current"))), "{asked:?}");
+    // A program moves its cursor down two rows; the next frames follow it.
+    rig.ui(|this, _, cx| {
+        let shown = this.terminal.live.surface.as_deref();
+        let mut surface = shown.cloned().unwrap_or_else(|| panic!("surface"));
+        if let Some(cursor) = &mut surface.frame.cursor {
+            cursor.y += 2;
+        }
+        this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+        cx.notify();
+    });
+    std::thread::sleep(place::SETTLE);
+    rig.frame();
+    let moved = rig.events();
+    assert!(moved.contains(&place(Some("old"))), "{moved:?}");
+    assert!(candidates(&moved).is_empty(), "nobody asked: {moved:?}");
+    rig.ask(4..6);
+    rig.commit(ROMAJI);
+    let events = rig.events();
+    assert!(events.contains(&place(Some("current"))), "{events:?}");
+    assert!(events.contains(&place(None)), "{events:?}");
+    assert_eq!(judge(&on_clause(), &events), Verdict::Pending);
 }
 
+/// The app zoom takes its keys before any element hears of them.
 #[gpui::test]
-fn a_new_tape_gets_every_fact_once_and_then_only_changes(cx: &mut TestAppContext) {
+fn a_key_taken_by_an_observer_still_repeats(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &h1());
-    rig.tape = Tape::start();
-    rig.frame();
-    rig.frame(); // Who takes text is known once a frame was drawn.
-    let first = rig.events();
-    let count = |events: &[Event], kind: fn(&Event) -> bool| {
-        events.iter().filter(|event| kind(event)).count()
-    };
-    let facts: [(&str, fn(&Event) -> bool); 5] = [
-        (
-            "geometry",
-            |e| matches!(e, Event::Geometry { columns, rows, .. } if *columns > 20 && *rows > 10),
-        ),
-        ("focus", |e| {
-            matches!(
-                e,
-                Event::Focus {
-                    field: Field::Terminal,
-                    ..
-                }
-            )
-        }),
-        ("keyboard", |e| matches!(e, Event::Keyboard { .. })),
-        (
-            "link",
-            |e| matches!(e, Event::Link { host, state: LinkState::Connected, .. } if host == "h1"),
-        ),
-        ("selection", |e| {
-            matches!(e, Event::Selection { text: None, .. })
-        }),
-    ];
-    for (name, kind) in facts {
-        assert!(count(&first, kind) >= 1, "{name} missing in {first:?}");
-    }
-    assert!(
-        count(&first, |e| matches!(e, Event::Screen { .. })) > 20,
-        "{first:?}"
+    rig.events();
+    rig.down("cmd-=", false);
+    rig.down("cmd-=", true);
+    rig.up("=");
+    let zoom = || Outcome::Command("zoom".into());
+    assert_eq!(
+        rig.acts(),
+        [
+            key(KeyPhase::Down, "cmd-=", zoom()),
+            key(KeyPhase::Repeat, "cmd-=", zoom()),
+            key(KeyPhase::Up, "cmd-=", Outcome::Swallowed),
+        ]
     );
-    rig.frame();
-    let again = rig.events();
-    assert_eq!(again, [], "nothing changed");
-    rig.cx.simulate_resize(size(px(700.), px(1000.)));
-    rig.frame();
-    let turned = rig.events();
-    let rotated = |events: &[Event]| {
-        judge(
-            &Check::Seen {
-                what: Pattern::Rotated,
-                times: yebisu_check::checks::Times::Exactly(1),
-            },
-            events,
-        )
-    };
-    let both: Vec<Event> = first.into_iter().chain(turned).collect();
-    assert_eq!(rotated(&both), Verdict::Pass, "{both:?}");
 }

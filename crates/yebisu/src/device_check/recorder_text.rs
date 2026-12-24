@@ -258,5 +258,5 @@ pub(crate) fn copying(field: Field, text: &str) {
         state.copying = kept.then(|| text.to_owned());
     });
     #[cfg(test)]
-    super::tests::wrote_pasteboard();
+    super::rig::wrote_pasteboard();
 }

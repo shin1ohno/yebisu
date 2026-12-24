@@ -52,12 +52,14 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
         .size_full()
         .capture_key_down(|event, _, _| keys::down(event))
         .capture_key_up(|event, window, cx| keys::up(event, window, cx))
-        .child(root)
+        // Painted first, so its listeners hear a contact before any that ends
+        // its journey.
         .child(
             canvas(|_, _, _| (), |_, (), window, _| contacts(window))
                 .absolute()
                 .size_0(),
         )
+        .child(root)
         .into_any_element()
 }
 
@@ -102,15 +104,18 @@ fn contacts(window: &mut Window) {
     });
 }
 
-/// What touches the screen. Off a device a test does.
-fn pointer(window: &Window) -> Pointer {
-    if !cfg!(target_os = "ios") {
-        Pointer::Synthetic
-    } else if window.last_input_was_touch() {
-        Pointer::Finger
-    } else {
-        Pointer::Trackpad
+/// What touches the screen: UIKit sends a pointer's clicks as mouse events
+/// and everything else as touches. Off a device a test does.
+pub(super) fn pointer_of(uikit: bool, touch: bool) -> Pointer {
+    match (uikit, touch) {
+        (false, _) => Pointer::Synthetic,
+        (true, true) => Pointer::Finger,
+        (true, false) => Pointer::Trackpad,
     }
+}
+
+fn pointer(window: &Window) -> Pointer {
+    pointer_of(cfg!(target_os = "ios"), window.last_input_was_touch())
 }
 
 /// Every contact is offered as a drag once, when it begins. One still open
@@ -165,7 +170,7 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
     let open = with(|state| state.contact.pointer.is_some()).unwrap_or(false);
     if open {
         contact(event.touch_phase, event.position, window);
-    } else if pointer != Pointer::Finger {
+    } else if !window.last_input_was_touch() {
         with(|state| {
             let last = state.contact.moved;
             if last.is_none_or(|last| last.elapsed() >= MOVES) {

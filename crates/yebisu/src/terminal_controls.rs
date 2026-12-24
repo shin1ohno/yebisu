@@ -597,6 +597,7 @@ impl Smoke {
                     // A live update replaces the live status at once, so
                     // the reason stays visible until the next key (L57).
                     let failure = self.run_shortcut(command, herdr, window, cx).err();
+                    check_tap!(@refused(command, failure.is_some()));
                     self.actions.key_status = failure.map(|error| {
                         crate::actions::KeyStatus::new(
                             format!("{}: {error}", command_name(command)),
