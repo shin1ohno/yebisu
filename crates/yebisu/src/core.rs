@@ -78,6 +78,8 @@ mod poll;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
+#[cfg(any(target_os = "ios", test))]
+pub(crate) mod remote;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
@@ -498,7 +500,13 @@ impl Session {
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let mut doc = herdr_doc_sync::DocPlan::default();
-        if target.initial_doc_selection.is_some() {
+        let mut poll = status::PollPlan::default();
+        // As the application does everywhere: a test's demo is the real one.
+        let demo = crate::shell::demo::is(&target.host);
+        if demo {
+            poll.source = status::StatusSource::Core;
+        }
+        if demo || target.initial_doc_selection.is_some() {
             doc.source = herdr_doc_sync::DocSource::Core;
         }
         Self::start_worker(
@@ -507,7 +515,7 @@ impl Session {
             connect,
             root,
             column,
-            (status::PollPlan::default(), doc),
+            (poll, doc),
             discovery,
         )
     }
@@ -624,7 +632,7 @@ impl Session {
                     #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
                     let skip_discovery = skip_discovery || crate::history_device::active().is_some();
                     #[cfg(all(target_os = "ios", not(test)))]
-                    let _discovery = if skip_discovery {
+                    let _discovery = if skip_discovery || crate::shell::demo::is(&target.host) {
                         None
                     } else {
                         start_discovery(
@@ -840,7 +848,7 @@ for bin in "$(command -v hc 2>/dev/null || true)" "$(command -v herdr-core 2>/de
 done
 "#;
     let (exit, output) =
-        sheprd_client::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
+        remote::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
             .map_err(|error| crate::Error::Ssh(error.to_string()))?;
     if !exit.success() {
         return Err(crate::Error::Ssh("Herdr 2 discovery did not finish".into()));
@@ -868,7 +876,7 @@ pub(crate) fn probe_running_spaces(
 
 #[cfg(target_os = "ios")]
 fn discovery_output(host: &str) -> crate::Result<Vec<u8>> {
-    let (exit, output) = sheprd_client::run_ssh_command(
+    let (exit, output) = remote::run_ssh_command(
         host,
         DISCOVER,
         std::time::Duration::from_secs(3),

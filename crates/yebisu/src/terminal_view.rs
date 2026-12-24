@@ -148,6 +148,10 @@ impl Smoke {
         self.input_transition(|this| this.start_herdr1_connection_inner(target, cx))
     }
     fn start_herdr1_connection_inner(&mut self, target: String, cx: &mut Context<Self>) {
+        // The demo speaks Herdr 2 only, and never over SSH.
+        if crate::shell::demo::is(&target) {
+            return;
+        }
         let selected = self.terminal.reconnect.target == target && !self.terminal.core_mode;
         let terminal = if selected {
             &mut self.terminal

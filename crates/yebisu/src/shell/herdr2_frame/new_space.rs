@@ -211,11 +211,21 @@ impl Smoke {
             return;
         };
         chooser.select_host(index);
+        // The demo's Herdr is known, and there is nothing to probe over SSH.
+        if let Some(host) = chooser.hosts.get_mut(index)
+            && crate::shell::demo::is(host.name.destination())
+        {
+            host.kinds = vec![HerdrKind::Herdr2];
+            chooser.select_host(index);
+        }
         #[cfg(all(target_os = "ios", not(test)))]
         {
             let Some(host) = chooser.hosts.get(index) else {
                 return;
             };
+            if crate::shell::demo::is(host.name.destination()) {
+                return;
+            }
             if cfg!(target_abi = "sim") && std::env::var_os("YEBISU_CORE_QA").is_some() {
                 return;
             }

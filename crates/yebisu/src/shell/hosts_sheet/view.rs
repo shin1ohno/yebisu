@@ -50,7 +50,7 @@ pub(super) const HOST_PLACEHOLDER: &str = "user@host[:port]";
 const ADD_HOST_LABEL: &str = "Add host";
 const HOST_OPEN_LABEL: &str = "Open";
 
-pub(super) fn button(
+pub(crate) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
@@ -245,6 +245,7 @@ impl Smoke {
                             }),
                         ),
                     )
+                    .child(self.first_run_demo(cx))
                     .child(self.settings_button(cx)),
             );
         Some(
@@ -503,6 +504,7 @@ impl Smoke {
                 .into_any_element();
             rows = rows.child(self.hosts_list_row(index, &host, label, [open, edit], cx));
         }
+        rows = rows.children(self.demo_row(cx));
         let mut developer = div().flex().flex_col().gap(px(metric::INLINE_GAP));
         for label in developer_items(DEVELOPER_BUTTONS) {
             developer = developer.child(button(label, label, !busy, false).on_click(cx.listener(
@@ -834,6 +836,7 @@ impl Smoke {
                             "Connect to a computer that runs Herdr over SSH. This iPad checks the host key before it signs in.",
                         ),
                     )
+                    .children((session.mode == SheetMode::Add).then(|| self.demo_offer(cx)).flatten())
                     .child(
                         step()
                             .child(step_title(1, key_ready, !key_ready, "Allow this iPad on the host"))

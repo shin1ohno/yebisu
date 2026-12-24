@@ -425,7 +425,8 @@ impl Setup {
 
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn host_name(&self, target: &str) -> HostName {
-        HostName::with_saved(target, self.saved_name(target))
+        let demo = crate::shell::demo::name(target);
+        HostName::with_saved(target, self.saved_name(target).or(demo))
     }
 
     /// The saved options of `target`, if it has any.

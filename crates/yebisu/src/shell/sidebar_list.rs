@@ -59,6 +59,13 @@ impl ListHost {
 
     pub(super) fn connection_detail(&self) -> String {
         let link = self.link();
+        if crate::shell::demo::is(self.name.destination()) {
+            return match link {
+                HostLink::Connected => "Demo · no network".into(),
+                HostLink::Connecting => "Demo · Connecting…".into(),
+                HostLink::Offline(reason) => format!("Demo · {}", reason.label()),
+            };
+        }
         let mut detail = String::from("SSH");
         let mut answered = 0;
         for connection in &self.connections {

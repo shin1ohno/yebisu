@@ -88,7 +88,7 @@ pub(crate) type Run = Arc<dyn Fn(&str, &dyn Fn() -> bool) -> crate::Result<Vec<u
 pub(crate) fn ssh() -> Run {
     Arc::new(|host, cancelled| {
         let (exit, output) =
-            sheprd_client::run_ssh_command(host, COMMAND, TIMEOUT, OUTPUT_LIMIT, cancelled)
+            crate::core::remote::run_ssh_command(host, COMMAND, TIMEOUT, OUTPUT_LIMIT, cancelled)
                 .map_err(|error| crate::Error::Ssh(error.to_string()))?;
         if !exit.success() {
             return Err(crate::Error::Ssh(String::new()));
