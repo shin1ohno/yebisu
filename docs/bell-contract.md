@@ -93,6 +93,10 @@ never by the hub or the device.
   `label` 96, `header` 48, `host_name`, `agent`, `place` 64 each. Control,
   bidirectional and zero-width characters are replaced by a visible `�`.
   Shortened commands keep their start and their end.
+- One alert carries about 2,830 bytes of plaintext. A card that does not fit is
+  replaced in the push by a `brief` (title, start of the body, host, agent,
+  place) under category `bell.open`, and the device loads the card.
+- `body` of a `choice` lists the options with their descriptions.
 
 ```text
 digest = SHA-256(framed("yebisu-bell-card-v1",
@@ -128,7 +132,9 @@ watch under a mirrored notice runs in the iPhone app while the iPhone is locked
 in a pocket. A key that needs an unlocked iPhone would refuse exactly that
 press. The gate is instead the system's: iOS delivers an action marked
 `.authenticationRequired` only from an unlocked device, and the watch app checks
-wrist detection before it signs. Whoever holds a locked phone cannot make the
+wrist detection before it signs. Apple does not document whether an unlocked
+watch passes that gate while its iPhone is locked; the first device check decides
+it, and until then `policy.allow` stays adjustable. Whoever holds a locked phone cannot make the
 app claim `unlocked`; a modified app could, which is why anything dangerous
 needs `presence`.
 
@@ -157,10 +163,14 @@ Default needs. An origin's policy may raise them. It may lower `allow` to
   "reply": null,
   "request": "32 hex",
   "sent_ms": 1798104301000,
-  "surface": "watch",
+  "surface": "notice",
   "signature": "base64url"
 }
 ```
+
+`surface` is where the press was handled: `notice`, `activity`, `app` or
+`watch_app`. iOS does not say whether a press under a mirrored notice came from
+the phone or the watch, so `notice` covers both.
 
 Either `answers` has one entry per part, or `reply` holds free text and
 `answers` is empty. Texts are NFC, at most 2,000 bytes, without control
@@ -194,9 +204,11 @@ One owner task per origin handles answers one after another:
 7. The question becomes `committing` and the record is on disk. Only then is the
    answer handed to the agent, once, over the channel that belongs to this
    question alone.
-8. The result is `applied`, `lost` (someone answered at the terminal first) or
-   `unknown` (the channel broke after hand-over). It is recorded and never
-   retried by the program.
+8. The result is recorded and never retried by the program. `applied` means the
+   agent itself was seen to have taken this answer, `lost` that it took another
+   one, and `unknown` that neither was seen in time. That the channel accepted
+   the bytes proves nothing: in 1,020 measured races between the hook and the
+   keyboard every write succeeded, and 729 of those answers had already lost.
 
 Time never makes an answer acceptable: `sent_ms` is recorded, not trusted.
 Expiry uses the origin's monotonic clock.
@@ -206,11 +218,20 @@ HTTP status is 200 for every decided answer, including refusals.
 
 ### Channels to an agent
 
-| Channel | Binding | Used for |
-|---|---|---|
-| `hook` | the waiting hook process of one Claude Code permission request | Claude Code in its own pane |
-| `codex` | one server request of the Codex app server | Codex with its shared daemon |
-| `screen` | re-read screen, then one key at a time | everything else, off by default |
+| Channel | Binding | Proof of `applied` | Used for |
+|---|---|---|---|
+| `hook` | the waiting hook process of one Claude Code permission request | the session transcript names `hook` as the source of that call's decision, or `PostToolUse` follows a decision nobody else could have made | Claude Code |
+| `codex` | one server request of the Codex app server | `serverRequest/resolved` for that request | Codex with its shared daemon |
+| `screen` | re-read screen, then one key at a time | the question left the screen | everything else, off by default |
+
+An agent may have several open questions at once: parallel tool calls each ask
+their own. A question belongs to a request, never to a terminal.
+
+A subagent's question is not drawn at the terminal while a hook waits for it.
+The origin therefore holds such a request only while nobody is present at that
+terminal, and releases it as soon as somebody is; the question then stays on the
+devices as "answer at the terminal". The same holds for MCP forms. Requests of
+headless runs (`claude -p`) are never held.
 
 A question on a channel that cannot take an answer safely has `reply: "none"`
 and no choices. The card then says so, and the app opens the terminal instead.
@@ -273,7 +294,8 @@ never waits for a category to be registered:
 | `bell.open` | open | everything else |
 | `bell.gone`, `bell.cover` | none | closed; could not be opened |
 
-A double tap on the watch runs the first action. The first action is therefore
+Every category sets a Japanese `hiddenPreviewsBodyPlaceholder`, because a locked
+phone may hide the text. A double tap on the watch runs the first action. The first action is therefore
 never one that allows something. `allow` and the reply carry
 `.authenticationRequired` when their need is `unlocked`.
 

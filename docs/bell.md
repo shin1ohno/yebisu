@@ -60,6 +60,7 @@ Question text is sealed to each device's key before it leaves the hub.
 | Answer to an old or replaced question | question identifier, digest, epoch, one owner task per host | keys typed by the `screen` channel, which is off by default |
 | Stolen push key file | it can send covers, not read or answer | revoke the key at Apple |
 | Malicious repository or terminal text | text is cleaned, cut and labelled as the agent's; it is never markup, a link or a command | a person can still be persuaded by honest-looking text |
+| A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
 | Compromised hub | satellites check each signature themselves | it can hide questions, and see their text |
 
@@ -88,6 +89,10 @@ allow = "unlocked"              # "locked", "unlocked" or "presence"
 lifetime_minutes = 1440
 screen_channel = false          # typing answers into terminals
 high_risk = []                  # extra patterns; the built-in ones always apply
+
+subagents = "away"              # hold a subagent's question: "away", "always" or "never"
+turn_end = "questions"          # notify when a turn ends: "questions", "always" or "never"
+present_delay_seconds = 20      # wait this long while somebody is at the terminal
 
 [trial]                         # test runner only; `status` says so loudly
 apns_endpoint = "http://127.0.0.1:9000"
