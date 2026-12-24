@@ -301,14 +301,28 @@ impl Engine {
         self.overlay.as_ref()
     }
 
-    /// Since when the oldest key that is still unanswered waits. A key that
-    /// the server had, and one that nothing will ever show, are not waited
-    /// for.
+    /// Whether an answer to `pending` is still to come. What is typed where
+    /// nothing shows gets none beyond the server's receipt.
+    fn waits(&self, pending: &Pending) -> bool {
+        if !self.may_be_read_later(pending) {
+            return true;
+        }
+        match self.received {
+            (0, _) => self.heard <= pending.at + self.rtt.overdue(),
+            (keys, _) => pending.number > keys,
+        }
+    }
+
+    /// Keys sent whose result no screen has shown yet.
+    pub fn waiting(&self) -> usize {
+        let waits = |pending: &&Pending| pending.whole && self.waits(pending);
+        self.pending.iter().filter(waits).count()
+    }
+
+    /// Since when the oldest key that is still unanswered waits.
     pub fn waiting_since(&self) -> Option<Duration> {
-        let silent = self.on_line();
-        let waits =
-            |pending: &&Pending| pending.number > self.received.0 && (pending.seen || !silent);
-        self.pending.iter().find(waits).map(|pending| pending.at)
+        let oldest = self.pending.iter().find(|pending| self.waits(pending));
+        oldest.map(|pending| pending.at)
     }
 
     /// Forgets every pending key and guess, keeping what was learned about

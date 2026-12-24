@@ -128,6 +128,9 @@ impl Smoke {
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
+        if target.target == destination.target {
+            self.input_bypassed(&destination);
+        }
         cx.notify();
     }
 

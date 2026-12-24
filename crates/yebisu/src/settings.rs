@@ -32,6 +32,8 @@ pub(crate) struct Values {
     pub command_control: bool,
     pub caret_anchor: bool,
     pub reconnect_automatic: bool,
+    /// Predicted echo (`predict`).
+    pub typing_at_once: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     pub text_scale: crate::text_scale::TextScale,
@@ -54,6 +56,7 @@ impl Default for Values {
             command_control: false,
             caret_anchor: false,
             reconnect_automatic: true,
+            typing_at_once: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
             text_scale: Default::default(),
         }
