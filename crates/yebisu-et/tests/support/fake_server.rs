@@ -498,9 +498,30 @@ pub struct Control {
     pub stop: AtomicBool,
     /// Drops the current connection once.
     pub cut: AtomicBool,
+    /// Drops the current connection once, in the middle of the next bytes
+    /// that cross it, whichever way they go.
+    pub tear: AtomicBool,
     /// Neither reads nor writes: a half-open link.
     pub stall: AtomicBool,
     pub accepted: AtomicUsize,
+    /// When the client's input last arrived at the socket.
+    pub arrived: Mutex<Option<Instant>>,
+    /// When the fake last wrote to the socket.
+    pub wrote: Mutex<Option<Instant>>,
+}
+
+impl Control {
+    /// How many of `count` bytes cross, and whether the link then breaks.
+    fn torn(&self, count: usize) -> (usize, bool) {
+        let torn = count > 1 && self.tear.swap(false, Ordering::SeqCst);
+        (if torn { count / 2 } else { count }, torn)
+    }
+}
+
+fn stamp(cell: &Mutex<Option<Instant>>) {
+    if let Ok(mut at) = cell.lock() {
+        *at = Some(Instant::now());
+    }
 }
 
 /// A fake served on a localhost port.
@@ -557,6 +578,7 @@ fn serve_loop(listener: &TcpListener, server: &Mutex<FakeServer>, control: &Cont
     while !control.stop.load(Ordering::SeqCst) {
         if let Ok((stream, _)) = listener.accept()
             && stream.set_nonblocking(false).is_ok()
+            && stream.set_nodelay(true).is_ok()
             && stream
                 .set_read_timeout(Some(Duration::from_millis(5)))
                 .is_ok()
@@ -592,16 +614,33 @@ fn serve_loop(listener: &TcpListener, server: &Mutex<FakeServer>, control: &Cont
         // A fake that refused closes after its last answer is written.
         let refused = !fake.connected();
         drop(fake);
-        let mut alive = outgoing.is_empty() || stream.write_all(&outgoing).is_ok();
+        let mut alive = true;
+        if !outgoing.is_empty() {
+            let (count, torn) = control.torn(outgoing.len());
+            stamp(&control.wrote);
+            alive = stream
+                .write_all(outgoing.get(..count).unwrap_or_default())
+                .is_ok()
+                && !torn;
+        }
         alive &= !refused;
         if alive {
             match stream.read(&mut chunk) {
                 Ok(0) => alive = false,
                 Ok(count) => {
+                    let at = Instant::now();
+                    let (count, torn) = control.torn(count);
                     let Ok(mut fake) = server.lock() else {
                         return;
                     };
+                    let before = fake.input.len();
                     fake.receive(chunk.get(..count).unwrap_or_default());
+                    if fake.input.len() > before
+                        && let Ok(mut arrived) = control.arrived.lock()
+                    {
+                        *arrived = Some(at);
+                    }
+                    alive = !torn;
                 }
                 Err(error)
                     if matches!(
@@ -742,11 +781,45 @@ impl Link {
         Ok(())
     }
 
-    /// One [`STEP`]. While `stalled`, nothing crosses the link and what
-    /// either side sent is lost, as on a half-open TCP connection. A lost
-    /// connection is dialed again after 1 s, as the stream's worker does.
+    /// One [`STEP`].
     pub fn step(&mut self, stalled: bool) -> Result<(), Error> {
         self.now += STEP;
+        self.turn(stalled)
+    }
+
+    /// Lets `by` pass as the stream's worker does: the session is looked at
+    /// only when its next deadline or the next dial is due. Returns how often
+    /// it was; a deadline that a look does not move is an error, because the
+    /// worker would spin on it.
+    pub fn sleep(&mut self, by: Duration, stalled: bool) -> Result<usize, Error> {
+        let end = self.now + by;
+        let mut looks = 0;
+        let mut still = 0;
+        loop {
+            let due = match self.session.status() {
+                Status::Ended => return Err(Error::Ended),
+                Status::Disconnected => Some(self.next_dial),
+                _ => self.session.next_deadline(),
+            };
+            let Some(due) = due.filter(|due| *due <= end) else {
+                self.now = end;
+                return Ok(looks);
+            };
+            still = if due > self.now { 0 } else { still + 1 };
+            if still > 4 {
+                return Err(Error::Io(io::Error::other("the deadline does not move")));
+            }
+            self.now = self.now.max(due);
+            self.turn(stalled)?;
+            looks += 1;
+        }
+    }
+
+    /// One turn of the clocks and the link. While `stalled`, nothing crosses
+    /// the link and what either side sent is lost, as on a half-open TCP
+    /// connection. A lost connection is dialed again after 1 s, as the
+    /// stream's worker does.
+    pub fn turn(&mut self, stalled: bool) -> Result<(), Error> {
         self.session.poll(self.now);
         match self.session.status() {
             Status::Ended => return Err(Error::Ended),

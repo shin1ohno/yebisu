@@ -19,5 +19,8 @@ blake2 = "0.11.0"
 crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"] }
 # Hand-derived messages of ET's proto2 files; no build script, no protoc (D8).
 prost = "0.14.6"
+# poll(2) over the socket and the worker's wake pipe, as a safe API. Already
+# locked, with `event`, through sheprd-core-client's dependencies on iOS.
+rustix = { version = "1.1.6", features = ["event"] }
 thiserror.workspace = true
 zeroize = "1.9.1"
