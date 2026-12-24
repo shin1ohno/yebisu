@@ -66,9 +66,11 @@ pub enum DictateFailure {
 /// would lose or repeat words, so `partial` looks for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcript {
+    /// The segments before the last one that ended.
     settled: String,
-    /// Where the utterance that ended last starts in `settled`, and its text.
-    ended: Option<(usize, String)>,
+    /// The last segment that ended.
+    last: String,
+    /// The segment that the recognizer listens to.
     live: String,
 }
 
@@ -76,59 +78,101 @@ impl Transcript {
     /// Takes the recognizer's text of the segment it listens to.
     ///
     /// `segment_end` says that the next result starts from nothing, so this
-    /// text must stay.
+    /// text must stay; an empty one keeps the last result.
     pub fn partial(&mut self, text: &str, segment_end: bool) -> Result<()> {
-        if text.len().saturating_add(self.settled.len()) >= MAX_TEXT_BYTES {
-            return Err(Error::TooLarge {
-                what: "the text",
-                limit: MAX_TEXT_BYTES,
-            });
-        }
-        let new = clean(text).trim().to_owned();
-        if restarted(&self.live, &new) {
+        let text = self.admit(text)?;
+        if restarted(&self.live, &text) {
             self.settle();
         }
-        if self.live.is_empty()
-            && let Some((start, ended)) = &self.ended
-            && new.starts_with(ended.as_str())
-        {
-            // The same utterance goes on.
-            self.settled.truncate(*start);
-            self.ended = None;
+        if self.live.is_empty() && goes_on(&self.last, &text) {
+            self.last.clear();
         }
-        self.live = new;
+        if !segment_end || !text.is_empty() {
+            self.live = text;
+        }
         if segment_end {
             self.settle();
         }
         Ok(())
     }
 
-    /// All words heard so far.
-    pub fn text(&self) -> String {
-        let join = joiner(self.settled.chars().next_back(), self.live.chars().next());
-        format!("{}{join}{}", self.settled, self.live)
-    }
-
     /// Keeps the live words: what comes next is after them.
     fn settle(&mut self) {
-        if self.live.is_empty() {
-            return;
+        if !self.live.is_empty() {
+            self.settled = joined(&self.settled, &self.last);
+            self.last = std::mem::take(&mut self.live);
         }
-        let start = self.settled.len();
-        self.settled = self.text();
-        self.ended = Some((start, std::mem::take(&mut self.live)));
     }
+
+    /// Takes the last text of the dictation; an empty one keeps the last
+    /// result. The text of a segment that already ended is not added again.
+    pub fn finish(&mut self, text: &str) -> Result<()> {
+        let text = self.admit(text)?;
+        if self.live.is_empty() && !text.is_empty() && same_words(&self.last, &text) {
+            self.last = text;
+            return Ok(());
+        }
+        self.partial(&text, true)
+    }
+
+    /// All words heard so far.
+    pub fn text(&self) -> String {
+        joined(&joined(&self.settled, &self.last), &self.live)
+    }
+
+    /// Cleans a result, and refuses it when all words together get too long.
+    fn admit(&self, text: &str) -> Result<String> {
+        let held = self.settled.len() + self.last.len();
+        if text.len().saturating_add(held) >= MAX_TEXT_BYTES {
+            return Err(Error::TooLarge {
+                what: "the text",
+                limit: MAX_TEXT_BYTES,
+            });
+        }
+        Ok(clean(text).trim().to_owned())
+    }
+}
+
+/// Two pieces of dictated text as one.
+fn joined(before: &str, after: &str) -> String {
+    let join = joiner(before.chars().next_back(), after.chars().next());
+    format!("{before}{join}{after}")
+}
+
+/// True when two results differ only in capitals, spaces and punctuation,
+/// which a recognizer adds at the end.
+fn same_words(one: &str, other: &str) -> bool {
+    letters(one).eq(letters(other))
+}
+
+/// The letters of a text, without what a recognizer adds later.
+fn letters(text: &str) -> impl Iterator<Item = char> {
+    text.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !c.is_control()
+                && !c.is_ascii_punctuation()
+                && !"、。，．！？…،؟".contains(*c)
+        })
+        .flat_map(char::to_lowercase)
+}
+
+/// True when `new` is the utterance `ended` with more words after it.
+fn goes_on(ended: &str, new: &str) -> bool {
+    let mut new = letters(new);
+    letters(ended).next().is_some()
+        && letters(ended).all(|letter| new.next() == Some(letter))
+        && new.next().is_some()
 }
 
 /// True when `new` is no later form of `old`: a recognizer changes words, but
 /// it does not drop half of what it heard and begin with other words.
 fn restarted(old: &str, new: &str) -> bool {
-    let shared = old
-        .chars()
-        .zip(new.chars())
-        .take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase()))
+    let shared = letters(old)
+        .zip(letters(new))
+        .take_while(|(a, b)| a == b)
         .count();
-    let (before, after) = (old.chars().count(), new.chars().count());
+    let (before, after) = (letters(old).count(), letters(new).count());
     // A short text can turn into anything.
     before >= 8 && after > 0 && after * 2 <= before && shared * 2 < after.max(2)
 }
@@ -231,7 +275,6 @@ impl Tag {
     /// The same language and region. A script counts only if both have one.
     fn same(&self, other: &Self) -> bool {
         self.language == other.language
-            && self.region.is_some()
             && self.region == other.region
             && (self.script.is_none() || other.script.is_none() || self.script == other.script)
     }

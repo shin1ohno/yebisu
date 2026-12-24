@@ -312,7 +312,11 @@ fn a_failed_or_stopped_dictation_keeps_the_words() -> Result<()> {
     );
     let second = start(&mut sheet)?;
     assert_ne!(first, second);
-    sheet.update(heard(first, "old"));
+    sheet.update(Msg::DictatePartial {
+        session: first,
+        text: "old".into(),
+        segment_end: true,
+    });
     sheet.update(heard(second, "two"));
     assert_eq!(
         sheet.update(Msg::DictateStop),
@@ -414,4 +418,130 @@ fn notices_are_plain_sentences() {
         Notice::Refused(Error::NotReady("a photo")).to_string(),
         "a photo is not ready"
     );
+}
+
+#[test]
+fn an_empty_clipboard_or_a_control_key_deletes_nothing() -> Result<()> {
+    for msg in [
+        Msg::Paste(String::new()),
+        Msg::Paste("\u{1b}\u{0}".into()),
+        insert("\u{3}"),
+        mark("\u{1b}"),
+    ] {
+        let mut sheet = open()?;
+        sheet.update(insert("a long prompt"));
+        let session = start(&mut sheet)?;
+        sheet.update(heard(session, "and more"));
+        sheet.update(Msg::SelectAll);
+        assert_eq!(sheet.update(msg.clone()), [], "{msg:?}");
+        assert_eq!(sheet.view().text, "a long prompt and more", "{msg:?}");
+        assert_eq!(sheet.view().selected, 0..22, "{msg:?}");
+        assert_eq!(sheet.view().dictating, Dictating::Listening(session));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_last_result_never_repeats_a_segment_that_ended() -> Result<()> {
+    // The worker had only the last partial to end with.
+    for (last, text) in [
+        ("Fix this bug.", "Fix this bug."),
+        ("fix this bug", "fix this bug"),
+        ("\u{7}", "Fix this bug."),
+        ("Then test", "Fix this bug. Then test"),
+    ] {
+        let mut sheet = open()?;
+        let session = start(&mut sheet)?;
+        sheet.update(Msg::DictatePartial {
+            session,
+            text: "Fix this bug.".into(),
+            segment_end: true,
+        });
+        sheet.update(Msg::DictateDone {
+            session,
+            text: last.into(),
+        });
+        assert_eq!(sheet.view().text, text, "{last:?}");
+        assert_eq!(sheet.view().dictating, Dictating::Off);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reason_goes_away_when_it_is_no_longer_true() -> Result<()> {
+    let mut sheet = open()?;
+    sheet.update(insert("look"));
+    sheet.update(loading(1, "a.png"));
+    sheet.update(Msg::Send);
+    let waits = Notice::Refused(Error::NotReady("a photo"));
+    assert_eq!(sheet.view().notice, Some(&waits));
+    sheet.update(ready(1, 10));
+    assert_eq!((sheet.view().can_send, sheet.view().notice), (true, None));
+
+    let mut sheet = open()?;
+    let session = start(&mut sheet)?;
+    sheet.update(Msg::Send);
+    assert!(sheet.view().notice.is_some());
+    sheet.update(heard(session, "hello"));
+    assert_eq!((sheet.view().can_send, sheet.view().notice), (true, None));
+    Ok(())
+}
+
+#[test]
+fn a_late_result_does_not_hide_what_the_person_has_to_read() -> Result<()> {
+    let mut sheet = open()?;
+    sheet.update(loading(1, "a.png"));
+    let old = start(&mut sheet)?;
+    sheet.update(Msg::DictateStop);
+    sheet.update(Msg::Paste("x".repeat(MAX_TEXT_BYTES + 1)));
+    assert!(sheet.view().notice.is_some());
+    for late in [
+        Msg::AttachFailed(AttachmentId(1), AttachFailure::Unreadable),
+        Msg::DictateFailed {
+            session: old,
+            failure: DictateFailure::Failed,
+        },
+        ready(1, 10),
+        heard(old, "x"),
+    ] {
+        sheet.update(late.clone());
+        assert!(
+            matches!(
+                sheet.view().notice,
+                Some(Notice::Refused(Error::TooLarge { .. }))
+            ),
+            "{late:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_bytes_of_a_photo_that_cannot_go_are_free() -> Result<()> {
+    let mut sheet = open()?;
+    sheet.update(loading(1, "a.png"));
+    assert!(sheet.uses(AttachmentId(1)));
+    sheet.update(ready(1, MAX_IMAGE_BYTES + 1));
+    assert_eq!(sheet.view().photos.len(), 1);
+    assert!(!sheet.uses(AttachmentId(1)));
+    Ok(())
+}
+
+#[test]
+fn a_last_result_that_is_too_long_still_ends_the_dictation() -> Result<()> {
+    let mut sheet = open()?;
+    let session = start(&mut sheet)?;
+    sheet.update(heard(session, "keep"));
+    assert_eq!(
+        sheet.update(Msg::DictateDone {
+            session,
+            text: "y".repeat(MAX_TEXT_BYTES),
+        }),
+        []
+    );
+    let view = sheet.view();
+    assert_eq!((view.text, view.dictating), ("keep", Dictating::Off));
+    assert_eq!(view.provisional, None);
+    assert!(view.notice.is_some());
+    Ok(())
 }

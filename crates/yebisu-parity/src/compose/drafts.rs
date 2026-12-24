@@ -30,9 +30,9 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// True when there is nothing to keep.
+    /// True when there is nothing to keep: blank text cannot be sent.
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.attachments.is_empty()
+        self.text.trim().is_empty() && self.attachments.is_empty()
     }
 }
 
@@ -135,11 +135,11 @@ impl Drafts {
         self.entries.retain(|entry| entry.key != *key);
     }
 
-    /// True when a draft has this photo.
+    /// True when a draft needs the bytes of this photo.
     pub(super) fn uses(&self, id: AttachmentId) -> bool {
         self.entries
             .iter()
-            .any(|entry| entry.draft.attachments.iter().any(|photo| photo.id == id))
+            .any(|entry| attach::uses(&entry.draft.attachments, id))
     }
 
     /// The bytes left for the photos of `key`'s draft.

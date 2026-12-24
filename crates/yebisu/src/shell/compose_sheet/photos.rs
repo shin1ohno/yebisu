@@ -110,7 +110,11 @@ impl Smoke {
                         width,
                         height,
                     };
-                    field.update(cx, |field, cx| field.take(msg, cx));
+                    let desk = &self.shell.compose.desk;
+                    field.update(cx, |field, cx| {
+                        desk.share_room(field.composer_mut());
+                        field.take(msg, cx);
+                    });
                 } else {
                     self.shell
                         .compose

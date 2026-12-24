@@ -100,6 +100,12 @@ pub(super) fn held(list: &[Attachment]) -> usize {
         .fold(0, |sum, photo| sum.saturating_add(photo.bytes()))
 }
 
+/// True when `list` needs the bytes of this photo; one that failed cannot go.
+pub(super) fn uses(list: &[Attachment], id: AttachmentId) -> bool {
+    list.iter()
+        .any(|photo| photo.id == id && !matches!(photo.state, AttachmentState::Failed(_)))
+}
+
 /// Adds a photo that loads.
 pub(super) fn add(list: &mut Vec<Attachment>, id: AttachmentId, name: &str) -> Result<()> {
     if list.len() >= MAX_ATTACHMENTS {
