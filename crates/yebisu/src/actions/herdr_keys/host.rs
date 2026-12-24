@@ -321,6 +321,10 @@ fn start(target: String, cx: &mut Context<Smoke>) -> Pending {
 #[cfg(target_os = "ios")]
 fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
     use sheprd_client::{Error, ssh};
+    // The demo's computers have no key settings of their own.
+    if crate::shell::demo::is(target) {
+        return Err(Fallback::MissingFile);
+    }
     #[cfg(target_abi = "sim")]
     if std::env::var_os("YEBISU_TERMINAL_QA").is_some()
         || std::env::var_os("YEBISU_CORE_QA").is_some()
@@ -330,15 +334,18 @@ fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
             Err(_) => Err(Fallback::Unavailable),
         };
     }
-    let (status, output) =
-        sheprd_client::run_ssh_command(target, READ_CONFIG, TIMEOUT, MAX_BYTES as u64 + 1, || {
-            cancelled.load(Ordering::Acquire)
-        })
-        .map_err(|error| match error {
-            Error::Ssh(ssh::Error::Timeout) => Fallback::Timeout,
-            Error::Ssh(ssh::Error::OutputLimit) => Fallback::TooLarge,
-            _ => Fallback::ReadFailed,
-        })?;
+    let (status, output) = crate::core::remote::run_ssh_command(
+        target,
+        READ_CONFIG,
+        TIMEOUT,
+        MAX_BYTES as u64 + 1,
+        || cancelled.load(Ordering::Acquire),
+    )
+    .map_err(|error| match error {
+        Error::Ssh(ssh::Error::Timeout) => Fallback::Timeout,
+        Error::Ssh(ssh::Error::OutputLimit) => Fallback::TooLarge,
+        _ => Fallback::ReadFailed,
+    })?;
     Profile::from_file(match status.code() {
         Some(0) => Ok(&output),
         Some(44) => Err(Fallback::MissingFile),

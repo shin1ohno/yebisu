@@ -131,7 +131,12 @@ impl Smoke {
             self.select_host(&target);
         }
         self.reset_redials();
+        let demo = crate::shell::demo::is(&target);
         self.start_host_connection(target, cx);
+        // Nothing done in the demo reaches for the network.
+        if demo {
+            return;
+        }
         for host in self.setup.hosts.clone() {
             if host != self.terminal.reconnect.target
                 && !self.board.hidden.contains_key(&host)
@@ -153,6 +158,10 @@ impl Smoke {
         self.input_transition(|this| this.start_herdr1_connection_inner(target, cx))
     }
     fn start_herdr1_connection_inner(&mut self, target: String, cx: &mut Context<Self>) {
+        // The demo speaks Herdr 2 only, and never over SSH.
+        if crate::shell::demo::is(&target) {
+            return;
+        }
         let selected = self.terminal.reconnect.target == target && !self.terminal.core_mode;
         let terminal = if selected {
             &mut self.terminal
@@ -329,6 +338,7 @@ impl Smoke {
             let bounds = bounds.intersect(&window.content_mask().bounds);
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
+                    this.shell.inbox.note_window(window.is_window_active());
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = font(this.terminal.font.family.clone());
                     let search_highlights = this.find_highlights();

@@ -4,6 +4,7 @@ pub(crate) mod input_options;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod sidebar_density;
+pub(crate) mod sidebar_view;
 mod store;
 mod text_scale;
 mod worker;
@@ -35,6 +36,8 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    // The Hosts / Inbox switch, see sidebar_view.rs.
+    pub sidebar_view: sidebar_view::SidebarView,
     pub text_scale: crate::text_scale::TextScale,
 }
 
@@ -56,6 +59,7 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            sidebar_view: sidebar_view::SidebarView::default(),
             text_scale: Default::default(),
         }
     }

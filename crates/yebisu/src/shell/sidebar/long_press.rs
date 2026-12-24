@@ -162,6 +162,7 @@ impl Smoke {
                     .id(gpui::ElementId::Name(
                         format!("sidebar-long-press-{}", item.name()).into(),
                     ))
+                    .debug_selector(move || format!("sidebar-long-press-{}", item.name()))
                     .min_h(px(ITEM_HEIGHT))
                     .px(px(metric::INSET))
                     .flex()

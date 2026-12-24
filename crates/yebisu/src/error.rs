@@ -18,6 +18,8 @@ pub enum Error {
     SettingsFilePath,
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
+    #[error(transparent)]
+    Parity(#[from] yebisu_parity::Error),
     #[error("invalid settings: {0}")]
     Settings(String),
     #[error("Herdr 2: {0}")]

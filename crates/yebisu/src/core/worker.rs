@@ -355,6 +355,9 @@ pub(super) fn run(
                         }
                     }
                 }
+                Command::SendEscape { address, reply } => {
+                    active.escape(&backend, active_layout(&workspace), address, reply);
+                }
                 #[cfg(test)]
                 Command::PauseInput(gate) => gate.wait()?,
                 #[cfg(test)]

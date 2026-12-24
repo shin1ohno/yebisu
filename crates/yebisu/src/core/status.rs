@@ -145,6 +145,8 @@ struct Listing {
     facts: Arc<Facts>,
     /// Counts the lists.
     serial: u64,
+    /// The terminals that a Herdr client pinned (`agent_labels`).
+    pinned: super::agent_labels::Pinned,
 }
 
 impl StatusMailbox {
@@ -180,6 +182,14 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pinned
+            .clone()
+    }
+
     /// What the last list says of each terminal beside its status.
     pub(crate) fn facts(&self) -> Arc<Facts> {
         self.listing
@@ -212,6 +222,7 @@ impl StatusMailbox {
             views: super::attach::views(terminals),
             facts: Arc::new(facts),
             serial: 0,
+            pinned: super::agent_labels::pinned(terminals),
         };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         next.serial = listing.serial + 1;

@@ -131,11 +131,14 @@ fn ssh_stopper(host: &str) -> Stopper {
     let host = host.to_owned();
     Arc::new(move |session, expect| {
         let command = stop_command(session, expect)?;
-        let (exit, output) =
-            sheprd_client::run_ssh_command(&host, &command, Duration::from_secs(10), 4096, || {
-                false
-            })
-            .map_err(|error| crate::Error::Ssh(error.to_string()))?;
+        let (exit, output) = crate::core::remote::run_ssh_command(
+            &host,
+            &command,
+            Duration::from_secs(10),
+            4096,
+            || false,
+        )
+        .map_err(|error| crate::Error::Ssh(error.to_string()))?;
         stop_result(exit.code(), &output)
     })
 }

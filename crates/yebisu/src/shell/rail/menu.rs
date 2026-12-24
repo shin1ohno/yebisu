@@ -41,6 +41,7 @@ enum Action {
     Open,
     NewTab,
     Detach,
+    LeaveDemo,
     Pin {
         was_pinned: bool,
     },
@@ -54,6 +55,7 @@ impl Action {
             Self::Open => "rail-menu-open",
             Self::NewTab => "rail-menu-new-tab",
             Self::Detach => "rail-menu-detach",
+            Self::LeaveDemo => "rail-menu-leave-demo",
             Self::Pin { .. } => "rail-menu-pin",
             Self::Rename => "rail-menu-rename",
         }
@@ -64,6 +66,7 @@ impl Action {
             Self::Open => "Open".into(),
             Self::NewTab => "New tab".into(),
             Self::Detach => format!("Detach {}", item.name),
+            Self::LeaveDemo => crate::shell::demo::LEAVE.into(),
             Self::Pin { was_pinned: true } => "Unpin Agent".into(),
             Self::Pin { was_pinned: false } => "Pin Agent".into(),
             Self::Rename => "Rename…".into(),
@@ -142,14 +145,12 @@ impl Smoke {
         }
 
         let extra = match &menu.item.target {
+            RailTarget::Host(host) if crate::shell::demo::is(host) => Some(Action::LeaveDemo),
             RailTarget::Host(_) => Some(Action::Detach),
             RailTarget::Space { .. } => None,
-            RailTarget::Agent { id, boot, .. } if id.kind == HerdrKind::Herdr1 => {
-                Some(Action::Pin {
-                    was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
-                })
-            }
-            RailTarget::Agent { .. } => None,
+            RailTarget::Agent { id, boot, .. } => Some(Action::Pin {
+                was_pinned: self.shell.sidebar.is_agent_pinned(id, boot),
+            }),
         };
         let rename = self.rail_rename_target(&menu.item);
         let renaming = rename.as_ref().is_some_and(|target| {
@@ -269,7 +270,7 @@ impl Smoke {
             Action::NewTab if !item.connected => Some("Not connected"),
             Action::NewTab if menu.tab_target.is_none() => Some("No space selected"),
             Action::NewTab => None,
-            Action::Pin { .. } => None,
+            Action::Pin { .. } | Action::LeaveDemo => None,
             Action::Rename => {
                 let target = self.rail_rename_target(item)?;
                 self.rename_unavailable(&target)
@@ -414,6 +415,7 @@ impl Smoke {
                 )?;
             }
             Action::Rename => {}
+            Action::LeaveDemo => self.leave_demo(window, cx),
             Action::Pin { was_pinned } => {
                 let RailTarget::Agent {
                     id,

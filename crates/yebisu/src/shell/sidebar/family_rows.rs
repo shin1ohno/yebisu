@@ -190,7 +190,8 @@ impl Smoke {
         host: &HostEntry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let agent = self.agent_row(&row.line, host, cx);
+        let mark = self.agents_row_mark(&row.line.row.identity);
+        let agent = self.agent_row(&row.line, host, mark, cx);
         if row.depth == 0 && row.helpers == 0 {
             return agent;
         }
