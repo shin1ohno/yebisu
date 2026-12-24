@@ -62,6 +62,8 @@ mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
 #[cfg(test)]
+mod pane_faults_tests;
+#[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
 #[cfg(test)]
@@ -583,6 +585,7 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    let listed = mailbox.clone();
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -638,13 +641,16 @@ impl Session {
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 discovery poll"))
                         .ok()
                     };
+                    // Only a running poll can say that an ended pane's
+                    // terminal is live (`worker/viewer.rs`).
+                    let statuses = _statuses.is_some().then_some(listed);
                     worker::run(
                         backend,
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
                         (&stopped, &worker_epoch, &column, &writes_ready),
-                        (receive, doc),
+                        (receive, doc, statuses),
                         root,
                     )
                 })();

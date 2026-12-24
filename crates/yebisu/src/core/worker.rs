@@ -4,6 +4,7 @@ use super::{
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
     screen, sort_sessions,
+    status::StatusMailbox,
     store::{self, Saved, Tab, Workspace},
     vacate::{self, Removal},
 };
@@ -24,16 +25,20 @@ use std::{
 };
 
 pub(super) mod active;
+mod failure;
 mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
 mod poll;
 mod tab_commands;
+mod vacated;
+mod viewer;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
 use panes::{Done, Panes};
+use vacated::{Vacated, forget_space, vacate_space};
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -41,7 +46,11 @@ pub(super) fn run(
     generation: u64,
     outputs: (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
     controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool),
-    (commands, doc_io): (Receiver<Queued>, Option<(DocMailbox, DocWriter)>),
+    (commands, doc_io, statuses): (
+        Receiver<Queued>,
+        Option<(DocMailbox, DocWriter)>,
+        Option<StatusMailbox>,
+    ),
     root: Option<PathBuf>,
 ) -> crate::Result<()> {
     let SessionTarget {
@@ -69,6 +78,7 @@ pub(super) fn run(
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let root = if qa_active { None } else { root };
     let (doc_mailbox, doc_writer) = doc_io.unzip();
+    let statuses = statuses.filter(|_| !qa_active);
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
     let (stop, input_epoch, column, writes_ready) = controls;
@@ -162,9 +172,16 @@ pub(super) fn run(
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+    // A host that cannot start a shell keeps the connection, with no tab.
+    let mut unstarted = false;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
-        workspace.tabs.push(spawn_tab(&backend)?);
-        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+        match tab_commands::create(&backend, &mut workspace, size, column.latest())? {
+            Ok(opened) => active = opened,
+            Err(said) => {
+                set_notice(session_list, &said);
+                unstarted = true;
+            }
+        }
     }
     let mut size = size;
     let mut epoch = 0;
@@ -199,7 +216,7 @@ pub(super) fn run(
         if backend.core().is_lost() {
             return Err(sheprd_core_client::Error::Lost.into());
         }
-        let mut changed = false;
+        let mut changed = pass == 0 && unstarted;
         let mut persist = false;
         let mut command_error = None;
         // A new document read: the rows always change, the panes may. Only
@@ -449,10 +466,20 @@ pub(super) fn run(
                     }
                 }
                 Command::NewTab => {
-                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
-                    persist = true;
-                    changed = true;
-                    epoch += 1;
+                    match tab_commands::create(&backend, &mut workspace, size, column.latest())? {
+                        Ok(opened) => {
+                            active = opened;
+                            persist = true;
+                            changed = true;
+                            epoch += 1;
+                        }
+                        // Over every screen until the user acts: a busy pane
+                        // would otherwise paint it away at once.
+                        Err(said) => {
+                            set_notice(session_list, &said);
+                            command_error = Some(said);
+                        }
+                    }
                 }
                 Command::SelectTab(id) => {
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -514,6 +541,7 @@ pub(super) fn run(
                         &mut workspace,
                         &mut active,
                         place,
+                        &mut doc,
                         &mut command_error,
                     )? {
                         epoch += 1;
@@ -543,9 +571,9 @@ pub(super) fn run(
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
                 | Command::ClosePane(_) => {
-                    let panes = Panes {
+                    let mut panes = Panes {
                         backend: &backend,
-                        doc: &doc,
+                        doc: &mut doc,
                         writer: doc_writer.as_ref(),
                         size,
                         column: column.latest(),
@@ -576,6 +604,7 @@ pub(super) fn run(
                                         &mut workspace,
                                         &mut active,
                                         (&place.0, place.1, place.2),
+                                        &mut doc,
                                         &mut command_error,
                                     )?;
                                     if closed { Done::Changed } else { Done::Nothing }
@@ -591,7 +620,10 @@ pub(super) fn run(
                             epoch += 1;
                             changed = true;
                         }
-                        Done::Refused(error) => command_error = Some(error),
+                        Done::Refused(error) => {
+                            set_notice(session_list, &error);
+                            command_error = Some(error);
+                        }
                         // A split whose intent failed still drew its pane.
                         Done::Partly(error) => {
                             persist = true;
@@ -618,6 +650,16 @@ pub(super) fn run(
             }
             changed = true;
         }
+        let place = (size, column.latest());
+        if active.rejoin(
+            active_layout(&workspace),
+            &backend,
+            statuses.as_ref(),
+            place,
+        )? {
+            epoch += 1;
+            changed = true;
+        }
         if let Some(saved) = active_layout(&workspace) {
             if changed {
                 active.resize(saved, size, column.latest())?;
@@ -638,7 +680,7 @@ pub(super) fn run(
             #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
             let qa_drained = false;
             if !qa_drained {
-                changed |= poll::drain(&mut active, &mut pass, &mut epoch)?;
+                changed |= poll::drain(&mut active, (saved, size), &mut pass, &mut epoch)?;
             }
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -663,7 +705,7 @@ pub(super) fn run(
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)
-            && active.close_ended(saved)?
+            && active.close_ended(saved, statuses.as_ref())?
         {
             active.resize(saved, size, column.latest())?;
             epoch += 1;
@@ -674,7 +716,8 @@ pub(super) fn run(
         }
         // The last tab of a named space is gone, closed or its program
         // ended: the space goes with it unless a terminal still runs there.
-        let gone = workspace.tabs.is_empty()
+        unstarted &= workspace.tabs.is_empty();
+        let gone = (workspace.tabs.is_empty() && !unstarted)
             || (workspace.tabs.len() == 1
                 && !active.screens.is_empty()
                 && active.screens.iter().all(|screen| screen.ended));
@@ -710,16 +753,20 @@ pub(super) fn run(
             let destination = (!active.screens[saved.active].ended)
                 .then(|| crate::terminal_input::destination(&current, generation))
                 .flatten();
-            uploads.drain(
-                destination.as_ref(),
-                saved.ids[saved.active].as_str(),
-                &mut active.terminals[saved.active],
-                stop.load(Ordering::Acquire),
-            );
+            // A pane without an attachment has no destination either.
+            if let Some(terminal) = active.attached_or_any(saved.active) {
+                uploads.drain(
+                    destination.as_ref(),
+                    saved.ids[saved.active].as_str(),
+                    terminal,
+                    stop.load(Ordering::Acquire),
+                );
+            }
         }
         if active.screens.iter().all(|screen| screen.ended) {
             std::thread::sleep(Duration::from_millis(16));
         }
+        let command_error = command_error.map(|error| failure::said(&error));
         if changed {
             revision += 1;
             let mut live = active_layout(&workspace).map_or_else(
@@ -774,49 +821,6 @@ pub(super) fn run(
     Ok(())
 }
 
-enum Vacated {
-    /// A terminal still runs in the space: it stays.
-    Busy,
-    /// The server could not be stopped: the space stays, with this error.
-    Failed(String),
-    /// The server is stopped.
-    Removed,
-}
-
-/// Stops the space's server when, in a list taken just now, no terminal has a
-/// state other than finished. Only a lost connection is an error here.
-fn vacate_space(
-    backend: &CoreBackend,
-    stopper: &vacate::Stopper,
-    name: &str,
-    connected_at: Instant,
-) -> crate::Result<Vacated> {
-    let list = backend.core().list(false)?;
-    if !vacate::vacant(0, &list.terminals) {
-        return Ok(Vacated::Busy);
-    }
-    // The stop asks the server again, in the connection it stops through, for
-    // its id, its age (a server that restarted since this connection was made
-    // is younger) and its live terminals.
-    let age = u64::try_from(connected_at.elapsed().as_millis())
-        .unwrap_or(u64::MAX)
-        .saturating_sub(1000);
-    let expect = vacate::Expect {
-        core_id: backend.core().hello().core.id.clone(),
-        pid: None,
-        min_uptime_ms: Some(age),
-        end: Vec::new(),
-    };
-    Ok(match stopper(name, &expect) {
-        Ok(vacate::Stopped::Done) => Vacated::Removed,
-        Ok(vacate::Stopped::Busy) => Vacated::Busy,
-        Err(error) => {
-            tracing::warn!(%error, %name, "Herdr 2 space did not stop");
-            Vacated::Failed(format!("Could not remove Herdr 2 space {name}: {error}"))
-        }
-    })
-}
-
 fn notice(lists: &SessionList) -> Option<String> {
     lists
         .lock()
@@ -837,53 +841,6 @@ fn clear_notice(lists: &SessionList) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .notice = None;
-}
-
-/// The space's server is stopped: its saved layout and rows go, the view is
-/// told (`Session::removal`), and the worker ends.
-fn forget_space(
-    (root, host, name): (Option<&Path>, &str, &str),
-    (inbox, session_list, removal): (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    sessions: &mut Vec<SessionInfo>,
-    epoch: u64,
-) {
-    crate::diagnostics::record("herdr2_space_removed");
-    {
-        let _storage = store::LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Err(error) = store::remove_workspace(root, host, name) {
-            tracing::warn!(%error, %name, "Forget a removed Herdr 2 space");
-        }
-    }
-    let next = {
-        let mut lists = session_list
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let next = vacate::next_space(&super::merged_sessions(&lists, name, sessions), name);
-        lists.discovery.vacancies.done(name);
-        lists.discovery.removed.insert(name.to_owned(), None);
-        lists.notice = None;
-        if let Some(rows) = &mut lists.discovery.rows {
-            rows.retain(|row| row.name != name);
-        }
-        next
-    };
-    sessions.retain(|row| row.name != name);
-    *removal
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Removal {
-        name: name.to_owned(),
-        next,
-    });
-    let mut live = Live::default();
-    live.status = format!("Herdr 2 · space {name} removed");
-    live.input_epoch = epoch;
-    live.dirty = true;
-    if let Ok(mut inbox) = inbox.lock() {
-        publish_sessions(session_list, epoch, sessions);
-        *inbox = live;
-    }
 }
 
 /// Saves the layout and refreshes the session's catalog row. False when the

@@ -1,17 +1,22 @@
 //! The attached terminals and screens of the tab in use, moved unchanged
 //! out of `worker.rs` to keep it under the 1,000-line rule (#144 D2).
-use super::active_layout;
+use super::{
+    active_layout, failure,
+    viewer::{Viewer, rejoin},
+};
 use crate::core::{
     ended,
     screen::{self, Screen},
+    status::StatusMailbox,
     store::{Saved, Workspace},
 };
 use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
-    pub(in crate::core) terminals: Vec<CoreTerminal>,
+    pub(in crate::core) terminals: Vec<Viewer>,
     pub(in crate::core) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
     qa_ids: Vec<String>,
@@ -25,7 +30,8 @@ impl Active {
     /// Attaches the tab in use. A terminal whose program already finished
     /// cannot be attached (herdr-core refuses with `finished`): its pane
     /// leaves the layout, and a tab left empty closes (`ended`). The caller
-    /// saves the layout. Any other failure is the connection's.
+    /// saves the layout. A terminal refused for another reason keeps its pane,
+    /// which says so (`failure`). Any other failure is the connection's.
     pub(super) fn attach(
         backend: &CoreBackend,
         workspace: &mut Workspace,
@@ -61,19 +67,30 @@ impl Active {
                 (sizes, drawn)
             };
             let mut terminals = Vec::with_capacity(saved.ids.len());
+            let mut screens = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             for (id, initial) in saved.ids.iter().zip(&sizes) {
-                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
-                    Ok(terminal) => terminals.push(terminal),
+                let initial = initial.unwrap_or(drawn);
+                match backend.attach(id, initial, Role::Active) {
+                    Ok(terminal) => {
+                        terminals.push(Viewer::new(terminal));
+                        screens.push(Screen::default());
+                    }
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());
                         break;
+                    }
+                    Err(error)
+                        if fixed_columns.is_none() && failure::one_pane(id.as_str(), &error) =>
+                    {
+                        tracing::warn!(%error, "Herdr 2 terminal did not attach");
+                        terminals.push(Viewer::absent());
+                        screens.push(Screen::absent(id.as_str(), initial));
                     }
                     Err(error) => return Err(error.into()),
                 }
             }
             let Some(id) = gone else {
-                let screens = terminals.iter().map(|_| Screen::default()).collect();
                 let qa_ids = if fixed_columns.is_some() {
                     saved
                         .ids
@@ -103,13 +120,41 @@ impl Active {
         }
     }
 
+    /// Attaches again the ended panes whose terminal runs (`viewer.rs`).
+    pub(super) fn rejoin(
+        &mut self,
+        saved: Option<&Saved>,
+        backend: &CoreBackend,
+        statuses: Option<&StatusMailbox>,
+        place: (Size, Option<crate::shell::single_pane::ColumnMetrics>),
+    ) -> crate::Result<bool> {
+        match (saved, statuses) {
+            (Some(saved), Some(statuses)) => {
+                rejoin(self, saved, (backend, statuses), place, Instant::now())
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Closes the panes whose program ended while another pane of the tab
-    /// remains; the last pane keeps its final screen. True when one closed.
-    pub(super) fn close_ended(&mut self, saved: &mut Saved) -> crate::Result<bool> {
+    /// remains; the last pane keeps its final screen, and a pane whose
+    /// terminal may still run waits for `rejoin`. True when one closed.
+    pub(super) fn close_ended(
+        &mut self,
+        saved: &mut Saved,
+        statuses: Option<&StatusMailbox>,
+    ) -> crate::Result<bool> {
+        let now = Instant::now();
         let before = saved.ids.get(saved.active).cloned();
         let mut closed = false;
         while self.screens.len() > 1 {
-            let Some(index) = self.screens.iter().position(|screen| screen.ended) else {
+            let panes = self.screens.iter().zip(&mut self.terminals);
+            let closing = panes.zip(&saved.ids).position(|((screen, viewer), id)| {
+                screen.ended
+                    && !screen.absent
+                    && viewer.may_close(id.as_str(), screen.exit_code, statuses, now)
+            });
+            let Some(index) = closing else {
                 break;
             };
             self.terminals.remove(index);
@@ -150,6 +195,17 @@ impl Active {
             }
         }
         Ok(())
+    }
+
+    /// Pane `index`'s attachment, or another pane's when it has none.
+    pub(super) fn attached_or_any(&mut self, index: usize) -> Option<&mut CoreTerminal> {
+        let any = self
+            .terminals
+            .iter_mut()
+            .position(|viewer| viewer.attached().is_some())?;
+        let own = self.terminals.get_mut(index)?.attached().is_some();
+        let found = if own { index } else { any };
+        self.terminals.get_mut(found)?.attached()
     }
 
     pub(super) fn focus(&mut self, saved: &mut Saved, next: usize) -> crate::Result<()> {
@@ -255,6 +311,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Viewer::attached)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         let screen = self
             .screens
@@ -280,6 +337,7 @@ impl Active {
         scanner.cancel(
             self.terminals
                 .get_mut(*index)
+                .and_then(Viewer::attached)
                 .ok_or(crate::Error::HistoryObservation("census terminal missing"))?,
         )
     }
@@ -301,6 +359,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Viewer::attached)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         if let Some((screen, result)) = scanner.advance(terminal, updates)? {
             *self

@@ -52,6 +52,9 @@ pub(super) struct DocTabs {
     /// A terminal past a tab's first two that was focused: that tab draws
     /// it alone (Design F, "the rest by switching").
     shown: Option<(String, String)>,
+    /// Terminals of other machines closed on this iPad while the machine did
+    /// not answer: not drawn again on this connection until one is opened.
+    closed_here: HashSet<String>,
     /// A space this iPad created, drawn as soon as a read has it.
     pending: Option<String>,
     stats: WriteStats,
@@ -381,6 +384,14 @@ impl DocTabs {
         self.draw(space, workspace);
     }
 
+    /// `address` was closed here although its machine did not confirm it
+    /// (`worker/failure.rs`): the document still names it.
+    pub(super) fn closed_here(&mut self, address: &str) {
+        if self.drawing_space() {
+            self.closed_here.insert(address.to_owned());
+        }
+    }
+
     /// Whether a document space is drawn (`NewTab` and `Split` wait).
     pub(super) fn drawing_space(&self) -> bool {
         self.local.is_some()
@@ -439,6 +450,7 @@ impl DocTabs {
             })
         });
         let before = drawn(workspace);
+        self.closed_here.remove(address);
         match found {
             Some((space, tab)) => {
                 workspace.doc_view.tabs.insert(space.clone(), tab.clone());
@@ -664,6 +676,7 @@ impl DocTabs {
                     .terminals
                     .iter()
                     .filter(|address| live.contains(*address))
+                    .filter(|address| !self.closed_here.contains(*address))
                     .filter_map(|address| TerminalId::new(address.clone()).ok());
                 let ids = match &self.shown {
                     Some((tab, address)) if *tab == doc.id => alive

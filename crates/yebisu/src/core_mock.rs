@@ -1,6 +1,8 @@
 //! Private socketpair peer speaking the pinned core framing and hello protocol.
 pub(crate) mod agent_menu;
 pub(crate) mod doc;
+#[cfg(test)]
+pub(crate) mod faults;
 pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
@@ -26,6 +28,8 @@ pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
     history: history::Store,
+    #[cfg(test)]
+    faults: faults::Faults,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -43,6 +47,8 @@ impl Default for Host {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
             history: history::Store::default(),
+            #[cfg(test)]
+            faults: faults::Faults::default(),
         }
     }
 }
@@ -138,6 +144,8 @@ impl Host {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
+        #[cfg(test)]
+        let faults = self.faults.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -210,6 +218,17 @@ impl Host {
                                     server.write_all(&encode(*channel, Kind::Data, &bytes)?)?;
                                 }
                             }
+                        }
+                        #[cfg(test)]
+                        for (terminal, reason) in faults.take_closing() {
+                            let close = json!({"reason": reason}).to_string();
+                            for (channel, attached) in &channels {
+                                if *attached == terminal {
+                                    let end = encode(*channel, Kind::Close, close.as_bytes())?;
+                                    server.write_all(&end)?;
+                                }
+                            }
+                            channels.retain(|_, attached| *attached != terminal);
                         }
                         if probe.end.swap(false, std::sync::atomic::Ordering::AcqRel) {
                             for channel in channels.keys() {
@@ -334,6 +353,10 @@ impl Host {
                     let mut channel = None;
                     let terminal = |id: &str| {
                         let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":80,"rows":24});
+                        #[cfg(test)]
+                        {
+                            t["pid"] = json!(faults.pid(id));
+                        }
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {
@@ -362,6 +385,12 @@ impl Host {
                         continue;
                     }
                     let method = request["method"].as_str().unwrap_or_default();
+                    #[cfg(test)]
+                    if let Some(error) = faults.refusal(method, &request["params"]) {
+                        let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":error});
+                        server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                        continue;
+                    }
                     #[cfg(test)]
                     if method == "doc.get" && doc.defer_doc_get() {
                         pending_doc = Some(request.clone());
@@ -504,6 +533,11 @@ impl Host {
                                 .map(String::as_str)
                                 .unwrap_or("unknown")
                         );
+                        #[cfg(test)]
+                        let output = channels
+                            .get(&channel)
+                            .and_then(|terminal| faults.paint(terminal))
+                            .unwrap_or(output);
                         server.write_all(&encode(channel, Kind::Data, output.as_bytes())?)?;
                     }
                 }
@@ -618,6 +652,7 @@ pub(crate) fn named(
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
         history: history::Store::default(),
+        faults: faults::Faults::default(),
     };
     host.with_paste(false, probe)
 }
@@ -626,6 +661,10 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    pub(crate) fn faults(&self) -> &faults::Faults {
+        &self.faults
     }
 
     /// The host's documents, for tests to change and read.

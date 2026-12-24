@@ -20,6 +20,11 @@ pub(super) struct Screen {
     pub frame: Option<FrameData>,
     pub keys: KeyReporting,
     pub ended: bool,
+    /// The program's exit code, when the stream's end gave one.
+    pub exit_code: Option<i32>,
+    /// The terminal could not be attached; `frame` says so. `ended` is set
+    /// too: the pane reads nothing and takes no input.
+    pub absent: bool,
     pub title: Option<String>,
     /// Where the view is in the terminal's history (issue #137 PR 6).
     pub scroll: Option<ScrollPosition>,
@@ -49,14 +54,73 @@ impl Screen {
             SurfaceUpdate::KeyReporting(keys) => self.keys = keys,
             SurfaceUpdate::MouseReporting(on) => self.mouse_reporting = on,
             SurfaceUpdate::Scroll(position) => self.scroll = Some(position),
-            SurfaceUpdate::Ended(_) => self.ended = true,
+            SurfaceUpdate::Ended(exit) => {
+                self.ended = true;
+                self.exit_code = exit.code;
+            }
             SurfaceUpdate::Title(title) => {
                 self.title = (!title.trim().is_empty()).then_some(title);
             }
             _ => {}
         }
     }
+
+    /// The pane of the terminal `address`, which could not be attached.
+    pub fn absent(address: &str, size: Size) -> Self {
+        // One cell a character: a name the host chose, in ASCII only.
+        let first = match super::other_machine(address) {
+            Some((machine, _)) => {
+                let name = machine.chars().filter(char::is_ascii_graphic);
+                format!("{} is not reachable", name.take(40).collect::<String>())
+            }
+            None => "This terminal did not open".into(),
+        };
+        let lines = [first.as_str(), "", "Trying again by itself"];
+        let (width, height) = (size.cols(), size.rows());
+        let cells = (0..usize::from(height) * usize::from(width)).map(|at| {
+            let (row, column) = (at / usize::from(width), at % usize::from(width));
+            let symbol = lines.get(row).and_then(|line| line.chars().nth(column));
+            CellData {
+                symbol: symbol.unwrap_or(' ').to_string(),
+                ..blank()
+            }
+        });
+        Self {
+            frame: Some(FrameData {
+                width,
+                height,
+                cells: cells.collect(),
+                cursor: None,
+                hyperlinks: vec![],
+                graphics: vec![],
+            }),
+            ended: true,
+            absent: true,
+            ..Self::default()
+        }
+    }
+
+    /// The terminal is attached again: its next frame replaces the last.
+    pub fn rejoined(&mut self) {
+        *self = Self {
+            frame: self.frame.take(),
+            title: self.title.take(),
+            ..Self::default()
+        };
+    }
 }
+
+fn blank() -> CellData {
+    CellData {
+        symbol: " ".into(),
+        fg: 0,
+        bg: 0,
+        modifier: 0,
+        skip: false,
+        hyperlink: None,
+    }
+}
+
 /// A tab's panes as drawn in one frame: the tree's cell layout, and whether
 /// one pane takes the whole frame.
 pub(super) struct Arranged {
@@ -221,18 +285,10 @@ pub(super) fn publish_for(
         arrange(size, &drawn, column)
     };
     let single = arranged.single;
-    let blank = CellData {
-        symbol: " ".into(),
-        fg: 0,
-        bg: 0,
-        modifier: 0,
-        skip: false,
-        hyperlink: None,
-    };
     let mut frame = FrameData {
         width: size.cols(),
         height: size.rows(),
-        cells: vec![blank; usize::from(size.cols()) * usize::from(size.rows())],
+        cells: vec![blank(); usize::from(size.cols()) * usize::from(size.rows())],
         cursor: None,
         hyperlinks: vec![],
         graphics: vec![],
@@ -452,15 +508,17 @@ pub(super) fn publish_for(
             "Side by side"
         }
     );
-    let ended: Vec<_> = screens
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.ended)
-        .map(|(index, _)| (index + 1).to_string())
-        .collect();
-    if !ended.is_empty() {
-        live.status
-            .push_str(&format!(" · ended: {}", ended.join(", ")));
+    for (what, absent) in [("ended", false), ("not reachable", true)] {
+        let panes: Vec<_> = screens
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.ended && s.absent == absent)
+            .map(|(index, _)| (index + 1).to_string())
+            .collect();
+        if !panes.is_empty() {
+            live.status
+                .push_str(&format!(" · {what}: {}", panes.join(", ")));
+        }
     }
     live.dirty = true;
     live

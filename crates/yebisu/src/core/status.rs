@@ -9,7 +9,7 @@
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
-use sheprd_core_client::wire::Terminal;
+use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -18,7 +18,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the statuses are listed.
@@ -87,10 +87,11 @@ impl PollPlan {
                 let backend = backend.clone();
                 let mailbox = mailbox.clone();
                 Some(Box::new(move || {
+                    let asked = Instant::now();
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
-                    Some(mailbox.note(&list.terminals))
+                    Some(mailbox.note(asked, &list.terminals))
                 }))
             }
             #[cfg(test)]
@@ -100,7 +101,10 @@ impl PollPlan {
             #[cfg(test)]
             StatusSource::Terminals(mut list) => {
                 let mailbox = mailbox.clone();
-                Some(Box::new(move || Some(mailbox.note(&list()?))))
+                Some(Box::new(move || {
+                    let asked = Instant::now();
+                    Some(mailbox.note(asked, &list()?))
+                }))
             }
         }
     }
@@ -127,9 +131,38 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// When the list was asked for: it says nothing about a later moment.
+    asked: Option<Instant>,
+    /// Every live terminal, and whether its program runs now.
+    live: BTreeMap<String, bool>,
+}
+
+/// What a list says about one terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// It runs a program.
+    Live,
+    /// Kept, between a lost program and the shell that replaces it.
+    Restarting,
+    /// Finished, or not listed.
+    Gone,
 }
 
 impl StatusMailbox {
+    /// What the last list says about `address`, when that list was asked for
+    /// after `since`; an older one cannot tell.
+    pub(crate) fn seen_since(&self, address: &str, since: Instant) -> Option<Seen> {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if listing.asked.is_none_or(|asked| asked <= since) {
+            return None;
+        }
+        Some(match listing.live.get(address) {
+            Some(true) => Seen::Live,
+            Some(false) => Seen::Restarting,
+            None => Seen::Gone,
+        })
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -166,7 +199,7 @@ impl StatusMailbox {
     /// live terminals run a program or an agent (Close Space, #249), the
     /// process of each and the terminal each viewer shows. Returns their
     /// statuses.
-    fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+    fn note(&self, asked: Instant, terminals: &[Terminal]) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
@@ -175,6 +208,15 @@ impl StatusMailbox {
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
+            asked: Some(asked),
+            live: terminals
+                .iter()
+                .filter(|terminal| terminal.state == TerminalState::Live)
+                .map(|terminal| {
+                    let lost = terminal.pid.is_none() && terminal.reason.is_some();
+                    (terminal.address.clone(), !lost)
+                })
+                .collect(),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }
