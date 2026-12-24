@@ -2,7 +2,8 @@
 """The proven resends of one CI job, and their limit (issue #142 stage 4, Owner decision 5).
 
 The UI tests send an input once more only when the app's own receipts prove it was lost, and
-log each such resend as one `QA-RESEND {json}` line (QAAx.resend). Every hosted check script
+log each such resend as one `QA-RESEND {json}` line (QAAx.resend); sim_ready.run_test logs a whole
+`xcodebuild test` that it sent once more the same way. Every hosted check script
 appends one line per run to a ledger under target/ (`append`), also with zero resends; the
 job's last step (`judge`, `if: always()`) totals the ledger and fails the job as
 "Simulator input unstable" when there are more than LIMIT. A missing ledger fails too: no

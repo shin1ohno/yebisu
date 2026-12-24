@@ -73,6 +73,30 @@ def negative_control(directory, fault, tested, ui, screenshots, identity):
     print(json.dumps(verdict), flush=True)
 
 
+def command_runner(directory):
+    """A function that runs one command, keeps its output as <label>.stdout and .stderr in `directory`, and lists it
+    in steps.json."""
+    steps = []
+
+    def run(label, command, guarded=False, check=True, env=None):
+        if guarded:
+            command = ["python3", "scripts/guarded.py", *command]
+        if label.startswith("xctest"):
+            # Once more when xcodebuild found no device or its test runner never got to a test (sim_ready.run_test).
+            result = sim_ready.run_test(command, lambda: subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env))
+        else:
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env)
+        (directory / f"{label}.stdout").write_text(result.stdout)
+        (directory / f"{label}.stderr").write_text(result.stderr)
+        steps.append({"label": label, "command": command, "exit": result.returncode})
+        (directory / "steps.json").write_text(json.dumps(steps, indent=2) + "\n")
+        print(f"P12 {label}: exit {result.returncode}", flush=True)
+        if check:
+            result.check_returncode()
+        return result
+    return run
+
+
 def require_logged(resends, retries, name):
     """Every resend of the UI test is in its own event log. sim_ready.run_test's resends cannot be: no test ran."""
     sent = [resend for resend in resends if resend.get("kind") not in resend_budget.RUN_RETRIES]
@@ -97,6 +121,7 @@ def modal_pass(run, device, documents, directory, project):
             "-only-testing:P12Oracle/P12QA/testModalMenus"], guarded=True, check=False, env=xctest_env())
     finally:
         terminate(device)
+    resends = resend_budget.record("p12-check-modal", tested.stdout)
     for source, target in [("p0-smoke.jsonl", "app.jsonl"), ("p4-peer.jsonl", "peer.jsonl")]:
         if (documents / source).exists():
             shutil.copyfile(documents / source, modal / target)
@@ -110,7 +135,6 @@ def modal_pass(run, device, documents, directory, project):
             if name.startswith("p12-ui-events"):
                 ui = json.loads(data)
             shots.update(oracle.modal_screenshot_names(name, data))
-    resends = resend_budget.record("p12-check-modal", tested.stdout)
     tested.check_returncode()
     oracle.require(ui is not None, "modal XCTest UI event attachment missing")
     detail = oracle.validate_modal(live_jsonl.read_records(modal / "app.jsonl"), live_jsonl.read_records(modal / "peer.jsonl"), ui, shots)
@@ -135,24 +159,7 @@ def main():
         raise SystemExit("--output must be a fresh checkout-owned .git directory")
     directory.mkdir(parents=True, exist_ok=False)
     os.environ["YEBISU_P12_BUILD_MESSAGES"] = str(directory / "bundle-compiler.jsonl")
-    steps = []
-
-    def run(label, command, guarded=False, check=True, env=None):
-        if guarded:
-            command = ["python3", "scripts/guarded.py", *command]
-        if label.startswith("xctest"):
-            # Once more when xcodebuild found no device or its test runner never got to a test (sim_ready.run_test).
-            result = sim_ready.run_test(command, lambda: subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env))
-        else:
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env)
-        (directory / f"{label}.stdout").write_text(result.stdout)
-        (directory / f"{label}.stderr").write_text(result.stderr)
-        steps.append({"label": label, "command": command, "exit": result.returncode})
-        (directory / "steps.json").write_text(json.dumps(steps, indent=2) + "\n")
-        print(f"P12 {label}: exit {result.returncode}", flush=True)
-        if check:
-            result.check_returncode()
-        return result
+    run = command_runner(directory)
 
     head = run("head", ["git", "rev-parse", "HEAD"]).stdout.strip()
     run("xcode-version", ["xcodebuild", "-version"])
@@ -217,6 +224,9 @@ def main():
             env=xctest_env(fault))
     finally:
         terminate(device)
+    # Issue #142 stage 4: this check's proven resends for the job's budget, also when XCTest
+    # failed: before the export, which fails without a result bundle.
+    resends = resend_budget.record("p12-check", tested.stdout)
     # Collect receiving evidence even on XCTest failure; never replace it with a model. The app
     # has stopped, so neither file is still being written; P12QA's Finish step already waited in
     # qa.state until the FIFO fence reached the peer (before S5 this polled the live file 5 s).
@@ -233,8 +243,6 @@ def main():
             if name.startswith("p12-ui-events"):
                 ui = json.loads(data)
             screenshots.update(oracle.screenshot_names(name, data))
-    # Issue #142 stage 4: this check's proven resends for the job's budget, also when XCTest failed.
-    resends = resend_budget.record("p12-check", tested.stdout)
     if expected:
         negative_control(directory, fault, tested, ui, screenshots, dict(head=head, device=device, fault=fault))
         return

@@ -83,15 +83,23 @@ class P12CheckEnvTests(unittest.TestCase):
 
 class ResendCountTests(unittest.TestCase):
     """The UI test's resends match its event log; a whole run that run_test sent once more is not in that log."""
+    DEVICE = 'QA-RESEND {"kind": "destination-retry", "id": "UDID"}\n'
     RUNNER = 'QA-RESEND {"kind": "runner-retry", "id": "UDID"}\n'
     PICK = 'QA-RESEND {"kind": "pick-retry", "id": "Copy"}\n'
 
-    def modal(self, stdout, retries):
+    def modal(self, stdout, retries, export_error=None):
+        self.recorded = []
+
+        def record(name, output):
+            self.recorded.append(name)
+            return check.resend_budget.parse(output)
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
 
             def run(label, command, **kwargs):
                 if label == "attachments-modal":
+                    if export_error:
+                        raise export_error
                     export = Path(command[-1])
                     export.mkdir()
                     (export / "ui.json").write_text("[]")
@@ -99,13 +107,14 @@ class ResendCountTests(unittest.TestCase):
                         {"suggestedHumanReadableName": "p12-ui-events", "exportedFileName": "ui.json"}]}]))
                 return subprocess.CompletedProcess(command, 0, stdout, "")
             with mock.patch.object(check, "terminate"), \
-                    mock.patch.object(check.resend_budget, "record", lambda name, output: check.resend_budget.parse(output)), \
+                    mock.patch.object(check.resend_budget, "record", record), \
                     mock.patch.object(check.live_jsonl, "read_records", return_value=[]), \
                     mock.patch.object(check.oracle, "validate_modal", return_value={"retries": retries}):
                 return check.modal_pass(run, "UDID", directory, directory, directory)
 
     def test_a_run_sent_once_more_can_pass_and_stays_in_the_verdict(self):
         self.assertEqual(self.modal(self.RUNNER, {})["resends"], 1)
+        self.assertEqual(self.modal(self.DEVICE, {})["resends"], 1)
         self.assertEqual(self.modal(self.RUNNER + self.PICK, {"pick": ["Copy"]})["resends"], 2)
 
     def test_a_ui_resend_missing_from_the_log_still_fails(self):
@@ -113,9 +122,33 @@ class ResendCountTests(unittest.TestCase):
             with self.subTest(stdout=stdout, retries=retries), self.assertRaisesRegex(ValueError, "modal QA-RESEND lines"):
                 self.modal(stdout, retries)
 
-    def test_the_main_run_is_held_to_the_same_rule(self):
+    def test_the_resends_are_recorded_before_an_export_that_can_fail(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.modal(self.RUNNER, {}, export_error=subprocess.CalledProcessError(1, "xcresulttool"))
+        self.assertEqual(self.recorded, ["p12-check-modal"])
+
+    def test_the_main_run_is_held_to_the_same_rules(self):
         main = (HERE / "p12-check.py").read_text().split("def main():")[1]
-        self.assertIn('    require_logged(resends, verdict["retries"], "main")\n', main)
+        self.assertIn('\n    require_logged(resends, verdict["retries"], "main")\n', main)
+        self.assertLess(main.index('resend_budget.record("p12-check", '), main.index('run("attachments", '))
+        self.assertIn('run("xctest", ', main)
+
+    def test_both_test_runs_go_through_run_test_and_other_commands_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = []
+
+            def run_test(command, runner):
+                sent.append(command)
+                return runner()
+            with mock.patch.object(check.sim_ready, "run_test", run_test), mock.patch.object(
+                    check.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "out", "err")):
+                run = check.command_runner(Path(tmp))
+                for label in ("attachments", "xctest", "xctest-modal"):
+                    run(label, [label])
+            self.assertEqual(sent, [["xctest"], ["xctest-modal"]])
+            self.assertEqual((Path(tmp) / "xctest-modal.stdout").read_text(), "out")
+            self.assertEqual([step["label"] for step in json.loads((Path(tmp) / "steps.json").read_text())],
+                             ["attachments", "xctest", "xctest-modal"])
 
 
 class P12QASourceTests(unittest.TestCase):

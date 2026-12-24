@@ -134,6 +134,7 @@ class RunTestTests(unittest.TestCase):
         self.assertEqual(waits, [("spec/SmokeOracle.xcodeproj", "SmokeOracle", UDID)])
         resends = budget.parse(result.stdout)
         self.assertEqual([(r["kind"], r["id"]) for r in resends], [("destination-retry", UDID)])
+        self.assertIn(resends[0]["kind"], budget.RUN_RETRIES)
         self.assertIn("QA-RESEND", printed)
 
     def test_a_device_missing_twice_fails_after_one_resend(self):

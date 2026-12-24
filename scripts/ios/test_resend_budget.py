@@ -57,6 +57,13 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(message.startswith("Simulator input unstable: 4 proven resends in this job (limit 3): "), message)
         self.assertIn("check-2: press-retry qa.1", message)
 
+    def test_whole_test_runs_sent_once_more_count_toward_the_limit(self):
+        for index, kind in enumerate(budget.RUN_RETRIES * 2):
+            budget.append(self.ledger, f"check-{index}", [{"kind": kind, "id": "UDID"}])
+        code, message = budget.judge(self.ledger)
+        self.assertEqual(code, 1)
+        self.assertIn("4 proven resends in this job (limit 3)", message)
+
     def test_a_missing_or_empty_ledger_fails(self):
         code, message = budget.judge(self.ledger)
         self.assertEqual(code, 1)
