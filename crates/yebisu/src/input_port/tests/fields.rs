@@ -1,1 +1,113 @@
-//! The one text field.
+//! The one text field, in the sheet that has it first: Add host.
+use super::support::{Desk, terminal};
+use crate::{input_port::world::field::HOST, shell::add_host::SheetMode};
+use gpui::{ClipboardItem, EntityInputHandler, TestAppContext, point, px};
+
+const FIELD: &str = "target-field";
+
+/// Add host over a connected terminal; its field has the cursor.
+fn add_host(cx: &mut TestAppContext) -> Desk<'_> {
+    let mut desk = terminal(cx);
+    desk.update(|this, _, cx| {
+        this.setup.busy = false;
+        this.open_hosts(cx);
+        this.hosts_open_add(SheetMode::Add, "", cx);
+        this.setup.busy = false;
+    });
+    desk
+}
+
+fn host(desk: &mut Desk<'_>) -> String {
+    desk.update(|this, _, _| this.host_text().to_owned())
+}
+
+#[gpui::test]
+fn every_way_to_type_reaches_the_field_once_and_not_the_terminal(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    assert!(desk.accepts(), "the field has the cursor when it opens");
+    desk.press("q");
+    desk.insert("a@");
+    desk.mark("さ");
+    desk.mark("さば");
+    assert_eq!(host(&mut desk), "qa@さば", "marked text shows");
+    desk.insert("鯖");
+    desk.press("left");
+    desk.press("backspace");
+    desk.press("X");
+    assert_eq!(host(&mut desk), "qaX鯖");
+    desk.press("shift-left");
+    desk.press("shift-left");
+    desk.press("cmd-x");
+    desk.press("cmd-a");
+    desk.press("right");
+    desk.press("cmd-v");
+    assert_eq!(host(&mut desk), "q鯖aX");
+    assert_eq!(desk.received(), [""; 0]);
+}
+
+#[gpui::test]
+fn a_paste_is_one_line_and_says_when_it_is_refused(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    let paste = |desk: &mut Desk<'_>, text: &str| {
+        desk.cx
+            .write_to_clipboard(ClipboardItem::new_string(text.into()));
+        desk.press("cmd-v");
+    };
+    paste(&mut desk, "me@box\n");
+    assert_eq!(host(&mut desk), "me@box");
+    assert_eq!(desk.notice(), None);
+    paste(&mut desk, "two\nlines");
+    assert_eq!(host(&mut desk), "me@box");
+    assert!(desk.notice().is_some());
+}
+
+#[gpui::test]
+fn a_tap_places_the_caret_where_the_text_is_drawn(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    desk.insert("deploy@build-3");
+    let drawn = desk
+        .cx
+        .debug_bounds(FIELD)
+        .unwrap_or_else(|| panic!("field"));
+    let at = |desk: &mut Desk<'_>, offset: usize| {
+        desk.update(|this, window, cx| {
+            this.bounds_for_range(offset..offset, drawn, window, cx)
+                .unwrap_or_else(|| panic!("no bounds at {offset}"))
+        })
+    };
+    let (start, sixth) = (at(&mut desk, 0), at(&mut desk, 6));
+    assert!(drawn.contains(&start.origin) && sixth.origin.x > start.origin.x);
+    desk.click(point(sixth.origin.x + px(1.), drawn.center().y));
+    let caret = desk.update(|this, window, cx| {
+        this.selected_text_range(false, window, cx)
+            .map(|selection| selection.range)
+    });
+    assert_eq!(caret, Some(6..6));
+    desk.press("s");
+    assert_eq!(host(&mut desk), "deploys@build-3");
+    // The candidate window stands under the marked text.
+    desk.mark("ん");
+    let marked = at(&mut desk, 7);
+    assert!(marked.origin.x > at(&mut desk, 6).origin.x);
+}
+
+#[gpui::test]
+fn a_composition_stays_in_its_field_when_the_sheet_loses_the_cursor(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    desk.mark("ほ");
+    desk.press("cmd-,");
+    desk.press("escape");
+    // UIKit ends the composition it still has.
+    desk.insert("ほ");
+    assert_eq!(host(&mut desk), "ほ");
+    desk.press("s");
+    assert_eq!(host(&mut desk), "ほs");
+    let marked = desk.update(|this, _, _| {
+        this.input_port
+            .core
+            .field(HOST)
+            .and_then(yebisu_input::Document::marked)
+    });
+    assert_eq!(marked, None);
+    assert_eq!(desk.received(), [""; 0]);
+}

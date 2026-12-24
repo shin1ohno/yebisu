@@ -77,7 +77,6 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
             Presentation::Popover => "Popover",
             Presentation::Sheet => "Sheet",
         }),
-        "revision_at_open": session.map(|s| s.revision_at_open),
         "pending": session.and_then(|s| s.pending).map(|(revision, id)| json!([revision, id])),
         "filter": app.sidebar_filter(),
         "last_event": LAST_EVENT.with_borrow(Clone::clone),

@@ -1,6 +1,6 @@
 //! Keys, text and compositions at the terminal.
 use super::support::terminal;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px, size};
 
 #[gpui::test]
 fn every_way_to_type_reaches_the_terminal_once_and_in_order(cx: &mut TestAppContext) {
@@ -53,4 +53,29 @@ fn typing_needs_no_tap_after_settings(cx: &mut TestAppContext) {
         desk.received(),
         ["にほ", "a", "ん"].map(|e| format!("w1:p1:{e}"))
     );
+}
+
+/// Past fault F52 (6bae5a8): the keyboard left too little room, the window
+/// said so and gave up text input, the keyboard closed, the terminal fitted
+/// again and the keyboard came back, about twice a second.
+#[gpui::test]
+fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.cx.simulate_resize(size(px(260.), px(150.)));
+    desk.frames();
+    assert!(desk.update(|this, _, _| this.shell.fit.too_small.is_some()));
+    assert!(!desk.update(|this, _, _| this.hardware_keyboard_attached()));
+    assert!(desk.accepts(), "the keyboard would close and open again");
+    desk.insert("lost");
+    let notice = desk.notice();
+    assert!(notice.is_some(), "nobody was told");
+    desk.press("enter");
+    desk.cx.simulate_resize(size(px(1200.), px(1000.)));
+    desk.frames();
+    desk.until("the terminal again", |this| {
+        this.shell.fit.too_small.is_none()
+    });
+    desk.press("a");
+    assert_eq!(desk.received(), ["w1:p1:a"], "nothing typed then came later");
+    assert_eq!(desk.notice(), None, "the next key ends the notice");
 }
