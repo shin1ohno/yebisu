@@ -112,6 +112,8 @@ enum QAIds {
     static let footerSettings = "qa.footer.settings"
     static let railSettings = "qa.rail.settings"
     static let hostsAdd = "qa.hosts.add"
+    static let demoTry = "qa.demo.try"
+    static let demoLeave = "qa.demo.leave"
     static let hostsHostField = "qa.hosts.host-field"
     static let hostsNameField = "qa.hosts.name-field"
     // U1: SSH options (SmokeQA+SshOptions.swift).

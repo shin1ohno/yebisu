@@ -79,7 +79,7 @@ pub(crate) fn ask(
     folders: &[String],
     cancelled: impl Fn() -> bool,
 ) -> Option<BTreeMap<String, String>> {
-    let (exit, output) = sheprd_client::run_ssh_command(
+    let (exit, output) = crate::core::remote::run_ssh_command(
         host,
         &command(folders),
         std::time::Duration::from_secs(3),

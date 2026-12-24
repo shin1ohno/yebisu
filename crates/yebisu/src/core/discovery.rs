@@ -41,7 +41,7 @@ pub(super) fn start_discovery(
         .spawn(move || {
             let stopped = || stop.load(Ordering::Acquire);
             while !stopped() {
-                let output = sheprd_client::run_ssh_command(
+                let output = crate::core::remote::run_ssh_command(
                     &host,
                     DISCOVER,
                     Duration::from_secs(3),

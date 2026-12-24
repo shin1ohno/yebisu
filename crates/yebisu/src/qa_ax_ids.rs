@@ -594,6 +594,10 @@ pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 /// The Hosts sheet's Add host and the Add host sheet's two text fields
 /// (shell/hosts_sheet/view.rs, name_field.rs).
 pub(crate) const HOSTS_ADD: &str = "qa.hosts.add";
+/// The demo herd (shell/demo.rs): Try the demo in the Add host sheet, and
+/// Leave demo in the Hosts sheet's row of a running demo.
+pub(crate) const DEMO_TRY: &str = "qa.demo.try";
+pub(crate) const DEMO_LEAVE: &str = "qa.demo.leave";
 pub(crate) const HOSTS_HOST_FIELD: &str = "qa.hosts.host-field";
 pub(crate) const HOSTS_NAME_FIELD: &str = "qa.hosts.name-field";
 /// SSH options in the Add host and Edit host sheets (U1, plan 3.9): the

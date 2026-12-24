@@ -32,6 +32,7 @@ mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
 mod view;
+pub(crate) use view::button as sheet_button;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;

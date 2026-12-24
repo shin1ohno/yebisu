@@ -44,6 +44,8 @@ pub(crate) enum HostMenuItem {
     /// Opens the forward sheet for the host (issue 140). Unlike the others
     /// it works on any saved host's row, connected or not (owner decision 7).
     ForwardPort,
+    /// Ends the demo herd; only in the demo host's menus (`demo.rs`).
+    LeaveDemo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,7 @@ impl HostMenuItem {
             Self::Detach => "Detach",
             Self::Edit => "Edit",
             Self::ForwardPort => "Forward port…",
+            Self::LeaveDemo => super::demo::LEAVE,
         }
     }
     /// The `NativeCommand` name of the menu bar item.
@@ -100,6 +103,7 @@ impl HostMenuItem {
             Self::Detach => "host.detach",
             Self::Edit => "host.edit",
             Self::ForwardPort => "host.forward_port",
+            Self::LeaveDemo => "host.leave_demo",
         }
     }
 }
@@ -147,6 +151,7 @@ impl MenuItemId {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         HOST_MENU_ITEMS
             .into_iter()
+            .chain([HostMenuItem::LeaveDemo])
             .map(Self::Host)
             .chain(SPACE_MENU_ITEMS.into_iter().map(Self::Space))
             .find(|item| item.name() == name)
@@ -183,7 +188,22 @@ fn host_entry(item: HostMenuItem, state: &ChromeState) -> MenuEntry {
         HostMenuItem::Edit => entry(id, HOSTS_SHEET_FENCED || !state.connected, EDIT_UNFENCED),
         // Herdr 1 or 2, connected or not: the forward has its own connection.
         HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
+        HostMenuItem::LeaveDemo => entry(id, true, SHEET_OPEN),
     }
+}
+
+/// The demo host's items: there is nothing to edit or forward, and Leave demo
+/// works on its row whichever host is selected.
+fn demo_entries(entries: Vec<MenuEntry>, state: &ChromeState) -> Vec<MenuEntry> {
+    let entries = entries.into_iter().map(|e| match e.item {
+        MenuItemId::Host(HostMenuItem::Edit | HostMenuItem::ForwardPort) => {
+            entry(e.item, false, super::demo::NO_NETWORK)
+        }
+        _ => e,
+    });
+    entries
+        .chain([host_entry(HostMenuItem::LeaveDemo, state)])
+        .collect()
 }
 
 fn space_entry(item: SpaceMenuItem, state: &ChromeState, has_space: bool) -> MenuEntry {
@@ -210,6 +230,20 @@ fn space_entry(item: SpaceMenuItem, state: &ChromeState, has_space: bool) -> Men
         }
         (SpaceMenuItem::Close, HerdrKind::Herdr2) => entry(id, false, HERDR2_NO_CLOSE),
     }
+}
+
+/// The menu bar's menus while the selected host is the demo's.
+pub(crate) fn demo_menu_bar(
+    state: &ChromeState,
+    has_space: bool,
+) -> Vec<(&'static str, Vec<MenuEntry>)> {
+    let mut menus = menu_bar(state, has_space);
+    for (menu, entries) in &mut menus {
+        if *menu == HOST_MENU {
+            *entries = demo_entries(std::mem::take(entries), state);
+        }
+    }
+    menus
 }
 
 /// The menu bar's Host and Space menus, in order (Q8).
@@ -279,9 +313,12 @@ pub(crate) fn host_long_press_for(
     row: &str,
     current: &MenuScope,
 ) -> Vec<MenuEntry> {
-    let entries = host_long_press(state);
+    let mut entries = host_long_press(state);
     if row.is_empty() || row != current.host {
-        return elsewhere(entries, OTHER_HOST);
+        entries = elsewhere(entries, OTHER_HOST);
+    }
+    if super::demo::is(row) {
+        entries = demo_entries(entries, state);
     }
     entries
 }
@@ -374,7 +411,8 @@ pub(crate) fn menu_name(name: &str) -> String {
 /// The menu bar label of an item: its name and its target, e.g.
 /// "Reconnect — studio".
 pub(crate) fn menu_item_label(item: MenuItemId, target: &str) -> String {
-    if target.is_empty() {
+    let target = super::demo::name(target).unwrap_or(target);
+    if target.is_empty() || item == MenuItemId::Host(HostMenuItem::LeaveDemo) {
         item.label().to_owned()
     } else {
         format!("{} — {}", item.label(), menu_name(target))
@@ -482,6 +520,18 @@ impl Smoke {
         if item == MenuItemId::Host(HostMenuItem::ForwardPort) {
             return self.run_forward_port(shown, window, cx);
         }
+        if super::demo::is(&shown.host) {
+            match item {
+                MenuItemId::Host(HostMenuItem::LeaveDemo) if self.shell.demo.running() => {
+                    self.leave_demo(window, cx);
+                    return Ok(());
+                }
+                MenuItemId::Host(HostMenuItem::Edit) => {
+                    return Err(crate::Error::NativeMenu(super::demo::NO_NETWORK));
+                }
+                _ => {}
+            }
+        }
         let current = self.current_menu_scope();
         let target = match item {
             MenuItemId::Host(_) => MenuScope {
@@ -551,6 +601,9 @@ impl Smoke {
             }
             MenuItemId::Host(HostMenuItem::ForwardPort) => {
                 return self.run_forward_port(shown, window, cx);
+            }
+            MenuItemId::Host(HostMenuItem::LeaveDemo) => {
+                return Err(crate::Error::NativeMenu("menu target changed"));
             }
         }
         Ok(())

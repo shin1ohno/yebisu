@@ -115,7 +115,8 @@ impl Smoke {
                 this.connect_core_using_inner(target, cx, move |_, _| Ok(backend))
             });
         }
-        self.input_transition(|this| this.connect_core_using_inner(target, cx, dial_core))
+        let dial = self.shell.demo.dial(dial_core);
+        self.input_transition(|this| this.connect_core_using_inner(target, cx, dial))
     }
 
     pub(crate) fn resume_hidden_core(
@@ -135,6 +136,7 @@ impl Smoke {
             initial_doc_selection: None,
         };
         let column = self.shell.single_pane.mailbox();
+        let dial = self.shell.demo.dial(dial_core);
         #[cfg(test)]
         let backend = terminal.core_test_backend.take();
         let result = terminal.start_core(target, column, move |host, name| {
@@ -142,7 +144,7 @@ impl Smoke {
             if let Some(backend) = backend {
                 return Ok(backend);
             }
-            dial_core(host, name)
+            dial(host, name)
         });
         if let Err(error) = result {
             terminal.live.status = error.to_string();
@@ -423,6 +425,8 @@ impl TerminalView {
         };
         #[cfg(not(target_os = "ios"))]
         let root = None;
+        // The demo is never saved, its layout included.
+        let root = root.filter(|_: &std::path::PathBuf| !crate::shell::demo::is(&target.host));
         let host = target.host.clone();
         let name = target.name.clone();
         self.core = Some(crate::core::Session::start_named(
