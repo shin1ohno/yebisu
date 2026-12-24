@@ -86,21 +86,17 @@ fn pinned_actions_not_pushed_out_by_long_tab_names() {
     // A tab whose name would measure 2,000 pt is capped, keeps its × inside
     // the cap, and never covers the pinned actions.
     let tabs = [2_000.0, 90.0];
+    // The room left beside the short tab, all of it (issue #493).
+    let cap = pinned_left() - 90.0;
+    assert_eq!(tab_hit(cap - 1.0, &tabs, ROW, 0.0), Some(TabHit::Close(0)));
     assert_eq!(
-        tab_hit(MAX_TAB_WIDTH - 1.0, &tabs, ROW, 0.0),
-        Some(TabHit::Close(0))
-    );
-    assert_eq!(
-        tab_hit(MAX_TAB_WIDTH - CLOSE_WIDTH - 1.0, &tabs, ROW, 0.0),
+        tab_hit(cap - CLOSE_WIDTH - 1.0, &tabs, ROW, 0.0),
         Some(TabHit::Select(0))
     );
-    assert_eq!(
-        tab_hit(MAX_TAB_WIDTH + 1.0, &tabs, ROW, 0.0),
-        Some(TabHit::Select(1))
-    );
+    assert_eq!(tab_hit(cap + 1.0, &tabs, ROW, 0.0), Some(TabHit::Select(1)));
     let right_actions_left = ROW - 2. * PINNED_ACTION_WIDTH;
     for (x, hit) in [
-        (MAX_TAB_WIDTH + 90., TabHit::NewTab),
+        (cap + 90., TabHit::NewTab),
         (right_actions_left, TabHit::Split),
         (right_actions_left + PINNED_ACTION_WIDTH, TabHit::Overflow),
     ] {

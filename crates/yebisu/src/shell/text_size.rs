@@ -2,7 +2,7 @@
 //!
 //! Interface text stops at 11 pt, the smallest size the rail allows (D10);
 //! text already that small keeps its size, and so do icons drawn as text.
-use gpui::{Pixels, Styled, px, relative};
+use gpui::{FontWeight, Hsla, Pixels, Styled, TextRun, Window, px, relative};
 use std::{cell::Cell, f32::consts::GOLDEN_RATIO};
 
 /// The smallest interface text.
@@ -26,6 +26,29 @@ fn shrunk(points: f32, factor: f32) -> f32 {
 /// The size in this frame of interface text that is `points` at 100%.
 pub(crate) fn drawn(points: f32) -> Pixels {
     px(shrunk(points, FACTOR.get()))
+}
+
+/// How wide `label` draws on one line of interface body text, rounded up to a
+/// whole point as text layout does.
+pub(crate) fn text_width(label: &str, weight: FontWeight, window: &Window) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = weight;
+    let run = TextRun {
+        len: label.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(
+        // A device names itself; one line has no line break.
+        label.replace('\n', " ").into(),
+        drawn(super::style::text::BASE),
+        &[run],
+        None,
+    );
+    f32::from(line.width).ceil()
 }
 
 pub(crate) trait TextPoints: Styled {

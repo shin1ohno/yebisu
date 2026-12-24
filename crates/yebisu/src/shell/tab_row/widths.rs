@@ -1,0 +1,36 @@
+//! How wide tabs draw: whole names while the row has room, else a cut.
+use super::{CLOSE_WIDTH, MAX_TAB_WIDTH, TAB_PADDING, metric, tab_appearance};
+use crate::shell::text_size::text_width;
+use gpui::Window;
+
+/// The width no tab of a strip `available` wide may pass: enough for every
+/// name while all tabs fit, else an equal share of what the shorter tabs
+/// leave, but no less than `MAX_TAB_WIDTH`; the strip then scrolls.
+pub(super) fn tab_cap(natural: &[f32], available: f32) -> f32 {
+    let mut widths = natural.to_vec();
+    widths.sort_by(f32::total_cmp);
+    let mut room = available;
+    for (index, width) in widths.iter().enumerate() {
+        let share = room / (widths.len() - index) as f32;
+        if *width > share {
+            return share.floor().max(MAX_TAB_WIDTH);
+        }
+        room -= width;
+    }
+    available.max(MAX_TAB_WIDTH)
+}
+
+/// The width of a tab that shows all of `label`, as `tab_element` lays it out.
+pub(super) fn tab_natural_width(label: &str, focused: bool, dot: bool, window: &Window) -> f32 {
+    let name = text_width(label, tab_appearance(focused).weight, window);
+    let dot = if dot {
+        metric::SMALL_DOT + metric::INLINE_GAP
+    } else {
+        0.
+    };
+    TAB_PADDING + dot + name + CLOSE_WIDTH + metric::LINE
+}
+
+#[cfg(test)]
+#[path = "widths_tests.rs"]
+mod tests;

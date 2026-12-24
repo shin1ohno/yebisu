@@ -1,5 +1,5 @@
 use super::nearby::{Device, Search, Snapshot, Status};
-use crate::shell::text_size::TextPoints as _;
+use crate::shell::text_size::{TextPoints as _, text_width};
 use crate::{
     app::Smoke,
     shell::{
@@ -7,12 +7,15 @@ use crate::{
         style::{color, metric, radius, text, tint, weight},
     },
 };
-use gpui::{Context, Rgba, Role, Task, div, prelude::*, px, rgb};
+use gpui::{Context, Rgba, Role, Task, Window, div, prelude::*, px, rgb};
 use herdr_ssh::Target;
 use std::time::Duration;
 
 // Canvas v18 canvas.json notes.nearby, and the 56 pt row in fork 6c4b06eaa.
 const ROW_HEIGHT: f32 = 56.;
+/// What a device's name keeps, when it needs it, beside an address too long
+/// for the row; otherwise the name takes all the room the address leaves.
+const NAME_ROOM: f32 = 164.;
 const SELECTION_MARK: f32 = text::PAGE_TITLE;
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 
@@ -171,7 +174,11 @@ impl Smoke {
         cx.notify();
     }
 
-    pub(super) fn nearby_list(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(super) fn nearby_list(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
         if self.shell.hosts_sheet.add.as_ref()?.mode != SheetMode::Add {
             return None;
         }
@@ -248,6 +255,7 @@ impl Smoke {
                 });
                 let address = device.address;
                 let target = fill(&self.setup_input.text, &address);
+                let name_width = text_width(&device.name, weight::REGULAR, window);
                 div()
                     .id(gpui::SharedString::from(format!("nearby-device-{address}")))
                     .debug_selector(move || format!("nearby-device-{index}"))
@@ -264,10 +272,19 @@ impl Smoke {
                     .when(editable, |row| {
                         row.cursor_pointer().hover(|row| row.bg(rgb(color::RAISED)))
                     })
-                    .child(div().max_w(px(164.)).truncate().child(device.name))
                     .child(
                         div()
-                            .flex_1()
+                            .debug_selector(move || format!("nearby-name-{index}"))
+                            // Gives way before the address does.
+                            .flex_shrink(1000.)
+                            .min_w(px(name_width.min(NAME_ROOM)))
+                            .truncate()
+                            .child(device.name),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || format!("nearby-address-{index}"))
+                            .flex_auto()
                             .min_w_0()
                             .truncate()
                             .text_color(rgb(color::MUTED))

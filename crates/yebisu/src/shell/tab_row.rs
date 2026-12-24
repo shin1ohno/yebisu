@@ -5,6 +5,7 @@
 //! from the tab body (S-9).
 pub(super) mod icons;
 pub(crate) mod menu;
+mod widths;
 
 use super::{
     rename::RenameObject,
@@ -16,13 +17,14 @@ use crate::{
     board::{Target, snapshot},
     layout::TAB_ROW_HEIGHT,
 };
-use gpui::{AnyElement, Context, MouseButton, Role, deferred, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, MouseButton, Role, Window, deferred, div, prelude::*, px, rgb};
 use icons::Icon;
 use sheprd_client::{
     Method,
     protocol::{ClientShellSnapshot, ClientShellTab},
 };
 use sheprd_commands::Command;
+use widths::{tab_cap, tab_natural_width};
 
 /// Width of a tab's × button.
 pub(crate) const CLOSE_WIDTH: f32 = 32.0;
@@ -32,8 +34,9 @@ pub(crate) const PINNED_ACTION_WIDTH: f32 = 44.0;
 pub(crate) const MORE_GLYPH: &str = "…";
 /// The pinned actions, left to right.
 pub(crate) const PINNED_ACTIONS: [TabHit; 3] = [TabHit::NewTab, TabHit::Split, TabHit::Overflow];
-/// A tab never grows past this; a longer name is cut with an ellipsis so it
-/// cannot push its own × out.
+/// Tabs are cut to no less than this, and only when they do not all fit
+/// (`widths::tab_cap`); a longer name then ends in an ellipsis, so it cannot
+/// push its own × out.
 pub(crate) const MAX_TAB_WIDTH: f32 = 240.0;
 /// The refusal while the host is suspended or speaks another version.
 pub(crate) const HOST_UNAVAILABLE: &str = "Host unavailable or command pending";
@@ -134,11 +137,10 @@ pub(crate) fn tab_hit(
         let slot = ((x - split_left) / PINNED_ACTION_WIDTH).floor() as usize;
         return PINNED_ACTIONS.get(slot + 1).copied();
     }
-    let tabs_width = tab_widths
-        .iter()
-        .map(|w| w.clamp(0., MAX_TAB_WIDTH))
-        .sum::<f32>();
-    let new_left = tabs_width.min((content_right - pinned_width()).max(0.));
+    let strip = (content_right - pinned_width()).max(0.);
+    let cap = tab_cap(tab_widths, strip);
+    let tabs_width = tab_widths.iter().map(|w| w.clamp(0., cap)).sum::<f32>();
+    let new_left = tabs_width.min(strip);
     if (new_left..new_left + PINNED_ACTION_WIDTH).contains(&x) {
         return Some(TabHit::NewTab);
     }
@@ -147,7 +149,7 @@ pub(crate) fn tab_hit(
     }
     let mut left = 0.0;
     for (index, width) in tab_widths.iter().enumerate() {
-        let width = width.clamp(0.0, MAX_TAB_WIDTH);
+        let width = width.clamp(0.0, cap);
         let right = left + width;
         if x < right {
             let close_left = right - CLOSE_WIDTH.min(width);
@@ -283,18 +285,29 @@ impl Smoke {
         controls_leading: f32,
         controls_trailing: f32,
         row_width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tabs = self.row_tabs();
         let herdr1 = !self.terminal.core_mode;
+        let content = row_width - controls_leading.max(0.0) - controls_trailing.max(0.0);
+        let mut strip_width = content - pinned_width();
         let switcher = if herdr1 && self.chrome_state().sidebar_hidden {
-            let content = row_width - controls_leading.max(0.0) - controls_trailing.max(0.0);
-            self.space_switcher(space_switcher_max_width(content), cx)
+            let width = space_switcher_max_width(content);
+            strip_width -= width;
+            self.space_switcher(width, cx)
         } else {
             self.shell.shortcuts.space_picker_open = false;
             None
         };
         let show_status_dot = herdr1 && switcher.is_none();
+        let natural = tabs
+            .iter()
+            .map(|(_, label, focused)| {
+                tab_natural_width(label, *focused, *focused && show_status_dot, window)
+            })
+            .collect::<Vec<_>>();
+        let cap = tab_cap(&natural, strip_width);
         let catalog = (!herdr1).then(|| crate::actions::catalog(&self.terminal));
         let enabled = |command| {
             catalog.as_ref().is_none_or(|rows| {
@@ -302,24 +315,25 @@ impl Smoke {
                     .any(|row| row.info.command == command && row.available)
             })
         };
-        let strip = div()
-            .id("shell-tab-strip")
-            .debug_selector(|| "shell-tab-strip".into())
-            .flex()
-            .flex_shrink(1.)
-            .min_w_0()
-            .h_full()
-            .overflow_x_scroll()
-            // A vertical swipe stays vertical: it reaches an outer list, not
-            // this strip as sideways motion.
-            .restrict_scroll_to_axis()
-            .children(
-                tabs.into_iter()
-                    .enumerate()
-                    .map(|(index, (id, label, focused))| {
-                        self.tab_element(index, (id, label, focused), show_status_dot, cx)
-                    }),
-            );
+        let strip =
+            div()
+                .id("shell-tab-strip")
+                .debug_selector(|| "shell-tab-strip".into())
+                .flex()
+                .flex_shrink(1.)
+                .min_w_0()
+                .h_full()
+                .overflow_x_scroll()
+                // A vertical swipe stays vertical: it reaches an outer list, not
+                // this strip as sideways motion.
+                .restrict_scroll_to_axis()
+                .children(tabs.into_iter().zip(natural).enumerate().map(
+                    |(index, (tab, natural))| {
+                        // The rename field gets at least a whole tab's room.
+                        let editing = natural.max(MAX_TAB_WIDTH).min(cap);
+                        self.tab_element(index, tab, (cap, editing), show_status_dot, cx)
+                    },
+                ));
         let new_tab = self.pinned_button(
             "shell-new-tab",
             "New tab",
@@ -380,6 +394,7 @@ impl Smoke {
         &self,
         index: usize,
         (id, label, focused): TabEntry,
+        (cap, editing_width): (f32, f32),
         show_status_dot: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -413,9 +428,9 @@ impl Smoke {
             .flex()
             .flex_none()
             .items_center()
-            .max_w(px(MAX_TAB_WIDTH))
-            // The field covers the name: the tab is as wide as it may get.
-            .when(editing, |tab| tab.w(px(MAX_TAB_WIDTH)))
+            .max_w(px(cap))
+            // The field covers the name.
+            .when(editing, |tab| tab.w(px(editing_width)))
             .h_full()
             .border_r_1()
             .border_color(rgb(color::RAISED))

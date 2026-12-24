@@ -311,3 +311,47 @@ fn issue_1157_a_swipe_over_two_devices_scrolls_the_sheet(cx: &mut TestAppContext
     pan(cx, at, step);
     assert_eq!(scrolled(&view, cx), (px(0.), sheet - px(step)));
 }
+
+/// Names and addresses are cut only when the row has no room for both, and
+/// then the address, which says which computer it is, goes last.
+#[gpui::test]
+fn issue_493_a_nearby_name_uses_the_rows_free_room(cx: &mut TestAppContext) {
+    let (fake, _, cx) = open(cx);
+    let long = "n".repeat(30);
+    let longest = "o".repeat(200);
+    fake.snapshots
+        .send((
+            Status::Finished,
+            vec![
+                device(&long, "mini.local"),
+                device("z", "studio.local"),
+                device(&longest, "workshop-computer.local:2222"),
+            ],
+        ))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-2").is_some());
+    let full = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|window, _| px(text_width(text, weight::REGULAR, window)))
+    };
+    let mut width = |selector: &'static str| {
+        cx.debug_bounds(selector)
+            .map(|bounds| bounds.size.width)
+            .unwrap_or_else(|| panic!("{selector}"))
+    };
+    let names = ["nearby-name-0", "nearby-name-1", "nearby-name-2"].map(&mut width);
+    let addresses = ["nearby-address-0", "nearby-address-1", "nearby-address-2"].map(width);
+    assert!(
+        full(cx, &long) > px(NAME_ROOM),
+        "a name today's cap would cut"
+    );
+    assert_eq!(names[0], full(cx, &long));
+    assert_eq!(names[2], full(cx, "z"));
+    assert!(names[1] >= px(NAME_ROOM) && names[1] < full(cx, &longest));
+    for (shown, address) in
+        addresses
+            .into_iter()
+            .zip(["mini.local", "studio.local", "workshop-computer.local:2222"])
+    {
+        assert!(shown >= full(cx, address), "{address} is cut to {shown:?}");
+    }
+}
