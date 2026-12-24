@@ -527,6 +527,7 @@ fn below_100_text_shrinks_and_boxes_keep_their_height(cx: &mut TestAppContext) {
         choose(&view, cx, percent);
         screen.frame(&view, cx);
         screen.frame(&view, cx);
+        crate::terminal_view::settle::settled(cx);
         let grid = view.read_with(cx, |this, _| {
             assert_eq!(this.text_scale.in_force, 1.0);
             let size = this

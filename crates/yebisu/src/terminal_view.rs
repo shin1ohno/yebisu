@@ -8,6 +8,7 @@ mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
+pub(crate) mod settle;
 mod surface;
 
 use crate::{
@@ -381,6 +382,7 @@ impl Smoke {
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
                     this.shell.inbox.note_window(window.is_window_active());
+                    let held = this.hold_resize(window, cx);
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = this.terminal.font.face();
                     let search_highlights = this.find_highlights();
@@ -422,8 +424,8 @@ impl Smoke {
                         && viewport.height >= gpui::px(own_height)
                     {
                         let resized = terminal.size != Some(options);
-                        // A step of the app zoom sends one size, once the last step settled.
-                        if exact && (terminal.size.is_none() || !this.text_scale.holds_resize()) {
+                        // A step of the app zoom or a moving window edge sends one size, once it settled.
+                        if exact && (!terminal.sized() || !(held || this.text_scale.holds_resize())) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()

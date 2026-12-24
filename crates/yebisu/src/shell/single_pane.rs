@@ -459,6 +459,11 @@ impl Smoke {
             return;
         }
         self.shell.single_pane.waiting_for_width = false;
+        // The panes follow the size the terminal is sent, not each frame of a
+        // moving window edge.
+        if self.shell.settle.holds() {
+            return;
+        }
         if self.terminal.core_mode {
             let (cell_width, cell_height) = self.terminal.own_cell();
             self.publish_core_column(ColumnMetrics {

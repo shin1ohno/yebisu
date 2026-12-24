@@ -182,6 +182,8 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
+    /// Whether the window is still changing its size.
+    pub(crate) settle: crate::terminal_view::settle::Settle,
     /// Which rows have more past an edge.
     pub(crate) edges: edge_cues::EdgeCues,
     /// #238 E-1 spike: the mod scene drawn in M2.
