@@ -37,6 +37,16 @@ pub(super) fn connect_script(session: &str) -> Result<String> {
     ))
 }
 
+/// Prints Herdr 2's machine list as JSON, `limit` bytes at most, from the
+/// server of `session`; nothing when the host has no Herdr 2.
+pub(crate) fn machines_script(session: &str, limit: usize) -> Result<String> {
+    sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
+    Ok(format!(
+        "{CANDIDATES}    HC_SESSION={} \"$path\" machine ls --json </dev/null 2>/dev/null | head -c {limit}\n    break\ndone\n",
+        quoted(session)
+    ))
+}
+
 /// `text` as one single-quoted shell word.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))

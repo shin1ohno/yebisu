@@ -120,7 +120,7 @@ fn destination(address: &str) -> Option<Target> {
     Target::parse(&format!("user@{address}")).ok()
 }
 
-fn fill(typed: &str, address: &str) -> String {
+pub(super) fn fill(typed: &str, address: &str) -> String {
     if let Some((user, _)) = typed.trim().split_once('@') {
         let joined = format!("{user}@{address}");
         if Target::parse(&joined).is_ok() {
@@ -136,7 +136,7 @@ impl Smoke {
         self.shell.hosts_sheet.nearby.chosen_is_current(typed) && Target::parse(typed).is_err()
     }
 
-    fn nearby_editable(&self) -> bool {
+    pub(super) fn nearby_editable(&self) -> bool {
         !self.setup.busy
             && self.shell.hosts_sheet.add.as_ref().is_some_and(|session| {
                 session.mode == SheetMode::Add && session.flow.step != AddHostStep::SignIn
@@ -206,6 +206,16 @@ impl Smoke {
             return;
         };
         let typed = fill(&self.setup_input.text, &chosen.address);
+        self.take_device(chosen, typed, cx);
+    }
+
+    /// `typed` becomes the Host field's text, for the suggestion `chosen`. It
+    /// is typed and nothing more: the host is scanned and compared as any other.
+    pub(super) fn take_device(&mut self, chosen: Device, typed: String, cx: &mut Context<Self>) {
+        if !self.nearby_editable() {
+            return;
+        }
+        let address = chosen.address.clone();
         let changed = typed != self.setup_input.text;
         if changed {
             self.setup_input.set_text(typed);
@@ -220,7 +230,7 @@ impl Smoke {
         let sheet = &mut self.shell.hosts_sheet;
         sheet.nearby.chosen = Some(chosen);
         if let Some(field) = &sheet.name {
-            field.update(cx, |field, cx| field.suggest(address, name, cx));
+            field.update(cx, |field, cx| field.suggest(&address, name, cx));
         }
         cx.notify();
     }

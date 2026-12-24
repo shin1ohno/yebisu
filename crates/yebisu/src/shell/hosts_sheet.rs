@@ -22,6 +22,7 @@ mod escape;
 mod field_paint;
 mod field_selection;
 pub(crate) mod first_run;
+mod host_suggestions;
 mod install_guide;
 mod job_focus;
 mod jump_lines_view;
@@ -74,6 +75,7 @@ pub(crate) struct HostsSheetState {
     /// The open Edit host sheet's Herdr 2 transport (E2b).
     et: options_et::EtEdit,
     running_only: running_only::RunningOnly,
+    suggestions: host_suggestions::Asked,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
@@ -110,6 +112,7 @@ impl HostsSheetState {
         self.options = None;
         self.et.reset();
         self.running_only.reset();
+        self.suggestions.reset();
         self.lines.forget();
         self.nearby.reset();
         self.add = Some(AddHostSession::new(mode, host));
@@ -124,6 +127,7 @@ impl HostsSheetState {
         self.options = None;
         self.et.reset();
         self.running_only.reset();
+        self.suggestions.reset();
         self.lines.forget();
         self.nearby.reset();
         self.over_terminal = false;

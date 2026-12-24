@@ -12,6 +12,7 @@ pub(crate) mod routes;
 mod settings_file;
 pub(crate) mod settings_file_guard;
 pub(crate) mod ssh_options;
+pub(crate) mod suggestions;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;

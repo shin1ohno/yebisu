@@ -708,6 +708,7 @@ impl Smoke {
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
                 .children(self.nearby_list(cx))
+                .children(self.suggestions_block(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }
