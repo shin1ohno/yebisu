@@ -158,3 +158,48 @@ fn the_rails_host_menu_leaves_the_demo(cx: &mut TestAppContext) {
     tap(cx, "rail-menu-leave-demo");
     view.read_with(cx, |this, _| assert!(!this.shell.demo.running()));
 }
+
+#[gpui::test]
+fn leaving_with_nothing_shown_before_opens_no_host(cx: &mut TestAppContext) {
+    let (view, cx) = launched(cx, 1200., &["B"]);
+    // As launch_restore/auto_connect.rs leaves it: hidden, not the user's.
+    view.update(cx, |this, _| {
+        let view = this.board.hidden_core.entry("B".into()).or_default();
+        view.core_mode = true;
+        view.auto_connected = true;
+        view.reconnect.target = "B".into();
+        view.reconnect.core_session_on_return = Some("default".into());
+        assert!(!this.terminal.open);
+    });
+    let before = view.read_with(cx, |this, _| this.launch_snapshot());
+    view.update_in(cx, |this, window, cx| this.start_demo(window, cx));
+    wait(&view, cx, "the demo did not open", connected);
+    view.update_in(cx, |this, window, cx| this.leave_demo(window, cx));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.launch_snapshot(), before);
+        assert!(!this.terminal.open, "{}", this.terminal.reconnect.target);
+    });
+}
+
+#[gpui::test]
+fn the_sidebar_moves_what_leaving_returns_to(cx: &mut TestAppContext) {
+    let (view, cx) = launched(cx, 1200., &["B", "A"]);
+    let _b = connect(&view, cx, "B");
+    let _a = connect(&view, cx, "A");
+    start(&view, cx);
+    for (host, leaves) in [("B", 1), ("A", 2)] {
+        view.update(cx, |this, _| this.select_host(host));
+        wait(&view, cx, "the host is not shown", |this| {
+            this.terminal.reconnect.target == host
+        });
+        view.update(cx, |this, _| this.select_host(HOST));
+        wait(&view, cx, "the demo is not shown", connected);
+        for _ in 0..leaves {
+            view.update_in(cx, |this, window, cx| this.leave_demo(window, cx));
+        }
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.terminal.reconnect.target, host)
+        });
+        start(&view, cx);
+    }
+}

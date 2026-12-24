@@ -7,7 +7,6 @@ import glob
 import json
 import os
 import re
-import shlex
 import socket
 import subprocess
 import sys
@@ -16,8 +15,8 @@ BUDGET = 60000
 MAX_FILE = 262144
 MAX_FILES = 64
 KEPT = {"host", "hostname", "user", "port", "proxyjump", "hostkeyalias", "include"}
-# What an SSH target may look like. A machine reached by a command is left out.
-TARGET = re.compile(r"([\w.-]{1,64}@)?([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?")
+# One word that may be an SSH target. A machine reached by a command is left out.
+TARGET = re.compile(r"([!-+\--?A-~]{1,256}@)?([A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?")
 home = os.path.expanduser("~")
 folder = os.path.join(home, ".ssh")
 report = {"config": None, "includes": [], "tailscale": None, "machines": [], "cut": False}
@@ -27,39 +26,57 @@ def fits():
     return len(json.dumps(report)) <= BUDGET
 
 
-def uncommented(line):
-    """`line` up to a comment, as ssh reads it; None when a quote stays open."""
-    quote, before, skip = None, " ", False
-    for at, char in enumerate(line):
-        if skip:
-            skip = False
-        elif char == "\\" and line[at + 1:at + 2] in ("\\", '"', "'"):
-            skip = True
-        elif quote:
-            quote = None if char == quote else quote
-        elif char in "\"'":
-            quote = char
-        elif char == "#" and before in " \t=":
-            return line[:at]
-        before = char
-    return None if quote else line
+def words(text):
+    """The words of a value and no comment, by the rules of ssh_config/syntax.rs
+    (yebisu-parity), which reads them again; None when a quote stays open."""
+    found, word, quote, at = [], None, None, 0
+    while at < len(text):
+        char, after = text[at], text[at + 1:at + 2]
+        at += 1
+        if char == "\\" and after and (after in "\\\"'" or (after == " " and quote is None)):
+            word = (word or "") + after
+            at += 1
+        elif quote is not None and char == quote:
+            quote = None
+        elif quote is None and char in "\"'":
+            quote, word = char, word or ""
+        elif quote is None and char.isspace():
+            if word is not None:
+                found.append(word)
+            word = None
+        elif quote is None and char == "#" and word is None:
+            break
+        else:
+            word = (word or "") + char
+    if quote is not None:
+        return None
+    return found + ([] if word is None else [word])
+
+
+def parts(line):
+    """A line as (keyword, words); None for an empty line or a comment."""
+    line = line.strip()
+    if not line or line.startswith("#"):
+        return None
+    end = next((at for at, char in enumerate(line) if char.isspace() or char == "="), len(line))
+    rest = line[end:].lstrip()
+    return line[:end].lower(), words(rest[1:] if rest.startswith("=") else rest)
 
 
 def keep(line):
-    line = uncommented(line.strip())
-    if line is None:
+    """The line as it is sent: its words only, or None to leave it here."""
+    part = parts(line)
+    if part is None or part[0] not in KEPT | {"proxycommand", "match"}:
         return None
-    words = line.strip().replace("=", " ", 1).split(None, 1)
-    if not words or words[0].startswith("#"):
-        return None
-    keyword, value = words[0].lower(), words[1] if len(words) > 1 else ""
-    if keyword in KEPT:
-        return line.strip()
-    if keyword == "proxycommand":
-        return "ProxyCommand " + ("none" if value.strip().lower() == "none" else "hidden")
-    if keyword == "match":
-        return "Match " + ("all" if value.strip().lower() == "all" else "hidden")
-    return None
+    keyword, value = part
+    if value is None:
+        # Still a line with an open quote, which ends or refuses what it did.
+        return keyword + ' "'
+    shown = {"proxycommand": "none", "match": "all"}.get(keyword)
+    if shown and [word.lower() for word in value] != [shown]:
+        value = ["hidden"]
+    quoted = (word.replace("\\", "\\\\").replace('"', '\\"') for word in value)
+    return " ".join([keyword, *(f'"{word}"' for word in quoted)])
 
 
 def read(path):
@@ -72,18 +89,15 @@ def read(path):
         return None
     if len(data) > MAX_FILE:
         return None
-    lines = data.decode("utf-8", "replace").splitlines()
+    lines = data.decode("utf-8", "replace").removeprefix("\ufeff").split("\n")
     return "\n".join(kept for kept in map(keep, lines) if kept)
 
 
 def includes(text):
-    for line in text.splitlines():
-        words = line.replace("=", " ", 1).split(None, 1)
-        if len(words) == 2 and words[0].lower() == "include":
-            try:
-                yield from shlex.split(words[1], comments=True)
-            except ValueError:
-                pass
+    for line in text.split("\n"):
+        keyword, value = parts(line) or (None, None)
+        if keyword == "include":
+            yield from value or []
 
 
 def config():

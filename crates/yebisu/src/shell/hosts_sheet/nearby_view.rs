@@ -320,6 +320,7 @@ impl Smoke {
                                 row.child(
                                     div()
                                         .flex_none()
+                                        .debug_selector(move || format!("nearby-chosen-{index}"))
                                         .size(px(SELECTION_MARK))
                                         .icon_points(SELECTION_MARK)
                                         .text_color(rgb(color::ACCENT))

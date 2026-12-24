@@ -131,7 +131,7 @@ fn a_pasted_config_fills_the_form(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pasted_config_fills_the_form_in_a_narrow_window(cx: &mut TestAppContext) {
-    paste_and_choose(cx, 390.);
+    paste_and_choose(cx, 320.);
 }
 
 #[gpui::test]
@@ -274,6 +274,9 @@ fn two_machines_at_one_private_address_are_told_apart(cx: &mut TestAppContext) {
         tap(cx, row);
         let expected = ("10.0.0.5".into(), format!("-J me@{jump}.example"));
         assert_eq!(fields(&view, cx), expected);
+        let ticked = ["nearby-chosen-0", "nearby-chosen-1"];
+        let ticked = ticked.map(|tick| cx.debug_bounds(tick).is_some());
+        assert_eq!(ticked, [jump == "j1", jump == "j2"]);
     }
 }
 
@@ -317,4 +320,25 @@ fn a_second_look_on_a_host_replaces_its_first(cx: &mut TestAppContext) {
     view.read_with(cx, |this, _| {
         assert_eq!(this.shell.hosts_sheet.sources.notes().count(), 1);
     });
+}
+
+#[gpui::test]
+fn text_typed_like_a_row_is_the_persons(cx: &mut TestAppContext) {
+    let (view, _, cx) = sheet(cx, 1376., &["me@studio.example"], serde_json::json!({}));
+    let write = |view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str| {
+        view.update(cx, |this, cx| {
+            this.setup_input.set_text(text.into());
+            this.hosts_sync_field();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    write(&view, cx, "kim@");
+    paste(cx, CONFIG);
+    tap(cx, "nearby-device-0");
+    assert_eq!(fields(&view, cx).0, "sam@db.example");
+    write(&view, cx, "");
+    write(&view, cx, "sam@db.example");
+    tap(cx, "nearby-device-1");
+    assert_eq!(fields(&view, cx).0, "sam@plain.example");
 }

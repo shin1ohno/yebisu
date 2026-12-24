@@ -63,3 +63,16 @@ fn a_silent_client_still_hears_what_changes() {
         .unwrap_or_else(|e| panic!("{e}"));
     until(&mut client, "\"method\":\"event\"");
 }
+
+#[test]
+fn the_thread_ends_with_its_client() {
+    let herd = Herd::start();
+    let client = herd.open().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(Arc::strong_count(&herd.demo), 2);
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Arc::strong_count(&herd.demo) > 1 {
+        assert!(Instant::now() < deadline, "the thread goes on");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
