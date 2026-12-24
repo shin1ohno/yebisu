@@ -144,9 +144,9 @@ fn issue_1197_an_image_below_the_text_shows_over_coloured_cells(cx: &mut TestApp
     for (bg, shown) in [(0x0211_2233, 0x0011_2233), (0, Theme::default().background)] {
         let mut pane = Pane::new(1, 1);
         pane.bg = bg;
-        // Below the text; the second is where some terminals start to hide
-        // images behind coloured cells.
-        for z in [-1, -1_073_741_825] {
+        // The protocol puts only what is below the second behind coloured
+        // cells, so nothing here says where those go.
+        for z in [-1, -1_073_741_824] {
             pane.placement.z = z;
             pane.decoded(cx);
             assert_eq!(

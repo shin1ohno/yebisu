@@ -203,10 +203,10 @@ fn nearby_snapshot_caps_rows_and_excludes_saved_hosts(cx: &mut TestAppContext) {
 }
 
 /// Add host in a short window with `count` devices found.
-fn scrolling<'a>(
-    cx: &'a mut TestAppContext,
+fn scrolling(
+    cx: &mut TestAppContext,
     count: usize,
-) -> (FakeBrowser, Entity<Smoke>, &'a mut VisualTestContext) {
+) -> (FakeBrowser, Entity<Smoke>, &mut VisualTestContext) {
     let (fake, view, cx) = open(cx);
     cx.simulate_resize(size(px(1032.), px(600.)));
     let devices = (0..count)

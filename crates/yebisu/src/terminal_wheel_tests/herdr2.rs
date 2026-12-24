@@ -456,9 +456,9 @@ fn issue_1582_a_hover_sends_a_herdr1_pane_nothing(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
     install(&view, cx, single(|pane| pane.mouse_reporting = true));
     messages(&view, cx, &wire);
-    // `ready` lets input through, and has the paint send the size again.
+    // `ready` lets input through, and has the paint send the same size again.
     hover(&view, cx, FOCUSED, |cx| ready(&view, cx));
     let mut sent = messages(&view, cx, &wire);
-    sent.retain(|message| matches!(message, ClientMessage::ClientShellPaneInput { .. }));
+    sent.retain(|message| !matches!(message, ClientMessage::ClientShellResize { .. }));
     assert!(sent.is_empty(), "{sent:?}");
 }
