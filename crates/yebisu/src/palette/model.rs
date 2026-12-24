@@ -14,6 +14,9 @@ pub(crate) enum Selection {
     MissingTabs(u8),
 }
 
+/// The agents' commands, listed first in the designs that have them.
+pub(super) const AGENTS: u8 = 3;
+
 fn browse_order(command: Command) -> Option<(u8, u8)> {
     use Command::*;
     Some(match command {
@@ -46,10 +49,10 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         IncreaseFontSize => (2, 4),
         DecreaseFontSize => (2, 5),
         ResetFontSize => (2, 6),
-        NextAgent => (3, 0),
-        PreviousAgent => (3, 1),
-        Back => (3, 2),
-        AgentNumber(n @ 1..=9) => (3, 2 + n),
+        NextAgent => (AGENTS, 0),
+        PreviousAgent => (AGENTS, 1),
+        Back => (AGENTS, 2),
+        AgentNumber(n @ 1..=9) => (AGENTS, 2 + n),
         _ => return None,
     })
 }
@@ -60,7 +63,7 @@ pub(super) fn browse(rows: &[Action]) -> Vec<(u8, BrowseRow)> {
         .enumerate()
         .filter_map(|(index, row)| browse_order(row.info.command).map(|order| (order, index)))
         .collect();
-    ordered.sort_by_key(|(order, _)| *order);
+    ordered.sort_by_key(|(order, _)| (order.0 != AGENTS, *order));
     let mut result = Vec::new();
     let mut cursor = 0;
     while cursor < ordered.len() {

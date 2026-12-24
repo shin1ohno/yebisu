@@ -131,7 +131,7 @@ impl PadState {
     }
 
     /// Buttons drawn as off come back with time alone, so frames must follow.
-    pub(super) fn moves(&self) -> bool {
+    pub(crate) fn moves(&self) -> bool {
         self.dimmed
     }
 

@@ -96,7 +96,8 @@ def seams(tree):
         return
     sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
     if not (app / 'src/shell/design.rs').exists():
-        replace(app / 'src/ux_lab/mod.rs', '#[cfg(not(ux_lab_plain))]', '#[cfg(any())]')
+        module = app / 'src/ux_lab/mod.rs'
+        module.write_text(module.read_text().replace('#[cfg(not(ux_lab_plain))]', '#[cfg(any())]'))
     main = app / 'src/main.rs'
     main.write_text(main.read_text() + '\n#[cfg(all(test, ux_lab))]\nmod ux_lab;\n')
     ours = (ROOT / APP / 'Cargo.toml').read_text()

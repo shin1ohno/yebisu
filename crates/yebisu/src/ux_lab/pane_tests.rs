@@ -416,10 +416,38 @@ fn the_keys_go_through_the_agents() {
     run.screen.hands.chord("cmd-alt-2");
     run.wait(800);
     assert_eq!(run.heard(), ["studio/t3: answer 2"]);
+    run.wait(700);
+    // First in the palette, so that Return takes the next one.
     run.screen.hands.chord("cmd-shift-p");
     run.wait(500);
     run.shot();
-    assert!(run.says("AGENTS"));
+    assert!(run.says("Next Waiting Agent") && run.says("⌘J"));
+    run.screen.hands.chord("enter");
+    run.wait(1000);
+    assert_eq!(run.shown(), "studio/t2");
+    let sheet = run
+        .screen
+        .hands
+        .app
+        .read_with(&run.screen.hands.cx, |this, _| {
+            crate::settings_pages::keyboard::shortcut_rows_in_context(
+                &this.terminal,
+                &this.actions,
+                false,
+            )
+        });
+    for (label, keys) in [
+        ("Next Waiting Agent", "⌘J"),
+        ("Previous Waiting Agent", "⌘⇧J"),
+        ("Back to Previous Agent", "⌘["),
+        ("Answer 1 to 9 of the question shown", "⌥⌘1 … ⌥⌘9"),
+    ] {
+        let listed = |row: &&_| -> bool {
+            let row: &crate::settings_pages::keyboard::ShortcutRow = row;
+            row.label == label && row.shortcuts == [keys]
+        };
+        assert!(sheet.iter().any(|row| listed(&row)), "{label}");
+    }
 }
 
 fn slide() -> Device {
@@ -671,4 +699,57 @@ fn the_default_design_draws_none_of_it() {
         .read_with(&run.screen.hands.cx, |this, _| this.palette_catalog());
     let agents = rows.iter().any(|row| row.info.name.contains("agent"));
     assert!(!agents, "no command for agents in the catalog");
+}
+
+/// Ten waiting agents on five hosts: one touch opens the first, one touch
+/// answers each, and every answer is the right agent's.
+#[test]
+fn ten_waiting_agents_take_eleven_touches() {
+    let names = ["studio", "mini", "work-pro", "build-01", "gpu-box"];
+    let tabs = |host: &str| {
+        let tab = |n: usize| {
+            let plan = match n {
+                2 | 5 => vec![
+                    work(1.0),
+                    ask(&format!("make {host}-{n}"), &YES_NO),
+                    work(900.),
+                ],
+                _ => vec![work(900.)],
+            };
+            agent(&format!("{host} task {n}"), plan)
+        };
+        (1..=10).map(tab).collect::<Vec<_>>()
+    };
+    let fleet = FleetSpec {
+        hosts: names.iter().map(|name| host(name, tabs(name))).collect(),
+    };
+    for on_screen in [false, true] {
+        let mut design = advancing();
+        design["title_next"] = true.into();
+        design["advance_on_screen"] = on_screen.into();
+        let mut run = Run::on("ten", &fleet, design, Device::default());
+        let start = run.screen.world.now();
+        run.tap("pane-next");
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..10 {
+            let ready = run.screen.hands.wait_until(Duration::from_secs(5), |this| {
+                let agent = this.shell.pad.shown().map(|shown| &shown.agent);
+                let new =
+                    agent.is_some_and(|id| !seen.contains(&format!("{}/{}", id.host, id.pane)));
+                new && !this.shell.pad.moves() && !this.shell.advance.holds()
+            });
+            assert!(ready, "after {seen:?}");
+            seen.push(run.shown());
+            run.tap("pad-answer-1");
+        }
+        let took = run.screen.world.now() - start;
+        run.wait(3000);
+        let mut heard = run.heard();
+        heard.sort();
+        let mut expected: Vec<_> = seen.iter().map(|id| format!("{id}: answer 1")).collect();
+        expected.sort();
+        assert_eq!(heard, expected);
+        assert_eq!(heard.len(), 10);
+        println!("ten answers, on_screen {on_screen}: {took:.1} s without reading");
+    }
 }

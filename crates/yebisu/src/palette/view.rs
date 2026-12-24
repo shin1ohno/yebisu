@@ -1,5 +1,5 @@
 //! Root-mounted command palette overlay.
-use super::model::{BrowseRow, Selection, browse, rank_matches};
+use super::model::{AGENTS, BrowseRow, Selection, browse, rank_matches};
 use crate::{
     actions::{self, Action},
     app::Smoke,
@@ -70,7 +70,7 @@ impl Smoke {
                         let label = match group {
                             0 => "TABS",
                             1 => "PANES",
-                            3 => "AGENTS",
+                            AGENTS => "AGENTS",
                             _ => "SPACE AND APP",
                         };
                         list = list.child(
