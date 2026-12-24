@@ -1,6 +1,7 @@
 //! Helpers listed under the agent that started them.
 use yebisu_parity::family::{
-    KnownMachine, MAX_DEPTH, Member, Row, ancestors, arrange, normalise_parent, root, urgency,
+    KnownMachine, MAX_DEPTH, Member, Parents, Row, ancestors, arrange, normalise_parent, root,
+    urgency,
 };
 use yebisu_parity::map::Mark;
 
@@ -171,11 +172,13 @@ fn a_parent_that_is_gone_or_on_another_host_leaves_a_normal_row() {
         member("t2", Some("t1"), Mark::Idle),
         member("t3", Some("gone"), Mark::Idle),
         member("t4", Some(""), Mark::Idle),
+        // A record without an address is nobody's parent.
+        member("", None, Mark::Idle),
     ];
     members[1].scope = 7;
     assert_eq!(
         plain(&members),
-        [("t1", 0), ("t2", 0), ("t3", 0), ("t4", 0)]
+        [("t1", 0), ("t2", 0), ("t3", 0), ("t4", 0), ("", 0)]
     );
 }
 
@@ -288,6 +291,8 @@ fn a_very_long_chain_keeps_every_row_at_a_bounded_depth() {
     let rows = arrange(&order, &members, &no, &no);
     assert_eq!(rows.len(), members.len());
     assert_eq!(rows[0].helpers, members.len() - 1);
+    // The official app follows 32 parents too.
+    assert_eq!(MAX_DEPTH, 32);
     assert_eq!(rows.iter().map(|row| row.depth).max(), Some(MAX_DEPTH));
     assert!(rows.iter().all(|row| row.last.len() == row.depth));
 }
@@ -368,10 +373,41 @@ fn a_parent_named_by_its_host_becomes_the_listed_address() {
     // Two machines share this host name: it is left alone.
     assert_eq!(clean("home.example/t4"), some("home.example/t4"));
     assert_eq!(clean("elsewhere/t4"), some("elsewhere/t4"));
-    let long = "x".repeat(600);
+    let longest = "x".repeat(512);
+    assert_eq!(clean(&longest), some(&longest));
+    let long = "x".repeat(513);
     for bad in ["", "  ", "/t4", "vps/", "t\n4", long.as_str()] {
         assert_eq!(clean(bad), None, "{bad:?}");
     }
     // A core that sent no id or name does not claim every address.
     assert_eq!(normalise_parent("vps/t4", ("", ""), &[]), some("vps/t4"));
+}
+
+#[test]
+fn a_name_that_addresses_use_wins_over_another_machines_id() {
+    let machine = |id, name, host| KnownMachine { id, name, host };
+    // `vps/t4` is already an address of the second machine.
+    let machines = [
+        machine("vps", "home", "a.example"),
+        machine("m2", "vps", "b.example"),
+    ];
+    let clean = |parent: &str| normalise_parent(parent, ("", ""), &machines);
+    assert_eq!(clean("vps/t4").as_deref(), Some("vps/t4"));
+    assert_eq!(clean("m2/t4").as_deref(), Some("vps/t4"));
+}
+
+#[test]
+fn the_parents_of_a_large_list_are_found_in_one_pass() {
+    // Asking `root` for each of these would read the list 20,000 times.
+    let members: Vec<Member> = (0..20_000)
+        .map(|n| {
+            let parent = (n % 4 > 0).then(|| format!("t{}", n - 1));
+            member(&format!("t{n}"), parent.as_deref(), Mark::Idle)
+        })
+        .collect();
+    let parents = Parents::of(&members);
+    assert!((0..members.len()).all(|n| parents.root(n) == n - n % 4));
+    assert_eq!(parents.above(7).collect::<Vec<_>>(), [6, 5, 4]);
+    assert_eq!(parents.above(usize::MAX).count(), 0);
+    assert_eq!(parents.root(usize::MAX), usize::MAX);
 }

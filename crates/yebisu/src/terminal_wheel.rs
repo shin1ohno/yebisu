@@ -9,7 +9,10 @@ use crate::{
     terminal_input::Destination,
     upstream::wheel::{DEFAULT_MOUSE_SCROLL_LINES, WheelTarget, wheel_rows, wheel_target},
 };
-use gpui::{Context, DispatchPhase, HitboxBehavior, ScrollEvent, Window, canvas, prelude::*};
+use gpui::{
+    Context, DispatchPhase, HitboxBehavior, ScrollDelta, ScrollEvent, Window, canvas, prelude::*,
+    px,
+};
 /// Wheel scrolling draws Herdr 1 scrollback between rows (issue #137 PR 4,
 /// owner decision 5). yebisu has no setting for it yet; the fork's default.
 pub(crate) const DEFAULT_SMOOTH_SCROLL: bool = true;
@@ -81,7 +84,12 @@ impl Smoke {
         let Some(target) = pointed_target(&geometry, &surface, event.position) else {
             return;
         };
-        cx.stop_propagation();
+        // Sideways motion that no program reads goes on to the coast stop
+        // behind this canvas (terminal_view.rs), which ends its momentum: a
+        // coast that moves nothing would only take the next tap.
+        if target.mouse_reporting || !sideways(event) {
+            cx.stop_propagation();
+        }
         let mut steps = self.terminal.wheel.steps(
             &target,
             event,
@@ -252,6 +260,15 @@ impl Smoke {
             self.terminal.live.status = error.to_string();
         }
         true
+    }
+}
+
+/// Whether `event` moves sideways only, as a finger's pan does once GPUI has
+/// locked its axis.
+fn sideways(event: &ScrollEvent) -> bool {
+    match event.delta {
+        ScrollDelta::Pixels(delta) => delta.x != px(0.) && delta.y == px(0.),
+        ScrollDelta::Lines(delta) => delta.x != 0. && delta.y == 0.,
     }
 }
 

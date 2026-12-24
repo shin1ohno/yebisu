@@ -86,6 +86,19 @@ fn typing_japanese_moves_the_cursor_by_cells() -> Outcome {
 }
 
 #[test]
+fn an_emoji_is_never_taken_for_narrower_than_a_terminal_draws_it() -> Outcome {
+    let mut herd = DemoHerd::new(0);
+    let start = herd.screen("t2")?.column;
+    for (text, cells) in [("a", 1), ("語", 2), ("❤️", 2), ("👨‍👩‍👧‍👦", 8), ("か\u{3099}", 2)]
+    {
+        herd.input("t2", text.as_bytes())?;
+        assert_eq!(herd.screen("t2")?.column, start + cells, "{text}");
+        herd.input("t2", b"\x15")?;
+    }
+    Ok(())
+}
+
+#[test]
 fn a_long_prompt_wraps_and_is_all_there() -> Outcome {
     let mut herd = DemoHerd::new(0);
     herd.resize("lab/t1", 40, 24)?;

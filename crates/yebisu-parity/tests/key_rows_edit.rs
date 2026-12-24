@@ -359,6 +359,14 @@ fn a_custom_key_must_be_drawable_and_sendable() {
         ),
         (name("a\u{1b}[31m"), Error::Invalid("the key name")),
         (name("\u{2066}x"), Error::Invalid("the key name")),
+        // It would be an empty line in the ⋯ menu.
+        (name("\u{200b}"), Error::Invalid("the key name")),
+        // A line separator breaks a label as a line feed does.
+        (
+            chord("a\u{2028}b", "ctrl+a"),
+            Error::Invalid("the key label"),
+        ),
+        (name("a\u{2029}b"), Error::Invalid("the key name")),
         (
             name(&"n".repeat(257)),
             Error::TooLarge {

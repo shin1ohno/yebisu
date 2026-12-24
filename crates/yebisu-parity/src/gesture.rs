@@ -40,7 +40,7 @@ impl Millis {
 /// Where a gesture is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// The first step; it already carries movement.
+    /// The first step; it carries movement unless the touch caught a coast.
     Started,
     /// More movement.
     Moved,

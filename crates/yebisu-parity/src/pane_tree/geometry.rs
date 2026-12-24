@@ -86,7 +86,9 @@ fn spans(children: &[super::Child], span: u16, cell: Option<f32>) -> Option<Vec<
     }
     let fixed = |extent: Extent| match (extent, cell) {
         (Extent::Pixels(px), Some(cell)) if cell > 0.0 => {
-            Some(((px as f32) / cell).round().max(1.0) as usize)
+            // A size over the frame is as good as one just over it, and the
+            // sum of a few of those cannot overflow.
+            Some(((((px as f32) / cell).round().max(1.0)) as usize).min(avail + 1))
         }
         _ => None,
     };
@@ -97,11 +99,16 @@ fn spans(children: &[super::Child], span: u16, cell: Option<f32>) -> Option<Vec<
         .count();
     // Fixed children that leave no room for the others share by size.
     let use_fixed = fixed_total + weighted <= avail && weighted > 0;
-    let weight = |extent: Extent| match extent {
+    let raw = |extent: Extent| match extent {
         Extent::Weight(w) => w,
         Extent::Pixels(px) if !use_fixed => px,
         Extent::Pixels(_) => 1.0,
     };
+    // Shares near the end of the number range would overflow below; usual
+    // ones keep their exact values, so no layout moves by a cell.
+    let largest = children.iter().map(|c| raw(c.extent)).fold(1.0, f64::max);
+    let scale = if largest > 1e15 { largest } else { 1.0 };
+    let weight = |extent: Extent| raw(extent) / scale;
     let rest = if use_fixed {
         avail - fixed_total
     } else {

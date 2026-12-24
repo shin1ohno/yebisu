@@ -21,7 +21,7 @@ use std::{
 };
 
 #[path = "compact/mod.rs"]
-mod compact;
+pub(in crate::shell) mod compact;
 
 /// How long a sent Zoom or Release may stay unconfirmed before it is sent
 /// again (a request the daemon dropped must not leave two panes in a narrow

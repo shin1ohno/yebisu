@@ -171,3 +171,21 @@ fn the_demos_recognizer_makes_the_same_steps_as_gpui(cx: &mut TestAppContext) {
         assert_eq!(view.read_with(cx, |this, _| this.taps), taps, "({x}, {y})");
     }
 }
+
+/// The system's Reduce Motion reaches GPUI when yebisu comes to the front.
+#[gpui::test]
+fn reduce_motion_follows_the_system_when_the_app_comes_to_the_front(cx: &mut TestAppContext) {
+    use super::motion::SYSTEM;
+    use gpui::{AppContext as _, AppLifecyclePhase as Phase};
+    let view = cx.new(crate::app::Smoke::new);
+    for (system, phase, expected) in [
+        (true, Phase::Inactive, false),
+        (true, Phase::Active, true),
+        (false, Phase::Background, true),
+        (false, Phase::Foreground, false),
+    ] {
+        SYSTEM.set(system);
+        view.update(cx, |this, cx| this.lifecycle(phase, cx));
+        assert_eq!(cx.update(|cx| cx.reduce_motion()), expected, "{phase:?}");
+    }
+}

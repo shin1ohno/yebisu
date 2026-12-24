@@ -197,6 +197,8 @@ impl TerminalView {
         // Issue #137 PR 4: a pane drawn between rows after a wheel scroll.
         let slide = self.presentation.slide(std::time::Instant::now());
         let painter = &mut self.painter;
+        let names = &mut self.name_bounds;
+        names.clear();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()
                 && let Some(slide) = slide.as_ref().filter(|slide| {
@@ -288,6 +290,7 @@ impl TerminalView {
                         window,
                         cx,
                     );
+                    names.push((id.clone(), at));
                     if look.hidden {
                         chip.report(id, at, window.content_mask().bounds);
                     }
