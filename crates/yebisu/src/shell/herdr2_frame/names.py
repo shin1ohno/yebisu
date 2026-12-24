@@ -42,9 +42,14 @@ def checkout_top(folder):
 
 
 out = sys.stdout.buffer
-out.write(os.fsencode(os.path.realpath(os.path.expanduser("~"))) + b"\0")
+home = os.fsencode(os.path.realpath(os.path.expanduser("~")))
+out.write(home + b"\0")
 for folder in bytes.fromhex(FOLDERS).split(b"\0"):
     if not folder:
         continue
-    out.write(folder + b"\0" + checkout_top(folder) + b"\0")
+    top = checkout_top(folder)
+    # The home folder under any name, as through a link (herdr-app #208).
+    if top == folder and os.path.realpath(folder) == home:
+        top = home
+    out.write(folder + b"\0" + top + b"\0")
 out.flush()
