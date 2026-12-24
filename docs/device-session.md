@@ -35,8 +35,10 @@ happens and writes the result itself.
 | `crates/yebisu-check` | Event format, checks, catalog of gestures, session state, result format. No GPUI, no UIKit, no clock | events, answers, time | progress, results | new; used by the app, the host tests and the try-it page |
 | `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events | taps in the input path | bounded queue of events | additive calls that compile to nothing without the feature |
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell; can delay, refuse, switch panes, show a popup or drop on cue | the real client wire | receipts as events | same wire crates as `mock_peer` and `core_mock` |
+| `crates/yebisu/src/device_check/runner`, `runner_step` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
+| `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
-| `crates/yebisu/src/device_check/store` | `Documents/device-check/<session>/events.jsonl`, `results.json`, resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
+| `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `scripts/device_check/*.py` | Merge results into the state of every item, plan the smallest session for a diff, turn a failure into a host test | inventory, proofs, results | `device-check/status.json`, the page | new |
 
 ## Events
@@ -59,6 +61,14 @@ the middle clause, turn the iPad twice, confirm". It has
 - `questions`: what the app cannot see, such as where iPadOS drew the candidate
   window.
 
+What `prepare` causes is no evidence. The app arranges the gesture, waits until
+nothing moves (0.4 s, at most 3 s), and only then begins the owner's turn: the
+session begins the gesture again under the same attempt, so the record has two
+`gesture` events and only what follows the second one is judged. The same holds
+for whatever happens while a stage's setup page is shown. The app's own checks
+(`auto`) run in the owner's turn, and an option set for one gesture goes back
+before the next.
+
 A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not
 ask for fails the session's `no stray input` claim, so a late or doubled
@@ -70,6 +80,82 @@ Conditions that need the owner's hands on something else come once each:
 hardware keyboard on, off and on again, software keyboard docked, floating and
 split, one or two windows, Wi-Fi off, lock, Home, force quit. The stages in the
 catalog follow that order.
+
+## Running it
+
+On the Mac, with the iPad connected and unlocked:
+
+1. `just ipad-session` builds the app with the session, signs and installs it
+   like `just ipad`, under the same identifier, so saved hosts and the key stay.
+   The build knows its commit; with uncommitted changes the results say
+   `-dirty`, and the build's own check fails.
+2. On the iPad the app opens to a start page: begin (「実機確認を始める」), go on
+   with an unfinished session (「続きから」), or use the app without one
+   (「普通に使う」) until the next launch.
+3. `just ipad-session-results` copies every session on the iPad into
+   `target/device-check/<start time>/` and prints one line for each. It can run
+   at any time, also in the middle of a session.
+4. `just ipad` puts the normal app back.
+
+On the card:
+
+- A stage begins with a page that lists what to connect or change. 「準備できた」
+  begins its first gesture; 「この段はできない」 asks for a reason and records
+  every gesture of the stage as not possible.
+- A gesture closes by itself once every claim was seen. When one is wrong the
+  card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
+  「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
+- The first answer to a question counts. The card then says what it meant, so
+  only 「もう一度」 asks again.
+- ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
+  where text is being composed by itself, and becomes a pill when neither edge
+  has room.
+- 「今はできない」 also holds 「ここで中断する」: the owner's hosts and settings come
+  back and the start page offers 「続きから」, which begins at the setup page of
+  the same gesture.
+
+A gesture that asks for a relaunch (its catalog entry names `relaunched`) goes
+on by itself when the app is opened again within ten minutes, without the start
+page. After any other end of the process the start page asks. A new build never
+goes on in the old record: its results name one commit, so it begins a new
+session at the gesture where the old one stopped.
+
+### Files
+
+`Documents/device-check/<start time, UTC>/` in the app's container:
+
+| File | Content |
+|---|---|
+| `events.jsonl` | every event, in order, without a gap |
+| `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
+| `results.json` | `build`, `session`, `catalog`, `finished`, `claims`, `items`, and `hands` (the running gesture had come to the owner's turn) |
+| `owner/` | the owner's settings while the session changes them; removed when they are back, never collected |
+
+`environment` in `build` is decided by the build: `device` only from the iPadOS
+device target, `mac` when that build runs on a Mac, `simulator` from the
+Simulator target and `host_test` in tests. Nothing at run time can raise it.
+
+When the disk refuses, the card says so, and a session whose worker cannot keep
+up records `lost`, over which no claim passes.
+
+### Checks the app runs alone
+
+A gesture's `prepare` names them (`{"do":"auto","name":"log"}`) and a claim reads
+the result (`{"check":"auto","name":"log"}`):
+
+| Name | Passes when |
+|---|---|
+| `build` | the build names a commit without uncommitted changes |
+| `bundle_files` | the four bundled fonts and the license texts are in the app |
+| `bundle_id` | the identifier is com.shin1ohno.yebisu |
+| `device` | it is a real device, with a model identifier and a system version |
+| `fonts` | the bundled family is registered with four different faces, and each has the Nerd Font symbols the terminal draws |
+| `hosts_file` | the saved hosts are the listed ones, and no practice host is among them |
+| `log` | the diagnostics log holds this launch's `startup` and `window_opened`, no `panic`, and nothing but its four documented fields and static codes |
+| `log_has:CODE`, `log_lacks:CODE` | this process logged CODE, or did not, since the owner's turn began; judged after 1.5 s |
+| `option:NAME=VALUE` | the setting NAME of the settings file has VALUE in force and in the file, for example after a relaunch |
+| `settings_file` | the settings file holds exactly the settings in force |
+| `settings_round_trip` | settings that differ from every default come back from a file unchanged |
 
 ## What still needs a person outside the hour
 

@@ -512,9 +512,21 @@ fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppCont
     touch(cx, TouchPhase::Moved, beside + point(px(0.), px(-200.)));
     touch(cx, TouchPhase::Ended, beside + point(px(0.), px(-200.)));
     cx.simulate_click(beside, Modifiers::none());
+    let sidebar = bounds(cx, "shell-sidebar-toggle").center();
+    let mode = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.sidebar_user_mode())
+    };
+    let full = mode(&view, cx);
+    cx.simulate_click(sidebar, Modifiers::none());
     draw(&view, cx);
+    assert_eq!(mode(&view, cx), full);
     assert_eq!(untouched(&view, cx), before);
     assert_eq!(reached(&view, cx, &wire), Vec::<String>::new());
+    // The same tap reaches the sidebar once the page is gone.
+    press(&view, cx, Press::Normal);
+    draw(&view, cx);
+    cx.simulate_click(sidebar, Modifiers::none());
+    assert_ne!(mode(&view, cx), full);
 }
 
 /// The view asks for no focus and no keyboard, so nothing in it can close one.

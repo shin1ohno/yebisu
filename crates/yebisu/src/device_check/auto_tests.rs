@@ -85,6 +85,21 @@ fn settings_survive_the_file_in_every_field() {
     assert!(settings_file(&root, &changed, true).is_ok());
     assert!(why(settings_file(&root, &changed, false)).contains("not saved"));
     assert!(why(settings_file(&root, &default, true)).contains("differ"));
+    let is = |option, value| option_is(&root, &changed, option, value);
+    for (option, value) in [
+        ("theme", "high-contrast"),
+        ("option_key", "alt"),
+        ("compact", "true"),
+        ("terminal_font_size", "17.0"),
+        ("text_scale_percent", "125"),
+    ] {
+        assert!(is(option, value).is_ok(), "{option}");
+        assert!(is(option, "other").is_err(), "{option}");
+        // In force, but the file has the default.
+        let file = root.join("other");
+        crate::settings::save_copy(&file, &default).unwrap_or_else(|error| panic!("{error}"));
+        assert!(why(option_is(&file, &changed, option, value)).contains("in the file"));
+    }
     write(&root.join("yebisu-settings.json"), "{");
     assert!(settings_file(&root, &changed, true).is_err());
     let _ = std::fs::remove_dir_all(root);
@@ -93,12 +108,25 @@ fn settings_survive_the_file_in_every_field() {
 #[test]
 fn a_practice_host_in_the_saved_hosts_is_found() {
     let root = scratch("auto-hosts");
-    assert!(hosts_file(&root).is_ok(), "no file, no host");
-    let file = root.join("yebisu-hosts.json");
-    write(&file, r#"{"targets":["user@host"]}"#);
-    assert!(hosts_file(&root).is_ok());
-    write(&file, r#"{"targets":["h1@practice.invalid"]}"#);
-    assert!(why(hosts_file(&root)).contains("practice host"));
+    let practice = super::super::practice::address("h1");
+    let listed =
+        |hosts: &[&str]| -> Vec<String> { hosts.iter().map(|host| (*host).to_owned()).collect() };
+    let save = |hosts: &[&str]| {
+        let text = serde_json::json!({"version": 1, "targets": hosts, "selected": hosts[0],
+            "names": {}});
+        write(&root.join("yebisu-hosts.json"), &text.to_string());
+    };
+    assert!(hosts_file(&root, &[]).is_ok(), "no file, no host");
+    save(&["me@first", "me@second"]);
+    let shown = listed(&["me@first", "me@second", &practice]);
+    assert!(hosts_file(&root, &shown).is_ok());
+    let lost = why(hosts_file(&root, &listed(&["me@first"])));
+    assert!(
+        lost.contains("2 saved, 1 listed"),
+        "counts, no names: {lost}"
+    );
+    save(&["me@first", &practice]);
+    assert!(why(hosts_file(&root, &shown)).contains("practice host"));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -179,10 +207,21 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
     names.sort();
     assert_eq!(names, NAMES);
     view.update(cx, |this, cx| {
-        for name in ["", "no_such_check", "log_has:not_a_code", "log_has:"] {
+        for name in [
+            "",
+            "no_such_check",
+            "log_has:not_a_code",
+            "log_has:",
+            "option:theme",
+            "option:no_such=1",
+        ] {
             assert!(start(this, name, SystemTime::now(), cx).is_err(), "{name}");
         }
-        for name in ["log_has:grace_held", "log_lacks:panic"] {
+        for name in [
+            "log_has:grace_held",
+            "log_lacks:panic",
+            "option:theme=owner-default",
+        ] {
             assert!(start(this, name, SystemTime::now(), cx).is_ok(), "{name}");
         }
     });

@@ -582,7 +582,7 @@ fn a_refused_file_is_said_and_never_a_silent_gap(cx: &mut TestAppContext) {
     let bench = Bench::new("refused");
     // A file where the directory should be.
     std::fs::create_dir_all(&bench.root).unwrap_or_else(|error| panic!("{error}"));
-    let (view, cx) = bench.launch(catalog(), cx);
+    let (view, cx) = bench.launch(option_catalog(), cx);
     std::fs::write(bench.root.join("sessions"), "").unwrap_or_else(|error| panic!("{error}"));
     press(&view, cx, Press::Begin);
     files_written(&view, cx);
@@ -597,7 +597,27 @@ fn a_refused_file_is_said_and_never_a_silent_gap(cx: &mut TestAppContext) {
     });
     press(&view, cx, Press::Ready);
     poll_ahead(&view, cx, QUIET);
+    poll_ahead(&view, cx, QUIET * 2);
     assert!(!option_key(&view, cx));
+    assert_eq!(phase(&view, cx), Phase::Preparing, "it waits for the disk");
+}
+
+#[gpui::test]
+fn what_the_arranging_causes_is_not_taken_for_the_hand(cx: &mut TestAppContext) {
+    let bench = Bench::new("settle");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    press(&view, cx, Press::Begin);
+    files_written(&view, cx);
+    press(&view, cx, Press::Ready);
+    poll_ahead(&view, cx, Duration::ZERO);
+    assert!(option_key(&view, cx), "the option is set");
+    // Something of it arrives a little later.
+    received("abc");
+    poll_ahead(&view, cx, Duration::from_millis(100));
+    assert_eq!(phase(&view, cx), Phase::Preparing);
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(phase(&view, cx), Phase::Doing);
+    assert_eq!(standing(&view, cx), Standing::Open);
 }
 
 #[gpui::test]
@@ -609,6 +629,8 @@ fn the_launch_restore_waits_until_the_session_has_decided(cx: &mut TestAppContex
         this.launch = crate::launch_restore::LaunchRestore::loaded(None);
         this.start_device_check_in(bench.root.join("sessions"), Some(catalog()), None, cx);
         assert!(this.device_check.deciding());
+        // One poll restores, the next writes down what is open.
+        this.poll_launch_restore(cx);
         this.poll_launch_restore(cx);
         assert!(this.launch.written().is_none(), "nothing was restored yet");
     });

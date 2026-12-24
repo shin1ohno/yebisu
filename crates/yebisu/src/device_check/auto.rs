@@ -3,7 +3,8 @@
 //!
 //! The catalog names them (`{"do":"auto","name":"log"}`); [`NAMES`] lists all.
 //! `log_has:CODE` and `log_lacks:CODE` look for a code the diagnostics log got
-//! since the gesture began.
+//! since the gesture began; `option:NAME=VALUE` compares a setting in force
+//! and in the file, for example after a relaunch.
 use crate::{Error, Result, app::Smoke, settings::Values};
 use gpui::{App, Context, FontId, FontStyle, FontWeight, px};
 use std::{
@@ -52,6 +53,7 @@ pub(super) const NAMES: &[&str] = &[
 ];
 const LOG_HAS: &str = "log_has:";
 const LOG_LACKS: &str = "log_lacks:";
+const OPTION: &str = "option:";
 
 const BUNDLE_ID: &str = "com.shin1ohno.yebisu";
 /// The commit `scripts/ios/device.sh --session` built, `-dirty` when the tree
@@ -146,7 +148,8 @@ pub(super) fn start(
         }),
         "hosts_file" => {
             let root = state_dir()?;
-            later(label, cx, move || Outcome::of(hosts_file(&root)));
+            let listed = app.setup.hosts.clone();
+            later(label, cx, move || Outcome::of(hosts_file(&root, &listed)));
         }
         "settings_file" => {
             let root = state_dir()?;
@@ -163,6 +166,21 @@ pub(super) fn start(
             let path = log_path()?;
             later(label, cx, move || {
                 Outcome::of(log(&path, std::process::id()))
+            });
+        }
+        _ if name.starts_with(OPTION) => {
+            let (option, wanted) = name[OPTION.len()..]
+                .split_once('=')
+                .ok_or_else(|| Error::DeviceCheck(format!("{name} has no value")))?;
+            let (option, wanted) = (option.to_owned(), wanted.to_owned());
+            let shown = app.settings_values();
+            // Refused now, not as a failed check: the catalog is wrong.
+            if super::acts::get(&shown, &option).is_none() {
+                return refuse(format!("no option {option}"));
+            }
+            let root = state_dir()?;
+            later(label, cx, move || {
+                Outcome::of(option_is(&root, &shown, &option, &wanted))
             });
         }
         _ => {
@@ -312,18 +330,39 @@ fn settings_file(root: &Path, shown: &Values, saved: bool) -> Result<String> {
     }
 }
 
-/// The session never writes the owner's host list.
-fn hosts_file(root: &Path) -> Result<String> {
-    match std::fs::read_to_string(root.join("yebisu-hosts.json")) {
-        Ok(text) if text.contains(&super::practice::address("")) => {
-            refuse("a practice host is in the saved hosts")
-        }
-        Ok(_) => Ok("no practice host in the saved hosts".to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok("no host is saved".to_owned())
-        }
-        Err(error) => Err(error.into()),
+/// The option has the value `wanted`, written as in the settings file, on the
+/// screen and in the file.
+fn option_is(root: &Path, shown: &Values, option: &str, wanted: &str) -> Result<String> {
+    let is = |values: &Values| match super::acts::get(values, option) {
+        Some(serde_json::Value::String(text)) => text == wanted,
+        Some(value) => value.to_string() == wanted,
+        None => false,
+    };
+    if !is(shown) {
+        return refuse(format!("{option} is not {wanted}"));
     }
+    if !is(&crate::settings::load_copy(root)?) {
+        return refuse(format!("{option} is not {wanted} in the file"));
+    }
+    Ok(format!("{option} is {wanted}"))
+}
+
+/// The saved hosts are the listed ones, and the session wrote none of its own.
+fn hosts_file(root: &Path, listed: &[String]) -> Result<String> {
+    let practice = |host: &String| super::practice::name(host).is_some();
+    let saved = crate::hosts::Store {
+        root: root.to_owned(),
+    }
+    .load_hosts()?
+    .targets;
+    if saved.iter().any(practice) {
+        return refuse("a practice host is in the saved hosts");
+    }
+    let listed: Vec<&String> = listed.iter().filter(|host| !practice(host)).collect();
+    if saved.iter().collect::<Vec<_>>() != listed {
+        return refuse(format!("{} saved, {} listed", saved.len(), listed.len()));
+    }
+    Ok(format!("{} saved hosts", saved.len()))
 }
 
 /// One line of the diagnostics log.

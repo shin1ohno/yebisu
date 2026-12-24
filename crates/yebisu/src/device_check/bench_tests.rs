@@ -59,6 +59,16 @@ pub(super) fn catalog() -> Catalog {
     Catalog::parse(CATALOG).unwrap_or_else(|error| panic!("bench catalog: {error}"))
 }
 
+/// One gesture whose only preparation is an option.
+pub(super) fn option_catalog() -> Catalog {
+    let mut catalog = catalog();
+    catalog.gestures.truncate(1);
+    for gesture in &mut catalog.gestures {
+        gesture.prepare.retain(|act| matches!(act, Act::Set { .. }));
+    }
+    catalog
+}
+
 /// The bench catalog without the gestures before `first`.
 pub(super) fn catalog_from(first: &str) -> Catalog {
     let kept: Vec<String> = catalog()
@@ -175,6 +185,9 @@ impl Bench {
 
 impl Drop for Bench {
     fn drop(&mut self) {
+        // The app outlives its test for a moment; its tape must not get the
+        // events of the next one.
+        drop(tap::Tape::start());
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
