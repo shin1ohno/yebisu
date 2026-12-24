@@ -1,6 +1,6 @@
 //! What was typed and where it has to arrive. This is the specification: it
 //! looks at what reaches terminals and fields, never at how.
-use yebisu_input::{Item, Phase};
+use yebisu_input::{Item, Mods, Phase};
 
 use crate::app::{App, Spot, Surface, Term};
 
@@ -67,6 +67,9 @@ pub struct Token {
     /// The place that showed the cursor. `None`: no cursor was shown.
     pub spot: Option<Spot>,
     pub state: State,
+    /// Control was latched on the key band: it is to arrive with it, and any
+    /// other character without.
+    pub control: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -95,12 +98,21 @@ fn goes_to(spot: Option<Spot>, term: Term) -> bool {
 
 impl Ghost {
     pub fn typed(&mut self, what: What, spot: Option<Spot>) {
+        self.typed_with(what, spot, false);
+    }
+
+    pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
         let state = if spot.is_some() {
             State::Open
         } else {
             State::Void
         };
-        self.tokens.push(Token { what, spot, state });
+        self.tokens.push(Token {
+            what,
+            spot,
+            state,
+            control,
+        });
     }
 
     /// The switch to `term` happened: it is a terminal like any other now.
@@ -136,8 +148,15 @@ impl Ghost {
         }
         if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
             let state = State::Open;
-            self.tokens
-                .insert(at.unwrap_or(0), Token { what, spot, state });
+            self.tokens.insert(
+                at.unwrap_or(0),
+                Token {
+                    what,
+                    spot,
+                    state,
+                    control: false,
+                },
+            );
         }
     }
 
@@ -148,6 +167,7 @@ impl Ghost {
                 what: What::PasteKey,
                 spot,
                 state: State::Void,
+                control: false,
             });
         }
     }
@@ -172,10 +192,10 @@ impl Ghost {
         })
     }
 
-    fn arrive(&mut self, term: Term, what: What, faults: &mut Vec<Fault>) {
-        let here = |token: &Token| {
-            token.what == what && token.state == State::Open && goes_to(token.spot, term)
-        };
+    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) {
+        let same = |token: &Token| token.what == what && token.control == control;
+        let here =
+            |token: &Token| same(token) && token.state == State::Open && goes_to(token.spot, term);
         if let Some(at) = self.tokens.iter().position(here) {
             let overtaken = self.tokens[..at]
                 .iter()
@@ -187,7 +207,7 @@ impl Ghost {
         } else if let Some(at) = self
             .tokens
             .iter()
-            .position(|token| token.what == what && token.state != State::Landed)
+            .position(|token| same(token) && token.state != State::Landed)
         {
             // It was meant for another place, or for none.
             faults.push(Fault::Misrouted);
@@ -202,18 +222,21 @@ impl Ghost {
         match item {
             Item::Text(text) => {
                 for char in text.chars() {
-                    self.arrive(term, What::Char(char), faults);
+                    self.arrive(term, What::Char(char), false, faults);
                 }
             }
-            Item::Paste(_) => self.arrive(term, What::Paste, faults),
+            Item::Paste(_) => self.arrive(term, What::Paste, false, faults),
             Item::Key(stroke, phase) => {
                 let key = name(&stroke.key);
                 match phase {
                     Phase::Press | Phase::Repeat => {
                         // A letter with a latched modifier is a key here.
                         match stroke.text.as_deref().and_then(|text| text.chars().next()) {
-                            Some(char) => self.arrive(term, What::Char(char), faults),
-                            None => self.arrive(term, What::Key(key), faults),
+                            Some(char) => {
+                                let control = stroke.mods.has(Mods::CONTROL);
+                                self.arrive(term, What::Char(char), control, faults);
+                            }
+                            None => self.arrive(term, What::Key(key), false, faults),
                         }
                     }
                     Phase::Release => {}
