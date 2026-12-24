@@ -570,7 +570,9 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.leaving.is_none()
             && !text.is_empty()
             && self.muted.as_ref().is_some_and(|muted| {
-                !muted.emptied || text.chars().all(|char| muted.text.contains(char))
+                // Before UIKit was quiet it can be for the place that was left.
+                (self.left.is_none() || muted.before)
+                    && (!muted.emptied || text.chars().all(|char| muted.text.contains(char)))
             })
     }
 

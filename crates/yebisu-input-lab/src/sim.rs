@@ -134,7 +134,9 @@ impl<M: Machine> Sim<M> {
         self.observe(&mut events, &mut faults);
         let cursor = self.app.cursor();
         let stays = |spot| match (spot, cursor) {
-            (Some(Spot::Switch(to)), Some(Spot::Terminal(now))) => to == now,
+            (Some(Spot::Switch(to)), Some(Spot::Terminal(now))) => {
+                to == now && step != Step::AnswerFailed
+            }
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
