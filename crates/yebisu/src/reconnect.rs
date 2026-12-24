@@ -82,6 +82,7 @@ impl Smoke {
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.
         self.flush_before_suspension(phase);
+        self.launch_lifecycle(phase);
         // Outside it as well, so that early return cannot keep the display lit.
         self.keep_awake.lifecycle(phase);
         self.pane_map_lifecycle(phase);
@@ -206,6 +207,7 @@ impl Smoke {
                     && self.terminal.open
                     && !self.terminal.reconnect.parked
                     && self.terminal.reconnect.automatic
+                    && !self.launch.guard.holds()
                     && self.terminal.live.version_mismatch.get().is_none()
                 {
                     self.connect_terminal(cx);

@@ -1383,3 +1383,14 @@ the lookup on iPadOS needs a real device.
 | PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it. While it asks, the button is Cancel and ends it at once; then each host has a line with its result | Pending |
 | PC7 | On a Herdr 2 host with telnet, type `telnet <address> <port>` in the palette and press Return | A tab runs telnet on the host. Without telnet on the host the status says it was not found | Pending |
 | PC8 | Turn Remote Login off on a Mac in the tailnet and add it by its MagicDNS name | The notice names System Settings > General > Sharing | Pending |
+
+## A launch after a crash (herdr-app#1683, #2123, physical iPad)
+
+A mark in the state directory stays from launch until the app has run 30 s
+with the same connections or was left. Return: Automatic, a terminal open.
+
+| # | Do | Expect |
+|---|---|---|
+| G1 | Open yebisu and, within 30 s and with yebisu in front, end the process from Xcode or Instruments; open it again | Nothing is dialed. The terminal area shows the host and `The last launch did not finish · tap Reconnect`; Hosts and Settings open |
+| G2 | Tap Reconnect, wait 40 s, end the process the same way, open yebisu again | It connects by itself |
+| G3 | Open yebisu and force quit it from the app switcher within 10 s; open it again. On a Mac, quit with Command-Q instead | It connects by itself |

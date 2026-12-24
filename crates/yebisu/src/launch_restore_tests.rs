@@ -1,6 +1,8 @@
 //! A cold launch with saved hosts and a record of what was open restores it
 //! (owner decision 2026-11-25). Every dial goes to an in-process peer; no
 //! test reaches a host.
+#[path = "launch_restore/guard_tests.rs"]
+mod guard;
 #[path = "launch_restore/no_record_tests.rs"]
 mod no_record;
 

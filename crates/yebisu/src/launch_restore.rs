@@ -11,7 +11,10 @@
 //! while the app is active (`store::Writer`), so a process that is suspended
 //! and killed has already left it. A launch with no record, or one that
 //! cannot be read, opens Herdr 2 `default` instead (`no_record.rs`).
+//! A launch after one that did not finish only shows the saved terminal, as
+//! under `Return: Tap reconnect` (`guard.rs`).
 mod auto_connect;
+mod guard;
 mod no_record;
 mod store;
 
@@ -20,11 +23,13 @@ use crate::{
     app::Smoke,
     shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
-use gpui::Context;
-use std::collections::BTreeSet;
+use gpui::{AppLifecyclePhase, Context};
+use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 /// The status of a restored terminal that waits for Reconnect.
 pub(crate) const TAP_RECONNECT: &str = "Not connected · tap Reconnect";
+/// The same after a launch that crashed, froze or was killed (`guard.rs`).
+pub(crate) const UNFINISHED: &str = "The last launch did not finish · tap Reconnect";
 
 /// What was open: the shown terminal, then the hidden ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +74,7 @@ pub(crate) struct LaunchRestore {
     /// The record last handed to the writer.
     written: Option<Record>,
     writer: Option<store::Writer>,
+    pub(crate) guard: guard::Guard,
     /// Space checks still running: the record is not rewritten meanwhile.
     pending: usize,
     /// Hosts asked which servers answer (`auto_connect.rs`), one at a time.
@@ -145,6 +151,10 @@ impl Smoke {
         let Some(root) = sheprd_client::local_path::state_dir() else {
             return;
         };
+        self.launch_from(root, cx);
+    }
+
+    fn launch_from(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.launch.phase = Phase::Loading;
         match store::Writer::start(root.clone()) {
             Ok(writer) => self.launch.writer = Some(writer),
@@ -152,11 +162,16 @@ impl Smoke {
         }
         let read = cx
             .background_executor()
-            .spawn(async move { store::load(&root) });
+            .spawn(async move { (store::begin(&root), store::load(&root)) });
         cx.spawn(async move |weak, cx| {
-            let result = read.await;
+            let (unfinished, result) = read.await;
             let _ = weak.update(cx, |this, _| {
+                this.launch.guard = guard::Guard::started(unfinished);
                 this.launch.phase = Phase::Loaded(usable(result));
+                // Left while the record was read: no phase follows until Active.
+                if this.terminal.reconnect.suspended {
+                    this.launch_lifecycle(AppLifecyclePhase::Background);
+                }
             });
         })
         .detach();
@@ -166,8 +181,26 @@ impl Smoke {
     /// Return setting are known, then keep the record current.
     pub(crate) fn poll_launch_restore(&mut self, cx: &mut Context<Self>) {
         self.note_before_demo();
+        self.poll_launch_restore_at(Instant::now(), cx);
+    }
+
+    fn poll_launch_restore_at(&mut self, now: Instant, cx: &mut Context<Self>) {
         if self.terminal.reconnect.suspended {
             return;
+        }
+        if matches!(self.launch.phase, Phase::Done) {
+            let shown = guard::Shown {
+                connected: self.terminal.live.connected,
+                hidden: self
+                    .board
+                    .hidden
+                    .values()
+                    .chain(self.board.hidden_core.values())
+                    .filter(|view| view.live.connected)
+                    .count(),
+            };
+            let LaunchRestore { guard, writer, .. } = &mut self.launch;
+            guard.poll(now, shown, writer.as_ref());
         }
         match &self.launch.phase {
             Phase::Loaded(_) if self.launch_inputs_ready() => {
@@ -194,6 +227,24 @@ impl Smoke {
             Phase::Done if self.launch.pending == 0 => self.save_launch_snapshot(),
             _ => {}
         }
+    }
+
+    /// Every scene phase (`reconnect.rs`): leaving the app is no crash.
+    pub(crate) fn launch_lifecycle(&mut self, phase: AppLifecyclePhase) {
+        let connected = self.terminal.live.connected;
+        let LaunchRestore { guard, writer, .. } = &mut self.launch;
+        match phase {
+            AppLifecyclePhase::Active => guard.back(writer.as_ref()),
+            AppLifecyclePhase::Foreground => {}
+            AppLifecyclePhase::Inactive
+            | AppLifecyclePhase::Background
+            | AppLifecyclePhase::Disconnected => guard.leave(connected, writer.as_ref()),
+        }
+    }
+
+    /// `Return: Automatic`, unless the last launch did not finish.
+    fn launch_dials(&self) -> bool {
+        self.terminal.reconnect.automatic && !self.launch.guard.holds()
     }
 
     /// Hosts that could not be read are not "no hosts": a restore, and the
@@ -287,7 +338,7 @@ impl Smoke {
         let saved = |entry: &Entry| self.setup.hosts.contains(&entry.host);
         let selected = record.selected.filter(saved);
         let others = record.others.into_iter().filter(saved).collect::<Vec<_>>();
-        let automatic = self.terminal.reconnect.automatic;
+        let automatic = self.launch_dials();
         self.observation.record(serde_json::json!({
             "kind": "launch-restore", "automatic": automatic,
             "selected": selected.as_ref().map(|entry| entry.host.clone()),
@@ -323,7 +374,7 @@ impl Smoke {
                 self.terminal.live.status = format!("Opening space {space}…");
                 self.restore_space(host, space, Place::Selected(self.board.selection), cx);
             } else {
-                self.terminal.live.status = TAP_RECONNECT.into();
+                self.terminal.live.status = self.waiting_status().into();
             }
             return;
         }
@@ -331,7 +382,15 @@ impl Smoke {
         if automatic {
             self.start_herdr1_connection(host, cx);
         } else {
-            self.terminal.live.status = TAP_RECONNECT.into();
+            self.terminal.live.status = self.waiting_status().into();
+        }
+    }
+
+    fn waiting_status(&self) -> &'static str {
+        if self.terminal.reconnect.automatic && self.launch.guard.holds() {
+            UNFINISHED
+        } else {
+            TAP_RECONNECT
         }
     }
 
