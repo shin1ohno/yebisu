@@ -21,7 +21,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
     press::Held,
-    world::{Dest, FieldId, LayerId, Place, Slot, World},
+    world::{Arrival, Dest, FieldId, LayerId, Place, Slot, World},
 };
 
 /// How far a wait on UIKit is: asked for in this turn of the main queue, or
@@ -51,6 +51,8 @@ pub(crate) struct Awaited<T> {
 pub(crate) struct Leaving<T> {
     pub owner: Place<T>,
     pub text: String,
+    /// As in `Settled`.
+    pub rest: String,
     pub age: Age,
 }
 
@@ -61,6 +63,9 @@ pub(crate) struct Settled {
     /// What UIKit put in front of it.
     pub prefix: String,
     pub text: String,
+    /// What came behind `text` before UIKit marked `text` alone. It does so
+    /// to commit it, and marks the rest again after that.
+    pub rest: String,
     /// UIKit ended it itself and can only repeat itself at once.
     pub echo: bool,
 }
@@ -72,6 +77,15 @@ impl Settled {
     pub(crate) fn is(&self, text: &str) -> bool {
         self.text == text || self.whole() == text
     }
+}
+
+/// A press that ends the composition: a shortcut, or Control-C. Letters
+/// typed before it can still be on their way, and belong to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Ending {
+    pub age: Age,
+    /// Its text goes nowhere.
+    pub drop: bool,
 }
 
 /// A press that must not overtake text still on its way.
@@ -119,6 +133,15 @@ pub struct Core<T> {
     pub(crate) leaving: Option<Leaving<T>>,
     pub(crate) settled: Option<Settled>,
     pub(crate) late: VecDeque<Late<T>>,
+    pub(crate) ending: Option<Ending>,
+    /// UIKit said something since it was last made to deliver.
+    pub(crate) said: bool,
+    /// UIKit typed something since it was last quiet. It is given presses
+    /// that nothing here is told of, so more text can be on its way.
+    pub(crate) busy: bool,
+    /// The place that was left while UIKit was busy: what comes before it is
+    /// quiet was typed there.
+    pub(crate) left: Option<Place<T>>,
     pub(crate) outbox: Outbox<T>,
     /// Modifiers tapped on the key band, for the next key.
     pub(crate) latch: Mods,
@@ -127,6 +150,9 @@ pub struct Core<T> {
     pub(crate) native: Native,
     /// What the hardware key that UIKit types now has typed last.
     pub(crate) typing: Option<String>,
+    /// UIKit typed something since keys are down without a break. One of
+    /// them can be its own and repeat.
+    pub(crate) repeats: bool,
     /// What was marked behind the text UIKit just inserted. A composition
     /// that goes on with it is not a new key: no latch or prefix takes it.
     pub(crate) rest: String,
@@ -155,11 +181,16 @@ impl<T> Default for Core<T> {
             leaving: None,
             settled: None,
             late: VecDeque::new(),
+            ending: None,
+            said: false,
+            busy: false,
+            left: None,
             outbox: Outbox::default(),
             latch: Mods::NONE,
             dead: false,
             native: Native::default(),
             typing: None,
+            repeats: false,
             rest: String::new(),
             muted: None,
             muted_up: None,
@@ -227,7 +258,8 @@ impl<T: Clone + PartialEq> Core<T> {
             .iter_mut()
             .map(|awaited| &mut awaited.place)
             .chain(self.late.iter_mut().map(|late| &mut late.place))
-            .chain(self.leaving.iter_mut().map(|leaving| &mut leaving.owner));
+            .chain(self.leaving.iter_mut().map(|leaving| &mut leaving.owner))
+            .chain(self.left.iter_mut());
         for place in places {
             if gone(place) {
                 *place = Place::Nowhere;
@@ -273,6 +305,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 late.place = known();
             }
         }
+        if self.left.as_ref() == Some(&expected) {
+            self.left = Some(known());
+        }
         for held in &mut self.held {
             held.answered(asked, target);
         }
@@ -304,16 +339,31 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         }
         let old = std::mem::replace(&mut self.place, next);
+        // The composition goes with its place, not with the press.
+        self.ending = None;
+        if self.busy && self.world.options.arrival == Arrival::AnyTime {
+            self.left.get_or_insert_with(|| old.clone());
+        }
         self.let_go(&old);
+        if self
+            .leaving
+            .as_ref()
+            .is_some_and(|leaving| leaving.owner == self.place)
+        {
+            // Back before UIKit was quiet. What comes now is typed here
+            // anyway, behind the text that was left.
+            self.settle(None, out);
+        }
         if let Some(text) = self.lift_marked(&old) {
             // A second one cannot wait behind the first: UIKit has one.
             self.settle(None, out);
             self.leaving = Some(Leaving {
                 owner: old,
                 text,
+                rest: String::new(),
                 age: Age::Fresh,
             });
-            if !self.world.options.text_is_late {
+            if self.world.options.arrival == Arrival::InPress {
                 self.settle(None, out);
             }
         }
@@ -345,21 +395,21 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         };
         let text = last.unwrap_or(&leaving.text).to_owned();
-        match &leaving.owner {
+        self.hand_over(&leaving.owner, &text, out);
+        self.remember(&text);
+    }
+
+    /// `place` gets composed text that is over.
+    pub(crate) fn hand_over<C>(&mut self, place: &Place<T>, text: &str, out: &mut Out<T, C>) {
+        match place {
             Place::Terminal(slot) => {
                 if !text.is_empty() {
-                    self.send(slot.clone(), Item::Text(text.clone()), true, out);
+                    self.send(slot.clone(), Item::Text(text.into()), true, out);
                 }
             }
-            Place::Field(id) => {
-                if let Some(document) = self.document_mut(*id) {
-                    document.insert(None, &text);
-                    out.push(Effect::Field(*id, crate::FieldEvent::Changed));
-                }
-            }
+            Place::Field(id) => self.commit_in_field(*id, text, out),
             Place::Nowhere => {}
         }
-        self.remember(&text);
     }
 
     /// UIKit may still say `text`, which is over here.
@@ -374,6 +424,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.settled = (!text.is_empty()).then_some(Settled {
             prefix,
             text,
+            rest: String::new(),
             echo: false,
         });
         // An answer to an earlier question says nothing about this text.
@@ -394,9 +445,13 @@ impl<T: Clone + PartialEq> Core<T> {
             self.telling = true;
             out.push(Effect::AskTold);
         }
-        let waits = !self.awaited.is_empty()
+        // Text for the place shown now can take its time as long as nothing
+        // was pressed after it.
+        let waits = self.awaited.iter().any(|one| one.place != self.place)
             || self.leaving.is_some()
             || !self.late.is_empty()
+            || self.ending.is_some()
+            || self.left.is_some()
             || self.muted_up.is_some()
             || echo == Some(true);
         if self.marker || !waits {
@@ -412,31 +467,80 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(muted) = &mut self.muted_up {
             *muted = Age::Marked;
         }
+        if let Some(ending) = &mut self.ending {
+            ending.age = Age::Marked;
+        }
         out.push(Effect::AskQuiet);
     }
 
-    /// The main queue ran everything that was on it at `Effect::AskQuiet`:
-    /// UIKit has delivered the text of every press before it.
-    pub fn quiet<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
+    /// The main queue ran everything that was on it at `Effect::AskQuiet`,
+    /// so UIKit has delivered the text of every press before it. On an iPad
+    /// that is not so by itself: where `drains` says so, the app makes UIKit
+    /// deliver first, and then `delivered` is true and nothing is left.
+    pub fn quiet<M: Keymap>(&mut self, delivered: bool, keys: &mut M) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if !std::mem::take(&mut self.marker) {
             return out;
         }
-        self.awaited.retain(|awaited| awaited.age == Age::Fresh);
+        let over = |age: Age| delivered || age == Age::Marked;
+        self.awaited.retain(|awaited| !over(awaited.age));
+        self.left = None;
+        if delivered || !self.composing() {
+            self.busy = false;
+        }
+        let ending = self.ending.take_if(|ending| over(ending.age));
+        if let Some(ending) = ending
+            && self.composing()
+        {
+            if ending.drop {
+                self.drop_composition();
+            } else {
+                self.finish(&mut out);
+            }
+        }
         self.settled.take_if(|settled| settled.echo);
-        if self.muted_up.take_if(|age| *age == Age::Marked).is_some() {
+        if self.muted_up.take_if(|age| over(*age)).is_some() {
             self.muted = None;
         }
         if self
             .leaving
             .as_ref()
-            .is_some_and(|leaving| leaving.age == Age::Marked)
+            .is_some_and(|leaving| over(leaving.age))
         {
             self.settle(None, &mut out);
         }
+        if delivered && !self.said {
+            // It had nothing to deliver, and then telling it ends its
+            // composition. What it says from here on is new.
+            self.settled = None;
+            self.telling = false;
+            self.prefix.clear();
+        }
         self.run_late(keys, &mut out);
+        // A key that UIKit has and repeats can always bring more.
+        self.busy |= self.repeats;
         self.ask(&mut out);
         out
+    }
+
+    /// The key whose repeats are for nobody is up.
+    pub(crate) fn unmute(&mut self) {
+        if self.muted.is_some() && self.world.options.arrival != Arrival::InPress {
+            self.muted_up.get_or_insert(Age::Fresh);
+        } else {
+            self.muted = None;
+        }
+    }
+
+    /// Whether UIKit is to deliver what it holds before `quiet`: on an iPad
+    /// text can come later than any marker. Asked when the marker runs. The
+    /// way to make it deliver (`textWillChange:`) also ends its composition
+    /// unless a key is on its way, so it is not for one that goes on here.
+    pub fn drains(&mut self) -> bool {
+        self.said = false;
+        !self.composing()
+            || self.ending.is_some()
+            || self.awaited.iter().any(|one| one.age == Age::Marked)
     }
 
     /// UIKit was told that its composition is gone, after `Effect::AskTold`,
@@ -480,6 +584,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// callback and with each frame: a release that never came shows here.
     pub fn observe<C>(&mut self, native: Native) -> Out<T, C> {
         let mut out = Vec::new();
+        if self.native.keys_down != native.keys_down {
+            // Whatever is marked next, a key had a part in it.
+            self.rest.clear();
+        }
         self.native = native;
         if !native.responder {
             // UIKit's composition and its accent went with the responder.
@@ -490,11 +598,8 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !native.keys_down {
             self.typing = None;
-            if self.muted.is_some() && self.world.options.text_is_late {
-                self.muted_up.get_or_insert(Age::Fresh);
-            } else {
-                self.muted = None;
-            }
+            self.repeats = false;
+            self.unmute();
             for held in std::mem::take(&mut self.held) {
                 self.lift(held.claim, &mut out);
             }
@@ -552,6 +657,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.leaving = Some(Leaving {
                 owner: place,
                 text,
+                rest: String::new(),
                 age: Age::Fresh,
             });
             self.settle(None, out);
@@ -608,7 +714,9 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(document) = self.document_mut(id) {
             let marked = document.marked_text().to_owned();
             document.set_text(text);
-            if shown {
+            // With nothing marked here, what UIKit may still say is about the
+            // place before.
+            if shown && !marked.is_empty() {
                 self.remember(&marked);
             }
         }

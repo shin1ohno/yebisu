@@ -1,5 +1,7 @@
 //! One run: the app, UIKit, the input code under test and the record of what
 //! was typed, moved by one step at a time.
+use std::collections::VecDeque;
+
 use yebisu_input::{Answer, Item, Mods, Stroke};
 
 use crate::{
@@ -9,6 +11,9 @@ use crate::{
     step::{Key, Reset, Source, Step},
     uikit::{Down, Job, Route, Timing, UiKit},
 };
+
+/// What the dead key types.
+const ACCENT: &str = "^";
 
 /// What a step did, for the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +65,7 @@ fn takes_accent(cursor: Option<Spot>) -> Option<Spot> {
 
 impl<M: Machine> Sim<M> {
     pub fn new(app: App, timing: Timing) -> Self {
-        let input = M::new(&app, timing.is_late());
+        let input = M::new(&app, timing);
         Self {
             app,
             uikit: UiKit::new(timing),
@@ -78,7 +83,7 @@ impl<M: Machine> Sim<M> {
         if self.next.is_some() {
             return self.next;
         }
-        let mut held = self.input.holds() + &self.uikit.holds();
+        let mut held = self.input.holds() + &self.uikit.holds() + &self.uikit.marked;
         // A key has one name while it is down.
         held.extend(self.uikit.down.iter().map(|down| down.char));
         self.ghost.letter(&held)
@@ -121,6 +126,7 @@ impl<M: Machine> Sim<M> {
                 self.uikit.wanted = true;
             }
         } else if self.uikit.responder {
+            self.drain(&mut deleted, &mut events, &mut faults);
             self.uikit.responder = false;
             self.uikit.wanted = false;
             self.commit_on_resign(&mut events, &mut faults);
@@ -132,6 +138,15 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        if std::mem::take(&mut self.uikit.again) {
+            if self.uikit.types() && stays(before) {
+                self.uikit.again = true;
+            } else if self.uikit.timing == Timing::Pad && !stays(before) {
+                // A held key repeated just as the place changed: before it or
+                // after it, nobody can tell.
+                self.ghost.loosen(&self.uikit.holds());
+            }
+        }
         for down in &mut self.uikit.down {
             down.spot = cursor.filter(|_| stays(down.spot));
         }
@@ -173,6 +188,8 @@ impl<M: Machine> Sim<M> {
             Step::Press(key) => self.press(key, deleted, events, faults),
             Step::Repeat => self.repeat(deleted, events, faults),
             Step::Lift(key) => {
+                // The text of a key comes before a person has it up again.
+                self.uikit.accented &= !self.uikit.queue.is_empty();
                 let Some(at) = self.uikit.down.iter().position(|down| down.key == key) else {
                     return;
                 };
@@ -180,6 +197,7 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.repeating == Some(key) {
                     self.uikit.repeating = None;
                 }
+                self.uikit.mixed &= !self.uikit.down.is_empty();
                 if self.uikit.queue.contains(&Job::Chord(key)) {
                     self.uikit.queue.push_back(Job::ChordUp(key));
                     return;
@@ -211,6 +229,10 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Step::SoftReturn | Step::SoftDelete => {
+                if step == Step::SoftReturn && self.accent_open() {
+                    let control = std::mem::take(&mut self.latched);
+                    self.expect_key("enter", cursor, control);
+                }
                 let job = if step == Step::SoftReturn {
                     Job::Return
                 } else {
@@ -234,6 +256,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Step::HideKeyboard => {
+                self.drain(deleted, events, faults);
                 self.uikit.hidden = true;
                 self.uikit.responder = false;
                 self.uikit.wanted = false;
@@ -255,19 +278,64 @@ impl<M: Machine> Sim<M> {
             Step::AcceptPart => {
                 let first: String = self.uikit.marked.chars().take(1).collect();
                 self.uikit.marked.drain(..first.len());
-                let out = self.input.insert(&self.app, false, &first);
-                self.take(out, events, faults);
+                if self.uikit.timing == Timing::Pad {
+                    let out = self.input.mark(&self.app, &first);
+                    self.take(out, events, faults);
+                    self.unmark(events, faults);
+                } else {
+                    let out = self.input.insert(&self.app, false, &first);
+                    self.take(out, events, faults);
+                }
                 let out = self.input.mark(&self.app, &self.uikit.marked);
                 self.take(out, events, faults);
             }
             Step::Abandon => self.run(Job::Escape, deleted, events, faults),
             Step::Turn => {
-                if let Some(job) = self.uikit.queue.pop_front() {
+                self.uikit.accented = false;
+                let queue = &mut self.uikit.queue;
+                let next = if self.uikit.timing == Timing::Pad {
+                    queue
+                        .iter()
+                        .position(|job| *job != Job::Marker)
+                        .and_then(|at| queue.remove(at))
+                } else {
+                    queue.pop_front()
+                };
+                if let Some(job) = next {
                     self.run(job, deleted, events, faults);
                 }
             }
+            Step::Quiet => {
+                self.uikit.accented = false;
+                let delivered = self.input.drains();
+                if delivered {
+                    if self.uikit.types() {
+                        self.drain(deleted, events, faults);
+                    } else {
+                        // Telling it with no key on its way ends its
+                        // composition without a word.
+                        self.uikit.marked.clear();
+                    }
+                }
+                let queue = &mut self.uikit.queue;
+                let marker = queue.iter().position(|job| *job == Job::Marker);
+                if marker.and_then(|at| queue.remove(at)).is_some() {
+                    let out = self.input.quiet(&self.app, delivered);
+                    self.take(out, events, faults);
+                }
+            }
+            Step::Remark => {
+                let out = self.input.mark(&self.app, &self.uikit.marked);
+                self.take(out, events, faults);
+            }
             Step::Told(reset) => {
                 self.uikit.overdue = false;
+                if self.uikit.timing == Timing::Pad && self.uikit.types() {
+                    // Telling makes UIKit deliver what it holds, and a
+                    // composition survives it. The app tells again.
+                    self.drain(deleted, events, faults);
+                    return;
+                }
                 if self.input.marked(&self.app).is_empty() {
                     let text = std::mem::take(&mut self.uikit.marked);
                     match reset {
@@ -289,6 +357,7 @@ impl<M: Machine> Sim<M> {
                 self.uikit.wanted = false;
             }
             Step::Resign => {
+                self.drain(deleted, events, faults);
                 self.uikit.responder = false;
                 self.uikit.wanted = false;
                 self.commit_on_resign(events, faults);
@@ -379,6 +448,7 @@ impl<M: Machine> Sim<M> {
                 app.background = true;
                 self.uikit.down.clear();
                 self.uikit.repeating = None;
+                self.uikit.mixed = false;
             }
             Step::Return => app.background = false,
             Step::SwitchHost => {
@@ -523,29 +593,45 @@ impl<M: Machine> Sim<M> {
         let stroke = stroke(key, char);
         let app_marked = !self.input.marked(&self.app).is_empty();
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
+        let coming = self.coming(cursor);
+        for char in self.uikit.holds().chars() {
+            self.ghost.excuse(char, cursor);
+        }
         // A Control chord means what it means when its turn comes.
-        let waits = self.uikit.timing.is_late() && matches!(key, Key::Interrupt | Key::Control);
+        let waits = self.uikit.timing.is_mac() && matches!(key, Key::Interrupt | Key::Control);
         let control = self.latched && !app_marked;
         match key {
             Key::Letter | Key::Second => {
                 self.ghost.typed_with(What::Char(char), cursor, control);
             }
-            // With a latched modifier it is a key like any other.
-            Key::Accent if self.latched || !self.uikit.responder => {
+            // With a latched modifier it is a key like any other. On an iPad
+            // it is text from the start: an accent, marked.
+            Key::Accent
+                if self.latched || !self.uikit.responder || self.uikit.timing == Timing::Pad =>
+            {
                 self.ghost
                     .typed_with(What::Char(char), takes_accent(cursor), control);
             }
             // It types nothing before its letter.
             Key::Accent => {}
             // With marked text these are the input source's; it uses them up.
+            Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
+                self.expect_key("enter", cursor, control);
+            }
             Key::Return | Key::Escape | Key::Delete | Key::Arrow if app_marked => {}
+            // So they are when the letter before them is only on its way.
+            Key::Return if !coming.is_empty() => {}
+            Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Interrupt => {
                 if !waits {
-                    self.interrupt();
+                    if !(self.accent_open() && self.uikit.types()) {
+                        self.interrupt();
+                    }
+                    self.ghost.void(&coming);
                 }
                 self.expect_key("c", cursor, true);
             }
@@ -570,6 +656,8 @@ impl<M: Machine> Sim<M> {
                     first
                 }));
         self.uikit.accented |= key == Key::Accent;
+        // Until all are up it cannot be told which one repeats.
+        self.uikit.mixed |= !self.uikit.down.is_empty();
         // The press is down before the app hears of it.
         self.uikit.repeating = Some(key);
         self.uikit.down.push(Down {
@@ -580,7 +668,7 @@ impl<M: Machine> Sim<M> {
             control,
         });
         self.observe(events, faults);
-        if self.uikit.timing.is_late() && !waits {
+        if self.uikit.timing.is_mac() && !waits {
             // Any other press makes the chords that wait run first.
             let chords: Vec<Job> = self
                 .uikit
@@ -634,6 +722,20 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// UIKit delivers all it holds, in order. Markers stay.
+    fn drain(&mut self, deleted: &mut bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        if self.uikit.timing != Timing::Pad {
+            return;
+        }
+        let queue = std::mem::take(&mut self.uikit.queue);
+        let (markers, jobs): (VecDeque<_>, VecDeque<_>) =
+            queue.into_iter().partition(|job| *job == Job::Marker);
+        self.uikit.queue = markers;
+        for job in jobs {
+            self.run(job, deleted, events, faults);
+        }
+    }
+
     /// UIKit's text system gets a press.
     fn type_key(
         &mut self,
@@ -656,7 +758,13 @@ impl<M: Machine> Sim<M> {
         };
         match self.uikit.timing {
             Timing::AtOnce => self.run(job, deleted, events, faults),
-            Timing::Queued | Timing::Announced => self.uikit.queue.push_back(job),
+            // UIKit ends a composition inside the press, and what was typed
+            // before comes first.
+            Timing::Pad if matches!(job, Job::Return | Job::Escape | Job::Accent(_)) => {
+                self.drain(deleted, events, faults);
+                self.run(job, deleted, events, faults);
+            }
+            _ => self.uikit.queue.push_back(job),
         }
     }
 
@@ -687,6 +795,10 @@ impl<M: Machine> Sim<M> {
                 if down.key.is_letter() {
                     self.ghost
                         .typed(What::Char(down.char), cursor.filter(|_| expected));
+                    self.uikit.again = expected;
+                    if !expected && self.uikit.mixed {
+                        self.ghost.excuse(down.char, cursor);
+                    }
                 }
                 self.type_key(down.key, down.char, deleted, events, faults);
                 self.announce(true, events, faults);
@@ -704,6 +816,28 @@ impl<M: Machine> Sim<M> {
         )
     }
 
+    /// Letters typed at the cursor that the input source has not marked yet.
+    fn coming(&self, cursor: Option<Spot>) -> String {
+        if self.uikit.source != Source::Composing {
+            return String::new();
+        }
+        let here = |char: &char| {
+            let what = What::Char(*char);
+            let mut tokens = self.ghost.tokens.iter();
+            tokens.any(|token| token.what == what && token.spot == cursor)
+        };
+        let letters = self.uikit.queue.iter().filter_map(|job| match job {
+            Job::Letter(char) => Some(*char),
+            _ => None,
+        });
+        letters.filter(here).collect()
+    }
+
+    /// UIKit waits for the letter of a dead key.
+    fn accent_open(&self) -> bool {
+        self.uikit.source == Source::Plain && self.uikit.marked == ACCENT
+    }
+
     /// The input source works on one key.
     fn run(
         &mut self,
@@ -715,10 +849,7 @@ impl<M: Machine> Sim<M> {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
-            Job::Marker => {
-                self.uikit.accented = false;
-                self.input.quiet(&self.app)
-            }
+            Job::Marker => self.input.quiet(&self.app, false),
             Job::Chord(key) => {
                 let app_marked = !self.input.marked(&self.app).is_empty();
                 let used = key == Key::Control && app_marked;
@@ -744,11 +875,27 @@ impl<M: Machine> Sim<M> {
             }
             Job::Letter(char) => {
                 let mut text: String = self.uikit.accent.take().into_iter().collect();
+                text.push_str(&std::mem::take(&mut self.uikit.marked));
                 text.push(char);
                 self.input.insert(&self.app, false, &text)
             }
+            Job::Accent(char) if self.uikit.timing == Timing::Pad => {
+                self.uikit.marked = char.into();
+                self.input.mark(&self.app, &self.uikit.marked)
+            }
             Job::Accent(char) => {
                 self.uikit.accent = Some(char);
+                Vec::new()
+            }
+            Job::Return if self.accent_open() => {
+                // One string that ends in a carriage return.
+                let text = std::mem::take(&mut self.uikit.marked) + "\r";
+                self.input.insert(&self.app, false, &text)
+            }
+            Job::Escape if self.accent_open() => {
+                // UIKit does not tell the app.
+                self.uikit.marked.clear();
+                self.ghost.loosen(ACCENT);
                 Vec::new()
             }
             Job::Return if composing => {
@@ -778,6 +925,9 @@ impl<M: Machine> Sim<M> {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
                     self.ghost.void(&gone);
+                } else {
+                    // herdr-uikit has nobody to tell.
+                    self.ghost.loosen(&gone);
                 }
                 if self.uikit.marked.is_empty() {
                     if self.input.marked(&self.app).is_empty() {
@@ -810,7 +960,17 @@ impl<M: Machine> Sim<M> {
     /// unmarks it first and then inserts the same text.
     fn accept(&mut self, twice: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let text = self.uikit.marked.clone();
-        if twice {
+        if self.uikit.timing == Timing::Pad && !twice {
+            // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
+            let out = self.input.mark(&self.app, &text);
+            self.take(out, events, faults);
+            self.uikit.marked.clear();
+            self.unmark(events, faults);
+            return;
+        }
+        // F14b: Escape in Zhuyin inserts the text. On a Mac an unmark can
+        // come before the same insertion.
+        if twice && self.uikit.timing != Timing::Pad {
             self.unmark(events, faults);
         }
         self.uikit.marked.clear();

@@ -30,6 +30,11 @@ fn with_find(mut world: World<&'static str>) -> World<&'static str> {
 fn press(core: &mut Core<&'static str>, stroke: &Stroke) -> (Answer, Effects) {
     core.key_down(stroke, false, &mut NoKeys)
 }
+/// The app made UIKit deliver what it held.
+fn quiet(core: &mut Core<&'static str>) -> Effects {
+    core.drains();
+    core.quiet(true, &mut NoKeys)
+}
 fn letter(text: &str) -> Stroke {
     Stroke::typing(text, text)
 }
@@ -92,10 +97,14 @@ fn nothing_typed_for_a_dead_connection_reaches_the_next() {
 fn a_composition_stays_with_the_place_it_was_made_in() {
     let mut core = core(Dest::Live("a"));
     core.mark(None, "に", None, &mut NoKeys);
+    // UIKit can still have letters for it.
     let effects = core.sync(with_find(at(Dest::Live("a"))), &mut NoKeys);
-    assert_eq!(sent(&effects), [text("a", "に")]);
+    assert_eq!(effects, [Effect::AskQuiet]);
+    assert!(core.drains());
+    core.mark(None, "にほ", None, &mut NoKeys);
+    assert_eq!(sent(&core.quiet(true, &mut NoKeys)), [text("a", "にほ")]);
     // UIKit commits what it still has: it is over already.
-    let effects = core.insert(None, "に", &mut NoKeys);
+    let effects = core.insert(None, "にほ", &mut NoKeys);
     assert_eq!(sent(&effects), []);
     assert_eq!(core.field(FIND).map(|field| field.text()), Some(""));
 }
@@ -135,7 +144,8 @@ fn control_c_stops_a_composition_and_the_program() {
     let mut core = core(Dest::Live("a"));
     core.mark(None, "か", None, &mut NoKeys);
     let stop = Stroke::new("c", Mods::CONTROL);
-    let (_, effects) = press(&mut core, &stop);
+    press(&mut core, &stop);
+    let effects = quiet(&mut core);
     assert_eq!(sent(&effects), [("a", Item::Key(stop, Phase::Press))]);
     assert!(!core.composing());
 }

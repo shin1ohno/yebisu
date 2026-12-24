@@ -59,6 +59,9 @@ pub enum State {
     Landed,
     /// Its place is gone, or the person took it back. It must not arrive.
     Void,
+    /// The person ended it and UIKit did not say so: it is still shown, and
+    /// goes where it is shown or away with the next letter.
+    Loose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -170,6 +173,28 @@ impl Ghost {
         }
     }
 
+    /// A key repeats although its place was left, and another one is down: it
+    /// may go to the cursor, and it may not.
+    pub fn excuse(&mut self, char: char, spot: Option<Spot>) {
+        for token in &mut self.tokens {
+            if token.what == What::Char(char) && token.state == State::Void && spot.is_some() {
+                token.spot = spot;
+                token.state = State::Loose;
+            }
+        }
+    }
+
+    /// The person ends `text` and it is still shown.
+    pub fn loosen(&mut self, text: &str) {
+        for token in &mut self.tokens {
+            if matches!(token.what, What::Char(char) if text.contains(char))
+                && token.state != State::Void
+            {
+                token.state = State::Loose;
+            }
+        }
+    }
+
     /// The paste shortcut went down at a terminal.
     pub fn paste_key(&mut self, spot: Option<Spot>) {
         if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
@@ -204,8 +229,11 @@ impl Ghost {
 
     fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) {
         let same = |token: &Token| token.what == what && token.control == control;
-        let here =
-            |token: &Token| same(token) && token.state == State::Open && goes_to(token.spot, term);
+        let here = |token: &Token| {
+            same(token)
+                && matches!(token.state, State::Open | State::Loose)
+                && goes_to(token.spot, term)
+        };
         if let Some(at) = self.tokens.iter().position(here) {
             let overtaken = self.tokens[..at]
                 .iter()
@@ -318,7 +346,7 @@ impl Ghost {
             let landed = fields.iter().any(|((surface, field), text)| {
                 token.spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
             });
-            if landed && token.state != State::Void {
+            if landed && !matches!(token.state, State::Void | State::Loose) {
                 token.state = State::Landed;
                 kept.push(token);
                 continue;
@@ -326,7 +354,8 @@ impl Ghost {
             let held = held.contains(char);
             match token.state {
                 State::Void if held || landed => kept.push(token),
-                State::Void => {}
+                State::Loose if held || landed => kept.push(token),
+                State::Void | State::Loose => {}
                 // A deletion that waited can take a letter that waited too.
                 State::Open if deleted && !held && matches!(token.spot, Some(Spot::Field(..))) => {}
                 State::Landed if deleted || held => {

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::{
-    core::{Age, Core, Leaving, Out},
+    core::{Age, Awaited, Core, Leaving, Out},
     document::Document,
     effect::{Effect, FieldEvent, Item, Keymap, Phase, Why},
     key::{Mods, Stroke},
@@ -27,8 +27,21 @@ impl<T: Clone + PartialEq> Core<T> {
         text: &str,
         keys: &mut M,
     ) -> Out<T, M::Command> {
+        if range.is_none()
+            && let Some(typed) = text.strip_suffix('\r')
+            && !typed.is_empty()
+        {
+            // Return after a dead key: UIKit inserts both as one string.
+            let mut out = self.insert(None, typed, keys);
+            out.extend(self.tap(&Stroke::new("enter", Mods::NONE), keys));
+            return out;
+        }
         let mut out = Vec::new();
         self.dead = false;
+        self.busy = true;
+        self.said = true;
+        self.repeats |= self.native.keys_down;
+        self.part_ways(&mut out);
         if self.composing() {
             self.note_typing(text);
             self.awaited.pop_front();
@@ -57,6 +70,7 @@ impl<T: Clone + PartialEq> Core<T> {
         } else {
             self.note_typing(text);
             let place = self.typed_at(text);
+            self.mute_elsewhere(&place);
             let text = self.without_old(text);
             match place {
                 Place::Terminal(_) if place == self.place => self.type_text(&text, keys, &mut out),
@@ -85,6 +99,25 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
         self.dead = false;
+        self.busy = true;
+        self.said = true;
+        self.repeats |= self.native.keys_down;
+        self.part_ways(&mut out);
+        let only_old = self.composing()
+            && !text.is_empty()
+            && !self.prefix.is_empty()
+            && self.prefix.starts_with(text);
+        if only_old {
+            // The person deleted what is marked here, or UIKit commits what
+            // was typed for the place before and marks the rest again.
+            let rest = self.document().map(Document::marked_text);
+            let rest = rest.unwrap_or_default().to_owned();
+            self.prefix = text.into();
+            self.end_composition(range, "", false, &mut out);
+            self.rest = rest;
+            self.ask(&mut out);
+            return out;
+        }
         let text = if self.composing() {
             self.without_prefix(text)
         } else if self.takes_muted() {
@@ -96,7 +129,7 @@ impl<T: Clone + PartialEq> Core<T> {
             if !self.awaited.is_empty() {
                 // A new press: the composition that left is over.
                 self.settle(None, &mut out);
-            } else if text.is_empty() || self.is_late_mark(text) {
+            } else if text.is_empty() || self.is_late_mark(text, &mut out) {
                 return out;
             }
             let new = self.without_old(text);
@@ -121,6 +154,7 @@ impl<T: Clone + PartialEq> Core<T> {
             let goes_on = std::mem::take(&mut self.rest) == text;
             self.note_typing(&text);
             let place = self.typed_at(&text);
+            self.mute_elsewhere(&place);
             if place != self.place {
                 // The first letter of a composition for a place that is gone
                 // from view: it stays with that place.
@@ -128,6 +162,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.leaving = Some(Leaving {
                     owner: place,
                     text,
+                    rest: String::new(),
                     age: Age::Fresh,
                 });
             } else {
@@ -223,6 +258,7 @@ impl<T: Clone + PartialEq> Core<T> {
         text: &str,
         selected: Option<Range<usize>>,
     ) {
+        let mut rest = None;
         let document = match &self.place {
             Place::Terminal(_) => Some(&mut self.terminal),
             Place::Field(id) => {
@@ -232,9 +268,17 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Nowhere => None,
         };
         if let Some(document) = document {
+            // A commit in parts marks its first part alone, and then the rest.
+            let old = document.marked_text();
+            if old != text {
+                rest = Some(old.strip_prefix(text).unwrap_or_default().to_owned());
+            }
             // Only a range inside the text it has can be meant.
             let range = range.filter(|range| range.end <= document.len());
             document.mark(range, text, selected);
+        }
+        if let Some(rest) = rest {
+            self.rest = rest;
         }
     }
 
@@ -256,9 +300,11 @@ impl<T: Clone + PartialEq> Core<T> {
             },
             Place::Nowhere => return,
         };
-        let rest = document.marked_text().strip_prefix(text);
-        let rest = rest.filter(|_| !text.is_empty()).unwrap_or_default();
-        let rest = rest.to_owned();
+        let marked = document.marked_text();
+        let rest = (marked != text).then(|| {
+            let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
+            rest.unwrap_or_default().to_owned()
+        });
         if let Some(range) = &range
             && document.edit_marked(range, text)
         {
@@ -272,16 +318,15 @@ impl<T: Clone + PartialEq> Core<T> {
                     self.send(to, Item::Text(text.into()), true, out);
                 }
             }
-            Place::Field(id) => {
-                document.insert(None, text);
-                out.push(Effect::Field(id, FieldEvent::Changed));
-            }
+            Place::Field(id) => self.commit_in_field(id, text, out),
             Place::Nowhere => {}
         }
         if over {
             self.prefix.clear();
         }
-        self.rest = rest;
+        if let Some(rest) = rest {
+            self.rest = rest;
+        }
         // An unmark is followed by an insertion of the same text at times.
         self.remember(if whole { text } else { "" });
         if let Some(settled) = &mut self.settled {
@@ -393,18 +438,50 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
+    /// Composed text takes the place of the marked text. One the field cannot
+    /// hold is refused, and the composition is over all the same.
+    pub(crate) fn commit_in_field<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) {
+        let marked = self.field(id).map_or(0, |doc| doc.marked_text().len());
+        let fits = self.fits(id, marked, text);
+        if let Some(document) = self.document_mut(id) {
+            if fits {
+                document.insert(None, text);
+            } else {
+                document.cancel();
+            }
+            out.push(Effect::Field(id, FieldEvent::Changed));
+        }
+        if !fits {
+            refuse(Why::FieldRefused, out);
+        }
+    }
+
     /// Whether the field takes `text` over its selection.
     fn takes(&self, id: FieldId, text: &str) -> bool {
+        let selected = self.field(id).and_then(Document::selected_text);
+        self.fits(id, selected.map_or(0, str::len), text)
+    }
+
+    /// Whether the field takes `text` in place of `replaced` bytes.
+    fn fits(&self, id: FieldId, replaced: usize, text: &str) -> bool {
         let (Some(field), Some(document)) = (self.world.field(id), self.field(id)) else {
             return false;
         };
-        let replaced = document.selected_text().map_or(0, str::len);
         field.enabled
             && document.text().len() - replaced + text.len() <= field.limit
             && match field.accept {
                 Accept::Line => !text.chars().any(char::is_control),
                 Accept::Digits => text.chars().all(|char| char.is_ascii_digit()),
             }
+    }
+
+    /// UIKit goes on with the composition here for a press that was made in
+    /// another place: the composition ends with what was typed here.
+    fn part_ways<C>(&mut self, out: &mut Out<T, C>) {
+        let elsewhere = |awaited: &Awaited<T>| !awaited.muted && awaited.place != self.place;
+        if self.composing() && self.awaited.front().is_some_and(elsewhere) {
+            self.finish(out);
+        }
     }
 
     /// The core ends the composition and its text goes nowhere: Escape, or a
@@ -442,6 +519,14 @@ impl<T: Clone + PartialEq> Core<T> {
         self.awaited.pop_front_if(|awaited| awaited.muted).is_some()
     }
 
+    /// Text came for another place: the key that typed it, if it is still
+    /// down, has nothing to repeat here.
+    fn mute_elsewhere(&mut self, place: &Place<T>) {
+        if *place != self.place {
+            self.muted = self.typing.take().or(self.muted.take());
+        }
+    }
+
     /// Whether the text only repeats a key whose place was left.
     fn is_muted(&self, text: &str) -> bool {
         self.awaited.is_empty()
@@ -461,7 +546,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 return awaited.place;
             }
         }
-        self.place.clone()
+        self.left.clone().unwrap_or_else(|| self.place.clone())
     }
 
     /// Whether an insertion is the end of a composition that is over here.
@@ -470,6 +555,13 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(leaving) = &self.leaving
             && (leaving.text == text || !pressed)
         {
+            if !text.is_empty()
+                && let Some(prefix) = self.prefix.strip_prefix(text)
+            {
+                // Only the part that came before it.
+                self.prefix = prefix.into();
+                return true;
+            }
             let text = self.without_prefix(text);
             self.settle(Some(&text), out);
             // It has said its last word.
@@ -500,20 +592,48 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Whether marked text continues a composition that left with its place,
     /// or shortens one that ended here.
-    fn is_late_mark(&mut self, text: &str) -> bool {
+    fn is_late_mark<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
         if self.awaited.is_empty()
             && let Some(settled) = &mut self.settled
             && !settled.echo
-            && settled.whole().starts_with(text)
+            && let whole = settled.whole()
+            && let Some(rest) = whole
+                .strip_prefix(text)
+                .or_else(|| (settled.rest == text).then_some(""))
         {
+            // It is said again, or committed in parts: first a part of it
+            // alone, and then the rest.
+            settled.rest = rest.into();
             settled.prefix.clear();
             settled.text = text.into();
             return true;
         }
-        if self.awaited.is_empty()
-            && let Some(leaving) = &mut self.leaving
-        {
-            leaving.text = text.into();
+        if self.awaited.is_empty() && self.leaving.is_some() {
+            let text = self.without_prefix(text);
+            if !text.is_empty() && self.prefix.starts_with(&text) {
+                return true;
+            }
+            let Some(leaving) = &mut self.leaving else {
+                return true;
+            };
+            let old = std::mem::replace(&mut leaving.text, text);
+            let text = &leaving.text;
+            if self.native.keys_down
+                && let Some(more) = text.strip_prefix(old.as_str())
+                && let Some(last) = more.chars().next_back()
+            {
+                // The key that typed it is down and repeats for nobody.
+                self.muted = Some(last.into());
+            }
+            if !text.is_empty() && leaving.rest == *text {
+                // The first part is committed, and this is the rest of it.
+                leaving.rest.clear();
+                self.prefix.clear();
+                let owner = leaving.owner.clone();
+                self.hand_over(&owner, &old, out);
+            } else if old != *text {
+                leaving.rest = old.strip_prefix(text.as_str()).unwrap_or_default().into();
+            }
             return true;
         }
         false

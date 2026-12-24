@@ -88,7 +88,7 @@ impl<M: Machine> Sim<M> {
     fn settle(&mut self, faults: &mut Vec<Fault>, run: &impl Fn(&mut Self, Step, &mut Vec<Fault>)) {
         for _ in 0..40 {
             let step = if !self.uikit.queue.is_empty() {
-                Step::Turn
+                self.uikit.next_turn()
             } else if let Some(down) = self.uikit.down.last() {
                 Step::Lift(down.key)
             } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
