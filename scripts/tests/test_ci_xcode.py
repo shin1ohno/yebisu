@@ -23,6 +23,7 @@ MACOS_JOBS = (
     (CI, "check-ios"),
     (CI, "check-mac-tests"),
     (CI, "layout-smoke"),
+    (CI, "deck-check"),
     (TESTFLIGHT, "testflight"),
 )
 
@@ -49,7 +50,7 @@ def gate_script(body):
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
         labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT, re.M)
-        self.assertEqual(len(labels), 13, "positive control: seven ubuntu and six macOS jobs")
+        self.assertEqual(len(labels), 14, "positive control: seven ubuntu and seven macOS jobs")
         self.assertEqual(sorted(set(labels)), ["ubuntu-24.04", "ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
         self.assertNotIn("macos-", CI + TESTFLIGHT)

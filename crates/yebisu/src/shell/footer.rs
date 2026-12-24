@@ -170,7 +170,19 @@ impl Smoke {
                 .children(
                     footer_items(self.chrome_state().kind)
                         .into_iter()
-                        .map(|entry| footer_button(entry.item, cx)),
+                        .flat_map(|entry| {
+                            // The answer deck stands between Hosts and Settings.
+                            let deck = (entry.item == FooterItem::Settings).then(|| {
+                                self.answer_deck_button(
+                                    "shell-footer-deck",
+                                    metric::TOUCH,
+                                    crate::qa_ax::mark(crate::qa_ax::ids::FOOTER_DECK, "Questions"),
+                                    cx,
+                                )
+                            });
+                            let button = footer_button(entry.item, cx);
+                            deck.into_iter().chain(std::iter::once(button))
+                        }),
                 )
                 .into_any_element(),
         )

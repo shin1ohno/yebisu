@@ -1,0 +1,9 @@
+[user]
+	name = dev
+	email = dev@example.com
+[init]
+	defaultBranch = main
+[safe]
+	directory = *
+[advice]
+	detachedHead = false

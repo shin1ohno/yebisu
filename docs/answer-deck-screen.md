@@ -1,0 +1,126 @@
+# Answer deck screen: build specification
+
+Base: design 1 (full window, one frozen card, evidence left, decision right). Grafts: design 2's gates computed by yebisu, marked lines and "not seen" counts; design 3's finger-down capture, drafted replies and background rules.
+Checked by reading code, not by running it: the pinned GPUI, herdr-uikit, yebisu at fe02756, and the uncommitted `ask/` model in `scratchpad/wt-ui`. "CHANGE" marks where that model must differ.
+
+## 0. Target
+- Not shown to be reachable. Mid estimates for 24 cards: design 1, 197-209 s (easier mix); design 3, 284-296 s (scripted sample night, drafted reasons); design 2, 379-400 s. All rest on assumed speeds; nobody was timed.
+- Do not remove a guard to reach 180 s. Allowed levers: shorter prepared text, drafted replies, fewer repeated questions. Report "answered by 180 s" and "time for all" separately.
+
+## 1. Contract and helper changes (before the UI)
+1. `choices[].n` (optional): the agent's own number. `terminal_only` becomes `[{"n":2,"label":"..."}]`. Omit `n` when the dialog was not read (always so for Codex).
+2. Recommendation gains `headline` (max 28 full-width characters), `text` (drafted reply, max 120) and `look` (max 3 of `{path,line,why}`). The helper rejects a recommendation over these limits.
+3. Open slot gains `project` (git root name, worktree included) and `hold_until_ms`, both outside the digest.
+4. `hold_seconds` is now 6 h for Claude and 20 min for Codex, so an overnight Codex question leaves the deck before morning. Set both to 12 h. The reason for 20 min is not written down; ask the helper's author first.
+5. Questions an agent asks as plain text at the end of a turn raise no hook. They are not covered; count them in the coverage figure.
+
+## 2. Surface and size classes (points after app zoom; usable width = window minus safe area)
+- `render_answer_deck` beside `render_forward_sheet` in app.rs: `absolute().inset_0().occlude()`, `BACKGROUND`, decision area `SURFACE`. No animation.
+- Header 52: Close, "7 of 24" (plus "+2 new"), project / host / agent / waiting time, Later. Clear of `platform_window_controls`. No running clock.
+- Footer 44: Undo (while an answer is held), "2 sending, 1 problem", key hints only if `hardware_keyboard_attached()`.
+
+| Class | When | Evidence | Decision area |
+|---|---|---|---|
+| Wide | width >= 1100 and height >= 600 | left, rest of width | right column, 360 (340 below 1300) |
+| Stacked | 560-1099, or Wide too low | top | bottom panel 320: recommendation left half, choices right half |
+| Narrow | < 560 | top, wrapped, never sideways | bottom panel: headline (2 lines), confirm row 48, choices 48 high, action row 44 |
+- Do not use `compact_window` for this; it only triggers below 352. If the terminal's "Window too small" applies, show that and accept no answer.
+- Decision area, top to bottom, positions identical on every card: recommendation box 176 (reserved when empty); confirm row 56 (hint, confirm button or void notice); choices 60 high with 8 gaps, anchored to the bottom; action row 44 (Reply, Open terminal). Options with descriptions are 72 high. In Stacked, choices are 48.
+- The decision area never scrolls. Overflow becomes a "2 more choices" row that turns the page.
+- Typing mode (Reply open): the decision area shows only the target-choice chip 44, the field (44-132) and Send 52. Evidence shrinks to at least 96. Use the keyboard rect as the palette does (`palette_usable_viewport`).
+- Evidence: code 14 on 20 pt rows, body 15, smallest 13, via `text_points`. Rows are wrapped to the column count on a worker (CJK counts 2), keyed by digest and columns, drawn with `uniform_list` (new to this app). Prepare the next two cards early.
+- Do not put small `RED` text on `RAISED`. Diff rows keep + and -; risk is a word.
+
+## 3. Card anatomy
+Common order: marked lines, question in the agent's words, evidence, agent's last message (quoted, "The agent says", 2 lines, expandable).
+- Marked lines: up to 3 pinned verbatim with flag name and path:line, then "+4 more marked". The recommendation's `look` lines appear as "Claude points here", only if path and line exist in the card.
+- Always visible: project, host, agent, unseen-line count, `truncated`, visible marks for hidden characters. Never write "safe" or "no problems".
+- Recommendation box: "Claude suggests: <label>", headline, risk word, up to 3 lines of reason. A tap opens the full reason and `checked` in the evidence area. Empty box: "No recommendation yet". Drafted `text` is shown in full.
+- Choices: agent's order, exact label, keycap. The recommended one gets an accent border and the word "Suggested"; it never moves. Terminal-only labels are muted, with their number, not pressable.
+- `release` is not a numbered choice; Open terminal does it.
+
+| Type | Evidence | Decision |
+|---|---|---|
+| Command (Claude, Codex) | whole command, one segment per row at `&&`, `\|\|`, `;`, `\|` and newline; cwd | choices; a lasting one shows its full scope text |
+| Short diff (fits the pane) | path, +/- counts, whole diff | choices |
+| Long diff | file table, then hunks; lockfiles collapsed to name and counts unless marked | approving choice reads "Yes, 374 lines not seen" |
+| Plan | headings and `look` lines first, full plan below | choices; if text is required, the choice opens the field |
+| One question, one choice | question and all options in full | options 1-n; one press sends |
+| Several questions or multi-select | all questions in full, active one highlighted | active question's options; suggestions pre-ticked while the draft is untouched; button spells out "Send: SQLite; unit, e2e"; separate Cancel button |
+| Notice (trust, sign-in, no hook) | status line, host, terminal | Open terminal, Dismiss |
+| Unreadable or undelivered | what is known, what was chosen | Open terminal, Dismiss |
+- Claude's No without text asks the agent to stop and wait (contract). Its second line says "Asks the agent to stop". With a draft: "No, with the reason above".
+- Repeats: "Asked 5 times tonight" from `asked_tonight`. Settling once means the agent's own "don't ask again" choice, always two steps.
+
+## 4. Order and grouping (CHANGE: now oldest first)
+- Frozen at opening. Pass 1: commands, questions, short diffs. Pass 2: long diffs and plans. Then unreadable cards and notices. Quick first, because it frees the most agents if the owner stops midway.
+- Inside a pass: by project, oldest project first, oldest card first. Cards of one agent session keep creation order; if one is long, the later ones follow it into pass 2.
+- Byte-identical commands sit next to each other with "Same command as the last card, other folder". Each is answered separately.
+- New questions join the end of their pass. Returned cards come directly after the card on screen, never over it.
+
+## 5. Keys (no text field focused; fresh presses only, `is_held` ignored)
+| Key | Action |
+|---|---|
+| 1-9 | the agent's number `n`; without `n`, position among the drawn choices (outlined keycap). A terminal-only number does nothing. Sends, or ticks in a set |
+| Return | sends the suggestion as drawn, or the ticks in a set; on a two-step card only confirms an armed choice; dead without either |
+| Space / Shift-Space, Up / Down | evidence by page, by line. Never advances |
+| J / K | next / previous marked or pointed line |
+| Tab / Shift-Tab | next / previous question in a set |
+| X | Cancel on a question set |
+| Right / Left | later / back, without answering |
+| R, T | reply field; open terminal |
+| U or Cmd-Z | undo the held answer |
+| Escape | disarm, else close the field, else close the deck |
+| Cmd-J | open or close the deck; returns to the same card |
+- Cmd-J is unused in the pinned catalogue; Cmd-Shift-A belongs to AnnotateSelection there. Handle it beside `app_palette_key` in terminal_controls.rs with the same `command_priority_masked` check. Touch entries: status-bar chip, sidebar row, rail badge.
+- Treat full-width digits as ASCII. Kana layouts already fall back to US digits in herdr-uikit's keymap, so no Cmd-digit variants.
+- Reply field: new GPUI field of up to 4 wrapped lines on the `palette/field.rs` pattern; candidate bounds and drawing use the same shaped text. Return commits a conversion or adds a line and never sends. Cmd-Return or Send sends, only with nothing marked. Drafts stay with the question id.
+- `KeyOwner::AnswerDeck` in footer/keys.rs, also excluded in `terminal_owns_text_input`. On close, drop every key until all are released, so no digit reaches the terminal.
+
+## 6. Guards
+1. **Frozen front card** (CHANGE: today a changed card is redrawn in place, and a vanished one is replaced). A network event may only make the front card void, never swap it.
+2. **Capture at press-down** (CHANGE). GPUI delivers a tap's down and up together when the finger lifts, so `on_click` can answer a card that appeared under a resting finger. Answer buttons claim `TouchDragEvent` Started with `prevent_default` (as pane_controls.rs does) and store `Drawn` and the press. Release counts only on the same button with the same `Drawn`. Do the same for mouse down/up.
+3. **400 ms** (`GUARD`) from first paint to the press-down, not to the release. Earlier presses are dropped, not queued.
+4. **Two steps, two different actions** (CHANGE: today the same press twice). The choice arms for 6 s; then Return, or the confirm button in the confirm row, which says what is sent and why it asked. Needed for any approving answer when: the choice is `danger`; risk is high; hidden characters, `truncated` or unknown fields exist; a flag matches; a command was not fully painted; or a long diff or plan has no recommendation and was not fully painted. Refusals take one step.
+5. **Flags**, computed in yebisu: recursive or forced delete, reset, drop; push, publish, deploy, upload; force or history rewrite; pipe to an interpreter, eval, decode; sudo, recursive chmod, `--no-verify`; secret paths; paths outside cwd; edits to agent, hook or CI settings. A recommendation can add a step, never remove one. If over a third of real cards need two steps, narrow this list.
+6. **Late recommendation**: fills its box, clears an armed choice, never changes ticks the owner made; Return stays dead for 800 ms.
+7. **Text left behind**: a choice that takes no text is refused while the field holds text.
+8. `Drawn` carries host, link, slot, version, id and digest. The digest is recomputed from the parsed card, never copied.
+
+## 7. Delivery feedback
+- On a press the next card appears in the same frame. The answer is held 2 s with "Yes sent to orders-api. Undo", then queued once in the ledger. Undo brings that card back to the front.
+- If a reading shows the question changed during the hold, drop the answer without writing.
+- Closing the deck or opening a terminal queues held answers at once. Inactive changes nothing except cancelling a press. Background queues them inside the existing grace; without grace they are dropped and the cards return unanswered.
+- Footer counts held, sending, received, problem. `received` counts as delivered; `applied` may come much later and has no timeout.
+- Open terminal: for Codex, write `release` first (its dialog is hidden while the hook waits); for Claude, just open it.
+- End screen: answered, delivered, decided elsewhere, problems, time, kinds asked 3 or more times. It stays until closed; answer keys are dead; Return only shows new questions.
+
+## 8. Changed questions and failures
+| Event | Screen |
+|---|---|
+| Front card changed, decided elsewhere or released | text stays, grey, choices gone, confirm row: "This question changed. Nothing was sent." Next (Return or tap, after 400 ms). A new version comes next as its own card |
+| `Changed` / `Replaced` after sending | next card, "You answered Yes to an earlier version. Nothing was sent", changed parts named (`differences`) |
+| `NotSent` / `Returned` | same question again, with the reason |
+| `Late` (no `received` in 5 s) / `Unknown` | next card, "Not delivered. It may still arrive." Open terminal only; answerable again only after a fresh read shows it open. Never resent |
+| `Superseded` | no card; counted as decided elsewhere |
+| Link lost, or return from background | card readable, choices off, "Checking" until re-read. Same version, digest and link: on after 400 ms. New link: void, then a fresh card |
+| `hold_until_ms` within 5 min | "Returns to the terminal in 4 min" in the header |
+
+## 9. QA identifiers and state
+- Marks in qa_ax_ids.rs: `qa.deck.open`, `.close`, `.later`, `.undo`, `.evidence`, `.recommendation`, `.confirm`, `.next`, `.reply`, `.field`, `.send`, `.cancel`, `.terminal`, `.dismiss`, `.choice.1` to `.6`, `.option.1` to `.6`, `.ask.next`.
+- `qa.state.deck`: `{open, class, position, total, card (id prefix), version, type, phase, armed, two_step, flags, painted_rows, total_rows, held, sending, received, problems, last_result, ignored}`.
+- `phase`: `guard`, `ready`, `armed`, `typing`, `void`, `checking`, `end`. `last_result` uses the ledger's words. `ignored`: `stale`, `too_soon`, `nothing`, `incomplete`.
+- `presses` counts mouse down/up only, so claimed answer buttons should not raise it. Swift tests confirm by `deck.last_result` and `deck.phase`.
+- Must-pass tests: finger down on A, replace A by B, wait 500 ms, lift: no write (first show that plain `on_click` fails this). Also: held digit across two cards, digit held across close, change during the 2 s hold, background during the hold, late recommendation then Return.
+- Journal per card, no question text: type, project hash, first paint, first scroll, press-down, input kind, lines painted of total, suggestion followed, two-step reason, undo, outcome times.
+- Physical iPad only: digits with Japanese input on, conversion in the field, a resting thumb (GPUI tracks one touch per window, so it may block taps), the first tap after a fling (it only stops the scroll), diff scrolling.
+
+## 10. Cut, and why
+- One answer for several agents: same bytes in another folder can do something else; saves about 8 s by design 1's estimate.
+- Three lanes and a folded suggestion: the owner asked for the suggestion on every card; two steps cover the dangerous ones.
+- "Strongest reason against" and a second model pass: more reading and cost, benefit unproven here.
+- Practice cards with wrong suggestions: need the owner's consent first.
+- Own approval rules: the agent's "don't ask again" already settles a kind; the end screen shows candidates.
+- Hold-to-confirm and swipe answers: slow, or easy to trigger by accident.
+- Card list, search, running clock, left-hand setting: not needed for a first timed night; the setting also touches serial-merge settings UI.
+- Fold proofs (moves, renames) and shell effect summaries: large, and a wrong one hides a line.

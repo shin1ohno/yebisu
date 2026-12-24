@@ -656,6 +656,37 @@ pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
 /// The sidebar's first forward row (shell/sidebar/forward_row.rs): a tap
 /// opens a listening forward's page in Safari.
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";
+/// The answer deck (shell/deck): its entry points, the card's buttons and
+/// what surrounds them. A choice's identifier is its place on the card; the
+/// options of a question use the same ones.
+pub(crate) const FOOTER_DECK: &str = "qa.footer.deck";
+pub(crate) const RAIL_DECK: &str = "qa.rail.deck";
+pub(crate) const DECK_CLOSE: &str = "qa.deck.close";
+pub(crate) const DECK_CARD: &str = "qa.deck.card";
+pub(crate) const DECK_EVIDENCE: &str = "qa.deck.evidence";
+pub(crate) const DECK_RECOMMENDATION: &str = "qa.deck.recommendation";
+pub(crate) const DECK_CONFIRM: &str = "qa.deck.confirm";
+pub(crate) const DECK_CHOICE_1: &str = "qa.deck.choice.1";
+pub(crate) const DECK_CHOICE_2: &str = "qa.deck.choice.2";
+pub(crate) const DECK_CHOICE_3: &str = "qa.deck.choice.3";
+pub(crate) const DECK_CHOICE_4: &str = "qa.deck.choice.4";
+pub(crate) const DECK_CHOICE_5: &str = "qa.deck.choice.5";
+pub(crate) const DECK_CHOICE_6: &str = "qa.deck.choice.6";
+pub(crate) const DECK_SUBMIT: &str = "qa.deck.submit";
+pub(crate) const DECK_FIELD: &str = "qa.deck.field";
+pub(crate) const DECK_SEND_TEXT: &str = "qa.deck.send-text";
+pub(crate) const DECK_LEAVE_FIELD: &str = "qa.deck.leave-field";
+pub(crate) const DECK_TERMINAL: &str = "qa.deck.terminal";
+pub(crate) const DECK_PREVIOUS: &str = "qa.deck.previous";
+pub(crate) const DECK_LATER: &str = "qa.deck.later";
+pub(crate) const DECK_NEXT: &str = "qa.deck.next";
+pub(crate) const DECK_SHOW_NEW: &str = "qa.deck.show-new";
+pub(crate) const DECK_UNDO: &str = "qa.deck.undo";
+pub(crate) const DECK_REPLY: &str = "qa.deck.reply";
+pub(crate) const DECK_CANCEL: &str = "qa.deck.cancel";
+pub(crate) const DECK_MORE: &str = "qa.deck.more";
+pub(crate) const DECK_TAKE_BACK: &str = "qa.deck.take-back";
+pub(crate) const DECK_DISMISS: &str = "qa.deck.dismiss";
 /// Forward port… in a host row's long-press menu (shell/sidebar/long_press.rs).
 pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
 /// The touch-and-hold link card (terminal_links/menu.rs, option B): the card

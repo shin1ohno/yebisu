@@ -1,0 +1,951 @@
+//! Everything the owner presses (docs/answer-deck-screen.md, sections 2 and
+//! 3): the recommendation in an area of its own that no agent text can
+//! enter, the row that says what happens, and the choices from the bottom
+//! up. The area never scrolls, and each part keeps its place on every card.
+use super::{
+    tap::Tap,
+    view::{Class, Frame, Look, button, button_as},
+    words,
+};
+use crate::{
+    app::Smoke,
+    ask::{
+        deck::{
+            Content, Draft, Item, Standing, Target, Void,
+            press::{Numbered, Press, numbered, recommended},
+        },
+        model::{Card, Choice, Recommendation, Risk, Style, Then, Warning},
+    },
+    qa_ax::ids,
+    shell::{
+        style::{color, metric, radius, text, tint, weight},
+        text_size::TextPoints as _,
+    },
+};
+use gpui::{AnyElement, Context, Div, Rgba, Role, div, prelude::*, px, rgb};
+use std::time::Instant;
+
+const COLUMN: f32 = 360.;
+const NARROW_COLUMN: f32 = 340.;
+/// Below this width the column is the narrower one.
+const COLUMN_FROM: f32 = 1300.;
+const PANEL: f32 = 320.;
+/// A narrow window's panel takes at most this much of the height.
+const PANEL_SHARE: f32 = 0.62;
+const NARROW_PANEL: f32 = 396.;
+const RECOMMENDATION: f32 = 176.;
+const HEADLINE: f32 = 56.;
+const CONFIRM: f32 = 56.;
+const ACTIONS: f32 = metric::TOUCH;
+const CHOICE: f32 = 60.;
+const OPTION: f32 = 72.;
+const LOW_CHOICE: f32 = 48.;
+const GAP: f32 = metric::INLINE_GAP;
+const PADDING: f32 = metric::INSET;
+/// Beside the choices: what the terminal warns of, and paths outside.
+const ALERTS: f32 = 44.;
+const STEPS: f32 = metric::TOUCH;
+const KEYCAP: f32 = 24.;
+
+/// The QA mark of the button at place `index`.
+fn choice_mark(index: usize) -> Option<AnyElement> {
+    const LABEL: &str = "Choice";
+    match index {
+        0 => crate::qa_ax::mark(ids::DECK_CHOICE_1, LABEL),
+        1 => crate::qa_ax::mark(ids::DECK_CHOICE_2, LABEL),
+        2 => crate::qa_ax::mark(ids::DECK_CHOICE_3, LABEL),
+        3 => crate::qa_ax::mark(ids::DECK_CHOICE_4, LABEL),
+        4 => crate::qa_ax::mark(ids::DECK_CHOICE_5, LABEL),
+        5 => crate::qa_ax::mark(ids::DECK_CHOICE_6, LABEL),
+        _ => None,
+    }
+}
+
+/// What one button of the choices shows.
+struct Shown {
+    label: String,
+    detail: String,
+    lasting: bool,
+    picked: bool,
+    suggested: bool,
+}
+
+impl Smoke {
+    pub(super) fn deck_decision(
+        &mut self,
+        item: &Item,
+        frame: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let typing = self.shell.deck.deck.draft().typing.clone();
+        let area = div()
+            .id("answer-deck-decision")
+            .debug_selector(|| "answer-deck-decision".into())
+            .relative()
+            .flex_none()
+            .overflow_hidden()
+            .bg(rgb(color::SURFACE))
+            .border_color(rgb(color::RAISED));
+        let panel = match frame.class {
+            Class::Wide => 0.,
+            Class::Stacked => PANEL,
+            Class::Narrow => NARROW_PANEL.min(frame.body * PANEL_SHARE),
+        };
+        if let (Content::Question { card, .. }, Some(target)) = (&item.content, typing) {
+            let writing = self.deck_writing(card, &target, cx);
+            return match frame.class {
+                Class::Wide => area.border_l_1().w(px(column(frame.width))).h_full(),
+                Class::Stacked | Class::Narrow => area.border_t_1().w_full(),
+            }
+            .child(writing)
+            .into_any_element();
+        }
+        // The space between the buttons presses nothing.
+        let area = area.child(self.deck_tap(Tap::Nowhere, cx));
+        let confirm = self.deck_confirm_row(item, cx);
+        let actions = self.deck_actions(item, cx);
+        let column = |height: f32| {
+            div()
+                .flex()
+                .flex_col()
+                .h(px(height))
+                .gap(px(GAP))
+                .p(px(PADDING))
+        };
+        match frame.class {
+            Class::Wide => {
+                let fixed = RECOMMENDATION + CONFIRM + ACTIONS + 3. * GAP + 2. * PADDING;
+                let choices = self.deck_choices(item, frame, frame.body - fixed, cx);
+                area.border_l_1().w(px(column_width(frame))).h_full().child(
+                    column(frame.body)
+                        .child(self.deck_recommendation(item, RECOMMENDATION, cx))
+                        .child(confirm)
+                        .child(choices)
+                        .child(actions),
+                )
+            }
+            Class::Stacked => {
+                let choices =
+                    self.deck_choices(item, frame, panel - CONFIRM - GAP - 2. * PADDING, cx);
+                let height = panel - ACTIONS - GAP - 2. * PADDING;
+                area.border_t_1()
+                    .w_full()
+                    .h(px(panel))
+                    .flex()
+                    .child(
+                        column(panel)
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.deck_recommendation(item, height, cx))
+                            .child(actions),
+                    )
+                    .child(
+                        column(panel)
+                            .flex_1()
+                            .min_w_0()
+                            .child(confirm)
+                            .child(choices),
+                    )
+            }
+            Class::Narrow => {
+                let fixed = HEADLINE + CONFIRM + ACTIONS + 3. * GAP + 2. * PADDING;
+                let choices = self.deck_choices(item, frame, panel - fixed, cx);
+                area.border_t_1().w_full().h(px(panel)).child(
+                    column(panel)
+                        .child(self.deck_recommendation(item, HEADLINE, cx))
+                        .child(confirm)
+                        .child(choices)
+                        .child(actions),
+                )
+            }
+        }
+        .into_any_element()
+    }
+
+    /// The recommendation's own box; its place stays when there is none.
+    fn deck_recommendation(&self, item: &Item, height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let area = div()
+            .id("answer-deck-recommendation")
+            .debug_selector(|| "answer-deck-recommendation".into())
+            .relative()
+            .flex_none()
+            .h(px(height))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .p(px(metric::SMALL_INSET))
+            .rounded(px(radius::CARD))
+            .border_1();
+        let (Some(card), Some(made)) = (item.card(), item.recommendation()) else {
+            let empty = matches!(item.content, Content::Question { .. })
+                .then(|| words::text("answer-deck-recommendation-none"));
+            return area
+                .border_color(rgb(color::RAISED))
+                .text_color(rgb(color::MUTED))
+                .children(empty)
+                .into_any_element();
+        };
+        let short = height <= HEADLINE;
+        let high = card.risky() || made.risk == Risk::High;
+        let risk = if card.risky() { Risk::High } else { made.risk };
+        area.border_color(rgb(if high { color::YELLOW } else { color::ACCENT }))
+            .bg(rgb(color::BACKGROUND))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(metric::INLINE_GAP))
+                    .font_weight(weight::SEMIBOLD)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(color::ACCENT))
+                            .child(words::with(
+                                "answer-deck-suggests",
+                                "answer",
+                                &advice(card, made),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(if high { color::YELLOW } else { color::MUTED }))
+                            .child(words::risk(risk)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_points(text::SHEET_TITLE)
+                    .font_weight(weight::SEMIBOLD)
+                    .line_clamp(if short { 1 } else { 2 })
+                    .child(made.headline.clone()),
+            )
+            .when(!short && !made.text_shown.is_empty(), |area| {
+                area.child(
+                    div()
+                        .id("answer-deck-drafted")
+                        .debug_selector(|| "answer-deck-drafted".into())
+                        .text_color(rgb(color::TEXT))
+                        .child(format!("“{}”", made.text_shown)),
+                )
+            })
+            .when(!short, |area| {
+                area.child(
+                    div()
+                        .line_clamp(3)
+                        .text_color(rgb(color::MUTED))
+                        .child(made.reason.clone()),
+                )
+            })
+            .child(self.deck_tap(Tap::Reason, cx))
+            .children(crate::qa_ax::mark(
+                ids::DECK_RECOMMENDATION,
+                "Recommendation",
+            ))
+            .into_any_element()
+    }
+
+    /// One row that always says what comes next: the second step, why
+    /// nothing can be pressed, or what sends a set.
+    fn deck_confirm_row(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let deck = &self.shell.deck.deck;
+        let row = div()
+            .id("answer-deck-confirm-row")
+            .debug_selector(|| "answer-deck-confirm-row".into())
+            .flex_none()
+            .h(px(CONFIRM))
+            .flex()
+            .items_center()
+            .gap(px(GAP));
+        let line = |line: String, ink: u32| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_clamp(3)
+                .text_color(rgb(ink))
+                .child(line)
+        };
+        let Some(front) = deck.front() else {
+            return row.into_any_element();
+        };
+        match front.standing {
+            Standing::Checking => {
+                let host = self.setup.host_name(item.host()).display().to_owned();
+                return row
+                    .child(line(
+                        words::with("answer-deck-checking", "host", &host),
+                        color::YELLOW,
+                    ))
+                    .into_any_element();
+            }
+            Standing::Void(void) => {
+                let why = words::text(match void {
+                    Void::Changed => "answer-deck-void-changed",
+                    Void::Elsewhere => "answer-deck-void-elsewhere",
+                    Void::Gone => "answer-deck-void-gone",
+                });
+                return row
+                    .child(line(why, color::YELLOW))
+                    .child(
+                        button(
+                            "answer-deck-next",
+                            words::text("answer-deck-next"),
+                            Look::Main,
+                        )
+                        .child(self.deck_tap(Tap::Next, cx))
+                        .children(crate::qa_ax::mark(ids::DECK_NEXT, "Next")),
+                    )
+                    .into_any_element();
+            }
+            Standing::Live => {}
+        }
+        if let Some(armed) = deck.armed(Instant::now()) {
+            return row
+                .child(line(words::caution(armed.caution), color::YELLOW))
+                .child(
+                    button_as(
+                        "answer-deck-confirm".into(),
+                        "answer-deck-confirm",
+                        words::with("answer-deck-confirm", "choice", armed.answer_label()),
+                        Look::Confirm,
+                    )
+                    .max_w(gpui::relative(0.6))
+                    .overflow_hidden()
+                    .child(self.deck_tap(Tap::Press(Press::Confirm), cx))
+                    .children(crate::qa_ax::mark(ids::DECK_CONFIRM, "Confirm")),
+                )
+                .into_any_element();
+        }
+        if let Content::Undelivered { can_take_back, .. } = &item.content {
+            return row
+                .when(*can_take_back, |row| {
+                    row.child(
+                        button(
+                            "answer-deck-take-back",
+                            words::text("answer-deck-take-back"),
+                            Look::Main,
+                        )
+                        .child(self.deck_tap(Tap::TakeBack, cx))
+                        .children(crate::qa_ax::mark(ids::DECK_TAKE_BACK, "Take back")),
+                    )
+                })
+                .into_any_element();
+        }
+        let hint = self
+            .shell
+            .deck
+            .visit
+            .as_ref()
+            .and_then(|visit| visit.hint.clone());
+        let set = item
+            .card()
+            .filter(|card| item.drawn().is_some() && card.is_form() && !card.is_single());
+        if let Some(card) = set {
+            let ready = deck.draft().complete(card);
+            let look = if ready { Look::Main } else { Look::Quiet };
+            return row
+                .child(
+                    button(
+                        "answer-deck-submit",
+                        words::with("answer-deck-submit", "answers", &ticks(card, deck.draft())),
+                        look,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.deck_tap(Tap::Press(Press::Submit), cx))
+                    .children(crate::qa_ax::mark(ids::DECK_SUBMIT, "Send")),
+                )
+                .children(hint.map(|hint| line(hint, color::YELLOW)))
+                .into_any_element();
+        }
+        row.children(hint.map(|hint| {
+            line(hint, color::YELLOW)
+                .id("answer-deck-hint")
+                .debug_selector(|| "answer-deck-hint".into())
+        }))
+        .into_any_element()
+    }
+
+    /// The choices, from the bottom of `space` up. What does not fit is on
+    /// the next page.
+    fn deck_choices(
+        &self,
+        item: &Item,
+        frame: Frame,
+        space: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = div().flex_1().min_h_0().flex().flex_col().gap(px(GAP));
+        let live = self
+            .shell
+            .deck
+            .deck
+            .front()
+            .is_some_and(|front| front.standing == Standing::Live);
+        let card = match &item.content {
+            Content::Question { card, .. } if live => card,
+            _ => return base.into_any_element(),
+        };
+        let draft = self.shell.deck.deck.draft();
+        let page = self.shell.deck.visit.as_ref().map_or(0, |visit| visit.page);
+        let numbered = numbered(card, draft.active);
+        let alerts = alerts(card);
+        let steps = card.is_form() && card.question.asks.len() > 1;
+        let described = card.is_form()
+            && card
+                .question
+                .asks
+                .get(draft.active)
+                .is_some_and(|ask| ask.options.iter().any(|o| !o.description.is_empty()));
+        let height = match frame.class {
+            Class::Wide if described => OPTION,
+            Class::Wide => CHOICE,
+            Class::Stacked | Class::Narrow => LOW_CHOICE,
+        };
+        let mut left = space;
+        left -= if alerts.is_empty() { 0. } else { ALERTS + GAP };
+        left -= if steps { STEPS + GAP } else { 0. };
+        let fit = (((left + GAP) / (height + GAP)).floor() as usize).max(2);
+        let (from, to) = page_of(numbered.len(), fit, page);
+        let more = numbered.len() - (to - from);
+        let suggestion = item
+            .recommendation()
+            .and_then(|made| recommended(card, made));
+        let shown = numbered[from..to]
+            .iter()
+            .enumerate()
+            .map(|(place, button)| {
+                let shown = self.shown_choice(item, card, button, suggestion.as_ref());
+                self.deck_choice(from + place, button, shown, height, cx)
+            });
+        let shown = shown.collect::<Vec<_>>();
+        base.children((!alerts.is_empty()).then(|| {
+            div()
+                .id("answer-deck-alerts")
+                .debug_selector(|| "answer-deck-alerts".into())
+                .flex_none()
+                .max_h(px(ALERTS))
+                .overflow_hidden()
+                .pl(px(metric::SMALL_INSET))
+                .border_l_2()
+                .border_color(rgb(color::YELLOW))
+                .text_color(rgb(color::YELLOW))
+                .line_clamp(2)
+                .child(alerts.join(" · "))
+        }))
+        .child(div().flex_1())
+        .when(steps, |base| base.child(self.deck_steps(card, cx)))
+        .children(shown)
+        .when(more > 0, |base| {
+            base.child(
+                button(
+                    "answer-deck-more",
+                    words::count("answer-deck-more-choices", more),
+                    Look::Quiet,
+                )
+                .h(px(height))
+                .child(self.deck_tap(Tap::MoreChoices, cx))
+                .children(crate::qa_ax::mark(ids::DECK_MORE, "More choices")),
+            )
+        })
+        .into_any_element()
+    }
+
+    fn shown_choice(
+        &self,
+        item: &Item,
+        card: &Card,
+        button: &Numbered,
+        suggestion: Option<&crate::ask::model::Reply>,
+    ) -> Shown {
+        let draft = self.shell.deck.deck.draft();
+        match &button.press {
+            Press::Option { ask, option } => {
+                let asked = card.question.asks.get(*ask);
+                let shown = asked.and_then(|asked| asked.options.get(*option));
+                let suggested = suggestion
+                    .and_then(|reply| reply.answers.get(*ask))
+                    .is_some_and(|given| given.options.contains(option));
+                Shown {
+                    label: shown.map_or_else(String::new, |shown| shown.label.clone()),
+                    detail: shown.map_or_else(String::new, |shown| shown.description.clone()),
+                    lasting: false,
+                    picked: draft.picked(*ask, *option),
+                    suggested,
+                }
+            }
+            Press::Choice(key) => {
+                let Some(choice) = card.choice(key) else {
+                    return Shown {
+                        label: String::new(),
+                        detail: String::new(),
+                        lasting: false,
+                        picked: false,
+                        suggested: false,
+                    };
+                };
+                let suggested = suggestion.is_some_and(|reply| reply.choice == *key);
+                // What goes with it is written in the box above.
+                let drafted = suggested && choice.text;
+                let (unseen, _) = self.shell.deck.deck.unseen();
+                Shown {
+                    label: if drafted {
+                        words::text("answer-deck-tell-drafted")
+                    } else {
+                        choice.label.clone()
+                    },
+                    detail: detail(choice, drafted, unseen, item.recommendation().is_some()),
+                    lasting: choice.style == Style::Danger,
+                    picked: false,
+                    suggested,
+                }
+            }
+            _ => Shown {
+                label: String::new(),
+                detail: String::new(),
+                lasting: false,
+                picked: false,
+                suggested: false,
+            },
+        }
+    }
+
+    /// One of the agent's choices with the digit that presses it. A full
+    /// digit is the agent's own number, an outlined one only a place.
+    fn deck_choice(
+        &self,
+        place: usize,
+        button: &Numbered,
+        shown: Shown,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tap = Tap::Press(button.press.clone());
+        let armed = self
+            .shell
+            .deck
+            .deck
+            .armed(Instant::now())
+            .is_some_and(|armed| armed.press == button.press);
+        let fill = if armed || shown.picked || self.deck_is_down(&tap) {
+            Rgba::from(tint::SELECTED)
+        } else {
+            rgb(color::RAISED)
+        };
+        let edge = if armed || shown.lasting {
+            color::YELLOW
+        } else if shown.suggested || shown.picked {
+            color::ACCENT
+        } else {
+            color::SEPARATOR
+        };
+        let number = button.number;
+        let lines = if shown.detail.is_empty() { 2 } else { 1 };
+        div()
+            .id(("answer-deck-choice", place))
+            .debug_selector(move || format!("answer-deck-choice-{number}"))
+            .role(Role::Button)
+            .aria_label(shown.label.clone())
+            .aria_selected(shown.picked)
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(px(height))
+            .overflow_hidden()
+            .px(px(metric::SMALL_INSET))
+            .flex()
+            .items_center()
+            .gap(px(metric::ROW_GAP))
+            .rounded(px(radius::CONTROL))
+            .bg(fill)
+            .border_1()
+            .border_color(rgb(edge))
+            .child(keycap(number, button.own, shown.picked))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_points(text::NAME)
+                            .font_weight(weight::SEMIBOLD)
+                            .line_clamp(lines)
+                            .child(shown.label),
+                    )
+                    .children((!shown.detail.is_empty()).then(|| {
+                        div()
+                            .text_points(text::SECONDARY)
+                            .text_color(rgb(color::MUTED))
+                            .line_clamp(if height >= OPTION { 2 } else { 1 })
+                            .child(shown.detail)
+                    })),
+            )
+            .when(shown.suggested, |button| {
+                button.child(
+                    div()
+                        .flex_none()
+                        .text_points(text::SMALL)
+                        .text_color(rgb(color::ACCENT))
+                        .child(words::text("answer-deck-suggested")),
+                )
+            })
+            .child(self.deck_tap(tap, cx))
+            .children(choice_mark(place))
+            .into_any_element()
+    }
+
+    /// Which question of a set the options belong to.
+    fn deck_steps(&self, card: &Card, cx: &mut Context<Self>) -> AnyElement {
+        let draft = self.shell.deck.deck.draft();
+        let steps = card.question.asks.iter().enumerate().map(|(number, ask)| {
+            let active = number == draft.active;
+            let mark = if draft.answered(number) { "✓ " } else { "" };
+            let name = if ask.header.is_empty() {
+                (number + 1).to_string()
+            } else {
+                ask.header.clone()
+            };
+            div()
+                .id(("answer-deck-step", number))
+                .debug_selector(move || format!("answer-deck-step-{number}"))
+                .role(Role::Tab)
+                .aria_selected(active)
+                .relative()
+                .h_full()
+                .min_w(px(metric::TOUCH))
+                .px(px(metric::SMALL_INSET))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::CONTROL))
+                .when(active, |step| step.bg(Rgba::from(tint::SELECTED)))
+                .child(div().truncate().child(format!("{mark}{name}")))
+                .child(self.deck_tap(Tap::ShowAsk(number), cx))
+        });
+        div()
+            .id("answer-deck-steps")
+            .debug_selector(|| "answer-deck-steps".into())
+            .flex_none()
+            .h(px(STEPS))
+            .flex()
+            .overflow_hidden()
+            .children(steps)
+            .into_any_element()
+    }
+
+    /// The ways that are no choice of the agent.
+    fn deck_actions(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let deck = &self.shell.deck.deck;
+        let live = deck
+            .front()
+            .is_some_and(|front| front.standing == Standing::Live);
+        let drafted = self
+            .shell
+            .deck
+            .drafts
+            .get(&item.key)
+            .is_some_and(|words| !words.trim().is_empty())
+            || self.deck_field_has_words(cx);
+        let reply = (live && deck.reply_target().is_some()).then(|| {
+            let label = words::text(if drafted {
+                "answer-deck-reply-kept"
+            } else {
+                "answer-deck-reply"
+            });
+            button("answer-deck-reply", label, Look::Quiet)
+                .child(self.deck_tap(Tap::Reply, cx))
+                .children(crate::qa_ax::mark(ids::DECK_REPLY, "Reply"))
+        });
+        let cancel = self.deck_cancel().filter(|_| live).map(|press| {
+            button(
+                "answer-deck-cancel",
+                words::text("answer-deck-cancel"),
+                Look::Quiet,
+            )
+            .child(self.deck_tap(Tap::Press(press), cx))
+            .children(crate::qa_ax::mark(ids::DECK_CANCEL, "Cancel"))
+        });
+        let question = matches!(item.content, Content::Question { .. });
+        let dismiss = (!question).then(|| {
+            button(
+                "answer-deck-dismiss",
+                words::text("answer-deck-dismiss"),
+                Look::Quiet,
+            )
+            .child(self.deck_tap(Tap::Dismiss, cx))
+            .children(crate::qa_ax::mark(ids::DECK_DISMISS, "Dismiss"))
+        });
+        let terminal = item.terminal().is_some().then(|| {
+            let look = if question { Look::Quiet } else { Look::Main };
+            button(
+                "answer-deck-terminal",
+                words::text("answer-deck-open-terminal"),
+                look,
+            )
+            .child(self.deck_tap(Tap::Terminal, cx))
+            .children(crate::qa_ax::mark(ids::DECK_TERMINAL, "Open terminal"))
+        });
+        let nowhere = (question && terminal.is_none()).then(|| {
+            let attach = item.card().map_or("", |card| card.attach.as_str());
+            let line = if attach.is_empty() {
+                words::text("answer-deck-no-terminal")
+            } else {
+                words::with("answer-deck-attach", "command", attach)
+            };
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_clamp(2)
+                .text_points(text::SECONDARY)
+                .text_color(rgb(color::MUTED))
+                .child(line)
+        });
+        div()
+            .id("answer-deck-actions")
+            .flex_none()
+            .h(px(ACTIONS))
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .children(reply)
+            .children(cancel)
+            .children(dismiss)
+            .children(terminal)
+            .children(nowhere)
+            .into_any_element()
+    }
+
+    fn deck_field_has_words(&self, cx: &Context<Self>) -> bool {
+        self.shell
+            .deck
+            .visit
+            .as_ref()
+            .is_some_and(|visit| !visit.field.read(cx).text().trim().is_empty())
+    }
+
+    /// The text field with what it goes to and the button that sends it.
+    fn deck_writing(&self, card: &Card, target: &Target, cx: &mut Context<Self>) -> AnyElement {
+        let Some(visit) = &self.shell.deck.visit else {
+            return div().into_any_element();
+        };
+        let goes_to = match target {
+            Target::Ask(place) => card
+                .question
+                .asks
+                .get(*place)
+                .map(|ask| ask.question.clone())
+                .unwrap_or_default(),
+            Target::Choice(key) => card
+                .choice(key)
+                .map(|choice| choice.label.clone())
+                .unwrap_or_default(),
+        };
+        let field = visit.field.clone();
+        let hint = visit.hint.clone();
+        field.update(cx, |field, cx| {
+            field.set_placeholder(words::text("answer-deck-text"), cx);
+        });
+        // Around the field every touch is claimed; the field itself takes
+        // its own.
+        let strip = |tap: AnyElement| {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(GAP))
+                .child(tap)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .p(px(PADDING))
+            .child(
+                strip(self.deck_tap(Tap::Nowhere, cx))
+                    .h(px(metric::TOUCH))
+                    .child(
+                        div()
+                            .id("answer-deck-target")
+                            .debug_selector(|| "answer-deck-target".into())
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(2)
+                            .text_color(rgb(color::ACCENT))
+                            .child(goes_to),
+                    )
+                    .child(
+                        button(
+                            "answer-deck-leave-field",
+                            words::text("answer-deck-leave-field"),
+                            Look::Plain,
+                        )
+                        .child(self.deck_tap(Tap::LeaveField, cx))
+                        .children(crate::qa_ax::mark(ids::DECK_LEAVE_FIELD, "Choices")),
+                    ),
+            )
+            .child(field)
+            .child(
+                strip(self.deck_tap(Tap::Nowhere, cx))
+                    .h(px(metric::TOUCH + GAP))
+                    .child(
+                        button(
+                            "answer-deck-send-text",
+                            words::text("answer-deck-send-text"),
+                            Look::Main,
+                        )
+                        .child(self.deck_tap(Tap::Press(Press::Text), cx))
+                        .children(crate::qa_ax::mark(ids::DECK_SEND_TEXT, "Send text")),
+                    )
+                    .children(hint.map(|hint| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(rgb(color::YELLOW))
+                            .child(hint)
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+fn column(width: f32) -> f32 {
+    if width < COLUMN_FROM {
+        NARROW_COLUMN
+    } else {
+        COLUMN
+    }
+}
+
+fn column_width(frame: Frame) -> f32 {
+    column(frame.width)
+}
+
+/// Which of `count` choices page `page` shows when `fit` rows fit: with more
+/// than fit, one row turns the page.
+fn page_of(count: usize, fit: usize, page: usize) -> (usize, usize) {
+    if count <= fit {
+        return (0, count);
+    }
+    let size = fit - 1;
+    let pages = count.div_ceil(size);
+    let from = page % pages * size;
+    (from, (from + size).min(count))
+}
+
+fn keycap(number: u8, own: bool, picked: bool) -> Div {
+    let label = if picked {
+        "✓".to_owned()
+    } else if number <= 9 {
+        number.to_string()
+    } else {
+        String::new()
+    };
+    div()
+        .flex_none()
+        .size(px(KEYCAP))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::BADGE))
+        .text_points(text::SECONDARY)
+        .map(|cap| {
+            if own {
+                cap.bg(rgb(color::SLATE)).text_color(rgb(color::TEXT))
+            } else {
+                cap.border_1()
+                    .border_color(rgb(color::SLATE))
+                    .text_color(rgb(color::MUTED))
+            }
+        })
+        .child(label)
+}
+
+/// What the button says below the choice's own words.
+fn detail(choice: &Choice, drafted: bool, unseen: usize, advised: bool) -> String {
+    if choice.style == Style::Danger {
+        return if choice.grants.is_empty() {
+            words::text("answer-deck-lasting")
+        } else {
+            choice.grants.join("; ")
+        };
+    }
+    if choice.approves() && unseen > 0 && !advised {
+        return words::count("answer-deck-choice-unseen", unseen);
+    }
+    match choice.then {
+        Then::Stops => words::text("answer-deck-stops"),
+        _ if choice.text && !drafted => words::text("answer-deck-write"),
+        _ => String::new(),
+    }
+}
+
+/// What belongs beside the choices: what only the terminal says, and where
+/// the call reaches.
+fn alerts(card: &Card) -> Vec<String> {
+    let mut lines = card
+        .question
+        .warnings
+        .iter()
+        .map(|warning| match warning {
+            Warning::OutsideProject(path) => words::with("answer-deck-outside", "path", path),
+            Warning::OtherDirectory(path) => {
+                words::with("answer-deck-other-directory", "path", path)
+            }
+            Warning::Other(code, path) => format!("{code}: {path}"),
+        })
+        .collect::<Vec<_>>();
+    lines.extend(
+        card.terminal_says
+            .iter()
+            .map(|line| words::with("answer-deck-terminal-says", "line", line)),
+    );
+    lines
+}
+
+/// The recommended answer in words: the choice, or a form's answers.
+fn advice(card: &Card, made: &Recommendation) -> String {
+    if made.answers.is_empty() {
+        return card
+            .choice(&made.choice)
+            .map(|choice| choice.label.clone())
+            .unwrap_or_default();
+    }
+    let answers = made.answers.iter().zip(&card.question.asks);
+    let words = answers.map(|(given, ask)| {
+        let options = given.options.iter().filter_map(|at| ask.options.get(*at));
+        let own = (!given.text.trim().is_empty())
+            .then(|| format!("“{}”", crate::ask::text::line(&given.text, 60).text));
+        options
+            .map(|option| option.label.clone())
+            .chain(own)
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    words.collect::<Vec<_>>().join("; ")
+}
+
+/// A set's answers so far, `…` where there is none.
+fn ticks(card: &Card, draft: &Draft) -> String {
+    let answers = card.question.asks.iter().enumerate().map(|(place, ask)| {
+        let options = ask.options.iter().enumerate();
+        let picked = options
+            .filter(|(option, _)| draft.picked(place, *option))
+            .map(|(_, option)| option.label.clone());
+        let own = draft.own(place).map(|own| format!("“{own}”"));
+        let words = picked.chain(own).collect::<Vec<_>>();
+        if words.is_empty() {
+            "…".to_owned()
+        } else {
+            words.join(", ")
+        }
+    });
+    answers.collect::<Vec<_>>().join("; ")
+}
+
+#[cfg(test)]
+#[path = "decision_tests.rs"]
+mod tests;

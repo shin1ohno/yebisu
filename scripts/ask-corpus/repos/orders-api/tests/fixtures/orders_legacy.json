@@ -1,0 +1,4 @@
+[
+  {"id": "2024-0911-01", "tax_included": true, "paid": 3300, "lines": [{"sku": "TEA-1", "quantity": 3, "unit_price": 1100}]},
+  {"id": "2024-1220-07", "tax_included": true, "paid": 6050, "lines": [{"sku": "POT-3", "quantity": 1, "unit_price": 5500}, {"sku": "CUP-2", "quantity": 1, "unit_price": 550}]}
+]

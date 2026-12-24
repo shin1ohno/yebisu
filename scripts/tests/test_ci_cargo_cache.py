@@ -17,6 +17,8 @@ TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check-ios', 'check-mac-tests', 'layout-smoke']
 # Compile without a cache: a cold Linux build takes about 2 minutes, and an entry would evict macOS ones from the 10 GB.
 UNCACHED_JOBS = ['check-linux', 'p12-mutations', 'layout-mutations']
+# Read another job's entry and save none, for the same reason: the job, and whose entry it reads.
+READING_JOBS = {'deck-check': 'simulator-smoke'}
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -65,8 +67,16 @@ def problems(workflow, testflight):
     found = []
     every = jobs(workflow)
     compiling = sorted(name for name, job in every.items() if TOOLCHAIN in job)
-    if compiling != sorted(RUST_JOBS + UNCACHED_JOBS):
-        found.append(f'jobs that install Rust are {compiling}, expected {sorted(RUST_JOBS + UNCACHED_JOBS)}')
+    expected = sorted([*RUST_JOBS, *UNCACHED_JOBS, *READING_JOBS])
+    if compiling != expected:
+        found.append(f'jobs that install Rust are {compiling}, expected {expected}')
+    for name, owner in READING_JOBS.items():
+        job, owned = every.get(name, ''), every.get(owner, '')
+        if 'uses: actions/cache@' in job:
+            found.append(f'{name}: saves a cache')
+        inputs = [re.findall(r'uses: actions/cache/restore@.*\n        with:\n((?:          .*\n)+)', text) for text in (job, owned)]
+        if len(inputs[0]) != 1 or inputs[0] != [text.replace('${{ github.job }}', owner) for text in inputs[1]]:
+            found.append(f"{name}: does not restore {owner}'s entry")
     found += [f'{name}: uses a cache' for name in UNCACHED_JOBS if 'actions/cache' in every.get(name, '')]
     cache_steps = {}
     for name in RUST_JOBS:
@@ -216,6 +226,13 @@ class NegativeControls(unittest.TestCase):
         job = jobs(CI)['check-linux']
         cached = job.replace('      - name: Fetch\n', '      - uses: actions/cache@' + 'a' * 40 + ' # v6.1.0\n      - name: Fetch\n')
         self.assert_caught(CI.replace(job, cached), 'check-linux: uses a cache')
+
+    def test_a_reading_job_that_saves_or_reads_its_own_entry_is_caught(self):
+        job = jobs(CI)['deck-check']
+        saving = job.replace('uses: actions/cache/restore@', 'uses: actions/cache@')
+        self.assert_caught(CI.replace(job, saving), 'deck-check: saves a cache')
+        own = job.replace('-simulator-smoke-', '-${{ github.job }}-')
+        self.assert_caught(CI.replace(job, own), "deck-check: does not restore simulator-smoke's entry")
 
     def test_a_cache_in_testflight_is_caught(self):
         self.assertEqual(problems(CI, TESTFLIGHT), [])

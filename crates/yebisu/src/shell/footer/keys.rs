@@ -23,6 +23,7 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    AnswerDeck,
 }
 
 impl Smoke {
@@ -33,6 +34,8 @@ impl Smoke {
             KeyOwner::HostsSheet
         } else if self.forward_sheet_open() {
             KeyOwner::ForwardSheet
+        } else if self.answer_deck_open() {
+            KeyOwner::AnswerDeck
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
         } else {
@@ -46,12 +49,13 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, the answer deck
+    /// nor New space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
+            && !self.answer_deck_open()
             && !self.new_space_open()
     }
 
@@ -83,7 +87,7 @@ impl Smoke {
     }
 
     /// What every sheet over a terminal does before it takes the keys.
-    fn take_terminal_input(&mut self) {
+    pub(in crate::shell) fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }
