@@ -40,7 +40,6 @@ RELEASED = ("            for held in std::mem::take(&mut self.held) {\n"
 LET_GO = "                    .push(to, Item::Key(stroke, Phase::Release), true);\n            }\n        }\n"
 TYPED = ("            let text = text.to_owned();\n            self.hold(\n                &stroke.key,\n"
          "                Claim::Typed {\n                    place: Place::Terminal(to.clone()),\n")
-REFUSED = ("                    refuse(Why::FieldRefused, out);\n                    self.remember(text);\n")
 
 CASES = (
     Case("F01", 0, ((OUTBOX, "                    out.push(Effect::Send(target.clone(), entry.item));\n",
@@ -86,7 +85,7 @@ CASES = (
     Case("F15", 1, (
         (CORE, "        if let Some(text) = self.lift_marked(&old) {\n",
          "        if let Some(text) = self.lift_marked(&old).or(Some(String::new())) {\n"),
-        (CORE, "            if !(self.by_hardware && self.world.options.text_is_late) {\n", "            if false {\n"))),
+        (CORE, "            if !self.world.options.text_is_late {\n", "            if false {\n"))),
     Case("F15", 2, ((CORE, SYNC_END, SYNC_END.replace("        self.ask(&mut out);\n",
         "        if self.world.dest == Dest::Gone {\n            self.settled = None;\n        }\n"
         "        self.ask(&mut out);\n")),)),
@@ -134,8 +133,10 @@ CASES = (
         "        let open = |id: &LayerId| world.layers.last().is_some_and(|layer| layer.id == *id);\n"),)),
     Case("F40", 0, ((NATIVE, "                Place::Field(id) => self.insert_in_field(id, range, &text, &mut out),\n",
         "                Place::Field(_) => {}\n"),)),
-    Case("F41", 0, ((NATIVE, "                if !self.takes(id, text) {\n" + REFUSED,
-        "                if !by_hardware || !self.takes(id, text) {\n" + REFUSED),)),
+    Case("F41", 0, ((NATIVE, "            let place = self.typed_at(&text);\n            if place != self.place {\n",
+        "            if self.awaited.is_empty() && matches!(self.place, Place::Field(_)) {\n"
+        "                refuse(Why::FieldRefused, &mut out);\n                self.remember(&text);\n                return out;\n            }\n"
+        "            let place = self.typed_at(&text);\n            if place != self.place {\n"),)),
     Case("F42", 0, ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
         "                Place::Field(id) => match self.world.dest.clone() {\n"
         "                    crate::world::Dest::Live(target) if stroke.mods.has(Mods::CONTROL) => {\n"
