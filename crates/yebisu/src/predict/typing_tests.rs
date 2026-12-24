@@ -373,6 +373,8 @@ fn another_destination_and_a_reconnect_drop_every_guess(cx: &mut TestAppContext)
             .marks(this.typing.now() + 500 * MS)
             .is_empty()
     }));
+    // Read first: a disconnect may overtake keys that are still in the writer.
+    assert_eq!(desk.sent(), ["x", "l", "s"]);
     // The connection is replaced while guesses wait.
     let generation = desk.with(|this, _| this.terminal.link.reset());
     desk.with(|this, cx| {
@@ -389,7 +391,7 @@ fn another_destination_and_a_reconnect_drop_every_guess(cx: &mut TestAppContext)
                 .is_none()
         );
     });
-    assert_eq!(desk.sent(), ["x", "l", "s"], "a key was sent again");
+    assert!(desk.sent().is_empty(), "a key was sent again");
 }
 
 /// Everything but the painter and the IME reads the confirmed frame.
@@ -440,11 +442,15 @@ fn selection_and_links_read_the_confirmed_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_setting_off_paints_the_confirmed_frame_only(cx: &mut TestAppContext) {
     let mut desk = Desk::echoing(cx);
+    desk.text("k");
+    assert!(!desk.plain(), "precondition: a guess is drawn");
     desk.with(|this, cx| {
         this.typing.at_once = false;
         cx.notify();
     });
     desk.cx.run_until_parked();
+    assert!(desk.plain(), "switching it off takes the guess away");
+    desk.caret_is_painted_at(3, 0);
     let look = |desk: &mut Desk<'_>| {
         let quads = desk.cx.update(|window, _| window.painted_quads());
         quads
@@ -464,7 +470,7 @@ fn the_setting_off_paints_the_confirmed_frame_only(cx: &mut TestAppContext) {
         assert_eq!(this.typing.report.tally, counted);
         assert!(this.typing.timer.is_none());
     });
-    assert_eq!(desk.sent(), ["x", "l", "s"]);
+    assert_eq!(desk.sent(), ["x", "k", "l", "s"]);
 }
 
 /// Input that takes another way to the server changes the line by an unknown
