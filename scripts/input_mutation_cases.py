@@ -99,10 +99,10 @@ CASES = (
         "        if echo == Some(false) && !self.telling && !self.native.keys_down {\n"),)),
     Case("F27", 0, (
         (PRESS, "        out.push(Effect::EndSelection);\n"
-                "        if let Some(text) = stroke.plain_text(options.option_is_alt) {\n",
-         "        if stroke.plain_text(options.option_is_alt).is_none() {\n"
+                "        if let Some(text) = stroke.plain_text(option_is_alt) {\n",
+         "        if stroke.plain_text(option_is_alt).is_none() {\n"
          "            out.push(Effect::EndSelection);\n        }\n"
-         "        if let Some(text) = stroke.plain_text(options.option_is_alt) {\n"),
+         "        if let Some(text) = stroke.plain_text(option_is_alt) {\n"),
         (NATIVE, "        out.push(Effect::EndSelection);\n        self.send(to, Item::Text(text.into()), true, out);\n",
          "        self.send(to, Item::Text(text.into()), true, out);\n"))),
     Case("F30", 0, (UNKNOWN_IS_NEW,)),
@@ -150,8 +150,8 @@ CASES = (
     Case("F46", 0, ((PRESS, "        match keys.route(self.place.kind(), &stroke) {\n",
         "        let route = if at_terminal {\n            keys.route(self.place.kind(), &stroke)\n"
         "        } else {\n            Route::Type\n        };\n        match route {\n"),)),
-    Case("F47", 1, ((PRESS, "            stroke.mods = stroke.mods.with(std::mem::take(&mut self.latch));\n",
-        "            stroke.mods = stroke.mods.with(self.latch);\n"
+    Case("F47", 1, ((PRESS, "            latched = std::mem::take(&mut self.latch);\n",
+        "            latched = self.latch;\n"
         "            if stroke.text.is_some() {\n                self.latch = Mods::NONE;\n            }\n"),)),
     Case("F48", 0, ((NATIVE, "        if keys.armed() || !self.latch.is_empty() {\n            if let Some(stroke)",
         "        if !self.latch.is_empty() {\n            if let Some(stroke)"),)),

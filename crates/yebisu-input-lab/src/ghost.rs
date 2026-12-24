@@ -67,8 +67,8 @@ pub struct Token {
     /// The place that showed the cursor. `None`: no cursor was shown.
     pub spot: Option<Spot>,
     pub state: State,
-    /// Control was latched on the key band: it is to arrive with it, and any
-    /// other character without.
+    /// It was typed with Control, or with Control latched on the key band,
+    /// and is to arrive the same way.
     pub control: bool,
 }
 
@@ -138,7 +138,7 @@ impl Ghost {
         }
     }
 
-    /// The turn of a key that waited has come: it acts where the cursor is
+    /// The turn of a Control chord that waited has come: it acts where the cursor is
     /// now, in the order it was pressed. `None`: the input source uses it.
     pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
         let what = What::Key(key);
@@ -154,7 +154,7 @@ impl Ghost {
                     what,
                     spot,
                     state,
-                    control: false,
+                    control: true,
                 },
             );
         }
@@ -230,13 +230,13 @@ impl Ghost {
                 let key = name(&stroke.key);
                 match phase {
                     Phase::Press | Phase::Repeat => {
+                        let control = stroke.mods.has(Mods::CONTROL);
                         // A letter with a latched modifier is a key here.
                         match stroke.text.as_deref().and_then(|text| text.chars().next()) {
                             Some(char) => {
-                                let control = stroke.mods.has(Mods::CONTROL);
                                 self.arrive(term, What::Char(char), control, faults);
                             }
-                            None => self.arrive(term, What::Key(key), false, faults),
+                            None => self.arrive(term, What::Key(key), control, faults),
                         }
                     }
                     Phase::Release => {}
