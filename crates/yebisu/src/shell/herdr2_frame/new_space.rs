@@ -22,17 +22,18 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Eq, PartialEq)]
-struct HostChoice {
-    name: HostName,
-    kinds: Vec<HerdrKind>,
+pub(super) struct HostChoice {
+    pub(super) name: HostName,
+    pub(super) kinds: Vec<HerdrKind>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Chooser {
-    hosts: Vec<HostChoice>,
-    choice: Option<(usize, HerdrKind)>,
-    selected_host: Option<usize>,
-    checking: bool,
+    pub(super) hosts: Vec<HostChoice>,
+    pub(super) choice: Option<(usize, HerdrKind)>,
+    pub(super) selected_host: Option<usize>,
+    /// The selected host is being asked for its Herdrs.
+    pub(super) checking: bool,
     error: Option<String>,
     focus: Option<gpui::FocusHandle>,
 }
@@ -45,7 +46,7 @@ impl Chooser {
         }
     }
 
-    fn select_host(&mut self, index: usize) {
+    pub(super) fn select_host(&mut self, index: usize) {
         self.error = None;
         self.selected_host = Some(index);
         self.choice = self
@@ -94,6 +95,11 @@ impl Chooser {
         if let Some(next) = next {
             self.select_kind(next);
         }
+    }
+
+    fn position(&self, host: &str) -> Option<usize> {
+        let mut hosts = self.hosts.iter();
+        hosts.position(|choice| choice.name.destination() == host)
     }
 
     /// The check of host `index` answered. It only adds to what is shown: a
@@ -231,7 +237,6 @@ impl Smoke {
 
     fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.herdr2.new_space = None;
-        self.shell.herdr2.host_probe.take();
         self.return_keys_to_terminal(window, cx);
     }
 
@@ -358,13 +363,18 @@ impl Smoke {
 
     fn select_new_space_host(&mut self, index: usize, cx: &mut Context<Self>) {
         let state = &mut self.shell.herdr2;
-        // The check of the host picked before is dropped.
-        state.host_probe.take();
         let Some(chooser) = state.new_space.as_mut() else {
             return;
         };
-        chooser.select_host(index);
         chooser.checking = false;
+        let Some(host) = chooser.hosts.get_mut(index) else {
+            return;
+        };
+        // An answer that came while another host was picked counts too.
+        let known = state.known_kinds.of(host.name.destination());
+        host.kinds.extend_from_slice(known);
+        host.kinds = new_space_choices(&host.kinds);
+        chooser.select_host(index);
         let Some(host) = chooser.hosts.get_mut(index) else {
             return;
         };
@@ -375,25 +385,41 @@ impl Smoke {
             return;
         }
         let destination = host.name.destination().to_owned();
-        let Some(worker) = check::start(state, &destination, cx) else {
+        let now = cx.background_executor().now();
+        if state.known_kinds.fresh(&destination, now) {
             return;
-        };
+        }
+        // Asking starts programs on the host: one check of it runs at a time,
+        // and one that runs is waited for, also in a panel opened anew.
+        if !state.host_checks.contains_key(&destination) {
+            let Some(worker) = check::start(state, &destination, cx) else {
+                return;
+            };
+            let host = destination.clone();
+            let task = cx.spawn(async move |weak, cx| {
+                let result = worker.await;
+                let _ = weak.update(cx, |this, cx| this.host_checked(&host, result, cx));
+            });
+            state.host_checks.insert(destination, task);
+        }
         if let Some(chooser) = state.new_space.as_mut() {
             chooser.checking = true;
         }
-        state.host_probe = Some(cx.spawn(async move |weak, cx| {
-            let result = worker.await;
-            let _ = weak.update(cx, |this, cx| {
-                let state = &mut this.shell.herdr2;
-                if let Ok(kinds) = &result {
-                    state.known_kinds.record(&destination, kinds);
-                }
-                if let Some(chooser) = state.new_space.as_mut() {
-                    chooser.finish_check(index, result);
-                }
-                cx.notify();
-            });
-        }));
+    }
+
+    fn host_checked(&mut self, host: &str, result: Checked, cx: &mut Context<Self>) {
+        let state = &mut self.shell.herdr2;
+        state.host_checks.remove(host);
+        if let Ok(kinds) = &result {
+            let now = cx.background_executor().now();
+            state.known_kinds.record(host, kinds, now);
+        }
+        if let Some(chooser) = state.new_space.as_mut()
+            && let Some(index) = chooser.position(host)
+        {
+            chooser.finish_check(index, result);
+        }
+        cx.notify();
     }
 
     fn new_herdr1_space(&mut self, host: &str, cx: &mut Context<Self>) {
