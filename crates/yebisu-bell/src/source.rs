@@ -2,6 +2,7 @@
 //! reports to the origin with [`SourceEvent`], in order, and it alone hands an
 //! accepted answer to the agent.
 
+use std::path::PathBuf;
 use tokio::sync::oneshot;
 use yebisu_bell_core::{
     ask::Ask,
@@ -103,4 +104,11 @@ pub enum SourceEvent {
     },
     /// Changes may have been missed: every open question of this source ends.
     Gap { source: SourceName },
+    /// The absolute folder the agent of an open episode works in, sent after
+    /// its `Asked`. Without it, working-tree changes need a known terminal.
+    Folder {
+        source: SourceName,
+        episode: Episode,
+        folder: PathBuf,
+    },
 }
