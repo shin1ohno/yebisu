@@ -35,7 +35,9 @@ mod line;
 mod overlay;
 mod rtt;
 mod screen;
+mod shell;
 mod sym;
+mod trust;
 mod wrap;
 
 pub use counters::{BUCKETS_MS, Counters};

@@ -1,7 +1,7 @@
 //! What this connection has shown about its programs: which prompts echo,
 //! and which kinds of edit came out as guessed. Hashes and counts only.
 
-use crate::{Key, Named, grid::Grid, line::Line};
+use crate::{Key, Named, grid::Grid, line::Line, trust::Trust};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -15,6 +15,7 @@ const RETRY: u32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Edit {
     // keep-sorted start
+    Accept,
     Backspace,
     BackspaceInside,
     Delete,
@@ -179,6 +180,8 @@ fn asks_secrets(program: &str) -> bool {
 pub(crate) struct Prompt {
     pub(crate) id: u64,
     pub(crate) trusted: bool,
+    /// Set where the rules of `trust.rs` decide instead of `trusted`.
+    pub(crate) trust: Option<Trust>,
 }
 
 /// `modes` are the hint's terminal modes: a shell's own prompt and a command
@@ -192,11 +195,12 @@ pub(crate) fn prompt(
 ) -> Prompt {
     let mut hasher = DefaultHasher::new();
     modes.hash(&mut hasher);
-    if insert_mode(grid) {
+    if insert_mode(grid, grid.caret.map_or(0, |caret| caret.y)) {
         "insert".hash(&mut hasher);
         return Prompt {
             id: hasher.finish(),
             trusted: true,
+            trust: None,
         };
     }
     let text: String = line
@@ -219,12 +223,13 @@ pub(crate) fn prompt(
     Prompt {
         id: hasher.finish(),
         trusted: end.is_some() && !program.is_some_and(asks_secrets),
+        trust: None,
     }
 }
 
 /// Vim's own mode line, on one of the last two rows.
-fn insert_mode(grid: &Grid) -> bool {
-    (grid.rows.saturating_sub(2)..grid.rows).any(|y| {
+pub(crate) fn insert_mode(grid: &Grid, caret: u16) -> bool {
+    (grid.rows.saturating_sub(2).max(caret + 1)..grid.rows).any(|y| {
         let text = grid.row_text(y);
         let text = text.trim_start();
         text.starts_with("-- INSERT")

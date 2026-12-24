@@ -4,7 +4,7 @@
 use super::{Engine, typed_style};
 use crate::{
     Key, Style,
-    apply::{State, apply},
+    apply::State,
     boxed::{self, Edge, Shape},
     boxfind::{self, field},
     boxkeys::{self, press},
@@ -34,6 +34,7 @@ pub(super) fn prompt(field: &Field) -> Option<Prompt> {
     Some(Prompt {
         id: hasher.finish(),
         trusted: true,
+        trust: None,
     })
 }
 
@@ -69,7 +70,7 @@ impl Engine {
     ) -> (Option<Edit>, Option<State>) {
         let style = typed_style(state);
         let Some(shape) = shape(field) else {
-            return apply(state, key, style);
+            return self.pressed_in_line(state, key, style);
         };
         let style = match self.grid.outside.letters {
             Some(letters) if style == Style::default() => letters,

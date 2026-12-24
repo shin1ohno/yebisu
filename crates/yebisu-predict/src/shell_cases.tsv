@@ -1,0 +1,848 @@
+bash	ctrl+w	"quoted  a c++ 	14	"quoted  a  	11
+bash	ctrl+b	src/main.rs  	13	src/main.rs  	12
+bash	alt+f	"quotedx=1*.pyit's 	19	"quotedx=1*.pyit's 	19
+bash	ctrl+right	\n 	3	\n 	3
+bash	right	e2 {z}{z} *.py it's 	20	e2 {z}{z} *.py it's 	20
+bash	left	&&  [x]echo 50%  	17	&&  [x]echo 50%  	16
+bash	ctrl+b	foo_bar \n| ;	6	foo_bar \n| ;	5
+bash	alt+right	foo::bar  	10	foo::bar  	10
+bash	ctrl+k	*.py(y) a-b git  ; x=1  	24	*.py(y) a-b git  ; x=1  	24
+bash	ctrl+f	>out| 50%a  \n  	4	>out| 50%a  \n  	5
+bash	ctrl+f	# ~/dir a.b.c  words" 	22	# ~/dir a.b.c  words" 	22
+bash	ctrl+a	"quoted	2	"quoted	0
+bash	alt+f	a.b.c	5	a.b.c	5
+bash	alt+right	>out  x=1 a,b  %d  *.py 	24	>out  x=1 a,b  %d  *.py 	24
+bash	ctrl+a	%d @host a.b.c	12	%d @host a.b.c	0
+bash	delete	*.py 42>out ; c++	17	*.py 42>out ; c++	17
+bash	alt+left	git 	4	git 	0
+bash	delete	;  ; src/main.rs --long-opt %d 	10	;  ; src/min.rs --long-opt %d 	10
+bash	alt+right	ls  ; x=1  ~/dir  it's  	24	ls  ; x=1  ~/dir  it's  	24
+bash	ctrl+left	{z}  src/main.rs words" git 	10	{z}  src/main.rs words" git 	9
+bash	ctrl+a	%d "quoted	10	%d "quoted	0
+bash	home	--long-opt$HOME  ~/dir git a.b.c 50% 	37	--long-opt$HOME  ~/dir git a.b.c 50% 	0
+bash	right	$HOME ;  @host  50% 	16	$HOME ;  @host  50% 	17
+bash	ctrl+u	(y) 	4		0
+bash	right	%dx=1	3	%dx=1	4
+bash	right	|50%50% foo::bar  	2	|50%50% foo::bar  	3
+bash	ctrl+f	@host \n 	2	@host \n 	3
+bash	ctrl+k	(y) echo e2 a.b.c 	18	(y) echo e2 a.b.c 	18
+bash	right	a-b 	4	a-b 	4
+bash	ctrl+h	x=1 	4	x=1	3
+bash	alt+d	it's 	5	it's 	5
+bash	alt+left	c++a,b 	7	c++a,b 	5
+bash	ctrl+b	e2 foo::bar 	12	e2 foo::bar 	11
+bash	ctrl+left	x=1 42 	7	x=1 42 	4
+bash	ctrl+h	@host [x]  50% 	15	@host [x]  50%	14
+bash	backspace	ls 	3	ls	2
+bash	ctrl+b	a.b.c && $HOME  ; $HOME echo 	29	a.b.c && $HOME  ; $HOME echo 	28
+bash	right	| foo_bar a.b.c it's &&  	25	| foo_bar a.b.c it's &&  	25
+bash	ctrl+left	~/dir 50% src/main.rs src/main.rs #foo_bar  	44	~/dir 50% src/main.rs src/main.rs #foo_bar  	39
+bash	ctrl+k	src/main.rs@host 	5	src/m	5
+bash	ctrl+a	"quoted 50%  50% 	1	"quoted 50%  50% 	0
+bash	alt+right	echoc++ @host %d 	17	echoc++ @host %d 	17
+bash	alt+left	~/dir "quoted 42 $HOME %d 	26	~/dir "quoted 42 $HOME %d 	24
+bash	ctrl+f	a,b @host 	3	a,b @host 	4
+bash	ctrl+w	~/dir src/main.rs  git {z} 50%  	32	~/dir src/main.rs  git {z} 	27
+bash	alt+f	src/main.rs 	12	src/main.rs 	12
+bash	alt+d	50% x=1 	5	50% x 	5
+bash	ctrl+h	"quoted  ;  | && | # 	21	"quoted  ;  | && | #	20
+bash	ctrl+e	echo  a-becho 	14	echo  a-becho 	14
+bash	backspace	e2 #\n 	6	e2 #\ 	5
+bash	ctrl+b	@host a-b && a,b >out 50%	25	@host a-b && a,b >out 50%	24
+bash	ctrl+right	%da,b echo  @host  (y) --long-opt 	25	%da,b echo  @host  (y) --long-opt 	29
+bash	ctrl+k	{z} 	4	{z} 	4
+bash	alt+left	foo_bar $HOME 	6	foo_bar $HOME 	4
+bash	ctrl+w	--long-opt 	3	ong-opt 	0
+bash	left	42 ls c++ {z} 	14	42 ls c++ {z} 	13
+bash	alt+backspace	a,b	2	b	0
+bash	alt+left	a"quoted  a git"quoted  a 	21	a"quoted  a git"quoted  a 	16
+bash	home	a-b &&  words" ls foo::bar ;  	30	a-b &&  words" ls foo::bar ;  	0
+bash	ctrl+w	a-b *.py  	9	a-b  	4
+bash	ctrl+left	c++  ~/dir >out  	17	c++  ~/dir >out  	12
+bash	alt+b	foo_bar  foo_bar  echo 42 	24	foo_bar  foo_bar  echo 42 	23
+bash	ctrl+left	foo::bar foo_bar | 	19	foo::bar foo_bar | 	13
+bash	alt+d	git 	4	git 	4
+bash	ctrl+d	e2  $HOME  it's 	12	e2  $HOME  i's 	12
+bash	ctrl+d	|  >outsrc/main.rs	18	|  >outsrc/main.rs	18
+bash	delete	echo %dc++ words"  	19	echo %dc++ words"  	19
+bash	ctrl+u	a.b.c 	3	.c 	0
+bash	ctrl+right	$HOME  {z}	7	$HOME  {z}	9
+bash	alt+f	[x] 	4	[x] 	4
+bash	end	42 (y) it's 	12	42 (y) it's 	12
+bash	ctrl+d	| # 	0	 # 	0
+bash	ctrl+w	~/dir >outit's  42 --long-opt	29	~/dir >outit's  42 	19
+bash	ctrl+h	>out 	5	>out	4
+bash	ctrl+right	a.b.c 	0	a.b.c 	1
+bash	alt+backspace	it's*.py a.b.c 	15	it's*.py a.b.	13
+bash	alt+d	#	1	#	1
+bash	ctrl+u	a.b.c e2 e2 src/main.rs  	7	2 e2 src/main.rs  	0
+bash	ctrl+b	ls \n 	1	ls \n 	0
+bash	ctrl+w	>outwords" ; words"words" 	23	>outwords" ; s" 	13
+bash	alt+left	$HOME %d a	10	$HOME %d a	9
+bash	alt+d	words" #~/dir  it'sa.b.c 	25	words" #~/dir  it'sa.b.c 	25
+bash	backspace	ls	2	l	1
+bash	right	{z} %d  --long-opt $HOME e2 	26	{z} %d  --long-opt $HOME e2 	27
+bash	delete	foo_bar $HOME |src/main.rs 50%  	32	foo_bar $HOME |src/main.rs 50%  	32
+bash	right	42%d 	3	42%d 	4
+bash	ctrl+left	| foo_bar 	10	| foo_bar 	6
+bash	backspace	|  words" x=1	13	|  words" x=	12
+bash	alt+b	@host--long-opt c++  >out a-b 	30	@host--long-opt c++  >out a-b 	28
+bash	ctrl+k	42 | foo_bar "quoted e2  	25	42 | foo_bar "quoted e2  	25
+bash	alt+left	*.py$HOME >out%d 	17	*.py$HOME >out%d 	15
+bash	ctrl+a	(y) echo 	9	(y) echo 	0
+bash	ctrl+u	\n 	3		0
+bash	ctrl+u	foo_bar 	0	foo_bar 	0
+bash	alt+backspace	words" --long-opt 	18	words" --long-	14
+bash	ctrl+a	*.py 	2	*.py 	0
+bash	alt+b	e2  src/main.rs  it's --long-opt 	33	e2  src/main.rs  it's --long-opt 	29
+bash	alt+right	42 foo::bare242 a.b.c 50% 	26	42 foo::bare242 a.b.c 50% 	26
+bash	alt+d	words" ~/dir  	14	words" ~/dir  	14
+bash	ctrl+u	c++  %dls e2 *.py #	17	 #	0
+bash	ctrl+k	foo_bar x=1 	12	foo_bar x=1 	12
+bash	ctrl+w	git foo_bar foo_bar foo_bar >out c++ 	37	git foo_bar foo_bar foo_bar >out 	33
+bash	left	x=1 foo_bar 	12	x=1 foo_bar 	11
+bash	alt+b	&&  42 ; 	9	&&  42 ; 	4
+bash	home	50%  [x]git  git  @host 	24	50%  [x]git  git  @host 	0
+bash	ctrl+f	a.b.c [x] e2 @host [x] 	23	a.b.c [x] e2 @host [x] 	23
+bash	ctrl+u	it's  ;42words" 	10	ords" 	0
+bash	ctrl+f	src/main.rs  	2	src/main.rs  	3
+bash	end	a-b {z} 	8	a-b {z} 	8
+bash	end	@host (y)| 	11	@host (y)| 	11
+bash	ctrl+w	"quoted *.py e2 ~/dir 	22	"quoted *.py e2 	16
+bash	ctrl+h	{z} ls  e2 50% 	15	{z} ls  e2 50%	14
+bash	backspace	--long-opt 42a.b.c ~/dir	21	--long-opt 42a.b.c ~dir	20
+bash	alt+d	; 	1	;	1
+bash	end	ls 	3	ls 	3
+bash	ctrl+u	--long-opt *.py  @host 	23		0
+bash	ctrl+right	echo %d	7	echo %d	7
+bash	ctrl+right	; *.py %d  	11	; *.py %d  	11
+bash	alt+f	"quoted a-b src/main.rs	19	"quoted a-b src/main.rs	20
+bash	alt+d	ls a.b.c [x] --long-opt"quoted it's  	37	ls a.b.c [x] --long-opt"quoted it's  	37
+bash	ctrl+f	words"src/main.rs*.py a,b @host 	25	words"src/main.rs*.py a,b @host 	26
+bash	alt+backspace	a,b a,b c++ls |  a,b 	7	a,b a, c++ls |  a,b 	6
+bash	alt+left	echo >out gitfoo_bar --long-opt%d  	35	echo >out gitfoo_bar --long-opt%d  	32
+bash	alt+backspace	$HOME --long-opt &&  @host	26	$HOME --long-opt &&  @	22
+bash	alt+b	e2 \n [x] 	5	e2 \n [x] 	4
+bash	ctrl+e	foo::bar; a,b && | 	19	foo::bar; a,b && | 	19
+bash	left	\n  c++a  *.py 	15	\n  c++a  *.py 	14
+bash	ctrl+left	ac++a-b"quotedsrc/main.rs 	25	ac++a-b"quotedsrc/main.rs 	23
+bash	alt+f	--long-opt foo_bar  	20	--long-opt foo_bar  	20
+bash	alt+b	*.py42 	7	*.py42 	2
+bash	left	e2	2	e2	1
+bash	left	@host x=1  #  echo a-b	22	@host x=1  #  echo a-b	21
+bash	ctrl+b	\n src/main.rs  a.b.c ls  	26	\n src/main.rs  a.b.c ls  	25
+bash	alt+right	x=1 %d 	3	x=1 %d 	6
+bash	ctrl+left	it's >out src/main.rs \n  {z} a 	32	it's >out src/main.rs \n  {z} a 	30
+bash	alt+f	src/main.rs  *.py words"  a >out(y)  	37	src/main.rs  *.py words"  a >out(y)  	37
+bash	delete	words"  %d  (y) && foo::bar &&	30	words"  %d  (y) && foo::bar &&	30
+bash	end	| 	2	| 	2
+bash	home	[x] 	4	[x] 	0
+bash	backspace	a,b c++ c++a,b  ~/dir *.py	25	a,b c++ c++a,b  ~/dir *.y	24
+bash	left	~/dir a.b.c src/main.rs [x] ;  	31	~/dir a.b.c src/main.rs [x] ;  	30
+bash	ctrl+h	--long-opt {z} "quoted 	23	--long-opt {z} "quoted	22
+bash	delete	git foo_bar a,ba.b.c foo::bar  	3	gitfoo_bar a,ba.b.c foo::bar  	3
+bash	ctrl+a	42 && 	6	42 && 	0
+bash	ctrl+b	foo_bar	2	foo_bar	1
+bash	ctrl+e	42	0	42	2
+bash	end	"quoted 	8	"quoted 	8
+bash	ctrl+d	(y) %d >out a-b >out  	10	(y) %d >ou a-b >out  	10
+bash	delete	ls  ~/dir 	10	ls  ~/dir 	10
+bash	ctrl+d	$HOME  --long-opt  git 	23	$HOME  --long-opt  git 	23
+bash	ctrl+k	42  --long-opt 	15	42  --long-opt 	15
+bash	ctrl+f	a \n  [x] 42 >out  	19	a \n  [x] 42 >out  	19
+bash	ctrl+k	[x]  words" [x] git  	11	[x]  words"	11
+bash	alt+backspace	a,b it's $HOME~/dir*.py ls 	4	a,it's $HOME~/dir*.py ls 	2
+bash	backspace	words" 	2	wrds" 	1
+bash	alt+f	|  \n |"quoted 	15	|  \n |"quoted 	15
+bash	ctrl+h	git $HOME  #  foo_bar foo_bar	0	git $HOME  #  foo_bar foo_bar	0
+bash	home	50% 	1	50% 	0
+bash	alt+b	~/dir>out  \n %d  	18	~/dir>out  \n %d  	15
+bash	alt+backspace	foo::bar--long-opt  	20	foo::bar--long-	15
+bash	left	ls  	4	ls  	3
+bash	backspace	#\na-b 	7	#\na-b	6
+bash	ctrl+e	a,b c++ c++e2@host  	20	a,b c++ c++e2@host  	20
+bash	end	;  ls @host --long-opt  >out	8	;  ls @host --long-opt  >out	28
+bash	end	~/dir  a,b  	0	~/dir  a,b  	12
+bash	ctrl+a	;	1	;	0
+bash	ctrl+right	50% git echo @host  {z}	23	50% git echo @host  {z}	23
+bash	ctrl+e	a-b a #foo_bar  a	17	a-b a #foo_bar  a	17
+bash	ctrl+h	it's ls  	3	its ls  	2
+bash	home	words" a-b 	11	words" a-b 	0
+bash	alt+backspace	x=1 c++  &&  	13	x=1 	4
+bash	ctrl+e	\n a-b {z} 	6	\n a-b {z} 	11
+bash	delete	@host e2; x=1 	14	@host e2; x=1 	14
+bash	ctrl+e	&&(y)a e2	9	&&(y)a e2	9
+bash	alt+right	>out words"echo ls  a,b 	24	>out words"echo ls  a,b 	24
+bash	alt+right	42 a,b  a,b c++ ls 	10	42 a,b  a,b c++ ls 	11
+bash	ctrl+e	*.py|  it's | >out \n 	22	*.py|  it's | >out \n 	22
+bash	ctrl+right	&& (y) it's a-b 	2	&& (y) it's a-b 	5
+bash	home	(y)  42 	8	(y)  42 	0
+bash	home	src/main.rs  echo  $HOME\nx=1	26	src/main.rs  echo  $HOME\nx=1	0
+bash	alt+b	$HOME \n ~/dir  --long-opt [x] 	31	$HOME \n ~/dir  --long-opt [x] 	28
+bash	ctrl+d	42 |  42 \n  50%  	18	42 |  42 \n  50%  	18
+bash	ctrl+d	foo::bar 	3	foo:bar 	3
+bash	ctrl+d	e2  a.b.c	9	e2  a.b.c	9
+zsh	ctrl+w	"quoted  a c++ 	14	"quoted  a  	11
+zsh	ctrl+b	src/main.rs  	13	src/main.rs  	12
+zsh	alt+f	"quotedx=1*.pyit's 	19	"quotedx=1*.pyit's 	19
+zsh	ctrl+right	\n 	3	\n ;5C	6
+zsh	right	e2 {z}{z} *.py it's 	20	e2 {z}{z} *.py it's 	20
+zsh	left	&&  [x]echo 50%  	17	&&  [x]echo 50%  	16
+zsh	ctrl+b	foo_bar \n| ;	6	foo_bar \n| ;	5
+zsh	alt+right	foo::bar  	10	foo::bar  ;3C	13
+zsh	ctrl+k	*.py(y) a-b git  ; x=1  	24	*.py(y) a-b git  ; x=1  	24
+zsh	alt+f	テスト  #  src/main.rs (y)  \n $HOME  	0	テスト  #  src/main.rs (y)  \n $HOME  	5
+zsh	alt+backspace	a-b "quoted it's 日本語 ls  it's 	30	a-b "quoted it's 日本語 ls  it'	28
+zsh	ctrl+f	>out| 50%a  \n  	4	>out| 50%a  \n  	5
+zsh	ctrl+f	# ~/dir a.b.c  words" 	22	# ~/dir a.b.c  words" 	22
+zsh	ctrl+a	"quoted	2	"quoted	0
+zsh	alt+f	a.b.c	5	a.b.c	5
+zsh	alt+right	>out  x=1 a,b  %d  *.py 	24	>out  x=1 a,b  %d  *.py ;3C	27
+zsh	ctrl+a	%d @host a.b.c	12	%d @host a.b.c	0
+zsh	delete	*.py 42>out ; c++	17	*.py 42>out ; c++~	18
+zsh	alt+right	テスト  日本語 	9	テスト  日本語 ;3C	12
+zsh	alt+left	git 	4	git ;3D	7
+zsh	delete	;  ; src/main.rs --long-opt %d 	10	;  ; src/m~ain.rs --long-opt %d 	11
+zsh	alt+right	ls  ; x=1  ~/dir  it's  	24	ls  ; x=1  ~/dir  it's  ;3C	27
+zsh	ctrl+left	{z}  src/main.rs words" git 	10	{z}  src/m;5Dain.rs words" git 	13
+zsh	ctrl+a	%d "quoted	10	%d "quoted	0
+zsh	home	--long-opt$HOME  ~/dir git a.b.c 50% 	37	--long-opt$HOME  ~/dir git a.b.c 50% 	37
+zsh	right	$HOME ;  @host  50% 	16	$HOME ;  @host  50% 	17
+zsh	ctrl+u	(y) 	4		0
+zsh	right	%dx=1	3	%dx=1	4
+zsh	ctrl+b	%d \n テスト foo::bar --long-opt	29	%d \n テスト foo::bar --long-opt	28
+zsh	right	|50%50% foo::bar  	2	|50%50% foo::bar  	3
+zsh	ctrl+f	@host \n 	2	@host \n 	3
+zsh	ctrl+k	(y) echo e2 a.b.c 	18	(y) echo e2 a.b.c 	18
+zsh	ctrl+u	$HOME  日本語 #  	14		0
+zsh	alt+left	e2# café ; src/main.rs git 	10	e2# café ;;3D src/main.rs git 	13
+zsh	right	a-b 	4	a-b 	4
+zsh	ctrl+h	x=1 	4	x=1	3
+zsh	alt+d	it's 	5	it's 	5
+zsh	alt+left	c++a,b 	7	c++a,b ;3D	10
+zsh	ctrl+b	e2 foo::bar 	12	e2 foo::bar 	11
+zsh	alt+left	日本語 42 {z} &&café 	17	日本語 42 {z} &&café;3D 	20
+zsh	ctrl+left	x=1 42 	7	x=1 42 ;5D	10
+zsh	ctrl+h	@host [x]  50% 	15	@host [x]  50%	14
+zsh	backspace	ls 	3	ls	2
+zsh	ctrl+b	a.b.c && $HOME  ; $HOME echo 	29	a.b.c && $HOME  ; $HOME echo 	28
+zsh	alt+b	a-b[x]テスト foo_bar  it's foo::bar  	34	a-b[x]テスト foo_bar  it's foo::bar  	29
+zsh	right	| foo_bar a.b.c it's &&  	25	| foo_bar a.b.c it's &&  	25
+zsh	ctrl+left	~/dir 50% src/main.rs src/main.rs #foo_bar  	44	~/dir 50% src/main.rs src/main.rs #foo_bar  ;5D	47
+zsh	ctrl+k	src/main.rs@host 	5	src/m	5
+zsh	ctrl+a	"quoted 50%  50% 	1	"quoted 50%  50% 	0
+zsh	ctrl+a	日本語 git $HOME --long-opt  (y)a 	31	日本語 git $HOME --long-opt  (y)a 	0
+zsh	alt+right	echoc++ @host %d 	17	echoc++ @host %d ;3C	20
+zsh	ctrl+e	日本語  a,b  	10	日本語  a,b  	10
+zsh	alt+left	~/dir "quoted 42 $HOME %d 	26	~/dir "quoted 42 $HOME %d ;3D	29
+zsh	ctrl+f	a,b @host 	3	a,b @host 	4
+zsh	ctrl+w	~/dir src/main.rs  git {z} 50%  	32	~/dir src/main.rs  git {z} 	27
+zsh	alt+f	src/main.rs 	12	src/main.rs 	12
+zsh	alt+d	50% x=1 	5	50% x 	5
+zsh	ctrl+h	"quoted  ;  | && | # 	21	"quoted  ;  | && | #	20
+zsh	ctrl+e	echo  a-becho 	14	echo  a-becho 	14
+zsh	ctrl+w	--long-opt [x] テスト 	19	--long-opt [x] 	15
+zsh	backspace	e2 #\n 	6	e2 #\ 	5
+zsh	alt+right	$HOME a,b \n words"  café 	26	$HOME a,b \n words"  café ;3C	29
+zsh	ctrl+d	42  テスト %d# words" echo 	9	42  テスト %# words" echo 	9
+zsh	ctrl+b	&&  e2 \n テスト 	9	&&  e2 \n テスト 	8
+zsh	alt+backspace	テスト 42~/dir 	1	スト 42~/dir 	0
+zsh	ctrl+b	@host a-b && a,b >out 50%	25	@host a-b && a,b >out 50%	24
+zsh	alt+backspace	テスト  #  e2 	11	テスト  #  	8
+zsh	ctrl+right	%da,b echo  @host  (y) --long-opt 	25	%da,b echo  @host  (y) --;5Clong-opt 	28
+zsh	ctrl+k	{z} 	4	{z} 	4
+zsh	alt+left	foo_bar $HOME 	6	foo_ba;3Dr $HOME 	9
+zsh	ctrl+w	--long-opt 	3	ong-opt 	0
+zsh	left	42 ls c++ {z} 	14	42 ls c++ {z} 	13
+zsh	ctrl+b	テストテスト café a ~/dir  	0	テストテスト café a ~/dir  	0
+zsh	alt+f	日本語  >out a,b 	3	日本語  >out a,b 	5
+zsh	alt+backspace	a,b	2	b	0
+zsh	alt+left	a"quoted  a git"quoted  a 	21	a"quoted  a git"quote;3Dd  a 	24
+zsh	home	a-b &&  words" ls foo::bar ;  	30	a-b &&  words" ls foo::bar ;  	30
+zsh	ctrl+w	a-b *.py  	9	a-b  	4
+zsh	ctrl+left	c++  ~/dir >out  	17	c++  ~/dir >out  ;5D	20
+zsh	alt+b	foo_bar  foo_bar  echo 42 	24	foo_bar  foo_bar  echo 42 	23
+zsh	ctrl+left	foo::bar foo_bar | 	19	foo::bar foo_bar | ;5D	22
+zsh	alt+d	git 	4	git 	4
+zsh	ctrl+d	e2  $HOME  it's 	12	e2  $HOME  i's 	12
+zsh	ctrl+d	|  >outsrc/main.rs	18	|  >outsrc/main.rs	18
+zsh	delete	echo %dc++ words"  	19	echo %dc++ words"  ~	20
+zsh	ctrl+u	a.b.c 	3		0
+zsh	ctrl+right	$HOME  {z}	7	$HOME  ;5C{z}	10
+zsh	alt+f	[x] 	4	[x] 	4
+zsh	end	42 (y) it's 	12	42 (y) it's 	12
+zsh	ctrl+d	| # 	0	 # 	0
+zsh	delete	--long-opt  foo_bar ls  日本語  >out [x] 	38	--long-opt  foo_bar ls  日本語  >out [x] ~	39
+zsh	ctrl+w	~/dir >outit's  42 --long-opt	29	~/dir >outit's  42 	19
+zsh	ctrl+h	>out 	5	>out	4
+zsh	ctrl+right	a.b.c 	0	;5Ca.b.c 	3
+zsh	alt+backspace	it's*.py a.b.c 	15	it's*.py 	9
+zsh	alt+d	#	1	#	1
+zsh	alt+right	foo::bar  [x] café *.py;  café 	8	foo::bar;3C  [x] café *.py;  café 	11
+zsh	ctrl+u	a.b.c e2 e2 src/main.rs  	7		0
+zsh	ctrl+w	>outwords" ; words"words" 	23	>outwords" ; words"s" 	19
+zsh	alt+left	$HOME %d a	10	$HOME %d a;3D	13
+zsh	alt+d	words" #~/dir  it'sa.b.c 	25	words" #~/dir  it'sa.b.c 	25
+zsh	alt+d	x=1 テスト foo_bar	15	x=1 テスト foo_bar	15
+zsh	ctrl+u	{z}*.py  *.pyテスト  a-b 	8		0
+zsh	backspace	ls	2	l	1
+zsh	right	{z} %d  --long-opt $HOME e2 	26	{z} %d  --long-opt $HOME e2 	27
+zsh	delete	foo_bar $HOME |src/main.rs 50%  	32	foo_bar $HOME |src/main.rs 50%  ~	33
+zsh	backspace	x=1 $HOME  [x] 日本語 ;42 	23	x=1 $HOME  [x] 日本語 ;42	22
+zsh	right	42%d 	3	42%d 	4
+zsh	ctrl+left	| foo_bar 	10	| foo_bar ;5D	13
+zsh	backspace	|  words" x=1	13	|  words" x=	12
+zsh	alt+b	@host--long-opt c++  >out a-b 	30	@host--long-opt c++  >out a-b 	26
+zsh	ctrl+k	42 | foo_bar "quoted e2  	25	42 | foo_bar "quoted e2  	25
+zsh	ctrl+d	日本語foo_bar a ; 	4	日本語fo_bar a ; 	4
+zsh	ctrl+a	(y) echo 	9	(y) echo 	0
+zsh	ctrl+u	\n 	3		0
+zsh	ctrl+u	foo_bar 	0		0
+zsh	alt+backspace	words" --long-opt 	18	words" 	7
+zsh	ctrl+a	*.py 	2	*.py 	0
+zsh	alt+b	e2  src/main.rs  it's --long-opt 	33	e2  src/main.rs  it's --long-opt 	22
+zsh	alt+right	42 foo::bare242 a.b.c 50% 	26	42 foo::bare242 a.b.c 50% ;3C	29
+zsh	alt+d	words" ~/dir  	14	words" ~/dir  	14
+zsh	ctrl+u	c++  %dls e2 *.py #	17		0
+zsh	ctrl+k	foo_bar x=1 	12	foo_bar x=1 	12
+zsh	ctrl+w	git foo_bar foo_bar foo_bar >out c++ 	37	git foo_bar foo_bar foo_bar >out 	33
+zsh	left	x=1 foo_bar 	12	x=1 foo_bar 	11
+zsh	alt+b	&&  42 ; 	9	&&  42 ; 	7
+zsh	home	50%  [x]git  git  @host 	24	50%  [x]git  git  @host 	24
+zsh	ctrl+f	a.b.c [x] e2 @host [x] 	23	a.b.c [x] e2 @host [x] 	23
+zsh	ctrl+f	src/main.rs  	2	src/main.rs  	3
+zsh	end	a-b {z} 	8	a-b {z} 	8
+zsh	end	@host (y)| 	11	@host (y)| 	11
+zsh	ctrl+h	{z} ls  e2 50% 	15	{z} ls  e2 50%	14
+zsh	ctrl+left	# テスト  café 日本語 x=1  	21	# テスト  café 日本語 x=1  ;5D	24
+zsh	alt+d	--long-opt  テスト  words" e2  {z} café	36	--long-opt  テスト  words" e2  {z} café	36
+zsh	backspace	--long-opt 42a.b.c ~/dir	21	--long-opt 42a.b.c ~dir	20
+zsh	end	ls 	3	ls 	3
+zsh	ctrl+right	echo %d	7	echo %d;5C	10
+zsh	ctrl+right	; *.py %d  	11	; *.py %d  ;5C	14
+zsh	alt+f	"quoted a-b src/main.rs	19	"quoted a-b src/main.rs	23
+zsh	ctrl+f	words"src/main.rs*.py a,b @host 	25	words"src/main.rs*.py a,b @host 	26
+zsh	ctrl+k	café $HOME  a,b	14	café $HOME  a,	14
+zsh	alt+backspace	a,b a,b c++ls |  a,b 	7	a,b a, c++ls |  a,b 	6
+zsh	alt+backspace	$HOME --long-opt &&  @host	26	$HOME --long-opt &&  @	22
+zsh	alt+b	e2 \n [x] 	5	e2 \n [x] 	4
+zsh	ctrl+e	foo::bar; a,b && | 	19	foo::bar; a,b && | 	19
+zsh	left	\n  c++a  *.py 	15	\n  c++a  *.py 	14
+zsh	ctrl+left	ac++a-b"quotedsrc/main.rs 	25	ac++a-b"quotedsrc/main.rs;5D 	28
+zsh	alt+f	--long-opt foo_bar  	20	--long-opt foo_bar  	20
+zsh	alt+b	*.py42 	7	*.py42 	0
+zsh	left	e2	2	e2	1
+zsh	left	@host x=1  #  echo a-b	22	@host x=1  #  echo a-b	21
+zsh	delete	words"  %d  (y) && foo::bar &&	30	words"  %d  (y) && foo::bar &&~	31
+zsh	end	| 	2	| 	2
+zsh	home	[x] 	4	[x] 	4
+zsh	backspace	a,b c++ c++a,b  ~/dir *.py	25	a,b c++ c++a,b  ~/dir *.y	24
+zsh	left	~/dir a.b.c src/main.rs [x] ;  	31	~/dir a.b.c src/main.rs [x] ;  	30
+zsh	ctrl+h	--long-opt {z} "quoted 	23	--long-opt {z} "quoted	22
+zsh	delete	git foo_bar a,ba.b.c foo::bar  	3	git~ foo_bar a,ba.b.c foo::bar  	4
+zsh	ctrl+a	42 && 	6	42 && 	0
+zsh	ctrl+e	42	0	42	2
+zsh	end	"quoted 	8	"quoted 	8
+zsh	ctrl+d	(y) %d >out a-b >out  	10	(y) %d >ou a-b >out  	10
+zsh	delete	ls  ~/dir 	10	ls  ~/dir ~	11
+zsh	ctrl+d	$HOME  --long-opt  git 	23	$HOME  --long-opt  git 	23
+zsh	ctrl+k	x=1 "quoted 日本語 it's  	5	x=1 "	5
+zsh	alt+b	café  テスト git 	14	café  テスト git 	10
+zsh	ctrl+f	a \n  [x] 42 >out  	19	a \n  [x] 42 >out  	19
+zsh	backspace	words" 	2	wrds" 	1
+zsh	end	{z}テスト  --long-opt --long-opt foo_bar 	31	{z}テスト  --long-opt --long-opt foo_bar 	31
+zsh	ctrl+h	git $HOME  #  foo_bar foo_bar	0	git $HOME  #  foo_bar foo_bar	0
+zsh	home	50% 	1	50% 	1
+zsh	ctrl+right	(y) --long-opt日本語 café 	23	(y) --long-opt日本語 café ;5C	26
+zsh	left	ls  	4	ls  	3
+zsh	ctrl+h	|テスト a.b.c  	12	|テスト a.b.c 	11
+zsh	ctrl+e	a,b c++ c++e2@host  	20	a,b c++ c++e2@host  	20
+zsh	end	;  ls @host --long-opt  >out	8	;  ls @host --long-opt  >out	8
+zsh	ctrl+right	50% git echo @host  {z}	23	50% git echo @host  {z};5C	26
+zsh	ctrl+e	a-b a #foo_bar  a	17	a-b a #foo_bar  a	17
+zsh	home	words" a-b 	11	words" a-b 	11
+zsh	ctrl+e	\n a-b {z} 	6	\n a-b {z} 	11
+zsh	ctrl+e	&&(y)a e2	9	&&(y)a e2	9
+zsh	home	(y)  42 	8	(y)  42 	8
+zsh	home	src/main.rs  echo  $HOME\nx=1	26	src/main.rs  echo  $HOME\nx=1	26
+zsh	ctrl+d	42 |  42 \n  50%  	18	42 |  42 \n  50%  	18
+fish	ctrl+w	"quoted  a c++ 	14	"quoted  a  	11
+fish	ctrl+b	src/main.rs  	13	src/main.rs  	12
+fish	alt+f	"quotedx=1*.pyit's 	19	"quotedx=1*.pyit's 	19
+fish	ctrl+right	\n 	3	\n 	3
+fish	right	e2 {z}{z} *.py it's 	20	e2 {z}{z} *.py it's 	20
+fish	left	&&  [x]echo 50%  	17	&&  [x]echo 50%  	16
+fish	ctrl+b	foo_bar \n| ;	6	foo_bar \n| ;	5
+fish	alt+right	foo::bar  	10	foo::bar  	10
+fish	ctrl+k	*.py(y) a-b git  ; x=1  	24	*.py(y) a-b git  ; x=1  	24
+fish	alt+f	テスト  #  src/main.rs (y)  \n $HOME  	0	テスト  #  src/main.rs (y)  \n $HOME  	3
+fish	alt+backspace	a-b "quoted it's 日本語 ls  it's 	30	a-b "quoted it's 日本語 ls  it'	28
+fish	ctrl+f	>out| 50%a  \n  	4	>out| 50%a  \n  	5
+fish	ctrl+f	# ~/dir a.b.c  words" 	22	# ~/dir a.b.c  words" 	22
+fish	ctrl+a	"quoted	2	"quoted	0
+fish	alt+f	a.b.c	5	a.b.c	5
+fish	alt+right	>out  x=1 a,b  %d  *.py 	24	>out  x=1 a,b  %d  *.py 	24
+fish	ctrl+a	%d @host a.b.c	12	%d @host a.b.c	0
+fish	delete	*.py 42>out ; c++	17	*.py 42>out ; c++	17
+fish	alt+right	テスト  日本語 	9	テスト  日本語 	9
+fish	alt+left	git 	4	git 	0
+fish	delete	;  ; src/main.rs --long-opt %d 	10	;  ; src/min.rs --long-opt %d 	10
+fish	alt+right	ls  ; x=1  ~/dir  it's  	24	ls  ; x=1  ~/dir  it's  	24
+fish	ctrl+left	{z}  src/main.rs words" git 	10	{z}  src/main.rs words" git 	9
+fish	ctrl+a	%d "quoted	10	%d "quoted	0
+fish	home	--long-opt$HOME  ~/dir git a.b.c 50% 	37	--long-opt$HOME  ~/dir git a.b.c 50% 	0
+fish	right	$HOME ;  @host  50% 	16	$HOME ;  @host  50% 	17
+fish	ctrl+u	(y) 	4		0
+fish	right	%dx=1	3	%dx=1	4
+fish	ctrl+b	%d \n テスト foo::bar --long-opt	29	%d \n テスト foo::bar --long-opt	28
+fish	right	|50%50% foo::bar  	2	|50%50% foo::bar  	3
+fish	ctrl+f	@host \n 	2	@host \n 	3
+fish	ctrl+k	(y) echo e2 a.b.c 	18	(y) echo e2 a.b.c 	18
+fish	ctrl+u	$HOME  日本語 #  	14		0
+fish	alt+left	e2# café ; src/main.rs git 	10	e2# café ; src/main.rs git 	8
+fish	right	a-b 	4	a-b 	4
+fish	ctrl+h	x=1 	4	x=1	3
+fish	alt+d	it's 	5	it's 	5
+fish	alt+left	c++a,b 	7	c++a,b 	5
+fish	ctrl+b	e2 foo::bar 	12	e2 foo::bar 	11
+fish	alt+left	日本語 42 {z} &&café 	17	日本語 42 {z} &&café 	13
+fish	ctrl+left	x=1 42 	7	x=1 42 	4
+fish	ctrl+h	@host [x]  50% 	15	@host [x]  50%	14
+fish	backspace	ls 	3	ls	2
+fish	ctrl+b	a.b.c && $HOME  ; $HOME echo 	29	a.b.c && $HOME  ; $HOME echo 	28
+fish	alt+b	a-b[x]テスト foo_bar  it's foo::bar  	34	a-b[x]テスト foo_bar  it's foo::bar  	29
+fish	right	| foo_bar a.b.c it's &&  	25	| foo_bar a.b.c it's &&  	25
+fish	ctrl+left	~/dir 50% src/main.rs src/main.rs #foo_bar  	44	~/dir 50% src/main.rs src/main.rs #foo_bar  	39
+fish	ctrl+k	src/main.rs@host 	5	src/m	5
+fish	ctrl+a	"quoted 50%  50% 	1	"quoted 50%  50% 	0
+fish	ctrl+a	日本語 git $HOME --long-opt  (y)a 	31	日本語 git $HOME --long-opt  (y)a 	0
+fish	alt+right	echoc++ @host %d 	17	echoc++ @host %d 	17
+fish	ctrl+e	日本語  a,b  	10	日本語  a,b  	10
+fish	alt+left	~/dir "quoted 42 $HOME %d 	26	~/dir "quoted 42 $HOME %d 	24
+fish	ctrl+f	a,b @host 	3	a,b @host 	4
+fish	ctrl+w	~/dir src/main.rs  git {z} 50%  	32	~/dir src/main.rs  git {z} 	27
+fish	alt+f	src/main.rs 	12	src/main.rs 	12
+fish	alt+d	50% x=1 	5	50% x 	5
+fish	ctrl+h	"quoted  ;  | && | # 	21	"quoted  ;  | && | #	20
+fish	ctrl+e	echo  a-becho 	14	echo  a-becho 	14
+fish	ctrl+w	--long-opt [x] テスト 	19	--long-opt [x] 	15
+fish	backspace	e2 #\n 	6	e2 #\ 	5
+fish	alt+right	$HOME a,b \n words"  café 	26	$HOME a,b \n words"  café 	26
+fish	ctrl+d	42  テスト %d# words" echo 	9	42  テスト %# words" echo 	9
+fish	ctrl+b	&&  e2 \n テスト 	9	&&  e2 \n テスト 	8
+fish	alt+backspace	テスト 42~/dir 	1	スト 42~/dir 	0
+fish	ctrl+b	@host a-b && a,b >out 50%	25	@host a-b && a,b >out 50%	24
+fish	alt+backspace	テスト  #  e2 	11	テスト  #  	8
+fish	ctrl+right	%da,b echo  @host  (y) --long-opt 	25	%da,b echo  @host  (y) --long-opt 	29
+fish	ctrl+k	{z} 	4	{z} 	4
+fish	alt+left	foo_bar $HOME 	6	foo_bar $HOME 	4
+fish	ctrl+w	--long-opt 	3	ong-opt 	0
+fish	left	42 ls c++ {z} 	14	42 ls c++ {z} 	13
+fish	ctrl+b	テストテスト café a ~/dir  	0	テストテスト café a ~/dir  	0
+fish	alt+f	日本語  >out a,b 	3	日本語  >out a,b 	5
+fish	alt+backspace	a,b	2	b	0
+fish	alt+left	a"quoted  a git"quoted  a 	21	a"quoted  a git"quoted  a 	16
+fish	home	a-b &&  words" ls foo::bar ;  	30	a-b &&  words" ls foo::bar ;  	0
+fish	ctrl+w	a-b *.py  	9	a-b  	4
+fish	ctrl+left	c++  ~/dir >out  	17	c++  ~/dir >out  	12
+fish	alt+b	foo_bar  foo_bar  echo 42 	24	foo_bar  foo_bar  echo 42 	23
+fish	ctrl+left	foo::bar foo_bar | 	19	foo::bar foo_bar | 	18
+fish	alt+d	git 	4	git 	4
+fish	ctrl+d	e2  $HOME  it's 	12	e2  $HOME  i's 	12
+fish	ctrl+d	|  >outsrc/main.rs	18	|  >outsrc/main.rs	18
+fish	delete	echo %dc++ words"  	19	echo %dc++ words"  	19
+fish	ctrl+u	a.b.c 	3	.c 	0
+fish	ctrl+right	$HOME  {z}	7	$HOME  {z}	9
+fish	alt+f	[x] 	4	[x] 	4
+fish	end	42 (y) it's 	12	42 (y) it's 	12
+fish	ctrl+d	| # 	0	 # 	0
+fish	delete	--long-opt  foo_bar ls  日本語  >out [x] 	38	--long-opt  foo_bar ls  日本語  >out [x] 	38
+fish	ctrl+w	~/dir >outit's  42 --long-opt	29	~/dir >outit's  42 	19
+fish	ctrl+h	>out 	5	>out	4
+fish	ctrl+right	a.b.c 	0	a.b.c 	1
+fish	alt+backspace	it's*.py a.b.c 	15	it's*.py a.b.	13
+fish	alt+d	#	1	#	1
+fish	alt+right	foo::bar  [x] café *.py;  café 	8	foo::bar  [x] café *.py;  café 	10
+fish	ctrl+u	a.b.c e2 e2 src/main.rs  	7	2 e2 src/main.rs  	0
+fish	ctrl+w	>outwords" ; words"words" 	23	>outwords" ; words"s" 	19
+fish	alt+left	$HOME %d a	10	$HOME %d a	9
+fish	alt+d	words" #~/dir  it'sa.b.c 	25	words" #~/dir  it'sa.b.c 	25
+fish	alt+d	x=1 テスト foo_bar	15	x=1 テスト foo_bar	15
+fish	ctrl+u	{z}*.py  *.pyテスト  a-b 	8	 *.pyテスト  a-b 	0
+fish	backspace	ls	2	l	1
+fish	right	{z} %d  --long-opt $HOME e2 	26	{z} %d  --long-opt $HOME e2 	27
+fish	delete	foo_bar $HOME |src/main.rs 50%  	32	foo_bar $HOME |src/main.rs 50%  	32
+fish	backspace	x=1 $HOME  [x] 日本語 ;42 	23	x=1 $HOME  [x] 日本語 ;42	22
+fish	right	42%d 	3	42%d 	4
+fish	ctrl+left	| foo_bar 	10	| foo_bar 	6
+fish	backspace	|  words" x=1	13	|  words" x=	12
+fish	alt+b	@host--long-opt c++  >out a-b 	30	@host--long-opt c++  >out a-b 	28
+fish	ctrl+k	42 | foo_bar "quoted e2  	25	42 | foo_bar "quoted e2  	25
+fish	ctrl+d	日本語foo_bar a ; 	4	日本語fo_bar a ; 	4
+fish	ctrl+a	(y) echo 	9	(y) echo 	0
+fish	ctrl+u	\n 	3		0
+fish	ctrl+u	foo_bar 	0	foo_bar 	0
+fish	alt+backspace	words" --long-opt 	18	words" --long-	14
+fish	ctrl+a	*.py 	2	*.py 	0
+fish	alt+b	e2  src/main.rs  it's --long-opt 	33	e2  src/main.rs  it's --long-opt 	29
+fish	alt+right	42 foo::bare242 a.b.c 50% 	26	42 foo::bare242 a.b.c 50% 	26
+fish	alt+d	words" ~/dir  	14	words" ~/dir  	14
+fish	ctrl+u	c++  %dls e2 *.py #	17	 #	0
+fish	ctrl+k	foo_bar x=1 	12	foo_bar x=1 	12
+fish	ctrl+w	git foo_bar foo_bar foo_bar >out c++ 	37	git foo_bar foo_bar foo_bar >out 	33
+fish	left	x=1 foo_bar 	12	x=1 foo_bar 	11
+fish	alt+b	&&  42 ; 	9	&&  42 ; 	8
+fish	home	50%  [x]git  git  @host 	24	50%  [x]git  git  @host 	0
+fish	ctrl+f	a.b.c [x] e2 @host [x] 	23	a.b.c [x] e2 @host [x] 	23
+fish	ctrl+f	src/main.rs  	2	src/main.rs  	3
+fish	end	a-b {z} 	8	a-b {z} 	8
+fish	end	@host (y)| 	11	@host (y)| 	11
+fish	ctrl+h	{z} ls  e2 50% 	15	{z} ls  e2 50%	14
+fish	ctrl+left	# テスト  café 日本語 x=1  	21	# テスト  café 日本語 x=1  	18
+fish	alt+d	--long-opt  テスト  words" e2  {z} café	36	--long-opt  テスト  words" e2  {z} café	36
+fish	backspace	--long-opt 42a.b.c ~/dir	21	--long-opt 42a.b.c ~dir	20
+fish	end	ls 	3	ls 	3
+fish	ctrl+right	echo %d	7	echo %d	7
+fish	ctrl+right	; *.py %d  	11	; *.py %d  	11
+fish	alt+f	"quoted a-b src/main.rs	19	"quoted a-b src/main.rs	20
+fish	ctrl+f	words"src/main.rs*.py a,b @host 	25	words"src/main.rs*.py a,b @host 	26
+fish	ctrl+k	café $HOME  a,b	14	café $HOME  a,	14
+fish	alt+backspace	a,b a,b c++ls |  a,b 	7	a,b a, c++ls |  a,b 	6
+fish	alt+backspace	$HOME --long-opt &&  @host	26	$HOME --long-opt &&  @	22
+fish	alt+b	e2 \n [x] 	5	e2 \n [x] 	4
+fish	ctrl+e	foo::bar; a,b && | 	19	foo::bar; a,b && | 	19
+fish	left	\n  c++a  *.py 	15	\n  c++a  *.py 	14
+fish	ctrl+left	ac++a-b"quotedsrc/main.rs 	25	ac++a-b"quotedsrc/main.rs 	23
+fish	alt+f	--long-opt foo_bar  	20	--long-opt foo_bar  	20
+fish	alt+b	*.py42 	7	*.py42 	2
+fish	left	e2	2	e2	1
+fish	left	@host x=1  #  echo a-b	22	@host x=1  #  echo a-b	21
+fish	delete	words"  %d  (y) && foo::bar &&	30	words"  %d  (y) && foo::bar &&	30
+fish	end	| 	2	| 	2
+fish	home	[x] 	4	[x] 	0
+fish	backspace	a,b c++ c++a,b  ~/dir *.py	25	a,b c++ c++a,b  ~/dir *.y	24
+fish	left	~/dir a.b.c src/main.rs [x] ;  	31	~/dir a.b.c src/main.rs [x] ;  	30
+fish	ctrl+h	--long-opt {z} "quoted 	23	--long-opt {z} "quoted	22
+fish	delete	git foo_bar a,ba.b.c foo::bar  	3	gitfoo_bar a,ba.b.c foo::bar  	3
+fish	ctrl+a	42 && 	6	42 && 	0
+fish	ctrl+e	42	0	42	2
+fish	end	"quoted 	8	"quoted 	8
+fish	ctrl+d	(y) %d >out a-b >out  	10	(y) %d >ou a-b >out  	10
+fish	delete	ls  ~/dir 	10	ls  ~/dir 	10
+fish	ctrl+d	$HOME  --long-opt  git 	23	$HOME  --long-opt  git 	23
+fish	ctrl+k	x=1 "quoted 日本語 it's  	5	x=1 "	5
+fish	alt+b	café  テスト git 	14	café  テスト git 	10
+fish	ctrl+f	a \n  [x] 42 >out  	19	a \n  [x] 42 >out  	19
+fish	backspace	words" 	2	wrds" 	1
+fish	end	{z}テスト  --long-opt --long-opt foo_bar 	31	{z}テスト  --long-opt --long-opt foo_bar 	38
+fish	ctrl+h	git $HOME  #  foo_bar foo_bar	0	git $HOME  #  foo_bar foo_bar	0
+fish	home	50% 	1	50% 	0
+fish	ctrl+right	(y) --long-opt日本語 café 	23	(y) --long-opt日本語 café 	23
+fish	left	ls  	4	ls  	3
+fish	ctrl+h	|テスト a.b.c  	12	|テスト a.b.c 	11
+fish	ctrl+e	a,b c++ c++e2@host  	20	a,b c++ c++e2@host  	20
+fish	end	;  ls @host --long-opt  >out	8	;  ls @host --long-opt  >out	28
+fish	ctrl+right	50% git echo @host  {z}	23	50% git echo @host  {z}	23
+fish	ctrl+e	a-b a #foo_bar  a	17	a-b a #foo_bar  a	17
+fish	home	words" a-b 	11	words" a-b 	0
+fish	ctrl+e	\n a-b {z} 	6	\n a-b {z} 	11
+fish	ctrl+e	&&(y)a e2	9	&&(y)a e2	9
+fish	home	(y)  42 	8	(y)  42 	0
+fish	home	src/main.rs  echo  $HOME\nx=1	26	src/main.rs  echo  $HOME\nx=1	0
+fish	ctrl+d	42 |  42 \n  50%  	18	42 |  42 \n  50%  	18
+node	ctrl+w	"quoted  a c++ 	14	"quoted  a c 	12
+node	ctrl+b	src/main.rs  	13	src/main.rs  	12
+node	alt+f	"quotedx=1*.pyit's 	19	"quotedx=1*.pyit's 	19
+node	ctrl+right	\n 	3	\n 	3
+node	right	e2 {z}{z} *.py it's 	20	e2 {z}{z} *.py it's 	20
+node	left	&&  [x]echo 50%  	17	&&  [x]echo 50%  	16
+node	ctrl+b	foo_bar \n| ;	6	foo_bar \n| ;	5
+node	alt+right	foo::bar  	10	foo::bar  	10
+node	ctrl+k	*.py(y) a-b git  ; x=1  	24	*.py(y) a-b git  ; x=1  	24
+node	alt+f	テスト  #  src/main.rs (y)  \n $HOME  	0	テスト  #  src/main.rs (y)  \n $HOME  	5
+node	alt+backspace	a-b "quoted it's 日本語 ls  it's 	30	a-b "quoted it's 日本語 ls  it'	28
+node	ctrl+f	>out| 50%a  \n  	4	>out| 50%a  \n  	5
+node	ctrl+f	# ~/dir a.b.c  words" 	22	# ~/dir a.b.c  words" 	22
+node	ctrl+a	"quoted	2	"quoted	0
+node	alt+f	a.b.c	5	a.b.c	5
+node	alt+right	>out  x=1 a,b  %d  *.py 	24	>out  x=1 a,b  %d  *.py 	24
+node	ctrl+a	%d @host a.b.c	12	%d @host a.b.c	0
+node	delete	*.py 42>out ; c++	17	*.py 42>out ; c++	17
+node	alt+right	テスト  日本語 	9	テスト  日本語 	9
+node	alt+left	git 	4	git 	4
+node	delete	;  ; src/main.rs --long-opt %d 	10	;  ; src/min.rs --long-opt %d 	10
+node	alt+right	ls  ; x=1  ~/dir  it's  	24	ls  ; x=1  ~/dir  it's  	24
+node	ctrl+left	{z}  src/main.rs words" git 	10	{z}  src/main.rs words" git 	9
+node	ctrl+a	%d "quoted	10	%d "quoted	0
+node	home	--long-opt$HOME  ~/dir git a.b.c 50% 	37	--long-opt$HOME  ~/dir git a.b.c 50% 	0
+node	right	$HOME ;  @host  50% 	16	$HOME ;  @host  50% 	17
+node	ctrl+u	(y) 	4		0
+node	right	%dx=1	3	%dx=1	4
+node	ctrl+b	%d \n テスト foo::bar --long-opt	29	%d \n テスト foo::bar --long-opt	28
+node	right	|50%50% foo::bar  	2	|50%50% foo::bar  	3
+node	ctrl+f	@host \n 	2	@host \n 	3
+node	ctrl+k	(y) echo e2 a.b.c 	18	(y) echo e2 a.b.c 	18
+node	ctrl+u	$HOME  日本語 #  	14		0
+node	alt+left	e2# café ; src/main.rs git 	10	e2# café ; src/main.rs git 	10
+node	right	a-b 	4	a-b 	4
+node	ctrl+h	x=1 	4	x=1	3
+node	alt+d	it's 	5	it's 	5
+node	alt+left	c++a,b 	7	c++a,b 	7
+node	ctrl+b	e2 foo::bar 	12	e2 foo::bar 	11
+node	alt+left	日本語 42 {z} &&café 	17	日本語 42 {z} &&café 	17
+node	ctrl+left	x=1 42 	7	x=1 42 	4
+node	ctrl+h	@host [x]  50% 	15	@host [x]  50%	14
+node	backspace	ls 	3	ls	2
+node	ctrl+b	a.b.c && $HOME  ; $HOME echo 	29	a.b.c && $HOME  ; $HOME echo 	28
+node	alt+b	a-b[x]テスト foo_bar  it's foo::bar  	34	a-b[x]テスト foo_bar  it's foo::bar  	29
+node	right	| foo_bar a.b.c it's &&  	25	| foo_bar a.b.c it's &&  	25
+node	ctrl+left	~/dir 50% src/main.rs src/main.rs #foo_bar  	44	~/dir 50% src/main.rs src/main.rs #foo_bar  	35
+node	ctrl+k	src/main.rs@host 	5	src/m	5
+node	ctrl+a	"quoted 50%  50% 	1	"quoted 50%  50% 	0
+node	ctrl+a	日本語 git $HOME --long-opt  (y)a 	31	日本語 git $HOME --long-opt  (y)a 	0
+node	alt+right	echoc++ @host %d 	17	echoc++ @host %d 	17
+node	ctrl+e	日本語  a,b  	10	日本語  a,b  	10
+node	alt+left	~/dir "quoted 42 $HOME %d 	26	~/dir "quoted 42 $HOME %d 	26
+node	ctrl+f	a,b @host 	3	a,b @host 	4
+node	ctrl+w	~/dir src/main.rs  git {z} 50%  	32	~/dir src/main.rs  git {z} 50	29
+node	alt+f	src/main.rs 	12	src/main.rs 	12
+node	alt+d	50% x=1 	5	50% x1 	5
+node	ctrl+h	"quoted  ;  | && | # 	21	"quoted  ;  | && | #	20
+node	ctrl+e	echo  a-becho 	14	echo  a-becho 	14
+node	ctrl+w	--long-opt [x] テスト 	19	--long-opt [x] 	15
+node	backspace	e2 #\n 	6	e2 #\ 	5
+node	alt+right	$HOME a,b \n words"  café 	26	$HOME a,b \n words"  café 	26
+node	ctrl+d	42  テスト %d# words" echo 	9	42  テスト %# words" echo 	9
+node	ctrl+b	&&  e2 \n テスト 	9	&&  e2 \n テスト 	8
+node	alt+backspace	テスト 42~/dir 	1	スト 42~/dir 	0
+node	ctrl+b	@host a-b && a,b >out 50%	25	@host a-b && a,b >out 50%	24
+node	alt+backspace	テスト  #  e2 	11	テスト  #  	8
+node	ctrl+right	%da,b echo  @host  (y) --long-opt 	25	%da,b echo  @host  (y) --long-opt 	29
+node	ctrl+k	{z} 	4	{z} 	4
+node	alt+left	foo_bar $HOME 	6	foo_bar $HOME 	6
+node	ctrl+w	--long-opt 	3	--ong-opt 	2
+node	left	42 ls c++ {z} 	14	42 ls c++ {z} 	13
+node	ctrl+b	テストテスト café a ~/dir  	0	テストテスト café a ~/dir  	0
+node	alt+f	日本語  >out a,b 	3	日本語  >out a,b 	5
+node	alt+backspace	a,b	2	ab	1
+node	alt+left	a"quoted  a git"quoted  a 	21	a"quoted  a git"quoted  a 	21
+node	home	a-b &&  words" ls foo::bar ;  	30	a-b &&  words" ls foo::bar ;  	0
+node	ctrl+w	a-b *.py  	9	a-b *. 	6
+node	ctrl+left	c++  ~/dir >out  	17	c++  ~/dir >out  	12
+node	alt+b	foo_bar  foo_bar  echo 42 	24	foo_bar  foo_bar  echo 42 	23
+node	ctrl+left	foo::bar foo_bar | 	19	foo::bar foo_bar | 	17
+node	alt+d	git 	4	git 	4
+node	ctrl+d	e2  $HOME  it's 	12	e2  $HOME  i's 	12
+node	ctrl+d	|  >outsrc/main.rs	18	|  >outsrc/main.rs	18
+node	delete	echo %dc++ words"  	19	echo %dc++ words"  	19
+node	ctrl+u	a.b.c 	3	.c 	0
+node	ctrl+right	$HOME  {z}	7	$HOME  {z}	8
+node	alt+f	[x] 	4	[x] 	4
+node	end	42 (y) it's 	12	42 (y) it's 	12
+node	ctrl+d	| # 	0	 # 	0
+node	delete	--long-opt  foo_bar ls  日本語  >out [x] 	38	--long-opt  foo_bar ls  日本語  >out [x] 	38
+node	ctrl+w	~/dir >outit's  42 --long-opt	29	~/dir >outit's  42 --long-	26
+node	ctrl+h	>out 	5	>out	4
+node	ctrl+right	a.b.c 	0	a.b.c 	1
+node	alt+backspace	it's*.py a.b.c 	15	it's*.py a.b.	13
+node	alt+d	#	1	#	1
+node	alt+right	foo::bar  [x] café *.py;  café 	8	foo::bar  [x] café *.py;  café 	8
+node	ctrl+u	a.b.c e2 e2 src/main.rs  	7	2 e2 src/main.rs  	0
+node	ctrl+w	>outwords" ; words"words" 	23	>outwords" ; words"s" 	19
+node	alt+left	$HOME %d a	10	$HOME %d a	10
+node	alt+d	words" #~/dir  it'sa.b.c 	25	words" #~/dir  it'sa.b.c 	25
+node	alt+d	x=1 テスト foo_bar	15	x=1 テスト foo_bar	15
+node	ctrl+u	{z}*.py  *.pyテスト  a-b 	8	 *.pyテスト  a-b 	0
+node	backspace	ls	2	l	1
+node	right	{z} %d  --long-opt $HOME e2 	26	{z} %d  --long-opt $HOME e2 	27
+node	delete	foo_bar $HOME |src/main.rs 50%  	32	foo_bar $HOME |src/main.rs 50%  	32
+node	backspace	x=1 $HOME  [x] 日本語 ;42 	23	x=1 $HOME  [x] 日本語 ;42	22
+node	right	42%d 	3	42%d 	4
+node	ctrl+left	| foo_bar 	10	| foo_bar 	2
+node	backspace	|  words" x=1	13	|  words" x=	12
+node	alt+b	@host--long-opt c++  >out a-b 	30	@host--long-opt c++  >out a-b 	28
+node	ctrl+k	42 | foo_bar "quoted e2  	25	42 | foo_bar "quoted e2  	25
+node	ctrl+d	日本語foo_bar a ; 	4	日本語fo_bar a ; 	4
+node	ctrl+a	(y) echo 	9	(y) echo 	0
+node	ctrl+u	\n 	3		0
+node	ctrl+u	foo_bar 	0	foo_bar 	0
+node	alt+backspace	words" --long-opt 	18	words" --long-	14
+node	ctrl+a	*.py 	2	*.py 	0
+node	alt+b	e2  src/main.rs  it's --long-opt 	33	e2  src/main.rs  it's --long-opt 	29
+node	alt+right	42 foo::bare242 a.b.c 50% 	26	42 foo::bare242 a.b.c 50% 	26
+node	alt+d	words" ~/dir  	14	words" ~/dir  	14
+node	ctrl+u	c++  %dls e2 *.py #	17	 #	0
+node	ctrl+k	foo_bar x=1 	12	foo_bar x=1 	12
+node	ctrl+w	git foo_bar foo_bar foo_bar >out c++ 	37	git foo_bar foo_bar foo_bar >out c	34
+node	left	x=1 foo_bar 	12	x=1 foo_bar 	11
+node	alt+b	&&  42 ; 	9	&&  42 ; 	7
+node	home	50%  [x]git  git  @host 	24	50%  [x]git  git  @host 	0
+node	ctrl+f	a.b.c [x] e2 @host [x] 	23	a.b.c [x] e2 @host [x] 	23
+node	ctrl+f	src/main.rs  	2	src/main.rs  	3
+node	end	a-b {z} 	8	a-b {z} 	8
+node	end	@host (y)| 	11	@host (y)| 	11
+node	ctrl+h	{z} ls  e2 50% 	15	{z} ls  e2 50%	14
+node	ctrl+left	# テスト  café 日本語 x=1  	21	# テスト  café 日本語 x=1  	18
+node	alt+d	--long-opt  テスト  words" e2  {z} café	36	--long-opt  テスト  words" e2  {z} café	36
+node	backspace	--long-opt 42a.b.c ~/dir	21	--long-opt 42a.b.c ~dir	20
+node	end	ls 	3	ls 	3
+node	ctrl+right	echo %d	7	echo %d	7
+node	ctrl+right	; *.py %d  	11	; *.py %d  	11
+node	alt+f	"quoted a-b src/main.rs	19	"quoted a-b src/main.rs	20
+node	ctrl+f	words"src/main.rs*.py a,b @host 	25	words"src/main.rs*.py a,b @host 	26
+node	ctrl+k	café $HOME  a,b	14	café $HOME  a,	14
+node	alt+backspace	a,b a,b c++ls |  a,b 	7	a,b a, c++ls |  a,b 	6
+node	alt+backspace	$HOME --long-opt &&  @host	26	$HOME --long-opt &&  @	22
+node	alt+b	e2 \n [x] 	5	e2 \n [x] 	4
+node	ctrl+e	foo::bar; a,b && | 	19	foo::bar; a,b && | 	19
+node	left	\n  c++a  *.py 	15	\n  c++a  *.py 	14
+node	ctrl+left	ac++a-b"quotedsrc/main.rs 	25	ac++a-b"quotedsrc/main.rs 	23
+node	alt+f	--long-opt foo_bar  	20	--long-opt foo_bar  	20
+node	alt+b	*.py42 	7	*.py42 	2
+node	left	e2	2	e2	1
+node	left	@host x=1  #  echo a-b	22	@host x=1  #  echo a-b	21
+node	delete	words"  %d  (y) && foo::bar &&	30	words"  %d  (y) && foo::bar &&	30
+node	end	| 	2	| 	2
+node	home	[x] 	4	[x] 	0
+node	backspace	a,b c++ c++a,b  ~/dir *.py	25	a,b c++ c++a,b  ~/dir *.y	24
+node	left	~/dir a.b.c src/main.rs [x] ;  	31	~/dir a.b.c src/main.rs [x] ;  	30
+node	ctrl+h	--long-opt {z} "quoted 	23	--long-opt {z} "quoted	22
+node	delete	git foo_bar a,ba.b.c foo::bar  	3	gitfoo_bar a,ba.b.c foo::bar  	3
+node	ctrl+a	42 && 	6	42 && 	0
+node	ctrl+e	42	0	42	2
+node	end	"quoted 	8	"quoted 	8
+node	ctrl+d	(y) %d >out a-b >out  	10	(y) %d >ou a-b >out  	10
+node	delete	ls  ~/dir 	10	ls  ~/dir 	10
+node	ctrl+d	$HOME  --long-opt  git 	23	$HOME  --long-opt  git 	23
+node	ctrl+k	x=1 "quoted 日本語 it's  	5	x=1 "	5
+node	alt+b	café  テスト git 	14	café  テスト git 	10
+node	ctrl+f	a \n  [x] 42 >out  	19	a \n  [x] 42 >out  	19
+node	backspace	words" 	2	wrds" 	1
+node	end	{z}テスト  --long-opt --long-opt foo_bar 	31	{z}テスト  --long-opt --long-opt foo_bar 	38
+node	ctrl+h	git $HOME  #  foo_bar foo_bar	0	git $HOME  #  foo_bar foo_bar	0
+node	home	50% 	1	50% 	0
+node	ctrl+right	(y) --long-opt日本語 café 	23	(y) --long-opt日本語 café 	23
+node	left	ls  	4	ls  	3
+node	ctrl+h	|テスト a.b.c  	12	|テスト a.b.c 	11
+node	ctrl+e	a,b c++ c++e2@host  	20	a,b c++ c++e2@host  	20
+node	end	;  ls @host --long-opt  >out	8	;  ls @host --long-opt  >out	28
+node	ctrl+right	50% git echo @host  {z}	23	50% git echo @host  {z}	23
+node	ctrl+e	a-b a #foo_bar  a	17	a-b a #foo_bar  a	17
+node	home	words" a-b 	11	words" a-b 	0
+node	ctrl+e	\n a-b {z} 	6	\n a-b {z} 	11
+node	ctrl+e	&&(y)a e2	9	&&(y)a e2	9
+node	home	(y)  42 	8	(y)  42 	0
+node	home	src/main.rs  echo  $HOME\nx=1	26	src/main.rs  echo  $HOME\nx=1	0
+node	ctrl+d	42 |  42 \n  50%  	18	42 |  42 \n  50%  	18
+pyrepl	ctrl+w	"quoted  a c++ 	14	"quoted  a  	11
+pyrepl	ctrl+b	src/main.rs  	13	src/main.rs  	12
+pyrepl	alt+f	"quotedx=1*.pyit's 	19	"quotedx=1*.pyit's 	19
+pyrepl	ctrl+b	foo_bar \n| ;	6	foo_bar \n| ;	5
+pyrepl	ctrl+k	*.py(y) a-b git  ; x=1  	24	*.py(y) a-b git  ; x=1  	24
+pyrepl	alt+f	テスト  #  src/main.rs (y)  \n $HOME  	0	テスト  #  src/main.rs (y)  \n $HOME  	3
+pyrepl	alt+backspace	a-b "quoted it's 日本語 ls  it's 	30	a-b "quoted it's 日本語 ls  it'	28
+pyrepl	ctrl+f	>out| 50%a  \n  	4	>out| 50%a  \n  	5
+pyrepl	ctrl+f	# ~/dir a.b.c  words" 	22	# ~/dir a.b.c  words" 	22
+pyrepl	ctrl+a	"quoted	2	"quoted	0
+pyrepl	alt+f	a.b.c	5	a.b.c	5
+pyrepl	ctrl+a	%d @host a.b.c	12	%d @host a.b.c	0
+pyrepl	ctrl+a	%d "quoted	10	%d "quoted	0
+pyrepl	ctrl+u	(y) 	4		0
+pyrepl	ctrl+b	%d \n テスト foo::bar --long-opt	29	%d \n テスト foo::bar --long-opt	28
+pyrepl	ctrl+f	@host \n 	2	@host \n 	3
+pyrepl	ctrl+k	(y) echo e2 a.b.c 	18	(y) echo e2 a.b.c 	18
+pyrepl	ctrl+u	$HOME  日本語 #  	14		0
+pyrepl	ctrl+h	x=1 	4	x=1	3
+pyrepl	alt+d	it's 	5	it's 	5
+pyrepl	ctrl+b	e2 foo::bar 	12	e2 foo::bar 	11
+pyrepl	ctrl+h	@host [x]  50% 	15	@host [x]  50%	14
+pyrepl	backspace	ls 	3	ls	2
+pyrepl	ctrl+b	a.b.c && $HOME  ; $HOME echo 	29	a.b.c && $HOME  ; $HOME echo 	28
+pyrepl	alt+b	a-b[x]テスト foo_bar  it's foo::bar  	34	a-b[x]テスト foo_bar  it's foo::bar  	29
+pyrepl	ctrl+k	src/main.rs@host 	5	src/m	5
+pyrepl	ctrl+a	"quoted 50%  50% 	1	"quoted 50%  50% 	0
+pyrepl	ctrl+a	日本語 git $HOME --long-opt  (y)a 	31	日本語 git $HOME --long-opt  (y)a 	0
+pyrepl	ctrl+e	日本語  a,b  	10	日本語  a,b  	10
+pyrepl	ctrl+f	a,b @host 	3	a,b @host 	4
+pyrepl	ctrl+w	~/dir src/main.rs  git {z} 50%  	32	~/dir src/main.rs  git {z} 	27
+pyrepl	alt+f	src/main.rs 	12	src/main.rs 	12
+pyrepl	alt+d	50% x=1 	5	50% x 	5
+pyrepl	ctrl+h	"quoted  ;  | && | # 	21	"quoted  ;  | && | #	20
+pyrepl	ctrl+e	echo  a-becho 	14	echo  a-becho 	14
+pyrepl	ctrl+w	--long-opt [x] テスト 	19	--long-opt [x] 	15
+pyrepl	backspace	e2 #\n 	6	e2 #\ 	5
+pyrepl	ctrl+d	42  テスト %d# words" echo 	9	42  テスト %# words" echo 	9
+pyrepl	ctrl+b	&&  e2 \n テスト 	9	&&  e2 \n テスト 	8
+pyrepl	alt+backspace	テスト 42~/dir 	1	スト 42~/dir 	0
+pyrepl	ctrl+b	@host a-b && a,b >out 50%	25	@host a-b && a,b >out 50%	24
+pyrepl	alt+backspace	テスト  #  e2 	11	テスト  #  	8
+pyrepl	ctrl+k	{z} 	4	{z} 	4
+pyrepl	ctrl+w	--long-opt 	3	--ong-opt 	2
+pyrepl	ctrl+b	テストテスト café a ~/dir  	0	テストテスト café a ~/dir  	0
+pyrepl	alt+f	日本語  >out a,b 	3	日本語  >out a,b 	9
+pyrepl	alt+backspace	a,b	2	b	0
+pyrepl	ctrl+w	a-b *.py  	9	a-b *. 	6
+pyrepl	alt+b	foo_bar  foo_bar  echo 42 	24	foo_bar  foo_bar  echo 42 	23
+pyrepl	alt+d	git 	4	git 	4
+pyrepl	ctrl+d	e2  $HOME  it's 	12	e2  $HOME  i's 	12
+pyrepl	ctrl+d	|  >outsrc/main.rs	18	|  >outsrc/main.rs	18
+pyrepl	ctrl+u	a.b.c 	3	.c 	0
+pyrepl	alt+f	[x] 	4	[x] 	4
+pyrepl	ctrl+d	| # 	0	 # 	0
+pyrepl	ctrl+w	~/dir >outit's  42 --long-opt	29	~/dir >outit's  42 --long-	26
+pyrepl	ctrl+h	>out 	5	>out	4
+pyrepl	alt+backspace	it's*.py a.b.c 	15	it's*.py a.b.	13
+pyrepl	alt+d	#	1	#	1
+pyrepl	ctrl+u	a.b.c e2 e2 src/main.rs  	7	2 e2 src/main.rs  	0
+pyrepl	ctrl+w	>outwords" ; words"words" 	23	>outwords" ; words"s" 	19
+pyrepl	alt+d	words" #~/dir  it'sa.b.c 	25	words" #~/dir  it'sa.b.c 	25
+pyrepl	alt+d	x=1 テスト foo_bar	15	x=1 テスト foo_bar	15
+pyrepl	ctrl+u	{z}*.py  *.pyテスト  a-b 	8	 *.pyテスト  a-b 	0
+pyrepl	backspace	ls	2	l	1
+pyrepl	backspace	x=1 $HOME  [x] 日本語 ;42 	23	x=1 $HOME  [x] 日本語 ;42	22
+pyrepl	backspace	|  words" x=1	13	|  words" x=	12
+pyrepl	alt+b	@host--long-opt c++  >out a-b 	30	@host--long-opt c++  >out a-b 	28
+pyrepl	ctrl+k	42 | foo_bar "quoted e2  	25	42 | foo_bar "quoted e2  	25
+pyrepl	ctrl+d	日本語foo_bar a ; 	4	日本語fo_bar a ; 	4
+pyrepl	ctrl+a	(y) echo 	9	(y) echo 	0
+pyrepl	ctrl+u	\n 	3		0
+pyrepl	ctrl+u	foo_bar 	0	foo_bar 	0
+pyrepl	alt+backspace	words" --long-opt 	18	words" --long-	14
+pyrepl	ctrl+a	*.py 	2	*.py 	0
+pyrepl	alt+b	e2  src/main.rs  it's --long-opt 	33	e2  src/main.rs  it's --long-opt 	29
+pyrepl	alt+d	words" ~/dir  	14	words" ~/dir  	14
+pyrepl	ctrl+u	c++  %dls e2 *.py #	17	 #	0
+pyrepl	ctrl+k	foo_bar x=1 	12	foo_bar x=1 	12
+pyrepl	ctrl+w	git foo_bar foo_bar foo_bar >out c++ 	37	git foo_bar foo_bar foo_bar >out 	33
+pyrepl	alt+b	&&  42 ; 	9	&&  42 ; 	4
+pyrepl	ctrl+f	a.b.c [x] e2 @host [x] 	23	a.b.c [x] e2 @host [x] 	23
+pyrepl	ctrl+f	src/main.rs  	2	src/main.rs  	3
+pyrepl	ctrl+h	{z} ls  e2 50% 	15	{z} ls  e2 50%	14
+pyrepl	alt+d	--long-opt  テスト  words" e2  {z} café	36	--long-opt  テスト  words" e2  {z} café	36
+pyrepl	backspace	--long-opt 42a.b.c ~/dir	21	--long-opt 42a.b.c ~dir	20
+pyrepl	alt+f	"quoted a-b src/main.rs	19	"quoted a-b src/main.rs	20
+pyrepl	ctrl+f	words"src/main.rs*.py a,b @host 	25	words"src/main.rs*.py a,b @host 	26
+pyrepl	ctrl+k	café $HOME  a,b	14	café $HOME  a,	14
+pyrepl	alt+backspace	a,b a,b c++ls |  a,b 	7	a,b a, c++ls |  a,b 	6
+pyrepl	alt+backspace	$HOME --long-opt &&  @host	26	$HOME --long-opt &&  @	22
+pyrepl	alt+b	e2 \n [x] 	5	e2 \n [x] 	4
+pyrepl	ctrl+e	foo::bar; a,b && | 	19	foo::bar; a,b && | 	19
+pyrepl	alt+f	--long-opt foo_bar  	20	--long-opt foo_bar  	20
+pyrepl	alt+b	*.py42 	7	*.py42 	2
+pyrepl	backspace	a,b c++ c++a,b  ~/dir *.py	25	a,b c++ c++a,b  ~/dir *.y	24
+pyrepl	ctrl+h	--long-opt {z} "quoted 	23	--long-opt {z} "quoted	22
+pyrepl	ctrl+a	42 && 	6	42 && 	0
+pyrepl	ctrl+e	42	0	42	2
+pyrepl	ctrl+d	(y) %d >out a-b >out  	10	(y) %d >ou a-b >out  	10
+pyrepl	ctrl+d	$HOME  --long-opt  git 	23	$HOME  --long-opt  git 	23
+pyrepl	ctrl+k	x=1 "quoted 日本語 it's  	5	x=1 "	5
+pyrepl	alt+b	café  テスト git 	14	café  テスト git 	10
+pyrepl	ctrl+f	a \n  [x] 42 >out  	19	a \n  [x] 42 >out  	19
+pyrepl	backspace	words" 	2	wrds" 	1
+pyrepl	ctrl+h	git $HOME  #  foo_bar foo_bar	0	git $HOME  #  foo_bar foo_bar	0
+pyrepl	ctrl+h	|テスト a.b.c  	12	|テスト a.b.c 	11
+pyrepl	ctrl+e	a,b c++ c++e2@host  	20	a,b c++ c++e2@host  	20
+pyrepl	ctrl+e	a-b a #foo_bar  a	17	a-b a #foo_bar  a	17
+pyrepl	ctrl+e	\n a-b {z} 	6	\n a-b {z} 	11
+pyrepl	ctrl+e	&&(y)a e2	9	&&(y)a e2	9
+pyrepl	ctrl+d	42 |  42 \n  50%  	18	42 |  42 \n  50%  	18

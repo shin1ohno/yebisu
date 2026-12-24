@@ -10,12 +10,15 @@ use crate::{
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
     line::Line,
     rtt::Rtt,
+    trust::Front,
 };
 use std::{collections::VecDeque, time::Duration};
 
 #[path = "engine_box.rs"]
 mod boxes;
 pub(crate) use boxes::sent_copies;
+#[path = "engine_line.rs"]
+mod lines;
 
 /// How long a screen that fits no guess may be a half-drawn one.
 const HALF_DRAWN: Duration = Duration::from_millis(80);
@@ -42,6 +45,10 @@ pub(crate) struct Pending {
     /// one piece each, because Codex shows a commit one by one.
     whole: bool,
     drawn: bool,
+    /// The line it goes to was on the screen when it was pressed.
+    seen: bool,
+    /// A submit that nothing showed to be taken: it does not expire.
+    kept: bool,
 }
 
 /// The input line the guesses are made on.
@@ -55,6 +62,9 @@ pub(crate) struct Lock {
     proven: bool,
     /// Since when the screen fits none of the guesses.
     missed: Option<Duration>,
+    /// The line is no longer on the screen; it is kept to tell when its
+    /// submit was taken.
+    gone: bool,
 }
 
 /// Predicted echo for one terminal of one connection. Make a new one (or
@@ -63,8 +73,11 @@ pub(crate) struct Lock {
 #[derive(Debug, Default)]
 pub struct Engine {
     counters: Counters,
+    front: Front,
     grid: Grid,
     learned: Learned,
+    /// The line editor stopped reading since the line was locked.
+    left: bool,
     lock: Option<Lock>,
     overlay: Option<Overlay>,
     pending: VecDeque<Pending>,
@@ -117,6 +130,9 @@ impl Engine {
         } else {
             0
         };
+        let seen = self.sees_line();
+        self.front.submitted |= matches!(key, Key::Named(crate::Named::Enter, _));
+        self.escaped(&key);
         self.pending.push_back(Pending {
             key,
             at: now,
@@ -127,6 +143,8 @@ impl Engine {
             copies,
             whole,
             drawn: false,
+            seen,
+            kept: false,
         });
     }
 
@@ -136,6 +154,13 @@ impl Engine {
     pub fn received(&mut self, now: Duration, keys: u64) {
         if keys > self.received.0 {
             self.received = (keys, now);
+            let known = self.pending.iter().take_while(|p| p.number <= keys);
+            if let Some(pending) = known.last() {
+                self.front.answer(pending.at);
+                if pending.number == keys {
+                    self.rtt.sample(now.saturating_sub(pending.at));
+                }
+            }
         }
     }
 
@@ -154,11 +179,22 @@ impl Engine {
         if self.program.as_deref() != hint.program {
             self.program = hint.program.map(str::to_owned);
         }
-        self.modes = (hint.bracketed_paste, hint.alternate_screen);
+        let modes = (hint.bracketed_paste, hint.alternate_screen);
+        let turned = modes != self.modes;
+        self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
+        self.modes = modes;
+        self.front
+            .hear(now, hint.program, hint.bracketed_paste, hint.alternate_screen);
         self.grid.outside.hear(&hint, resized);
+        if turned && self.on_line() {
+            self.miss(now, true);
+            self.draw();
+            return Ok(());
+        }
+        self.rejudge();
         match self.fit() {
             Some(count) if !self.submitted() => self.confirm(now, count, true),
-            _ => self.miss(now),
+            _ => self.miss(now, false),
         }
         self.draw();
         Ok(())
@@ -178,7 +214,7 @@ impl Engine {
             self.relock(now, false);
             if self.missed_since().is_some_and(|since| since <= now) {
                 // No line was found on this screen: wait for another one.
-                self.unlock();
+                self.lose();
             }
         }
         self.draw();
@@ -189,6 +225,7 @@ impl Engine {
     fn missed_since(&self) -> Option<Duration> {
         self.lock
             .as_ref()
+            .filter(|lock| !lock.gone)
             .and_then(|lock| lock.missed)
             .map(|since| since + HALF_DRAWN)
     }
@@ -225,6 +262,14 @@ impl Engine {
 
     pub fn counters(&self) -> Counters {
         self.counters
+    }
+
+    /// The line went from the screen while a submit is on its way.
+    fn lose(&mut self) {
+        match &mut self.lock {
+            Some(lock) if lock.prompt.trust.is_some() => lock.gone = true,
+            _ => self.unlock(),
+        }
     }
 
     fn unlock(&mut self) {
@@ -337,17 +382,24 @@ impl Engine {
         }
         lock.caret = caret;
         lock.missed = None;
+        lock.gone = false;
         lock.base = draw::confirmed(&self.grid, lock.field, state);
         let id = lock.prompt.id;
+        let proof = self.pending.iter().take(count).any(|pending| {
+            matches!(pending.key, Key::Text(_))
+                && pending.edit.is_some()
+                && self.proves(now, pending)
+        });
+        if let Some(lock) = self.lock.as_mut().filter(|_| proof) {
+            lock.proven = true;
+            self.learned.echoed(id);
+        }
         for pending in self.pending.drain(..count) {
             let took = now.saturating_sub(pending.at);
             if let Some(edit) = pending.edit {
                 self.learned.right(id, edit);
-                if matches!(pending.key, Key::Text(_)) {
-                    lock.proven = true;
-                    self.learned.echoed(id);
-                }
             }
+            self.front.answer(pending.at);
             if !timely {
                 continue;
             }
@@ -362,22 +414,30 @@ impl Engine {
 
     /// The screen fits no guess: half drawn, or guessed wrong, or changed by
     /// something else than the keys.
-    fn miss(&mut self, now: Duration) {
+    fn miss(&mut self, now: Duration, turned: bool) {
         if let Some(lock) = &mut self.lock {
             lock.missed.get_or_insert(now);
         }
-        self.relock(now, true);
+        self.relock_on(now, true, turned);
+    }
+
+    fn relock(&mut self, now: Duration, strict: bool) {
+        self.relock_on(now, strict, false);
     }
 
     /// Finds the input line again on the current screen, and how many of the
     /// pending keys it already contains. `strict` accepts only an echo.
-    fn relock(&mut self, now: Duration, strict: bool) {
+    fn relock_on(&mut self, now: Duration, strict: bool, turned: bool) {
         let Some(caret) = self.grid.caret else {
             return;
         };
         let Some(mut found) = find(&self.grid, caret) else {
             return;
         };
+        if self.governs(found.field.wrap) {
+            self.relock_line(now, found, caret, strict, turned);
+            return;
+        }
         let newest = self.newest_contained(now);
         let oldest = self.surely_contained(now);
         let echo = draw::echoed(&self.pending_keys(), caret, &found.line, oldest..=newest);
@@ -433,6 +493,7 @@ impl Engine {
             prompt,
             proven,
             missed: None,
+            gone: false,
         });
         self.remember_box();
         self.replay();
@@ -521,6 +582,9 @@ impl Engine {
     /// When `pending` can no longer be on its way.
     fn settled(&self, pending: &Pending) -> Option<Duration> {
         let (keys, at) = self.received;
+        if pending.kept {
+            return None;
+        }
         if pending.number <= keys {
             return Some(at + REDRAW);
         }
@@ -539,6 +603,10 @@ impl Engine {
 
     /// The oldest key was received and changed nothing.
     fn swallowed(&mut self, now: Duration) {
+        if self.on_line() {
+            self.swallowed_line(now);
+            return;
+        }
         if let Some(shown) = self.shown_already(self.surely_contained(now)) {
             self.confirm(now, shown, false);
         }
@@ -579,20 +647,24 @@ impl Engine {
         let Some(lock) = &self.lock else {
             return;
         };
-        if lock.missed.is_some()
-            || !(lock.proven || lock.prompt.trusted && self.learned.echoes(lock.prompt.id))
-        {
+        if lock.missed.is_some() || !self.trusted(lock) {
             return;
         }
+        let ruled = lock.prompt.trust.is_some();
+        let known: Vec<bool> = self
+            .pending
+            .iter()
+            .map(|pending| self.knows(&pending.key))
+            .collect();
         let id = lock.prompt.id;
         let boxed = matches!(lock.field.wrap, Wrap::Box(_));
         let learned = &self.learned;
         let mut shown = None;
-        for pending in &mut self.pending {
+        for (pending, known) in self.pending.iter_mut().zip(known) {
             let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
                 break;
             };
-            if !learned.reliable(id, edit, boxed) {
+            if ruled && !pending.seen || !learned.reliable(id, edit, boxed || known) {
                 break;
             }
             pending.drawn = true;
@@ -624,7 +696,11 @@ fn typed_style(state: &State) -> Style {
         .checked_sub(1)
         .filter(|&at| at >= line.floor)
         .and_then(|at| line.glyphs.get(at))
-        .map_or_else(Style::default, |glyph| glyph.style)
+        .map_or_else(Style::default, |glyph| Style {
+            // A paste stands in reverse video until the next key.
+            modifier: glyph.style.modifier & !Style::REVERSED,
+            ..glyph.style
+        })
 }
 
 #[cfg(test)]
