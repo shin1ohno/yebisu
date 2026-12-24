@@ -51,6 +51,10 @@ impl<M: Machine> Sim<M> {
                 faults.push(Fault::Dead);
                 break;
             }
+            if sim.app.small {
+                // Typing is refused here, and the keyboard is still up.
+                break;
+            }
             let before = sim.letter();
             // A letter that is dropped at once is as dead as one that waits
             // for ever.

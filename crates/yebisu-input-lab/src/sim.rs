@@ -59,7 +59,8 @@ fn takes_accent(cursor: Option<Spot>) -> Option<Spot> {
 }
 
 impl<M: Machine> Sim<M> {
-    pub fn new(app: App, timing: Timing) -> Self {
+    pub fn new(mut app: App, timing: Timing) -> Self {
+        app.small = app.tight && !app.hardware;
         let input = M::new(&app, timing.is_late());
         Self {
             app,
@@ -113,17 +114,10 @@ impl<M: Machine> Sim<M> {
         }
         let out = self.input.drawn(&self.app);
         self.take(out, &mut events, &mut faults);
-        let accepts = self.input.accepts(&self.app);
-        // GPUI tells the window when the answer changes, and only then.
-        let gained = !std::mem::replace(&mut self.uikit.accepted, accepts) && accepts;
-        if accepts {
-            if (gained || self.input.reclaims()) && !self.uikit.responder && !self.uikit.hidden {
-                self.uikit.wanted = true;
-            }
-        } else if self.uikit.responder {
-            self.uikit.responder = false;
-            self.uikit.wanted = false;
-            self.commit_on_resign(&mut events, &mut faults);
+        self.fit(&mut events, &mut faults);
+        self.first_responder(&mut events, &mut faults);
+        if self.fit(&mut events, &mut faults) {
+            self.first_responder(&mut events, &mut faults);
         }
         self.observe(&mut events, &mut faults);
         let cursor = self.app.cursor();
@@ -144,6 +138,34 @@ impl<M: Machine> Sim<M> {
         faults.dedup();
         events.extend(faults.into_iter().map(Event::Fault));
         events
+    }
+
+    /// The window is laid out again. A software keyboard can leave no room
+    /// for the terminal; whether that changed.
+    fn fit(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) -> bool {
+        let small = self.app.tight && !self.app.hardware && self.uikit.responder;
+        let changed = std::mem::replace(&mut self.app.small, small) != small;
+        if changed {
+            let out = self.input.app_changed(&self.app, Step::Frame);
+            self.take(out, events, faults);
+        }
+        changed
+    }
+
+    /// GPUI asks whether text is accepted, and UIKit follows the answer.
+    fn first_responder(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let accepts = self.input.accepts(&self.app);
+        // GPUI tells the window when the answer changes, and only then.
+        let gained = !std::mem::replace(&mut self.uikit.accepted, accepts) && accepts;
+        if accepts {
+            if (gained || self.input.reclaims()) && !self.uikit.responder && !self.uikit.hidden {
+                self.uikit.wanted = true;
+            }
+        } else if self.uikit.responder {
+            self.uikit.responder = false;
+            self.uikit.wanted = false;
+            self.commit_on_resign(events, faults);
+        }
     }
 
     fn observe(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {

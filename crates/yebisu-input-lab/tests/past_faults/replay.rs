@@ -98,6 +98,7 @@ pub fn play(name: &str, record: &Value) -> Run {
     let flag = |word: &str| record[word].as_bool().unwrap_or(false);
     let app = App {
         hardware: !flag("soft"),
+        tight: flag("tight"),
         ..App::default()
     };
     let timing = if flag("mac") {

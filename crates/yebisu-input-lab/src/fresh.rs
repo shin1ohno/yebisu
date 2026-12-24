@@ -90,6 +90,7 @@ fn layer(open: &Open) -> Layer {
 fn world(app: &App, step: Option<Step>, late: bool) -> World<Term> {
     let front = app.front();
     let dest = match (app.link, app.asked, front) {
+        _ if app.small => Dest::Gone,
         (Link::Up, Some(name), _) => Dest::Expected(request(name)),
         (Link::Up, None, Some(term)) if app.waiting => Dest::Pending(term),
         (Link::Up, None, Some(term)) => Dest::Live(term),
@@ -251,9 +252,12 @@ impl Machine for Fresh {
     }
 
     /// With a hardware keyboard the text view stays first responder, so no
-    /// press meets a gap between two responders.
+    /// press meets a gap between two responders. A terminal that is only
+    /// hidden keeps the keyboard that hides it: closing it would show the
+    /// terminal, which would open it again.
     fn accepts(&self, app: &App) -> bool {
-        app.hardware || self.core.place().is_text()
+        let hidden = app.small && app.top().is_none();
+        app.hardware || hidden || self.core.place().is_text()
     }
     fn reclaims(&self) -> bool {
         true

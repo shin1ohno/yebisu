@@ -133,6 +133,10 @@ pub struct App {
     /// An in-app menu, which takes no keys.
     pub menu: bool,
     pub background: bool,
+    /// The window has no room for the terminal beside a software keyboard.
+    pub tight: bool,
+    /// It has none now: the terminal is there and not drawn.
+    pub small: bool,
 }
 
 impl Default for App {
@@ -149,6 +153,8 @@ impl Default for App {
             hardware: true,
             menu: false,
             background: false,
+            tight: false,
+            small: false,
         }
     }
 }
@@ -186,6 +192,9 @@ impl App {
     pub fn cursor(&self) -> Option<Spot> {
         if let Some(top) = self.top() {
             return top.cursor.map(|field| Spot::Field(top.surface, field));
+        }
+        if self.small {
+            return None;
         }
         if let (Link::Up, Some(to)) = (self.link, self.asked) {
             return Some(Spot::Switch(self.term(to)));

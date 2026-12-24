@@ -69,13 +69,26 @@ fn run<M: Machine + Sync>(past_faults: bool) {
                 surfaces.push(Surface::Settings);
             }
             // Typing on glass is searched with and without a hardware
-            // keyboard next to it.
+            // keyboard next to it, and in a window its keyboard fills.
             let soft = groups.contains(&Group::Soft) && timing == Timing::AtOnce;
-            for hardware in if soft { vec![true, false] } else { vec![true] } {
+            let windows: &[(bool, bool)] = if soft {
+                &[(true, false), (false, false), (false, true)]
+            } else {
+                &[(true, false)]
+            };
+            for &(hardware, tight) in windows {
+                if tight && past_faults {
+                    // How 2c5fd08 lays such a window out is not ported.
+                    continue;
+                }
                 scopes.push(Scope {
-                    name: format!("{} {groups:?} hardware {hardware}", surface.name()),
+                    name: format!(
+                        "{} {groups:?} hardware {hardware} small {tight}",
+                        surface.name()
+                    ),
                     app: App {
                         hardware,
+                        tight,
                         ..App::default()
                     },
                     timing,
@@ -158,6 +171,7 @@ fn record(scope: &Scope, found: &Found) -> Value {
     json!({
         "surface": scope.surfaces.first().map(|surface| surface.name()),
         "hardware": scope.app.hardware,
+        "tight": scope.app.tight,
         "groups": scope.groups.iter().map(|group| format!("{group:?}")).collect::<Vec<_>>(),
         "states": found.states,
         "steps": found.steps,

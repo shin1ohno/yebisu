@@ -4,6 +4,11 @@
     input-mutations.py [CASE ...]        every case, or only the named ones (F15, F15.2)
     input-mutations.py --check-anchors   only: every core fault has a case, every anchor is unique
     input-mutations.py --list            the cases and their tests
+    input-mutations.py --search [CASE ...]
+        without the named tests: which cases does the general search see, which
+        knows nothing of past faults? Every pair of event groups with a small
+        limit, over Find, Add host and Find on a Mac, up to the first sight.
+        It measures the search and never fails a case.
 
 crates/yebisu-input-lab/past-faults.json names the faults and the test that
 has to catch each one. A case (scripts/input_mutation_cases.py) is the change
@@ -82,8 +87,10 @@ def problems(cases=CASES, root=ROOT):
     return found
 
 
-def bounded(command, timeout, **options):
+def bounded(command, timeout, cpus=None, **options):
     """Runs `command`. After `timeout` seconds it ends with everything it started, and says HUNG."""
+    if cpus and hasattr(os, "sched_setaffinity"):
+        options["preexec_fn"] = lambda: os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[-cpus:])
     process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **options)
     try:
         output, _ = process.communicate(timeout=timeout)
@@ -101,16 +108,19 @@ class Copy:
     """The two crates in a workspace of their own, built apart from the rest."""
 
     def __init__(self, jobs, root=ROOT):
-        self.root = root
         self.home = root / "target" / "input-mutations"
+        # Changes start from the sources as they are now, whatever happens to the working tree meanwhile.
+        self.source = self.home / "source"
         self.tree = self.home / "tree"
         self.jobs = jobs
         self.changed = set()
-        shutil.rmtree(self.tree, ignore_errors=True)
+        for old in (self.source, self.tree):
+            shutil.rmtree(old, ignore_errors=True)
         # Without the old times: cargo would take the last run's changed build for
         # that of an older, unchanged file.
         for crate in CRATES:
-            shutil.copytree(root / crate, self.tree / crate, copy_function=shutil.copyfile)
+            shutil.copytree(root / crate, self.source / crate)
+            shutil.copytree(self.source / crate, self.tree / crate, copy_function=shutil.copyfile)
         manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
         members = ", ".join(f'"{crate}"' for crate in CRATES)
         manifest, count = re.subn(r"^members = \[.*?\]$", f"members = [{members}]", manifest, count=1, flags=re.M | re.S)
@@ -125,7 +135,7 @@ class Copy:
     def write(self, texts):
         """Makes the copy the original with `texts` in it."""
         for path in self.changed - set(texts):
-            (self.tree / path).write_text((self.root / path).read_text(encoding="utf-8"), encoding="utf-8")
+            (self.tree / path).write_text((self.source / path).read_text(encoding="utf-8"), encoding="utf-8")
         for path, text in texts.items():
             (self.tree / path).write_text(text, encoding="utf-8")
         self.changed = set(texts)
@@ -165,7 +175,7 @@ def run(cases, jobs):
     start = time.monotonic()
     for case in cases:
         test = "past_faults::" + listed[case.fault, case.part]["check"]
-        copy.write(mutated(case))
+        copy.write(mutated(case, copy.source))
         result = copy.test(test)
         word, why = verdict(result.stdout, result.returncode, test)
         failures += word != "CAUGHT"
@@ -176,11 +186,63 @@ def run(cases, jobs):
     return 1 if failures else 0
 
 
+# One after the other until one shows the fault: a bar over the terminal, a sheet, then the timing of a Mac.
+STAGES = (("ipad", "find"), ("ipad", "hosts"), ("mac", "find"))
+STATES = "8000"
+
+
+def sweep(copy, timing, surface):
+    """What this stage sees in the copy: {(surface, window, groups, fault)}, and how many searches ran."""
+    out = copy.home / "sweep.json"
+    out.unlink(missing_ok=True)
+    program = copy.home / "build" / "release" / "sweep"
+    ran = bounded([str(program), surface, "2", STATES, timing, "600", str(out)], 700, copy.jobs, cwd=copy.tree)
+    done = re.search(r"(\d+) of (\d+) searches", ran.stdout)
+    if ran.returncode != 0 or not done or done[1] != done[2]:
+        raise SystemExit(f"the search did not finish:\n{ran.stdout[-2000:]}")
+    records = json.loads(out.read_text(encoding="utf-8"))
+    return {(one["surface"], one["hardware"], one["tight"], "+".join(one["groups"]), fault)
+            for one in records for fault in one["faults"]}, len(records)
+
+
+def build_sweep(copy):
+    built = copy.cargo("build", "--release", "-j", str(copy.jobs), "-p", "yebisu-input-lab", "--bin", "sweep")
+    if built.returncode != 0:
+        raise SystemExit(built.stdout)
+
+
+def search(cases, jobs):
+    copy = Copy(jobs)
+    build_sweep(copy)
+    clean = {}
+    for stage in STAGES:
+        clean[stage], searches = sweep(copy, *stage)
+        print(f"INPUT_SEARCH the unchanged copy, {' '.join(stage)}: {len(clean[stage])} faults in {searches} searches", flush=True)
+    missed = []
+    for case in cases:
+        copy.write(mutated(case, copy.source))
+        build_sweep(copy)
+        for stage in STAGES:
+            seen, searches = sweep(copy, *stage)
+            # Only what the unchanged core does not show.
+            new = seen - clean[stage]
+            if new:
+                kinds = ", ".join(sorted({fault for *_, fault in new}))
+                print(f"INPUT_SEARCH {case.name}: SEEN, {' '.join(stage)}: {len({one[:-1] for one in new})} of {searches} searches ({kinds})", flush=True)
+                break
+        else:
+            missed.append(case.name)
+            print(f"INPUT_SEARCH {case.name}: NOT SEEN", flush=True)
+    print(f"INPUT_SEARCHES {len(cases) - len(missed)} of {len(cases)} seen; not seen: {', '.join(missed) or 'none'}")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("cases", nargs="*", metavar="CASE")
     parser.add_argument("--check-anchors", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--search", action="store_true")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv)
     found = problems()
@@ -200,7 +262,7 @@ def main(argv=None):
         for case in chosen:
             print(case.name, listed[case.fault, case.part]["check"])
         return 0
-    return run(chosen, args.jobs)
+    return (search if args.search else run)(chosen, args.jobs)
 
 
 if __name__ == "__main__":
