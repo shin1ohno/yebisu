@@ -50,7 +50,8 @@ comes before one (Codex's automatic reviewer).
 - Whoever publishes a slot holds an exclusive file lock for it until the final
   state. A lock that can be taken means the owner is dead, after a kill or a
   reboot too. The lock files' folder comes from the user's home in the password
-  database, not from the environment.
+  database, not from the environment, and has a folder for each core id, because
+  slot 7 of one core is not slot 7 of another.
 - Any failure of the helper means "ask in the terminal": exit 0, no output.
 
 Hook entry for Claude Code, frozen (command, matcher `*`, timeout); updates
@@ -69,14 +70,17 @@ above 2147483 s: older versions then kill the hook at once.
 ### Reaching herdr-core
 
 All documents are in the host's `default` session, whichever session the agent
-runs in. The helper uses `hc connect --session default` with the home folder as
-working directory and only HOME, USER, SHELL, a system PATH, LANG and
-XDG_RUNTIME_DIR in its environment: `HC_SOCKET` silently overrides `--session`,
-and a core keeps the environment of whoever started it for every later terminal.
+runs in. The helper speaks to that core's own socket, which it finds by the same
+rules as yebisu's `discover.py`; the socket takes the lines that `hc connect`
+relays. So no connection of the helper can start a core: with `hc connect`, a
+core that stopped between a check and the call would have come back.
 
 It starts a core at most once, for the first publication from inside a Herdr
-terminal. In every other case, and on every reconnect, it first checks that the
-socket answers and starts nothing.
+terminal when nothing listens. For that it runs `hc connect --session default`
+with the home folder as working directory and only HOME, USER, SHELL, a system
+PATH, LANG and XDG_RUNTIME_DIR in its environment: `HC_SOCKET` silently
+overrides `--session`, and a core keeps the environment of whoever started it
+for every later terminal.
 
 A subscribed plain connection answers no calls. Subscribe first, then read, and
 make calls on a second connection.
@@ -154,7 +158,9 @@ Every field is there; one that does not apply is empty (`""`, `[]`), except that
   description or reason, and is labelled as the agent's words.
 - `cwd` is where this call runs, `session_cwd` where the agent was started
   (`CLAUDE_PROJECT_DIR`; Codex's thread). Neither dialog can be relied on to
-  show a difference; the card always does.
+  show a difference; the card always does. The warning `other_directory` is for
+  a `cwd` outside the project (the git root of `session_cwd`), not for a folder
+  inside it.
 - `terminal_text`: Claude Code's dialog as read from its verified terminal, once
   it shows this very call. It carries warnings the hook does not get. It is
   evidence only and never changes agent state. Empty: the card says that the
@@ -215,7 +221,8 @@ Claude Code:
   without it approve whatever the file says. The plan goes back as the drawn
   text plus one newline, which makes Claude Code approve the drawn text. The
   helper compares the file with the drawn plan while it waits and before it
-  answers. If they differ it sends nothing, and the new plan is a new question.
+  answers. If they differ it sends nothing: the old question ends as
+  `superseded` with `gone`, and the new plan is a new question.
 - A `truncated` card has no choice that lets the call run.
 
 Codex: `accept` "Yes", `decline` "No, carry on without it", `cancel` "No, and
