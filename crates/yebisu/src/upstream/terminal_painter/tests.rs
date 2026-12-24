@@ -13,6 +13,8 @@ mod grid_edges;
 mod link_underline;
 mod placed_images;
 mod prompt_geometry;
+#[path = "../../theme_picker/selection_paint_tests.rs"]
+mod selection_ink;
 
 fn cell(symbol: &str) -> CellData {
     CellData {

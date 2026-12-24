@@ -64,6 +64,8 @@ impl Smoke {
         host.edit(values);
         host.choose_theme(palette);
         self.local_theme = palette;
+        self.host_theme.selected = false;
+        self.ghostty_import.cancel();
         host.flush();
         self.observation
             .record(serde_json::json!({"kind":"theme-selected", "theme":palette.key()}));
@@ -76,32 +78,13 @@ impl Smoke {
         let mut content = div().flex().flex_col().gap_2().child("Terminal theme");
         if self.settings.is_some() {
             content = content.children(SUPPORTED.iter().copied().map(|palette| {
-                div()
-                    .id(palette.key())
-                    .debug_selector(move || palette.key().to_owned())
-                    .role(gpui::Role::Button)
-                    .aria_label(palette.label())
-                    .min_h(gpui::px(44.))
-                    .p_2()
-                    .bg(rgb(if palette == self.local_theme {
-                        0x3b4252
-                    } else {
-                        0x101419
-                    }))
-                    .child(format!(
-                        "{}{}",
-                        palette.label(),
-                        if palette == self.local_theme {
-                            " · selected"
-                        } else {
-                            ""
-                        }
-                    ))
+                theme_choice(palette.key(), palette.label(), self.uses_palette(palette))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
                     )
                     .children(theme_mark(palette))
             }));
+            content = content.child(self.render_ghostty_theme(cx));
         } else {
             content = content.child("Local settings unavailable");
         }
@@ -196,6 +179,27 @@ pub(crate) fn host_line(target: &str) -> String {
     } else {
         format!("Host: {target}")
     }
+}
+
+/// One row of the theme choices.
+pub(crate) fn theme_choice(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    selected: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .min_h(gpui::px(44.))
+        .p_2()
+        .bg(rgb(if selected { 0x3b4252 } else { 0x101419 }))
+        .child(format!(
+            "{label}{}",
+            if selected { " · selected" } else { "" }
+        ))
 }
 
 /// The palette choice's QA accessibility mark (UI test redesign S6), labelled

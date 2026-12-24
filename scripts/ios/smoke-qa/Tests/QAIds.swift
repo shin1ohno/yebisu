@@ -180,6 +180,8 @@ enum QAIds {
     static let settingsPageTheme = "qa.settings.page.theme"
     static let themeOwnerDefault = "qa.settings.theme.owner-default"
     static let themeHighContrast = "qa.settings.theme.high-contrast"
+    static let themeGhostty = "qa.settings.theme.ghostty"
+    static let themeGhosttyRead = "qa.settings.theme.ghostty-read"
     static let p11Probe = "qa.p11.probe"
     static let p11Observer = "qa.p11.observer"
     static let p14Next = "qa.p14.next"

@@ -1,5 +1,7 @@
-//! Local-only theme selection. No host input, Follow mode, filesystem or UI writer.
-//! The catalog deliberately contains only palettes implemented by the consumer.
+//! Local theme selection. The catalog contains only palettes implemented by the
+//! consumer; a host's own Ghostty colours are the third choice (ghostty.rs).
+pub(crate) mod ghostty;
+mod ink;
 #[cfg(test)]
 mod tests;
 

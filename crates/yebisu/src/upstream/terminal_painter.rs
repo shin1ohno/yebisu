@@ -56,6 +56,9 @@ pub(crate) enum Tint {
 impl Tint {
     fn color(self, theme: &Theme) -> Rgba {
         match self {
+            Self::Selection if theme.selected.background.is_some() => {
+                rgb(theme.selected_ground(theme.background))
+            }
             Self::Selection => crate::shell::style::Tint {
                 rgb: theme.primary(),
                 ..crate::shell::style::tint::SELECTION
@@ -514,6 +517,18 @@ impl TerminalPainter {
             bars.iter()
                 .any(|r| in_rect(*r, (index % width) as u16, (index / width) as u16))
         };
+        // Text in a selection keeps its contrast on the selection's ground.
+        let selections: Vec<_> = highlights
+            .iter()
+            .filter(|highlight| highlight.tint == Tint::Selection)
+            .collect();
+        let selected = |index: usize| {
+            let width = usize::from(frame.width);
+            let (column, row) = ((index % width) as u16, (index / width) as u16);
+            selections
+                .iter()
+                .any(|span| span.row == row && span.columns.contains(&column))
+        };
         let placed = images.map_or_else(Vec::new, |images| {
             self.images.prepare(
                 images,
@@ -617,6 +632,7 @@ impl TerminalPainter {
                         cached,
                         &in_bar,
                         &shows_through,
+                        &selected,
                         window,
                     );
                 }
@@ -634,6 +650,7 @@ impl TerminalPainter {
                     cached,
                     &in_bar,
                     &shows_through,
+                    &selected,
                     window,
                 );
             });
@@ -659,7 +676,7 @@ impl TerminalPainter {
                         .then(|| Graphic::from_symbol(&cell.symbol))
                         .flatten()
                     {
-                        let color = rgb(cell_colors(cell, &self.theme).0);
+                        let color = rgb(self.theme.ink(cell, selected(index)));
                         graphic.rectangles(
                             Bounds::new(position, size(px(cell_width), px(self.cell_height))),
                             window.scale_factor(),
@@ -681,7 +698,7 @@ impl TerminalPainter {
                                 point(px(left), px(top)),
                                 point(px(right), px(top + 1.)),
                             ),
-                            rgb(cell_colors(cell, &self.theme).0),
+                            rgb(self.theme.ink(cell, selected(index))),
                         ));
                     }
                 }
@@ -797,6 +814,7 @@ impl TerminalPainter {
         cached: bool,
         in_bar: &impl Fn(usize) -> bool,
         shows_through: &impl Fn(&CellData) -> bool,
+        selected: &impl Fn(usize) -> bool,
         window: &mut Window,
     ) -> u64 {
         let mut paint_errors = 0;
@@ -839,7 +857,7 @@ impl TerminalPainter {
                 );
                 // A degenerate cell whose path cannot tessellate keeps the font glyph.
                 if let Ok(path) = separator.path(near, far) {
-                    let color = rgb(cell_colors(cell, &self.theme).0);
+                    let color = rgb(self.theme.ink(cell, selected(index)));
                     #[cfg(test)]
                     self.painted_separators.push((path.bounds, color));
                     window.paint_path(path, color);
@@ -869,7 +887,7 @@ impl TerminalPainter {
                     px((index % usize::from(frame.width)) as f32 * cell_width),
                     px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
-            let color = rgb(cell_colors(cell, &self.theme).0);
+            let color = rgb(self.theme.ink(cell, selected(index)));
             let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
             paint_errors += u64::from(result.is_err());
         }

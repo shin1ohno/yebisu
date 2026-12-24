@@ -4,13 +4,28 @@ pub(crate) use crate::font_weight::bold as bold_font_weight;
 pub(crate) struct Theme {
     pub background: u32,
     pub bold: Option<u32>,
+    /// Bold text in palette colours 0 to 7 takes the bright 8 to 15.
+    pub bold_is_bright: bool,
     pub cursor: u32,
     pub foreground: u32,
     pub muted: u32,
     pub primary: u32,
+    pub selected: Selected,
     pub palette: [u32; 256],
 }
+
+/// A theme's own selection colours; what is unset stays the app's tint and
+/// the cell's own text colour (theme_picker/ink.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Selected {
+    pub background: Option<u32>,
+    pub foreground: Option<u32>,
+}
+
 impl Theme {
+    /// The number of indexed colours.
+    pub(crate) const PALETTE: usize = 256;
+
     pub(crate) fn from_palette(palette: crate::theme_picker::Palette) -> Self {
         let mut theme = Self::default();
         if let Some(colors) = palette.colors() {
@@ -52,9 +67,11 @@ impl Default for Theme {
             background: 0x101419,
             foreground: 0xd8dee9,
             bold: Some(0xeceff4),
+            bold_is_bright: false,
             cursor: 0xd8dee9,
             muted: 0x4c566a,
             primary: 0x88c0d0,
+            selected: Selected::default(),
             palette,
         }
     }

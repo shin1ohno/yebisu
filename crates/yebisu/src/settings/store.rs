@@ -37,6 +37,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         notifications: crate::notifications::Policy::decode(value.get("notifications"))?,
         theme: crate::theme_picker::read_local(&value)
             .map_err(|_| Error::Settings("unsupported local theme".into()))?,
+        host_theme: crate::theme_picker::ghostty::read_local(&value),
         font: super::font::TerminalFont::from_json(&value)?,
         compact: boolean("compact")?,
         terminal_priority: boolean("terminal_priority")?,
@@ -83,6 +84,7 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         if let Some(document) = document.as_object_mut() {
             super::input_options::save(document, values);
             super::text_scale::save(document, values.text_scale);
+            crate::theme_picker::ghostty::patch_local(document, &values.host_theme);
         }
         let bytes = serde_json::to_vec(&document)
             .map_err(|_| Error::Settings("invalid local settings".into()))?;

@@ -172,7 +172,7 @@ impl Smoke {
             // and the selected host (P11, P15).
             ("p0_input", json!(self.input.text)),
             ("font_size", json!(self.terminal_font_metrics(window).0)),
-            ("theme", json!(self.local_theme.key())),
+            ("theme", json!(self.theme_key())),
             ("host", json!(self.terminal.reconnect.target)),
             // L61: the sidebar row whose long-press menu is open, so the
             // edit-menu target test sees that menu still opens.

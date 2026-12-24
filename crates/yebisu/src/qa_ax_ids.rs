@@ -519,6 +519,10 @@ pub(crate) const SETTINGS_FONT_LARGER: &str = "qa.settings.font.larger";
 /// `theme_picker::SUPPORTED` palette, which P15 presses.
 pub(crate) const SETTINGS_THEME_OWNER_DEFAULT: &str = "qa.settings.theme.owner-default";
 pub(crate) const SETTINGS_THEME_HIGH_CONTRAST: &str = "qa.settings.theme.high-contrast";
+/// The third choice, a host's Ghostty colours, and the row that reads them
+/// (theme_picker/ghostty/view.rs).
+pub(crate) const SETTINGS_THEME_GHOSTTY: &str = "qa.settings.theme.ghostty";
+pub(crate) const SETTINGS_THEME_GHOSTTY_READ: &str = "qa.settings.theme.ghostty-read";
 /// P11's "Probe modal callbacks" (settings_sheet/qa.rs, `YEBISU_P11_QA`
 /// without the `test-support` feature).
 #[cfg_attr(

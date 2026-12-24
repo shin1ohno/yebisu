@@ -19,6 +19,7 @@ use worker::{Completion, Request};
 pub(crate) struct Values {
     pub notifications: crate::notifications::Policy,
     pub theme: crate::theme_picker::Palette,
+    pub host_theme: crate::theme_picker::ghostty::HostTheme,
     pub font: font::TerminalFont,
     pub compact: bool,
     pub terminal_priority: bool,
@@ -45,6 +46,7 @@ impl Default for Values {
             notifications: Default::default(),
             font: font::TerminalFont::default(),
             theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
             compact: false,
             terminal_priority: false,
             board_hidden: false,
@@ -68,6 +70,7 @@ impl Default for Values {
 struct Edited {
     notifications: crate::notifications::Edits,
     theme: bool,
+    host_theme: bool,
     font_size: bool,
     font_family: bool,
     compact: bool,
@@ -153,6 +156,7 @@ impl SettingsHost {
         }
         let mut values = self.draft.clone();
         values.theme = palette;
+        values.host_theme.selected = false;
         self.edit(values);
     }
 
@@ -204,6 +208,7 @@ impl SettingsHost {
                     .notifications
                     .track(&self.draft.notifications, &values.notifications);
                 self.edited_before_load.theme |= self.draft.theme != values.theme;
+                self.edited_before_load.host_theme |= self.draft.host_theme != values.host_theme;
                 self.edited_before_load.font_size |= self.draft.font.size != values.font.size;
                 self.edited_before_load.font_family |= self.draft.font.family != values.font.family;
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
@@ -256,6 +261,12 @@ impl SettingsHost {
                             self.edited_before_load
                                 .notifications
                                 .merge(&mut self.draft.notifications, values.notifications);
+                            if !self.edited_before_load.host_theme {
+                                self.draft.host_theme = values.host_theme;
+                                // A built-in choice made meanwhile wins, and
+                                // the stored palette stays one tap away.
+                                self.draft.host_theme.selected &= !self.edited_before_load.theme;
+                            }
                             if !self.edited_before_load.theme {
                                 self.draft.theme = values.theme;
                             }
