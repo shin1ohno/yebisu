@@ -146,6 +146,9 @@ fn issue_560_a_day_of_busy_output_keeps_bounded_memory(cx: &mut TestAppContext) 
     assert!(painted_images >= 4_000, "{painted_images} images painted");
     // The images are gone and nobody looks at them for a minute.
     let mut painter = painter.borrow_mut();
+    for _ in 0..3 {
+        painter.images.begin_frame();
+    }
     let _ = painter
         .images
         .begin(Instant::now() + Duration::from_secs(60));
