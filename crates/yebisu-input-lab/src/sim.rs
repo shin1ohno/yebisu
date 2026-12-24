@@ -5,7 +5,7 @@ use yebisu_input::{Answer, Item, Mods, Stroke};
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, State, What},
-    machine::{Machine, Out},
+    machine::{Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Down, Job, Route, Timing, UiKit},
 };
@@ -294,6 +294,8 @@ impl<M: Machine> Sim<M> {
         let mut faults = Vec::new();
         let mut deleted = false;
         self.act(step, &mut deleted, &mut events, &mut faults);
+        let out = self.input.drawn(&self.app);
+        self.take(out, step, &mut events, &mut faults);
         if self.input.accepts(&self.app) {
             if !self.uikit.responder && !self.uikit.hidden && !matches!(step, Step::Resign) {
                 self.uikit.wanted = true;
@@ -512,6 +514,7 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    #[allow(clippy::only_used_in_recursion)]
     fn take(
         &mut self,
         out: Vec<Out>,
@@ -549,7 +552,35 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 Out::Refused(why) => events.push(Event::Refused(why)),
+                Out::Gone(surface) => {
+                    let open = &mut self.app.open;
+                    if let Some(at) = open.iter().rposition(|open| open.surface == surface) {
+                        open.remove(at);
+                    }
+                }
+                Out::Replace { held_keys } => {
+                    let went = self.replace_view(held_keys);
+                    let out = self.input.replaced(&self.app, went);
+                    self.take(out, step, events, faults);
+                }
             }
+        }
+    }
+
+    /// herdr-uikit's retirement of the text view: the old view's callbacks
+    /// reach nobody any more, and the new one is first responder if the old
+    /// one was or was about to be.
+    fn replace_view(&mut self, held_keys: bool) -> Replaced {
+        let uikit = &mut self.uikit;
+        if !held_keys && !uikit.down.is_empty() {
+            return Replaced::KeyHeld;
+        }
+        uikit.marked.clear();
+        uikit.accent = None;
+        uikit.queue.retain(|job| *job == Job::Marker);
+        uikit.responder |= std::mem::take(&mut uikit.wanted);
+        Replaced::Done {
+            first_responder: uikit.responder,
         }
     }
 

@@ -8,6 +8,7 @@ pub mod app;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;
+pub mod legacy;
 pub mod machine;
 pub mod sim;
 pub mod step;
