@@ -62,6 +62,9 @@ struct State {
     doc_get_released: usize,
     #[cfg(test)]
     methods: Vec<String>,
+    /// Every request body received, as it was on the wire.
+    #[cfg(test)]
+    requests: Vec<String>,
     #[cfg(test)]
     attachments: Vec<String>,
     /// How `terminal.get` answers for an address, in place of the default.
@@ -386,6 +389,18 @@ impl Store {
 
     pub(crate) fn attachments(&self) -> Vec<String> {
         self.lock().attachments.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_request(&self, body: &[u8]) {
+        self.lock()
+            .requests
+            .push(String::from_utf8_lossy(body).into_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> Vec<String> {
+        self.lock().requests.clone()
     }
 
     pub(crate) fn methods(&self) -> Vec<String> {

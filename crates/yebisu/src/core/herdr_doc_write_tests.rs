@@ -307,12 +307,16 @@ struct Worker {
 }
 
 fn worker(host: Host) -> Worker {
+    worker_on("pro-dev", host)
+}
+
+fn worker_on(name: &str, host: Host) -> Worker {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let inbox = Arc::new(Mutex::new(Live::default()));
     let session = Session::start_doc(
-        "pro-dev".into(),
+        name.into(),
         1,
         inbox.clone(),
         move || Ok(backend),
@@ -607,4 +611,38 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     });
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
+}
+
+/// Review 12341381717: the connected machine gets a shared layout, never the
+/// saved host it is known by on this iPad, nor a key.
+#[test]
+fn review_12341381717_no_key_or_saved_host_reaches_the_connected_machine() {
+    let mut requests = Vec::new();
+    for command in [Command::NewTab, Command::NewDocSpace] {
+        let worker = worker_on("sam@lab.home.local", seeded("two-spaces"));
+        worker.send(command);
+        wait_until("the layout is written", || {
+            !worker.host.doc().sets().is_empty()
+        });
+        requests.extend(worker.host.doc().requests());
+    }
+    for method in ["doc.set", "terminal.run", "terminal.attach"] {
+        assert!(
+            requests.iter().any(|body| body.contains(method)),
+            "{method} was sent"
+        );
+    }
+    for body in requests {
+        let lower = body.to_ascii_lowercase();
+        for secret in [
+            "lab.home.local",
+            "sam@",
+            "ssh-ed25519",
+            "ecdsa-sha2",
+            "private key",
+            "authorized_keys",
+        ] {
+            assert!(!lower.contains(secret), "{secret} is in {body}");
+        }
+    }
 }

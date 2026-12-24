@@ -56,6 +56,9 @@ pub(crate) struct Setup {
     pub(crate) loading: bool,
     /// The startup Load answered (with hosts or with an error).
     pub(crate) loaded: bool,
+    /// Every job started, in order: its kind and host.
+    #[cfg(test)]
+    pub(crate) started: Vec<String>,
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -68,6 +71,21 @@ pub(crate) enum Job {
     Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
+}
+
+#[cfg(test)]
+impl Job {
+    /// The job's kind and host, for a test's record of what was started.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Load => "load".into(),
+            Self::SaveFailure => "save failure".into(),
+            Self::Scan(target, _) => format!("scan {target}"),
+            Self::Trust(target, ..) => format!("trust {target}"),
+            Self::Authenticate(target, ..) => format!("authenticate {target}"),
+            Self::Delete(target) => format!("delete {target}"),
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]

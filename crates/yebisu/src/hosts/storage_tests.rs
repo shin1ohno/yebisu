@@ -188,3 +188,43 @@ fn empty_options_are_not_written() -> Result<()> {
     assert_eq!(written["version"], 1);
     Ok(())
 }
+
+/// Review 7397585409: a password typed into the Host field is refused, not
+/// repeated in the error and not written anywhere.
+#[test]
+fn review_7397585409_a_typed_password_is_never_stored() -> Result<()> {
+    fn files(dir: &std::path::Path, found: &mut Vec<Vec<u8>>) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                files(&path, found)?;
+            } else {
+                found.push(fs::read(path)?);
+            }
+        }
+        Ok(())
+    }
+    let root = Root::new("review-7397585409")?;
+    root.store().save_host("a@one", None, None, None)?;
+    let path = root.0.join("yebisu-hosts.json");
+    let before = fs::read(&path)?;
+    for typed in [
+        "alex:s3cret@studio.home.local",
+        "alex@studio.home.local:s3cret",
+        "ssh://alex:s3cret@studio.home.local",
+    ] {
+        let Err(error) = root.store().save_host(typed, None, None, None) else {
+            panic!("{typed} was saved");
+        };
+        assert!(!error.to_string().contains("s3cret"), "{error}");
+        assert!(!format!("{error:?}").contains("s3cret"), "{error:?}");
+        assert_eq!(fs::read(&path)?, before, "{typed}");
+    }
+    let mut found = Vec::new();
+    files(&root.0, &mut found)?;
+    assert!(!found.is_empty());
+    for bytes in found {
+        assert!(!String::from_utf8_lossy(&bytes).contains("s3cret"));
+    }
+    Ok(())
+}

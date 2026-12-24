@@ -317,6 +317,8 @@ impl Host {
                         continue;
                     }
                     let request: Value = serde_json::from_slice(&frame.payload)?;
+                    #[cfg(test)]
+                    doc.record_request(&frame.payload);
                     agent_menu::record(
                         request["method"].as_str().unwrap_or_default(),
                         &request["params"],

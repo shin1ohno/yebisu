@@ -867,6 +867,7 @@ impl Smoke {
     fn notice_block(&self, lines: Vec<String>, id: &'static str) -> AnyElement {
         div()
             .id(id)
+            .debug_selector(|| id.into())
             .flex()
             .flex_col()
             .gap_1()

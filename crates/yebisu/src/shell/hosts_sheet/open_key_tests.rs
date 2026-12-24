@@ -261,3 +261,57 @@ fn saved_host_waits_for_unknown_replacement_to_finish_before_reading(cx: &mut Te
     assert_eq!(fixture.reads.try_iter().count(), 1);
     assert_copy(cx, EXPECTED_COPY);
 }
+
+/// Issue 864: opening a saved host dials with this iPad's key at once and
+/// asks for nothing first; a refusal shows its reason and the line to copy.
+#[gpui::test]
+fn issue_864_sign_in_asks_for_no_password(cx: &mut TestAppContext) {
+    let (fixture, view, cx) = window(cx, Ok(CURRENT_KEY), "issue-864");
+    view.update(cx, |this, cx| {
+        this.hosts_open_add(SheetMode::Open, HOST, cx)
+    });
+    let sign_in = format!("authenticate {HOST}");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup.started, [sign_in.as_str()], "nothing came first");
+    });
+    // The host answers that it does not take the key. (The job's own answer
+    // in a host test is dropped with its epoch.)
+    view.update(cx, |this, cx| {
+        this.setup.epoch = this.setup.epoch.wrapping_add(1);
+        this.apply_setup_result(Err(crate::Error::Ssh(
+            "authentication refused: Auth".into(),
+        )));
+        this.read_device_key(cx);
+        cx.notify();
+    });
+    await_state(&view, cx, &fixture, State::Ready);
+    let lines = view.update(cx, |this, _| {
+        let sheet = &this.shell.hosts_sheet;
+        assert!(sheet.name.is_none() && sheet.delete.is_none());
+        sheet
+            .add
+            .as_ref()
+            .and_then(|session| session.notice.as_ref())
+            .map(crate::shell::add_host::Notice::lines)
+            .unwrap_or_default()
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("authentication refused")),
+        "{lines:?}"
+    );
+    assert!(cx.debug_bounds("notice-sign-in").is_some(), "it is drawn");
+    assert_copy(cx, EXPECTED_COPY);
+
+    // Pressed again by hand: again one dial, with nothing asked for.
+    let connect = cx
+        .debug_bounds("hosts-add-connect")
+        .unwrap_or_else(|| panic!("the sign-in button"));
+    cx.simulate_click(connect.center(), Modifiers::default());
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup.started, [sign_in.as_str(), sign_in.as_str()]);
+    });
+    let typing = cx.update(|window, cx| view.update(cx, |this, _| this.host_field_active(window)));
+    assert!(!typing, "no text field took the focus");
+}
