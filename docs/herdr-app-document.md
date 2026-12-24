@@ -33,7 +33,9 @@ yebisu keeps these, and its fixtures and checks test them:
    the official app. yebisu does the same for this machine's terminals (issue
    1814, `core/adopt.rs`), at the second read that finds one in no tab, so an app
    that writes the tab itself is first. A tab that is not there is made; a
-   terminal for a tab that is there goes beside its last pane.
+   terminal for a tab that is there goes beside its last pane. yebisu needs both
+   labels. It never takes a terminal in again that had a tab on this
+   connection, so a tab closed elsewhere stays closed.
 
 yebisu never builds the document again from what it draws. Each change is an
 intent applied to the latest value, which leaves every other key (including

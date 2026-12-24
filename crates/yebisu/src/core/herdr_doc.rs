@@ -421,7 +421,9 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             pane_id,
             terminal,
         } => {
-            if holds(terminal) {
+            // The id can come from a label (`adopt`), so another app may have
+            // made this tab since.
+            if holds(terminal) || tab_index(&view, |tab| tab.id == *tab_id).is_some() {
                 return Ok(Applied::Unchanged);
             }
             let i = view

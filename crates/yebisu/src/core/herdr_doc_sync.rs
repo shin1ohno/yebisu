@@ -429,6 +429,8 @@ impl Reader {
     fn read(&mut self, stopped: &impl Fn() -> bool) {
         let core = self.backend.core();
         self.doc = None;
+        // What the last read found may be out of date, even if the list fails.
+        self.adopting.clear();
         let read = match core.doc_get(herdr_doc::NAME) {
             Ok(doc) => {
                 self.held = Some(doc.version);
@@ -459,13 +461,11 @@ impl Reader {
         // is not dropped for it, and no space is removed.
         let listing = core.list(true).ok().map(|list| {
             let listing = Listing::new(&list.terminals);
-            self.adopting = match &read {
-                Read::Readable(view) => {
+            if let Read::Readable(view) = &read {
+                self.adopting =
                     self.adopter
-                        .observe(view, &list.terminals, Instant::now(), self.period)
-                }
-                _ => Vec::new(),
-            };
+                        .observe(view, &list.terminals, Instant::now(), self.period);
+            }
             self.busy = list
                 .terminals
                 .iter()

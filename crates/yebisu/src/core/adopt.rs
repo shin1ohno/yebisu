@@ -11,7 +11,7 @@ use super::{
 };
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -23,6 +23,9 @@ pub(super) const MAX_AT_ONCE: usize = 16;
 #[derive(Debug, Default)]
 pub(super) struct Adopter {
     seen: BTreeMap<String, Instant>,
+    /// Listed terminals that had a tab on this connection. Whoever took one
+    /// out meant it, also while its program is still ending.
+    placed: BTreeSet<String>,
 }
 
 impl Adopter {
@@ -38,10 +41,15 @@ impl Adopter {
             let mut tabs = view.spaces.iter().flat_map(|space| &space.tabs);
             tabs.any(|tab| tab.terminals.iter().any(|known| known == address))
         };
+        let known = terminals.iter().map(|terminal| &terminal.address);
+        self.placed = known
+            .filter(|address| self.placed.contains(*address) || placed(address))
+            .cloned()
+            .collect();
         let waiting = terminals.iter().filter(|terminal| {
             terminal.state == TerminalState::Live
                 && other_machine(&terminal.address).is_none()
-                && !placed(&terminal.address)
+                && !self.placed.contains(&terminal.address)
         });
         let mut seen = BTreeMap::new();
         let mut intents = Vec::new();

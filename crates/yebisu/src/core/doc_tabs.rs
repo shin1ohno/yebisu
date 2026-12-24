@@ -675,10 +675,7 @@ impl DocTabs {
                 if ids.is_empty() || doc.id.is_empty() {
                     return None;
                 }
-                let kept = workspace
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.id == doc.id && tab.layout.ids == ids);
+                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
                 Some(Tab {
                     id: doc.id.clone(),
                     label: tab_name(&doc.name, index),
@@ -711,9 +708,13 @@ fn drawn_layout(
         _ => kept.is_some_and(|saved| saved.vertical),
     };
     let protected = doc.drawable == Drawable::Not || !doc.writable;
+    // The focus stays on its terminal when others join, leave or move.
+    let focus = kept
+        .and_then(|saved| saved.ids.get(saved.active))
+        .and_then(|focus| ids.iter().position(|id| id == focus));
     Saved {
-        active: kept.map_or(0, |saved| saved.active.min(ids.len() - 1)),
-        zoomed: kept.is_some_and(|saved| saved.zoomed) && ids.len() > 1,
+        active: focus.unwrap_or(0),
+        zoomed: focus.is_some() && kept.is_some_and(|saved| saved.zoomed) && ids.len() > 1,
         tree: tree.filter(|_| !protected && ids.len() > 1),
         protected,
         ids,
