@@ -69,6 +69,7 @@ enum QAIds {
     static let sidebarAgentsHeading = "qa.sidebar.agents-heading"
     static let sidebarViewHosts = "qa.sidebar.view-hosts"
     static let sidebarViewInbox = "qa.sidebar.view-inbox"
+    static let inboxBanner = "qa.inbox.banner"
     static let railInbox = "qa.rail.inbox"
     static let railCurrentSpace = "qa.rail.current-space"
     static let railMenuRename = "qa.rail.menu-rename"

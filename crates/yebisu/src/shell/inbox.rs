@@ -15,6 +15,7 @@ use std::{
 use yebisu_parity::inbox::{AgentKey, Effect, Group, Herdr, Inbox, Row};
 
 pub(crate) mod actions;
+mod banner;
 mod drawer;
 mod esc;
 mod feed;
@@ -49,6 +50,7 @@ pub(crate) struct InboxState {
     /// The row the last swipe began on.
     swiping: Option<actions::AgentTarget>,
     escapes: esc::Escapes,
+    banners: banner::Banners,
     /// The list is open over the terminal, beside the rail (`drawer`).
     drawer: bool,
     /// GPUI's window was active at its last paint or activation change.
@@ -100,6 +102,10 @@ impl Smoke {
         if changed {
             self.redraw_inbox(cx);
         }
+        // After the rows: a banner stays only while its row says the same.
+        if self.poll_banners(now) {
+            cx.notify();
+        }
     }
 
     /// The model's time: milliseconds since the first poll, from 1.
@@ -122,9 +128,13 @@ impl Smoke {
         for effect in effects {
             match effect {
                 Effect::Save => self.shell.inbox.store.changed(),
-                // The banner stream of this lane; `herdr.seen` needs a call
-                // the pinned client lacks, so the mark stays on this iPad.
-                Effect::Banner(_) | Effect::WriteSeen { .. } => {}
+                Effect::Banner(banner) => {
+                    let now = self.inbox_now(cx);
+                    self.show_banner(banner, now, cx);
+                }
+                // `herdr.seen` needs a call the pinned client lacks: the mark
+                // stays on this iPad.
+                Effect::WriteSeen { .. } => {}
             }
         }
         self.flush_inbox_marks(cx);
@@ -242,6 +252,7 @@ impl Smoke {
             state.known.remove(&(list.clone(), herdr));
             state.live.remove(&(list, herdr));
         }
+        self.forget_banners(host);
         self.run_inbox_effects(effects, cx);
     }
 }
