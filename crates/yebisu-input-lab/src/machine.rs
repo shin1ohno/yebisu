@@ -80,7 +80,7 @@ pub trait Machine: Clone + Eq + Hash + Send {
 
     /// Whether the text view is first responder and a hardware key is down,
     /// as the app can read at any time.
-    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: bool) -> Vec<Out> {
+    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: usize) -> Vec<Out> {
         Vec::new()
     }
     fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out>;

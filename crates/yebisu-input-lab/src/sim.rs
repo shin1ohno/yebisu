@@ -42,9 +42,9 @@ pub struct Sim<M> {
 
 pub fn stroke(key: Key, char: char) -> Stroke {
     match key {
-        Key::Letter | Key::Second | Key::Accent => {
-            Stroke::typing(&char.to_string(), &char.to_string())
-        }
+        Key::Letter | Key::Second => Stroke::typing(&char.to_string(), &char.to_string()),
+        // A dead key has no text of its own (docs/uikit-facts.md F17).
+        Key::Accent => Stroke::new(ACCENT, Mods::NONE),
         Key::Return => Stroke::new("enter", Mods::NONE),
         Key::Escape => Stroke::new("escape", Mods::NONE),
         Key::Delete => Stroke::new("backspace", Mods::NONE),
@@ -164,7 +164,7 @@ impl<M: Machine> Sim<M> {
     fn observe(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let out = self
             .input
-            .observe(&self.app, self.uikit.responder, !self.uikit.down.is_empty());
+            .observe(&self.app, self.uikit.responder, self.uikit.down.len());
         self.take(out, events, faults);
     }
 
@@ -412,17 +412,21 @@ impl<M: Machine> Sim<M> {
             Step::MenuGone => app.menu = false,
             Step::SwitchTab(name) => {
                 app.menu = false;
-                app.asked = Some(name);
+                app.older = app.asked.replace(name);
             }
             Step::Answer => {
-                if let Some(name) = app.asked.take() {
+                if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
                     app.shown = name;
                     app.waiting = false;
                 }
             }
-            Step::AnswerFailed => app.asked = None,
+            Step::AnswerFailed => {
+                if app.older.take().is_none() {
+                    app.asked = None;
+                }
+            }
             Step::RemoteFocus(name) => app.shown = name,
             Step::Popup => app.popup = true,
             Step::PopupGone => app.popup = false,
@@ -437,6 +441,7 @@ impl<M: Machine> Sim<M> {
             Step::Drop => {
                 app.link = Link::Down;
                 app.asked = None;
+                app.older = None;
                 app.popup = false;
                 app.waiting = false;
             }
@@ -606,11 +611,17 @@ impl<M: Machine> Sim<M> {
             }
             // With a latched modifier it is a key like any other. On an iPad
             // it is text from the start: an accent, marked.
-            Key::Accent
-                if self.latched || !self.uikit.responder || self.uikit.timing == Timing::Pad =>
-            {
+            Key::Accent if self.latched || self.uikit.timing == Timing::Pad => {
                 self.ghost
                     .typed_with(What::Char(char), takes_accent(cursor), control);
+                if !self.latched && !self.uikit.responder {
+                    // Nobody can say what the key would have typed.
+                    self.ghost.loosen(ACCENT);
+                }
+            }
+            Key::Accent if !self.uikit.responder => {
+                self.ghost.typed(What::Char(char), takes_accent(cursor));
+                self.ghost.loosen(ACCENT);
             }
             // It types nothing before its letter.
             Key::Accent => {}
@@ -851,13 +862,11 @@ impl<M: Machine> Sim<M> {
         let out = match job {
             Job::Marker => self.input.quiet(&self.app, false),
             Job::Chord(key) => {
-                let app_marked = !self.input.marked(&self.app).is_empty();
-                let used = key == Key::Control && app_marked;
                 if key == Key::Interrupt {
                     self.interrupt();
                 }
                 let name = crate::ghost::name(&stroke(key, ' ').key);
-                self.ghost.its_turn(name, cursor.filter(|_| !used));
+                self.ghost.its_turn(name, cursor);
                 let (_, out) = self.input.key_down(&self.app, &stroke(key, ' '), false);
                 out
             }

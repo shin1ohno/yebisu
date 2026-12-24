@@ -324,6 +324,10 @@ impl<M: Machine> Sim<M> {
                     }
                     steps.push(Step::SwitchHost);
                 }
+                // Another tab before the first switch is answered.
+                if app.link == Link::Up && app.asked == Some(Name::B) && app.older.is_none() {
+                    steps.push(Step::SwitchTab(Name::A));
+                }
             }
         }
         for surface in Surface::ALL {

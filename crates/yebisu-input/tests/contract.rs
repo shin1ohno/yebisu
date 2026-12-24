@@ -65,7 +65,7 @@ fn what_is_typed_during_a_switch_goes_where_it_leads() {
     core.sync(at(Dest::Expected(7)), &mut NoKeys);
     assert_eq!(sent(&press(&mut core, &letter("l")).1), []);
     let answered = World {
-        answers: Some(7),
+        answers: vec![(7, "b")],
         ..at(Dest::Live("b"))
     };
     let effects = core.sync(answered, &mut NoKeys);
@@ -184,7 +184,7 @@ fn a_lost_release_shows_in_the_native_view_and_is_made_up_for() {
     press(&mut core, &escape);
     let effects: Effects = core.observe(Native {
         responder: true,
-        keys_down: false,
+        keys_down: 0,
     });
     assert_eq!(sent(&effects), [("a", Item::Key(escape, Phase::Release))]);
 }

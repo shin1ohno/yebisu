@@ -96,7 +96,8 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         (Link::Up, None, Some(term)) => Dest::Live(term),
         _ => Dest::Gone,
     };
-    let answers = (step == Some(Step::Answer)).then(|| request(app.shown));
+    let answered = (step == Some(Step::Answer)).then_some(app.shown);
+    let answers = answered.map(|name| (request(name), app.term(name)));
     let named = match &dest {
         Dest::Pending(term) | Dest::Live(term) => Some(*term),
         Dest::Gone | Dest::Expected(_) => None,
@@ -104,7 +105,8 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
     World {
         layers: app.open.iter().map(layer).collect(),
         dest,
-        answers,
+        answers: answers.into_iter().collect(),
+        waits: app.older.map(request).into_iter().collect(),
         reach: [Name::A, Name::B, Name::Popup, Name::Other]
             .into_iter()
             .map(|name| app.term(name))
@@ -212,7 +214,7 @@ impl Machine for Fresh {
         self.outs(effects)
     }
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, effects) = self.core.ime_press(&mut Self::keys(app));
+        let (first, effects) = self.core.ime_press(false, &mut Self::keys(app));
         (first, self.outs(effects))
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {
@@ -235,7 +237,7 @@ impl Machine for Fresh {
         self.outs(effects)
     }
 
-    fn observe(&mut self, _: &App, responder: bool, keys_down: bool) -> Vec<Out> {
+    fn observe(&mut self, _: &App, responder: bool, keys_down: usize) -> Vec<Out> {
         let effects = self.core.observe(Native {
             responder,
             keys_down,

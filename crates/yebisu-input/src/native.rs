@@ -4,12 +4,12 @@
 use std::ops::Range;
 
 use crate::{
-    core::{Age, Awaited, Core, Leaving, Out},
+    core::{Age, Awaited, Core, Leaving, Out, Typed},
     document::Document,
     effect::{Effect, FieldEvent, Item, Keymap, Phase, Why},
     key::{Mods, Stroke},
     outbox::refuse,
-    world::{Accept, FieldId, Place, Slot},
+    world::{Accept, Arrival, FieldId, Place, Slot},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
@@ -32,15 +32,26 @@ impl<T: Clone + PartialEq> Core<T> {
             && !typed.is_empty()
         {
             // Return after a dead key: UIKit inserts both as one string.
+            // It is for the place the accent was typed in.
+            let left = self.leaving.as_ref().map(|leaving| &leaving.owner);
+            let place = left.or(self.left.as_ref()).unwrap_or(&self.place);
+            let place = place.clone();
             let mut out = self.insert(None, typed, keys);
-            out.extend(self.tap(&Stroke::new("enter", Mods::NONE), keys));
+            let enter = Stroke::new("enter", Mods::NONE);
+            if place == self.place {
+                out.extend(self.tap(&enter, keys));
+            } else {
+                self.settle(None, &mut out);
+                self.press_elsewhere(place, enter, &mut out);
+                self.outbox.flush(&self.world, &mut out);
+            }
             return out;
         }
         let mut out = Vec::new();
         self.dead = false;
         self.busy = true;
         self.said = true;
-        self.repeats |= self.native.keys_down;
+        self.repeats |= self.has_own_key();
         self.part_ways(&mut out);
         if self.composing() {
             self.note_typing(text);
@@ -101,7 +112,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = false;
         self.busy = true;
         self.said = true;
-        self.repeats |= self.native.keys_down;
+        self.repeats |= self.has_own_key();
         self.part_ways(&mut out);
         let only_old = self.composing()
             && !text.is_empty()
@@ -126,6 +137,20 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return out;
         } else {
+            let owner = self.leaving.as_ref().map(|leaving| &leaving.owner);
+            if owner.is_some() && self.awaited.front().map(|one| &one.place) == owner {
+                // Another letter for the composition that left. It can have
+                // changed the ones before it.
+                self.awaited.pop_front();
+                let text = self.without_prefix(text);
+                self.note_typing(&text);
+                self.muted = self.typing.take().or(self.muted.take());
+                if let Some(leaving) = &mut self.leaving {
+                    leaving.text = text;
+                }
+                self.ask(&mut out);
+                return out;
+            }
             if !self.awaited.is_empty() {
                 // A new press: the composition that left is over.
                 self.settle(None, &mut out);
@@ -155,7 +180,10 @@ impl<T: Clone + PartialEq> Core<T> {
             self.note_typing(&text);
             let place = self.typed_at(&text);
             self.mute_elsewhere(&place);
-            if place != self.place {
+            if place == Place::Nowhere {
+                refuse(Why::NoCursor, &mut out);
+                self.remember(&text);
+            } else if place != self.place {
                 // The first letter of a composition for a place that is gone
                 // from view: it stays with that place.
                 self.settle(None, &mut out);
@@ -507,10 +535,17 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Remembers what a held hardware key types, to know its repeats.
     fn note_typing(&mut self, text: &str) {
-        if text.is_empty() || !self.native.keys_down {
+        if !self.has_own_key() {
+            self.typing = None;
             return;
         }
-        self.typing = text.chars().next_back().map(String::from);
+        if text.is_empty() {
+            if let Some(typing) = &mut self.typing {
+                typing.emptied = true;
+            }
+            return;
+        }
+        self.typing = text.chars().next_back().map(Typed::from);
         self.muted = None;
     }
 
@@ -527,12 +562,15 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// Whether the text only repeats a key whose place was left.
+    /// Whether the text only repeats a key whose place was left: no press
+    /// that could have typed it is known. What a key repeats is not always
+    /// what it typed first.
     fn is_muted(&self, text: &str) -> bool {
         self.awaited.is_empty()
             && self.leaving.is_none()
-            && self.muted.as_deref().is_some_and(|muted| {
-                !text.is_empty() && text.chars().all(|char| muted.contains(char))
+            && !text.is_empty()
+            && self.muted.as_ref().is_some_and(|muted| {
+                !muted.emptied || text.chars().all(|char| muted.text.contains(char))
             })
     }
 
@@ -542,7 +580,10 @@ impl<T: Clone + PartialEq> Core<T> {
         while let Some(awaited) = self.awaited.pop_front() {
             // An accent the layout held back comes with the next letter, and
             // belongs to that press.
-            if awaited.accent.is_none_or(|accent| accent == text) {
+            let with_next = awaited.dead
+                && !self.awaited.is_empty()
+                && self.world.options.arrival != Arrival::AnyTime;
+            if !with_next && awaited.accent.is_none_or(|accent| accent == text) {
                 return awaited.place;
             }
         }
@@ -613,12 +654,13 @@ impl<T: Clone + PartialEq> Core<T> {
             if !text.is_empty() && self.prefix.starts_with(&text) {
                 return true;
             }
+            let own_key = self.has_own_key();
             let Some(leaving) = &mut self.leaving else {
                 return true;
             };
             let old = std::mem::replace(&mut leaving.text, text);
             let text = &leaving.text;
-            if self.native.keys_down
+            if own_key
                 && let Some(more) = text.strip_prefix(old.as_str())
                 && let Some(last) = more.chars().next_back()
             {

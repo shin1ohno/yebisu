@@ -19,19 +19,19 @@ const FOUND: &[(Timing, &str)] = &[
     (
         Timing::Pad,
         "switch-source press:letter lift:letter turn press:letter open:find quiet \
-         accept-part",
+         remark",
     ),
     // As recorded on an iPad: text comes after the press, from a queue of
     // UIKit's own. A composition left and entered again, one that goes on
     // for another place, and commits in parts.
     (
         Timing::Pad,
-        "press:open:find switch-source press:letter lift:letter turn press:letter open:settings \
-         close remark",
+        "press:open:find switch-source press:letter lift:letter turn press:letter open:settings quiet \
+         remark close",
     ),
     (
         Timing::Pad,
-        "switch-source press:letter lift:letter press:letter open:settings quiet accept-part",
+        "switch-source press:letter lift:letter press:letter open:settings quiet remark",
     ),
     (
         Timing::Pad,

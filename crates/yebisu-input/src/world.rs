@@ -118,8 +118,12 @@ pub struct World<T> {
     /// Open surfaces, the top one last.
     pub layers: Vec<Layer>,
     pub dest: Dest<T>,
-    /// The request `dest` answers, if it answers one.
-    pub answers: Option<u64>,
+    /// Requests answered since the last `sync`, with the terminal each led
+    /// to, whatever shows the cursor now.
+    pub answers: Vec<(u64, T)>,
+    /// Requests before the one `dest` waits for that the host still owes an
+    /// answer. One that is in neither list has failed.
+    pub waits: Vec<u64>,
     /// Terminals that do not show the cursor and can still be sent to.
     pub reach: Vec<T>,
     pub options: Options,
@@ -130,7 +134,8 @@ impl<T> Default for World<T> {
         Self {
             layers: Vec::new(),
             dest: Dest::Gone,
-            answers: None,
+            answers: Vec::new(),
+            waits: Vec::new(),
             reach: Vec::new(),
             options: Options::default(),
         }
@@ -143,6 +148,10 @@ impl<T: Clone + PartialEq> World<T> {
             .iter()
             .flat_map(|layer| &layer.fields)
             .find(|field| field.id == id)
+    }
+    /// Whether request `asked` can still be answered.
+    pub(crate) fn expects(&self, asked: u64) -> bool {
+        matches!(self.dest, Dest::Expected(now) if now == asked) || self.waits.contains(&asked)
     }
     /// Whether input can still be handed to `target`.
     pub fn reaches(&self, target: &T) -> bool {

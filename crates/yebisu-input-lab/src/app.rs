@@ -123,6 +123,8 @@ pub struct App {
     pub popup: bool,
     /// A switch the person asked for: where to.
     pub asked: Option<Name>,
+    /// The switch asked for before that one, not answered yet either.
+    pub older: Option<Name>,
     /// The host said the focus moved but its frame has not come, or the size
     /// it was drawn for is not the window's yet.
     pub waiting: bool,
@@ -144,6 +146,7 @@ impl Default for App {
             shown: Name::A,
             popup: false,
             asked: None,
+            older: None,
             waiting: false,
             report_all: false,
             hardware: true,
@@ -200,7 +203,7 @@ impl App {
             Spot::Switch(term) => {
                 self.link == Link::Up
                     && term.link == self.generation
-                    && self.asked == Some(term.name)
+                    && [self.asked, self.older].contains(&Some(term.name))
             }
             Spot::Field(surface, _) => self.is_open(surface),
         }

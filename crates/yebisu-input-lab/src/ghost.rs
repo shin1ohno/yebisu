@@ -270,7 +270,10 @@ impl Ghost {
                     Phase::Press | Phase::Repeat => {
                         let control = stroke.mods.has(Mods::CONTROL);
                         // A letter with a latched modifier is a key here.
-                        match stroke.text.as_deref().and_then(|text| text.chars().next()) {
+                        // The accent of a dead key has no text.
+                        let accent = stroke.key.chars().next().filter(|key| *key == '^');
+                        let typed = stroke.text.as_deref();
+                        match typed.and_then(|text| text.chars().next()).or(accent) {
                             Some(char) => {
                                 self.arrive(term, What::Char(char), control, faults);
                             }

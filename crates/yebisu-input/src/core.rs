@@ -20,7 +20,7 @@ use crate::{
     effect::{Effect, Item, Keymap, Why},
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
-    press::Held,
+    press::{Claim, Held},
     world::{Arrival, Dest, FieldId, LayerId, Place, Slot, World},
 };
 
@@ -38,6 +38,8 @@ pub(crate) struct Awaited<T> {
     pub place: Place<T>,
     /// What the key types if the layout does not hold it back as an accent.
     pub accent: Option<String>,
+    /// A dead key: its accent comes with the next letter, or is marked.
+    pub dead: bool,
     /// Control went down after it: a Control chord comes later than its text.
     pub before_control: bool,
     pub age: Age,
@@ -79,6 +81,24 @@ impl Settled {
     }
 }
 
+/// What a key of UIKit's own typed last, while it is down.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Typed {
+    pub text: String,
+    /// The composition was emptied since. Another key can have done that, so
+    /// only the same text counts as a repeat.
+    pub emptied: bool,
+}
+
+impl From<char> for Typed {
+    fn from(char: char) -> Self {
+        Self {
+            text: char.into(),
+            emptied: false,
+        }
+    }
+}
+
 /// A press that ends the composition: a shortcut, or Control-C. Letters
 /// typed before it can still be on their way, and belong to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -103,15 +123,16 @@ pub(crate) struct Late<T> {
 pub struct Native {
     /// It is first responder, so UIKit's text system gets its keys.
     pub responder: bool,
-    /// A hardware key is down.
-    pub keys_down: bool,
+    /// Hardware keys that are down, modifiers not counted. More than the core
+    /// was told of means that UIKit has one of its own.
+    pub keys_down: usize,
 }
 
 impl Default for Native {
     fn default() -> Self {
         Self {
             responder: true,
-            keys_down: false,
+            keys_down: 0,
         }
     }
 }
@@ -149,7 +170,7 @@ pub struct Core<T> {
     pub(crate) dead: bool,
     pub(crate) native: Native,
     /// What the hardware key that UIKit types now has typed last.
-    pub(crate) typing: Option<String>,
+    pub(crate) typing: Option<Typed>,
     /// UIKit typed something since keys are down without a break. One of
     /// them can be its own and repeat.
     pub(crate) repeats: bool,
@@ -158,7 +179,7 @@ pub struct Core<T> {
     pub(crate) rest: String,
     /// As `typing`, for a key whose place was left while it was down. UIKit
     /// repeats it without a new press, and that text is for no place.
-    pub(crate) muted: Option<String>,
+    pub(crate) muted: Option<Typed>,
     /// That key is up. Its last repeats can still be on the main queue.
     pub(crate) muted_up: Option<Age>,
     /// A marker is on the main queue.
@@ -210,10 +231,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return out;
         }
         self.world = world;
-        if let (Some(asked), Dest::Live(target) | Dest::Pending(target)) =
-            (self.world.answers, &self.world.dest)
-        {
-            let target = target.clone();
+        for (asked, target) in std::mem::take(&mut self.world.answers) {
             self.answered(asked, &target);
         }
         let world = &self.world;
@@ -236,7 +254,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.fields.push((field.id, Document::default()));
             }
         }
-        self.forget_places();
+        self.forget_places(&mut out);
         self.outbox.flush(&self.world, &mut out);
         self.run_late(keys, &mut out);
         self.ask(&mut out);
@@ -245,14 +263,38 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Text on its way to a place that is gone stays without one, even if a
     /// place of the same name comes back.
-    fn forget_places(&mut self) {
+    /// Text for a terminal is refused aloud. A field that the person closed
+    /// takes its text along.
+    fn forget_places<C>(&mut self, out: &mut Out<T, C>) {
         let world = &self.world;
-        let gone = |place: &Place<T>| match place {
-            Place::Terminal(Slot::Known(target)) => !world.reaches(target),
-            Place::Terminal(Slot::Expected(asked)) => world.dest != Dest::Expected(*asked),
-            Place::Field(id) => world.field(*id).is_none(),
-            Place::Nowhere => false,
+        let why = |place: &Place<T>| match place {
+            Place::Terminal(Slot::Known(target)) if !world.reaches(target) => {
+                Some(Why::TerminalGone)
+            }
+            Place::Terminal(Slot::Expected(asked)) if !world.expects(*asked) => {
+                Some(Why::SwitchFailed)
+            }
+            _ => None,
         };
+        let gone = |place: &Place<T>| {
+            why(place).is_some() || matches!(place, Place::Field(id) if world.field(*id).is_none())
+        };
+        let late = self
+            .late
+            .iter()
+            .filter(|late| !late.stroke.mods.has(Mods::COMMAND))
+            .map(|late| &late.place);
+        let left = self
+            .leaving
+            .iter()
+            .filter(|leaving| !leaving.text.is_empty());
+        for why in left
+            .map(|leaving| &leaving.owner)
+            .chain(late)
+            .filter_map(why)
+        {
+            refuse(why, out);
+        }
         let places = self
             .awaited
             .iter_mut()
@@ -441,7 +483,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Asks for the two signals that end a wait on UIKit.
     pub(crate) fn ask<C>(&mut self, out: &mut Out<T, C>) {
         let echo = self.settled.as_ref().map(|settled| settled.echo);
-        if echo == Some(false) && !self.telling {
+        // On an iPad the app tells UIKit as it makes it deliver, and again
+        // until nothing came with that.
+        let tells = self.world.options.arrival == Arrival::AnyTime;
+        if echo == Some(false) && !self.telling && !tells {
             self.telling = true;
             out.push(Effect::AskTold);
         }
@@ -453,7 +498,8 @@ impl<T: Clone + PartialEq> Core<T> {
             || self.ending.is_some()
             || self.left.is_some()
             || self.muted_up.is_some()
-            || echo == Some(true);
+            || echo == Some(true)
+            || (echo == Some(false) && tells && !self.composing());
         if self.marker || !waits {
             return;
         }
@@ -521,6 +567,14 @@ impl<T: Clone + PartialEq> Core<T> {
         self.busy |= self.repeats;
         self.ask(&mut out);
         out
+    }
+
+    /// A key is down that nothing here was told of: UIKit has it, and it can
+    /// repeat.
+    pub(crate) fn has_own_key(&self) -> bool {
+        let late = self.late.iter().filter(|late| !late.lifted).count();
+        let ours = |held: &&Held<T>| held.claim != Claim::Native;
+        self.native.keys_down > self.held.iter().filter(ours).count() + late
     }
 
     /// The key whose repeats are for nobody is up.
@@ -596,10 +650,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.telling = false;
             self.prefix.clear();
         }
-        if !native.keys_down {
+        if !self.has_own_key() {
             self.typing = None;
             self.repeats = false;
             self.unmute();
+        }
+        if native.keys_down == 0 {
             for held in std::mem::take(&mut self.held) {
                 self.lift(held.claim, &mut out);
             }
@@ -612,7 +668,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The app left the foreground: releases will not come.
     pub fn inactive<C>(&mut self) -> Out<T, C> {
         self.observe(Native {
-            keys_down: false,
+            keys_down: 0,
             ..self.native
         })
     }
@@ -680,11 +736,11 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(leaving) = &self.leaving {
             text.push_str(&leaving.text);
         }
-        text.extend(
-            self.late
-                .iter()
-                .filter_map(|late| late.stroke.text.as_deref()),
-        );
+        for late in &self.late {
+            let stroke = &late.stroke;
+            let accent = stroke.may_be_dead().then_some(stroke.key.as_str());
+            text.push_str(stroke.text.as_deref().or(accent).unwrap_or_default());
+        }
         self.outbox.text(&mut text);
         text
     }
