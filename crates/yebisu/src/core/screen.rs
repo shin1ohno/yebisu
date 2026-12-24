@@ -108,6 +108,20 @@ fn is_single(
     })
 }
 
+/// The size to attach the tab with before any frame showed its panes: a
+/// split leaves room for their borders, which `size`, the view's guess
+/// without a frame, does not know (herdr-app #1276).
+pub(super) fn first_size(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Size {
+    if saved.ids.len() < 2 || arrange(size, saved, column).single {
+        return size;
+    }
+    saved
+        .layout()
+        .zip(column)
+        .and_then(|(tree, column)| column.split_size(&tree))
+        .unwrap_or(size)
+}
+
 /// What to send each terminal of the tab (plan v2 6.3, Herdr 2): its own
 /// tree rect while the panes share the column, else the whole column for
 /// the drawn pane and `None` for the others, which keep the size they last

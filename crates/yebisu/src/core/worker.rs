@@ -151,6 +151,9 @@ pub(super) fn run(
         Some(size) => size,
         None => Size::new(80, 24)?,
     };
+    let size = active_layout(&workspace).map_or(size, |saved| {
+        screen::first_size(size, saved, column.latest())
+    });
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let size = {
         let mut initial = size;

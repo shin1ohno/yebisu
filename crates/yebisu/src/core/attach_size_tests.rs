@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     app::Smoke,
-    core_mock::{Host, paste::Probe},
+    core_mock::{Host, doc::startup_probe, paste::Probe},
     live::Live,
     shell::single_pane::{ColumnMetrics, Mailbox},
 };
@@ -170,6 +170,84 @@ fn issue_1276_a_reconnect_reflows_no_pane_of_a_split(cx: &mut TestAppContext) {
     };
     for (had, asked) in reconnected(cx, &host, target, &["t1", "t2", "t3"]) {
         assert!(!asked.is_empty(), "attached again");
+        assert!(
+            asked.iter().all(|size| *size == had),
+            "{had:?} took {asked:?}"
+        );
+    }
+}
+
+/// The app opened again knows no size it sent before; it measures its column
+/// while the host is dialed. Returns the final size of each of `terminals`
+/// and what they were asked for.
+fn reopened(
+    cx: &mut TestAppContext,
+    host: &Host,
+    target: SessionTarget,
+    terminals: &[&str],
+) -> Vec<(Cells, Vec<Cells>)> {
+    let name = target.host.clone();
+    let dialed = startup_probe::install(&name, "before-attach", true);
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    view.update(cx, |this, _| this.select_host(&name));
+    connect(&view, cx, host, target);
+    for _ in 0..3 {
+        view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert!(dialed.wait(), "the host answered");
+    dialed.release();
+    settle(&view, cx, "the first connection settles", terminals.len());
+    startup_probe::remove(&name, "before-attach");
+    let sizes = terminals.iter();
+    sizes
+        .map(|id| (host.sizes().of(id), asked(host, id)))
+        .collect()
+}
+
+/// The report itself: the app is quit and opened again.
+#[gpui::test]
+fn issue_1276_a_reopened_app_reflows_no_terminal(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let target = SessionTarget {
+        host: "attach-size-reopened".into(),
+        name: "default".into(),
+        focus: Some("t1".into()),
+        expected_core_id: None,
+        initial_doc_selection: None,
+    };
+    for (had, asked) in reopened(cx, &host, target, &["t1"]) {
+        assert_ne!(had, (80, 24), "the window is larger than the default");
+        assert!(!asked.is_empty(), "attached");
+        assert!(
+            asked.iter().all(|size| *size == had),
+            "{had:?} took {asked:?}"
+        );
+    }
+}
+
+/// The same with a split, whose borders no frame has shown yet.
+#[gpui::test]
+fn issue_1276_a_reopened_app_reflows_no_pane_of_a_split(cx: &mut TestAppContext) {
+    let host = Host::default();
+    host.set_live(&["t1", "t2", "t3"]);
+    document(
+        &host,
+        include_str!("../../fixtures/herdr-app/tree-three-panes.json"),
+    );
+    let target = SessionTarget {
+        host: "attach-size-reopened-split".into(),
+        name: "default".into(),
+        focus: None,
+        expected_core_id: None,
+        initial_doc_selection: Some(InitialDocSelection::Space(THREE.into())),
+    };
+    for (had, asked) in reopened(cx, &host, target, &["t1", "t2", "t3"]) {
+        assert!(!asked.is_empty(), "attached");
         assert!(
             asked.iter().all(|size| *size == had),
             "{had:?} took {asked:?}"

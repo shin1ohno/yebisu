@@ -284,20 +284,7 @@ impl ColumnMetrics {
     /// panes side by side and stacked (`equal_pane_viewport`). A flat row
     /// of N is exactly `equal_panes_fit(N, false)`.
     pub(crate) fn tree_fits(&self, tree: &crate::core::pane_tree::Node) -> bool {
-        let (across_x, across_y) = crate::core::pane_tree::across(tree);
-        let geometry = InputGeometry::from_canvas(
-            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
-            self.cell_width,
-            self.cell_height,
-        );
-        let width = geometry.equal_pane_viewport(across_x, false).width;
-        let height = geometry.equal_pane_viewport(across_y, true).height;
-        let budget = crate::terminal::viewport(
-            width.into(),
-            height.into(),
-            self.cell_width,
-            self.cell_height,
-        );
+        let budget = self.room(tree);
         let laid = crate::core::pane_tree::layout(
             tree,
             budget.cols,
@@ -310,6 +297,36 @@ impl ColumnMetrics {
                 (rect.cols >= budget.cols.max(1) || rect.cols >= least_cols)
                     && (rect.rows >= budget.rows.max(1) || rect.rows >= least_rows)
             })
+    }
+
+    /// The cells the panes of `tree` and their lines share, less the room
+    /// for every pane's chrome, as paint asks for once a frame shows them.
+    fn room(
+        &self,
+        tree: &crate::core::pane_tree::Node,
+    ) -> sheprd_client::protocol::ClientSurfaceSize {
+        let (across_x, across_y) = crate::core::pane_tree::across(tree);
+        let geometry = InputGeometry::from_canvas(
+            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
+            self.cell_width,
+            self.cell_height,
+        );
+        crate::terminal::viewport(
+            geometry.equal_pane_viewport(across_x, false).width.into(),
+            geometry.equal_pane_viewport(across_y, true).height.into(),
+            self.cell_width,
+            self.cell_height,
+        )
+    }
+
+    /// `room` as the size to attach a split with; `None` until the font was
+    /// measured.
+    pub(crate) fn split_size(&self, tree: &crate::core::pane_tree::Node) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let cells = self.room(tree);
+        TerminalSize::new(cells.cols, cells.rows).ok()
     }
 
     /// The cells of one terminal over the whole column, as paint asks for;

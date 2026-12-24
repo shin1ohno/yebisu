@@ -522,7 +522,16 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         wait(&view, cx, |this| this.handoff.workers == 0);
         assert!(!finished.load(Ordering::Acquire));
         assert!(!first.eof.load(Ordering::Acquire));
-        assert!(inputs(&first).is_empty());
+        // The held keys leave as soon as the paste is queued, so its worker
+        // may have handed them over before the switch (see below).
+        let old = [
+            b"old-one".to_vec(),
+            b"old-two".to_vec(),
+            b"old-three".to_vec(),
+        ];
+        let got = inputs(&first);
+        assert!(!delayed_completion || got.is_empty(), "{got:?}");
+        assert!(old.starts_with(&got), "first received {got:?}");
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| {
             assert_eq!(this.handoff.serial, serial);
@@ -542,11 +551,6 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
             inputs(&first).last().map(Vec::as_slice) == Some(b"sentinel".as_slice())
         });
         let got = inputs(&first);
-        let old = [
-            b"old-one".to_vec(),
-            b"old-two".to_vec(),
-            b"old-three".to_vec(),
-        ];
         let earlier = &got[..got.len() - 1];
         assert!(
             earlier.len() <= old.len() && earlier == &old[..earlier.len()],

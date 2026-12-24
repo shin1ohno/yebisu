@@ -362,13 +362,13 @@ impl Smoke {
                         cell_width_px: (cell_width*window.scale_factor()).round() as u32,
                         cell_height_px: (line_height*window.scale_factor()).round() as u32,
                     };
-                    let options = terminal.core_options(options, shown.is_some());
+                    let (options, exact) = terminal.core_options(options, shown.is_some());
                     if viewport.width >= gpui::px(cell_width)
                         && viewport.height >= gpui::px(line_height)
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.
-                        if terminal.size.is_none() || !this.text_scale.holds_resize() {
+                        if exact && (terminal.size.is_none() || !this.text_scale.holds_resize()) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()

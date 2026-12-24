@@ -818,6 +818,11 @@ impl Session {
         Ok(())
     }
 
+    /// The size to attach with, when no frame showed the panes yet.
+    pub(crate) fn note_size(&self, size: Size) {
+        self.column.note_size(size);
+    }
+
     pub fn send(&self, command: Command) -> crate::Result<()> {
         let size = match &command {
             Command::Resize(size) => Some(*size),

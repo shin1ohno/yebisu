@@ -43,9 +43,15 @@ impl TerminalView {
     /// their borders are unknown, so `measured` is the whole column's; the
     /// size last sent for the same space, column and font already left room
     /// for them, and asking for another one would reflow every pane twice.
-    pub(super) fn core_options(&self, measured: ConnectOptions, framed: bool) -> ConnectOptions {
+    /// False without either: the worker is then told `measured` to attach
+    /// with, and the first frame has the size asked for.
+    pub(super) fn core_options(
+        &self,
+        measured: ConnectOptions,
+        framed: bool,
+    ) -> (ConnectOptions, bool) {
         if framed || !self.core_mode {
-            return measured;
+            return (measured, true);
         }
         let space = self.core.as_ref().map(crate::core::Session::name);
         self.core_size
@@ -57,6 +63,17 @@ impl TerminalView {
                     && (kept.options.cell_width_px, kept.options.cell_height_px)
                         == (measured.cell_width_px, measured.cell_height_px)
             })
-            .map_or(measured, |kept| kept.options)
+            .map_or_else(
+                || {
+                    let cells = measured.surface_size;
+                    if let Some(core) = &self.core
+                        && let Ok(size) = Size::new(cells.cols, cells.rows)
+                    {
+                        core.note_size(size);
+                    }
+                    (measured, false)
+                },
+                |kept| (kept.options, true),
+            )
     }
 }
