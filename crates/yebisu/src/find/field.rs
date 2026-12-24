@@ -272,15 +272,14 @@ impl Render for Field {
                                 window,
                             );
                             if let Some(cursor) = this.cursor() {
-                                let caret = this.painter.composition_bounds(
+                                this.painter.paint_field_selection(
                                     &this.input.text,
-                                    this.input.selected.end..this.input.selected.end,
+                                    this.input.selected.clone(),
                                     cursor,
                                     bounds,
                                     &font("SauceCodePro Nerd Font Mono"),
                                     window,
                                 );
-                                window.paint_quad(fill(caret, rgb(0xd8dee9)));
                             }
                             let _ = cx;
                         });

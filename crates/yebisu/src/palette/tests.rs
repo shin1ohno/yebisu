@@ -1,5 +1,6 @@
 mod entry_points;
 mod field;
+mod field_paint;
 mod input;
 mod keyboard_requests;
 mod lifecycle;
