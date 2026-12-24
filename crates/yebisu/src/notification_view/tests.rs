@@ -608,8 +608,8 @@ fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
 }
 
 /// Taps a system notification for the agent in `w2:p2` of host A, and gives
-/// what was asked of the host. The reader may hold the connection for a
-/// moment; the tap is kept then.
+/// what was asked of the host. A move under way or the reader may hold the
+/// connection for a moment; the tap is kept then.
 fn tap_agents_notification(
     view: &gpui::Entity<Smoke>,
     receipts: &crate::shell::search::tests::Receipts,
@@ -631,7 +631,11 @@ fn tap_agents_notification(
         });
     });
     for _ in 0..50 {
-        view.update(cx, |this, cx| this.open_notification("agent", false, cx));
+        view.update(cx, |this, cx| {
+            // As the app does each frame: a move under way may end.
+            this.poll_terminal(cx);
+            this.open_notification("agent", false, cx);
+        });
         cx.run_until_parked();
         let asked = crate::shell::search::tests::requests(receipts);
         if !asked.is_empty() {
