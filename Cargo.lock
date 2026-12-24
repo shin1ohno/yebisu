@@ -7419,6 +7419,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-bell-web"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "p256",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-bell-core",
+]
+
+[[package]]
 name = "yebisu-et"
 version = "0.1.1"
 dependencies = [
