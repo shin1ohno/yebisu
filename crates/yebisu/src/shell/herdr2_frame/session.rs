@@ -1,5 +1,8 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
-use super::{CoreStatus, HERDR2_SESSION, core_status_to_sidebar};
+use super::{
+    CoreStatus, HERDR2_SESSION, core_status_to_sidebar,
+    machine_rows::{self, MachineTerminal},
+};
 use crate::{
     core::{DocRows, SessionInfo, TabInfo, other_machine},
     shell::{
@@ -345,7 +348,34 @@ pub(crate) fn host_entry(
     );
     entry.spaces = spaces;
     entry.agents = agents;
+    entry.machine_terminals = machine_terminals(&entry, current, catalog, statuses);
     entry
+}
+
+/// The plain terminals of other machines that no tab of this host shows.
+fn machine_terminals(
+    entry: &HostEntry,
+    current: &str,
+    catalog: &[SessionInfo],
+    statuses: &[CoreStatus],
+) -> Vec<MachineTerminal> {
+    let of = |session: &SessionInfo| {
+        let listed = if session.name == current {
+            statuses
+        } else {
+            &session.statuses
+        };
+        listed
+            .iter()
+            .filter(|status| place(session, &status.address).is_none())
+            .filter_map(|status| {
+                let pane = pane_identity(&session.name, &status.address);
+                machine_rows::plain(entry, pane, status)
+            })
+            .collect::<Vec<_>>()
+    };
+    let sessions = catalog.iter().filter(|session| session.confirmed);
+    sessions.flat_map(of).collect()
 }
 
 /// One row per confirmed space a host listed last, without agents: drawn

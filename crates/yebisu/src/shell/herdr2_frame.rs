@@ -10,6 +10,7 @@ use crate::{app::Smoke, notifications::Context, terminal_view::TerminalView};
 use sheprd_core_client::wire::StatusState;
 
 mod changed_core;
+pub(crate) mod machine_rows;
 pub(crate) mod names;
 mod new_space;
 pub(crate) mod panes;

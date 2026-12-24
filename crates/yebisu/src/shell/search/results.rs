@@ -17,6 +17,8 @@ use std::collections::HashMap;
 
 pub(crate) const SPACES: &str = "SPACES";
 pub(crate) const AGENTS: &str = "AGENTS";
+/// Plain terminals of machines a host's core reaches (`machine_rows`).
+pub(crate) const TERMINALS: &str = "TERMINALS";
 
 /// A Herdr 2 row's target (`CoreRow` derives only `Clone`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +168,28 @@ pub(crate) fn build(
             accessibility_label: format!("Open {}", accessibility_name(&line.row, &host)),
         });
     }
+    let mut terminals = Vec::new();
+    for row in &shown.rows {
+        let ListRow::Machine(terminal) = row else {
+            continue;
+        };
+        let id = table.next_id();
+        let (name, host) = (terminal.name(), app.setup.host_name(&terminal.host));
+        let target = RowTarget::Herdr2 {
+            host: terminal.host.clone(),
+            boot: terminal.boot.clone(),
+            generation: terminal.generation,
+            row: CoreTarget::Agent(terminal.pane.clone()),
+        };
+        targets.push((id, target));
+        terminals.push(SearchItem {
+            id,
+            accessibility_label: format!("Open terminal {name} through {host}"),
+            title: name,
+            detail: format!("{} through {host}", terminal.machine),
+            dot: None,
+        });
+    }
     let blank = query.trim().is_empty();
     let status = if blank {
         HINT.to_owned()
@@ -176,11 +200,11 @@ pub(crate) fn build(
             plural(agents.len(), "agent", "agents")
         )
     };
-    let empty = (!blank && spaces.is_empty() && agents.is_empty()).then(|| SearchEmpty {
+    let empty = (!blank && targets.is_empty()).then(|| SearchEmpty {
         message: format!("No matches for “{}”", query.trim()),
         clear_label: filter::CLEAR_LABEL.to_owned(),
     });
-    let sections = [(SPACES, spaces), (AGENTS, agents)]
+    let sections = [(SPACES, spaces), (AGENTS, agents), (TERMINALS, terminals)]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
         .map(|(title, items)| SearchSection {

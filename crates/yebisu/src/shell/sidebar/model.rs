@@ -10,6 +10,7 @@ use crate::{
     live::Live,
     shell::{
         HerdrKind,
+        herdr2_frame::machine_rows::MachineTerminal,
         sidebar_status::{SidebarStatus, from_agent_status},
     },
 };
@@ -246,6 +247,8 @@ pub(crate) struct HostEntry {
     pub(crate) generation: u64,
     pub(crate) spaces: Vec<SpaceEntry>,
     pub(crate) agents: Vec<AgentLine>,
+    /// Plain terminals of machines this host's core added.
+    pub(crate) machine_terminals: Vec<MachineTerminal>,
 }
 
 impl HostEntry {
@@ -261,6 +264,7 @@ impl HostEntry {
             generation: 0,
             spaces: Vec::new(),
             agents: Vec::new(),
+            machine_terminals: Vec::new(),
         }
     }
 

@@ -111,6 +111,7 @@ fn with_forwards_inserts_after_host() {
             ListRow::Host(host) => format!("host {}", host.name.destination()),
             ListRow::Space(space) => format!("space {}", space.host),
             ListRow::Forward(forward) => format!("forward {} {}", forward.host, forward.remote),
+            ListRow::Machine(row) => format!("machine {}", row.name()),
         })
         .collect();
     assert_eq!(

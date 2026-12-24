@@ -125,6 +125,7 @@ pub(crate) fn herdr2_hosts(
     let own = own_agents(&hosts, &processes);
     drop_viewers(&mut hosts, &views);
     drop_relisted_of(&mut hosts, &processes, &own);
+    super::machine_rows::drop_relisted(&mut hosts, &processes);
     order_hosts(&mut hosts, &state.host_order);
     hosts
 }

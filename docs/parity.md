@@ -20,6 +20,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
 - **Key bar**: a missing file means today's keys, on all three surfaces, byte for byte.
 - **Demo herd** speaks Herdr 2's protocol from inside the app, on a host name that never resolves, and is never saved.
 - **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only.
+- A machine that only a host's core reaches (`hc machine add --via`) is never an SSH host. Its plain terminals are rows
+  under that host, six in the sidebar and all of them in Search, and open in that host's session; its agents stay in AGENTS.
 - Machines found in an SSH config or a tailnet are suggestions; nothing is read from a host without a tap, and trust
   stays an explicit tap.
 

@@ -17,7 +17,10 @@ use crate::{
     layout::{SIDEBAR_HEADER_HEIGHT, SIDEBAR_HEADER_PADDING},
     shell::{
         HerdrKind, filter,
-        herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
+        herdr2_frame::{
+            machine_rows::{bounded, with_machines},
+            sidebar::{CoreRow, herdr2_hosts},
+        },
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
         style::{color, metric, radius, text, tint, weight},
@@ -385,7 +388,8 @@ impl Smoke {
             self.shell.sidebar.pins.borrow().index(id, boot)
         });
         let agents = filter::filter_lines(agents, query);
-        let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
+        let merged = with_machines(merge(&hosts, &self.setup), &hosts);
+        let rows: Vec<ListRow> = with_forwards(merged, &self.forwards)
             .into_iter()
             .filter(|row| match row {
                 ListRow::Host(_) => true,
@@ -396,6 +400,9 @@ impl Smoke {
                 ListRow::Space(space) => {
                     !self.shell.sidebar.host_collapsed(&space.host)
                         && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
+                }
+                ListRow::Machine(terminal) => {
+                    !self.shell.sidebar.host_collapsed(&terminal.host) && terminal.matches(query)
                 }
             })
             .collect();
@@ -434,7 +441,7 @@ impl Smoke {
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
         let mut first_forward = true;
-        for row in rows {
+        for (row, more) in bounded(rows) {
             match row {
                 ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
                 ListRow::Forward(forward) => {
@@ -442,6 +449,7 @@ impl Smoke {
                     first_forward = false;
                 }
                 ListRow::Space(space) => list = list.child(self.space_row(&space, cx)),
+                ListRow::Machine(row) => list = list.child(self.machine_row(&row, more, cx)),
             }
         }
         if !agents.is_empty() {
