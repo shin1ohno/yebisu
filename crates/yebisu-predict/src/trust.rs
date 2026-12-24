@@ -351,23 +351,22 @@ fn secret(text: &str) -> bool {
 }
 
 /// The parts of a prompt that stay when the directory, the time or a number
-/// in it changes.
+/// in it changes: those are only told to be there.
 fn skeleton(text: &str) -> Vec<&str> {
-    let changes = |part: &&str| {
-        !part.contains(['/', '~'])
-            && part
-                .chars()
-                .any(|c| !c.is_ascii_digit() && !matches!(c, '.' | ','))
-    };
-    let mut parts: Vec<&str> = text
-        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '[' | ']' | '(' | ')'))
-        .map(|part| part.trim_end_matches(|c| sigil(&String::from(c)).is_some()))
-        .filter(|part| !part.is_empty())
-        .filter(changes)
-        .collect();
     let trimmed = text.trim_end();
-    let end = trimmed.chars().next_back().map_or(0, char::len_utf8);
-    parts.push(trimmed.get(trimmed.len() - end..).unwrap_or_default());
+    let sign = sigil(trimmed).map_or(0, char::len_utf8);
+    let (body, sign) = trimmed.split_at(trimmed.len() - sign);
+    let kind = |part| match part {
+        part if str::contains(part, ['/', '~']) => "/",
+        part if part.chars().all(|c| c.is_ascii_digit() || ".,".contains(c)) => "0",
+        part => part,
+    };
+    let mut parts: Vec<&str> = body
+        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '[' | ']' | '(' | ')'))
+        .filter(|part| !part.is_empty())
+        .map(kind)
+        .collect();
+    parts.push(sign);
     parts.push(if text.len() > trimmed.len() { " " } else { "" });
     parts
 }

@@ -147,14 +147,24 @@ pub(super) enum News {
     Had(u64),
 }
 
+impl Shot {
+    /// The row up to the cursor, or all of another one.
+    fn row(&self, y: usize) -> String {
+        let end = if y == self.y { self.x } else { COLS };
+        self.cells.iter().skip(y * COLS).take(end).collect()
+    }
+}
+
 impl News {
     /// For a person who looks for a fault.
     pub(super) fn told(&self) -> String {
         match self {
             Self::Shot(shot) => {
-                let row: String = shot.cells.iter().skip(shot.y * COLS).take(COLS).collect();
                 let (x, y, on) = (shot.x, shot.y, shot.bracketed);
-                format!("     {x},{y} bracketed {on} |{}|", row.trim_end())
+                let rows: Vec<String> = (0..ROWS)
+                    .map(|y| shot.row(y).trim_end().to_owned())
+                    .collect();
+                format!("     {x},{y} bracketed {on} |{}|", rows.join("|"))
             }
             Self::Name(name) => format!("     name {name}"),
             Self::Had(keys) => format!("     had {keys}"),
@@ -387,9 +397,10 @@ impl World {
                     limit,
                     bracketed,
                 } => {
-                    let same = self.passes_for_shell(prompt, bracketed);
+                    let row = self.screen.row(self.screen.y) + prompt;
+                    let same = self.passes_for_shell(&row, bracketed);
                     let prompt = if same { "" } else { prompt };
-                    self.screen.bracketed = bracketed;
+                    self.screen.bracketed = bracketed && !same;
                     if late > 0 {
                         self.print(prompt);
                         self.wait(self.now + late);

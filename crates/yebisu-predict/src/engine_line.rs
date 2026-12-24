@@ -444,8 +444,8 @@ impl Engine {
         // What a command was given is not a command: what the shell started
         // may go on asking.
         let own = self.lock.as_ref().is_some_and(|lock| {
-            lock.was.or(lock.prompt.trust) > Some(Trust::Never)
-                || lock.proven && self.learned.echoes(lock.prompt.id)
+            lock.was.or(lock.prompt.trust) >= Some(Trust::Memory)
+                || (lock.shown || lock.proven) && self.learned.echoes(lock.prompt.id)
         });
         let reads = text.as_ref().map_or(own, |text| {
             text.split(|c: char| !c.is_alphanumeric())

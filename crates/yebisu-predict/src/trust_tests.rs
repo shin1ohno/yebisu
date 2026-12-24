@@ -12,7 +12,13 @@ fn a_prompt_keeps_its_skeleton_in_another_directory() {
     for (one, other) in same {
         assert_eq!(skeleton(one), skeleton(other), "{one}");
     }
-    for (one, other) in [("lab ~ $ ", "root ~ # "), ("$ ", "token $ "), ("$ ", "$")] {
+    for (one, other) in [
+        ("lab ~ $ ", "root ~ # "),
+        ("$ ", "token $ "),
+        ("~/demo> ", "$ > "),
+        ("~/demo> ", "> "),
+        ("$ ", "$"),
+    ] {
         assert_ne!(skeleton(one), skeleton(other), "{one}");
     }
 }
