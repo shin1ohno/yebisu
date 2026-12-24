@@ -33,6 +33,7 @@ mod options_et;
 mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
+mod running_only;
 mod view;
 
 #[cfg(target_os = "ios")]
@@ -71,6 +72,7 @@ pub(crate) struct HostsSheetState {
     options: Option<gpui::Entity<options_field::OptionsField>>,
     /// The open Edit host sheet's Herdr 2 transport (E2b).
     et: options_et::EtEdit,
+    running_only: running_only::RunningOnly,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
     /// The Host field as last drawn; its text is `Smoke::setup_input`.
@@ -106,6 +108,7 @@ impl HostsSheetState {
         self.name = None;
         self.options = None;
         self.et.reset();
+        self.running_only.reset();
         self.lines.forget();
         self.nearby.reset();
         self.add = Some(AddHostSession::new(mode, host));
@@ -119,6 +122,7 @@ impl HostsSheetState {
         self.name = None;
         self.options = None;
         self.et.reset();
+        self.running_only.reset();
         self.lines.forget();
         self.nearby.reset();
         self.over_terminal = false;

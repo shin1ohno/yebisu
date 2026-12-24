@@ -94,6 +94,7 @@ mod quit_tests;
 mod regression_tests;
 pub(crate) mod remote_core;
 mod running;
+pub(crate) mod running_only;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;

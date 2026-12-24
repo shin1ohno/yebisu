@@ -86,6 +86,11 @@ impl TerminalView {
             return;
         }
         if let Some(core) = &self.core {
+            // An ended session has no terminal to size, and the refusal would
+            // replace the reason it ended with.
+            if core.finished() {
+                return;
+            }
             if let Ok(size) =
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {

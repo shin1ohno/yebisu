@@ -38,6 +38,12 @@ pub enum Error {
     /// Another core answered than the one the dialed row was listed by.
     #[error("Herdr 2 session changed; tap its refreshed row")]
     CoreChanged,
+    /// The host takes only a running Herdr 2 (`core/running_only.rs`).
+    #[error(
+        "{space} is not running on {host}, and this iPad may not start it. \
+         Start it there, then tap Reconnect."
+    )]
+    SpaceNotRunning { space: String, host: String },
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
     #[error("app log HOME is unavailable")]

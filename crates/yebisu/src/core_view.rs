@@ -432,7 +432,10 @@ impl TerminalView {
             self.link.inbox.clone(),
             move || {
                 // An ET session the dial starts is this link's (E3).
-                let backend = crate::et::registry::dialing(generation, || connect(&host, &name))?;
+                let backend = crate::et::registry::dialing(generation, || {
+                    crate::core::running_only::admit(&host, &name)?;
+                    connect(&host, &name)
+                })?;
                 // The dial left a copy of its key and pins; this connection's
                 // generation is the only one it may be read under.
                 crate::host_settings::authority::owner().bind(&host, generation);
