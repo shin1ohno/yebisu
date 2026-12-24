@@ -156,7 +156,12 @@ impl Drop for Host {
         // The next test's tape must not get this host's last events.
         #[cfg(test)]
         if let Some(thread) = self.thread.take() {
-            assert!(thread.join().is_ok() || std::thread::panicking());
+            let limit = Instant::now() + Duration::from_secs(30);
+            while !thread.is_finished() && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let ended = thread.is_finished() && thread.join().is_ok();
+            assert!(ended || std::thread::panicking(), "the host goes on");
         }
     }
 }

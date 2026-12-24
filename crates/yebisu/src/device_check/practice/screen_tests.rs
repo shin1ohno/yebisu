@@ -70,6 +70,22 @@ fn a_paint_brings_a_viewer_to_the_same_screen_history_and_modes() {
     }
 }
 
+/// The app reads that the reports ended after the host sent it, so what it
+/// sent just before is still a report.
+#[test]
+fn key_reports_count_while_asked_for_and_a_moment_longer() {
+    let mut screen = Screen::new(20, 4);
+    let before = Instant::now();
+    assert!(!screen.reads_reports(before));
+    screen.feed(b"\x1b[>11u");
+    assert!(screen.reads_reports(before + 2 * LATE_REPORTS));
+    screen.feed(b"\x1b[<u");
+    assert!(!screen.reports_keys() && screen.reads_reports(before));
+    screen.feed(b"$ ");
+    assert!(screen.reads_reports(before));
+    assert!(!screen.reads_reports(Instant::now() + LATE_REPORTS));
+}
+
 #[test]
 fn a_paint_carries_at_most_the_history_asked_for() {
     let mut screen = Screen::new(20, 4);

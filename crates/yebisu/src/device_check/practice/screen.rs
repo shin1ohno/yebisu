@@ -146,8 +146,8 @@ impl Screen {
 
     /// Whether a key report means a key here: the program asked for reports,
     /// or did a moment ago.
-    pub(super) fn reads_reports(&self) -> bool {
-        let late = |at: Instant| at.elapsed() < LATE_REPORTS;
+    pub(super) fn reads_reports(&self, now: Instant) -> bool {
+        let late = |at: Instant| now.saturating_duration_since(at) < LATE_REPORTS;
         self.reporting || self.reported.is_some_and(late)
     }
 

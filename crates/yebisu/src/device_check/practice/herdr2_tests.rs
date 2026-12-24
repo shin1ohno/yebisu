@@ -560,15 +560,7 @@ fn a_key_report_that_no_program_asked_for_is_raw() {
     rig.act(r#"{"do":"report_keys","host":"h2","on":true}"#);
     rig.wait_did("h2", "report_keys");
     wire.send(1, Kind::Data, release);
-    // The app may not have read yet that the reports ended.
-    rig.act(r#"{"do":"report_keys","host":"h2","on":false}"#);
-    rig.wait_did("h2", "report_keys off");
-    wire.send(1, Kind::Data, release);
-    let key = || at("p1", key("ctrl-c", KeyPhase::Up));
-    assert_eq!(rig.received(3)[1..], [key(), key()]);
-    std::thread::sleep(Duration::from_millis(1100));
-    wire.send(1, Kind::Data, release);
-    assert_eq!(rig.received(4)[3], at("p1", chord::raw(release)));
+    assert_eq!(rig.received(2)[1], at("p1", key("ctrl-c", KeyPhase::Up)));
 }
 
 /// The bare protocol, for what the client never sends.

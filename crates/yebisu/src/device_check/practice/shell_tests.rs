@@ -162,6 +162,27 @@ fn edit_has_two_modes_and_leaves_the_screen_as_it_was() {
 }
 
 #[test]
+fn keys_that_share_a_byte_do_the_same_unless_reported() {
+    let mut shell = Typist::new(80, 24);
+    shell.text("echo a").keys(&["shift-enter"]);
+    shell.text("echo bx").keys(&["ctrl-backspace", "ctrl-m"]);
+    assert_eq!(
+        shell.lines(),
+        ["h/p $ echo a", "a", "h/p $ echo b", "b", "h/p $"]
+    );
+    // Ctrl-[ leaves insert mode as Escape does.
+    shell.run("edit").text("i").keys(&["ctrl-["]).text("q");
+    assert!(!shell.0.screen.alternate());
+    shell.run("cat").keys(&["ctrl-shift-c"]);
+    assert_eq!(shell.0.program(), "zsh");
+    shell.run("clear").run("keys").keys(&["shift-enter"]);
+    assert_eq!(
+        shell.lines().last().map(String::as_str),
+        Some("press   shift-enter")
+    );
+}
+
+#[test]
 fn keys_shows_every_phase_and_ends_after_q() {
     let mut shell = Typist::new(80, 24);
     shell.run("keys");

@@ -177,6 +177,17 @@ impl Shell {
                 ..
             }
         );
+        let old;
+        let what = match what {
+            Received::Key { chord, phase } if !matches!(self.program, Program::Keys) => {
+                old = Received::Key {
+                    chord: legacy(chord),
+                    phase: *phase,
+                };
+                &old
+            }
+            _ => what,
+        };
         match &mut self.program {
             Program::Keys => self.report(what),
             _ if release => {}
@@ -496,6 +507,25 @@ impl Shell {
             self.finish();
         }
     }
+}
+
+/// The key a program reads for `chord` without key reports: the terminal's old
+/// encoding has one byte for several keys. Herdr 1 tells them apart in the
+/// record, and its programs still get the byte.
+fn legacy(chord: &str) -> String {
+    let key = match chord {
+        "ctrl-i" => "tab",
+        "ctrl-m" | "ctrl-enter" | "ctrl-shift-enter" | "shift-enter" => "enter",
+        "ctrl-[" | "ctrl-escape" | "shift-escape" => "escape",
+        "ctrl-backspace" => "ctrl-h",
+        "shift-backspace" => "backspace",
+        "shift-space" => "space",
+        _ => match chord.strip_prefix("ctrl-shift-") {
+            Some(letter) if letter.len() == 1 => return format!("ctrl-{letter}"),
+            _ => chord,
+        },
+    };
+    key.to_owned()
 }
 
 /// The characters `text` adds to a line once its line ends are one character.

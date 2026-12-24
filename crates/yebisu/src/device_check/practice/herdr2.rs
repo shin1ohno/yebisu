@@ -423,7 +423,8 @@ impl Herdr2 {
         let address = channel.terminal.clone();
         let runs = channel.open && !channel.observe;
         let terminal = terminals.iter().find(|t| t.address == address);
-        let reports = terminal.is_some_and(|t| t.pane.screen.reads_reports());
+        let now = Instant::now();
+        let reports = terminal.is_some_and(|t| t.pane.screen.reads_reports(now));
         for what in channel.decoder.feed(bytes, reports) {
             self.orders.received(&address, what.clone());
             if runs && let Ok(terminal) = self.live(&address) {
