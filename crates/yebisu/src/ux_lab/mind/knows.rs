@@ -199,12 +199,19 @@ pub(crate) fn calls(text: &str) -> bool {
 /// thousand times and only recognises it; what differs is read in full.
 pub(crate) const FAMILIAR: &[&str] = &[
     // keep-sorted start
+    "Allow execution of:",
+    "Apply this change?",
+    "Bash command",
     "Do you want to make this edit?",
     "Do you want to proceed?",
+    "Edit file",
     "No",
     "No, and tell Claude what to do differently",
     "No, tell it what to do",
+    "Ready to code?",
+    "Would you like to make the following edits?",
     "Would you like to proceed?",
+    "Would you like to run the following command?",
     "Yes",
     "Yes, allow all edits during this session",
     "Yes, and don't ask again",
@@ -212,3 +219,14 @@ pub(crate) const FAMILIAR: &[&str] = &[
     "続けますか？",
     // keep-sorted end
 ];
+
+/// Options every permission question has: a practised user looks for the one
+/// wanted and does not read the others.
+pub(crate) fn usual_option(text: &str) -> bool {
+    let first = text.split(|c: char| !c.is_alphanumeric()).next();
+    let first = first.unwrap_or_default().to_lowercase();
+    matches!(
+        first.as_str(),
+        "yes" | "no" | "allow" | "modify" | "はい" | "いいえ"
+    )
+}

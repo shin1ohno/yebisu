@@ -4,6 +4,8 @@
 //! It is an ignored test of the ordinary test binary, started by
 //! `scripts/ux-lab/lab.py` with the virtual clock loaded. Ordinary tests
 //! never enter it: `on()` stays false for them.
+mod agent;
+mod face;
 mod fleet;
 mod fonts;
 #[allow(dead_code)]
@@ -15,20 +17,33 @@ mod mind;
 mod person;
 mod screen;
 mod sight;
+mod tasks;
+mod world;
 
 use sheprd_core_client::CoreBackend;
-use std::sync::{Mutex, PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+};
 
 /// The fleet of this process. One lab runs per process at a time.
-static WORLD: Mutex<Option<host::World>> = Mutex::new(None);
+static WORLD: Mutex<Option<world::World>> = Mutex::new(None);
+/// Where the app keeps its Herdr 2 layouts in this run.
+static ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Whether this process runs the lab rather than tests.
 pub(crate) fn on() -> bool {
     world().is_some()
 }
 
-fn world() -> Option<host::World> {
+fn world() -> Option<world::World> {
     WORLD.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The app's state folder in this run: the iPad keeps the open space and tab
+/// there, so that a lost link comes back to them.
+pub(crate) fn root() -> Option<PathBuf> {
+    ROOT.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// The lab's answer to a Herdr 2 dial, `None` outside the lab.

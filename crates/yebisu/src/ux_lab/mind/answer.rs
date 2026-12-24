@@ -3,7 +3,7 @@ use super::{
     Go, Handled, Mind,
     act::{Touched, describe},
     attend::STALE,
-    knows::Does,
+    knows::{self, Does},
     picture::{Thing, Who, Words, join},
     question::{self, Asked},
 };
@@ -32,12 +32,6 @@ enum Decision {
     Text(String),
     /// The words to decide by were not there, or the option was cut.
     Unclear,
-}
-
-/// The line a waiting or idle agent takes text on.
-fn prompt(line: &Words) -> bool {
-    let text = line.text.trim_start();
-    text.starts_with(['›', '❯', '>']) && text.chars().skip(1).all(char::is_whitespace)
 }
 
 impl Mind<'_> {
@@ -71,8 +65,8 @@ impl Mind<'_> {
         let patience = self.person.patience().max(1.2);
         let gone = self.watch(patience, "the answer goes through", |p| {
             let asks = |t: &Thing| t.does == Does::Card && t.who().is(&last.who);
-            let shown = question::asked(&p.lines).is_some()
-                && question::same(&p.terminal_text(), &last.question);
+            let shown = question::asked(&p.lines)
+                .is_some_and(|q| question::same(&q.words(&p.lines), &last.question));
             !shown && !p.things.iter().any(asks)
         })?;
         if !gone {
@@ -85,29 +79,23 @@ impl Mind<'_> {
 
     /// The question on the terminal is one the person has just answered.
     pub(super) fn shown_is_handled(&self) -> bool {
-        let shown = self.pic.terminal_text();
+        question::asked(&self.pic.lines).is_some_and(|asked| self.is_handled(&asked))
+    }
+
+    fn is_handled(&self, asked: &Asked) -> bool {
+        let words = asked.words(&self.pic.lines);
         let now = self.now();
         self.handled.iter().any(|h| {
-            h.at > self.opened_at && now - h.at < STALE / 2.0 && question::same(&shown, &h.question)
+            h.at > self.opened_at && now - h.at < STALE / 2.0 && question::same(&words, &h.question)
         })
     }
 
     /// A question the terminal shows now, with numbered options or for text.
     fn shown_question(&self, meant: &[Meant]) -> Option<Asked> {
-        if self.shown_is_handled() {
-            return None;
-        }
         let lines = &self.pic.lines;
-        question::asked(lines).or_else(|| {
-            let last = lines.last().filter(|line| prompt(line))?;
-            let near = lines.len().saturating_sub(12);
-            let text = join(lines[near..].iter());
-            let asks = question::meant(meant, &text).is_some_and(|m| m.text.is_some());
-            (asks && !last.text.is_empty()).then_some(Asked {
-                options: Vec::new(),
-                above: lines.len() - 1,
-            })
-        })
+        question::asked(lines)
+            .or_else(|| question::asked_for_text(lines, meant))
+            .filter(|asked| !self.is_handled(asked))
     }
 
     /// One step towards the next answer. `false`: nobody is known to wait.
@@ -311,15 +299,18 @@ impl Mind<'_> {
         };
         let answers: Vec<Thing> = self.pic.answers_on(&card).into_iter().cloned().collect();
         let labels: Vec<String> = answers.iter().map(Thing::text).collect();
-        let words: Vec<Words> = answers.iter().flat_map(|a| a.words.clone()).collect();
-        self.read(&words, "read")?;
         self.cards.1 += 1.0;
-        let options = labels.iter().map(|l| question::key_and_words(l).1);
-        match self.decide(&card.text(), options, meant) {
+        let options: Vec<&str> = labels
+            .iter()
+            .map(|label| question::key_and_words(label).1)
+            .collect();
+        let decision = self.decide(&card.text(), options.iter().copied(), meant);
+        let words: Vec<Words> = answers.iter().flat_map(|a| a.words.clone()).collect();
+        self.read_options(&words, &options, &decision)?;
+        match decision {
             Decision::Option(index) => {
                 self.cards.0 += 1.0;
                 self.think(format!("answer {}", card.who()))?;
-                self.choose(answers.len(), labels[index].clone())?;
                 if self.tap(&answers[index])? == Touched::Down {
                     self.handled(card.who(), card.text());
                 }
@@ -365,23 +356,27 @@ impl Mind<'_> {
             return Ok(());
         };
         let lines = self.pic.lines.clone();
-        // From the start of the last paragraph down to the options, then
-        // further up as long as the words to decide by are missing.
-        let mut from = paragraph(&lines, asked.above);
-        self.read(&lines[from..], "read")?;
-        let options = || asked.options.iter().map(|o| o.words.as_str());
-        let mut decision = self.decide(&join(lines[from..].iter()), options(), meant);
+        // The last paragraph above the options, then the ones before it as
+        // long as the words to decide by are missing.
+        let mut from = asked.from;
+        self.read(&lines[from..asked.above], "read")?;
+        let options: Vec<&str> = asked.options.iter().map(|o| o.words.as_str()).collect();
+        let decide = |mind: &Self, from: usize| {
+            let read = join(lines[from..asked.above].iter());
+            mind.decide(&read, options.iter().copied(), meant)
+        };
+        let mut decision = decide(self, from);
         while matches!(decision, Decision::Unclear) && from > 0 {
-            let up = from.saturating_sub(6);
+            let up = question::paragraph(&lines, from);
             self.read(&lines[up..from], "read further up")?;
             from = up;
-            decision = self.decide(&join(lines[from..].iter()), options(), meant);
+            decision = decide(self, from);
         }
+        self.read_options(&lines[asked.above..asked.below], &options, &decision)?;
         let who = std::mem::take(&mut self.opened);
         match decision {
             Decision::Option(index) => {
                 self.think(format!("answer {who}"))?;
-                self.choose(asked.options.len(), asked.options[index].words.clone())?;
                 self.press_option(&asked, index)?;
             }
             Decision::Text(text) => {
@@ -399,8 +394,28 @@ impl Mind<'_> {
                 return self.think("what this asks");
             }
         }
-        self.handled(who, join(lines.iter()));
+        self.handled(who, asked.words(&lines));
         Ok(())
+    }
+
+    /// Finds the option among the others. "Yes" and "no" in their usual words
+    /// are found by eye; options of another kind are read before one is taken.
+    fn read_options(&mut self, words: &[Words], options: &[&str], decision: &Decision) -> Go {
+        let Decision::Option(index) = decision else {
+            return Ok(());
+        };
+        if !options.iter().all(|option| knows::usual_option(option)) {
+            self.read(words, "read")?;
+            return self.choose(options.len(), options[*index]);
+        }
+        let seconds = self.person.search(&Hunt {
+            rank: index + 1,
+            of: options.len(),
+            colour: Colour::None,
+            visits: 4,
+        });
+        self.gaze = words.first().map_or(self.gaze, |w| w.at.centre());
+        self.spend(seconds, "search", options[*index])
     }
 
     /// Sends an option of the shown question: on the answer pad when it is
@@ -449,26 +464,4 @@ impl Mind<'_> {
         self.alert = false;
         self.scanned = (false, false);
     }
-}
-
-/// The first line of the paragraph that ends before `end`: after a gap, or at
-/// a line that begins with an agent's bullet.
-fn paragraph(lines: &[Words], end: usize) -> usize {
-    let mut from = end;
-    while from > 0 && end - from < 10 {
-        from -= 1;
-        let starts = |line: &Words| {
-            line.text
-                .trim_start()
-                .starts_with(['●', '⏺', '•', '\u{fffd}'])
-        };
-        if starts(&lines[from]) {
-            break;
-        }
-        let gap = from > 0 && lines[from].at.y - lines[from - 1].at.y > lines[from].size * 2.6;
-        if gap {
-            break;
-        }
-    }
-    from
 }

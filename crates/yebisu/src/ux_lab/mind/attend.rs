@@ -49,6 +49,26 @@ fn loudest(thing: &Thing) -> Option<&Words> {
     calls.or_else(|| thing.words.iter().max_by_key(loud))
 }
 
+/// The whole badge when the words stand on one.
+fn filled(words: &Words) -> Rect {
+    let around = if words.filled { words.size * 0.5 } else { 0.0 };
+    Rect::new(
+        words.at.x - around,
+        words.at.y - around,
+        words.at.w + 2.0 * around,
+        words.at.h + 2.0 * around,
+    )
+}
+
+/// The whole control when all its words stand on the same colour.
+fn bar(thing: &Thing, words: &Words) -> Rect {
+    if thing.words.iter().all(|w| w.filled) {
+        thing.at
+    } else {
+        filled(words)
+    }
+}
+
 fn number(text: &str) -> Option<usize> {
     let digits: String = text
         .chars()
@@ -92,7 +112,7 @@ impl Mind<'_> {
                     let at = if thing.does == Does::Card {
                         thing.at
                     } else {
-                        words.at
+                        filled(words)
                     };
                     cues.push(cue(format!("{:?} {who}", thing.does), Some(who), words, at));
                 }
@@ -104,7 +124,11 @@ impl Mind<'_> {
                     if !calls || old_count(&text) {
                         continue;
                     }
-                    let at = if words.filled { thing.at } else { words.at };
+                    let at = if words.filled {
+                        bar(thing, words)
+                    } else {
+                        words.at
+                    };
                     cues.push(cue(format!("{:?} {text}", thing.does), None, words, at));
                 }
                 _ => {}
@@ -137,7 +161,7 @@ impl Mind<'_> {
     /// caught the eye, because it happened where the eyes were, or because
     /// the person looked the app over.
     pub(super) fn attend(&mut self, reading: Option<&str>) -> Go {
-        let start = self.now();
+        let mut start = self.now();
         self.look()?;
         // Nothing to read: the person watches for it.
         if reading.is_none() && self.look_over(false)? {
@@ -185,11 +209,14 @@ impl Mind<'_> {
                     let missed = |c: &Change| self.person.chance_missed(c);
                     missed(&a.0).total_cmp(&missed(&b.0))
                 });
-            if let Some((change, key)) = loudest
-                && let Some(delay) = self.person.notices(&change)
-                && caught.as_ref().is_none_or(|(at, _)| now + delay < *at)
-            {
-                caught = Some((now + delay, key));
+            if let Some((change, key)) = loudest {
+                match self.person.notices(&change) {
+                    Some(delay) if caught.as_ref().is_none_or(|(at, _)| now + delay < *at) => {
+                        caught = Some((now + delay, key));
+                    }
+                    Some(_) => {}
+                    None => self.note("missed", key),
+                }
             }
             // The question came up in the very text being read, or something
             // lay down over it.
@@ -213,6 +240,7 @@ impl Mind<'_> {
                     return self.noticed(now, now, &known, key.unwrap_or_default(), None);
                 }
                 check = self.now() + self.next_check(reading);
+                start = self.now();
             }
         }
     }

@@ -151,6 +151,14 @@ pub(crate) struct Person {
 }
 
 impl Person {
+    /// A person of `kind` from the public timing data.
+    pub(crate) fn named(kind: &str, seed: u64) -> crate::Result<Self> {
+        let failed = |what: String| std::io::Error::other(what);
+        let priors = Priors::public().map_err(|e| failed(format!("priors.json: {e}")))?;
+        let person = Self::new(&priors, kind, seed);
+        Ok(person.ok_or_else(|| failed(format!("no person {kind}")))?)
+    }
+
     /// A person of `kind` (`desk_expert`, `couch_thumbs`, `interrupted`,
     /// `careful_newcomer`); `None` for an unknown kind.
     pub(crate) fn new(priors: &Priors, kind: &str, seed: u64) -> Option<Self> {

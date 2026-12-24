@@ -22,9 +22,9 @@ mod question;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use super::person::Person;
 use super::{
     goal::{Goal, Outcome, Step},
-    person::Person,
     screen::Screen,
 };
 use picture::{Picture, Who};
@@ -140,7 +140,21 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
         Err(Stop::Limit) => mind.note("gave up", String::new()),
         Err(Stop::Failed(why)) => mind.note("failed", why),
     }
+    if std::env::var_os("YEBISU_UX_STEPS").is_some() {
+        tell(&mind.out);
+    }
     mind.out
+}
+
+/// Prints what the person did, for people who look into one run.
+fn tell(out: &Outcome) {
+    for step in &out.steps {
+        let on: String = step.on.chars().take(150).collect();
+        println!(
+            "{:7.2} {:6.2}  {:<14} {on}",
+            step.at, step.seconds, step.what
+        );
+    }
 }
 
 impl Mind<'_> {

@@ -425,7 +425,9 @@ impl TerminalView {
                 crate::core::workspace_root()
             }
         };
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(all(test, ux_lab))]
+        let root = crate::ux_lab::root();
+        #[cfg(not(any(target_os = "ios", all(test, ux_lab))))]
         let root = None;
         let host = target.host.clone();
         let name = target.name.clone();
