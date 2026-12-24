@@ -16,6 +16,9 @@ use gpui::{Div, ScrollDelta, ScrollEvent, ScrollSource, Stateful, TouchPhase, di
 use std::time::Instant;
 use yebisu_parity::gesture::{LayoutDirection, Millis, Phase, Source, Step};
 
+#[path = "swipe_motion.rs"]
+pub(crate) mod motion;
+
 /// The way yebisu's interface reads: its texts are English only.
 pub(crate) const READS: LayoutDirection = LayoutDirection::LeftToRight;
 
@@ -97,6 +100,10 @@ pub(crate) fn coast_stop(id: &'static str) -> Stateful<Div> {
         .overflow_scroll()
         .restrict_scroll_to_axis()
 }
+
+#[cfg(test)]
+#[path = "swipe_lists_tests.rs"]
+mod lists_tests;
 
 #[cfg(test)]
 #[path = "swipe_tests.rs"]

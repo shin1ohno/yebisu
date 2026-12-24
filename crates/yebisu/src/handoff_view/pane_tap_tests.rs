@@ -148,6 +148,12 @@ fn a_tap_focuses_the_pane_wherever_it_lands_and_however_selections_start(cx: &mu
     let name = places(&view, cx, 1).1;
     tap(cx, name + point(px(40.), px(-6.)));
     arrives(&view, cx, 1, "its name, above the border");
+    let gap = places(&view, cx, 0).1 - point(px(4.), px(-200.));
+    let line = places(&view, cx, 2).1 - point(px(4.), px(-200.));
+    for at in [gap, line] {
+        tap(cx, at);
+        stays(&view, cx, 1, "the gap between two panes belongs to neither");
+    }
     view.update(cx, |this, _| this.handoff.drag_select = false);
     tap_pane(&view, cx, 2);
     arrives(&view, cx, 2, "Start: Select");

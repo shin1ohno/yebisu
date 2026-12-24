@@ -4,10 +4,7 @@
 //! a pan scrolls. The program in the pane is told nothing of the tap, whether
 //! or not it reads the mouse.
 use crate::app::Smoke;
-use gpui::{Context, Pixels, Point, Window, px};
-
-/// A pane's name sits on its border, half of its 20 pt above it.
-const NAME_ABOVE: f32 = 10.;
+use gpui::{Context, Pixels, Point, Window};
 
 impl Smoke {
     /// Focuses the pane drawn at `at`, its padding and its name included.
@@ -17,16 +14,20 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let named = self
+            .terminal
+            .name_bounds
+            .iter()
+            .find(|(_, name)| name.contains(&at))
+            .map(|(id, _)| id.clone());
         let pane = self.pane_where(|geometry, surface| {
-            let panes = geometry.framed_panes(surface);
-            let within = |reach| {
-                panes
-                    .iter()
-                    .find(|placement| placement.outline.dilate(px(reach)).contains(&at))
-            };
-            within(0.)
-                .or_else(|| within(NAME_ABOVE))
-                .map(|placement| placement.pane.pane_id.clone())
+            named.or_else(|| {
+                geometry
+                    .framed_panes(surface)
+                    .into_iter()
+                    .find(|placement| placement.outline.contains(&at))
+                    .map(|placement| placement.pane.pane_id.clone())
+            })
         });
         if pane.is_some_and(|id| self.focus_drawn_pane(&id, cx)) {
             window.request_virtual_keyboard();
