@@ -317,7 +317,7 @@ fn a_picker_builds_a_chord_from_a_key_and_modifiers() -> Result<()> {
 }
 
 #[test]
-fn a_huge_spelling_is_refused() {
+fn a_huge_spelling_is_refused() -> Result<()> {
     let limit = Error::TooLarge {
         what: "the key chord",
         limit: 256,
@@ -327,5 +327,9 @@ fn a_huge_spelling_is_refused() {
         Err(limit.clone())
     );
     assert_eq!(Chord::parse(&"あ".repeat(100)), Err(limit));
-    assert!(Chord::parse(&format!("{}a", "shift+".repeat(42))).is_ok());
+    // 256 bytes, the most that is read.
+    let longest = format!("{}home", "shift+".repeat(42));
+    assert_eq!(longest.len(), 256);
+    assert_eq!(Chord::parse(&longest)?.canonical(), "shift+home");
+    Ok(())
 }

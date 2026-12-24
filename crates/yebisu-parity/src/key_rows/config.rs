@@ -298,8 +298,39 @@ impl KeyRows {
         }
     }
 
-    /// Refuses lists that are too long and keys that are on a surface twice.
-    pub(super) fn check(&self) -> Result<()> {
+    /// Stores no surface that is today's, so that it follows a later default.
+    pub(super) fn forget_defaults(&mut self) {
+        for surface in Surface::ALL {
+            let rows = self.stored_mut(surface);
+            if *rows == Some(SurfaceRows::default_of(surface)) {
+                *rows = None;
+            }
+        }
+    }
+
+    /// Moves the last keys that do not fit on `surface` to the start of its
+    /// menu, as a file of a build with more room or more keys can have them.
+    pub(super) fn move_surplus_to_menu(&mut self, surface: Surface) {
+        let surplus = self
+            .entries(surface, Zone::Keys)
+            .len()
+            .saturating_sub(self.limit(surface, Zone::Keys));
+        let last: Vec<Stored> = self
+            .entries(surface, Zone::Keys)
+            .into_iter()
+            .rev()
+            .filter(|entry| entry.fits(surface, Zone::Menu))
+            .take(surplus)
+            .map(Stored::Known)
+            .collect();
+        if let Some(rows) = self.stored_mut(surface) {
+            rows.keys.retain(|stored| !last.contains(stored));
+            rows.menu.splice(..0, last.into_iter().rev());
+        }
+    }
+
+    /// Refuses lists without a bound and keys that are on a surface twice.
+    pub(super) fn check_lists(&self) -> Result<()> {
         if self.custom.len() > CUSTOM_KEYS {
             return Err(Error::TooLarge {
                 what: CUSTOM_LIST,
@@ -311,16 +342,7 @@ impl KeyRows {
                 continue;
             };
             for zone in [Zone::Keys, Zone::Menu] {
-                let shown = self.entries(surface, zone).len();
-                for (count, limit) in [
-                    (rows.list(zone).len(), LIST),
-                    (shown, self.limit(surface, zone)),
-                ] {
-                    if count > limit {
-                        let what = zone_title(surface, zone);
-                        return Err(Error::TooLarge { what, limit });
-                    }
-                }
+                at_most(LIST, rows.list(zone).len(), surface, zone)?;
             }
             let mut seen = BTreeSet::new();
             if !rows.known().all(|entry| seen.insert(entry)) {
@@ -329,6 +351,26 @@ impl KeyRows {
         }
         Ok(())
     }
+
+    /// Refuses what `check_lists` does, and more keys than a surface can show.
+    pub(super) fn check(&self) -> Result<()> {
+        self.check_lists()?;
+        for surface in Surface::ALL {
+            for zone in [Zone::Keys, Zone::Menu] {
+                let shown = self.entries(surface, zone).len();
+                at_most(self.limit(surface, zone), shown, surface, zone)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn at_most(limit: usize, count: usize, surface: Surface, zone: Zone) -> Result<()> {
+    if count > limit {
+        let what = zone_title(surface, zone);
+        return Err(Error::TooLarge { what, limit });
+    }
+    Ok(())
 }
 
 /// What an error calls `zone` of `surface`.

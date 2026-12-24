@@ -47,7 +47,8 @@ pub enum Edit {
     },
     /// Makes a custom key, which is on no surface yet.
     AddCustom(Draft),
-    /// Changes a custom key and keeps its places.
+    /// Changes a custom key and keeps its places. A label or a name that the
+    /// key made itself is made again, unless the draft has another.
     UpdateCustom {
         /// The custom key's id.
         id: u32,
@@ -88,13 +89,7 @@ impl KeyRows {
     pub fn apply(&mut self, edit: Edit) -> Result<Applied> {
         let mut next = self.clone();
         let added = next.change(edit)?;
-        for surface in Surface::ALL {
-            // A surface that is today's again follows a later default.
-            let rows = next.stored_mut(surface);
-            if *rows == Some(SurfaceRows::default_of(surface)) {
-                *rows = None;
-            }
-        }
+        next.forget_defaults();
         next.check()?;
         // Refuse here what the file could not hold, not when it is written.
         encode(&next)?;
@@ -153,7 +148,7 @@ impl KeyRows {
                     .iter_mut()
                     .find(|key| key.id() == id && key.is_usable())
                     .ok_or(Error::Missing(KEY))?;
-                *key = CustomKey::new(id, &draft, key.extra.clone())?;
+                *key = key.updated(&draft)?;
             }
             Edit::DeleteCustom(id) => {
                 let index = self.custom.iter().position(|key| key.id() == id);
