@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Review of the planner: questions that are lost or told although they ended.
-//! Ignored tests show a finding and pass once it is fixed.
+//! Review of the planner: questions that were lost, or told although they ended.
 
 #[allow(dead_code)] // Shared with the sender's tests.
 mod apns_support;
@@ -19,7 +18,6 @@ const UNREGISTERED: &str = r#"{"reason":"Unregistered","timestamp":1}"#;
 /// The device registers a new token while Apple still answers the push to the
 /// old one. The answer is about the old token, so the question is still untold.
 #[tokio::test]
-#[ignore = "finding: a 410 for the replaced token puts the question to rest"]
 async fn a_token_replaced_during_the_push_still_gets_the_question() {
     let apple = Apple::start(|push| {
         if push.token == hex_token(1) {
@@ -75,7 +73,6 @@ async fn a_token_replaced_during_a_lost_push_gets_the_question() {
 /// The device named the wrong environment, and the right one has a hiccup. One
 /// 503 is what every other question survives.
 #[tokio::test]
-#[ignore = "finding: a bad token and one hiccup of the other environment lose the question"]
 async fn a_hiccup_of_the_other_environment_does_not_lose_the_question() {
     let mut hiccup = true;
     let apple = Apple::start(move |push| {
@@ -125,9 +122,8 @@ async fn the_end_after_several_rounds_is_newer_than_every_ask() {
 }
 
 /// The network was away. The next question gets through, so the one that waits
-/// for its round, up to a minute with the real pace, could go at once.
+/// for its round, up to a minute with the real pace, goes at once.
 #[tokio::test]
-#[ignore = "finding: a question waits for its round although Apple answers again"]
 async fn a_push_that_works_wakes_the_questions_that_wait() {
     let apple = Apple::start(|_| say(500, "")).await;
     let mut setup = Setup::of(vec![device(1)]);

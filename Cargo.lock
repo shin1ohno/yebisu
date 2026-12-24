@@ -7577,6 +7577,7 @@ version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "h2",
  "http-body-util",
  "hyper",
  "hyper-util",

@@ -1,29 +1,38 @@
 //! One attempt to hand one push to Apple.
 //!
 //! Adapted from the pinned fork's `crates/sheprd-apns/src/send.rs` (see
-//! PROVENANCE.tsv). Changed: one connection for each of Apple's two
-//! environments, a connection that let a push time out is never used again,
-//! and an attempt always ends in a [`Reply`], so every one can be recorded.
+//! PROVENANCE.tsv). Changed: an attempt always ends in a [`Reply`], so every one
+//! can be recorded; it can be called back until it leaves; and what certainly
+//! did not arrive is sent again at once, within the same attempt.
 
 use super::{
     Cause, Config, DeviceToken, Endpoint, Host, Priority, Push, PushType, Reply, Timing, Verdict,
-    connect::{Dialer, Requests},
+    connect::Dialer,
+    lane::{Lane, Stream},
 };
 use crate::Result;
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{Request, Response, body::Bytes, body::Incoming};
 use sheprd_apns::ProviderToken;
 use std::{
+    error::Error as _,
     fmt,
-    sync::{Mutex, MutexGuard, PoisonError},
+    future::pending,
+    pin::{Pin, pin},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
+use tokio::time::{Instant, sleep_until, timeout_at};
 use yebisu_bell_core::id::PushId;
 
 /// The most of an error response read; Apple sends a short JSON reason.
 const MAX_RESPONSE: usize = 4_096;
 /// Apple refuses provider tokens that change more often than this.
 const RENEW_S: u64 = 20 * 60;
+/// Before a push that was refused unread is offered again.
+const OFFER_AGAIN: Duration = Duration::from_millis(50);
+/// What Apple says to a key that it made for its other environment only.
+const OTHER_ENVIRONMENT: &str = "BadEnvironmentKeyIdInToken";
 
 /// Sends pushes with one key. Shared by all devices, so they share its two
 /// connections; HTTP/2 carries their requests side by side.
@@ -46,56 +55,6 @@ impl fmt::Debug for Sender {
             .field("key_id", &self.config.key_id)
             .field("topic", &self.config.topic)
             .finish_non_exhaustive()
-    }
-}
-
-/// The kept connection to one environment.
-#[derive(Default)]
-struct Lane {
-    kept: Mutex<Kept>,
-    /// Held while connecting, so a burst of pushes opens one connection.
-    dialing: tokio::sync::Mutex<()>,
-}
-
-#[derive(Default)]
-struct Kept {
-    /// Counts connections, so a late failure of an old one spares its successor.
-    number: u64,
-    requests: Option<Requests>,
-}
-
-impl Lane {
-    fn kept(&self) -> MutexGuard<'_, Kept> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn current(&self) -> Option<(u64, Requests)> {
-        let kept = self.kept();
-        let requests = kept.requests.as_ref()?;
-        (!requests.is_closed()).then(|| (kept.number, requests.clone()))
-    }
-
-    async fn open(&self, dialer: &Dialer, host: Host) -> Result<(u64, Requests), &'static str> {
-        if let Some(open) = self.current() {
-            return Ok(open);
-        }
-        let _dialing = self.dialing.lock().await;
-        if let Some(open) = self.current() {
-            return Ok(open);
-        }
-        let requests = dialer.dial(host).await?;
-        let mut kept = self.kept();
-        kept.number += 1;
-        kept.requests = Some(requests.clone());
-        Ok((kept.number, requests))
-    }
-
-    /// Stops using a connection. Requests already on it run to their own end.
-    fn drop_connection(&self, number: u64) {
-        let mut kept = self.kept();
-        if kept.number == number {
-            kept.requests = None;
-        }
     }
 }
 
@@ -134,9 +93,16 @@ impl Sender {
         }
     }
 
+    /// Whether pushes to this environment make sense with this key. A key may be
+    /// made for one of the two only, which Apple says when it is tried.
+    pub fn serves(&self, environment: Host) -> bool {
+        !self.lane(environment).refuses_key()
+    }
+
     /// Sends `push` to `token` once, within `limit` or the attempt limit,
     /// whichever is shorter. `environment` is the device's, which is where its
-    /// token is valid. `now_s` is wall time in seconds.
+    /// token is valid. `now_s` is wall time in seconds. When `stop` ends before
+    /// the push has left this host, nothing is sent: [`Verdict::Skipped`].
     pub async fn attempt(
         &self,
         environment: Host,
@@ -144,6 +110,7 @@ impl Sender {
         push: &Push,
         now_s: u64,
         limit: Duration,
+        stop: impl Future<Output = ()>,
     ) -> Reply {
         if !push.fits() {
             return Reply::refused("size");
@@ -154,32 +121,13 @@ impl Sender {
         let Ok(request) = push.request(&self.config, environment, token, &bearer) else {
             return Reply::refused("request");
         };
-        let lane = self.lane(environment);
-        let mut used = None;
-        let exchange = async {
-            let (number, requests) = lane
-                .open(&self.dialer, environment)
-                .await
-                .map_err(|word| Reply::unreachable(Cause::Connect, word))?;
-            used = Some(number);
-            exchange(requests, request)
-                .await
-                .map_err(|cause| Reply::unreachable(cause, "closed"))
-        };
-        let answer = tokio::time::timeout(limit.min(self.timing.attempt), exchange).await;
-        let reply = match (answer, used) {
-            (Ok(Ok(reply)), _) => reply,
-            (Ok(Err(lost)), Some(number)) => {
-                lane.drop_connection(number);
-                lost
-            }
-            (Ok(Err(lost)), None) => lost,
-            (Err(_), Some(number)) => {
-                lane.drop_connection(number);
-                Reply::unreachable(Cause::Silent, "timeout")
-            }
-            (Err(_), None) => Reply::unreachable(Cause::Connect, "timeout"),
-        };
+        let deadline = Instant::now() + limit.min(self.timing.attempt);
+        let reply = self
+            .carry(environment, &request, deadline, pin!(stop))
+            .await;
+        if reply.reason.as_deref() == Some(OTHER_ENVIRONMENT) {
+            self.lane(environment).refuse_key();
+        }
         if reply.verdict == Verdict::StaleKey && !self.renew(&bearer, now_s) {
             return Reply {
                 verdict: Verdict::WrongClock,
@@ -187,6 +135,59 @@ impl Sender {
             };
         }
         reply
+    }
+
+    /// Offers the request until the server has looked at it.
+    async fn carry(
+        &self,
+        environment: Host,
+        request: &Request<Full<Bytes>>,
+        deadline: Instant,
+        mut stop: Pin<&mut impl Future<Output = ()>>,
+    ) -> Reply {
+        let lane = self.lane(environment);
+        // What the push waits for when the time is up.
+        let mut waits_for = "timeout";
+        loop {
+            let entering = async {
+                let connection = lane.open(&self.dialer, environment).await?;
+                waits_for = "busy";
+                Ok(connection.enter().await)
+            };
+            let entered = tokio::select! {
+                biased;
+                () = &mut stop => return Reply::skipped(),
+                () = sleep_until(deadline) => Err(waits_for),
+                entered = entering => entered,
+            };
+            let stream = match entered {
+                Ok(stream) => stream,
+                Err(word) => return Reply::unreachable(Cause::Connect, word),
+            };
+            // From here on the push may arrive, so its end is awaited even if
+            // the question closes: only Apple's answer tells what to do next.
+            if let Some(stream) = stream {
+                let exchange = exchange(&stream, request.clone());
+                let lost = match timeout_at(deadline, exchange).await {
+                    Ok(Ok(reply)) => return reply,
+                    Ok(Err(lost)) => lost,
+                    Err(_) => Lost::Silent,
+                };
+                if lost != Lost::Refused {
+                    lane.give_up(stream.connection());
+                }
+                match lost {
+                    Lost::Refused | Lost::Unsent => {}
+                    Lost::Broken => return Reply::unreachable(Cause::Broken, "closed"),
+                    Lost::Silent => return Reply::unreachable(Cause::Silent, "timeout"),
+                }
+            }
+            tokio::select! {
+                biased;
+                () = &mut stop => return Reply::skipped(),
+                () = sleep_until(deadline.min(Instant::now() + OFFER_AGAIN)) => {}
+            }
+        }
     }
 
     /// Asks Apple whether the key and team are accepted, with a push to a token
@@ -205,7 +206,7 @@ impl Sender {
         };
         let limit = self.timing.attempt;
         Ok(self
-            .attempt(self.environment(), &nobody, &push, now_s, limit)
+            .attempt(self.environment(), &nobody, &push, now_s, limit, pending())
             .await)
     }
 
@@ -233,16 +234,41 @@ impl Sender {
     }
 }
 
-/// An error says whether the push may have reached Apple.
-async fn exchange(mut requests: Requests, request: Request<Full<Bytes>>) -> Result<Reply, Cause> {
-    requests.ready().await.map_err(|_| Cause::Connect)?;
-    let response = requests.send_request(request).await.map_err(|error| {
+/// Why a request got no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lost {
+    /// Refused before the server looked at it. The connection is fine.
+    Refused,
+    /// The connection ended before the server looked at it.
+    Unsent,
+    /// The connection broke, and the server may have taken it.
+    Broken,
+    /// The server may have taken it.
+    Silent,
+}
+
+impl From<hyper::Error> for Lost {
+    fn from(error: hyper::Error) -> Self {
+        // hyper's word for a request it still had in its hands.
         if error.is_canceled() {
-            Cause::Connect
-        } else {
-            Cause::Broken
+            return Self::Unsent;
         }
-    })?;
+        let http2 = error
+            .source()
+            .and_then(|source| source.downcast_ref::<h2::Error>())
+            .filter(|error| error.is_remote());
+        match http2 {
+            Some(error) if error.reason() == Some(h2::Reason::REFUSED_STREAM) => Self::Refused,
+            // A server that closes names the last stream it looked at, and only
+            // later ones end with this error (RFC 9113, section 6.8).
+            Some(error) if error.is_go_away() => Self::Unsent,
+            _ => Self::Broken,
+        }
+    }
+}
+
+async fn exchange(stream: &Stream, request: Request<Full<Bytes>>) -> Result<Reply, Lost> {
+    let response = stream.requests().send_request(request).await?;
     Ok(read(response).await)
 }
 

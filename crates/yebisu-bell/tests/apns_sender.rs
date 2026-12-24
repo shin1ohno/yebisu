@@ -7,6 +7,7 @@ mod apns_support;
 use apns_support::*;
 use p256::ecdsa::VerifyingKey;
 use std::{
+    future::pending,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -36,7 +37,7 @@ async fn send(sender: &Sender) -> Reply {
 async fn send_within(sender: &Sender, limit: Duration) -> Reply {
     let push = push(PushType::Alert);
     sender
-        .attempt(Host::Production, &token(1), &push, NOW_S, limit)
+        .attempt(Host::Production, &token(1), &push, NOW_S, limit, pending())
         .await
 }
 
@@ -55,7 +56,7 @@ async fn a_push_carries_everything_apple_and_the_device_need() {
     };
     for (environment, push) in [(Host::Production, &alert), (Host::Sandbox, &activity)] {
         let reply = sender
-            .attempt(environment, &token(1), push, NOW_S, LONG)
+            .attempt(environment, &token(1), push, NOW_S, LONG, pending())
             .await;
         assert_eq!(reply.verdict, Verdict::Accepted);
         assert_eq!(reply.status(), PushStatus::Accepted);
@@ -345,7 +346,7 @@ async fn an_old_provider_token_is_replaced_once_and_a_wrong_clock_is_named() {
     let at = async |now_s| {
         let push = push(PushType::Alert);
         sender
-            .attempt(Host::Production, &token(1), &push, now_s, LONG)
+            .attempt(Host::Production, &token(1), &push, now_s, LONG, pending())
             .await
     };
     let first = at(NOW_S).await;
@@ -386,7 +387,7 @@ async fn what_apple_would_refuse_for_its_size_is_not_sent() {
         (long_id, Verdict::Refused),
     ] {
         let reply = sender
-            .attempt(Host::Production, &token(1), &push, NOW_S, LONG)
+            .attempt(Host::Production, &token(1), &push, NOW_S, LONG, pending())
             .await;
         assert_eq!(reply.verdict, verdict);
     }
@@ -444,7 +445,7 @@ async fn nothing_secret_is_printed() {
     let push = push(PushType::Alert);
     let token = token(7);
     let reply = sender
-        .attempt(Host::Production, &token, &push, NOW_S, LONG)
+        .attempt(Host::Production, &token, &push, NOW_S, LONG, pending())
         .await;
     let jwt = apple.seen()[0].header("authorization").to_owned();
     let jwt = jwt.strip_prefix("bearer ").unwrap();

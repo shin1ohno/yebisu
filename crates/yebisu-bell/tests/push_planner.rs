@@ -9,20 +9,8 @@ mod push_support;
 use apns_support::*;
 use push_support::*;
 use std::time::{Duration, Instant};
-use yebisu_bell::{
-    apns::{DeviceToken, Host},
-    push::{PushNews, TokenKind},
-};
+use yebisu_bell::{apns::DeviceToken, push::PushNews};
 use yebisu_bell_core::record::{PushPurpose, PushStatus};
-
-const BAD_TOKEN: &str = r#"{"reason":"BadDeviceToken"}"#;
-
-fn statuses(attempts: &[Attempt]) -> Vec<(u8, PushStatus)> {
-    attempts
-        .iter()
-        .map(|attempt| (attempt.attempt, attempt.status))
-        .collect()
-}
 
 #[tokio::test]
 async fn a_question_reaches_every_device_and_its_end_replaces_it() {
@@ -178,6 +166,25 @@ async fn a_failing_apple_gets_the_same_push_three_times() {
     assert_eq!(apple.seen().len(), 3);
 }
 
+/// Apple refuses a stream above its limit unread, so nothing was sent.
+#[tokio::test]
+async fn refused_streams_leave_no_trace_in_the_record() {
+    let mut refusals = 6;
+    let apple = Apple::start(move |_| {
+        if refusals == 0 {
+            return ok();
+        }
+        refusals -= 1;
+        Act::Refuse
+    })
+    .await;
+    let hub = Setup::of((1..=4).map(device).collect()).start(&apple);
+    hub.ask(1).await;
+    let attempts = hub.record.until(|attempts| attempts.len() == 4).await;
+    assert_eq!(statuses(&attempts), [(1, PushStatus::Accepted); 4]);
+    assert_eq!((apple.seen().len(), apple.connections()), (10, 1));
+}
+
 /// Three attempts, then a pause, then a new push with one attempt at a time: a
 /// question asked while the network was away is still told.
 #[tokio::test]
@@ -203,6 +210,29 @@ async fn an_apple_that_stays_down_is_asked_again_later_while_the_question_is_ope
     assert_ne!(attempts[4].push, attempts[3].push);
     hub.close(1).await;
     assert!(apple.count(6).await[5].is("gone"));
+}
+
+/// "Too many" is said about one device, so its pause does not end because Apple
+/// takes the pushes to another one.
+#[tokio::test]
+async fn a_limited_device_is_left_alone_while_others_are_told() {
+    let apple = Apple::start(|push| {
+        if push.token == hex_token(1) {
+            say(429, r#"{"reason":"TooManyRequests"}"#)
+        } else {
+            ok()
+        }
+    })
+    .await;
+    let mut setup = Setup::of(vec![device(1), device(2)]);
+    setup.pace.again = vec![Duration::from_secs(60)];
+    let hub = setup.start(&apple);
+    hub.ask(1).await;
+    hub.record.until(|attempts| attempts.len() == 4).await;
+    hub.ask(2).await;
+    hub.record.until(|attempts| attempts.len() == 8).await;
+    rest(500).await;
+    assert_eq!(hub.record.attempts().len(), 8);
 }
 
 #[tokio::test]
@@ -265,120 +295,6 @@ async fn three_silent_attempts_end_within_ten_seconds() {
     );
     rest(1_000).await;
     assert_eq!(apple.seen().len(), 3);
-}
-
-#[tokio::test]
-async fn a_dead_token_is_reported_and_left_alone_until_the_device_registers_again() {
-    let dead = r#"{"reason":"Unregistered","timestamp":1}"#;
-    let apple = Apple::start(move |_| say(410, dead)).await;
-    let mut hub = Setup::of(vec![device(1)]).start(&apple);
-    hub.ask(1).await;
-    let news = PushNews::TokenGone {
-        device: device(1).device,
-        token: TokenKind::Alert,
-        reason: Some("Unregistered".to_owned()),
-    };
-    assert_eq!(hub.next_news().await, news);
-    // The next question is not sent, and the record says why.
-    hub.ask(2).await;
-    hub.record.until(|attempts| attempts.len() == 2).await;
-    let unsent = hub.record.about(question(2));
-    assert_eq!(statuses(&unsent), [(0, PushStatus::Gone)]);
-    assert_eq!(apple.seen().len(), 1);
-    // The device comes back with the same token: both open questions follow.
-    apple.script(|_| ok());
-    let mut again = device(1);
-    again.registered_ms = 2;
-    hub.devices.send_replace(vec![again].into());
-    let seen = apple.count(3).await;
-    assert_eq!(seen[1].text("question"), question(1).to_string());
-    assert_eq!(seen[2].text("question"), question(2).to_string());
-}
-
-#[tokio::test]
-async fn a_bad_token_is_dead_only_when_both_environments_say_so() {
-    let apple = Apple::start(|_| say(400, BAD_TOKEN)).await;
-    let mut hub = Setup::of(vec![device(1)]).start(&apple);
-    hub.ask(1).await;
-    let news = PushNews::TokenGone {
-        device: device(1).device,
-        token: TokenKind::Alert,
-        reason: Some("BadDeviceToken".to_owned()),
-    };
-    assert_eq!(hub.next_news().await, news);
-    let hosts: Vec<_> = apple.seen().iter().map(|push| push.host.clone()).collect();
-    assert_eq!(hosts, [PRODUCTION, SANDBOX]);
-    assert_eq!(
-        statuses(&hub.record.attempts()),
-        [(1, PushStatus::Rejected), (2, PushStatus::Gone)]
-    );
-}
-
-#[tokio::test]
-async fn a_wrong_environment_is_named_and_the_question_still_arrives() {
-    let apple = Apple::start(|push| match push.host.as_str() {
-        PRODUCTION => say(400, BAD_TOKEN),
-        _ => ok(),
-    })
-    .await;
-    let mut hub = Setup::of(vec![device(1)]).start(&apple);
-    hub.ask(1).await;
-    let news = PushNews::WrongEnvironment {
-        device: device(1).device,
-        token: TokenKind::Alert,
-        works_in: Host::Sandbox,
-    };
-    assert_eq!(hub.next_news().await, news);
-    // Its end takes the same way, and later questions are not held back.
-    hub.close(1).await;
-    hub.ask(2).await;
-    let delivered = |seen: &[Seen], kind: &str| {
-        seen.iter()
-            .filter(|push| push.host == SANDBOX && push.is(kind))
-            .count()
-    };
-    apple
-        .until(|seen| delivered(seen, "gone") == 1 && delivered(seen, "ask") == 2)
-        .await;
-}
-
-/// A key for one environment cannot tell whether the token lives in the other.
-#[tokio::test]
-async fn a_bad_token_that_cannot_be_checked_is_not_called_dead() {
-    let apple = Apple::start(|push| match push.host.as_str() {
-        PRODUCTION => say(400, BAD_TOKEN),
-        _ => say(403, r#"{"reason":"BadEnvironmentKeyIdInToken"}"#),
-    })
-    .await;
-    let mut hub = Setup::of(vec![device(1)]).start(&apple);
-    hub.ask(1).await;
-    let news = PushNews::Refused {
-        reason: Some("BadDeviceToken".to_owned()),
-    };
-    assert_eq!(hub.next_news().await, news);
-    hub.ask(2).await;
-    let attempts = hub.record.until(|attempts| attempts.len() == 4).await;
-    assert!(
-        attempts
-            .iter()
-            .all(|attempt| attempt.status == PushStatus::Rejected)
-    );
-}
-
-/// The last attempt leaves no room to ask the other environment.
-#[tokio::test]
-async fn an_unchecked_bad_token_is_not_called_dead() {
-    let mut answers = [say(500, ""), say(500, ""), say(400, BAD_TOKEN)].into_iter();
-    let apple = Apple::start(move |_| answers.next().unwrap_or(ok())).await;
-    let mut hub = Setup::of(vec![device(1)]).start(&apple);
-    hub.ask(1).await;
-    let news = PushNews::Refused {
-        reason: Some("BadDeviceToken".to_owned()),
-    };
-    assert_eq!(hub.next_news().await, news);
-    hub.ask(2).await;
-    let seen = apple.count(4).await;
-    assert_eq!(seen[3].text("question"), question(2).to_string());
 }
 
 #[tokio::test]
@@ -494,7 +410,7 @@ async fn the_planner_sends_what_is_in_line_before_it_ends() {
 async fn nothing_secret_leaves_the_payload() {
     let apple = Apple::start(|push| {
         if push.token == hex_token(1) {
-            say(400, BAD_TOKEN)
+            say(400, r#"{"reason":"BadDeviceToken"}"#)
         } else {
             ok()
         }

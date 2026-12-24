@@ -66,7 +66,10 @@ async fn many_changes_become_few_quiet_updates() {
 #[tokio::test]
 async fn a_question_updates_the_activity_urgently_and_alerts_once() {
     let apple = Apple::start(|_| ok()).await;
-    let hub = Setup::of(vec![showing()]).start(&apple);
+    let mut setup = Setup::of(vec![showing()]);
+    setup.pace.activity_gap = Duration::from_millis(500);
+    setup.pace.activity_every = Duration::from_secs(20);
+    let hub = setup.start(&apple);
     hub.pushes.counts(fleet(1));
     apple.count(1).await;
     hub.ask(1).await;
@@ -82,11 +85,22 @@ async fn a_question_updates_the_activity_urgently_and_alerts_once() {
     let update = only(&seen, "update").pop().unwrap();
     assert_eq!(update.text("question"), question(1).to_string());
     assert_eq!(update.body["open"], 2);
+    // When that one ends, the next follows only after an update without any: a
+    // finger on its way must not meet the buttons of another question.
     hub.close(1).await;
-    let seen = apple.count(7).await;
-    let update = only(&seen, "update").pop().unwrap();
-    assert_eq!(update.text("question"), question(2).to_string());
-    assert_eq!(update.header("apns-priority"), "10");
+    let seen = apple.count(8).await;
+    let updates = only(&seen, "update");
+    let (after, others) = updates.split_last().unwrap();
+    let before = others.last().unwrap();
+    assert!(before.body["question"].is_null());
+    assert_eq!(before.body["open"], 1);
+    assert_eq!(after.text("question"), question(2).to_string());
+    assert_eq!(after.body["open"], 1);
+    // Long enough to be seen; the rest is for a busy test machine.
+    assert!(after.at - before.at >= Duration::from_millis(300));
+    for update in [before, after] {
+        assert_eq!(update.header("apns-priority"), "10");
+    }
     rest(600).await;
     let seen = apple.seen();
     assert_eq!(only(&seen, "ask").len(), 2);

@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 getrandom = "0.4.3"
+# Already part of hyper; named here to read why a stream was refused.
+h2 = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["client", "http2"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }

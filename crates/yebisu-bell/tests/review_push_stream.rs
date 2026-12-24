@@ -194,14 +194,14 @@ async fn one_question_to_two_devices_survives_a_new_connection() {
 }
 
 /// One after the other over one connection, eight pushes take about a second.
-/// Instead every refused stream costs its push an attempt and all others the
-/// connection, and the next one again allows a single stream. One question to
-/// four devices is enough for a push that comes after sixteen seconds.
+/// When every refused stream cost its push an attempt and all others the
+/// connection, one question to four devices was enough for a push that came
+/// after sixteen seconds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: refused streams cost the connection and all attempts"]
 async fn the_first_questions_on_a_new_connection_arrive_in_seconds() {
     let told = first_questions(4, 2).await;
     println!("{:?} over {} connections", told.times, told.connections);
+    assert_eq!(told.connections, 1);
     let last = told.times.iter().max().unwrap();
     assert!(
         *last < Duration::from_secs(5),
@@ -212,7 +212,6 @@ async fn the_first_questions_on_a_new_connection_arrive_in_seconds() {
 /// A push that waits for a free stream has not left this host. When its question
 /// ends, nothing must be sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: a question that ended before its request left is still told"]
 async fn a_question_that_ended_before_its_request_left_is_not_told() {
     let apple = Strict::start(Duration::from_millis(1_000)).await;
     let (hub, _devices) = start(Setup::of(vec![device(1)]), apple.address);

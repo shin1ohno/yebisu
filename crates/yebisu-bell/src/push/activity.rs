@@ -5,11 +5,16 @@
 //! The pacing follows the pinned fork's
 //! `sheprd-remote-control/src/apns/pacer.rs` (see PROVENANCE.tsv); this one
 //! shows the whole fleet in one activity and also starts and replaces it.
+//!
+//! A question never takes the place of another one directly. When the one on the
+//! screen ends, an update without a question comes first, so that a finger on
+//! its way to a button finds none instead of the next question's.
 
 use super::{ActivityStep, ActivityView, Pace, PushDevice, TokenKind};
 use crate::apns::DeviceToken;
 use std::time::Duration;
 use tokio::time::Instant;
+use yebisu_bell_core::id::QuestionId;
 
 /// iOS ends an activity after eight hours. An older one is replaced with the
 /// next question, and none is started more often than this either: a started one
@@ -20,6 +25,9 @@ const LIFE_MS: u64 = 7 * 60 * 60 * 1_000;
 pub(super) struct Activity {
     /// What was sent last.
     shown: Option<ActivityView>,
+    /// The question whose buttons the device may show. Unlike `shown` this holds
+    /// until Apple has taken an update without it, or the activity is gone.
+    buttons: Option<QuestionId>,
     last: Option<Instant>,
     /// Questions that opened or closed since then.
     news: News,
@@ -34,7 +42,7 @@ pub(super) struct Activity {
 
 /// Both are the time of the first one, and lose their meaning after a while: a
 /// change whose numbers never followed is not urgent, and a question that opened
-/// long ago is no occasion to start an activity.
+/// long ago is no occasion to start an activity. The next one counts anew.
 #[derive(Clone, Copy, Debug, Default)]
 struct News {
     any: Option<Instant>,
@@ -48,6 +56,9 @@ pub(super) struct Due {
     pub(super) step: ActivityStep,
     /// Because a question opened or closed.
     pub(super) urgent: bool,
+    /// Without the question that waits, because the device may still show the
+    /// buttons of another one.
+    pub(super) bare: bool,
 }
 
 impl Due {
@@ -62,6 +73,8 @@ impl Due {
 /// How sending ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shown {
+    /// By Apple. For a start also when only its answer is missing: a second
+    /// activity that nothing updates is worse than none.
     Accepted,
     /// Send the then newest state after this time.
     TryAgain(Duration),
@@ -69,10 +82,14 @@ pub(super) enum Shown {
 }
 
 impl Activity {
-    pub(super) fn question_changed(&mut self, opened: bool, now: Instant) {
-        self.news.any.get_or_insert(now);
+    pub(super) fn question_changed(&mut self, opened: bool, now: Instant, pace: &Pace) {
+        let first = |known: Option<Instant>| {
+            let known = known.filter(|since| is_fresh(*since, now, pace));
+            Some(known.unwrap_or(now))
+        };
+        self.news.any = first(self.news.any);
         if opened {
-            self.news.opened.get_or_insert(now);
+            self.news.opened = first(self.news.opened);
         }
     }
 
@@ -95,10 +112,15 @@ impl Activity {
         if self.sending.is_some() {
             return None;
         }
-        let fresh = |since: &Instant| now.saturating_duration_since(*since) < pace.activity_every;
+        let fresh = |since: &Instant| is_fresh(*since, now, pace);
         let opened = view.open > 0 && self.news.opened.as_ref().is_some_and(fresh);
         let step = self.step(device, usable, opened, now_ms)?;
-        let changed = self.shown.as_ref() != Some(view);
+        // A new activity shows nothing yet that could be pressed by mistake.
+        let bare = step != ActivityStep::Start && self.would_swap(view);
+        let changed = !self.shown.as_ref().is_some_and(|shown| {
+            let card = view.card.as_ref().filter(|_| !bare);
+            (shown.card.as_ref(), shown.open, &shown.fleet) == (card, view.open, &view.fleet)
+        });
         let news = self.news.any.filter(|since| changed && fresh(since));
         let counts = view.fleet.total();
         let busy = view.open > 0 || counts.waiting > 0 || counts.working > 0;
@@ -113,6 +135,14 @@ impl Activity {
             at: self.hold.map_or(at, |hold| at.max(hold)),
             step,
             urgent: news.is_some(),
+            bare,
+        })
+    }
+
+    fn would_swap(&self, view: &ActivityView) -> bool {
+        view.card.as_ref().is_some_and(|card| {
+            self.buttons
+                .is_some_and(|question| question != card.question)
         })
     }
 
@@ -138,11 +168,22 @@ impl Activity {
         }
     }
 
-    pub(super) fn sent(&mut self, view: ActivityView, now: Instant) {
+    /// Takes note that the push `due` goes out now, and returns what it shows.
+    pub(super) fn send(&mut self, due: &Due, view: &ActivityView, now: Instant) -> ActivityView {
+        let mut view = view.clone();
         self.sending = Some(std::mem::take(&mut self.news));
-        self.shown = Some(view);
+        if due.bare {
+            view.card = None;
+            // The question itself follows as soon as the distance allows.
+            self.news.any = Some(now);
+        } else if let Some(card) = &view.card {
+            // Even if the push gets lost on the way back: it may be there.
+            self.buttons = Some(card.question);
+        }
+        self.shown = Some(view.clone());
         self.last = Some(now);
         self.hold = None;
+        view
     }
 
     /// `token` is the one the push went to.
@@ -170,11 +211,21 @@ impl Activity {
                 restore(now);
                 self.ended = token;
                 self.token_changed();
+                self.buttons = None;
             }
             (ActivityStep::Start, Shown::Accepted) => self.started_ms = Some(now_ms),
+            (ActivityStep::Update, Shown::Accepted)
+                if self.shown.as_ref().is_some_and(|view| view.card.is_none()) =>
+            {
+                self.buttons = None;
+            }
             _ => {}
         }
     }
+}
+
+fn is_fresh(since: Instant, now: Instant, pace: &Pace) -> bool {
+    now.saturating_duration_since(since) < pace.activity_every
 }
 
 #[cfg(test)]

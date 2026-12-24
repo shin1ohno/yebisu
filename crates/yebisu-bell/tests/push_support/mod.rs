@@ -6,6 +6,7 @@ use p256::ecdsa::SigningKey;
 use serde_json::json;
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -122,6 +123,13 @@ pub struct Attempt {
     pub attempt: u8,
     pub status: PushStatus,
     pub reason: Option<String>,
+}
+
+pub fn statuses(attempts: &[Attempt]) -> Vec<(u8, PushStatus)> {
+    attempts
+        .iter()
+        .map(|attempt| (attempt.attempt, attempt.status))
+        .collect()
 }
 
 impl Memory {
@@ -308,8 +316,13 @@ impl Setup {
     }
 
     pub fn start(self, apple: &Apple) -> Hub {
+        self.start_at(apple.address)
+    }
+
+    /// With something between the hub and Apple.
+    pub fn start_at(self, address: SocketAddr) -> Hub {
         let (devices, list) = watch::channel(Arc::new(self.devices));
-        let apns = Arc::new(sender_to(apple.address, self.timing));
+        let apns = Arc::new(sender_to(address, self.timing));
         let Running { pushes, news, task } = push::start(
             apns,
             self.record.clone(),

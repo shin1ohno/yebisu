@@ -2,6 +2,7 @@
 
 use super::{
     ActivityStep, ActivityView, Addressed, Pace, PushBodies, PushDevice, PushRecord, TokenKind,
+    stop::Stop,
 };
 use crate::{
     Result,
@@ -9,7 +10,7 @@ use crate::{
     clock::SharedClock,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::watch, time::Instant};
+use tokio::time::Instant;
 use yebisu_bell_core::{
     card::Card,
     desk::Closed,
@@ -19,6 +20,7 @@ use yebisu_bell_core::{
 
 /// The longest wait for one line of the record.
 const RECORD_WAIT: Duration = Duration::from_secs(1);
+
 /// What every delivery uses.
 pub(super) struct Ways<R, B> {
     pub(super) apns: Arc<Sender>,
@@ -67,6 +69,13 @@ pub(super) struct Delivery {
     pub(super) content: Content,
 }
 
+/// Where one attempt goes, and what calls it back.
+struct Way<'a> {
+    token: &'a DeviceToken,
+    environment: Host,
+    stop: &'a Stop,
+}
+
 /// How a push ended.
 #[derive(Debug)]
 pub(super) struct Delivered {
@@ -77,6 +86,8 @@ pub(super) struct Delivered {
     pub(super) asked: bool,
     /// The device may have it.
     pub(super) reached: bool,
+    /// Another round may succeed.
+    pub(super) again: bool,
     pub(super) token: TokenFate,
 }
 
@@ -89,17 +100,24 @@ impl Delivered {
             },
             asked: false,
             reached: false,
+            again: false,
             token: TokenFate::Alive,
+        }
+    }
+
+    fn after(reply: Reply, reached: bool, token: TokenFate) -> Self {
+        Self {
+            asked: true,
+            reached,
+            again: reply.may_work_later(),
+            reply,
+            token,
         }
     }
 
     /// Apple will not take this push, whatever this program repeats.
     pub(super) fn is_refusal(&self) -> bool {
-        self.asked
-            && matches!(
-                self.reply.verdict,
-                Verdict::Refused | Verdict::BadToken | Verdict::WrongClock
-            )
+        self.asked && matches!(self.reply.verdict, Verdict::Refused | Verdict::WrongClock)
     }
 }
 
@@ -109,6 +127,9 @@ pub(super) enum TokenFate {
     Dead,
     /// Valid, but in this other environment.
     Elsewhere(Host),
+    /// Not valid where the device says it is, and this key cannot be used to
+    /// ask in the other environment.
+    Unclear,
 }
 
 impl<R: PushRecord, B: PushBodies> Ways<R, B> {
@@ -118,56 +139,64 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
         &self,
         delivery: &Delivery,
         attempts: u8,
-        mut stop: watch::Receiver<bool>,
+        stop: &Stop,
     ) -> Delivered {
         let Some(token) = delivery.to.token(delivery.token) else {
             return self.unsent(delivery, PushStatus::Gone, "no_token").await;
         };
-        if *stop.borrow() {
+        if stop.is_requested() {
             return self.unsent(delivery, PushStatus::Skipped, "closed").await;
         }
         let Ok(push) = self.push(delivery) else {
             return self.unsent(delivery, PushStatus::Rejected, "payload").await;
         };
         let started = Instant::now();
-        let mut environment = delivery.to.environment;
+        let mut way = Way {
+            token,
+            environment: delivery.to.environment,
+            stop,
+        };
         let mut reached = false;
         let mut first_bad: Option<Reply> = None;
         for attempt in 1..=self.pace.attempts {
             self.write(self.sent_line(delivery, attempt)).await;
-            if *stop.borrow() {
-                // Closed while the line was written: the last moment to stop.
-                return self.skipped(delivery, attempt, reached).await;
-            }
             let left = self.pace.within.saturating_sub(started.elapsed());
-            let reply = self
-                .attempt(delivery, environment, token, &push, attempt, left)
-                .await;
+            // Stops by itself when the question closed while the line was
+            // written, or closes before the push has left.
+            let reply = self.attempt(delivery, &way, &push, attempt, left).await;
             reached |= reply.may_have_arrived();
             if let Some(first) = first_bad {
-                return second_opinion(first, &reply, environment);
+                return second_opinion(first, reply, way.environment);
             }
-            if reply.verdict == Verdict::BadToken && attempt < self.pace.attempts {
+            if reply.verdict == Verdict::BadToken {
+                // An earlier attempt without an answer had the same bad token.
+                reached = false;
                 // Dead, or named with the wrong environment? The other one knows.
-                environment = other(environment);
-                first_bad = Some(reply);
-                continue;
+                let elsewhere = other(way.environment);
+                if !self.apns.serves(elsewhere) {
+                    return Delivered::after(reply, reached, TokenFate::Unclear);
+                }
+                if attempt < self.pace.attempts {
+                    way.environment = elsewhere;
+                    first_bad = Some(reply);
+                    continue;
+                }
+                // No attempt left to ask it, so the next round does.
+                return Delivered {
+                    again: true,
+                    ..Delivered::after(reply, reached, TokenFate::Alive)
+                };
             }
             let pause = pause(&reply, attempt, self.pace.pause);
             let over = !reply.may_repeat()
                 || attempt >= attempts
                 || started.elapsed() + pause >= self.pace.within;
-            if over || stopped(&mut stop, pause).await {
+            if over || stopped(stop, pause).await {
                 let token = match reply.verdict {
                     Verdict::Gone => TokenFate::Dead,
                     _ => TokenFate::Alive,
                 };
-                return Delivered {
-                    reply,
-                    asked: true,
-                    reached,
-                    token,
-                };
+                return Delivered::after(reply, reached, token);
             }
         }
         // Only a planner configured for no attempts at all gets here.
@@ -178,21 +207,21 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
     async fn attempt(
         &self,
         delivery: &Delivery,
-        environment: Host,
-        token: &DeviceToken,
+        way: &Way<'_>,
         push: &Push,
         attempt: u8,
         limit: Duration,
     ) -> Reply {
         let began_ms = self.clock.mono_ms();
         let now_s = self.clock.wall_ms() / 1_000;
+        let stop = way.stop.requested();
         let reply = self
             .apns
-            .attempt(environment, token, push, now_s, limit)
+            .attempt(way.environment, way.token, push, now_s, limit, stop)
             .await;
         let took_ms = self.clock.mono_ms().saturating_sub(began_ms);
         // A token that both environments call bad is dead.
-        let dead = reply.verdict == Verdict::BadToken && environment != delivery.to.environment;
+        let dead = reply.verdict == Verdict::BadToken && way.environment != delivery.to.environment;
         let status = if dead {
             PushStatus::Gone
         } else {
@@ -201,16 +230,6 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
         let line = result_line(delivery, attempt, status, reply.reason.clone(), took_ms);
         self.write(line).await;
         reply
-    }
-
-    async fn skipped(&self, delivery: &Delivery, attempt: u8, reached: bool) -> Delivered {
-        let status = PushStatus::Skipped;
-        let line = result_line(delivery, attempt, status, Some("closed".to_owned()), 0);
-        self.write(line).await;
-        Delivered {
-            reached,
-            ..Delivered::unasked("closed")
-        }
     }
 
     /// Records a push that never left this host.
@@ -289,18 +308,17 @@ const fn other(environment: Host) -> Host {
 }
 
 /// What a bad token in one environment means, after asking the other one.
-fn second_opinion(first: Reply, second: &Reply, asked: Host) -> Delivered {
-    let (reply, token) = match second.verdict {
-        Verdict::Accepted => (second.clone(), TokenFate::Elsewhere(asked)),
-        Verdict::BadToken | Verdict::Gone => (second.clone(), TokenFate::Dead),
+fn second_opinion(first: Reply, second: Reply, asked: Host) -> Delivered {
+    let reached = second.may_have_arrived();
+    match second.verdict {
+        Verdict::Accepted => Delivered::after(second, reached, TokenFate::Elsewhere(asked)),
+        Verdict::BadToken | Verdict::Gone => Delivered::after(second, reached, TokenFate::Dead),
+        Verdict::Skipped => Delivered::after(second, reached, TokenFate::Alive),
+        // A passing failure says nothing about the token: the next round asks
+        // both again.
+        _ if second.may_work_later() => Delivered::after(second, reached, TokenFate::Alive),
         // The key may be for one environment only, so this proves nothing.
-        _ => (first, TokenFate::Alive),
-    };
-    Delivered {
-        reply,
-        asked: true,
-        reached: second.may_have_arrived(),
-        token,
+        _ => Delivered::after(first, reached, TokenFate::Unclear),
     }
 }
 
@@ -319,12 +337,11 @@ fn pause(reply: &Reply, attempt: u8, unit: Duration) -> Duration {
     unit * units
 }
 
-/// Waits, and says whether the push lost its purpose meanwhile. That includes
-/// the planner having dropped the device.
-async fn stopped(stop: &mut watch::Receiver<bool>, pause: Duration) -> bool {
+/// Waits, and says whether the push lost its purpose meanwhile.
+async fn stopped(stop: &Stop, pause: Duration) -> bool {
     tokio::select! {
         biased;
-        _ = stop.wait_for(|stop| *stop) => true,
+        () = stop.requested() => true,
         () = tokio::time::sleep(pause) => false,
     }
 }

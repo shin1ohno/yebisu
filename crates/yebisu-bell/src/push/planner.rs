@@ -3,13 +3,15 @@
 use super::{
     ActivityStep, ActivityView, EVENTS, Fleet, NEWS, Pace, PushBodies, PushDevice, PushDevices,
     PushEvent, PushNews, PushRecord, Pushes, Running, TokenKind,
-    activity::{Activity, Due, Shown},
+    activity::Shown,
     deliver::{Content, Delivered, Delivery, TokenFate, Ways},
-    queue::{Closing, End, Notice, Queue},
+    line::Line,
+    queue::{Again, Closing, End, Notice},
+    stop::Stop,
 };
 use crate::{
     Error, Result,
-    apns::{DeviceToken, Host, Sender, Verdict},
+    apns::{DeviceToken, Sender, Verdict},
     clock::SharedClock,
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -65,68 +67,6 @@ pub fn start<R: PushRecord, B: PushBodies>(
     }
 }
 
-/// A token Apple called dead, and the registration it came from.
-#[derive(Debug, PartialEq, Eq)]
-struct Dead {
-    token: DeviceToken,
-    environment: Host,
-    registered_ms: u64,
-}
-
-impl Dead {
-    fn of(device: &PushDevice, kind: TokenKind) -> Option<Self> {
-        Some(Self {
-            token: device.token(kind)?.clone(),
-            environment: device.environment,
-            registered_ms: device.registered_ms,
-        })
-    }
-}
-
-/// Everything about one device.
-#[derive(Debug)]
-struct Line {
-    device: Arc<PushDevice>,
-    seq: u64,
-    queue: Queue,
-    activity: Activity,
-    dead: HashMap<TokenKind, Dead>,
-}
-
-impl Line {
-    /// Counting from the wall clock keeps `seq` growing over a restart, when the
-    /// questions of other hosts stay open and their devices remember numbers.
-    fn new(device: PushDevice, now_ms: u64) -> Self {
-        Self {
-            device: Arc::new(device),
-            seq: now_ms,
-            queue: Queue::default(),
-            activity: Activity::default(),
-            dead: HashMap::new(),
-        }
-    }
-
-    fn usable(&self, kind: TokenKind) -> bool {
-        Dead::of(&self.device, kind).is_some_and(|token| self.dead.get(&kind) != Some(&token))
-    }
-
-    fn activity_due(&self, view: &ActivityView, times: (Instant, u64), pace: &Pace) -> Option<Due> {
-        let usable = |kind| self.usable(kind);
-        self.activity.due(&self.device, usable, view, times, pace)
-    }
-
-    fn replace(&mut self, device: PushDevice) {
-        let old = std::mem::replace(&mut self.device, Arc::new(device));
-        let changed = |kind| Dead::of(&old, kind) != Dead::of(&self.device, kind);
-        if changed(TokenKind::Alert) {
-            self.queue.token_changed();
-        }
-        if old.token(TokenKind::Activity) != self.device.token(TokenKind::Activity) {
-            self.activity.token_changed();
-        }
-    }
-}
-
 /// What a running task is about, for when it ends.
 #[derive(Debug)]
 struct Ticket {
@@ -147,7 +87,7 @@ enum About {
 enum How {
     Send {
         attempts: u8,
-        stop: watch::Receiver<bool>,
+        stop: Stop,
     },
     /// Only written down, with a status and why.
     Note(PushStatus, &'static str),
@@ -216,7 +156,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 }
                 let mut untold = Vec::new();
                 for line in self.lines.values_mut() {
-                    line.activity.question_changed(true, now);
+                    line.activity.question_changed(true, now, &self.ways.pace);
                     let told =
                         line.device.alert.is_none() || (room && line.queue.ask(card.clone()));
                     if !told {
@@ -231,7 +171,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 self.open.retain(|open| open.question != question);
                 let mut never_sent = Vec::new();
                 for line in self.lines.values_mut() {
-                    line.activity.question_changed(false, now);
+                    line.activity.question_changed(false, now, &self.ways.pace);
                     if let Closing::NeverSent(card) = line.queue.close(&question, reason) {
                         never_sent.push((line.device.device, card));
                     }
@@ -307,7 +247,11 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             Notice::Gone(card, reason) => Content::Gone(card, reason),
         };
         let Ok(delivery) = self.delivery(device, TokenKind::Alert, content) else {
-            self.settle(device, &next.question, false, true);
+            let end = End {
+                reached: false,
+                again: Again::Later { outage: false },
+            };
+            self.settle(device, &next.question, end);
             return true;
         };
         let how = if usable {
@@ -331,9 +275,10 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             return;
         };
         let times = (now, self.ways.clock.wall_ms());
-        let line = self.lines.get(&device);
-        let Some(due) = line.and_then(|line| line.activity_due(&view, times, &self.ways.pace))
-        else {
+        let Some(line) = self.lines.get_mut(&device) else {
+            return;
+        };
+        let Some(due) = line.activity_due(&view, times, &self.ways.pace) else {
             return;
         };
         if due.at > now {
@@ -341,14 +286,10 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         }
         let content = Content::Activity {
             step: due.step,
-            view: view.clone(),
+            view: line.activity.send(&due, &view, now),
             urgent: due.urgent,
         };
-        let delivery = self.delivery(device, due.token(), content);
-        if let Some(line) = self.lines.get_mut(&device) {
-            line.activity.sent(view, now);
-        }
-        let Ok(delivery) = delivery else {
+        let Ok(delivery) = self.delivery(device, due.token(), content) else {
             self.shown(
                 device,
                 due.step,
@@ -360,7 +301,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         // One attempt: a later one would carry an older state than it could.
         let how = How::Send {
             attempts: 1,
-            stop: watch::channel(false).1,
+            stop: Stop::never(),
         };
         self.spawn(delivery, About::Activity(due.step), how);
     }
@@ -412,7 +353,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         let ways = self.ways.clone();
         let task = self.running.spawn(async move {
             match how {
-                How::Send { attempts, stop } => ways.deliver(&delivery, attempts, stop).await,
+                How::Send { attempts, stop } => ways.deliver(&delivery, attempts, &stop).await,
                 How::Note(status, reason) => ways.unsent(&delivery, status, reason).await,
             }
         });
@@ -428,21 +369,32 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         if let Some(delivered) = &delivered {
             self.learn(&ticket, delivered);
         }
-        let again = delivered
-            .as_ref()
-            .is_none_or(|delivered| delivered.reply.may_work_later());
+        let reached = delivered.as_ref().is_some_and(|sent| sent.reached);
+        // An answer about a token that was replaced meanwhile says nothing about
+        // the new one.
+        let replaced = self
+            .lines
+            .get(&device)
+            .is_some_and(|line| !line.is_current(&ticket.device, ticket.token));
+        let again = match &delivered {
+            _ if replaced && !reached => Again::Anew,
+            Some(delivered) if !delivered.again => Again::Never,
+            Some(delivered) => Again::Later {
+                outage: delivered.reply.verdict != Verdict::Limited,
+            },
+            None => Again::Later { outage: false },
+        };
         match ticket.about {
-            About::Notice(question) => {
-                let reached = delivered.is_some_and(|delivered| delivered.reached);
-                self.settle(device, &question, reached, again);
-            }
+            About::Notice(question) => self.settle(device, &question, End { reached, again }),
             About::Activity(step) => {
                 let verdict = delivered.map(|delivered| delivered.reply.verdict);
-                let shown = match verdict {
-                    Some(Verdict::Accepted) => Shown::Accepted,
-                    Some(Verdict::Limited) => Shown::TryAgain(ACTIVITY_LIMITED),
-                    _ if again => Shown::TryAgain(self.ways.pace.activity_every),
-                    _ => Shown::Refused,
+                let shown = match (verdict, again) {
+                    (Some(Verdict::Accepted), _) => Shown::Accepted,
+                    _ if step == ActivityStep::Start && reached => Shown::Accepted,
+                    (_, Again::Anew) => Shown::TryAgain(Duration::ZERO),
+                    (Some(Verdict::Limited), _) => Shown::TryAgain(ACTIVITY_LIMITED),
+                    (_, Again::Later { .. }) => Shown::TryAgain(self.ways.pace.activity_every),
+                    (_, Again::Never) => Shown::Refused,
                 };
                 let token = ticket.device.token(ticket.token).cloned();
                 self.shown(device, step, shown, token);
@@ -451,9 +403,8 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         }
     }
 
-    fn settle(&mut self, device: DeviceId, question: &QuestionId, reached: bool, again: bool) {
+    fn settle(&mut self, device: DeviceId, question: &QuestionId, end: End) {
         if let Some(line) = self.lines.get_mut(&device) {
-            let end = End { reached, again };
             line.queue
                 .finish(question, end, Instant::now(), &self.ways.pace);
         }
@@ -472,30 +423,38 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         }
     }
 
-    /// Takes note of what Apple said about the token and the key.
+    /// Takes note of what Apple said about itself, the token and the key.
     fn learn(&mut self, ticket: &Ticket, delivered: &Delivered) {
-        let device = ticket.device.device;
+        if delivered.reply.verdict == Verdict::Accepted {
+            for line in self.lines.values_mut() {
+                line.queue.outage_over();
+            }
+        }
+        let (device, token) = (ticket.device.device, ticket.token);
         let reason = delivered.reply.reason.clone();
-        let news = match delivered.token {
-            TokenFate::Dead => {
-                if let Some(line) = self.lines.get_mut(&device)
-                    && let Some(dead) = Dead::of(&ticket.device, ticket.token)
-                {
-                    line.dead.insert(ticket.token, dead);
-                }
+        // The owner of the list would take news about a replaced token for news
+        // about its successor.
+        let line = self
+            .lines
+            .get_mut(&device)
+            .filter(|line| line.is_current(&ticket.device, token));
+        let news = match (delivered.token, line) {
+            (TokenFate::Dead, Some(line)) => {
+                line.token_died(&ticket.device, token);
                 PushNews::TokenGone {
                     device,
-                    token: ticket.token,
+                    token,
                     reason,
                 }
             }
-            TokenFate::Elsewhere(works_in) => PushNews::WrongEnvironment {
+            (TokenFate::Elsewhere(works_in), Some(_)) => PushNews::WrongEnvironment {
                 device,
-                token: ticket.token,
+                token,
                 works_in,
             },
-            TokenFate::Alive if delivered.is_refusal() => PushNews::Refused { reason },
-            TokenFate::Alive => return,
+            (TokenFate::Unclear, Some(_)) => PushNews::TokenUnclear { device, token },
+            (TokenFate::Alive, _) if delivered.is_refusal() => PushNews::Refused { reason },
+            _ => return,
         };
         // Nobody listening is no reason to stop; the record has it.
         let _ = self.news.try_send(news);

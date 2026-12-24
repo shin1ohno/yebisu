@@ -124,3 +124,19 @@ fn only_the_start_of_an_activity_alerts() {
         assert_eq!(opened.card.as_ref(), view.card.as_deref());
     }
 }
+
+/// The update between two questions: one waits, and none can be pressed.
+#[test]
+fn an_update_without_its_question_opens_and_shows_none() {
+    let phone = Phone::new();
+    let view = ActivityView {
+        open: 1,
+        ..ActivityView::default()
+    };
+    let push = HUB
+        .activity(&phone.addressed(), ActivityStep::Update, &view, true)
+        .unwrap();
+    assert_eq!(push.priority, Priority::Now);
+    let opened = open_activity(&phone.key, &push.body).unwrap();
+    assert_eq!((opened.card, opened.brief), (None, None));
+}

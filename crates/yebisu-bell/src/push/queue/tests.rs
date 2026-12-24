@@ -7,15 +7,23 @@ use yebisu_bell_core::{
 
 const SENT: End = End {
     reached: true,
-    again: false,
+    again: Again::Never,
 };
 const LOST: End = End {
     reached: false,
-    again: true,
+    again: Again::Later { outage: true },
+};
+const LIMITED: End = End {
+    reached: false,
+    again: Again::Later { outage: false },
 };
 const REFUSED: End = End {
     reached: false,
-    again: false,
+    again: Again::Never,
+};
+const REPLACED: End = End {
+    reached: false,
+    again: Again::Anew,
 };
 
 fn card(number: u8) -> Arc<Card> {
@@ -66,9 +74,9 @@ fn the_end_waits_for_the_question() {
     let card = card(1);
     queue.ask(card.clone());
     let Next { question, stop, .. } = queue.next(8).unwrap();
-    assert!(!*stop.borrow());
+    assert!(!stop.is_requested());
     assert_eq!(queue.close(&question, Closed::Answered), Closing::Settled);
-    assert!(*stop.borrow(), "no further attempts");
+    assert!(stop.is_requested(), "no further attempts");
     assert_eq!(next(&mut queue), None);
     queue.finish(&question, SENT, Instant::now(), &pace);
     let gone = Notice::Gone(card, Closed::Answered);
@@ -179,6 +187,54 @@ fn a_new_token_gets_what_the_old_one_never_brought() {
 }
 
 #[test]
+fn what_failed_at_a_replaced_token_goes_to_the_new_one_at_once() {
+    let (mut queue, pace) = (Queue::default(), Pace::default());
+    let now = Instant::now();
+    queue.ask(card(1));
+    // After a failed round, so that the new token gets all attempts again.
+    next(&mut queue);
+    queue.finish(&card(1).question, LOST, now, &pace);
+    queue.wake(now + Duration::from_secs(15));
+    assert!(queue.next(8).unwrap().repeated);
+    queue.token_changed();
+    assert_eq!(next(&mut queue), None, "one at a time");
+    queue.finish(&card(1).question, REPLACED, now, &pace);
+    let again = queue.next(8).unwrap();
+    assert_eq!(again.notice, Notice::Ask(card(1)));
+    assert!(!again.repeated);
+    // The end of a question takes the same way.
+    queue.finish(&card(1).question, SENT, now, &pace);
+    queue.close(&card(1).question, Closed::Answered);
+    let gone = Notice::Gone(card(1), Closed::Answered);
+    assert_eq!(next(&mut queue), Some(gone.clone()));
+    queue.finish(&card(1).question, REPLACED, now, &pace);
+    assert_eq!(next(&mut queue), Some(gone));
+    queue.finish(&card(1).question, SENT, now, &pace);
+    assert!(queue.entries.is_empty() && queue.is_idle());
+}
+
+#[test]
+fn the_end_of_an_outage_ends_its_pauses_and_no_others() {
+    let (mut queue, pace) = (Queue::default(), Pace::default());
+    let now = Instant::now();
+    for (number, end) in [(1, LOST), (2, LIMITED), (3, LOST), (4, REFUSED)] {
+        queue.ask(card(number));
+        next(&mut queue);
+        queue.finish(&card(number).question, end, now, &pace);
+    }
+    assert_eq!(next(&mut queue), None);
+    queue.outage_over();
+    assert_eq!(next(&mut queue), Some(Notice::Ask(card(1))));
+    assert_eq!(next(&mut queue), Some(Notice::Ask(card(3))));
+    assert_eq!(next(&mut queue), None);
+    // The one that Apple called too much for this device keeps its pause.
+    let due = now + Duration::from_secs(15);
+    assert_eq!(queue.next_wake(), Some(due));
+    queue.wake(due);
+    assert_eq!(next(&mut queue), Some(Notice::Ask(card(2))));
+}
+
+#[test]
 fn a_full_queue_says_so() {
     let mut queue = Queue::default();
     for number in 0..MAX_NOTICES {
@@ -249,13 +305,15 @@ fn no_schedule_leaves_an_old_question_or_reorders_one() {
                         let end = if draining {
                             SENT
                         } else {
-                            [SENT, LOST, REFUSED][usize::try_from(dice.roll(3)).unwrap()]
+                            [SENT, LOST, REFUSED, REPLACED, LIMITED]
+                                [usize::try_from(dice.roll(5)).unwrap()]
                         };
                         let known = device.entry(question).or_default();
                         if gone {
                             let round = gone_rounds.entry(question).or_insert(0);
                             *round += 1;
-                            known.1 |= end.reached || !end.again || *round > GONE_ROUNDS;
+                            known.1 |=
+                                end.reached || end.again == Again::Never || *round > GONE_ROUNDS;
                         } else {
                             known.0 |= end.reached;
                         }

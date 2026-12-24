@@ -101,7 +101,7 @@ async fn tls_accepts_only_the_host_it_asked_for() {
     let stream = open(trusting(Some(&certificate)), Host::Production)
         .await
         .unwrap();
-    let mut requests = speak(stream, Timing::default()).await.unwrap();
+    let mut requests = speak(stream, Timing::default()).await.unwrap().requests;
     let request = hyper::Request::post("https://api.push.apple.com/3/device/0")
         .body(Full::new(Bytes::new()))
         .unwrap();

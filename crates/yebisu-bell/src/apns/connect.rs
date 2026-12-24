@@ -2,7 +2,8 @@
 //!
 //! Adapted from the pinned fork's `crates/sheprd-apns/src/send.rs` (see
 //! PROVENANCE.tsv). Added: several addresses are tried side by side, the
-//! connection is probed while idle, and a test server can stand in for Apple.
+//! connection is probed while idle, its limit of streams can be read, and a test
+//! server can stand in for Apple.
 
 use crate::{Error, Result};
 use http_body_util::Full;
@@ -14,9 +15,12 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::ServerName};
 use sheprd_apns::Host;
 use std::{
+    future::poll_fn,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+    task::Poll,
     time::Duration,
 };
 use tokio::{
@@ -31,6 +35,13 @@ const PORT: u16 = 443;
 const MAX_ADDRESSES: usize = 8;
 
 pub(super) type Requests = SendRequest<Full<Bytes>>;
+
+/// One open connection.
+pub(super) struct Opened {
+    pub(super) requests: Requests,
+    /// How many streams the server allows at this moment.
+    pub(super) limit: Box<dyn Fn() -> usize + Send + Sync>,
+}
 
 /// The limits of one attempt and of the kept connection. Tests shorten them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +114,7 @@ impl Dialer {
         })
     }
 
-    pub(super) async fn dial(&self, host: Host) -> Result<Requests, &'static str> {
+    pub(super) async fn dial(&self, host: Host) -> Result<Opened, &'static str> {
         if let Some(address) = self.endpoint.0 {
             let tcp = reach(address).await.map_err(|_| "tcp")?;
             return speak(tcp, self.timing).await;
@@ -157,19 +168,43 @@ pub(super) async fn secure(
 pub(super) async fn speak(
     io: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     timing: Timing,
-) -> Result<Requests, &'static str> {
+) -> Result<Opened, &'static str> {
     let (requests, connection) = http2::Builder::new(TokioExecutor::new())
         .timer(TokioTimer::new())
+        // Until the server has named its limit. Apple's is one at first, and
+        // what is sent above a limit is refused.
+        .initial_max_send_streams(1)
         .keep_alive_interval(timing.ping_every)
         .keep_alive_timeout(timing.ping_wait)
         .keep_alive_while_idle(true)
         .handshake(TokioIo::new(io))
         .await
         .map_err(|_| "http2")?;
+    let connection = Arc::new(Mutex::new(Some(connection)));
+    let running = connection.clone();
     // Ends when either side closes, when a probe stays unanswered, or when the
     // last user of `requests` is gone.
-    tokio::spawn(connection);
-    Ok(requests)
+    tokio::spawn(poll_fn(move |context| {
+        let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = running
+            .as_mut()
+            .is_none_or(|connection| Pin::new(connection).poll(context).is_ready());
+        if ended {
+            *running = None;
+            return Poll::Ready(());
+        }
+        Poll::Pending
+    }));
+    let limit = move || {
+        let connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
+        connection
+            .as_ref()
+            .map_or(0, http2::Connection::current_max_send_streams)
+    };
+    Ok(Opened {
+        requests,
+        limit: Box::new(limit),
+    })
 }
 
 /// The first address that answers wins. The next one starts after `stagger`,

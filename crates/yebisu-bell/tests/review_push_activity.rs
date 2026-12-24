@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Review of the Live Activity: activities that never start, start twice, or
-//! show a new question late. Ignored tests show a finding.
+//! Review of the Live Activity: activities that never started, started twice, or
+//! showed a new question late.
 
 #[allow(dead_code)] // Shared with the sender's tests.
 mod apns_support;
@@ -67,7 +67,6 @@ fn number_of(seen: &[Seen], kind: &str) -> usize {
 /// The first question came before iOS gave the app a start token. The second
 /// one comes long after, and it is news.
 #[tokio::test]
-#[ignore = "finding: one question without a start token prevents every later start"]
 async fn a_new_question_starts_an_activity_although_an_older_one_could_not() {
     let apple = Apple::start(|_| ok()).await;
     let hub = Setup::of(vec![device(1)]).start(&apple);
@@ -89,7 +88,6 @@ async fn a_new_question_starts_an_activity_although_an_older_one_could_not() {
 /// The owner swiped the activity away. Too early for a new one at first, but
 /// not eight hours later.
 #[tokio::test]
-#[ignore = "finding: one question without an activity prevents every later start"]
 async fn a_dismissed_activity_comes_back_after_its_time() {
     let apple = Apple::start(|push| {
         if push.is("update") {
@@ -121,10 +119,9 @@ async fn a_dismissed_activity_comes_back_after_its_time() {
     assert_eq!(number_of(&apple.seen(), "start"), 2);
 }
 
-/// The same leftover on a running activity: a question that opened and closed
-/// before an update was due makes the next one look old.
+/// The same on a running activity: a question that opened and closed before an
+/// update was due must not make the next one look old.
 #[tokio::test]
-#[ignore = "finding: the next question is shown at the pace of quiet changes"]
 async fn a_question_after_a_very_short_one_is_urgent() {
     let apple = Apple::start(|_| ok()).await;
     let clock = SystemClock::shared();
@@ -150,7 +147,6 @@ async fn a_question_after_a_very_short_one_is_urgent() {
 /// a start must too, or the Lock Screen gets a second activity that nothing
 /// updates.
 #[tokio::test]
-#[ignore = "finding: a start whose answer was lost is followed by a second start"]
 async fn a_start_of_unknown_fate_is_not_repeated() {
     let mut first = true;
     let apple = Apple::start(move |push| {

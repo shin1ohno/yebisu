@@ -13,15 +13,18 @@
 //!
 //! The parts: [`device`] is what a device registered, [`seam`] is what other
 //! modules provide, `queue` orders the notices of one device, `activity` paces
-//! its Live Activity, `deliver` runs the attempts, `planner` ties them together.
+//! its Live Activity, `line` keeps both with its tokens, `deliver` runs the
+//! attempts, `planner` ties them together.
 
 pub mod device;
 pub mod seam;
 
 mod activity;
 mod deliver;
+mod line;
 mod planner;
 mod queue;
+mod stop;
 
 pub use device::{LiveActivity, PushDevice, TokenKind};
 pub use planner::start;
@@ -75,6 +78,10 @@ pub enum PushNews {
         token: TokenKind,
         works_in: Host,
     },
+    /// Apple does not know the token where the device says it is valid, and the
+    /// key is for that environment only, so the other one cannot be asked. The
+    /// device should register again: opening the app does that.
+    TokenUnclear { device: DeviceId, token: TokenKind },
     /// Apple refuses the pushes themselves: key, team, topic or this host's clock.
     Refused { reason: Option<String> },
 }
@@ -91,7 +98,8 @@ pub struct Pace {
     pub together: usize,
     /// When all attempts failed and the question is still open, a new push with
     /// one attempt follows after these times; the last one repeats. A host that
-    /// was offline for a minute must not leave a question untold.
+    /// was offline for a minute must not leave a question untold. After an
+    /// outage the first push that gets through ends all pauses.
     pub again: Vec<Duration>,
     /// Between two quiet Live Activity updates.
     pub activity_every: Duration,
@@ -114,6 +122,7 @@ impl Default for Pace {
             activity_every: Duration::from_secs(10),
             activity_settle: Duration::from_millis(250),
             // Apple orders updates by whole seconds, so two must not share one.
+            // Also how long an activity shows no question before the next one.
             activity_gap: Duration::from_millis(1_200),
             activity_refresh: Duration::from_secs(600),
         }

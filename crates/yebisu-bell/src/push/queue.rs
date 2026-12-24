@@ -7,7 +7,7 @@
 //! The idea of one ordered outbox per device follows the pinned fork's
 //! `sheprd-remote-control/src/server/notifier.rs` (see PROVENANCE.tsv).
 
-use super::Pace;
+use super::{Pace, stop::Stop};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -36,8 +36,8 @@ pub(super) struct Next {
     pub(super) notice: Notice,
     /// All attempts of an earlier push about the same thing failed.
     pub(super) repeated: bool,
-    /// Turns true when the question closes.
-    pub(super) stop: watch::Receiver<bool>,
+    /// Requested when the question closes.
+    pub(super) stop: Stop,
 }
 
 /// How sending ended, as far as the line is concerned.
@@ -45,8 +45,21 @@ pub(super) struct Next {
 pub(super) struct End {
     /// The device may have it.
     pub(super) reached: bool,
-    /// Another round may succeed.
-    pub(super) again: bool,
+    pub(super) again: Again,
+}
+
+/// Whether another round may succeed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Again {
+    Never,
+    /// After a pause.
+    Later {
+        /// The way to Apple was the trouble and not this device, so another
+        /// push that gets through ends the pause.
+        outage: bool,
+    },
+    /// At once and from the start: the device has another token by now.
+    Anew,
 }
 
 /// What became of a question that closed.
@@ -66,7 +79,10 @@ enum Phase {
         /// Tells the sender that the question closed.
         stop: watch::Sender<bool>,
     },
-    Later(Instant),
+    Later {
+        due: Instant,
+        outage: bool,
+    },
     /// Sent, or refused in a way that a repetition cannot change.
     AtRest,
 }
@@ -156,15 +172,15 @@ impl Queue {
                 Some(reason) => (Notice::Gone(card, reason), true),
                 None => (Notice::Ask(card), false),
             };
-            let (stop, stopped) = watch::channel(false);
-            entry.phase = Phase::OnItsWay { gone, stop };
+            let (sender, stop) = Stop::new();
+            entry.phase = Phase::OnItsWay { gone, stop: sender };
             entry.tried = true;
             self.on_their_way += 1;
             return Some(Next {
                 question,
                 notice,
                 repeated: entry.round > 0,
-                stop: stopped,
+                stop,
             });
         }
         None
@@ -188,15 +204,24 @@ impl Queue {
             }
             (false, Some(_)) => true,
             (false, None) => false,
-            (true, _) => !end.again || entry.round >= GONE_ROUNDS,
+            (true, _) => end.again == Again::Never || entry.round >= GONE_ROUNDS,
         };
         if settled {
             self.entries.remove(question);
             return;
         }
+        if end.again == Again::Anew {
+            entry.round = 0;
+            entry.phase = Phase::InLine;
+            self.line.push_back(*question);
+            return;
+        }
         let pause = pace.again.get(entry.round).or(pace.again.last());
-        entry.phase = match pause {
-            Some(pause) if end.again => Phase::Later(now + *pause),
+        entry.phase = match (end.again, pause) {
+            (Again::Later { outage }, Some(pause)) => Phase::Later {
+                due: now + *pause,
+                outage,
+            },
             _ => Phase::AtRest,
         };
         entry.round += 1;
@@ -204,13 +229,19 @@ impl Queue {
 
     /// Puts back in line what waited until `now`.
     pub(super) fn wake(&mut self, now: Instant) {
-        self.requeue(|entry| matches!(entry.phase, Phase::Later(due) if due <= now));
+        self.requeue(|entry| matches!(entry.phase, Phase::Later { due, .. } if due <= now));
+    }
+
+    /// Apple takes pushes again, so what an outage held back need not wait.
+    pub(super) fn outage_over(&mut self) {
+        self.requeue(|entry| matches!(entry.phase, Phase::Later { outage: true, .. }));
     }
 
     /// The device has another alert token, so what never reached it may now.
+    /// What is on its way to the old one comes back as [`Again::Anew`].
     pub(super) fn token_changed(&mut self) {
         self.requeue(|entry| {
-            !entry.reached && matches!(entry.phase, Phase::Later(_) | Phase::AtRest)
+            !entry.reached && matches!(entry.phase, Phase::Later { .. } | Phase::AtRest)
         });
     }
 
@@ -243,7 +274,7 @@ impl Queue {
         self.entries
             .values()
             .filter_map(|entry| match entry.phase {
-                Phase::Later(due) => Some(due),
+                Phase::Later { due, .. } => Some(due),
                 _ => None,
             })
             .min()

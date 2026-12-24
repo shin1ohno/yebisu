@@ -96,9 +96,11 @@ impl Fleet {
 /// What a Live Activity shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityView {
-    /// The question that has waited longest. It stays until it ends: if a newer
+    /// The question that has waited longest. It stays until it ends: if another
     /// one took its place, a finger already on its way would answer the wrong one.
+    /// For the same reason one update without a question comes before the next.
     pub card: Option<Arc<Card>>,
+    /// Also above zero in that update between two questions.
     pub open: u32,
     pub fleet: Fleet,
 }

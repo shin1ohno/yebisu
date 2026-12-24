@@ -3,7 +3,8 @@
 //! Adapted from the pinned fork's `crates/sheprd-apns/src/send.rs` (see
 //! PROVENANCE.tsv). Changed: Apple's reason is always kept; a token that Apple
 //! calls bad is not the same as one it calls gone, because a good token used in
-//! the wrong environment is also called bad; no answer is a reply too.
+//! the wrong environment is also called bad; no answer is a reply too, and so is
+//! a push that was called back before it left.
 
 use serde::Deserialize;
 use yebisu_bell_core::record::PushStatus;
@@ -14,7 +15,8 @@ const MAX_REASON: usize = 64;
 /// Why no answer came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// There was no connection, so the push was certainly not sent.
+    /// There was no connection or no free stream on it, or Apple refused the
+    /// stream unread. The push certainly did not arrive.
     Connect,
     /// The connection broke after the push was handed to it.
     Broken,
@@ -41,6 +43,8 @@ pub enum Verdict {
     /// Any other refusal; repeating the same push cannot help.
     Refused,
     Unreachable(Cause),
+    /// Called back before anything of it left this host.
+    Skipped,
 }
 
 /// The result of one attempt, ready for the host record.
@@ -69,6 +73,13 @@ impl Reply {
         Self {
             verdict: Verdict::Refused,
             reason: Some(word.to_owned()),
+        }
+    }
+
+    pub(super) fn skipped() -> Self {
+        Self {
+            verdict: Verdict::Skipped,
+            reason: Some("closed".to_owned()),
         }
     }
 
@@ -134,6 +145,7 @@ impl Reply {
             | Verdict::WrongClock
             | Verdict::Refused => PushStatus::Rejected,
             Verdict::Unreachable(_) => PushStatus::Unreachable,
+            Verdict::Skipped => PushStatus::Skipped,
         }
     }
 }

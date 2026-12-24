@@ -1,5 +1,8 @@
 //! A stand-in for Apple's push service: HTTP/2 on this machine, following a
-//! script that says what each request gets. And a wire that can go dead.
+//! script that says what each request gets. Around it a wire that can go dead,
+//! and in `gate` Apple's limit for new connections.
+
+pub mod gate;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use http_body_util::{BodyExt as _, Full};
@@ -10,7 +13,6 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey, signature::Verifier as _};
 use std::{
     collections::HashMap,
-    convert::Infallible,
     future::pending,
     net::SocketAddr,
     sync::{
@@ -40,6 +42,8 @@ pub enum Act {
         body: &'static str,
         after: Duration,
     },
+    /// Refuses the stream without looking at the push.
+    Refuse,
     /// Never answers this request.
     Silence,
     /// Closes the connection.
@@ -201,7 +205,7 @@ async fn answer(
     connection: usize,
     state: Arc<State>,
     hang_up: Arc<Notify>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<Response<Full<Bytes>>, h2::Error> {
     let (head, body) = request.into_parts();
     let body = body.collect().await.unwrap().to_bytes();
     let seen = Seen {
@@ -238,6 +242,7 @@ async fn answer(
                 .body(Full::new(Bytes::from_static(body.as_bytes())))
                 .unwrap())
         }
+        Act::Refuse => Err(h2::Reason::REFUSED_STREAM.into()),
         Act::Silence => pending().await,
         Act::HangUp => {
             hang_up.notify_one();

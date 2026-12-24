@@ -5,11 +5,12 @@
 //! identifier, it keeps a dead connection, and it cannot be pointed at a test
 //! server. [`Sender`] is a changed copy that has all of these.
 //!
-//! One [`Sender::attempt`] is one request with its own short limit. Whether to
-//! try again is decided by [`crate::push`], which knows if the question is
-//! still open.
+//! One [`Sender::attempt`] is one request with its own short limit. Until it has
+//! left this host it can be called back. Whether to try again is decided by
+//! [`crate::push`], which knows if the question is still open.
 
 mod connect;
+mod lane;
 mod push;
 mod reply;
 mod send;

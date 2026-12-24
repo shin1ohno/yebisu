@@ -7,7 +7,7 @@ mod apns_support;
 #[allow(dead_code)] // Shared with the planner's tests.
 mod push_support;
 
-use apns_support::*;
+use apns_support::{gate::Gate, *};
 use push_support::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -37,11 +37,13 @@ fn of_question(push: &Seen) -> (String, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_burst_arrives_in_seconds() {
-    // As far away as Apple may be, and answers come back out of order.
+    // As far away as Apple may be, answers come back out of order, and the first
+    // push has to prove the key alone.
     let apple = Apple::start(|push| slow(100 + mix(push, 1) % 200)).await;
+    let gate = Gate::before(apple.address).await;
     let mut setup = Setup::of(devices());
     setup.record.cost = Duration::from_millis(2);
-    let hub = setup.start(&apple);
+    let hub = setup.start_at(gate.address);
     let began = Instant::now();
     for number in 1..=QUESTIONS {
         hub.ask(number).await;
@@ -63,7 +65,7 @@ async fn a_burst_arrives_in_seconds() {
     let distinct: HashSet<_> = seen.iter().map(of_question).collect();
     assert_eq!(distinct.len(), all);
     assert!(apple.most_under_way() <= 8, "{}", apple.most_under_way());
-    assert_eq!(apple.connections(), 1);
+    assert_eq!((apple.connections(), gate.too_many()), (1, 0));
     hub.record.until(|attempts| attempts.len() == all).await;
 }
 
