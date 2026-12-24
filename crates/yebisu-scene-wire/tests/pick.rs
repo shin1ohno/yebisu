@@ -1,4 +1,5 @@
-//! The control messages of the file picker, of pasting and of notifications.
+//! The control messages of the file picker, of files, of pasting, of sounds
+//! and of notifications.
 
 mod support;
 
@@ -124,5 +125,36 @@ fn pasting_and_notifications() -> Outcome {
     assert_eq!(from_client(&opened)?, expected);
     let expected = json!({"t": "notify_end", "tag": "mod/build"});
     assert_eq!(from_host(&HostControl::NotifyEnd { tag })?, expected);
+    Ok(())
+}
+
+#[test]
+fn files_and_sounds() -> Outcome {
+    let path = "/home/me/a.png".to_owned();
+    let fetch = ClientControl::Fetch {
+        id: 2,
+        path: path.clone(),
+        offset: 5_000_000_000,
+    };
+    let expected = json!({"t": "fetch", "id": 2, "path": path, "offset": 5_000_000_000_u64});
+    assert_eq!(from_client(&fetch)?, expected);
+    let content = HostControl::Content {
+        id: 2,
+        offset: 0,
+        total: 3,
+        data: "AQID".to_owned(),
+        error: String::new(),
+    };
+    let expected = json!({"t": "content", "id": 2, "offset": 0, "total": 3, "data": "AQID"});
+    assert_eq!(from_host(&content)?, expected);
+    let copied = HostControl::ClipboardFile {
+        path: path.clone(),
+        mime: "image/png".to_owned(),
+    };
+    let expected = json!({"t": "clipboard_file", "path": path, "mime": "image/png"});
+    assert_eq!(from_host(&copied)?, expected);
+    let name = "done".to_owned();
+    let expected = json!({"t": "sound_end", "name": "done"});
+    assert_eq!(from_host(&HostControl::SoundEnd { name })?, expected);
     Ok(())
 }

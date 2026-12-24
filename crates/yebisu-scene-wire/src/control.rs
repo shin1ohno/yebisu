@@ -145,6 +145,14 @@ pub enum ClientControl {
         id: u32,
         paths: Option<Vec<String>>,
     },
+    /// Asks for a part of a host's file that the host named, or the person
+    /// picked, to show it.
+    Fetch {
+        id: u32,
+        path: String,
+        #[serde(default)]
+        offset: u64,
+    },
     /// The person opened the notification with this tag.
     NotifyOpen {
         tag: String,
@@ -209,6 +217,11 @@ pub enum HostControl {
     ClipboardRead {
         id: u32,
     },
+    /// Puts a file of the host on the clipboard, a picture for example.
+    ClipboardFile {
+        path: String,
+        mime: String,
+    },
     Notify {
         /// A later one with the same tag replaces it.
         #[serde(default)]
@@ -225,6 +238,10 @@ pub enum HostControl {
     Sound {
         name: String,
     },
+    /// The program that played it was stopped.
+    SoundEnd {
+        name: String,
+    },
     /// Asks for files or folders of the host, or for a new file's place. Sent
     /// again on every new link until it is answered.
     Pick {
@@ -237,6 +254,17 @@ pub enum HostControl {
         id: u32,
         #[serde(flatten)]
         page: FolderPage,
+    },
+    /// Answers `fetch`: as much from `offset` on as fits, in base64. The file
+    /// ends at `total`.
+    Content {
+        id: u32,
+        offset: u64,
+        total: u64,
+        data: String,
+        /// Why there is none, when the file cannot be read.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        error: String,
     },
     Pong {
         n: u32,
