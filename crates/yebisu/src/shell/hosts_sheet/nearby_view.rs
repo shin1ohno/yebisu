@@ -1,4 +1,4 @@
-use super::nearby::{Device, Search, Snapshot, Status};
+use super::nearby::{Device, MAX_DEVICES, Search, Snapshot, Status};
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -21,7 +21,31 @@ pub(super) struct NearbySheet {
     search: Option<Search>,
     poll: Option<Task<()>>,
     snapshot: Snapshot,
+    /// Rows of an earlier search that this one has not found yet. They stay
+    /// until it ends, so a list that opens again does not start empty.
+    unconfirmed: Vec<Device>,
     chosen: Option<Device>,
+}
+
+/// The rows after a search result: those already shown keep their order, a
+/// machine found later goes to the end, so no row moves down under a finger
+/// (issue 29). `found` has the new names; a machine is its address.
+fn keep_places(shown: &[Device], unconfirmed: &[Device], found: Vec<Device>) -> Vec<Device> {
+    let mut found = found;
+    let mut rows: Vec<Device> = Vec::with_capacity(found.len());
+    for device in shown {
+        if let Some(index) = found
+            .iter()
+            .position(|found| found.address == device.address)
+        {
+            rows.push(found.remove(index));
+        } else if unconfirmed.contains(device) {
+            rows.push(device.clone());
+        }
+    }
+    rows.append(&mut found);
+    rows.truncate(MAX_DEVICES);
+    rows
 }
 
 impl std::fmt::Debug for NearbySheet {
@@ -34,6 +58,35 @@ impl std::fmt::Debug for NearbySheet {
 }
 
 impl NearbySheet {
+    /// For a sheet that closes or opens: the search ends and the choice
+    /// goes; the machines found are kept for the next search to confirm.
+    pub(super) fn reset(&mut self) {
+        let snapshot = Snapshot {
+            devices: std::mem::take(&mut self.snapshot.devices),
+            ..Snapshot::default()
+        };
+        *self = Self {
+            snapshot,
+            ..Self::default()
+        };
+    }
+
+    fn apply(&mut self, next: Snapshot) -> bool {
+        let Snapshot { status, devices } = next;
+        if matches!(status, Status::Finished | Status::Unavailable) {
+            self.unconfirmed.clear();
+        }
+        self.unconfirmed
+            .retain(|device| !devices.iter().any(|found| found.address == device.address));
+        let next = Snapshot {
+            status,
+            devices: keep_places(&self.snapshot.devices, &self.unconfirmed, devices),
+        };
+        let changed = next != self.snapshot;
+        self.snapshot = next;
+        changed
+    }
+
     fn already_saved(device: &Device, saved: &[String]) -> bool {
         let Some(candidate) = destination(&device.address) else {
             return true;
@@ -115,7 +168,9 @@ impl Smoke {
     ) {
         self.shell.hosts_sheet.nearby.search.take();
         self.shell.hosts_sheet.nearby.poll.take();
-        self.shell.hosts_sheet.nearby.snapshot = Snapshot::default();
+        let nearby = &mut self.shell.hosts_sheet.nearby;
+        nearby.snapshot.status = Status::default();
+        nearby.unconfirmed = nearby.snapshot.devices.clone();
         self.shell.hosts_sheet.nearby.search = Some(Search::start(browser));
         self.shell.hosts_sheet.nearby.poll = Some(cx.spawn(async move |weak, cx| {
             loop {
@@ -131,9 +186,8 @@ impl Smoke {
     pub(super) fn poll_nearby(&mut self, cx: &mut Context<Self>) {
         let nearby = &mut self.shell.hosts_sheet.nearby;
         if let Some(snapshot) = nearby.search.as_ref().and_then(Search::take_latest)
-            && snapshot != nearby.snapshot
+            && nearby.apply(snapshot)
         {
-            nearby.snapshot = snapshot;
             cx.notify();
         }
     }
@@ -234,6 +288,7 @@ impl Smoke {
             );
         let list = div()
             .id("nearby-rows")
+            .debug_selector(|| "nearby-rows".into())
             .flex()
             .flex_col()
             .flex_shrink_0()

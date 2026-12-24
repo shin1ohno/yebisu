@@ -1,5 +1,8 @@
-use super::{super::nearby::MAX_DEVICES, *};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
+use super::*;
+use gpui::{
+    Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualTestContext, point, size,
+};
 use std::{
     sync::mpsc::{self, Sender},
     thread,
@@ -197,4 +200,153 @@ fn nearby_snapshot_caps_rows_and_excludes_saved_hosts(cx: &mut TestAppContext) {
             MAX_DEVICES - 1
         );
     });
+}
+
+fn row(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} is not drawn"))
+}
+
+fn addresses(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |this, _| {
+        this.shell
+            .hosts_sheet
+            .nearby
+            .visible_devices(&this.setup.hosts)
+            .map(|device| device.address.clone())
+            .collect()
+    })
+}
+
+/// Issue 1504: every machine of a long list can be reached by touch.
+#[gpui::test]
+fn issue_1504_the_last_of_20_machines_can_be_scrolled_to_and_tapped(cx: &mut TestAppContext) {
+    let (fake, view, cx) = open(cx);
+    let devices = (1..=20)
+        .map(|index| {
+            device(
+                &format!("test-{index:02}"),
+                &format!("test-{index:02}.local"),
+            )
+        })
+        .collect();
+    fake.snapshots
+        .send((Status::Finished, devices))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-19").is_some());
+    let list = row(cx, "nearby-rows");
+    assert!(
+        row(cx, "nearby-device-19").top() >= list.bottom(),
+        "the last machine starts below the list"
+    );
+    let offset = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            this.shell.indicators.nearby.handle().offset().y
+        })
+    };
+    loop {
+        let before = offset(cx);
+        // The sheet scrolls under the same finger, so aim at the list again.
+        let list = row(cx, "nearby-rows");
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-100.))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Touch,
+        });
+        cx.run_until_parked();
+        if offset(cx) == before {
+            break;
+        }
+    }
+    let list = row(cx, "nearby-rows");
+    let last = row(cx, "nearby-device-19");
+    assert!(
+        last.top() >= list.top() && last.bottom() <= list.bottom(),
+        "{last:?} is not inside {list:?}"
+    );
+    cx.simulate_click(last.center(), Modifiers::default());
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup_input.text, "test-20.local");
+    });
+}
+
+/// Issue 29: a machine found later never moves the row under the finger.
+#[gpui::test]
+fn issue_29_a_machine_found_later_does_not_move_the_rows(cx: &mut TestAppContext) {
+    let (fake, view, cx) = open(cx);
+    fake.snapshots
+        .send((Status::Searching, vec![device("Studio", "studio.local")]))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-0").is_some());
+    let before = row(cx, "nearby-device-0");
+    fake.snapshots
+        .send((
+            Status::Searching,
+            vec![
+                device("Mini", "mini.local"),
+                device("Studio", "studio.local"),
+            ],
+        ))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-1").is_some());
+    assert_eq!(addresses(&view, cx), ["studio.local", "mini.local"]);
+    assert_eq!(row(cx, "nearby-device-0"), before);
+    cx.simulate_click(before.center(), Modifiers::default());
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup_input.text, "studio.local");
+    });
+}
+
+/// Issue 29: the machines found last time are there when the sheet opens
+/// again; the new search confirms each or, at its end, takes it away.
+#[gpui::test]
+fn issue_29_the_sheet_opens_again_with_the_machines_found_before(cx: &mut TestAppContext) {
+    let (fake, view, cx) = open(cx);
+    fake.snapshots
+        .send((
+            Status::Finished,
+            vec![
+                device("Mini", "mini.local"),
+                device("Studio", "studio.local"),
+            ],
+        ))
+        .unwrap_or_else(|error| panic!("{error}"));
+    pump(cx, |cx| cx.debug_bounds("nearby-device-1").is_some());
+    view.update(cx, |this, cx| {
+        this.hosts_close(cx);
+        assert!(this.shell.hosts_sheet.nearby.chosen.is_none());
+        this.hosts_open_add(SheetMode::Add, "", cx);
+    });
+    let (snapshots, incoming) = mpsc::channel::<(Status, Vec<Device>)>();
+    view.update(cx, |this, cx| {
+        this.start_nearby_with(
+            move |mailbox| {
+                while let Ok((status, devices)) = incoming.recv() {
+                    mailbox.publish(status, devices);
+                }
+            },
+            cx,
+        );
+    });
+    assert_eq!(addresses(&view, cx), ["mini.local", "studio.local"]);
+    let publish = |status, devices| {
+        snapshots
+            .send((status, devices))
+            .unwrap_or_else(|error| panic!("{error}"));
+    };
+    let studio = || device("Studio", "studio.local");
+    publish(
+        Status::Searching,
+        vec![device("Air", "air.local"), studio()],
+    );
+    pump(cx, |cx| cx.debug_bounds("nearby-device-2").is_some());
+    assert_eq!(
+        addresses(&view, cx),
+        ["mini.local", "studio.local", "air.local"]
+    );
+    publish(Status::Finished, vec![device("Air", "air.local"), studio()]);
+    pump(cx, |cx| cx.debug_bounds("nearby-device-2").is_none());
+    assert_eq!(addresses(&view, cx), ["studio.local", "air.local"]);
 }

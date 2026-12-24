@@ -101,7 +101,7 @@ impl HostsSheetState {
         self.options = None;
         self.et.reset();
         self.lines.forget();
-        self.nearby = nearby_view::NearbySheet::default();
+        self.nearby.reset();
         self.add = Some(AddHostSession::new(mode, host));
     }
 
@@ -114,7 +114,7 @@ impl HostsSheetState {
         self.options = None;
         self.et.reset();
         self.lines.forget();
-        self.nearby = nearby_view::NearbySheet::default();
+        self.nearby.reset();
         self.over_terminal = false;
     }
 
