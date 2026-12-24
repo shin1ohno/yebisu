@@ -36,7 +36,7 @@ pub(super) fn others(habits: &Habits, act: Act) -> Vec<Habits> {
         }
         Act::EraseStart => other(&|habits| habits.past_start = !habits.past_start),
         Act::EraseJoin => other(&|habits| habits.joins = !habits.joins),
-        Act::EraseIndent => {
+        Act::EraseIndent | Act::Unindent(_) => {
             for tab in [4, 2, 8, 3] {
                 other(&|habits| {
                     habits.erases_tab = true;
@@ -49,7 +49,7 @@ pub(super) fn others(habits: &Habits, act: Act) -> Vec<Habits> {
             }
         }
         Act::Indent => other(&|habits| habits.indents = !habits.indents),
-        Act::Line(above) | Act::OpenLine(above) => {
+        Act::Block(above, _) | Act::Line(above) | Act::OpenLine(above) => {
             for columns in INDENTS {
                 other(&|habits| {
                     habits.indents = true;
@@ -90,6 +90,11 @@ pub(super) fn others(habits: &Habits, act: Act) -> Vec<Habits> {
         }
         Act::Rows => other(&|habits| habits.wrap = Some(Wrap::Word { indent: false })),
         Act::Side => other(&|habits| habits.leaps = !habits.leaps),
+        Act::Full if habits.kind == Kind::Nano => {
+            for wrap in [Wrap::Char, Wrap::Slide] {
+                other(&|habits| habits.wrap = Some(wrap));
+            }
+        }
         Act::Full => {
             for leaps in [false, true] {
                 other(&|habits| {

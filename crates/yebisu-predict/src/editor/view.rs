@@ -4,7 +4,7 @@
 use super::{
     habits::{Above, Act, Habits, Kind},
     lay::{Area, follow, spans},
-    look::{above, block_indent, doubtful, ends_statement, vertical},
+    look::{Code, above, block_indent, doubtful, ends_statement, vertical},
     text::{After, Page, Place, Text, blanks, class},
 };
 use crate::{
@@ -122,8 +122,8 @@ pub(crate) struct Stepper<'a> {
     pub(crate) area: Option<Area>,
     /// The look of plain text here.
     pub(crate) style: Style,
-    /// The window shows code in which braces hold blocks.
-    pub(crate) braces: bool,
+    /// What language the window shows.
+    pub(crate) code: Code,
     /// What the result rests on.
     pub(crate) acts: Vec<Act>,
 }
@@ -330,7 +330,7 @@ impl Stepper<'_> {
         let nano = self.habits.kind == Kind::Nano;
         let slides = page.line().is_some_and(|line| {
             let end = line.column(line.len());
-            nano && (end >= width || line.column(page.caret.at) + 2 >= width)
+            nano && (end > width || line.column(page.caret.at) + 2 >= width)
         });
         if rows(page) != before || slides {
             self.acts.push(Act::Past);
@@ -490,17 +490,27 @@ impl Stepper<'_> {
             self.acts.push(Act::Indent);
         }
         let above = match above(line, at) {
-            Above::Plain if self.braces && !ends_statement(line, at) => Above::Open,
+            Above::Plain if self.code.braces && !ends_statement(line, at) => Above::Open,
             above => above,
         };
         let settled = self.habits.seen(Act::Indent) && !self.habits.indents;
-        if above != Above::Plain && !settled {
+        // The window itself shows how deep a block is here.
+        let example = match above {
+            _ if !self.habits.indents || self.habits.after.contains_key(&above) => None,
+            Above::Ends(c) => self.code.block(c),
+            Above::Leaves => self.code.bare().map(|more| -more),
+            _ => None,
+        };
+        if let Some(more) = example {
+            self.acts.push(Act::Block(above, more));
+        } else if above != Above::Plain && !settled {
             self.acts.push(act(above));
         }
         if !self.habits.indents {
             return Vec::new();
         }
-        let more = self.habits.after.get(&above).copied().unwrap_or(0);
+        let learned = self.habits.after.get(&above).copied();
+        let more = example.or(learned).unwrap_or(0);
         let columns = i32::try_from(columns).unwrap_or(0) + i32::from(more);
         let mut prefix = blanks(usize::try_from(columns).unwrap_or(0), self.style);
         if let Above::Leader(c) = above
@@ -555,6 +565,11 @@ impl Stepper<'_> {
             }
         }
         let habits = self.habits;
+        let unit = self
+            .code
+            .bare()
+            .and_then(|more| u8::try_from(more).ok())
+            .filter(|_| habits.smart() && !habits.seen(Act::EraseIndent));
         let stale = page.stale;
         let Some(line) = page.line_mut() else { return };
         let (before, next) = (line.first_char(at - 1), line.first_char(at));
@@ -564,12 +579,17 @@ impl Stepper<'_> {
             self.acts.push(Act::ErasePair);
             line.glyphs.remove(at);
         } else if line.indent() >= at {
-            if at > 1 {
+            let stop = match unit {
+                Some(unit) => usize::from(unit),
+                None if habits.erases_tab => usize::from(habits.tab),
+                None => 1,
+            };
+            if let Some(unit) = unit {
+                self.acts.push(Act::Unindent(unit));
+            } else if at > 1 {
                 self.acts.push(Act::EraseIndent);
             }
-            if habits.erases_tab && habits.tab > 0 {
-                count = at - (at - 1) / usize::from(habits.tab) * usize::from(habits.tab);
-            }
+            count = at - (at - 1) / stop.max(1) * stop.max(1);
         } else if !line
             .glyphs
             .get(at - 1)

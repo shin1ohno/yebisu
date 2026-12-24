@@ -101,6 +101,8 @@ pub(crate) struct Editor {
     started: bool,
     /// Since when the screen fits no view.
     missed: Option<Duration>,
+    /// The view before an escape that is the last key on the screen.
+    escaped: Option<View>,
     /// Guesses up to this key are not shown: a later one has changed the
     /// screen in a way only the program knows.
     outdated: u64,
@@ -213,7 +215,7 @@ impl Editor {
             habits,
             area: self.area,
             style: self.looks.blank,
-            braces: view.page.as_ref().is_some_and(look::has_braces),
+            code: view.page.as_ref().map(look::Code::read).unwrap_or_default(),
             acts: Vec::new(),
         };
         let next = stepper.step(view, key);
@@ -284,7 +286,10 @@ impl Editor {
         if (numbered || read::ruler(grid))
             && let Some(habits) = self.habits_mut()
         {
+            // Without a set-up of its own vim shows none of this, and with
+            // one it is no longer the old vi.
             habits.dressed = true;
+            habits.modern = true;
         }
         if sign.banner == Banner::Other {
             self.base = Some(View::new(Mode::Unknown, None));
@@ -321,6 +326,7 @@ impl Editor {
         };
         self.missed = None;
         self.stuck = false;
+        self.escaped = None;
         self.banners = false;
         self.area = None;
         self.base = Some(View::new(mode, None));

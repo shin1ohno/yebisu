@@ -34,6 +34,9 @@ pub(crate) enum Act {
     // keep-sorted start
     /// An arrow key while typing.
     Arrow,
+    /// A line under one that opens or leaves a block, as deep as the window
+    /// shows it elsewhere.
+    Block(Above, i16),
     /// A command that takes text away before typing goes on.
     Change,
     /// A command key, by its character.
@@ -84,7 +87,19 @@ pub(crate) enum Act {
     Tab,
     /// A typed letter.
     Type,
+    /// Backspace takes this many blanks, a level of the code's indent.
+    Unindent(u8),
     // keep-sorted end
+}
+
+/// `o` indents as enter does. Only the sign of a comment may differ.
+fn twin(act: Act) -> Option<Act> {
+    match act {
+        Act::Line(Above::Leader(_)) | Act::OpenLine(Above::Leader(_)) => None,
+        Act::Line(above) => Some(Act::OpenLine(above)),
+        Act::OpenLine(above) => Some(Act::Line(above)),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -194,6 +209,12 @@ impl Habits {
         })
     }
 
+    /// New lines get their indent from the language, not only from the line
+    /// above.
+    pub(crate) fn smart(&self) -> bool {
+        matches!(self.kind, Kind::Nvim) || self.after.values().any(|more| *more != 0)
+    }
+
     /// The bracket or quote that comes with a typed `open`.
     pub(crate) fn partner(&self, open: char) -> Option<char> {
         let close = match open {
@@ -220,6 +241,7 @@ impl Habits {
             Act::Full | Act::Past => self.wrap.is_some(),
             Act::Cross(width) => !matches!(width, 72 | 78),
             Act::Indent => matches!(self.kind, Kind::Nvim),
+            Act::Block(..) | Act::Unindent(_) => self.smart(),
             Act::Start => true,
             Act::Margin(rows) => matches!(self.kind, Kind::Nano) || rows > 8,
             _ => false,
@@ -239,6 +261,17 @@ impl Habits {
             // One such row says nothing about the next.
             return;
         }
+        if let Act::Block(above, more) = act {
+            self.after.insert(above, more);
+            return self.right(Act::Line(above));
+        }
+        if let Some(twin) = twin(act) {
+            let known = self.seen(twin);
+            let record = Record { bad: 0, streak: 1 };
+            if !known {
+                self.records.insert(twin, record);
+            }
+        }
         let record = self.records.entry(act).or_default();
         record.streak = record.streak.saturating_add(1);
         if record.streak >= RETRY.saturating_mul(record.bad) {
@@ -256,14 +289,19 @@ impl Habits {
     /// unless it was done as guessed before. Then it depends on something
     /// that is not modelled.
     pub(crate) fn learned(&mut self, act: Act) {
+        let act = match act {
+            Act::Block(above, _) => Act::Line(above),
+            Act::Unindent(_) => Act::EraseIndent,
+            act => act,
+        };
         let known = self.seen(act);
-        self.records.insert(
-            act,
-            Record {
-                bad: u32::from(known),
-                streak: u32::from(!known),
-            },
-        );
+        let record = Record {
+            bad: u32::from(known),
+            streak: u32::from(!known),
+        };
+        for act in [Some(act), twin(act)].into_iter().flatten() {
+            self.records.insert(act, record);
+        }
     }
 
     pub(crate) fn seen(&self, act: Act) -> bool {

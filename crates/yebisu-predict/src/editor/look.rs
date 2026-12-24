@@ -74,14 +74,53 @@ fn last_char(line: &Text, at: usize) -> Option<char> {
 
 /// Whether the first `at` glyphs end a statement, or there are none.
 pub(crate) fn ends_statement(line: &Text, at: usize) -> bool {
-    last_char(line, at).is_none_or(|c| matches!(c, ';' | '}' | ',' | '/'))
+    last_char(line, at).is_none_or(|c| matches!(c, ';' | '}' | '/'))
 }
 
-/// Whether lines of `page` end like those of a language with braces.
-pub(crate) fn has_braces(page: &Page) -> bool {
-    page.lines
-        .iter()
-        .any(|line| matches!(last_char(line, line.len()), Some('{' | ';')))
+/// What the lines of a window say about the language they are in.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Code {
+    /// Lines end like those of a language with braces.
+    pub(crate) braces: bool,
+    /// Characters that end a line with a deeper one below, and by how many
+    /// columns it is deeper.
+    blocks: Vec<(char, i16)>,
+}
+
+impl Code {
+    pub(crate) fn read(page: &Page) -> Self {
+        let mut code = Self::default();
+        let mut above: Option<(char, usize)> = None;
+        for line in page.lines.iter().filter(|line| line.known) {
+            let Some(last) = last_char(line, line.len()) else {
+                continue;
+            };
+            code.braces |= matches!(last, '{' | ';');
+            let indent = line.indent();
+            if let Some((c, before)) = above
+                && indent > before
+                && let Ok(more) = i16::try_from(indent - before)
+                && !code.blocks.iter().any(|(known, _)| *known == c)
+            {
+                code.blocks.push((c, more));
+            }
+            above = matches!(last, ':' | '{' | '(' | '[').then_some((last, indent));
+        }
+        code
+    }
+
+    /// Columns by which a block that `c` opens is deeper here.
+    pub(crate) fn block(&self, c: char) -> Option<i16> {
+        self.blocks
+            .iter()
+            .find(|(known, _)| *known == c)
+            .map(|(_, more)| *more)
+    }
+
+    /// The same where only the indent holds a block together, as in Python.
+    pub(crate) fn bare(&self) -> Option<i16> {
+        self.block(':').filter(|_| !self.braces)
+    }
 }
 
 /// What stands above a new line made behind the first `at` glyphs.

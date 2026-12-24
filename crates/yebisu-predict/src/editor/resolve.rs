@@ -261,17 +261,26 @@ impl Editor {
     /// arrow key began there. How many keys come before that escape, if the
     /// screen shows this.
     fn waits_for_more(&self, grid: &Grid) -> Option<usize> {
-        let count = (0..self.pending.len()).find(|&index| self.begins_sequence(index + 1))?;
-        let (letter, _) = self.after(count, &self.pending.get(count + 1)?.key);
-        (self.fits(self.habits()?, None, &letter, grid) == Fit::Whole).then_some(count)
+        let letter = (0..self.pending.len()).find(|&index| self.begins_sequence(index))?;
+        let count = letter.saturating_sub(1);
+        let typing = match letter {
+            0 => self.escaped.as_ref()?,
+            _ => self.view(count)?,
+        };
+        let habits = self.habits()?;
+        let (shown, _) = self.step(habits, typing, &self.pending.get(letter)?.key);
+        (self.fits(habits, None, &shown, grid) == Fit::Whole).then_some(count)
     }
 
     /// Pending key `index` and the escape before it may be one arrow key.
     pub(super) fn begins_sequence(&self, index: usize) -> bool {
         let key = |index: usize| self.pending.get(index).map(|sent| &sent.key);
-        let escape = index.checked_sub(1).and_then(key);
+        let escape = match index.checked_sub(1) {
+            Some(before) => matches!(key(before), Some(Key::Named(Named::Esc, _))),
+            None => self.escaped.is_some(),
+        };
         self.on == Some(Kind::Vim)
-            && matches!(escape, Some(Key::Named(Named::Esc, _)))
+            && escape
             && matches!(key(index), Some(Key::Text(text)) if text == "O" || text == "[")
     }
 
@@ -310,6 +319,11 @@ impl Editor {
                             let wrap = habits.wrap();
                             habits.wrap.get_or_insert(wrap);
                         }
+                        Act::Unindent(unit) => {
+                            habits.erases_tab = true;
+                            habits.tab = u16::from(*unit);
+                            habits.right(Act::EraseIndent);
+                        }
                         Act::Margin(rows) => habits.moved(*rows, false),
                         Act::Open(_) | Act::Pair(_) => {
                             habits.pairs.get_or_insert(false);
@@ -331,6 +345,10 @@ impl Editor {
             if fresh {
                 self.rtt.sample(took);
             }
+            self.escaped = match &sent.key {
+                Key::Named(Named::Esc, _) => before.filter(|before| before.mode.types()),
+                _ => None,
+            };
             before = Some(sent.view.clone());
         }
         if let Some(sign) = sign
@@ -682,6 +700,9 @@ impl Editor {
         trace!("  adopt {count} {:?}", view.mode);
         self.count_repair(count);
         self.blame(count);
+        if count > 0 {
+            self.escaped = None;
+        }
         self.pending.drain(..count);
         self.look(grid);
         let read = self.habits().cloned().and_then(|habits| {

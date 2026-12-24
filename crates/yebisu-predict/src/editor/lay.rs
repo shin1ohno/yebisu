@@ -437,6 +437,10 @@ impl Canvas<'_> {
         let glyphs = line.glyphs.get(span.from..span.to).unwrap_or_default();
         for (at, glyph) in glyphs.iter().enumerate() {
             let wide = usize::from(glyph.width);
+            if !marks && column < skip && column + wide > skip {
+                // Half of a wide character is left of the window.
+                self.put(gutter, y, self.edge("<"));
+            }
             if column >= skip {
                 let x = u16::try_from(column.saturating_sub(skip)).unwrap_or(u16::MAX);
                 let x = x.saturating_add(span.indent);

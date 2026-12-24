@@ -457,11 +457,12 @@ impl Stepper<'_> {
         let Some(page) = view.page.as_mut() else {
             return;
         };
-        if page
+        let unsure = page
             .lines
             .get(from.saturating_sub(1)..=to)
-            .is_some_and(|lines| lines.iter().any(|line| line.doubt))
-        {
+            .is_some_and(|lines| lines.iter().any(|line| line.doubt));
+        // How much was copied shows only when it is put somewhere.
+        if unsure && verb != 'y' {
             self.acts.push(Act::Rows);
         }
         let text = |page: &Page| {
@@ -481,7 +482,9 @@ impl Stepper<'_> {
                 if anchored {
                     page.caret.at = 0;
                 }
-                view.register = copied.map(|text| Register { text, lines: true });
+                view.register = copied
+                    .filter(|_| !unsure)
+                    .map(|text| Register { text, lines: true });
             }
             'c' => {
                 // The first line stays, with its indent where that is kept.
