@@ -1,6 +1,8 @@
 //! Verify the opt-in boundary using the real adapters and private peer.
 use super::{
-    SessionLists, SessionTarget, connect_history_stream, history_transport, vacate::Removal,
+    SessionLists, SessionTarget,
+    history_transport::{self, connect_history_stream},
+    vacate::Removal,
 };
 use crate::{core_mock::Host, history_device::Manifest};
 use std::{

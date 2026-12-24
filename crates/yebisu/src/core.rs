@@ -934,19 +934,6 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
     Some(root)
 }
 
-#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
-    stream: S,
-    enabled: bool,
-) -> crate::Result<sheprd_core_client::CoreBackend> {
-    if enabled {
-        let (stream, accounting, lost) = history_transport::Observed::new(stream);
-        history_transport::register(accounting, lost)?;
-        return clipboard::over(stream);
-    }
-    clipboard::over(stream)
-}
-
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;
 
 struct ExternalObservation {

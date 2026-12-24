@@ -741,6 +741,15 @@ pub(crate) fn named(
 }
 #[cfg(test)]
 impl Host {
+    /// `recorded`, over a transport `control` can hold.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn controlled(
+        &self,
+        control: transport::Control,
+    ) -> crate::Result<(CoreBackend, Receipts)> {
+        self.with_transport(false, paste::Probe::default(), Some(control))
+    }
+
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history

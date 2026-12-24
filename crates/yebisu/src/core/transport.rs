@@ -88,7 +88,10 @@ fn over_ssh(
     start_failure::start(stream, host, hops, |stream| {
         #[cfg(not(target_abi = "sim"))]
         {
-            super::connect_history_stream(stream, crate::history_device::active().is_some())
+            super::history_transport::connect_history_stream(
+                stream,
+                crate::history_device::active().is_some(),
+            )
         }
         #[cfg(target_abi = "sim")]
         clipboard::over(stream)
