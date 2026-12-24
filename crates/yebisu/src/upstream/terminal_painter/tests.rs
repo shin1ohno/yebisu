@@ -11,12 +11,24 @@ mod glyph_cache;
 #[path = "../../terminal_view_tests/glyph_columns.rs"]
 mod glyph_columns;
 mod grid_edges;
+// yebisu's own file, so not under `upstream`.
+#[path = "../../terminal_painter_tests/image_frames.rs"]
+mod image_frames;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
 #[path = "../../terminal_view_tests/painted.rs"]
 pub(super) mod painted;
 mod placed_images;
 mod prompt_geometry;
+
+/// One thing the painter drew, in the order it drew it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Background(u32),
+    Image(i32),
+    /// The glyph of the cell at this index.
+    Text(usize),
+}
 
 fn cell(symbol: &str) -> CellData {
     CellData {

@@ -144,6 +144,9 @@ pub(crate) struct TerminalPainter {
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
+    /// Backgrounds, images and glyphs together, in paint order.
+    #[cfg(test)]
+    painted_steps: Vec<tests::Step>,
     #[cfg(test)]
     painted_separators: Vec<(Bounds<Pixels>, Rgba)>,
 }
@@ -162,6 +165,8 @@ impl Default for TerminalPainter {
             images: ImageCache::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
+            #[cfg(test)]
+            painted_steps: Vec::new(),
             #[cfg(test)]
             painted_separators: Vec::new(),
         }
@@ -570,6 +575,8 @@ impl TerminalPainter {
                             point(right, bottom),
                         );
                         window.paint_quad(fill(bounds, rgb(color)));
+                        #[cfg(test)]
+                        self.painted_steps.push(tests::Step::Background(color));
                     };
                     // Over a backdrop the ground is the theme's default; a
                     // color the program chose stays solid, even that one.
@@ -773,7 +780,10 @@ impl TerminalPainter {
             );
             failed += u64::from(painted.is_err());
             #[cfg(test)]
-            self.painted_images.push((*_z, geometry.visible));
+            {
+                self.painted_images.push((*_z, geometry.visible));
+                self.painted_steps.push(tests::Step::Image(*_z));
+            }
         }
         failed
     }
@@ -865,6 +875,8 @@ impl TerminalPainter {
             let color = rgb(cell_colors(cell, &self.theme).0);
             let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
             paint_errors += u64::from(result.is_err());
+            #[cfg(test)]
+            self.painted_steps.push(tests::Step::Text(index));
         }
         paint_errors
     }
