@@ -3,7 +3,7 @@ use crate::{
     Error, Result,
     catalog::{Act, Catalog, Gesture, Source},
     checks::{Check, Seen, Verdict},
-    event::{Event, Stamped},
+    event::{Event, KeyPhase, Received, Stamped},
     result::{ClaimResult, Status},
 };
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,9 @@ pub struct Session {
     /// The last event that could still change a verdict.
     touched: u64,
     cued: BTreeSet<usize>,
+    /// Set by [`Session::void`]: only the record before it can still fail a
+    /// claim, and nothing passes one.
+    void: Option<usize>,
     results: Vec<ClaimResult>,
 }
 
@@ -71,6 +74,7 @@ impl Session {
             ms,
             touched: ms,
             cued: BTreeSet::new(),
+            void: None,
             results: Vec::new(),
         };
         session.begin();
@@ -97,6 +101,7 @@ impl Session {
             ms: saved.ms,
             touched: saved.ms,
             cued: BTreeSet::new(),
+            void: None,
             results: saved.results,
         })
     }
@@ -200,7 +205,8 @@ impl Session {
         let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
-        let seen = Seen::new(&self.record, self.start);
+        let end = self.void.unwrap_or(self.record.len());
+        let seen = Seen::new(&self.record[..end], self.start);
         let mut claims: Vec<ClaimProgress> = gesture
             .claims
             .iter()
@@ -215,6 +221,20 @@ impl Session {
             for claim in &mut claims {
                 if claim.verdict == Verdict::Pass {
                     claim.verdict = stray.clone();
+                }
+            }
+        }
+        if let Some(early) = early(&seen) {
+            for claim in &mut claims {
+                if !matches!(claim.verdict, Verdict::Fail { .. }) {
+                    claim.verdict = early.clone();
+                }
+            }
+        }
+        if self.void.is_some() {
+            for claim in &mut claims {
+                if claim.verdict == Verdict::Pass {
+                    claim.verdict = Verdict::Pending;
                 }
             }
         }
@@ -246,7 +266,8 @@ impl Session {
     /// Ends the gesture as it stands: what was not seen stays `not_observed`,
     /// or `not_possible` with the owner's reason.
     pub fn close(&mut self, impossible: Option<&str>) {
-        self.settle(impossible);
+        let open = impossible.map_or((Status::NotObserved, ""), |why| (Status::NotPossible, why));
+        self.settle(open);
         self.index += 1;
         self.attempt = 1;
         self.begin();
@@ -254,7 +275,15 @@ impl Session {
 
     /// Keeps this attempt's results and starts the gesture again.
     pub fn again(&mut self) {
-        self.settle(None);
+        self.settle((Status::NotObserved, ""));
+        self.attempt += 1;
+        self.begin();
+    }
+
+    /// Starts the gesture again after the app itself ended the attempt, by a
+    /// crash for example: what was still open failed, for `why`.
+    pub fn again_after(&mut self, why: &str) {
+        self.settle((Status::Fail, why));
         self.attempt += 1;
         self.begin();
     }
@@ -266,7 +295,23 @@ impl Session {
         self.begin();
     }
 
-    fn settle(&mut self, impossible: Option<&str>) {
+    /// Ends the arranging: the owner's turn begins, as in [`Self::rebegin`].
+    /// Text, a paste or a key that a host received meanwhile was asked for by
+    /// nobody. It stays known and fails the attempt, so a late or doubled
+    /// delivery cannot hide between two gestures.
+    pub fn hand_over(&mut self) {
+        self.begin_keeping(is_input);
+    }
+
+    /// The app could not do its part of this attempt. Nothing passes any
+    /// more; a claim that failed in the owner's turn (`turn`) before this
+    /// stays failed.
+    pub fn void(&mut self, turn: bool) {
+        self.void = Some(if turn { self.record.len() } else { self.start });
+    }
+
+    /// `open` is what becomes of a claim the record shows neither way.
+    fn settle(&mut self, open: (Status, &str)) {
         let progress = self.progress();
         let Some(gesture) = self.catalog.gestures.get(self.index) else {
             return;
@@ -277,13 +322,10 @@ impl Session {
             events.last().map_or(0, |event| event.seq),
         );
         for (claim, progress) in gesture.claims.iter().zip(progress) {
-            let (status, why, at) = match (progress.verdict, impossible) {
-                (Verdict::Pass, _) => (Status::Pass, String::new(), Vec::new()),
-                (Verdict::Fail { why, at }, _) => (Status::Fail, why, at),
-                (Verdict::Pending, Some(reason)) => {
-                    (Status::NotPossible, reason.to_owned(), Vec::new())
-                }
-                (Verdict::Pending, None) => (Status::NotObserved, String::new(), Vec::new()),
+            let (status, why, at) = match progress.verdict {
+                Verdict::Pass => (Status::Pass, String::new(), Vec::new()),
+                Verdict::Fail { why, at } => (Status::Fail, why, at),
+                Verdict::Pending => (open.0, open.1.to_owned(), Vec::new()),
             };
             self.results.push(ClaimResult {
                 items: claim.items.clone(),
@@ -301,8 +343,22 @@ impl Session {
     }
 
     fn begin(&mut self) {
+        self.begin_keeping(|_| false);
+    }
+
+    /// `keep` says which events of the attempt so far stay known besides the
+    /// facts.
+    fn begin_keeping(&mut self, keep: fn(&Event) -> bool) {
         self.cued.clear();
+        self.void = None;
+        let kept: Vec<Stamped> = self.record[self.start..]
+            .iter()
+            .filter(|stamped| keep(&stamped.event))
+            .cloned()
+            .collect();
         self.record = state_of(std::mem::take(&mut self.record));
+        self.record.extend(kept);
+        self.record.sort_by_key(|stamped| stamped.seq);
         self.start = self.record.len();
         self.touched = self.ms;
         if let Some(gesture) = self.catalog.gestures.get(self.index) {
@@ -354,6 +410,39 @@ fn stray(gesture: &Gesture, seen: &Seen<'_>) -> Option<Verdict> {
             format!(
                 "a host received {:?}, which nobody was asked to type",
                 crate::checks::stream::line(seen.events, true)
+            ),
+            at,
+        )
+    })
+}
+
+/// What a hand sends. A terminal answers queries in raw bytes by itself, and a
+/// release belongs to a key that was pressed before.
+fn is_input(event: &Event) -> bool {
+    match event {
+        Event::Received { what, .. } => match what {
+            Received::Text(_) | Received::Paste(_) | Received::Image { .. } => true,
+            Received::Key { phase, .. } => *phase != KeyPhase::Up,
+            Received::Raw(_) => false,
+        },
+        _ => false,
+    }
+}
+
+/// Input that arrived while the app still arranged the gesture
+/// ([`Session::hand_over`]).
+fn early(seen: &Seen<'_>) -> Option<Verdict> {
+    let at: Vec<u64> = seen
+        .before
+        .iter()
+        .filter(|event| is_input(&event.event))
+        .map(|event| event.seq)
+        .collect();
+    (!at.is_empty()).then(|| {
+        Verdict::fail(
+            format!(
+                "a host received {:?} before the owner's turn",
+                crate::checks::stream::line(seen.before, true)
             ),
             at,
         )
